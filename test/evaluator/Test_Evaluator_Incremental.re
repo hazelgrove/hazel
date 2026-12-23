@@ -910,14 +910,13 @@ let test_pbt_regression_unit_pat_dup_label_dh_let = () => {
  * "frozen" decoration set.
  *
  * Background:
- *   A module elaborates to a `Module` whose items keep their surface ids
- *   (`ModuleHelpers.refold_module_elab`). When the evaluator hits module
- *   `c` on run 2 and finds its cached entry, it short-circuits via
- *   `Evaluator.re:158-164` and marks only that one id as reused
- *   (`IncrEval.mark_reused`). The inner items `let x = fib(b)`,
- *   `let y = fib(b)`, `let z = x + y` are never visited during evaluation,
- *   so the UI must derive frozen ids by walking the reuse plan rather than
- *   visited output.
+ *   A module elaborates to a `Module` whose items keep their surface ids.
+ *   When the evaluator hits module `c` on run 2 and finds its cached entry,
+ *   it short-circuits and marks only that one id as reused
+ *   (`IncrEval.mark_reused`). The inner items
+ *   `let x = fib(b)`, `let y = fib(b)`, `let z = x + y` are never visited
+ *   during evaluation, so the UI must derive frozen ids by walking the
+ *   reuse plan rather than visited output.
  *
  *   The "frozen set" is derived from the ACK reuse plan by walking each
  *   entry's `prev_elab` and unioning all rep_ids encountered, including the
@@ -1017,23 +1016,14 @@ r + knob|};
   let (_, _, incr1) = eval_incr(exp1);
   let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
   check(dhexp_typ, "result after the edit", parse_exp("13"), r2);
-  /* The module elaborates to its items as nested lets, the first item
-     outermost (see test_module_c_inner_ids_in_frozen_set_after_edit_in_
-     module_a), so the module is reused when its first item has a cache
-     entry of its own. */
-  let first_item_id =
-    switch (nth_top_level_rhs(0, exp2).term) {
-    | Module([first, ..._]) => Mod.rep_id(first)
-    | _ => failwith("lib's definition is not a module")
-    };
-  /* modules II may elaborate the module to one value rather than nested
-     lets of its items: then the module's own definition is the entry. */
+  /* A module is a value, cached at its own id: had `count` stayed free in
+     the item, the module would read a name with no provenance and never
+     be reused. */
   check(
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(first_item_id, plan2)
-    || directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
+    directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
   );
   check(
     bool,
@@ -1177,8 +1167,9 @@ let test_diag_nested_module_rhs_edit_marks_binder_dirty = () => {
  *   - the outer Tuple `({}, 0)` (the rhs)
  * should all land in `frozen_ids(incr2)`. Bug we're pinning: only `0`
  * tinted; `{}` and the Tuple didn't, because `SubexpProbeTargets`
- * pulled in synthetic ids from `ModuleHelpers.lower` and the resulting
- * MerkleSet construction shape diverged across runs. */
+ * pulled in synthetic ids that statics' lowering of a module body to
+ * lets minted afresh on each run (that lowering has since been removed),
+ * and the resulting MerkleSet construction shape diverged across runs. */
 let test_diag_module_in_unchanged_rhs_tuple_lands_in_frozen = () => {
   let src = {|let x = ({}, 0) in (x, 3)|};
   let exp1 = parse_exp(src);
@@ -1788,99 +1779,6 @@ n|};
   );
 };
 
-/* Replace every type node [from] by [to_] in [exp], preserving every other
- * id: an ascription edited in place. */
-let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
-  let f_typ = (continue, t: Typ.t): Typ.t =>
-    Typ.fast_equal(
-      t,
-      {
-        ...t,
-        term: from,
-      },
-    )
-      ? {
-        ...t,
-        term: to_,
-      }
-      : continue(t);
-  TermBase.Exp.map_term(~f_typ, exp);
-};
-
-/* An ascription is part of a binding's value: `1` bound as `x : Int` is `1`,
- * bound as `x : Bool` it is the failed cast, so editing the annotation must
- * invalidate the cached use of `x` rather than hand back the old `1`. */
-let test_asc_edit_invalidates_binding = () => {
-  let exp1 = parse_exp({|let x : Int = 1 in x|});
-  let exp2 = retype(~from=Atom(Int), ~to_=Atom(Bool), exp1);
-  check(
-    bool,
-    "retype actually changed the expression",
-    true,
-    !Exp.fast_equal(exp1, exp2),
-  );
-  let (r_fresh, _, _) = eval_incr(exp2);
-  let (_, _, incr_prev) = eval_incr(exp1);
-  let (r_incr, _, _) = eval_incr(~prev=incr_prev, exp2);
-  check(
-    dhexp_typ,
-    "Incremental eval of edited matches fresh eval of edited",
-    r_fresh,
-    r_incr,
-  );
-};
-
-/* Drop the value member [name] from every signature type in [exp],
- * preserving every other id. Simulates editing a `module M : { ... }`
- * annotation in place. */
-let drop_sig_member = (~name: string, exp: Exp.t): Exp.t => {
-  let f_typ = (continue, t: Typ.t): Typ.t =>
-    switch (t.term) {
-    | Sig(items) =>
-      let items =
-        List.filter(items, ~f=(item: Sig.t) =>
-          switch (Sig.member_of_item(item)) {
-          | Some(Val(x, _)) => !String.equal(x, name)
-          | _ => true
-          }
-        );
-      {
-        ...t,
-        term: (Sig(items): Typ.term),
-      };
-    | _ => continue(t)
-    };
-  TermBase.Exp.map_term(~f_typ, exp);
-};
-
-/* Sealing is part of a binding's value: the same module definition bound
- * under a narrower signature no longer has the member. Removing `default`
- * from Stack's signature must invalidate the cached `Stack.default`, which
- * previously reused the value computed under the wider signature. */
-let test_sig_edit_invalidates_sealed_member = () => {
-  let src = {|module Stack : { let default : Int; let x : Int } = {
-  let default = 0;
-  let x = 1
-} in Stack.default|};
-  let exp1 = parse_exp(src);
-  let exp2 = drop_sig_member(~name="default", exp1);
-  check(
-    bool,
-    "drop_sig_member actually changed the expression",
-    true,
-    !Exp.fast_equal(exp1, exp2),
-  );
-  let (r_fresh, _, _) = eval_incr(exp2);
-  let (_, _, incr_prev) = eval_incr(exp1);
-  let (r_incr, _, _) = eval_incr(~prev=incr_prev, exp2);
-  check(
-    dhexp_typ,
-    "Incremental eval of edited matches fresh eval of edited",
-    r_fresh,
-    r_incr,
-  );
-};
-
 /* Lexeme-only edits (e.g. an unknown operator @@ -> @@@) leave term
  * structure and ids intact, so reuse_check must compare lexeme traces —
  * otherwise the cached result displays the stale operator. */
@@ -1926,6 +1824,175 @@ let lexeme_edit_test =
       check(bool, "second result carries @@@", true, has_lex("@@@", r2));
       check(bool, "second result not stale @@", false, has_lex("@@", r2));
     },
+  );
+
+/* Replace every type node [from] by [to_] in [exp], preserving every other
+ * id: an ascription edited in place. */
+let retype = (~from: Typ.term, ~to_: Typ.term, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t =>
+    Typ.fast_equal(
+      t,
+      {
+        ...t,
+        term: from,
+      },
+    )
+      ? {
+        ...t,
+        term: to_,
+      }
+      : continue(t);
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* Evaluating [after] reusing the cache from evaluating [before] gives the
+ * same result as evaluating [after] from scratch. [after] must be derived
+ * from [before] by an id-preserving edit, or nothing is reused. */
+let incremental_matches_fresh = (~before: Exp.t, ~after: Exp.t) => {
+  check(
+    bool,
+    "the edit changed the expression",
+    false,
+    Exp.fast_equal(before, after),
+  );
+  let (r_fresh, _, _) = eval_incr(after);
+  let (_, _, incr_prev) = eval_incr(before);
+  let (r_incr, _, _) = eval_incr(~prev=incr_prev, after);
+  check(dhexp_typ, "incremental matches fresh", r_fresh, r_incr);
+};
+
+/* An ascription is part of a binding's value: `1` bound as `x : Int` is `1`,
+ * bound as `x : Bool` it is the failed cast, so editing the annotation must
+ * invalidate the cached use of `x` rather than hand back the old `1`. */
+let test_asc_edit_invalidates_binding = () => {
+  let before = parse_exp({|let x : Int = 1 in x|});
+  incremental_matches_fresh(
+    ~before,
+    ~after=retype(~from=Atom(Int), ~to_=Atom(Bool), before),
+  );
+};
+
+let test_module_function_member_reused = () => {
+  let before =
+    parse_exp(
+      {|module W = { let f = fun m -> m; let check = fun _ -> f(180) } in W.check(())|},
+    );
+  incremental_matches_fresh(
+    ~before,
+    ~after=replace_int_lit(~from=180, ~to_=181, before),
+  );
+};
+
+let test_module_member_moved_above_dependency = () => {
+  let before = parse_exp({|module M = { let x = 1; let y = x + 1 } in M.y|});
+  let reorder = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Module(items) => {
+        ...e,
+        term: Module(List.rev(items)),
+      }
+    | _ => continue(e)
+    };
+  incremental_matches_fresh(
+    ~before,
+    ~after=TermBase.Exp.map_term(~f_exp=reorder, before),
+  );
+};
+
+/* Drop the value member [name] from every signature type in [exp],
+ * preserving every other id. Simulates editing a `module M : { ... }`
+ * annotation in place. */
+let drop_sig_member = (~name: string, exp: Exp.t): Exp.t => {
+  let f_typ = (continue, t: Typ.t): Typ.t => {
+    let keep = (item: Sig.t) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(Val(x, _)) => !String.equal(x, name)
+      | _ => true
+      };
+    switch (t.term) {
+    | Sig(Open(items)) => {
+        ...t,
+        term: (Sig(Open(List.filter(~f=keep, items))): Typ.term),
+      }
+    | Sig(Closed(items)) => {
+        ...t,
+        term: (Sig(Closed(ClosedSig.filter(keep, items))): Typ.term),
+      }
+    | _ => continue(t)
+    };
+  };
+  TermBase.Exp.map_term(~f_typ, exp);
+};
+
+/* Sealing is part of a binding's value: the same module definition bound
+ * under a narrower signature no longer has the member. Removing `default`
+ * from Stack's signature must invalidate the cached `Stack.default`, which
+ * previously reused the value computed under the wider signature. */
+let test_sig_edit_invalidates_sealed_member = () => {
+  let src = {|module Stack : { let default : Int; let x : Int } = {
+  let default = 0;
+  let x = 1
+} in Stack.default|};
+  let exp1 = parse_exp(src);
+  let exp2 = drop_sig_member(~name="default", exp1);
+  check(
+    bool,
+    "drop_sig_member actually changed the expression",
+    true,
+    !Exp.fast_equal(exp1, exp2),
+  );
+  let (r_fresh, _, _) = eval_incr(exp2);
+  let (_, _, incr_prev) = eval_incr(exp1);
+  let (r_incr, _, _) = eval_incr(~prev=incr_prev, exp2);
+  check(
+    dhexp_typ,
+    "Incremental eval of edited matches fresh eval of edited",
+    r_fresh,
+    r_incr,
+  );
+};
+
+/* Keep ids: these are annotation edits, not a freshly parsed program. */
+let module_annotation_edits =
+  List.map(
+    [
+      (
+        "module member annotation",
+        {|module M : {let x : Int} = {let x = 1} in M.x|},
+      ),
+      (
+        "nested module signature",
+        {|module M : {module N : {let x : Int}} = {module N = {let x = 1}} in M.N.x|},
+      ),
+      (
+        "signature hole becomes concrete",
+        {|module M : {let x : ?} = {let x = 1} in M.x|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let before = parse_exp(code);
+        let after =
+          TermBase.Exp.map_term(
+            ~f_typ=
+              (continue, t) =>
+                switch (t.term) {
+                | Atom(Int)
+                | Unknown(_) => {
+                    ...t,
+                    term: Atom(Bool),
+                  }
+                | _ => continue(t)
+                },
+            before,
+          );
+        incremental_matches_fresh(~before, ~after);
+        incremental_matches_fresh(~before=after, ~after=before);
+      },
+    )
   );
 
 let parse_completed = (src: string): Exp.t =>
@@ -2246,7 +2313,8 @@ let nan_edit_test =
 
 let tests = (
   "Evaluator.Incremental",
-  [
+  module_annotation_edits
+  @ [
     lexeme_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
@@ -2475,6 +2543,16 @@ let tests = (
       "ASCRIPTION: retyping `x : Int` as `x : Bool` in place invalidates the cached x",
       `Quick,
       test_asc_edit_invalidates_binding,
+    ),
+    test_case(
+      "MODULE: an edit beside a function member keeps the member's closure",
+      `Quick,
+      test_module_function_member_reused,
+    ),
+    test_case(
+      "MODULE: a member moved above its dependency doesn't reuse its value",
+      `Quick,
+      test_module_member_moved_above_dependency,
     ),
     test_case(
       "SEALING: dropping a member from a module's signature invalidates its use",

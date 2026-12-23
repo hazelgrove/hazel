@@ -35,7 +35,6 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let subsume: (~coercible: bool, Ctx.t, Typ.t, Typ.t) => option(Typ.t);
-let fixed_typ_of: (Typ.t, Typ.t, option(Typ.t)) => Typ.t;
 let fixed_typ: (~coercible: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
 let refined_where_consistent:
   (~seen: list((Typ.t, Typ.t))=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
@@ -46,23 +45,9 @@ let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let ana_skip_explicit_nonlabel: Typ.t => Typ.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 let syn_ana_ok_common:
-  (
-    ~coercible: bool=?,
-    ~subsumed: Lazy.t(option(Typ.t))=?,
-    Ctx.t,
-    Typ.t,
-    Typ.t
-  ) =>
-  Message.ok_common;
+  (~coercible: bool=?, Ctx.t, Typ.t, Typ.t) => Message.ok_common;
 let expectation_mismatch_mark:
-  (
-    ~coercible: bool=?,
-    ~subsumed: Lazy.t(option(Typ.t))=?,
-    ~written_size: int=?,
-    Ctx.t,
-    Typ.t,
-    Typ.t
-  ) =>
+  (~coercible: bool=?, ~written_size: int=?, Ctx.t, Typ.t, Typ.t) =>
   option(Mark.t);
 let mark_misfit_ascription:
   (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
@@ -127,6 +112,7 @@ module type ExpressionStatics = {
       ~inferred_label: option(string)=?,
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       ~written_size: int=?,
       Map.t

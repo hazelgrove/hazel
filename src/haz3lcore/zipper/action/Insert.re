@@ -131,39 +131,41 @@ let insert_shard_core =
 };
 
 /* `type T¦` in a signature followed by `=`: the bare abstract-member tile
-   (`["type"]`, body TPat) becomes shard 0 of `type _ = _`. Its missing `=`
-   is then the backpack head (the backpack is derived from incomplete tiles,
-   closest first), so the ordinary put-down and reassembly yield
-   `type T = ¦` with T as the child. Only the left siblings are touched. */
+   (SigTypeAbstract, body TPat) becomes shard 0 of `type _ = _`. Its missing
+   `=` is then the nearest missing shard, so the ordinary put-down and
+   reassembly yield `type T = ¦` with T as the child. Only the left siblings
+   are touched. */
 let upgrade_bare_sig_type = (z: t): option(t) => {
   let (l, r) = z.relatives.siblings;
+  let is_bare_operand = (t: Tile.t) =>
+    switch (Tile.label(t), t.shards) {
+    | ([_], [0]) =>
+      let out = Tile.mold(t).out;
+      out == Sort.TPat || out == Any;
+    | _ => false
+    };
   let rec find = (~seen_operand, acc, rev) =>
     switch (rev) {
     | [(Piece.Secondary(_) | Grout(_)) as p, ...rest] =>
       find(~seen_operand, [p, ...acc], rest)
-    | [Tile(t) as p, ...rest]
-        when
-          !seen_operand
-          && Tile.arity(t) == 1
-          && t.shards == [0]
-          && (Tile.mold(t).out == Sort.TPat || Tile.mold(t).out == Any) =>
+    | [Tile(t) as p, ...rest] when !seen_operand && is_bare_operand(t) =>
       find(~seen_operand=true, [p, ...acc], rest)
-    | [Tile(t), ...rest]
-        when Tile.label(t) == ["type"] && Tile.mold(t).out == Sig =>
+    | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
+        when Tile.mold(t).out == Sig =>
       Some((List.rev(rest), t, acc))
     | _ => None
     };
   switch (find(~seen_operand=false, [], List.rev(l))) {
   | None => None
   | Some((prefix, t, operand)) =>
-    /* The bare form becomes ModType's signature row, `type T = ¦`. */
-    let t': Tile.t = {
-      ...t,
-      form: Form.Compound(ModType),
-      sort: Sig,
-      shards: [0],
-      children: [],
-    };
+    let t' =
+      Tile.{
+        ...t,
+        form: Compound(ModType),
+        sort: Sig,
+        shards: [0],
+        children: [],
+      };
     Some({
       ...z,
       relatives: {
@@ -186,9 +188,7 @@ let insert_shard =
       ~root,
     )
     : t => {
-  let z =
-    String.equal(t, "=")
-      ? Option.value(upgrade_bare_sig_type(z), ~default=z) : z;
+  let z = t == "=" ? Option.value(upgrade_bare_sig_type(z), ~default=z) : z;
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;

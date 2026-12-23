@@ -193,6 +193,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(15, [hp, ht]);
   | ProdProjection(a, b) => all(16, [a, b])
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypeMember(name) => Some(combine(18, [of_string(name)]))
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None

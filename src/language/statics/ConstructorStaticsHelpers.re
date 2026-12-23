@@ -50,6 +50,7 @@ let ctr_ana_typ =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) =>
       let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
       let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
@@ -84,6 +85,22 @@ let syn_marks_ctr =
     }
   };
 
+/* Whether [name] is one of the builtin type aliases (HTML, Attr, Cmd, Sub)
+   and still names the builtin, which is bound at the builtin site: a
+   binder keeps its written name, so the lookup goes by it. */
+let builtin_alias_named = (ctx: Ctx.t, name: TyVar.t): bool =>
+  List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
+    String.equal(n, TyVar.written(name))
+  )
+  && Option.equal(
+       Id.equal,
+       Ctx.lookup_tvar_id(
+         ctx,
+         Option.value(Typ.lookup_written(ctx, name), ~default=name),
+       ),
+       Some(Id.invalid),
+     );
+
 /* Replace Rec("name", ...) with Var("name") for unshadowed builtin type
    aliases (HTML, Attr, Cmd, Sub). Builtin aliases use Var references in
    Ctx.add_ctrs so constructor type annotations stay compact. Compactness
@@ -92,14 +109,7 @@ let syn_marks_ctr =
    Ascriptions.re resolves the Var lazily via weak_head_normalize. */
 let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let is_builtin_alias = (name: TyVar.t): bool =>
-    List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
-      TyVar.equal(TyVar.of_written(n), name)
-    )
-    && Option.equal(
-         Id.equal,
-         Ctx.lookup_tvar_id(ctx, name),
-         Some(Id.invalid),
-       );
+    builtin_alias_named(ctx, name);
   switch (Typ.term_of(ty)) {
   | Rec(tp, _) =>
     switch (TPat.tyvar_of_utpat(tp)) {
@@ -151,7 +161,15 @@ let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    compact builtin Var return, leave it alone. Otherwise compact any
    expanded builtin Rec types back to Var; if no compaction happened, fall
    back to plain normalize. */
-let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
+let rec normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  switch (Typ.term_of(ty)) {
+  /* Nothing in a base type to keep compact: the common annotation, as in
+     `fun x : Int -> ...`, normalized as plainly as it was before. */
+  | Atom(_)
+  | Unknown(_) => Typ.normalize(ctx, ty)
+  | _ => normalize_compound_ctr_type(ctx, ty)
+  }
+and normalize_compound_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let return_type_name =
     switch (Typ.term_of(ty)) {
     | Var(name) => Some(name)
@@ -187,16 +205,7 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     };
   switch (return_type_name) {
   | _ when returns_builtin_path || returns_builtin_cmd => ty
-  | Some(name)
-      when
-        List.exists(BuiltinsADT.type_aliases, ~f=((n, _)) =>
-          TyVar.equal(TyVar.of_written(n), name)
-        )
-        && Option.equal(
-             Id.equal,
-             Ctx.lookup_tvar_id(ctx, name),
-             Some(Id.invalid),
-           ) => ty
+  | Some(name) when builtin_alias_named(ctx, name) => ty
   | _ =>
     let compacted = compact_builtin_recs(ctx, ty);
     if (!phys_equal(compacted, ty)) {

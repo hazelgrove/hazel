@@ -47,3 +47,39 @@ let dot_exp_form = (~lab_id: Id.t, ~tup_id: Id.t): form => {
 
 let dot_exp = (~lab_id: Id.t, ~tup_id: Id.t): group =>
   singleton(dot_exp_form(~lab_id, ~tup_id));
+
+let module_ = Var("M") |> Exp.fresh;
+let member = Label("x") |> Exp.fresh;
+let module_dot_form: Exp.t = Dot(module_, member) |> Exp.fresh;
+
+let module_dot_segment =
+  ExpToSegment.(
+    exp_to_segment(
+      ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+      module_dot_form,
+    )
+  );
+
+let module_dot_exp = (~member_id: Id.t, ~module_id: Id.t): group =>
+  singleton({
+    id: ModuleDotExp,
+    syntactic_form: module_dot_segment,
+    colorings: [
+      (Exp.rep_id(module_), module_id),
+      (Exp.rep_id(member), member_id),
+    ],
+    expandable_id: None,
+    explanation:
+      sprintf(
+        "Reads the [*member*](%s) of the [*module*](%s).",
+        Id.to_string(member_id),
+        Id.to_string(module_id),
+      ),
+    examples: [
+      {
+        sub_id: ModuleDotExp1,
+        term: mk_example("module M = { let x = 1; let y = 2 } in M.x + M.y"),
+        message: "M.x reads M's member x, which is 1, and M.y its member y, which is 2.",
+      },
+    ],
+  });

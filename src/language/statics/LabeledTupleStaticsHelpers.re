@@ -229,7 +229,8 @@ let shape_mismatch_message =
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
-    | Splice(_) => None
+    | Splice(_)
+    | TypeMember(_) => None
     };
   switch (labels(ana), labels(syn)) {
   | (Some(expected), Some(actual)) =>

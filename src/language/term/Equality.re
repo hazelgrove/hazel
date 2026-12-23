@@ -483,6 +483,33 @@ let equality =
     Option.is_some(
       pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2),
     )
+  /* [pat_names_equal] for module patterns, used for SigModule. */
+  and mpat_names_equal =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        mp1: TermBase.MPat.t,
+        mp2: TermBase.MPat.t,
+      )
+      : bool => {
+    let mne = mpat_names_equal(alphas_exp, alphas_typ);
+    let typ' = typ(alphas_exp, alphas_typ);
+    let any' = any(alphas_exp, alphas_typ);
+    switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Asc(m1, t1), Asc(m2, t2)) => mne(m1, m2) && typ'(t1, t2)
+    | (EmptyHole, EmptyHole) => true
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(~f=any', xs1, xs2)
+    | (Var(_), _)
+    | (Asc(_), _)
+    | (EmptyHole, _)
+    | (Invalid(_), _)
+    | (MultiHole(_), _) => false
+    };
+  }
   and mod_ =
       (
         alphas_exp: Alphas.t(string),
@@ -497,6 +524,35 @@ let equality =
     let any' = any(alphas_exp, alphas_typ);
     let mpat' = (mp1, mp2) =>
       Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
+    let binds = (x, p: Pat.t) =>
+      switch (Annotated.term_of(p)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Splice(_)
+      | Ap(_)
+      | Asc(_) => false
+      };
+    let binds_mpat = (x, mp: TermBase.MPat.t) =>
+      switch (Annotated.term_of(mp)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Asc(_) => false
+      };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
@@ -511,12 +567,8 @@ let equality =
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
       pat_names_equal(alphas_exp, alphas_typ, p1, p2) && exp'(e1, e2)
     /* An evaluated binding equals the literal binding `let x = e`. */
-    | (ModVal(x1, e1), ModLet(p2, e2))
-    | (ModLet(p2, e2), ModVal(x1, e1)) =>
-      switch (Annotated.term_of(p2)) {
-      | Var(x2) => x1 == x2 && exp'(e1, e2)
-      | _ => false
-      }
+    | (ModVal(x1, e1), ModLet(p2, e2)) => binds(x1, p2) && exp'(e1, e2)
+    | (ModLet(p1, e1), ModVal(x2, e2)) => binds(x2, p1) && exp'(e1, e2)
     | (ModLet(_, _), _) => false
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       tpat'(tp1, tp2) && typ'(t1, t2)
@@ -525,8 +577,15 @@ let equality =
     | (ModExp(_), _) => false
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
       mpat'(mp1, mp2) && exp'(e1, e2)
+    /* An evaluated binding with a capitalized name prints as, and so
+       equals, the literal `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModuleMod(mp2, e2)) =>
+      binds_mpat(x1, mp2) && exp'(e1, e2)
+    | (ModuleMod(mp1, e1), ModVal(x2, e2)) =>
+      binds_mpat(x2, mp1) && exp'(e1, e2)
     | (ModuleMod(_, _), _) => false
-    | (ModVal(x1, e1), ModVal(x2, e2)) => x1 == x2 && exp'(e1, e2)
+    | (ModVal(x1, e1), ModVal(x2, e2)) =>
+      String.equal(x1, x2) && exp'(e1, e2)
     | (ModVal(_, _), _) => false
     };
   }
@@ -723,6 +782,8 @@ let equality =
       | NotEquiv => false
       }
     | (Var(_), _) => false
+    | (TypeMember(x), TypeMember(y)) => String.equal(x, y)
+    | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -770,9 +831,17 @@ let equality =
     | (ProdExtension(_), _) => false
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
-    | (Sig(items1), Sig(items2)) =>
-      List.length(items1) == List.length(items2)
-      && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
+    | (Sig(s1), Sig(s2)) =>
+      let items = (items1, items2) =>
+        List.length(items1) == List.length(items2)
+        && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ));
+      switch (s1, s2) {
+      | (Open(items1), Open(items2)) => items(items1, items2)
+      | (Closed(c1), Closed(c2)) =>
+        items(ClosedSig.items(c1), ClosedSig.items(c2))
+      | (Open(_), Closed(_))
+      | (Closed(_), Open(_)) => false
+      };
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false
@@ -809,18 +878,7 @@ let equality =
     | (SigTypeAbstract(_), _) => false
     /* Sub-module member names are labels too: compare literally. */
     | (SigModule(mp1), SigModule(mp2)) =>
-      let rec literal = (mp1: TermBase.MPat.t, mp2: TermBase.MPat.t) =>
-        switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
-        | (Var(x1), Var(x2)) => x1 == x2
-        | (Asc(m1, t1), Asc(m2, t2)) => literal(m1, m2) && typ'(t1, t2)
-        | (EmptyHole, EmptyHole) => true
-        | (Invalid(s1), Invalid(s2)) => s1 == s2
-        | (MultiHole(xs1), MultiHole(xs2)) =>
-          List.length(xs1) == List.length(xs2)
-          && List.for_all2_exn(xs1, xs2, ~f=any')
-        | _ => false
-        };
-      literal(mp1, mp2);
+      mpat_names_equal(alphas_exp, alphas_typ, mp1, mp2)
     | (SigModule(_), _) => false
     };
   }

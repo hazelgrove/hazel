@@ -30,10 +30,10 @@ let typ_within = (budget: int, ty: Language.Typ.t): bool => {
 
 let outline_text = (ty: Language.Typ.t): string =>
   switch (ty.term) {
-  | Sig(items) =>
+  | Sig(s) =>
     "{ "
     ++ (
-      Language.Sig.members(items)
+      Language.Sig.members(Language.Sig.items(s))
       |> List.map(~f=(m: Language.Sig.member) =>
            switch (m) {
            | Val(x, _) => "let " ++ x
@@ -287,6 +287,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   switch (entry) {
   | VarEntry({ name, typ, _ })
   | ConstructorEntry({ name, typ, _ }) =>
+    let name = Language.TyVar.written(name);
     typ_entry_view(
       ~globals,
       ~name,
@@ -294,7 +295,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ~sep=":",
       entry,
       typ,
-    )
+    );
   | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     /* an alias, with what it stands for */
     typ_entry_view(

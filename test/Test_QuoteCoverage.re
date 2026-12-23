@@ -70,6 +70,10 @@ let coverage: Exp.cls => coverage =
   | TupleExtension => Sample("(a = 1) ... %%")
   | Tuple => Sample("(%%, 2)")
   | Dot => Sample("(a = %%).a")
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember =>
+    Exempt("a class statics gives a dot or its label, not a term form")
   | Var => Sample("string_of_int")
   | Let => Sample("let y = %% in y")
   | Bind => Sample("do x <- %% in x")

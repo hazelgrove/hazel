@@ -112,14 +112,14 @@ defaults (which would slow down regular CI/dev runs).
 Other useful QCheck env vars:
 
 - `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
-  `run_node.sh` sets it to 42 if it is unset. Each process prints the seed when
-  it starts.
+  `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
+  draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
 
-### 5. The Weekly Extended Run
+### 5. The Nightly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -129,9 +129,9 @@ QCHECK_LONG_FACTOR=100 make ci-extended
 ```
 
 runs every property a hundred times over. The `Extended Tests` workflow
-(`.github/workflows/extended-tests.yml`) does exactly that against `dev` every
-Sunday — long enough to turn a property that fails on one seed in a few hundred
-into one you can actually see.
+(`.github/workflows/extended-tests.yml`) runs it against `dev` every night with
+four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
+counterexamples are looked for, since Full tests keeps the fixed seed.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
 properties scale; the other `Slow`-tagged tests and the three "stats only"
@@ -140,10 +140,9 @@ the factor on top of that constant, and so falls well short of N times the
 normal suite at factor N. To size a factor against a time budget, time the
 suite at two factors and divide the difference by the gap between them.
 
-It fixes the seed rather than letting QCheck pick one, and prints the whole
-`QCHECK_*` command to the run's job summary, so a failure there reproduces
-locally verbatim. It gates nothing; a red run is a bug report, not a broken
-build.
+It gates nothing; a red run is a bug report, not a broken build. Each failing
+property gets an issue of its own, with later failures as comments, giving the
+seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
@@ -244,3 +243,75 @@ how to accept a deliberate change, including the advisory **Performance report**
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
 - The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (Fast checks) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
   Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
+
+### Module diagnostic contracts
+
+The part 1 module tests cover inspector/sidebar binding links, source diagnostic
+counts, CLI messages and original-source spans, and incremental annotation edits.
+The CLI tests run under `dune runtest`; to run just those tests:
+
+```sh
+dune build src/CLI/cli.bc.js
+python3 -m unittest discover -s test/cli -v
+```
+
+The alpha-renaming generator includes manifest signatures with internal member
+references and nested signatures. Member labels stay fixed during renaming.
+Run `./run_tests test 'Statics.AlphaRenaming'` without `-q` to include the property.
+
+### Type members at runtime
+
+Manifest type members survive elaboration and evaluation as inert module
+items. Their definitions are normalized in the lexical context at elaboration;
+sealing retains the signature's manifest types and hides unexported types (unless
+its hole permits extras). Runtime equality still compares only value members.
+
+`Evaluator.Modules` includes the stepper regression from PR #2493 comment
+7533270296, checks that every intermediate term is free of static errors, and
+checks its final result is `3`. A 500-case property checks the entire manifest
+interface after elaboration and every step, plus evaluator/stepper agreement.
+Additional checks cover visible type members, polymorphic instantiation,
+module-path definitions, sealing, and unchanged value equality.
+
+The statics properties distinguish synthesis from rechecking with an expectation:
+
+- Elaboration preserves the semantic type, including manifest members. It uses
+  `Typ.equal_up_to_aliases` because a nested `module` declaration elaborates to a
+  value binding; structural signature equality would reject that equivalent
+  interface. Seeds 1 and 42 pass (1,000 generated expressions each).
+- Subexpression rechecking under the same expectation excludes bare labels and multihole wrapper
+  types, but still traverses the expression children of multiholes. Their
+  elaboration can remove the wrapper or produce a sequence, so exact equality
+  of the wrapper's unknown type is outside this property's scope.
+  The label refactor (#2782–#2783) separately gives malformed labels their own
+  sort and keeps them out of expression evaluation; general expression
+  multihole elaboration remains unchanged there.
+  This separate, weaker property carries the recorded analytic expectation (for all
+  types, including numeric and sum types). It still compares `elab_syn_ty`,
+  rather than the type imposed by analysis. Numeric negation and sum-type
+  regressions pass with this context restored. Since `elab_syn_ty` itself can
+  depend on the expectation, this does not establish independent synthesis.
+  `RecursiveTypeEquality` compares normalized types as finite graphs, allowing
+  alpha-renaming, unused recursive binders, and recursive unfolding. It keeps
+  free variables, concrete types, and unknowns distinct; recursion-only cycles
+  compare only with other recursion-only cycles. Constructor and signature
+  member order is ignored, but member names and payloads must agree. The
+  recursive alias regressions now pass without changes to `resolve_vars`.
+  Seeds 1 and 42 previously failed on duplicate sum constructor names: rechecking drops
+  a duplicate entry that the parent-recorded type still contains. A reduced
+  case is `type t = + A(Int) + A(Bool) in fun A -> 1`; its function domain
+  changes from `Int -> (+ A(Int) + A(Bool))` to `Int -> (+ A(Int))`.
+  The recovery policy is tracked in [#3034](https://github.com/hazelgrove/hazel/issues/3034).
+  A disabled deterministic regression retains the unfiltered preservation
+  assertion. The active property temporarily discards whole programs carrying
+  `TypDuplicateConstructor`; other static errors remain in scope. Equality and
+  production behavior are unchanged. With this restriction, seeds 1 and 42
+  both pass (10,000 accepted cases each).
+
+- The original synthesis-only property is retained but disabled, with a note
+  explaining the numeric-negation and sum-constructor dependencies. It rechecks
+  with the recorded context but no analytic expectation; the elaborated term
+  would need to retain enough information to synthesize its type independently.
+
+The older unreduced invalid-`y` report has not been classified. Passing these
+samples does not establish a general preservation theorem.

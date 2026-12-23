@@ -260,35 +260,196 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
               TupLabel(l, inner') |> DHExp.fresh,
             ),
           );
-    | (Module(items), Sig(sig_items)) when Mod.is_value_shape(items) =>
-      /* Sealing: keep the signature's value members, in signature order,
-         ascribing each to its declared type with the signature's own type
-         members substituted: a manifest member by its definition, an
-         abstract one by `?` (abstract types have no runtime content, so the
-         cast is a no-op). A member the module lacks leaves the ascription
-         stuck; statics has already marked it. */
+    | (Module(items), Sig(s)) =>
+      /* Sealing: keep the signature's type members, then the module's other
+         type items a hole item in the signature lets it keep, then the
+         signature's value members, in signature order, ascribing each to
+         its declared type, and, when a hole item in the signature could
+         declare them, the module's other value members as they are. A module still evaluating leaves the ascription stuck. A
+         member the module lacks is a hole: statics allows that only when a
+         hole item stands in for it. */
       let members =
-        Typ.sig_members_closed(sig_items)
-        |> List.filter_map(~f=((m: Sig.member, ty)) =>
+        Typ.sig_members(s)
+        |> List.filter_map(~f=(m: Sig.member) =>
              switch (m) {
-             | Val(x, _) => Some((x, ty))
+             | Val(x, ty) => Some((x, ty))
              | TypeManifest(_)
              | TypeAbstract(_) => None
              }
-           )
-        /* Last declaration of a name wins. */
-        |> List.rev
-        |> Util.ListUtil.dedup_f(((x, _), (y, _)) => String.equal(x, y))
+           );
+      /* A type item sealing drops, one shadowed by a later item of its name
+         or one the signature neither declares nor lets a hole item keep, is
+         replaced in later items by its definition, so the sealed module
+         mentions no type it does not bind, and a member of the same name
+         placed first cannot capture a mention. */
+      let is_type_member = name =>
+        List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
+          switch (m) {
+          | TypeManifest(member, _)
+          | TypeAbstract(member) => String.equal(member, name)
+          | Val(_) => false
+          }
+        );
+      let type_name = (item: Mod.t) =>
+        switch (item.term) {
+        | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
+        | ModType(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModVal(_) => None
+        };
+      let kept_type = (i, name) =>
+        !
+          List.existsi(items, ~f=(j, later) =>
+            j > i
+            && Option.equal(String.equal, type_name(later), Some(name))
+          )
+        && (is_type_member(name) || Sig.has_hole_item(Sig.items(s)));
+      let substituted = () =>
+        List.foldi(
+          items,
+          ~init=([], []),
+          ~f=(i, (items, dropped), item: Mod.t) => {
+            let in_typ = ty =>
+              List.fold(dropped, ~init=ty, ~f=(ty, (tp, def)) =>
+                Typ.subst(def, tp, ty)
+              );
+            let in_exp = d =>
+              List.fold(dropped, ~init=d, ~f=(d, (tp, def)) =>
+                DHExp.ty_subst(~into_closures=true, def, tp, d)
+              );
+            switch (item.term) {
+            | ModType(tp, ty) =>
+              let def = in_typ(ty);
+              let dropped =
+                List.filter(dropped, ~f=((tp', _)) =>
+                  !
+                    Option.equal(
+                      TyVar.equal,
+                      TPat.tyvar_of_utpat(tp'),
+                      TPat.tyvar_of_utpat(tp),
+                    )
+                );
+              let dropped =
+                switch (type_name(item)) {
+                | Some(name) when !kept_type(i, name) => [
+                    /* Mentions name the item by its site. */
+                    (
+                      TPat.rename(
+                        Typ.named_at(
+                          TyVar.of_written(name),
+                          TPat.rep_id(tp),
+                        ),
+                        tp,
+                      ),
+                      def,
+                    ),
+                    ...dropped,
+                  ]
+                | Some(_)
+                | None => dropped
+                };
+              (
+                [
+                  {
+                    ...item,
+                    term: (ModType(tp, def): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              );
+            | ModVal(x, d) => (
+                [
+                  {
+                    ...item,
+                    term: (ModVal(x, in_exp(d)): TermBase.mod_term),
+                  },
+                  ...items,
+                ],
+                dropped,
+              )
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModExp(_)
+            | ModuleMod(_) => ([item, ...items], dropped)
+            };
+          },
+        )
+        |> fst
         |> List.rev;
+      /* Substitution keeps each item's kind, so whether the module is a
+         value is read before it: a module still evaluating is not walked. */
       let picked =
-        members
-        |> List.map(~f=((x, ty)) =>
-             Mod.modval_lookup(items, x)
-             |> Option.map(~f=v =>
-                  Mod.fresh(ModVal(x, recur(Asc(v, ty) |> DHExp.fresh)))
-                )
-           )
-        |> Option.all;
+        switch (Mod.value_bindings(items)) {
+        | None => None
+        | Some(_) =>
+          let items = substituted();
+          Mod.value_bindings(items)
+          |> Option.map(~f=bindings => {
+               let declared =
+                 members
+                 |> List.map(~f=((x, ty)) => {
+                      let d =
+                        switch (
+                          Util.ListUtil.assoc_opt_by(
+                            String.equal,
+                            x,
+                            bindings,
+                          )
+                        ) {
+                        | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                        | None => DHExp.fresh(EmptyHole)
+                        };
+                      Mod.fresh(ModVal(x, d));
+                    });
+               let undeclared =
+                 Sig.has_hole_item(Sig.items(s))
+                   ? bindings
+                     |> List.filter(~f=((x, _)) =>
+                          !
+                            List.exists(
+                              ~f=((y, _)) => String.equal(x, y),
+                              members,
+                            )
+                        )
+                     |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
+                   : [];
+               let type_members =
+                 Typ.sig_members(s)
+                 |> List.filter_map(~f=(m: Sig.member) =>
+                      switch (m) {
+                      | TypeManifest(name, ty) =>
+                        Some(
+                          Mod.fresh(
+                            ModType(
+                              TPat.fresh(Var(TyVar.of_written(name))),
+                              ty,
+                            ),
+                          ),
+                        )
+                      /* an abstract member has no runtime content */
+                      | TypeAbstract(_)
+                      | Val(_) => None
+                      }
+                    );
+               let extra_types =
+                 List.filteri(items, ~f=(i, item) =>
+                   switch (type_name(item)) {
+                   | Some(name) =>
+                     kept_type(i, name) && !is_type_member(name)
+                   | None => false
+                   }
+                 );
+               type_members @ extra_types @ declared @ undeclared;
+             });
+        };
       switch (picked) {
       | Some(items') =>
         Some(
@@ -346,7 +507,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(_, t')) =>
       let new_ty: Typ.t =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(tyvar) => Var(tyvar) |> Typ.temp
@@ -357,7 +518,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           TypFun(
             tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
+            recur(Asc(body, Typ.open_with(new_ty, t')) |> DHExp.fresh),
             name,
           )
           |> DHExp.fresh,
