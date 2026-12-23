@@ -150,6 +150,15 @@ let transition_str = (t: Util.MenuListener.transition): string =>
   | Ignore => "ignore"
   };
 
+let column_menu = (name: string): Util.MenuListener.owner => {
+  menu_class: "column-menu",
+  name,
+};
+let sample_menu: Util.MenuListener.owner = {
+  menu_class: "sample-context-menu",
+  name: "",
+};
+
 let check_transition = (msg, ~active, ~owner, ~menu_open, expected) =>
   check(
     string,
@@ -168,14 +177,14 @@ let listener_tests = [
       check_transition(
         "none active",
         ~active=None,
-        ~owner="a",
+        ~owner=column_menu("a"),
         ~menu_open=true,
         "activate",
       );
       check_transition(
         "another active",
-        ~active=Some("b"),
-        ~owner="a",
+        ~active=Some(column_menu("b")),
+        ~owner=column_menu("a"),
         ~menu_open=true,
         "activate",
       );
@@ -187,15 +196,15 @@ let listener_tests = [
     () => {
       check_transition(
         "still open",
-        ~active=Some("a"),
-        ~owner="a",
+        ~active=Some(column_menu("a")),
+        ~owner=column_menu("a"),
         ~menu_open=true,
         "refresh",
       );
       check_transition(
         "closed",
-        ~active=Some("a"),
-        ~owner="a",
+        ~active=Some(column_menu("a")),
+        ~owner=column_menu("a"),
         ~menu_open=false,
         "deactivate",
       );
@@ -209,15 +218,15 @@ let listener_tests = [
     () => {
       check_transition(
         "other owner open",
-        ~active=Some("live"),
-        ~owner="preview",
+        ~active=Some(column_menu("live")),
+        ~owner=column_menu("preview"),
         ~menu_open=false,
         "ignore",
       );
       check_transition(
         "nothing open",
         ~active=None,
-        ~owner="preview",
+        ~owner=column_menu("preview"),
         ~menu_open=false,
         "ignore",
       );
@@ -229,7 +238,7 @@ let listener_tests = [
    item (Drop Column). Effects are strings. */
 let open_column_menu = (~owner) => {
   let s = Util.MenuListener.State.create();
-  let _: Util.MenuListener.transition =
+  let _: (Util.MenuListener.transition, option(unit => string)) =
     Util.MenuListener.State.sync(
       s,
       ~now=0.0,
@@ -243,14 +252,63 @@ let open_column_menu = (~owner) => {
 
 let effect = option(string);
 
+/* Render a menu's owner; what this closes. */
+let render = (s, ~owner: Util.MenuListener.owner, ~menu_open) =>
+  Util.MenuListener.State.sync(
+    s,
+    ~now=0.0,
+    ~owner,
+    ~menu_open,
+    ~on_close=() => "close " ++ owner.menu_class ++ " " ++ owner.name,
+    ~handle_key=None,
+  )
+  |> snd;
+
 let state_tests = [
+  test_case(
+    "menu listener: a menu that opens closes the one open, of any kind",
+    `Quick,
+    () =>
+    List.iter(
+      [column_menu("t2"), sample_menu],
+      ~f=owner => {
+        let s = Util.MenuListener.State.create();
+        let close = render(s, ~owner=column_menu("t1"), ~menu_open=true);
+        check(bool, "nothing to close", true, Option.is_none(close));
+        let close = render(s, ~owner, ~menu_open=true);
+        /* the first is still open until its close effect has run */
+        let again = render(s, ~owner=column_menu("t1"), ~menu_open=true);
+        check(bool, "the first can't win back", true, Option.is_none(again));
+        check(
+          effect,
+          "closes the first",
+          Some("close column-menu t1"),
+          Option.map(close, ~f=close => close()),
+        );
+        check(
+          bool,
+          "the second is the one open",
+          true,
+          Poly.equal(Util.MenuListener.State.owner(s), Some(owner)),
+        );
+        let _ = render(s, ~owner=column_menu("t1"), ~menu_open=false);
+        check(
+          effect,
+          "the first opens again, and closes the second",
+          Some("close " ++ owner.menu_class ++ " " ++ owner.name),
+          render(s, ~owner=column_menu("t1"), ~menu_open=true)
+          |> Option.map(~f=close => close()),
+        );
+      },
+    )
+  ),
   /* Many mode keys the live table by sample; switching to One renders the
      same table under the probe's key, which never deactivates the old one. */
   test_case(
     "menu listener: a click outside lets go even if the owner's key changes",
     `Quick,
     () => {
-      let s = open_column_menu(~owner="p-s0");
+      let s = open_column_menu(~owner=column_menu("p-s0"));
       check(
         effect,
         "click outside closes",
@@ -264,7 +322,7 @@ let state_tests = [
       check_transition(
         "renders as One",
         ~active=Util.MenuListener.State.owner(s),
-        ~owner="p",
+        ~owner=column_menu("p"),
         ~menu_open=false,
         "ignore",
       );
@@ -280,7 +338,7 @@ let state_tests = [
     "menu listener: a menu that left the page is dropped on the next key",
     `Quick,
     () => {
-      let s = open_column_menu(~owner="p");
+      let s = open_column_menu(~owner=column_menu("p"));
       check(
         effect,
         "menu gone",
@@ -288,10 +346,10 @@ let state_tests = [
         Util.MenuListener.State.key(s, ~menu_in_dom=() => false, "Enter"),
       );
       check(
-        option(string),
+        bool,
         "no owner",
-        None,
-        Util.MenuListener.State.owner(s),
+        true,
+        Option.is_none(Util.MenuListener.State.owner(s)),
       );
       check(
         effect,
@@ -305,7 +363,7 @@ let state_tests = [
     "menu listener: the opening click doesn't close the menu",
     `Quick,
     () => {
-      let s = open_column_menu(~owner="p");
+      let s = open_column_menu(~owner=column_menu("p"));
       check(
         effect,
         "within grace",
@@ -328,7 +386,7 @@ let state_tests = [
     "menu listener: an outside click after unmount skips the close effect",
     `Quick,
     () => {
-      let s = open_column_menu(~owner="p");
+      let s = open_column_menu(~owner=column_menu("p"));
       check(
         effect,
         "no close effect",
@@ -340,10 +398,10 @@ let state_tests = [
         ),
       );
       check(
-        option(string),
+        bool,
         "no owner",
-        None,
-        Util.MenuListener.State.owner(s),
+        true,
+        Option.is_none(Util.MenuListener.State.owner(s)),
       );
     },
   ),

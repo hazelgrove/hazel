@@ -3,9 +3,10 @@
    click outside any element with `Config.menu_class` and on window blur,
    and can route keys to the menu and keep its selection scrolled into view.
 
-   Each instance owns its own state, so several menus can be wired up
-   independently. One instance serves several owners (the column menu of each
-   table on the page): `sync` says whose menu it is about. */
+   Each kind of menu is an instance, which serves several owners (the column
+   menu of each table on the page): `sync` says whose menu it is about. All
+   instances on a page share its state, so that one menu is open at a time:
+   opening one closes the other, whoever owns it. */
 
 module Effect = Bonsai.Effect;
 
@@ -22,6 +23,12 @@ module type Config = {
   let close_on_scroll: bool;
 };
 
+/* A menu: the kind, and which rendering of that kind. */
+type owner = {
+  menu_class: string,
+  name: string,
+};
+
 /* What one `sync` call does, given the owner whose menu is active. */
 type transition =
   | Activate
@@ -29,24 +36,26 @@ type transition =
   | Deactivate
   | Ignore;
 let transition:
-  (~active: option(string), ~owner: string, ~menu_open: bool) => transition;
+  (~active: option(owner), ~owner: owner, ~menu_open: bool) => transition;
 
-/* An instance's state, apart from the DOM. `'e` is the effect type. */
+/* A page's state, apart from the DOM. `'e` is the effect type. */
 module State: {
   type t('e);
   let create: unit => t('e);
   /* Whose menu is open. */
-  let owner: t('e) => option(string);
+  let owner: t('e) => option(owner);
+  /* Also gives the effect that closes the menu this one replaces. Until that
+     is run, the replaced menu may still be rendered open: that is ignored. */
   let sync:
     (
       t('e),
       ~now: float,
-      ~owner: string,
+      ~owner: owner,
       ~menu_open: bool,
       ~on_close: unit => 'e,
       ~handle_key: option(string => option('e))
     ) =>
-    transition;
+    (transition, option(unit => 'e));
   /* An outside click or blur: the effect that closes the open menu. None
      right after opening, or if the menu has left the DOM. */
   let close:
@@ -69,4 +78,21 @@ module type S = {
     unit;
 };
 
-module Make: (Config) => S;
+/* The state and the listeners that the menus of a page share. */
+module type Page = {
+  let sync:
+    (
+      ~config: (module Config),
+      ~name: string,
+      ~menu_open: bool,
+      ~on_close: unit => Effect.t(unit),
+      ~handle_key: option(string => option(Effect.t(unit)))
+    ) =>
+    transition;
+};
+/* A page of its own, for tests. */
+module MkPage: () => Page;
+/* Hazel's page. */
+module App: Page;
+
+module Make: (Page, Config) => S;
