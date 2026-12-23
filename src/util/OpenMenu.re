@@ -101,7 +101,7 @@ let close = (owner: owner): Effect.t(unit) => update(owner, Close);
 let close_undrawn = (): unit =>
   switch (current^) {
   | Some(({ element, _ }, _))
-      when Option.is_none(JsUtil.get_elem_by_id_opt(element)) =>
+      when Option.is_none(JsUtil.get_elem_in_selected_cell(element)) =>
     current := None
   | Some(_)
   | None => ()

@@ -535,7 +535,7 @@ let direction_from_elem =
 
 let direction_from_id =
     (~menu_height: float, ~menu_width: float, id): open_direction => {
-  switch (JsUtil.get_elem_by_id_opt(id)) {
+  switch (JsUtil.get_elem_in_selected_cell(id)) {
   | Some(elem) => direction_from_elem(~menu_height, ~menu_width, elem)
   | None => {
       vertical: `Down,

@@ -158,6 +158,77 @@ let floating_tests = [
   ),
 ];
 
+/* Two cells of an exercise that draw one probe, each with an element of the
+   same id: `getElementById` gives the upper one's, and so does a selector that
+   doesn't name the selected cell, which is the lower one. */
+let in_lower_cell = (f: unit => 'a): 'a => {
+  let box = (top, bottom) =>
+    Js.Unsafe.fun_call(
+      Js.Unsafe.eval_string(
+        {|((top, bottom) => ({getBoundingClientRect: () => ({left: 0, right: 1000, top, bottom})}))|},
+      ),
+      [|
+        Js.Unsafe.inject(Js.float(top)),
+        Js.Unsafe.inject(Js.float(bottom)),
+      |],
+    );
+  let main = box(0., 800.);
+  let upper = box(100., 120.);
+  let lower = box(760., 780.);
+  with_props(
+    document(),
+    [
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            String.equal(Js.to_string(id), "main") ? main : upper
+          ),
+        ),
+      ),
+      (
+        "querySelector",
+        Js.Unsafe.inject(
+          Js.wrap_callback(selector =>
+            String.is_substring(
+              Js.to_string(selector),
+              ~substring=".code-editor.selected",
+            )
+              ? lower : upper
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let cell_tests = [
+  test_case(
+    "a menu opens the way there is room for in its own cell", `Quick, () =>
+    in_lower_cell(() => {
+      let up = (msg, dir: Util.Menu.open_direction) =>
+        check(
+          bool,
+          msg,
+          true,
+          switch (dir.vertical) {
+          | `Up => true
+          | `Down => false
+          },
+        );
+      up(
+        "a column's",
+        Util.Menu.direction_from_id(
+          ~menu_height=200.,
+          ~menu_width=180.,
+          "button",
+        ),
+      );
+    })
+  ),
+];
+
 /* --- MenuListener --- */
 
 /* A menu listener with its document, as a fresh page would have. The menu's
@@ -200,7 +271,11 @@ let with_listener = (f: listener => unit): unit => {
       Js.Unsafe.inject(
         Js.wrap_callback(selector =>
           present^
-          || !String.is_substring(Js.to_string(selector), ~substring="'menu'")
+          || !
+               String.is_substring(
+                 Js.to_string(selector),
+                 ~substring="'menu'",
+               )
             ? Js.some(Js.Unsafe.obj([||])) : Js.null
         ),
       ),
@@ -392,11 +467,10 @@ let open_menu_tests = [
             OpenMenu.press();
             run(OpenMenu.close(other));
             run(OpenMenu.toggle(other));
-            shows("a press that closed it doesn't open it", [
-              false,
-              false,
-              false,
-            ]);
+            shows(
+              "a press that closed it doesn't open it",
+              [false, false, false],
+            );
             OpenMenu.press();
             run(OpenMenu.toggle(other));
             shows("the next press does", [false, false, true]);
@@ -471,5 +545,5 @@ let window_tests = [
 
 let tests = (
   "FloatingMenus",
-  floating_tests @ listener_tests @ open_menu_tests @ window_tests,
+  floating_tests @ cell_tests @ listener_tests @ open_menu_tests @ window_tests,
 );

@@ -534,7 +534,11 @@ let element_id = "editor-context-menu";
 let get_direction =
     (point: Point.t, font_metrics: FontMetrics.t): Menu.open_direction => {
   let container_opt =
-    try(Some(JsUtil.get_elem_by_selector(".code-container"))) {
+    try(
+      Some(
+        JsUtil.get_elem_by_selector(".code-editor.selected .code-container"),
+      )
+    ) {
     | _ => None
     };
   switch (container_opt) {

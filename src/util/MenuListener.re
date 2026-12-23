@@ -286,8 +286,7 @@ module MkPage = () : Page => {
                 ),
             );
           switch (State.owner(state)) {
-          | Some(owner) when !owned_by(owner) =>
-            execute_close()
+          | Some(owner) when !owned_by(owner) => execute_close()
           | Some(_)
           | None => ()
           };
@@ -441,13 +440,7 @@ module Make = (P: Page, C: Config) => {
       )
       : unit =>
     switch (
-      P.sync(
-        ~config=(module C),
-        ~owner,
-        ~menu_open,
-        ~on_close,
-        ~handle_key,
-      )
+      P.sync(~config=(module C), ~owner, ~menu_open, ~on_close, ~handle_key)
     ) {
     | Activate
     | Refresh when C.scroll_into_view => scroll_selected_into_view(owner)
