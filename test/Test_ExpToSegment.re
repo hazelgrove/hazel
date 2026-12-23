@@ -1727,6 +1727,25 @@ let roundtrip_projector_tests = (
    the identity on it: text always; tile ids only for hole-free renders
    (explicit-hole tiles print back as grout — audit class A4, hole
    flavor not yet in terms). */
+/* printed_term has every parenthesis that its text has, so that it, or a part
+   of it, can be printed in turn. */
+let printed_term_prints_alike = {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  let text = exp =>
+    ExpToSegment.exp_to_segment(~settings, exp)
+    |> Printer.of_segment(~holes="?");
+  QCheck.Test.make(
+    ~name="printing printed_term gives the same text",
+    ~count=500,
+    QCheck_Util.arb_exp_full(),
+    exp =>
+    String.equal(
+      text(exp),
+      text(ExpToSegment.printed_term(~settings, exp)),
+    )
+  );
+};
+
 let arb_segment_fixpoint =
   QCheck.Test.make(
     ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
@@ -1830,6 +1849,7 @@ let arb_perturbed_fixpoint =
 let property_tests = (
   "Round-Trip: Property",
   [
+    QCheck_alcotest.to_alcotest(printed_term_prints_alike),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
   ],

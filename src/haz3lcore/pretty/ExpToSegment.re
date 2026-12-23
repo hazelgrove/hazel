@@ -724,8 +724,9 @@ let rec parenthesize =
   | HintedTest(e, hint) =>
     HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
   | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
+    /* Nothing needs parentheses right inside a pair: a MultiHole, which
+       takes them at every precedence, would gain a pair by each printing. */
+    Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2) =>
@@ -831,11 +832,8 @@ and parenthesize_pat =
   | Wild => pat
   | ExplicitNonlabel => pat
   | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
+    /* as for expressions */
+    Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
@@ -922,11 +920,8 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    Parens(
-      parenthesize_typ(~already_paren=true, t)
-      |> paren_typ_at(Precedence.min),
-    )
-    |> rewrap
+    /* as for expressions; a Sum, too, takes them at every precedence */
+    Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
@@ -1965,9 +1960,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let mk_form = (~sort=Sort.Exp, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (exp |> Exp.term_of) {
-  // Assume these have been removed by the parenthesizer
-  | DynamicErrorHole(_)
-  | Filter(Residue(_), _) => failwith("printing these not implemented yet")
+  /* The parenthesizer removes these, but for those inside a module, which it
+     leaves as it is */
+  | DynamicErrorHole(e, _)
+  | Filter(Residue(_), e) => go(e)
   | Filter(Filter({ pat, act }), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
@@ -3725,17 +3721,20 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+let printed_term =
+    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Exp.t =>
+  exp
+  |> Exp.written_apart
+  |> parenthesize(
+       ~parenthesization=settings.parenthesization,
+       ~already_paren,
+       ~show_filters=settings.show_filters,
+       ~show_ascriptions=settings.show_ascriptions,
+     );
+
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
-  let exp =
-    exp
-    |> Exp.written_apart
-    |> parenthesize(
-         ~parenthesization=settings.parenthesization,
-         ~already_paren,
-         ~show_filters=settings.show_filters,
-         ~show_ascriptions=settings.show_ascriptions,
-       );
+  let exp = printed_term(~already_paren, ~settings, exp);
   let p = exp_to_pretty(~settings, exp);
   p
   |> PrettySegment.select
