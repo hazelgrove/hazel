@@ -402,7 +402,7 @@ let somewhere = (holds: t => bool): (t => bool) => {
 };
 
 /* The free variables of [ty], each once. They are kept for each object of the
-   forms that can be large, so what substitutes for a variable can leave alone
+   forms that can hold one twice, so what substitutes for a variable can leave alone
    the parts it is not in. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
   let table = TypHash.table();
@@ -427,12 +427,15 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
         without(TPat.tyvars_of(tp), of_parts(ty))
       )
     | Prod(_)
-    | Sum(_) => TypHash.find_or_add(table, ty, () => of_parts(ty))
+    | Sum(_)
+    | Arrow(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdExtension(_) => TypHash.find_or_add(table, ty, () => of_parts(ty))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
-    | Arrow(_)
     | ExplicitNonlabel
     | Label(_)
     | TupLabel(_)
@@ -440,9 +443,6 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
     | Projector(_)
     | ProofOf(_)
     | ProdProjection(_)
-    | ProdExtension(_)
-    | TypParamAp(_)
-    | TypTuple(_)
     | Sig(_) => of_parts(ty)
     };
   (~bound=[], ty) => without(bound, free(ty));
@@ -561,6 +561,10 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       switch (term) {
       | Prod(_)
       | Sum(_)
+      | Arrow(_)
+      | TypParamAp(_)
+      | TypTuple(_)
+      | ProdExtension(_)
       | Rec(_)
       | Poly(_)
       | TypAbs(_) when !List.mem(free_vars(ty), str, ~equal=TyVar.equal) => ty
@@ -2433,6 +2437,10 @@ and normalize =
   switch (term_of(ty)) {
   | Prod(_)
   | Sum(_)
+  | Arrow(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProdExtension(_)
   | Rec(_)
   | Poly(_)
   | TypAbs(_) =>
@@ -2445,16 +2453,12 @@ and normalize =
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
-  | Arrow(_)
   | ExplicitNonlabel
   | Label(_)
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | ProdProjection(_)
-  | ProdExtension(_)
-  | TypParamAp(_)
-  | TypTuple(_)
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
@@ -3238,21 +3242,15 @@ let argument_group = (slots: list(t)): t =>
 let parameter_matters = (used: usage, i: int): bool =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
 
-/* The types [ty] is made of, itself included, counted no further than [limit],
-   and one object once, wherever it is. */
+/* The types [ty] is made of, itself included, counted no further than [limit].
+   One object in many places counts at each: this is for arguments that grow,
+   and whatever goes through them is to end soon after the count does. */
 let size_up_to = (limit: int, ty: t): int => {
   let count = ref(0);
-  let seen = TypHash.table();
   let rec go = ty =>
     if (count^ < limit) {
-      TypHash.find_or_add(
-        seen,
-        ty,
-        () => {
-          count := count^ + 1;
-          List.iter(parts(ty), ~f=go);
-        },
-      );
+      count := count^ + 1;
+      List.iter(parts(ty), ~f=go);
     };
   go(ty);
   count^;
@@ -3319,7 +3317,8 @@ type question =
    written and 32,768 to walk through. With each pair settled once, the work is
    in proportion to what is written.
 
-   That two types do not meet holds for good. That they do may rest on a pair
+   That two types do not meet holds for good, unless the limit was met on the
+   way, which [given_up] counts. That they do may rest on a pair
    that is still only assumed to. [resting] are the questions so answered, the
    latest first: they are gone through again when that pair is settled.
 
@@ -3330,6 +3329,7 @@ type known = {
   settled: Hashtbl.t(question, option(met)),
   mutable resting: list(question),
   mutable steps: int,
+  mutable given_up: int,
   usages: Hashtbl.t(TypHash.t, usage),
 };
 
@@ -3505,6 +3505,11 @@ and meet_terms =
   };
   let made = Option.map(~f=whole);
   let first = Some(is_first(ty1));
+  let give_up = () => {
+    let known = Lazy.force(known);
+    known.given_up = known.given_up + 1;
+    None;
+  };
   /* The meet of two types that these stand for, or reduce to. */
   let of_reducts = (ty1', ty2') => part(ty1', ty2') |> made;
 
@@ -3526,8 +3531,11 @@ and meet_terms =
         })
       | Some(None) => None
       | None =>
+        let given_up = known.given_up;
         let met = answer();
-        Hashtbl.set(known.settled, ~key=question, ~data=met);
+        if (Option.is_some(met) || known.given_up == given_up) {
+          Hashtbl.set(known.settled, ~key=question, ~data=met);
+        };
         if (Option.exists(met, ~f=met => met.on < on_nothing)) {
           known.resting = [question, ...known.resting];
         };
@@ -3646,8 +3654,8 @@ and meet_terms =
           )
         );
       };
-      if (work^ <= 0 || growing > max_growing_calls) {
-        None;
+      if (growing > 0 && (work^ <= 0 || growing > max_growing_calls)) {
+        give_up();
       } else {
         /* As a [call], so that no argument grows for nothing. */
         let unfolded = (call, ty) =>
@@ -3748,9 +3756,9 @@ and meet_terms =
   /* The meet of the arguments of two uses of recursive functions that meet. If a
      parameter matters to both, its arguments have to meet. If only to one, the
      other has a `?` where that one uses it, and the meet its argument. If to
-     neither, the types are the same whatever the arguments are, so those cannot
-     keep them from meeting: such a pair meets if it can, and is `?` if not, in
-     either order of the two. */
+     neither, the types are the same whatever the arguments are, and no time is
+     spent on those: two that are the same are kept, a `?` gives way to the
+     other, and any other two become `?`, in either order. */
   let part_of_args = (fn1, fn2, args1, args2): option(list(t)) => {
     let (used1, used2) = (usage(fn1), usage(fn2));
     let rec go = (i, args1, args2) =>
@@ -3775,17 +3783,28 @@ and meet_terms =
                 left: same(slot1, slot2),
               })
             | (false, false) =>
-              switch (meet(ctx, slot1, slot2)) {
-              | Some(met) when met.on == on_nothing && !met.blocked =>
-                Some(met)
-              | Some(_)
-              | None =>
-                Some({
-                  ...is_first(Unknown(Internal) |> temp),
-                  left: is_unknown(slot1),
-                  right: is_unknown(slot2),
-                })
-              }
+              let (left, right) = (is_unknown(slot1), is_unknown(slot2));
+              Some(
+                if (same(slot1, slot2)) {
+                  is_first(slot1);
+                } else if (right) {
+                  {
+                    ...is_first(slot1),
+                    right: false,
+                  };
+                } else if (left) {
+                  {
+                    ...is_first(slot2),
+                    left: false,
+                  };
+                } else {
+                  {
+                    ...is_first(Unknown(Internal) |> temp),
+                    left: false,
+                    right: false,
+                  };
+                },
+              );
             };
           note(met);
           met.ty;
@@ -3872,7 +3891,7 @@ and meet_terms =
   };
   let answer = () =>
     switch (term_of(ty1), term_of(ty2)) {
-    | _ when growing > 0 && work^ <= 0 => None
+    | _ when growing > 0 && work^ <= 0 => give_up()
     | (_, Parens(ty2))
     | (_, Projector(_, ty2)) => meet(ctx, ty1, ty2)
     | (Parens(ty1), _)
@@ -4029,38 +4048,7 @@ and meet_terms =
     | (ExplicitNonlabel, _) => None
     | (Sig(_), _) => None
     };
-  /* A type that stands for a larger one: a name, or an application, which
-     reduce or unfold. */
-  let stands_for_more = ty =>
-    switch (term_of(ty)) {
-    | Var(name) => is_alias(name)
-    | TypParamAp(_)
-    | Rec(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    /* Where no name is left, as in a running program, one object can be in many
-       places. */
-    | Prod(_)
-    | Sum(_) => true
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    | Sig(_) => false
-    };
-  is_unknown(ty1)
-  || is_unknown(ty2)
-  || !(stands_for_more(ty1) || stands_for_more(ty2))
+  is_unknown(ty1) || is_unknown(ty2)
     ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
 };
 
@@ -4072,6 +4060,7 @@ let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
         settled: Hashtbl.Poly.create(),
         resting: [],
         steps: 0,
+        given_up: 0,
         usages: Hashtbl.Poly.create(),
       }),
     ~assumed=[],

@@ -500,10 +500,28 @@ let record = (name, last) =>
          )
        ),
      );
+let functions = (name, last) =>
+  Printf.sprintf("type %s0 = %s", name, last)
+  ++ String.concat(
+       List.init(30, ~f=k =>
+         Printf.sprintf(
+           "; type %s%d = %s%d -> %s%d",
+           name,
+           k + 1,
+           name,
+           k,
+           name,
+           k,
+         )
+       ),
+     );
 let large_types =
   String.concat(
     ~sep="; ",
     [
+      functions("F", "Int"),
+      functions("G", "?"),
+      functions("H", "Bool"),
       record("T", "Int"),
       record("V", "Int"),
       record("U", "?"),
@@ -539,14 +557,17 @@ let large = (name, left, right, expected) =>
               ~with_=" in ",
             );
       let errors =
-        Test_Statics_FamilyMeet.errors(
+        /* Not by the editor's parser, which takes most of a minute for this. */
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(
           Printf.sprintf(
             "%s let x : %s = ? in let y : %s = x in 1",
             defs,
             left,
             right,
           ),
-        );
+        )
+        |> Test_Statics_Prelude.statics
+        |> Test_Statics_Prelude.errors;
       check(bool, name, expected, List.is_empty(errors));
     },
   );
@@ -676,6 +697,23 @@ let tests = (
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
       },
     ),
+    /* The arguments double at each step. This is to end, whatever the answer. */
+    test_case(
+      "arguments that double, and one definition far from the other",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            "type A(a, b) = + N + C((A(b, b) -> b)) + D(A(A(Int, a), A(b, b))) in type B(a, b) = + N + C((B(b, b) -> b)) + D((+ N + C((B(B(b, b), B(b, b)) -> B(b, b))) + D(B(B(Int, B(Int, a)), B(B(b, b), B(b, b)))))) in let x : (A(A(Int, Bool), Int), B(A(Int, Bool), Int)) = ? in 0",
+          );
+        check(
+          bool,
+          "the same in both orders",
+          Typ.is_consistent(ctx, left, right),
+          Typ.is_consistent(ctx, right, left),
+        );
+      },
+    ),
     /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
@@ -714,6 +752,8 @@ let tests = (
          [
            ("the same record", "T6", "T6", true),
            ("a record written twice", "T6", "V6", true),
+           ("functions of functions", "F30", "G30", true),
+           ("functions of functions, not of one type", "F30", "H30", false),
            ("a hole at the bottom", "T6", "U6", true),
            ("another type at the bottom", "T6", "W6", false),
            ("a recursive type with a record in it", "R(T6)", "S(U6)", true),
