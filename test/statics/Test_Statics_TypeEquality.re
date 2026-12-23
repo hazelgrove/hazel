@@ -407,6 +407,84 @@ let two_definitions = (~changes, rs): case => {
   };
 };
 
+/* [ty] with `?` for some of its parts. */
+let rec with_holes = (ty: typ, rs): typ => {
+  let go = ty => with_holes(ty, rs);
+  switch (ty) {
+  | _ when below(5, rs) == 0 => Hole
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => ty
+  | List(ty) => List(go(ty))
+  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
+  | Use(i, args) => Use(i, List.map(args, ~f=go))
+  };
+};
+
+/* Two type functions that are one but for `?`, which either can have where the
+   other uses a parameter or hands it on, at arguments that are alike but for
+   `?` and sometimes not alike. What each of the two says of a place is then not
+   what the other says, at one depth and not at another. */
+let two_with_holes = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let shared = n - 1;
+  let last = List.nth_exn(defs, shared);
+  let one = name => {
+    ...last,
+    body: {
+      let holes = ty => with_holes(ty, rs);
+      let rec renamed = ty =>
+        switch (ty) {
+        | Use(i, args) =>
+          Use(i == shared ? name : i, List.map(args, ~f=renamed))
+        | Int
+        | Bool
+        | Hole
+        | Param(_) => ty
+        | List(ty) => List(renamed(ty))
+        | Arrow(t1, t2) => Arrow(renamed(t1), renamed(t2))
+        | Tuple(tys) => Tuple(List.map(tys, ~f=renamed))
+        | Sum(entries) =>
+          Sum(
+            List.map(entries, ~f=((c, ty)) =>
+              (c, Option.map(ty, ~f=renamed))
+            ),
+          )
+        };
+      /* The definition itself stays a type former. */
+      switch (renamed(last.body)) {
+      | Sum(entries) =>
+        Sum(
+          List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=holes))),
+        )
+      | Tuple(tys) => Tuple(List.map(tys, ~f=holes))
+      | List(ty) => List(holes(ty))
+      | ty => ty
+      };
+    },
+  };
+  let args =
+    List.init(last.arity, ~f=_ => closed(List.take(defs, shared), rs));
+  let at = args =>
+    List.map(args, ~f=ty =>
+      switch (below(4, rs)) {
+      | 0 => Hole
+      | 1 => with_holes(ty, rs)
+      | _ => ty
+      }
+    );
+  {
+    defs: List.take(defs, shared) @ [one(shared), one(shared + 1)],
+    left: Use(shared, at(args)),
+    right: Use(shared + 1, at(args)),
+  };
+};
+
 let show_case = c =>
   Printf.sprintf(
     "%s\nreference: %s",
@@ -775,6 +853,47 @@ let tests = (
         );
       },
     ),
+    /* Both have `?` one step down, so nothing is known there: not the argument
+       that one of them is given here, and that the other hands on. */
+    test_case("the meet says no more than the two", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type A(a) = + N + C(a, A(?)) in type B(a) = + N + C(?, B(a)) in",
+            "A(Int)",
+            "B(Bool)",
+          ),
+          (
+            "type A(a, b) = + N + C(a, A(?, b)) in type B(a, b) = + N + C(?, B(b, ?)) in",
+            "A(Int, Int)",
+            "B(Bool, Int)",
+          ),
+          (
+            "type A(a) = + N + C(a, a) + D(?) in type B(a) = + N + C(a, ?) + D(B(a)) in",
+            "A(?)",
+            "B(Int)",
+          ),
+        ],
+        ~f=((defs, left, right)) => {
+          let (ctx, left, right) =
+            pair_of(
+              Printf.sprintf(
+                "%s let x : (%s, %s) = ? in 0",
+                defs,
+                left,
+                right,
+              ),
+            );
+          let met = (l, r) =>
+            Option.exists(
+              Typ.meet(ctx, l, r),
+              ~f=is_meet(ctx, left, right),
+            );
+          check(bool, defs, true, met(left, right));
+          check(bool, "swapped", true, met(right, left));
+        },
+      )
+    ),
     /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
@@ -807,6 +926,13 @@ let tests = (
     agrees(
       "one type written twice, and changed",
       two_definitions(~changes=true),
+    ),
+    agrees("two definitions with holes", two_with_holes),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "two definitions with holes, more",
+      two_with_holes,
     ),
     agrees(
       ~speed_level=`Slow,

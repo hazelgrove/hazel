@@ -555,6 +555,14 @@ only if a type former was matched in between, and as only contractive types
 unroll, one always was. Arguments that do not matter are left out when a pair
 is looked for, so that types that differ only there are found again.
 
+Before it unrolls two recursive functions, the meet compares their
+definitions, with one name for both. That decides functions whose arguments
+grow alike. It answers for the types at their arguments only if the meet of the
+definitions is one of the two, and the meet of the arguments is those of the
+same one. Any other meet of definitions can say more than the two types do:
+that of `F(a) = + N + C(a)` and `G(a) = + N + C(?)` has `a`, but `F(?)` and
+`G(Int)` both have `?` there.
+
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
 types count as different, though they may be the same. Issue #3384 says why

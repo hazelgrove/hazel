@@ -3283,11 +3283,17 @@ let max_growing_calls = 64;
    them, as written, and [right] that it is the second. [on]: the outermost of
    the pairs assumed to meet on the way here (see [assumed]) that this rests
    on, by its place. [blocked]: a projection from a type variable was taken for
-   `?`, which holds only until the variable is known. */
+   `?`, which holds only until the variable is known.
+
+   [is1] and [is2] say the same as [left] and [right] of the types themselves,
+   whatever they are written as: arguments that do not matter can differ, and
+   how a `?` came about. */
 type met = {
   ty: t,
   left: bool,
   right: bool,
+  is1: bool,
+  is2: bool,
   on: int,
   blocked: bool,
 };
@@ -3298,6 +3304,8 @@ let is_first = (ty: t): met => {
   ty,
   left: true,
   right: true,
+  is1: true,
+  is2: true,
   on: on_nothing,
   blocked: false,
 };
@@ -3443,6 +3451,7 @@ let rec meet_within =
     Some({
       ...is_first(ty2),
       left: false,
+      is1: false,
     })
   | (
       Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
@@ -3453,6 +3462,7 @@ let rec meet_within =
     Some({
       ...is_first(ty1),
       right: false,
+      is2: false,
     })
   /* Any other pair, whatever its forms, is for the general case. */
   | _ =>
@@ -3491,17 +3501,22 @@ and meet_terms =
 
   /* What the meets of the parts say of the whole. */
   let (left, right) = (ref(true), ref(true));
+  let (is1, is2) = (ref(true), ref(true));
   let on = ref(on_nothing);
   let blocked = ref(false);
   let forget = () => {
     left := true;
     right := true;
+    is1 := true;
+    is2 := true;
     on := on_nothing;
     blocked := false;
   };
   let note = (met: met) => {
     left := left^ && met.left;
     right := right^ && met.right;
+    is1 := is1^ && met.is1;
+    is2 := is2^ && met.is2;
     on := met.on < on^ ? met.on : on^;
     blocked := blocked^ || met.blocked;
   };
@@ -3517,6 +3532,8 @@ and meet_terms =
     ty: left^ ? ty1 : right^ ? ty2 : ty,
     left: left^,
     right: right^,
+    is1: is1^,
+    is2: is2^,
     on: on^,
     blocked: blocked^,
   };
@@ -3649,6 +3666,8 @@ and meet_terms =
         ty: Var(name) |> temp,
         left: as_both,
         right: as_both,
+        is1: as_both,
+        is2: as_both,
         on: List.length(assumed) - 1 - i,
         blocked: false,
       });
@@ -3745,15 +3764,30 @@ and meet_terms =
       };
     };
   };
-  /* Two recursive types by their definitions, as they are written: with one
-     name for both, what each says of itself is the same. It decides functions
-     whose arguments grow alike, as unfolding could not. */
+  /* Two recursive types by their definitions, as they are written, with one name
+     for both. It decides functions whose arguments grow alike, as unfolding
+     could not. None if the definitions do not meet, or their meet is neither.
+
+     CONDITION. The meet of two definitions holds at arguments only where it is
+     one of them, and the meet of the arguments is those of the same one. If
+     each place in F's definition says at least what that place in G's says, and
+     each argument of F at least what G's says, then F at its arguments says at
+     least what G does at its own, at every depth, as a recursive call is again
+     of such a pair. So the meet is F at its arguments. If each is the other,
+     both are one function, whose meet at two arguments is that at their meet.
+
+     Any other meet of definitions can say more than the two do. Where one uses
+     its parameter `a` and the other has `?`, the meet has `a`, but the meet of
+     F(?) and G(Int) has what F has, `?`. Where one calls itself at `?` and the
+     other at `a`, the arguments are alike here and not in the call. And where
+     one calls itself and the other has `?`, the meet calls itself, though that
+     place is only the one's. Such a pair has to be unfolded. */
   let by_definitions = (ty1: t, ty2: t): option(met) =>
     switch (term_of(ty1), term_of(ty2)) {
     | (Rec(tp1, body1), Rec(tp2, body2)) =>
       let (tp, body1, body2) =
         shared_binder(~apart=true, ctx, tp1, body1, tp2, body2);
-      let+ met =
+      let* met =
         meet_within(
           ~work,
           ~known,
@@ -3765,10 +3799,12 @@ and meet_terms =
           body1,
           body2,
         );
-      {
-        ...met,
-        ty: met.left ? ty1 : met.right ? ty2 : Rec(tp, met.ty) |> temp,
-      };
+      met.is1 || met.is2
+        ? Some({
+            ...met,
+            ty: met.left ? ty1 : met.right ? ty2 : Rec(tp, met.ty) |> temp,
+          })
+        : None;
     /* Only a `rec` is defined by what it says of itself. */
     | _ => None
     };
@@ -3795,11 +3831,13 @@ and meet_terms =
               Some({
                 ...is_first(slot1),
                 right: same(slot1, slot2),
+                is2: same(slot1, slot2),
               })
             | (false, true) =>
               Some({
                 ...is_first(slot2),
                 left: same(slot1, slot2),
+                is1: same(slot1, slot2),
               })
             | (false, false) =>
               let (left, right) = (is_unknown(slot1), is_unknown(slot2));
@@ -3847,7 +3885,7 @@ and meet_terms =
      definitions are the same, however they are written: a name in one may be
      an alias, `N(I(a), P([a]))` for `N(a, P([a]))`, and an argument given in a
      deferred slot, `T(b, _)([a])` for `T(b, [a])`. If the definitions only
-     meet, for a `?` in one, so do the types where the arguments do. */
+     meet, for a `?` in one, so do the types where [by_definitions] says. */
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     let fn =
       same(call1.head, call2.head)
@@ -3866,17 +3904,19 @@ and meet_terms =
     switch (fn) {
     | Some({ blocked: false, _ } as fn) =>
       let args = part_of_args(call1.head, call2.head, call1.args, call2.args);
+      let is_one = fn.is1 && fn.is2;
+      note(fn);
       switch (args) {
-      | Some(args) =>
-        note(fn);
+      | Some(args) when is_one || is1^ || is2^ =>
         Some(
           whole(
             List.fold(args, ~init=fn.ty, ~f=(fn, arg) =>
               TypParamAp(fn, arg) |> temp
             ),
           ),
-        );
-      | None when fn.left && fn.right => None
+        )
+      | None when is_one => None
+      | Some(_)
       | None => through_recursion()
       };
     | Some({ blocked: true, _ })
@@ -3933,9 +3973,11 @@ and meet_terms =
       Some(whole(ty));
     | (Unknown(_), _) =>
       left := false;
+      is1 := false;
       Some(whole(ty2));
     | (_, Unknown(_)) =>
       right := false;
+      is2 := false;
       Some(whole(ty1));
     | (Var(n1), Var(n2)) when TyVar.equal(n1, n2) => first
     | (Var(n1), Var(n2)) when is_alias(n1) || is_alias(n2) =>
@@ -4051,8 +4093,14 @@ and meet_terms =
     | (Sum(sm1), Sum(sm2)) =>
       let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
       /* Entries that a bad entry on the other side stands for. */
-      left := left^ && List.length(sm) == List.length(sm1);
-      right := right^ && List.length(sm) == List.length(sm2);
+      let (all1, all2) = (
+        List.length(sm) == List.length(sm1),
+        List.length(sm) == List.length(sm2),
+      );
+      left := left^ && all1;
+      right := right^ && all2;
+      is1 := is1^ && all1;
+      is2 := is2^ && all2;
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
