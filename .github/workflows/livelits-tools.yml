@@ -25,15 +25,15 @@ jobs:
           eval $(opam env)
           HAZEL_TEST_SHARDS=4 dune build @test-quick --profile dev > $RUNNER_TEMP/tests.txt 2>&1 || true
           for f in _build/haz3ltest-shards/*/*.log; do echo "=== $f $(wc -c < $f)"; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -A14 'FAIL\]' ; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -E 'failure|tests run|Test Successful' ; done > $RUNNER_TEMP/fails.txt 2>&1 || true
-      - name: Scaling, nested recursive, verbose (this commit, then part 3)
+      - name: Nested recursive edit, per function (this commit, then part 3)
         run: |
           eval $(opam env)
-          dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1 || true
-          (cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling.txt 2>&1 || true
+          dune build bench/scaling/scaling.bc.js --profile dev > /dev/null 2>&1 || true
+          node --stack-size=8192 -r $PWD/.github/tools/count_dump.js _build/default/bench/scaling/scaling.bc.js --verbose "nested recursive" > $RUNNER_TEMP/scaling.txt 2>&1 || true
           git fetch -q --depth=1 origin mm-modules-ii-3 || true
           git worktree add -q ../p3 FETCH_HEAD || true
-          (cd ../p3 && dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1; cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
-          cat $RUNNER_TEMP/scaling.txt $RUNNER_TEMP/scaling_p3.txt
+          (cd ../p3 && dune build bench/scaling/scaling.bc.js --profile dev > /dev/null 2>&1; node --stack-size=8192 -r $GITHUB_WORKSPACE/.github/tools/count_dump.js _build/default/bench/scaling/scaling.bc.js --verbose "nested recursive") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
+          head -5 $RUNNER_TEMP/scaling.txt $RUNNER_TEMP/scaling_p3.txt
       - name: Reason 3.18 format patch
         if: always()
         run: |

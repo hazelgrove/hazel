@@ -896,7 +896,10 @@ and uexp_to_info_map =
                   | None => "^" ++ ll.name
                   };
                 switch (
-                  Typ.head_sig(ctx, Typ.close(ctx, Typ.resolve_vars(ctx, ty)))
+                  Typ.head_sig(
+                    ctx,
+                    Typ.close(ctx, Typ.resolve_vars(ctx, ty)),
+                  )
                 ) {
                 | Some(s) =>
                   Option.is_some(Sig.find_value(Typ.sig_members(s), member))
@@ -907,7 +910,9 @@ and uexp_to_info_map =
               declared(ll)
                 ? Ctx.extend(
                     c,
-                    Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
+                    Ctx.LivelitEntry(
+                      UserLivelit.requalify(~module_name, ll),
+                    ),
                   )
                 : c
             );
