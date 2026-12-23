@@ -132,6 +132,10 @@ let nibs = (~index, mold: t): Nibs.t => {
   (l, r);
 };
 
+/* The sort of the child that follows the shard `shard`. */
+let child_sort = (mold: t, shard: int): Sort.t =>
+  snd(nibs(~index=shard, mold)).sort;
+
 let nib_shapes = (~index, mold: t): Nibs.shapes => {
   let (nib_l, nib_r) = nibs(~index, mold);
   (nib_l.shape, nib_r.shape);

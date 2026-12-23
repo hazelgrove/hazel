@@ -17,10 +17,8 @@ let split_by_matching:
     Util.Aba.t(Segment.t, Tile.t),
     Util.Aba.t(Segment.t, Tile.t),
   );
-let reassemble:
-  Core.Tuple2.t(Tile.segment, Tile.segment) =>
-  Core.Tuple2.t(Segment.t, Segment.t);
-let rescan: t => t;
+let reassemble: (~since: Segment.since, t) => t;
+let rescan: t => option(t);
 let regrout:
   t =>
   (
