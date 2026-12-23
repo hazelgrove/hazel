@@ -12,6 +12,8 @@ type t('a) = {
   scroll,
   logged: bool,
   historic: bool,
+  /* the drag that begins an undo step, or takes its own back */
+  drag: option(Util.Id.t),
 };
 let ( let* ): (t('a), 'a => 'b) => t('b);
 let return:

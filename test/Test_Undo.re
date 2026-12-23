@@ -849,6 +849,44 @@ let tests = (
             ],
           );
         check(int, "none where nothing changed", steps(m5), steps(still));
+        /* through the default height, and back to where it began */
+        let f = Some(Haz3lcore.Id.mk());
+        let r = (n): Haz3lcore.ProbeProj.action => SetDrawerRows(n, f);
+        let through = drag(m0, List.map(~f=r, List.range(9, 21)));
+        check(
+          int,
+          "one step across the default",
+          steps(m0) + 1,
+          steps(through),
+        );
+        check(
+          option(int),
+          "undone at once",
+          None,
+          model(apply(through, undo)).drawer_rows,
+        );
+        let home = drag(through, [r(16), r(15)]);
+        check(int, "no step back where it began", steps(m0), steps(home));
+        check(option(int), "nor a height", None, model(home).drawer_rows);
+        let again = drag(home, [r(14), r(12)]);
+        check(int, "a step once it leaves", steps(m0) + 1, steps(again));
+        let g = Some(Haz3lcore.Id.mk());
+        let sample =
+          drag(
+            m5,
+            [
+              SetSampleWidth(7, 70, g),
+              SetSampleWidth(7, 60, g),
+              SetSampleWidth(7, 80, g),
+            ],
+          );
+        check(int, "nor for a sample", steps(m5), steps(sample));
+        check(
+          list(pair(int, int)),
+          "which has no width of its own",
+          [],
+          model(sample).sample_widths,
+        );
         /* a sample resized by itself */
         let widths = m => model(m).sample_widths;
         let e = Some(Haz3lcore.Id.mk());

@@ -60,12 +60,22 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model)
-          when ProjectorInit.same_for_history(kind, old_model, new_model) => {
-          ...u,
-          historic: false,
+      | Some(old_model) =>
+        switch (ProjectorInit.history_step(kind, old_model, new_model)) {
+        | Same => {
+            ...u,
+            historic: false,
+          }
+        | Step(drag) => {
+            ...u,
+            drag,
+          }
+        | Back(drag) => {
+            ...u,
+            historic: false,
+            drag: Some(drag),
+          }
         }
-      | Some(_)
       | None => u
       };
     | Project(

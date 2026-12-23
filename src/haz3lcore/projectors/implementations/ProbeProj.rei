@@ -1,3 +1,18 @@
+/* The drawer's sizes that a drag or a key sets. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drawer_sizes = {
+  rows: option(int),
+  width: option(int),
+  samples: list((int, int)),
+};
+
+/* A drag, and the sizes from before it. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drag = {
+  id: Language.Id.t,
+  start: drawer_sizes,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
@@ -16,15 +31,21 @@ type probe_model = {
   drawer_width: option(int),
   /* the widths of samples resized by themselves, by id (DrawerWidth) */
   sample_widths: list((int, int)),
-  /* the drag that last set the height or width */
-  drag: option(Language.Id.t),
+  /* the drag that last set a size */
+  drag: option(drag),
 };
 let init_probe_model: probe_model;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
-/* Equal up to dropdown_redraw, which only forces a repaint, and up to the
-   drawer's size when one drag set both. */
-let same_for_history: (string, string) => bool;
+/* What replacing a model with another is to undo. */
+type history_step =
+  /* nothing: undo would have nothing to show for it */
+  | Same
+  /* a step, of a drag if it is one's first change */
+  | Step(option(Language.Id.t))
+  /* the end of the drag's step: its sizes are again those from before it */
+  | Back(Language.Id.t);
+let history_step: (string, string) => history_step;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)

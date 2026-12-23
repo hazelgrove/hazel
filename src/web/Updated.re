@@ -28,7 +28,11 @@ type t('a) = {
   recalculate: bool, // Should the editor recalculate after this action?
   scroll, // When should the editor scroll to the cursor after this action?
   logged: bool, // Should this action be logged?
-  historic: bool // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  historic: bool, // Should this action be undoable? (consumed by History.re to gate undo-stack pushes)
+  /* The drag that a historic action begins to change something by: its later
+     changes belong to that undo step. On an action that isn't historic: the
+     drag that has undone its own changes, which takes its step back. */
+  drag: option(Util.Id.t),
 };
 
 let ( let* ) = (updated: t('a), f) => {
@@ -54,6 +58,7 @@ let return =
     scroll,
     logged,
     historic,
+    drag: None,
   };
 };
 
@@ -73,6 +78,7 @@ let return_quiet =
     scroll,
     logged,
     historic,
+    drag: None,
   };
 };
 

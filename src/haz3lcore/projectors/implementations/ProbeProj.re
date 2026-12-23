@@ -13,6 +13,21 @@ open RichProbeRegistry;
 
 /* Global, UI-only probe display state (mutable refs). See ZipperBase.re. */
 
+/* The drawer's sizes that a drag or a key sets. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drawer_sizes = {
+  rows: option(int),
+  width: option(int),
+  samples: list((int, int)),
+};
+
+/* A drag, and the sizes from before it. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type drag = {
+  id: Id.t,
+  start: drawer_sizes,
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(packed_model),
@@ -36,9 +51,9 @@ type probe_model = {
   drawer_width: option(int),
   /* the widths of samples resized by themselves, by id (DrawerWidth) */
   sample_widths: list((int, int)),
-  /* the drag that last set the height or width, so that undo can treat all
-     the sizes a drag passes through as one step (same_for_history) */
-  drag: option(Id.t),
+  /* the drag that last set a size, so that undo can treat all those it passes
+     through as one step (history_step) */
+  drag: option(drag),
 };
 
 let init_probe_model: probe_model = {
@@ -90,38 +105,58 @@ let model_string_for_renderer = (rid: string): option(string) =>
            |> Sexplib.Sexp.to_string
          );
 
-/* Equal up to dropdown_redraw, which only forces a repaint: undo would
-   have nothing to show for a change in it alone. Also equal up to the
-   drawer's size when one drag set both: the first size a drag sets is the
-   undo step, and the rest of the drag belongs to it. */
-let same_for_history = (a: string, b: string): bool => {
+let sizes_of = (m: probe_model): drawer_sizes => {
+  rows: m.drawer_rows,
+  width: m.drawer_width,
+  samples: m.sample_widths,
+};
+let with_sizes = (m: probe_model, sizes: drawer_sizes): probe_model => {
+  ...m,
+  drawer_rows: sizes.rows,
+  drawer_width: sizes.width,
+  sample_widths: sizes.samples,
+};
+
+/* What replacing a model with another is to undo. */
+type history_step =
+  /* nothing: undo would have nothing to show for it */
+  | Same
+  /* a step, of a drag if it is one's first change */
+  | Step(option(Id.t))
+  /* the end of the drag's step: its sizes are again those from before it */
+  | Back(Id.t);
+
+let history_step = (a: string, b: string): history_step => {
   let read = s =>
     switch (probe_model_of_sexp(Sexplib.Sexp.of_string(s))) {
     | m => Some(m)
     | exception _ => None
     };
-  let key = (~same_drag, m) =>
-    sexp_of_probe_model({
-      ...m,
-      dropdown_redraw: 0,
-      drag: None,
-      drawer_rows: same_drag ? None : m.drawer_rows,
-      drawer_width: same_drag ? None : m.drawer_width,
-      sample_widths: same_drag ? [] : m.sample_widths,
-    })
-    |> Sexplib.Sexp.to_string;
-  String.equal(a, b)
-  || (
-    switch (read(a), read(b)) {
-    | (Some(ma), Some(mb)) =>
-      let same_drag =
-        Option.is_some(ma.drag) && Option.equal(Id.equal, ma.drag, mb.drag);
-      String.equal(key(~same_drag, ma), key(~same_drag, mb));
-    | (Some(_), None)
-    | (None, Some(_))
-    | (None, None) => false
-    }
-  );
+  /* dropdown_redraw only forces a repaint */
+  let same = (a, b) => {
+    let key = m =>
+      sexp_of_probe_model({
+        ...m,
+        dropdown_redraw: 0,
+        drag: None,
+      });
+    Sexplib.Sexp.equal(key(a), key(b));
+  };
+  switch (read(a), read(b)) {
+  | _ when String.equal(a, b) => Same
+  | (Some(a), Some(b)) when same(a, b) => Same
+  | (Some(a), Some({ drag: Some({ id, start }), _ } as b))
+      when
+        Option.exists(a.drag, ~f=d => Id.equal(d.id, id))
+        && same(with_sizes(a, start), with_sizes(b, start)) =>
+    /* a drag that goes on: from its start, a step again */
+    same(a, with_sizes(a, start))
+      ? Step(Some(id)) : same(b, with_sizes(b, start)) ? Back(id) : Same
+  | (Some(_), Some(b)) => Step(Option.map(b.drag, ~f=d => d.id))
+  | (Some(_), None)
+  | (None, Some(_))
+  | (None, None) => Step(None)
+  };
 };
 
 let renderer_of_model_string = (model: string): option(string) =>
@@ -2648,110 +2683,116 @@ let drawer_rows = (model: probe_model, info: info): int =>
   | None => DrawerHeight.compute(model, info)
   };
 
+/* Gives the drawer a size. One that it has already changes nothing. A drag
+   changes the sizes from before it, so back where it began they are the same
+   again, to the sample that has no width of its own. */
+let set_size =
+    (
+      model: probe_model,
+      ~drag: option(Id.t),
+      ~size: probe_model => int,
+      ~set: (probe_model, int) => probe_model,
+      n: int,
+    )
+    : probe_model => {
+  let before =
+    switch (model.drag, drag) {
+    | (Some({ id, start }), Some(id')) when Id.equal(id, id') =>
+      with_sizes(model, start)
+    | (Some(_), Some(_))
+    | (Some(_), None)
+    | (None, _) => model
+    };
+  if (n == size(model)) {
+    model;
+  } else {
+    Settings.version := Settings.version^ + 1;
+    {
+      ...n == size(before) ? before : set(before, n),
+      drag:
+        Option.map(drag, ~f=id =>
+          {
+            id,
+            start: sizes_of(before),
+          }
+        ),
+    };
+  };
+};
+
 module DrawerEdge = {
   /* The drawer's bottom edge. Dragging it sets the probe's height cap; the
-     fit then opens or folds groups to use the rows. Moves are tracked on
-     the document, since a captured pointer sends no mousemove. */
-  /* the document listeners of the drag in progress; a pointerup lost
-     outside the window leaves them here until the next drag starts */
-  let listeners = ref([]);
-  let stop = () => {
-    List.iter(listeners^, ~f=Dom_html.removeEventListener);
-    listeners := [];
-  };
+     fit then opens or folds groups to use the rows. The edge captures the
+     pointer and handles its moves itself, so that each render renews the
+     handlers and `local` acts on the probe as it is now, not as it was when
+     the edge was pressed. */
+  /* the drag in progress; a pointerup lost outside the window leaves it here
+     until the next move */
+  let dragged = ref(None: option((Id.t, DrawerHeight.drag)));
+
   let view = (~focus: unit => Effect.t(unit), local): Node.t => {
+    let edge_and_drawer = (e: Js.t(Dom_html.pointerEvent)) => {
+      open OptUtil.Syntax;
+      let* edge = Js.Opt.to_option(e##.currentTarget);
+      let+ drawer =
+        Js.Opt.to_option(edge##closest(Js.string(".below-wrapper")));
+      (edge, drawer##getBoundingClientRect);
+    };
+    let row_height = () => snd(JsUtil.font_metrics_from_specimen());
     let start = (e: Js.t(Dom_html.pointerEvent)) => {
-      stop();
-      let wrapper: option(Js.t(Dom_html.element)) =
-        Js.Opt.to_option(e##.currentTarget)
-        |> Option.bind(~f=edge =>
-             Js.Opt.to_option(
-               Js.Unsafe.meth_call(
-                 edge,
-                 "closest",
-                 [|Js.Unsafe.inject(Js.string(".below-wrapper"))|],
-               ),
-             )
-           );
-      switch (wrapper) {
+      switch (edge_and_drawer(e)) {
       | None => ()
-      | Some(w) =>
-        let (_, row_height) = JsUtil.font_metrics_from_specimen();
-        let height = {
-          let box = w##getBoundingClientRect;
-          Js.to_float(box##.bottom) -. Js.to_float(box##.top);
-        };
-        let state =
-          ref(
-            DrawerHeight.{
+      | Some((edge, box)) =>
+        JsUtil.setPointerCapture(edge, e##.pointerId);
+        let height = Js.to_float(box##.bottom) -. Js.to_float(box##.top);
+        dragged :=
+          Some((
+            Id.mk(),
+            {
               pressed: Js.to_float(e##.clientY),
               moved: false,
-              rows: Float.iround_nearest_exn(height /. row_height),
+              rows: Float.iround_nearest_exn(height /. row_height()),
             },
-          );
-        let drag = Some(Id.mk());
-        let move = (ev: Js.t(Dom_html.pointerEvent)) => {
-          let buttons: int = Js.Unsafe.get(ev, "buttons");
-          /* no button held: the pointerup was lost outside the window */
-          if (buttons == 0) {
-            stop();
-          } else {
-            let before = state^;
-            state :=
-              DrawerHeight.drag_to(
-                before,
-                ~y=Js.to_float(ev##.clientY),
-                ~top=Js.to_float(w##getBoundingClientRect##.top),
-                ~row_height,
-              );
-            let rows = state^.rows;
-            if (rows != before.rows) {
-              Ui_effect.Expert.handle(
-                ~on_exn=raise,
-                local(SetDrawerRows(rows, drag)),
-              );
-            };
-          };
-          Js._false;
-        };
-        let doc = Dom_html.document;
-        listeners :=
-          [
-            Dom_html.addEventListener(
-              doc,
-              Dom_html.Event.make("pointermove"),
-              Dom_html.handler(move),
-              Js._true,
-            ),
-            Dom_html.addEventListener(
-              doc,
-              Dom_html.Event.make("pointerup"),
-              Dom_html.handler(_ => {
-                stop();
-                Js._true;
-              }),
-              Js._true,
-            ),
-            Dom_html.addEventListener(
-              doc,
-              Dom_html.Event.make("pointercancel"),
-              Dom_html.handler(_ => {
-                stop();
-                Js._true;
-              }),
-              Js._true,
-            ),
-          ];
+          ));
       };
       /* focusing the probe brings the caret here, so caret anchoring
          doesn't scroll the editor while the drawer grows */
       Effect.Many([focus(), Effect.Stop_propagation, Effect.Prevent_default]);
+    };
+    let move = (e: Js.t(Dom_html.pointerEvent)) => {
+      let buttons: int = Js.Unsafe.get(e, "buttons");
+      switch (dragged^, edge_and_drawer(e)) {
+      | (Some((id, before)), Some((_, box))) when buttons > 0 =>
+        let now =
+          DrawerHeight.drag_to(
+            before,
+            ~y=Js.to_float(e##.clientY),
+            ~top=Js.to_float(box##.top),
+            ~row_height=row_height(),
+          );
+        dragged := Some((id, now));
+        now.rows == before.rows
+          ? Effect.Ignore : local(SetDrawerRows(now.rows, Some(id)));
+      /* no button held: the pointerup was lost outside the window */
+      | (Some(_), _) =>
+        dragged := None;
+        Effect.Ignore;
+      | (None, _) => Effect.Ignore
+      };
+    };
+    /* the browser lets go of the pointer by itself */
+    let stop = _ => {
+      dragged := None;
+      Effect.Ignore;
     };
     div(
       ~attrs=[
         Attr.classes(["drawer-edge"]),
         Attr.title("Drag to resize the drawer"),
         Attr.on_pointerdown_js_of_ocaml(start),
+        Attr.on_pointermove_js_of_ocaml(move),
+        Attr.on_pointerup_js_of_ocaml(stop),
+        Attr.on_pointercancel_js_of_ocaml(stop),
       ],
       [],
     );
@@ -2856,42 +2897,46 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
-    /* A size that is set already changes nothing, not even `drag`: the first
-       size to change anything is the drag's undo step (same_for_history). */
     | SetDrawerRows(n, drag) =>
-      let n = max(DrawerHeight.min_rows, n);
-      n == DrawerHeight.cap(model)
-        ? model
-        : {
-          ...model,
-          drawer_rows: Some(n),
-          drag,
-        };
+      set_size(
+        model,
+        ~drag,
+        ~size=DrawerHeight.cap,
+        ~set=
+          (m, n) =>
+            {
+              ...m,
+              drawer_rows: Some(n),
+            },
+        max(DrawerHeight.min_rows, n),
+      )
     | SetSampleWidth(id, w, drag) =>
-      let w = max(ValueOutline.min_width, w);
-      if (w == DrawerWidth.width(model, Sample(id))) {
-        model;
-      } else {
-        Settings.version := Settings.version^ + 1;
-        {
-          ...model,
-          sample_widths:
-            List.Assoc.add(model.sample_widths, id, w, ~equal=Int.equal),
-          drag,
-        };
-      };
+      set_size(
+        model,
+        ~drag,
+        ~size=DrawerWidth.width(_, Sample(id)),
+        ~set=
+          (m, w) =>
+            {
+              ...m,
+              sample_widths:
+                List.Assoc.add(m.sample_widths, id, w, ~equal=Int.equal),
+            },
+        max(ValueOutline.min_width, w),
+      )
     | SetDrawerWidth(w, drag) =>
-      let w = max(ValueOutline.min_width, w);
-      if (w == DrawerWidth.width(model, Probe)) {
-        model;
-      } else {
-        Settings.version := Settings.version^ + 1;
-        {
-          ...model,
-          drawer_width: Some(w),
-          drag,
-        };
-      };
+      set_size(
+        model,
+        ~drag,
+        ~size=DrawerWidth.width(_, Probe),
+        ~set=
+          (m, w) =>
+            {
+              ...m,
+              drawer_width: Some(w),
+            },
+        max(ValueOutline.min_width, w),
+      )
     | ToggleDropdown(did) =>
       Settings.set_open_dropdown(
         Settings.open_dropdown^ == Some(did) ? None : Some(did),

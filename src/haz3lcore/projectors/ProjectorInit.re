@@ -53,11 +53,11 @@ let init_or_noop_from_str =
   };
 };
 
-/* Whether replacing model a with b is invisible to undo: equal models, or
- * ones differing only in a repaint counter. */
-let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
+/* What replacing model a with b is to undo. */
+let history_step =
+    (kind: ProjectorCore.Kind.t, a: string, b: string): ProbeProj.history_step =>
   switch (kind) {
-  | Probe => ProbeProj.same_for_history(a, b)
+  | Probe => ProbeProj.history_step(a, b)
   | Fold
   | Statics
   | Slider
@@ -69,5 +69,5 @@ let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
   | Keybinding
   | Color
   | Table
-  | Csv => String.equal(a, b)
+  | Csv => String.equal(a, b) ? Same : Step(None)
   };

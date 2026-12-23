@@ -143,7 +143,15 @@ module Update = {
           action,
           model.current,
         );
-      if (current.historic) {
+      /* what is left without the step of the action's drag, if that is last */
+      let without_drag =
+        switch (current.drag, model.undo_stack) {
+        | (Some(drag), [{ drag: Some(last), _ }, ...rest])
+            when Id.equal(drag, last) =>
+          Some(rest)
+        | (Some(_) | None, _) => None
+        };
+      if (current.historic && Option.is_none(without_drag)) {
         let new_stack = [
           {
             ...current,
@@ -174,7 +182,10 @@ module Update = {
           ...current,
           model: {
             current: current.model,
-            undo_stack: model.undo_stack,
+            undo_stack:
+              current.historic
+                ? model.undo_stack
+                : Option.value(without_drag, ~default=model.undo_stack),
             redo_stack: model.redo_stack,
           },
         };
