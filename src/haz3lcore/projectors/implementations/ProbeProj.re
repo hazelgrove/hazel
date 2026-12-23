@@ -22,27 +22,22 @@ type probe_model = {
   dropdown_redraw: int,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
-  [@default false]
   auto_rich: bool,
   /* dbl-click toggles the auto rendering back to the text view */
-  [@default false]
   rich_off: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
      a group the user opened (true) or folded (false), and the items a
      sequence shows after `…+N` clicks. See ValueOutline. */
-  [@default []]
   folds: list((string, bool)),
-  [@default []]
   shown: list((string, int)),
   /* the drawer's height cap in rows, once its edge is dragged */
-  [@default None]
   drawer_rows: option(int),
   /* the probe's sample width in the drawer (DrawerWidth), once resized */
-  [@default None]
   drawer_width: option(int),
+  /* the widths of samples resized by themselves, by id (DrawerWidth) */
+  sample_widths: list((int, int)),
   /* the drag that last set the height or width, so that undo can treat all
      the sizes a drag passes through as one step (same_for_history) */
-  [@default None]
   drag: option(Id.t),
 };
 
@@ -56,6 +51,7 @@ let init_probe_model: probe_model = {
   shown: [],
   drawer_rows: None,
   drawer_width: None,
+  sample_widths: [],
   drag: None,
 };
 
@@ -111,6 +107,7 @@ let same_for_history = (a: string, b: string): bool => {
       drag: None,
       drawer_rows: same_drag ? None : m.drawer_rows,
       drawer_width: same_drag ? None : m.drawer_width,
+      sample_widths: same_drag ? [] : m.sample_widths,
     })
     |> Sexplib.Sexp.to_string;
   String.equal(a, b)
@@ -149,7 +146,7 @@ type action =
   /* a size, and the drag it is part of, if any */
   | SetDrawerRows(int, option(Id.t))
   /* a sample's own width in the drawer (DrawerWidth) */
-  | SetSampleWidth(int, int)
+  | SetSampleWidth(int, int, option(Id.t))
   | SetDrawerWidth(int, option(Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
@@ -445,10 +442,11 @@ module DrawerWidth = {
     | Probe
     | Sample(int);
 
-  let own: Hashtbl.t(int, int) = Hashtbl.create((module Int));
+  let own = (model: probe_model, id: int): option(int) =>
+    List.Assoc.find(model.sample_widths, id, ~equal=Int.equal);
 
-  let owner = (sample: Sample.t): owner =>
-    Hashtbl.mem(own, sample.id) ? Sample(sample.id) : Probe;
+  let owner = (model: probe_model, sample: Sample.t): owner =>
+    Option.is_some(own(model, sample.id)) ? Sample(sample.id) : Probe;
 
   let width = (model: probe_model, owner: owner): int => {
     let probes =
@@ -457,19 +455,19 @@ module DrawerWidth = {
       ValueOutline.min_width,
       switch (owner) {
       | Probe => probes
-      | Sample(id) => Hashtbl.find(own, id) |> Option.value(~default=probes)
+      | Sample(id) => own(model, id) |> Option.value(~default=probes)
       },
     );
   };
 
   let of_sample = (model: probe_model, sample: Sample.t): int =>
-    width(model, owner(sample));
+    width(model, owner(model, sample));
 
   let resize = (owner: owner, ~drag: option(Id.t)=?, width: int): action => {
     let width = max(ValueOutline.min_width, width);
     switch (owner) {
     | Probe => SetDrawerWidth(width, drag)
-    | Sample(id) => SetSampleWidth(id, width)
+    | Sample(id) => SetSampleWidth(id, width, drag)
     };
   };
 
@@ -477,7 +475,7 @@ module DrawerWidth = {
   let step =
       (model: probe_model, ~indicated: option(Sample.t), columns: int)
       : action => {
-    let owner = Option.value_map(indicated, ~default=Probe, ~f=owner);
+    let owner = Option.value_map(indicated, ~default=Probe, ~f=owner(model));
     resize(owner, width(model, owner) + columns);
   };
 
@@ -490,6 +488,7 @@ module DrawerWidth = {
   /* What a drag of the sample to this width does. */
   let drag =
       (
+        model: probe_model,
         ~first: option(int),
         ~drag: option(Id.t),
         sample: Sample.t,
@@ -498,7 +497,7 @@ module DrawerWidth = {
       : action => {
     let is_first = Option.equal(Int.equal, first, Some(sample.id));
     let owner =
-      switch (owner(sample)) {
+      switch (owner(model, sample)) {
       | Probe when !is_first => Sample(sample.id)
       | (Probe | Sample(_)) as owner => owner
       };
@@ -950,6 +949,7 @@ let value_view =
       | Block =>
         local(
           DrawerWidth.drag(
+            ctx.model,
             ~first=ctx.first_sample,
             ~drag,
             sample,
@@ -2867,10 +2867,19 @@ module M: Projector = {
           drawer_rows: Some(n),
           drag,
         };
-    | SetSampleWidth(id, w) =>
-      Hashtbl.set(DrawerWidth.own, ~key=id, ~data=w);
-      Settings.version := Settings.version^ + 1;
-      model;
+    | SetSampleWidth(id, w, drag) =>
+      let w = max(ValueOutline.min_width, w);
+      if (w == DrawerWidth.width(model, Sample(id))) {
+        model;
+      } else {
+        Settings.version := Settings.version^ + 1;
+        {
+          ...model,
+          sample_widths:
+            List.Assoc.add(model.sample_widths, id, w, ~equal=Int.equal),
+          drag,
+        };
+      };
     | SetDrawerWidth(w, drag) =>
       let w = max(ValueOutline.min_width, w);
       if (w == DrawerWidth.width(model, Probe)) {
@@ -2900,13 +2909,13 @@ module M: Projector = {
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();
-      Hashtbl.clear(DrawerWidth.own);
       {
         ...model,
         folds: init_model.folds,
         shown: init_model.shown,
         drawer_rows: init_model.drawer_rows,
         drawer_width: init_model.drawer_width,
+        sample_widths: init_model.sample_widths,
         drag: init_model.drag,
       };
     | ToggleRenderer(pm) =>

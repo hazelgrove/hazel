@@ -849,6 +849,30 @@ let tests = (
             ],
           );
         check(int, "none where nothing changed", steps(m5), steps(still));
+        /* a sample resized by itself */
+        let widths = m => model(m).sample_widths;
+        let e = Some(Haz3lcore.Id.mk());
+        let m6 =
+          drag(
+            m5,
+            [
+              SetSampleWidth(7, 80, e),
+              SetSampleWidth(7, 40, e),
+              SetSampleWidth(7, 30, e),
+            ],
+          );
+        let sizes = list(pair(int, int));
+        check(int, "one step for a sample", steps(m5) + 1, steps(m6));
+        check(sizes, "its own width", [(7, 30)], widths(m6));
+        check(sizes, "undone", [], widths(apply(m6, undo)));
+        let reset = apply(m6, probe_local(m6, ResetSettings));
+        check(sizes, "Shift+Escape gives it back", [], widths(reset));
+        check(
+          sizes,
+          "and undo restores it",
+          [(7, 30)],
+          widths(apply(reset, undo)),
+        );
       },
     ),
     test_case(

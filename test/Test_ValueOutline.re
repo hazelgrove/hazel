@@ -456,6 +456,7 @@ let test_reset_restores_drawer = () => {
     shown: [("", 24)],
     drawer_rows: Some(5),
     drawer_width: Some(40),
+    sample_widths: [(7, 30)],
   };
   let saved = ProbeProj.Settings.s^;
   let reset =
@@ -560,6 +561,7 @@ let test_drawer_widths = () =>
       act(
         model,
         ProbeProj.DrawerWidth.drag(
+          model,
           ~first=Some(first.id),
           ~drag=None,
           sample,

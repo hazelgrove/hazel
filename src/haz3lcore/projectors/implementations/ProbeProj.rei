@@ -14,6 +14,8 @@ type probe_model = {
   drawer_rows: option(int),
   /* the probe's sample width in the drawer (DrawerWidth), once resized */
   drawer_width: option(int),
+  /* the widths of samples resized by themselves, by id (DrawerWidth) */
+  sample_widths: list((int, int)),
   /* the drag that last set the height or width */
   drag: option(Language.Id.t),
 };
@@ -37,7 +39,7 @@ type action =
   /* a size, and the drag it is part of, if any */
   | SetDrawerRows(int, option(Language.Id.t))
   /* a sample's own width in the drawer (DrawerWidth) */
-  | SetSampleWidth(int, int)
+  | SetSampleWidth(int, int, option(Language.Id.t))
   | SetDrawerWidth(int, option(Language.Id.t))
   | ToggleDropdown(string)
   | SetDropdown(option(string))
@@ -139,6 +141,7 @@ module DrawerWidth: {
   /* What a drag of the sample to this width does. */
   let drag:
     (
+      probe_model,
       ~first: option(int),
       ~drag: option(Language.Id.t),
       Language.Sample.t,
