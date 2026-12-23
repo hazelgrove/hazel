@@ -1,11 +1,9 @@
-let clear_pending_probe_cursor: Zipper.t => Zipper.t;
 /* Whether a focus request is pending that this run settles. */
 let request_due: (~run: Language.Dynamics.run, Zipper.t) => bool;
 let resolve_pending_probe_cursor:
   (
     ~run: Language.Dynamics.run,
     ~dynamics: Language.Dynamics.Map.t,
-    ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t
   ) =>

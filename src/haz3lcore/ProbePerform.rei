@@ -1,9 +1,14 @@
-/* Request that the sample focus move to one of these probes; by default an
-   explicit request. An automatic one never replaces a pending explicit one. */
+/* Request that the sample focus move to the first of these probes that gets
+   samples; by default an explicit request. An automatic one is dropped under a
+   pin or while an explicit one waits, and otherwise joins one that waits. */
 let set_pending_probe:
   (~kind: Refractors.request_kind=?, list(Language.Id.t), Zipper.t) =>
   Zipper.t;
+/* Not under a pin. */
 let auto_focus: Zipper.t => bool;
+/* The Auto Probe line at the caret. */
+let caret_nearest_ephemeral:
+  (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
 let has_probe: (Language.Id.t, Zipper.t) => bool;
 let maybe_reset_cursor: Zipper.t => Zipper.t;
 let rm_multi:

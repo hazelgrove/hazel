@@ -17,6 +17,20 @@ let update_pinned_call =
     }
   );
 
+let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      pending_probe_cursor: None,
+    }
+  );
+
+/* Every move of the focus by hand goes through this: it ends a request that
+ * still waits, which would later move the focus away from where the user has
+ * just put it. */
+let move_by_hand = (z: Zipper.t, f): Zipper.t =>
+  update(z, f) |> clear_pending_probe_cursor;
+
 /* Sightline write side: updates the sightline on click/navigation.
  *
  * Suffix preservation: when the new sample's stack is a suffix of the
@@ -29,7 +43,7 @@ let update_pinned_call =
  *
  * See Sample.Focus module comment and plans/sample-focus-sightline.md. */
 let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
-  update(z, sample_focus =>
+  move_by_hand(z, sample_focus =>
     {
       ...sample_focus,
       time: Some(data.time),
@@ -103,17 +117,24 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
+/* Under a pin nothing moves the focus by itself, so pinning ends an automatic
+ * request. */
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
-  update_pinned_call(z, existing =>
-    switch (existing) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => None
-    | Some(_)
-    | None => Some(call_stack)
-    }
-  );
+  switch (z.refractors.sample_focus.pinned_stack) {
+  | Some(existing) when CallStack.equal(call_stack, existing) =>
+    update_pinned_call(z, _ => None)
+  | Some(_)
+  | None =>
+    let z = update_pinned_call(z, _ => Some(call_stack));
+    switch (z.refractors.pending_probe_cursor) {
+    | Some({ kind: Fill_gap, _ }) => clear_pending_probe_cursor(z)
+    | Some({ kind: Explicit, _ })
+    | None => z
+    };
+  };
 
 let reset = (z: Zipper.t): Zipper.t =>
-  update(z, _ => Language.Sample.Focus.init);
+  move_by_hand(z, _ => Language.Sample.Focus.init);
 
 /* Resolve pending focus after step-into by finding and focusing
    the sample that matches the target stack. Called from Probes
@@ -146,7 +167,7 @@ let resolve_pending_focus =
 };
 
 let set_index = (z: Zipper.t, i: int): Zipper.t =>
-  update(
+  move_by_hand(
     z,
     sample_focus => {
       let max_index = List.length(sample_focus.call_stack) - 1;

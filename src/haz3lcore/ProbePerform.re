@@ -3,16 +3,22 @@ open OptUtil.Syntax;
 open Language;
 open ProbeTargets;
 
-/* An automatic request (Fill_gap, see Refractors.request_kind) never
- * replaces a pending explicit one, which would make that request
- * conditional. */
+/* Nothing moves the focus by itself under a pin: see set_pending_probe, which
+ * all automatic requests go through. */
+let auto_focus = (z: Zipper.t): bool =>
+  Option.is_none(z.refractors.sample_focus.pinned_stack);
+
+let has_probe = (id: Id.t, z: Zipper.t): bool =>
+  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
+  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+
+/* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
+ * never replaces a pending explicit one, which would make that request
+ * conditional; it joins a pending automatic one. */
 let set_pending_probe =
     (~kind: Refractors.request_kind=Explicit, ids: list(Id.t), z: Zipper.t)
-    : Zipper.t =>
-  switch (z.refractors.pending_probe_cursor, kind) {
-  | (Some({ kind: Explicit, _ }), Fill_gap) => z
-  | (Some({ kind: Fill_gap, _ }) | None, Fill_gap)
-  | (Some(_) | None, Explicit) =>
+    : Zipper.t => {
+  let set = ids =>
     Zipper.update_refractors(z, r =>
       {
         ...r,
@@ -22,18 +28,58 @@ let set_pending_probe =
             kind,
           }),
       }
-    )
+    );
+  switch (kind, z.refractors.pending_probe_cursor) {
+  | (Explicit, _) => set(ids)
+  | (Fill_gap, _) when !auto_focus(z) => z
+  | (Fill_gap, Some({ kind: Explicit, _ })) => z
+  | (Fill_gap, None) => set(ids)
+  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) =>
+    let waiting = List.filter(~f=id => has_probe(id, z), waiting);
+    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
+    set(waiting @ List.filter(~f=is_new, ids));
+  };
+};
+
+/* The Auto Probe line at the caret. */
+let caret_nearest_ephemeral =
+    (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) =>
+  switch (Indicated.index(z)) {
+  | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
+    Some(piece_id)
+  | _ =>
+    let caret_pt = Zipper.Caret.point(syntax.measured, z);
+    Id.Map.to_alist(z.refractors.multis.ephemerals)
+    |> List.find_map(~f=((id, _)) =>
+         switch (
+           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+         ) {
+         | Some((start_pt, end_pt))
+             when
+               start_pt.row == caret_pt.row
+               && caret_pt.col >= start_pt.col
+               && caret_pt.col <= end_pt.col
+               + 1 =>
+           Some(id)
+         | _ => None
+         }
+       );
   };
 
-/* Automatic focus paths (ephemeral capture, post-edit alignment, replacing a
- * dead focus) are honored only in auto mode; pinning switches to manual and
- * suppresses them. New automatic paths MUST gate on `auto_focus(z)`. */
-let auto_focus = (z: Zipper.t): bool =>
-  Option.is_none(z.refractors.sample_focus.pinned_stack);
-
-let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
-  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+/* The order in which a request tries lines: the caret's, then the others from
+ * the top. */
+let request_order =
+    (~syntax: CachedSyntax.t, z: Zipper.t, ids: list(Id.t)): list(Id.t) => {
+  let sorted = sort_ids_lexically(~syntax, ids);
+  switch (caret_nearest_ephemeral(~syntax, z)) {
+  | Some(id) when List.mem(ids, id, ~equal=Id.equal) => [
+      id,
+      ...List.filter(~f=id' => !Id.equal(id, id'), sorted),
+    ]
+  | Some(_)
+  | None => sorted
+  };
+};
 
 /* Carry over the ephemeral entry's model; a fresh default would visibly reset
  * the probe once the ephemeral is filtered out on the next rebuild. */
@@ -203,8 +249,7 @@ let add_manual_targets =
       target_ids,
     );
 
-  let sorted_ids = sort_ids_lexically(~syntax, target_ids);
-  set_pending_probe(sorted_ids, z);
+  set_pending_probe(request_order(~syntax, z, target_ids), z);
 };
 
 let add_manual =
@@ -322,15 +367,11 @@ let add_ids_from_multi_term =
     } else {
       Zipper.update_ephemerals(_ => new_ephemeral_map, z);
     };
-  /* Gated on auto_focus: in manual focus mode, don't auto-capture new
-   * ephemerals. Automatic: a new line moves the focus only if it shows ⊖. */
   let new_ids = List.filter(~f=id => !Id.Map.mem(old_ephemerals, id), ids);
   switch (new_ids) {
   | [] => z
-  | _ when !auto_focus(z) => z
-  | _ =>
-    let sorted = sort_ids_lexically(~syntax, new_ids);
-    set_pending_probe(~kind=Fill_gap, sorted, z);
+  | [_, ..._] =>
+    set_pending_probe(~kind=Fill_gap, request_order(~syntax, z, new_ids), z)
   };
 };
 
@@ -370,8 +411,7 @@ let add_multi =
     /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
     let ephemeral_ids =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
-    let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
-    set_pending_probe(~kind, sorted_ids, z);
+    set_pending_probe(~kind, request_order(~syntax, z, ephemeral_ids), z);
   } else {
     z;
   };
@@ -619,7 +659,8 @@ let step_into_call_stack =
     };
 
   let z =
-    SampleFocusPerform.update(z, _ => {
+    /* also ends the request that adding the probes above made */
+    SampleFocusPerform.move_by_hand(z, _ => {
       {
         ...z.refractors.sample_focus,
         call_stack: new_stack,

@@ -1,5 +1,10 @@
 let update:
   (Zipper.t, Language.Sample.Focus.t => Language.Sample.Focus.t) => Zipper.t;
+let clear_pending_probe_cursor: Zipper.t => Zipper.t;
+/* As update, for a move of the focus by hand, which ends a request to move
+   it. */
+let move_by_hand:
+  (Zipper.t, Language.Sample.Focus.t => Language.Sample.Focus.t) => Zipper.t;
 let update_pinned_call:
   (Zipper.t, option(Language.CallStack.t) => option(Language.CallStack.t)) =>
   Zipper.t;

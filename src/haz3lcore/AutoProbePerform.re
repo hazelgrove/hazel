@@ -215,7 +215,6 @@ let update_autoprobe =
               ProbePerform.add_multi(
                 root_id,
                 ~drill=false,
-                ~set_pending_cursor=ProbePerform.auto_focus(z),
                 ~kind=Fill_gap,
                 ~syntax,
                 ~info_map,
@@ -232,7 +231,7 @@ let update_autoprobe =
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
         );
       let anchors = Option.to_list(current_def) @ current_params;
-      /* def body carries cursor following (gated on auto_focus, and only into a ⊖: re-anchoring is automatic); the param anchors are added without it, keeping focus on the body's first sample. */
+      /* def body carries cursor following (only into a ⊖: re-anchoring is automatic); the param anchors are added without it, keeping focus on the body's first sample. */
       let add = z =>
         switch (current_def) {
         | None => z
@@ -241,7 +240,6 @@ let update_autoprobe =
             ProbePerform.add_multi(
               def_id,
               ~drill=false,
-              ~set_pending_cursor=ProbePerform.auto_focus(z),
               ~kind=Fill_gap,
               ~syntax,
               ~info_map,

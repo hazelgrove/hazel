@@ -82,7 +82,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
        )
     |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
     /* start from a settled editor: no request in flight */
-    |> Haz3lcore.ProbeFocus.clear_pending_probe_cursor;
+    |> Haz3lcore.SampleFocusPerform.clear_pending_probe_cursor;
   let targets = targets_of_zipper(z, info_map);
   let (_, state) =
     Evaluator.evaluate(
@@ -187,7 +187,6 @@ let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
     ~run=Finished(ed.targets),
     ~dynamics=ed.dynamics,
-    ~syntax=ed.syntax,
     ~info_map=ed.info_map,
     z,
   );
@@ -507,6 +506,17 @@ module Live = {
 
   let request = (t): option(Haz3lcore.Refractors.pending_probe_cursor) =>
     cell_zipper(t.cell).refractors.pending_probe_cursor;
+
+  /* Step into the call that the k-th sample of a row is the result of */
+  let step_into = (row, k, t) => {
+    let ed = editor(t);
+    let id = probe_on_row(ed, row);
+    let sample = List.nth_exn(samples_of(ed, id), k);
+    switch (CallStack.extend(~callee=sample.frame, id, sample.call_stack)) {
+    | [frame, ...callers] => act(Probe(StepInto(callers, frame)), t)
+    | [] => fail("no call")
+    };
+  };
 
   let n_samples = (row, t) => {
     let ed = editor(t);
@@ -1040,7 +1050,7 @@ let tests = (
       },
     ),
     test_case(
-      "The caret's probe injected into an explicit request only fills a gap",
+      "A request asks for its own lines, not for the one the caret is on",
       `Quick,
       () => {
         let ed = load(nested_map);
@@ -1795,7 +1805,6 @@ let tests = (
           Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
             ~run=Stopped,
             ~dynamics=ed.dynamics,
-            ~syntax=ed.syntax,
             ~info_map=ed.info_map,
           );
         let never_ran = {
@@ -1851,6 +1860,112 @@ let tests = (
         check(bool, "no request", true, Option.is_none(Live.request(t)));
         let t = Live.caret_to(5, 7, t);
         Live.same_focus("the caret moves, the focus does not", before, t);
+      },
+    ),
+    test_case(
+      "What the user does with the focus ends a request that still waits",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
+        /* the 0 on row 4, which clamp(150) does not reach: edited, an
+           automatic request; hidden and shown again, the user's */
+        let edited = Live.retype(~row=4, ~from=7, ~until=8, "7");
+        let toggle = Live.act(Probe(ToggleManual));
+        let shown_again = t =>
+          t
+          |> Live.caret_to(4, 7)
+          |> toggle
+          |> Live.finish
+          |> toggle;
+        let focus_action = a => Live.act(Project(SampleFocus(a)));
+        let by_hand = [
+          ("click", Live.click(0, 2)),
+          ("focus bar", focus_action(SetIndex(-1))),
+          ("reset", focus_action(Reset)),
+          ("Step into", Live.step_into(9, 0)),
+        ];
+        List.iter(
+          [("automatic", edited), ("explicit", shown_again)],
+          ~f=((kind, request)) => {
+            let waiting = request(before);
+            check(
+              bool,
+              kind ++ ": waits",
+              true,
+              Option.is_some(Live.request(waiting)),
+            );
+            /* and with nothing done by hand, it is met */
+            Live.shows(Live.finish(request(before)), [(0, "-45")]);
+            List.iter(
+              by_hand,
+              ~f=((name, act)) => {
+                let t = act(request(before));
+                let name = kind ++ ", " ++ name;
+                check(
+                  bool,
+                  name ++ ": no request",
+                  true,
+                  Option.is_none(Live.request(t)),
+                );
+                Live.same_focus(name ++ ": kept", t, Live.finish(t));
+              },
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Moving the caret while a request waits changes nothing about it",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
+        /* the line edited shows a sample, the caret's line then a gap */
+        let t =
+          before
+          |> Live.retype(~row=2, ~from=7, ~until=10, "120")
+          |> Live.caret_to(4, 7)
+          |> Live.finish;
+        Live.shows(t, [(0, "150"), (2, "120"), (4, "⊖")]);
+        /* the other way around */
+        let t =
+          before
+          |> Live.retype(~row=4, ~from=7, ~until=8, "7")
+          |> Live.caret_to(2, 8)
+          |> Live.finish;
+        Live.shows(t, [(0, "-45"), (2, "⊖"), (4, "7")]);
+      },
+    ),
+    test_case(
+      "A pin ends an automatic request, and limits the user's",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
+        let t =
+          before
+          |> Live.retype(~row=4, ~from=7, ~until=8, "7")
+          |> Live.pin_enclosing_call(0, 2);
+        check(bool, "none left", true, Option.is_none(Live.request(t)));
+        /* nor may one come back when the pin is taken away */
+        let t = t |> Live.pin_enclosing_call(0, 2) |> Live.finish;
+        Live.shows(t, [(0, "150"), (4, "⊖")]);
+        let toggle = Live.act(Probe(ToggleManual));
+        let shown_again = row =>
+          before
+          |> Live.caret_to(row, 7)
+          |> toggle
+          |> Live.finish
+          |> toggle
+          |> Live.pin_enclosing_call(0, 2);
+        let t = shown_again(4);
+        check(bool, "the user's stays", true, Option.is_some(Live.request(t)));
+        /* clamp(92) is pinned: it never reaches row 4, but row 5 */
+        let t = Live.finish(t);
+        check(bool, "and ends", true, Option.is_none(Live.request(t)));
+        Live.same_focus("unmet", shown_again(4), t);
+        Live.shows(Live.finish(shown_again(5)), [(0, "92"), (5, "92")]);
       },
     ),
     /* With the worker, the edit's result stays pending (with the old

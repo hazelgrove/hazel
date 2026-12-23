@@ -26,9 +26,10 @@
  *
  *               | automatic (Fill_gap)         | the user's (Explicit)
  *   ------------+------------------------------+--------------------------
- *   set by      | an edit, for the line edited;| adding or focusing a
- *               | Auto Probe, for the lines it | probe, showing a hidden
- *               | adds; a focus that ended,    | one again
+ *   set by      | an edit, for Auto Probe's    | adding or focusing a
+ *               | line at the caret; Auto      | probe, showing a hidden
+ *               | Probe, for the lines it      | one again
+ *               | adds; a focus that ended,    |
  *               | for the caret's line         |
  *   asks for    | its lines in order, chosen when it is set, the caret's
  *               | first. Moving the caret later changes nothing.
@@ -40,7 +41,8 @@
  *               | none of them is left; when the user moves the focus by hand
  *   a pin       | ends it, and none is set     | limits it to the samples
  *               |                              | that the pin shows
- *   replaced by | either kind                  | an explicit one only
+ *   a later one | joins it, its lines last;    | is dropped if automatic,
+ *               | the user's replaces it       | and else replaces it
  *
  * A run counts only if it is of the program as it now is (Dynamics.run): not
  * one that is running or is yet to start, nor in the pass of an edit, whose
@@ -67,35 +69,9 @@ let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =
     }
   };
 
-let caret_nearest_ephemeral =
-    (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
-  switch (Indicated.index(z)) {
-  | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
-    Some(piece_id)
-  | _ =>
-    let caret_pt = Zipper.Caret.point(syntax.measured, z);
-    Id.Map.to_alist(z.refractors.multis.ephemerals)
-    |> List.find_map(~f=((id, _)) =>
-         switch (
-           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         ) {
-         | Some((start_pt, end_pt))
-             when
-               start_pt.row == caret_pt.row
-               && caret_pt.col >= start_pt.col
-               && caret_pt.col <= end_pt.col
-               + 1 =>
-           Some(id)
-         | _ => None
-         }
-       );
-  };
-};
-
 /* Whether the probe already shows a sample under the current focus, rather
- * than ⊖: the Single-mode test of ProbeProj.select_samples. The caller passes
- * samples already filtered by any pin, so the filter here only drops print
- * samples. */
+ * than ⊖: the Single-mode test of ProbeProj.select_samples. The samples are
+ * those the pin shows. */
 let shows_aligned_sample =
     (
       ~ap_id: option(Id.t),
@@ -115,7 +91,7 @@ let shows_aligned_sample =
           dynamics,
         ),
       z.refractors.sample_focus,
-      Sample.Selection.filter_by_pin(~ap_id, ~pinned=None, samples),
+      samples,
     ),
   );
 
@@ -125,14 +101,6 @@ let shows_aligned_sample =
 let has_focus = (z: Zipper.t): bool =>
   Option.is_some(z.refractors.sample_focus.anchor)
   || !List.is_empty(z.refractors.sample_focus.call_stack);
-
-let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
-  Zipper.update_refractors(z, r =>
-    {
-      ...r,
-      pending_probe_cursor: None,
-    }
-  );
 
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
@@ -149,150 +117,103 @@ let request_due = (~run: Dynamics.run, z: Zipper.t): bool =>
     )
   };
 
-/* A pending request that is due → its first probe with samples, caret-nearest
- * first. Automatic requests (Refractors.pending_probe_cursor) move the focus
- * only to fill a gap: when that probe already shows an aligned sample, nothing
- * moves, unless there is no focus at all, which they then set. The
- * caret-nearest probe is automatic even when injected into an explicit
- * request, which then falls through to its own probes. A pin drops automatic
- * requests, but still resolves explicit ones. */
+/* Meet the pending request, or end it, if this run can; see THE LIFE OF A
+ * REQUEST. */
 let resolve_pending_probe_cursor =
     (
       ~run: Dynamics.run,
       ~dynamics: Dynamics.Map.t,
-      ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
     )
     : Zipper.t => {
-  /* A pending cursor whose ids no longer name a live probe can never resolve; clear it, else it wedges (suppresses alignment, forces the double-calculate pass every action). */
-  let z =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some({ ids, _ })
-        when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
-      clear_pending_probe_cursor(z)
-    | Some({ kind: Fill_gap, _ }) when !ProbePerform.auto_focus(z) =>
-      clear_pending_probe_cursor(z)
-    | _ => z
+  let clear = SampleFocusPerform.clear_pending_probe_cursor;
+  let sample_focus = z.refractors.sample_focus;
+  let ap_id_of = probe_id =>
+    Option.bind(
+      Statics.Map.lookup(probe_id, info_map),
+      ~f=Sample.Focus.cur_var_ap,
+    );
+  /* Under a pin, only samples inside the pinned call can take the focus:
+     capturing one outside it would leave the pinned lines with nothing to
+     show. */
+  let samples_shown = (probe_id): list(Sample.t) =>
+    Sample.Selection.filter_by_pin(
+      ~ap_id=ap_id_of(probe_id),
+      ~pinned=sample_focus.pinned_stack,
+      ~pinned_interval=
+        ProjectorInfo.pinned_interval(~sample_focus, dynamics),
+      Dynamics.Map.lookup(probe_id, dynamics) |> Option.value(~default=[]),
+    );
+  let capture = (probe_id, samples) =>
+    switch (
+      Sample.Selection.most_aligned_sample(
+        ~ap_id=ap_id_of(probe_id),
+        ~below=
+          Sample.Selection.below_of(
+            ~cursor=sample_focus,
+            ~probe_id,
+            dynamics,
+          ),
+        ~cursor=sample_focus,
+        samples,
+      )
+    ) {
+    | Some(sample) =>
+      SampleFocusPerform.capture(
+        z,
+        Sample.capture_of_sample(sample),
+        ap_id_of(probe_id),
+      )
+    | None => z
     };
   switch (z.refractors.pending_probe_cursor) {
   | None => z
+  /* none of its lines is left; it must not wait on, since each pass
+     calculates twice while one does */
+  | Some({ ids, _ })
+      when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
+    clear(z)
   | Some(_) when !request_due(~run, z) => z
   | Some({ ids, kind }) =>
-    /* Prioritize caret-nearest probe; each candidate carries its own
-     * kind (the caret's, injected, fills a gap only). */
-    let tag = id => (id, kind);
-    let candidates =
-      switch (caret_nearest_ephemeral(~syntax, z)) {
-      | Some(nearest) when List.mem(ids, nearest, ~equal=Id.equal) => [
-          tag(nearest),
-          ...List.map(
-               ~f=tag,
-               List.filter(~f=i => !Id.equal(i, nearest), ids),
-             ),
-        ]
-      | Some(nearest) => [(nearest, Fill_gap), ...List.map(~f=tag, ids)]
-      | None => List.map(~f=tag, ids)
-      };
-
-    let rec resolve = candidates =>
-      switch (candidates) {
-      | [] =>
-        /* no line has samples: only a finished run says that none ran */
-        switch (run) {
-        | Finished(_) => clear_pending_probe_cursor(z)
-        | Stopped
-        | Unsettled => z
+    let first_with_samples =
+      List.find_map(ids, ~f=id =>
+        switch (samples_shown(id)) {
+        | [_, ..._] as samples when ProbePerform.has_probe(id, z) =>
+          Some((id, samples))
+        | _ => None
         }
-      | [(probe_id, candidate_kind: Refractors.request_kind), ...rest] =>
-        switch (Dynamics.Map.lookup(probe_id, dynamics)) {
-        | None
-        | Some([]) => resolve(rest)
-        | Some(samples) =>
-          let ap_id =
-            Option.bind(
-              Statics.Map.lookup(probe_id, info_map),
-              ~f=Sample.Focus.cur_var_ap,
-            );
-          /* Under a pin, only samples inside the pinned evaluation can take
-             the focus: capturing one outside it would leave the pinned
-             lines with nothing to show. */
-          let sample_focus = z.refractors.sample_focus;
-          /* pinned as auto_focus reads it: a pin always sets the stack */
-          let samples =
-            ProbePerform.auto_focus(z)
-              ? samples
-              : Sample.Selection.filter_by_pin(
-                  ~ap_id,
-                  ~pinned=sample_focus.pinned_stack,
-                  ~pinned_interval=
-                    ProjectorInfo.pinned_interval(~sample_focus, dynamics),
-                  samples,
-                );
-          /* a gap-filling candidate that shows an aligned sample has no
-             gap to fill */
-          let no_gap =
-            switch (candidate_kind) {
-            | Explicit => false
-            | Fill_gap =>
-              has_focus(z)
-              && shows_aligned_sample(
-                   ~ap_id,
-                   ~probe_id,
-                   ~dynamics,
-                   z,
-                   samples,
-                 )
-            };
-          if (List.is_empty(samples)) {
-            /* the pin hides them all */
-            resolve(rest);
-          } else if (no_gap) {
-            switch (kind) {
-            | Fill_gap => clear_pending_probe_cursor(z)
-            | Explicit => resolve(rest)
-            };
-          } else {
-            switch (
-              Sample.Selection.most_aligned_sample(
-                ~ap_id,
-                ~below=
-                  Sample.Selection.below_of(
-                    ~cursor=z.refractors.sample_focus,
-                    ~probe_id,
-                    dynamics,
-                  ),
-                ~cursor=z.refractors.sample_focus,
-                samples,
-              )
-            ) {
-            | Some(sample) =>
-              SampleFocusPerform.capture(
-                z,
-                Sample.capture_of_sample(sample),
-                ap_id,
-              )
-              |> clear_pending_probe_cursor
-            | None => clear_pending_probe_cursor(z)
-            };
-          };
-        }
-      };
-    resolve(candidates);
+      );
+    switch (first_with_samples, kind) {
+    | (Some((probe_id, samples)), Explicit) =>
+      capture(probe_id, samples) |> clear
+    | (Some((probe_id, samples)), Fill_gap) =>
+      let shows_sample =
+        shows_aligned_sample(
+          ~ap_id=ap_id_of(probe_id),
+          ~probe_id,
+          ~dynamics,
+          z,
+          samples,
+        );
+      (has_focus(z) && shows_sample ? z : capture(probe_id, samples))
+      |> clear;
+    | (None, _) =>
+      /* only a finished run says that none of them ran */
+      switch (run) {
+      | Finished(_) => clear(z)
+      | Stopped
+      | Unsettled => z
+      }
+    };
   };
 };
 
-/* The usual automatic request, for the caret's line, unless another is
- * pending. */
+/* An automatic request for the caret's line. */
 let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  if (Option.is_some(z.refractors.pending_probe_cursor)
-      || !ProbePerform.auto_focus(z)) {
-    z;
-  } else {
-    switch (caret_nearest_ephemeral(~syntax, z)) {
-    | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
-    | None => z
-    };
+  switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
+  | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
+  | None => z
   };
 
 /* When grout ID preservation keeps the same id across a structural edit,
@@ -449,7 +370,7 @@ let settle =
     )
     : Zipper.t => {
   let resolve =
-    resolve_pending_probe_cursor(~run, ~dynamics, ~syntax, ~info_map);
+    resolve_pending_probe_cursor(~run, ~dynamics, ~info_map);
   switch (is_edited ? Dynamics.Unsettled : run) {
   | Unsettled => z
   | Stopped => resolve(z)
