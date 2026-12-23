@@ -305,6 +305,18 @@ let test_dot_on_non_module_mark =
     | _ => false,
   );
 
+let test_dot_awaiting_label_on_unknown =
+  no_marks_test(
+    "A dot still waiting for its label is no error on an unknown value",
+    {|fun x -> x.|},
+  );
+
+let test_dot_on_unknown_alias =
+  no_marks_test(
+    "Projecting from a value whose alias is unknown is no error",
+    {|type T = ? in let x : T = (a=1) in x.a|},
+  );
+
 let test_type_member_not_found_mark =
   has_mark_test(
     "A missing type member names the module's type members",
@@ -4252,6 +4264,8 @@ let tests = (
     test_member_not_found_on_label,
     test_type_member_as_value_mark,
     test_dot_on_non_module_mark,
+    test_dot_awaiting_label_on_unknown,
+    test_dot_on_unknown_alias,
     test_type_member_not_found_mark,
     test_no_type_members_mark,
     test_member_label_is_the_member,

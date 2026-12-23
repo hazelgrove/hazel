@@ -1857,13 +1857,65 @@ and uexp_to_info_map =
 
     | Dot(e1, e2) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
+      /* What stands right of the dot: a label, a hole one could fill, or an
+         expression that is neither. */
+      let right =
+        switch (e2.term) {
+        | Label(name) => `Label(name)
+        | EmptyHole => `Hole
+        | Invalid(_)
+        | Asc(_)
+        | MultiHole(_)
+        | DynamicErrorHole(_)
+        | Deferral(_)
+        | Undefined
+        | Atom(_)
+        | DrvQuote(_)
+        | ListLit(_)
+        | Constructor(_)
+        | Fun(_)
+        | TypFun(_)
+        | Tuple(_)
+        | ExplicitNonlabel
+        | TupLabel(_)
+        | Dot(_)
+        | LivelitName(_)
+        | Var(_)
+        | Let(_)
+        | Theorem(_)
+        | ProofObject(_)
+        | Forall(_)
+        | FixF(_)
+        | TyAlias(_)
+        | Use(_)
+        | Ap(_)
+        | TypAp(_)
+        | DeferredAp(_)
+        | If(_)
+        | Seq(_)
+        | Test(_)
+        | HintedTest(_)
+        | Filter(_)
+        | Closure(_)
+        | Parens(_)
+        | Projector(_)
+        | Cons(_)
+        | ListConcat(_)
+        | UnOp(_)
+        | BinOp(_)
+        | BuiltinFun(_)
+        | Match(_)
+        | TupleExtension(_)
+        | Module(_)
+        | ModuleExp(_) => `NotALabel
+        };
       /* The label child, in dot position. A `Label` is a label here, with
          [marks] and [message] of its own; anything else is analyzed as an
          expression and tagged as being in label position. [labels] are
          what could stand here, for completion. */
       let label_child = (~cls=?, ~marks, ~message=?, ~elab_syn_ty, labels, m) =>
-        switch (e2.term) {
-        | Label(_) =>
+        switch (right) {
+        | `Label(_) =>
           add(
             ~cls?,
             ~user_term=e2,
@@ -1882,7 +1934,8 @@ and uexp_to_info_map =
             ~warnings=[],
             m,
           )
-        | _ =>
+        | `Hole
+        | `NotALabel =>
           let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
           (
             info_e2,
@@ -2012,8 +2065,8 @@ and uexp_to_info_map =
             labels,
             child,
           );
-        switch (e2.term) {
-        | Label(name) =>
+        switch (right) {
+        | `Label(name) =>
           switch (Sig.find_value(members, name)) {
           | Some(ty) =>
             label_child(~marks=[], ~elab_syn_ty=ty, labels, m)
@@ -2046,37 +2099,71 @@ and uexp_to_info_map =
             )
             |> dot(~message=Message.Exp(message), ~elab_syn_ty=unknown);
           }
-        | EmptyHole =>
+        | `Hole =>
           label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
           |> dot(~elab_syn_ty=unknown)
-        | _ =>
+        | `NotALabel =>
           label_child(~marks=[], ~elab_syn_ty=unknown, labels, m)
           |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
         };
       | None =>
         /* `t.x`: the labeled element x of a tuple, or the column x of a
            list of tuples, so the element head is resolved too. */
-        let whnf_dot = ty => {
-          let ty = Typ.weak_head_normalize(ctx, ty);
-          switch (Typ.term_of(ty)) {
-          | List(inner) =>
-            let inner' = Typ.weak_head_normalize(ctx, inner);
-            phys_equal(inner', inner)
-              ? ty
-              : {
-                ...ty,
-                term: List(inner'),
-              };
-          | _ => ty
+        let left =
+          switch (
+            Typ.term_of(Typ.weak_head_normalize(ctx, info_e1.elab_syn_ty))
+          ) {
+          | Prod(ts) => `Tuple(ts)
+          | Unknown(_) => `Unknown
+          | List(element) =>
+            switch (Typ.term_of(Typ.weak_head_normalize(ctx, element))) {
+            | Prod(ts) => `Column(ts)
+            | Unknown(_) => `UnknownColumn
+            | List(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Label(_)
+            | ExplicitNonlabel
+            | Var(_)
+            | Arrow(_)
+            | Sum(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | Sig(_)
+            | TypeMember(_) => `NotATuple
+            }
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | Var(_)
+          | Arrow(_)
+          | Sum(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_)
+            | TypeMember(_) => `NotATuple
           };
-        };
-        let e1_ty = whnf_dot(info_e1.elab_syn_ty);
         let labels =
-          switch (e1_ty.term) {
-          | Prod(ts)
-          | List({ term: Prod(ts), _ }) =>
+          switch (left) {
+          | `Tuple(ts)
+          | `Column(ts) =>
             List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-          | _ => []
+          | `Unknown
+          | `UnknownColumn
+          | `NotATuple => []
           };
         let label_child = (~marks=[], ~elab_syn_ty, m) =>
           label_child(~marks, ~elab_syn_ty, labels, m);
@@ -2089,17 +2176,6 @@ and uexp_to_info_map =
               child,
             ) =>
           dot(~cls, ~marks, ~message?, ~elab_syn_ty, labels, child);
-        let (ty, m) =
-          switch (info_e1.elab_syn_ty.term, e2.term) {
-          | (Unknown(_), Label(name)) =>
-            /* The left is a tuple with at least this label. */
-            let ty =
-              Prod([TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp])
-              |> Typ.temp;
-            let (_, _, m) = go(~ana=ty, e1, m);
-            (ty, m);
-          | _ => (e1_ty, m)
-          };
         let element = (ts, name) =>
           LabeledTuple.find_label(Typ.match_tup_label, ts, name)
           |> Option.map(~f=(t: Typ.t) =>
@@ -2129,7 +2205,7 @@ and uexp_to_info_map =
         /* The element named: the label at the element's type, the dot at
            the type [projected] from it. A label the tuple lacks is marked on
            the label, and the dot carries the same as a message. */
-        let project = (ts, name, ~projected) =>
+        let project = (ts, name, m, ~projected) =>
           switch (element(ts, name)) {
           | Some(typ) =>
             label_child(~elab_syn_ty=typ, m)
@@ -2145,19 +2221,25 @@ and uexp_to_info_map =
                  ~elab_syn_ty=unknown,
                )
           };
-        switch (ty.term, e2.term) {
-        | (Prod(ts), Label(name)) => project(ts, name, ~projected=Fun.id)
-        | (List({ term: Prod(ts), _ }), Label(name)) =>
-          project(ts, name, ~projected=typ => List(typ) |> Typ.fresh)
-        | (Prod(_) | List({ term: Prod(_), _ }), EmptyHole) =>
+        switch (left, right) {
+        | (`Tuple(ts), `Label(name)) =>
+          project(ts, name, m, ~projected=Fun.id)
+        | (`Column(ts), `Label(name)) =>
+          project(ts, name, m, ~projected=typ => List(typ) |> Typ.fresh)
+        | (`Unknown, `Label(name)) =>
+          /* The left is a tuple with at least this label. */
+          let ts = [TupLabel(Label(name) |> Typ.temp, unknown) |> Typ.temp];
+          let (_, _, m) = go(~ana=Prod(ts) |> Typ.temp, e1, m);
+          project(ts, name, m, ~projected=Fun.id);
+        | (`Tuple(_) | `Column(_) | `Unknown, `Hole) =>
           label_child(~elab_syn_ty=unknown, m) |> dot(~elab_syn_ty=unknown)
-        | (Prod(_) | List({ term: Prod(_), _ }), _) =>
+        | (`Tuple(_) | `Column(_) | `Unknown, `NotALabel) =>
           label_child(~elab_syn_ty=unknown, m)
           |> dot(~marks=[BadLabel(Exp(e2))], ~elab_syn_ty=unknown)
-        | (List({ term: Unknown(_), _ }), _) =>
+        | (`UnknownColumn, `Label(_) | `Hole | `NotALabel) =>
           label_child(~elab_syn_ty=unknown, m)
           |> dot(~elab_syn_ty=List(unknown) |> Typ.temp)
-        | _ =>
+        | (`NotATuple, `Label(_) | `Hole | `NotALabel) =>
           label_child(~elab_syn_ty=unknown, m)
           |> dot(
                ~cls=Cls.Exp(Dot),
