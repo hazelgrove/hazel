@@ -131,6 +131,15 @@ let in_drawer: (RichProbe.packed_renderer, int) => bool;
 module DrawerHeight: {
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
+  /* A drag of the drawer's bottom edge: the pointer's y when pressed, whether
+     it has moved since, and the drawer's rows. */
+  type drag = {
+    pressed: float,
+    moved: bool,
+    rows: int,
+  };
+  /* The drag with the pointer at `y` and the drawer's top at `top`. */
+  let drag_to: (drag, ~y: float, ~top: float, ~row_height: float) => drag;
   /* A sample's width in the drawer: the probe's, or for a sample after the
      first, its own if it was resized. */
   let sample_width:

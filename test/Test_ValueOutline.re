@@ -595,6 +595,40 @@ let test_resize_indicated = () =>
   | ([], _) => fail("no sample")
   };
 
+/* A drag of the drawer's edge, with rows 20px high. */
+let test_edge_drag = () => {
+  open ProbeProj.DrawerHeight;
+  let to_ = (drag, ~top, y) => drag_to(drag, ~y, ~top, ~row_height=20.);
+  let rows = drag => drag.rows;
+  /* a drawer of ten rows at 100px, pressed at its bottom */
+  let pressed = {
+    pressed: 300.,
+    moved: false,
+    rows: 10,
+  };
+  check(
+    int,
+    "a press that trembles",
+    10,
+    rows(to_(pressed, ~top=165., 302.)),
+  );
+  check(int, "two rows down", 12, rows(to_(pressed, ~top=100., 340.)));
+  check(
+    int,
+    "the page scrolled the drawer down by 65px",
+    7,
+    rows(to_(pressed, ~top=165., 310.)),
+  );
+  let away = to_(pressed, ~top=100., 340.);
+  check(
+    int,
+    "and back to where it was",
+    10,
+    rows(to_(away, ~top=100., 301.)),
+  );
+  check(int, "never under two rows", 2, rows(to_(pressed, ~top=100., 0.)));
+};
+
 /* The comma after an opened leaf ends its last line. */
 let test_opened_leaf_comma = () => {
   let f = "fun x -> let a = x + 100000 in let b = a + 200000 in a + b";
@@ -1666,6 +1700,7 @@ let tests = (
       `Quick,
       test_resize_indicated,
     ),
+    test_case("drag of the drawer's edge", `Quick, test_edge_drag),
     test_case("comma after an opened leaf", `Quick, test_opened_leaf_comma),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),

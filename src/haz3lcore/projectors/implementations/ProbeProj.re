@@ -488,6 +488,28 @@ module DrawerHeight = {
       SetDrawerWidth(width + step, None);
     };
 
+  /* A drag of the drawer's bottom edge. The height is where the pointer is in
+     the drawer now, as pressing the edge can scroll the page under it. */
+  type drag = {
+    pressed: float, /* the pointer's y */
+    moved: bool,
+    rows: int /* as drawn, at first: the cap can be more */
+  };
+  /* A press whose pointer trembles is no drag. */
+  let slack = 4.;
+  /* The drag with the pointer at `y` and the drawer's top at `top`. */
+  let drag_to = (drag: drag, ~y: float, ~top: float, ~row_height: float): drag =>
+    if (drag.moved || Float.(abs(y -. drag.pressed) >= slack)) {
+      let rows = Float.iround_nearest_exn((y -. top) /. row_height);
+      {
+        ...drag,
+        moved: true,
+        rows: max(min_rows, min(most_rows, rows)),
+      };
+    } else {
+      drag;
+    };
+
   let folds = (model: probe_model): ValueOutline.folds => {
     opened: model.folds,
     shown: model.shown,
@@ -2618,8 +2640,7 @@ module DrawerEdge = {
     List.iter(listeners^, ~f=Dom_html.removeEventListener);
     listeners := [];
   };
-  let view =
-      (~model: probe_model, ~focus: unit => Effect.t(unit), local): Node.t => {
+  let view = (~focus: unit => Effect.t(unit), local): Node.t => {
     let start = (e: Js.t(Dom_html.pointerEvent)) => {
       stop();
       let wrapper: option(Js.t(Dom_html.element)) =
@@ -2636,9 +2657,19 @@ module DrawerEdge = {
       switch (wrapper) {
       | None => ()
       | Some(w) =>
-        let top = Js.to_float(w##getBoundingClientRect##.top);
         let (_, row_height) = JsUtil.font_metrics_from_specimen();
-        let last = ref(DrawerHeight.cap(model));
+        let height = {
+          let box = w##getBoundingClientRect;
+          Js.to_float(box##.bottom) -. Js.to_float(box##.top);
+        };
+        let state =
+          ref(
+            DrawerHeight.{
+              pressed: Js.to_float(e##.clientY),
+              moved: false,
+              rows: Float.iround_nearest_exn(height /. row_height),
+            },
+          );
         let drag = Some(Id.mk());
         let move = (ev: Js.t(Dom_html.pointerEvent)) => {
           let buttons: int = Js.Unsafe.get(ev, "buttons");
@@ -2646,20 +2677,19 @@ module DrawerEdge = {
           if (buttons == 0) {
             stop();
           } else {
-            let y = Js.to_float(ev##.clientY) -. top;
-            let r =
-              max(
-                DrawerHeight.min_rows,
-                min(
-                  DrawerHeight.most_rows,
-                  int_of_float(Float.round(y /. row_height)),
-                ),
+            let before = state^;
+            state :=
+              DrawerHeight.drag_to(
+                before,
+                ~y=Js.to_float(ev##.clientY),
+                ~top=Js.to_float(w##getBoundingClientRect##.top),
+                ~row_height,
               );
-            if (r != last^) {
-              last := r;
+            let rows = state^.rows;
+            if (rows != before.rows) {
               Ui_effect.Expert.handle(
                 ~on_exn=raise,
-                local(SetDrawerRows(r, drag)),
+                local(SetDrawerRows(rows, drag)),
               );
             };
           };
@@ -3086,7 +3116,6 @@ module M: Projector = {
                   ~settings,
                 ),
                 DrawerEdge.view(
-                  ~model,
                   ~focus=() => parent(FocusById(info.id)),
                   local,
                 ),
