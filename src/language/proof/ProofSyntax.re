@@ -41,6 +41,17 @@ let equation = (e: Exp.t): option((Exp.t, Exp.t)) =>
   | _ => None
   };
 
+/* `C(arg)` as `(C, arg)`. */
+let constructor_ap = (e: Exp.t): option((string, Exp.t)) =>
+  switch (shape(e)) {
+  | Ap(Forward, c, arg) =>
+    switch (shape(c)) {
+    | Constructor(name, _) => Some((name, arg))
+    | _ => None
+    }
+  | _ => None
+  };
+
 /* The name a bare variable spells: a cited rule or fact, a `with <var>`
  * binder, a variable to generalize. */
 let exp_to_name = (e: Exp.t): option(Var.t) =>
