@@ -307,6 +307,16 @@ let shown_tests = [
     "{ type U = Bool; type T = Int; let y:U; let z:T }",
   ),
   shows(
+    "Two members that are one type, not each by the other",
+    "type T = Bool in let it : { type U = T; type V = T; type T = Int; let y : V } = ? in it",
+    "{ type U = Bool; type V = Bool; type T = Int; let y:V }",
+  ),
+  shows(
+    "A member by a path of another module, where a member has its name",
+    "type T = Bool in let m : { type A = T } = ? in let it : { type U = T; type T = Int } = ? in it",
+    "{ type U = m.A; type T = Int }",
+  ),
+  shows(
     "A signature in one with a member of its name",
     "let it : { type T = Int; module M : { type T = Bool; let x : T }; let y : T } = ? in it",
     "{ type T = Int; module M:{ type T = Bool; let x:T }; let y:T }",

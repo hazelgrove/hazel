@@ -219,6 +219,11 @@ printing, id collection, counting.
   type `{ type T = Int; let x : T }`. A member before the body's last
   declaration of a type name has that name expanded, since the signature's
   member is the later declaration.
+  A name from outside that a member has too stays in the type, and is shown
+  as what it stands for (`Naming.called_here`): beside `type T = Bool`,
+  `{ let x : T; type T = Int }` shows as `{ let x : Bool; type T = Int }`.
+  Printed where no context is at hand, a type variable from outside is renamed,
+  never the member (`Typ.written_apart_by`).
 
 ### Statics
 

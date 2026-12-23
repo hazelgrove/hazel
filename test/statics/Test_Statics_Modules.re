@@ -2492,8 +2492,9 @@ let test_member_before_type_member_mismatch =
     {|type T = Bool in module M : { let x : T; type T = Int } = { type T = Int; let x = 1 } in M.x|},
     fun
     | ExpectationMismatch({ ana, syn, _ }) =>
+      /* The outer `T`, by its name. */
       switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
-      | (Atom(Bool), Atom(Int)) => true
+      | (Var(t), Atom(Int)) => String.equal(Language.TyVar.written(t), "T")
       | _ => false
       }
     | _ => false,

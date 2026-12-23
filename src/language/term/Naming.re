@@ -60,14 +60,18 @@ let rec earlier_names = (ty: Typ.t): list(IdTagged.IdTag.called) =>
 let depth_of_members = 3;
 
 /* The names that can be read where ctx is in scope, each with what it is
-   defined as: the aliases, and the type members of the modules. */
-let definitions_in = (ctx: Ctx.t): list((Typ.t, Typ.t)) => {
+   defined as: the aliases, and the type members of the modules. Not those of a
+   module that has one of the signatures [within], those shown around the type:
+   in what `M` is, `type U = M.U` says nothing. */
+let definitions_in =
+    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
   let rec members_of = (~depth, path: Typ.t, typ: Typ.t) =>
     if (depth == 0) {
       [];
     } else {
       switch (Typ.as_sig(ctx, typ)) {
       | None => []
+      | Some(_) when List.exists(within, ~f=same_type(ctx, typ)) => []
       | Some(items) =>
         Typ.sig_members(~self=path, Closed(items))
         |> List.concat_map(~f=(member: Sig.member) => {
@@ -155,6 +159,12 @@ type declared = {
   typ: Typ.t,
 };
 
+/* A signature around a type, and what its items declare. */
+type scope = {
+  signature: Typ.t,
+  declared: list(declared),
+};
+
 let declared_by = (items: list(Sig.t)): list(declared) =>
   List.filter_map(items, ~f=(item: Sig.t) =>
     Sig.member_of_item(item)
@@ -174,23 +184,30 @@ let declared_by = (items: list(Sig.t)): list(declared) =>
        )
   );
 
-/* [scopes]: what the signatures around the type declare, the innermost first. */
+/* [scopes]: the signatures around the type, the innermost first. */
 let rec called =
         (
           ~fuel=1000,
-          ~scopes: list(list(declared))=[],
+          ~scopes: list(scope)=[],
           ~definitions,
           ctx: Ctx.t,
           ty: Typ.t,
         )
         : Typ.t => {
   let go = called(~fuel, ~scopes, ~definitions, ctx);
+  let definitions_of = (scopes, ctx) =>
+    lazy(
+      definitions_in(
+        ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
+        ctx,
+      )
+    );
   let under = (tp: TPat.t, body: Typ.t): Typ.t => {
     let ctx = Typ.bind_shown(ctx, tp);
     called(
       ~fuel,
       ~scopes,
-      ~definitions=lazy(definitions_in(ctx)),
+      ~definitions=definitions_of(scopes, ctx),
       ctx,
       body,
     );
@@ -253,7 +270,7 @@ let rec called =
         path,
       });
     switch (path, List.nth(scopes, up)) {
-    | ([label, ...labels], Some(declared)) =>
+    | ([label, ...labels], Some({ declared, _ })) =>
       switch (
         List.find(declared, ~f=declared =>
           String.equal(declared.label, label)
@@ -261,10 +278,10 @@ let rec called =
       ) {
       | Some({ var, typ, _ }) =>
         let hidden =
-          List.exists(
-            List.take(scopes, up),
-            ~f=
-              List.exists(~f=declared => String.equal(declared.label, label)),
+          List.exists(List.take(scopes, up), ~f=({ declared, _ }) =>
+            List.exists(declared, ~f=declared =>
+              String.equal(declared.label, label)
+            )
           );
         let mention =
           Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels));
@@ -339,7 +356,13 @@ let rec called =
           | MultiHole(_) => ctx
           }
         );
-      let scopes = [declared_by(items), ...scopes];
+      let scopes = [
+        {
+          signature: ty,
+          declared: declared_by(items),
+        },
+        ...scopes,
+      ];
       /* A value is in scope in the items after its own, where it can root a
          path. */
       let items =
@@ -355,7 +378,7 @@ let rec called =
               | Some(TypeManifest(_))
               | None => ctx
               };
-            let definitions = lazy(definitions_in(ctx));
+            let definitions = definitions_of(scopes, ctx);
             (
               after,
               Sig.map_typ(called(~fuel, ~scopes, ~definitions, ctx), item),
@@ -389,7 +412,7 @@ let rec called =
 /* Once for all the types shown in one place: what is defined there is looked
    through for the first name that needs it. */
 let called_here = (ctx: Ctx.t): (Typ.t => Typ.t) => {
-  let definitions = lazy(definitions_in(ctx));
+  let definitions = lazy(definitions_in(~within=[], ctx));
   ty => called(~definitions, ctx, ty);
 };
 

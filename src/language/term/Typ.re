@@ -2289,7 +2289,6 @@ let written_apart_by =
         map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
       x,
     );
-  /* The type binders a type scopes over all of itself. */
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
     switch (TPat.unwrap_parens(tp).term) {
     | Param(head, params) => [head, ...params]
@@ -2300,6 +2299,47 @@ let written_apart_by =
     | EmptyHole
     | MultiHole(_) => TPat.binders_of(tp)
     };
+  /* The type members a signature declares, as they are where it is used:
+     their parameters are not among them. */
+  let member_heads = (ty: t): list(TyVar.t) =>
+    switch (term_of(ty)) {
+    | Sig(s) =>
+      Sig.items(s)
+      |> List.filter_map(~f=(item: Sig.t) =>
+           switch (item.term) {
+           | SigType(tp, _) => List.hd(flatten_tpat(tp))
+           | SigLet(_)
+           | SigModule(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => None
+           }
+         )
+      |> List.filter_map(~f=TPat.tyvar_of_utpat)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Var(_)
+    | TypeMember(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | ProofOf(_)
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | TupLabel(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_) => []
+    };
+  /* The type binders a type scopes over all of itself. */
   let typ_binders = (ty: t): list(TPat.t) =>
     switch (term_of(ty)) {
     | Rec(tp, _)
@@ -2387,22 +2427,72 @@ let written_apart_by =
           List.Assoc.find(scoped^, x, ~equal=TyVar.equal), ~default=() =>
           TyVar.written(x)
         );
+      let free_of_typ =
+        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
+      let free_of_exp =
+        free_by((~f_exp, ~f_typ, exp) =>
+          TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
+        );
+      let written_alike = (x, y) =>
+        String.equal(TyVar.written(x), TyVar.written(y))
+        && !TyVar.equal(x, y);
+      /* The variables used in a signature that has a member written the
+         same. */
+      let behind_member = {
+        let vars = List.dedup_and_sort(all, ~compare=TyVar.compare);
+        let found = ref([]);
+        let f_exp = (continue, exp) => continue(exp);
+        let _ =
+          map(
+            ~f_exp,
+            ~f_typ=
+              past_ctrs(
+                ~f_exp,
+                ~f_tpat=(continue, tp) => continue(tp),
+                (continue, ty) => {
+                  let members =
+                    List.filter(member_heads(ty), ~f=x =>
+                      List.exists(vars, ~f=written_alike(x))
+                    );
+                  if (!List.is_empty(members)) {
+                    found :=
+                      List.filter(free_of_typ(ty), ~f=x =>
+                        List.exists(members, ~f=written_alike(x))
+                      )
+                      @ found^;
+                  };
+                  continue(ty);
+                },
+              ),
+            ~f_tpat=(continue, tp) => continue(tp),
+            x,
+          );
+        found^;
+      };
       /* Walks a node where [binders] bind, [free] giving the variables
-         free in it. A binder prints as written unless a variable free in
-         the node already prints so, which it would capture; then as
+         free in it. A member of a signature, one of [members], prints as
+         written: it is known by that name. Any other binder does too,
+         unless it would capture a variable free in the node, which prints
+         so already, or a member would capture one of its own; then as
          apart. */
-      let within = (binders: list(TPat.t), free, walk) => {
+      let within = (~members=[], binders: list(TPat.t), free, walk) => {
         let outside = scoped^;
         List.iter(List.concat_map(binders, ~f=flatten_tpat), ~f=tp =>
           Option.iter(
             TPat.tyvar_of_utpat(tp),
             ~f=x => {
               let written = TyVar.written(x);
-              let captures =
-                List.exists(Lazy.force(free), ~f=y =>
-                  String.equal(printed(y), written)
-                );
-              scoped := [(x, captures ? apart(x) : written), ...scoped^];
+              let mem = List.mem(_, x, ~equal=TyVar.equal);
+              let to_part = () =>
+                mem(behind_member)
+                || List.exists(Lazy.force(free), ~f=y =>
+                     String.equal(printed(y), written)
+                   );
+              scoped :=
+                [
+                  (x, !mem(members) && to_part() ? apart(x) : written),
+                  ...scoped^,
+                ];
             },
           )
         );
@@ -2410,12 +2500,19 @@ let written_apart_by =
         scoped := outside;
         walked;
       };
-      let free_of_typ =
-        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
-      let free_of_exp =
-        free_by((~f_exp, ~f_typ, exp) =>
-          TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
-        );
+      /* A use of [x] prints as its binder does, unless a member of a
+         signature around it has that name: the use is then named apart
+         from it, by a name nothing has, as a member keeps its own. */
+      let used = x => {
+        let name = printed(x);
+        switch (
+          List.find(scoped^, ~f=((_, name')) => String.equal(name, name'))
+        ) {
+        | Some((y, _)) when !TyVar.equal(x, y) => apart(x)
+        | Some(_)
+        | None => name
+        };
+      };
       let f_exp = (continue, exp) =>
         switch (exp_binder(exp)) {
         | Some(tp) =>
@@ -2435,11 +2532,13 @@ let written_apart_by =
             switch (var_of(ty)) {
             | Some(x) =>
               let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
+              continue((Var(TyVar.of_written(used(x))): term) |> rewrap);
             | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+              within(
+                ~members=member_heads(ty),
+                typ_binders(ty),
+                lazy(free_of_typ(ty)),
+                () =>
                 continue(ty)
               )
             }

@@ -506,9 +506,27 @@ write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
 This is as sound as an alias in any written type. Statics names each binding
 by the place that makes it (`TyVar.at`), so its name has one meaning wherever
-it is in scope (a shadowed one is displayed with a tag, `Tree~077`), and
-substitutes its definition in a type that leaves its scope. A path unfolds to
-the `rec` form: `M.Tree(Int)` to `+ Leaf + Node((rec Tree -> …)(Int), …)`.
+it is in scope, and substitutes its definition in a type that leaves its
+scope. A path unfolds to the `rec` form, which carries the path as its name:
+`M.Tree(Int)` to `+ Leaf + Node((rec Tree -> …)(Int), …)`, shown as
+`+ Leaf + Node(M.Tree(Int), …)`.
+
+### How a type is shown
+
+A type that statics writes out carries in its annotation the names it was
+written by, with their arguments (`IdTagged.called`): normalizing `Tag(Int)`
+gives its definition with that name on it. Substitution goes into the
+arguments. Comparison and hashing do not see the names, so what is remembered
+by hash gives back no names (`Typ.nameless`).
+
+`Naming.called_here` answers what a type is called where a context is in scope,
+and every place that shows a type goes through it. It shows, of these, the
+first that can be read there and means the type: a name the type was written by,
+its own name, another name of that name (`U` for `type U = T`, a module's
+`M.T`). Else it writes the type out. So `Age` is not shown for `Size` where both
+are `Int`, and a shadowed `T` is shown as what it stands for. Only a variable
+that stands for no type, as `a` in `typfun a -> …`, is shown with a tag where
+it is shadowed (`a~077`).
 
 ### Where this matters
 

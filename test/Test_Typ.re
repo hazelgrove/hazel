@@ -2236,7 +2236,7 @@ let sig_tests = {
         },
       ),
       test_case(
-        "close: a member before the type member means the outer alias, expanded",
+        "close: a member before the type member keeps the name of the outer alias",
         `Quick,
         () => {
           let ctx =
@@ -2244,7 +2244,7 @@ let sig_tests = {
           check(
             typ,
             "closed",
-            cs([sv("x", tb), st("T", ti)]),
+            cs([sv("x", F.Typ.var("T")), st("T", ti)]),
             close(ctx, sg([sv("x", F.Typ.var("T")), st("T", ti)])),
           );
         },

@@ -369,9 +369,24 @@ let print_tests = {
     );
   [
     test(
-      "Where the member is renamed apart from an outer variable",
+      "Where an outer variable is written like a member, it is renamed",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
-      "(typfun T -> (?:{ type U = T; type T1 = Int; let y:U; let z:T1 }))",
+      "(typfun T1 -> (?:{ type U = T1; type T = Int; let y:U; let z:T }))",
+    ),
+    test(
+      "Not where a binder inside has that name too",
+      "typfun T -> (? : { type U = (poly T -> T); type T = Int; let x : T })",
+      "(typfun T -> (?:{ type U = poly T -> T; type T = Int; let x:T }))",
+    ),
+    test(
+      "Where it is used in a signature in another",
+      "typfun T -> (? : { let m : { let x : T }; type T = Int; let y : T })",
+      "(typfun T1 -> (?:{ let m:{ let x:T1 }; type T = Int; let y:T }))",
+    ),
+    test(
+      "Where the member is a type function with a parameter of its name",
+      "typfun T -> (? : { let a : T; type T(T) = [T]; let x : T(Bool) })",
+      "(typfun T1 -> (?:{ let a:T1; type T = abs T -> [T]; let x:T(Bool) }))",
     ),
   ];
 };
