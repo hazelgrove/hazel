@@ -433,7 +433,8 @@ and inserted =
         }
       }
     }
-  | Parens(path) => inserted(~last, env, path)
+  | Parens(path)
+  | Projector(_, path) => inserted(~last, env, path)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -444,7 +445,6 @@ and inserted =
   | ExplicitNonlabel
   | Label(_)
   | TupLabel(_)
-  | Projector(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -527,7 +527,6 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
            at an outer `m`. Only roots: a type variable of the same name
            is another binding. */
         | ProdProjection(root, label) =>
-          let (root_term, rewrap_root) = Typ.unwrap(root);
           /* A path into a value [env] puts in for its root (a call's
              argument, say) no longer has the binder it was rooted at: it
              is the member's type, or unknown when the value has no such
@@ -536,8 +535,8 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
           | Some(`Type(member)) => member
           | Some(`Module(_) | `Gone) => rewrap(Unknown(Internal))
           | None =>
-            switch (root_term) {
-            | Var(y) =>
+            switch (Typ.path_root(root)) {
+            | Some({ name: y, rename, _ }) =>
               switch (renamed(env, TyVar.written(y))) {
               | Some(y') =>
                 let y' =
@@ -545,32 +544,12 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
                   | Some(site) => TyVar.at(y', site)
                   | None => TyVar.of_written(y')
                   };
-                cont(
-                  ProdProjection(rewrap_root(Var(y')), label) |> rewrap,
-                );
+                cont(ProdProjection(rename(y'), label) |> rewrap);
               | None => cont(t)
               }
-            | Unknown(_)
-            | Atom(_)
-            | List(_)
-            | Arrow(_, _)
-            | Sum(_)
-            | Prod(_)
-            | ExplicitNonlabel
-            | Label(_)
-            | TupLabel(_, _)
-            | Parens(_)
-            | Projector(_)
-            | Rec(_, _)
-            | Poly(_, _)
-            | ProdProjection(_, _)
-            | ProdExtension(_, _)
-            | ProofOf(_)
-            | DrvQuoteTy(_)
-            | TypeMember(_)
-            | Sig(_) => cont(t)
+            | None => cont(t)
             }
-          };
+          }
         // The item types only: the generic traversal would also visit the
         // item patterns
         | Sig(Open(items)) =>

@@ -371,6 +371,125 @@ let test_value_shadowing_tuple_alias_hides_its_labels =
     | _ => false,
   );
 
+/* Each place in an expression where a type stands, or a pattern with one,
+   holding the type [t]. */
+let expressions_holding = (t: string): list((string, string)) => [
+  ("ascription", "(x : " ++ t ++ ")"),
+  ("type argument", "(typfun a -> fun (y : a) -> y)@<" ++ t ++ ">(x)"),
+  ("type argument of no type function", "x@<" ++ t ++ ">"),
+  ("function parameter", "fun (y : " ++ t ++ ") -> y"),
+  ("constructor argument pattern", "fun Some(y : " ++ t ++ ") -> y"),
+  ("case rule", "case x | (y : " ++ t ++ ") => y end"),
+  ("later case rule", "case x | 0 => 0 | (y : " ++ t ++ ") => y end"),
+  ("forall", "forall (y : " ++ t ++ ") -> true"),
+  ("fix", "fix (y : " ++ t ++ ") -> y"),
+  ("theorem", "theorem (y : " ++ t ++ ") = true in 1"),
+  ("use", "use " ++ t ++ " in 1"),
+  ("let", "let y : " ++ t ++ " = x in y"),
+  ("alias", "type A = " ++ t ++ " in x"),
+  ("alias of no name", "type = " ++ t ++ " in x"),
+  ("module", "module N : " ++ t ++ " = {} in x"),
+  ("module let item", "{ let y : " ++ t ++ " = x }"),
+  ("module type item", "{ type A = " ++ t ++ " }"),
+  ("module type item of no name", "{ type = " ++ t ++ " }"),
+  ("sub-module item", "{ module N : " ++ t ++ " = {} }"),
+  ("signature item", "(x : { let y : " ++ t ++ " })"),
+  ("signature type item", "(x : { type A = " ++ t ++ " })"),
+  ("recursive type", "(x : rec a -> " ++ t ++ ")"),
+  ("polymorphic type", "(x : poly a -> " ++ t ++ ")"),
+  ("sum type", "(x : (+A(" ++ t ++ ") + B))"),
+  ("sum type of one constructor", "(x : (+A(" ++ t ++ ")))"),
+  ("tuple type", "(x : (Int, l = " ++ t ++ "))"),
+  ("types side by side", "(x : (Int " ++ t ++ "))"),
+  ("proof type", "(x : proof_of (x : " ++ t ++ ") == x end)"),
+  ("proof", "proof_object (x : " ++ t ++ ") == x end"),
+  ("label", "((x : " ++ t ++ ") = 1)"),
+  ("label in a tuple", "((x : " ++ t ++ ") = 1, 2)"),
+];
+
+/* A function-shaped let is checked once, with its name bound to an unknown
+   type, when its definition does not use the name (Statics' let_binding).
+   A path is such a use wherever it is written: here `m.T`, where m is the
+   function itself, is marked, and where m is the module outside a let that
+   is not recursive, it is not. */
+let wants_module: Language.Mark.t => bool =
+  fun
+  | TypWantModule({ name: "m", _ }) => true
+  | _ => false;
+
+let test_paths_in_a_function_at_its_own_name =
+  expressions_holding("m.T")
+  |> List.map(~f=((place, e)) =>
+       has_mark_test(
+         "A path at the function it is in is marked: " ++ place,
+         "let m = fun (x : Int) -> " ++ e ++ " in 0",
+         wants_module,
+       )
+     );
+
+let test_paths_in_a_function_at_an_outer_module =
+  expressions_holding("m.T")
+  |> List.map(~f=((place, e)) => {
+       let name =
+         "A path at the module a value shadows outside is not marked: "
+         ++ place;
+       Alcotest.test_case(name, `Quick, () =>
+         Alcotest.(check(bool))(
+           name,
+           false,
+           List.exists(
+             ~f=wants_module,
+             marks_of(
+               "let m = { type T = Int } in let m : Int = fun (x : Int) -> "
+               ++ e
+               ++ " in 0",
+             ),
+           ),
+         )
+       );
+     });
+
+/* The names the body of the function [source] uses, from its co-context. */
+let used_in_body = (source): list(string) => {
+  let e = parse_exp(source);
+  switch (e.term) {
+  | Fun(_, body, _, _) =>
+    switch (Language.Id.Map.find(statics(e), Language.Exp.rep_id(body))) {
+    | Some(InfoExp({ co_ctx, _ })) =>
+      co_ctx
+      |> List.map(~f=fst)
+      |> List.dedup_and_sort(~compare=String.compare)
+    | _ => Alcotest.fail("no expression info for the body of " ++ source)
+    }
+  | _ => Alcotest.fail("not a function: " ++ source)
+  };
+};
+
+let test_paths_at_a_parameter_are_not_free =
+  Alcotest.test_case(
+    "A path at a module bound in the expression uses nothing outside it",
+    `Quick,
+    () => {
+      let check = (e, expected) => {
+        let source = "fun m -> " ++ e;
+        Alcotest.(check(list(string)))(
+          source,
+          expected,
+          used_in_body(source),
+        );
+      };
+      check("fun (y : m.T) -> 0", ["m"]);
+      check("fun m -> fun (y : m.T) -> 0", []);
+      check("fun (y : { let z : m.T }) -> 0", ["m"]);
+      check(
+        "fun (y : { module m : { type T = Int }; let z : m.T }) -> 0",
+        [],
+      );
+      check("fun (y : +A(m.T)) -> 0", ["m"]);
+      check("type m = (T = Int) in fun (y : m.T) -> 0", []);
+    },
+  );
+
 /* Go to definition on a path's root (`N` in `N.T`) finds the module it
    names, a value, as statics reads the root. */
 let path_root_binding_site = (program: string, root: string): option(string) => {
@@ -3663,6 +3782,124 @@ let test_unbound_path_root =
     | _ => false,
   );
 
+/* A path means the same with its left in parentheses or folded: each
+   program, given how the left is written, has the marks it has bare. */
+let test_wrapped_path_roots =
+  [
+    (
+      "module",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M") ++ ".T = 1 in x",
+    ),
+    (
+      "wrong use of a member",
+      w =>
+        "module M = { type T = Int } in let x : "
+        ++ w("M")
+        ++ ".T = true in x",
+    ),
+    (
+      "missing member",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M") ++ ".U = 1 in x",
+    ),
+    (
+      "root of a longer path",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w("M")
+        ++ ".N.T = true in x",
+    ),
+    (
+      "sub-module",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w("M.N")
+        ++ ".T = true in x",
+    ),
+    (
+      "sub-module of a wrapped root",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w(w("M") ++ ".N")
+        ++ ".T = true in x",
+    ),
+    (
+      "missing sub-module",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M.N") ++ ".T = 1 in x",
+    ),
+    (
+      "parameter",
+      w =>
+        "fun (m : { type T = Int }) -> let x : " ++ w("m") ++ ".T = true in x",
+    ),
+    ("parameter of unknown type", w => "fun m -> (1 : " ++ w("m") ++ ".T)"),
+    ("unbound", w => "let x : " ++ w("N") ++ ".T = 1 in x"),
+    (
+      "not a module",
+      w => "let n = 1 in let x : " ++ w("n") ++ ".T = 1 in x",
+    ),
+    ("not a path", w => "let x : " ++ w("Int") ++ ".y = 1 in x"),
+    (
+      "tuple alias",
+      w =>
+        "type P = (a = Int, b = Int) in let x : "
+        ++ w("P")
+        ++ ".a = true in x",
+    ),
+    (
+      "module after an alias of its name",
+      w =>
+        "type M = Bool in module M = { type T = Int } in let x : "
+        ++ w("M")
+        ++ ".T = true in x",
+    ),
+    (
+      "earlier item of a signature",
+      w =>
+        "fun (m : { module P : { type T = Int }; let y : "
+        ++ w("P")
+        ++ ".T }) -> (m.y : Bool)",
+    ),
+    (
+      "earlier item of a module",
+      w =>
+        "{ module P = { type T = Int }; let y : " ++ w("P") ++ ".T = true }",
+    ),
+    (
+      "module that leaves its scope",
+      w =>
+        "let f = (module M = { type T = Int } in fun (x : "
+        ++ w("M")
+        ++ ".T) -> x) in f(true)",
+    ),
+    (
+      "function at its own name",
+      w =>
+        "let m = fun (x : Int) -> case x | (y : "
+        ++ w("m")
+        ++ ".T) => y end in 0",
+    ),
+  ]
+  |> List.concat_map(~f=((name, program: (string => string) => string)) =>
+       [
+         ("in parentheses", root => "(" ++ root ++ ")"),
+         ("in two parentheses", root => "((" ++ root ++ "))"),
+         ("folded", root => "^^fold(" ++ root ++ ")"),
+       ]
+       |> List.map(~f=((how, wrap)) =>
+            Alcotest.test_case(
+              "A path's left " ++ how ++ ": " ++ name, `Quick, () =>
+              Alcotest.(check(int))(
+                program(wrap),
+                List.length(marks_of(program(Fn.id))),
+                List.length(marks_of(program(wrap))),
+              )
+            )
+          )
+     );
+
 let test_missing_sub_module_message =
   Alcotest.test_case(
     "A missing sub-module in the middle of a path is described as one",
@@ -4034,6 +4271,7 @@ let tests = (
     test_unknown_typed_root_is_not_an_error,
     test_path_root_goes_to_its_module,
     test_member_path_of_shadowing_parameter,
+    test_paths_at_a_parameter_are_not_free,
     /* Hole binders */
     test_holes_assume_missing_members,
     test_signature_hole_declares_extra_members,
@@ -4272,5 +4510,8 @@ let tests = (
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
     test_module_items_sharing_an_id,
-  ],
+  ]
+  @ test_wrapped_path_roots
+  @ test_paths_in_a_function_at_its_own_name
+  @ test_paths_in_a_function_at_an_outer_module,
 );

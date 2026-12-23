@@ -1,7 +1,18 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-let collect_module_refs_in_typ: (Ctx.t, Id.t, Typ.t) => CoCtx.t;
-let collect_pat_type_refs: (Ctx.t, Pat.t) => CoCtx.t;
+/* The values a type, a pattern or a type's name uses where the context is
+   in scope: the modules its type paths are rooted at (`M` in `M.T`), and
+   what the expressions in it use. Read from the map statics has analyzed
+   the term into. */
+let typ_refs: (Ctx.t, StaticsBase.Map.t, Typ.t) => CoCtx.t;
+let pat_refs: (Ctx.t, StaticsBase.Map.t, Pat.t) => CoCtx.t;
+let tpat_refs: (Ctx.t, StaticsBase.Map.t, TPat.t) => CoCtx.t;
+
+/* The same for the types and patterns written directly in an expression,
+   not those in its subexpressions, a binding's pattern or a module's
+   items. */
+let exp_refs: (Ctx.t, StaticsBase.Map.t, Exp.t) => CoCtx.t;
+
 let declared_type_names: list(Mod.t) => list(Var.t);
 let type_declared_later: (Var.t, list(Mod.t)) => bool;
 let expected_members:

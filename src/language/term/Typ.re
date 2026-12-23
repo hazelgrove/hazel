@@ -296,6 +296,52 @@ let rec strip_wrappers = (ty: t): t =>
   | TypeMember(_) => ty
   };
 
+type path_root = {
+  name: TyVar.t,
+  replace: t => t,
+  rename: TyVar.t => t,
+};
+
+let rec path_root = (left: t): option(path_root) => {
+  let (term, rewrap) = unwrap(left);
+  let within = (inner: t, wrap: t => term) =>
+    path_root(inner)
+    |> Option.map(~f=({ name, replace, rename }) =>
+         {
+           name,
+           replace: ty => wrap(replace(ty)) |> rewrap,
+           rename: x => wrap(rename(x)) |> rewrap,
+         }
+       );
+  switch (term) {
+  | Var(name) =>
+    Some({
+      name,
+      replace: Fn.id,
+      rename: x => Var(x) |> rewrap,
+    })
+  | Parens(inner) => within(inner, ty => Parens(ty))
+  | Projector(data, inner) => within(inner, ty => Projector(data, ty))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_)
+  | TypeMember(_) => None
+  };
+};
+
 /* Whether a type in a label's place is one: a name or a hole */
 let rec is_label_form = (ty: t): bool =>
   switch (term_of(ty)) {
@@ -403,31 +449,14 @@ let rec free_vars =
   | Sum(sm) => ConstructorMap.free_variables(go, sm)
   | Prod(tys) => List.concat_map(~f=go, tys)
   | ProdProjection(t1, _) =>
-    switch (binder, term_of(t1)) {
-    | (`Type | `TypeMember, Var(_)) => []
-    | (`TVar | `Var, Var(v)) =>
-      Option.is_some(TyVar.index(v))
-      || List.mem(bound, v, ~equal=TyVar.equal)
-      || root_bound(v)
-        ? [] : [v]
-    | (
-        _,
-        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
-        Prod(_) |
-        ExplicitNonlabel |
-        Label(_) |
-        TupLabel(_) |
-        Parens(_) |
-        Projector(_) |
-        Rec(_) |
-        Poly(_) |
-        ProofOf(_) |
-        ProdProjection(_) |
-        ProdExtension(_) |
-        TypeMember(_) |
-        Sig(_),
-      ) =>
-      go(t1)
+    switch (binder, path_root(t1)) {
+    | (`Type | `TypeMember, Some(_)) => []
+    | (`TVar | `Var, Some({ name, _ })) =>
+      Option.is_some(TyVar.index(name))
+      || List.mem(bound, name, ~equal=TyVar.equal)
+      || root_bound(name)
+        ? [] : [name]
+    | (`TVar | `Var | `Type | `TypeMember, None) => go(t1)
     }
   | TupLabel(_, ty) => go(ty)
   | Rec(x, ty)
@@ -573,34 +602,12 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t1, t2) =>
         let t1 =
-          switch (term_of(t1)) {
-          | Var(y) =>
-            switch (binder) {
-            | `Var when TyVar.equal(str, y) => s
-            | `Type => t1
-            | `TypeMember
-            | `Var
-            | `TVar => go(t1)
-            }
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | ExplicitNonlabel
-          | Label(_)
-          | TupLabel(_)
-          | Parens(_)
-          | Projector(_)
-          | Rec(_)
-          | Poly(_)
-          | ProofOf(_)
-          | ProdProjection(_)
-          | ProdExtension(_)
-          | TypeMember(_)
-          | Sig(_) => go(t1)
+          switch (binder, path_root(t1)) {
+          | (`Var, Some({ name, replace, _ })) when TyVar.equal(str, name) =>
+            replace(s)
+          | (`Type, Some(_)) => t1
+          | (`TVar | `Var | `TypeMember, Some(_))
+          | (`TVar | `Var | `Type | `TypeMember, None) => go(t1)
           };
         ProdProjection(t1, go(t2)) |> rewrap;
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
@@ -1134,21 +1141,19 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
             | None => ty
             }
           }
-        | ProdProjection({ term: Var(x), _ } as root, label) =>
-          let name =
-            switch (local(~root=true, x)) {
-            | Some(name) => Some(name)
-            | None => lookup_root(ctx, x)
-            };
-          let root =
-            switch (name) {
-            | Some(name) => {
-                ...root,
-                term: (Var(name): term),
-              }
-            | None => root
-            };
-          ProdProjection(root, resolve_locals(locals, ctx, label)) |> rewrap;
+        | ProdProjection(left, label) =>
+          switch (path_root(left)) {
+          | Some({ name, rename, _ }) =>
+            let resolved =
+              switch (local(~root=true, name)) {
+              | Some(name) => Some(name)
+              | None => lookup_root(ctx, name)
+              };
+            let left = Option.value_map(resolved, ~default=left, ~f=rename);
+            ProdProjection(left, resolve_locals(locals, ctx, label))
+            |> rewrap;
+          | None => continue(ty)
+          }
         | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
         | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
         | Sig(Open(items)) =>
@@ -1176,7 +1181,6 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
         | TupLabel(_)
         | Parens(_)
         | Projector(_)
-        | ProdProjection(_)
         | ProdExtension(_) => continue(ty)
         };
       },
@@ -2342,12 +2346,12 @@ let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   |> Option.map(~f=s => ClosedSig.of_items(resolved_items(s)));
 
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
-let rec path_root = (ty: t): option(TyVar.t) =>
+let rec long_path_root = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
   | Var(root) => Some(root)
   | Parens(ty)
   | Projector(_, ty)
-  | ProdProjection(ty, _) => path_root(ty)
+  | ProdProjection(ty, _) => long_path_root(ty)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2503,7 +2507,7 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
              | LivelitEntry(_) => None,
          );
     let escapes = path =>
-      Option.exists(path_root(path), ~f=root =>
+      Option.exists(long_path_root(path), ~f=root =>
         List.mem(escaping, root, ~equal=TyVar.equal)
       );
     let rec go = ty =>

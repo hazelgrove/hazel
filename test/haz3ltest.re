@@ -111,6 +111,7 @@ let suites =
       Test_Calc.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_TyVar.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests

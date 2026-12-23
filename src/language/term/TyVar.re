@@ -109,8 +109,13 @@ let compare = (x: t, y: t): int =>
     Int.compare(rank(x), rank(y))
   };
 
-/* Equal variables have the same written name, so they hash alike. */
-let hash = (x: t): int => String.hash(written(x));
+/* On what equal compares: a bound variable's number, not its name. */
+let hash =
+  fun
+  | Written(x)
+  | Renamed(x, _)
+  | At(x, _) => String.hash(x)
+  | Bound(_, n) => Int.hash(n);
 
 let written_apart = (xs: list(t)): (t => string) => {
   let xs = List.dedup_and_sort(xs, ~compare);
