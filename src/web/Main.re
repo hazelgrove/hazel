@@ -337,8 +337,7 @@ let start = default_model => {
         RefractorShift.update(
           ~editor_key=shift_key,
           ~font_metrics=model.model.current.current.globals.font_metrics,
-          ~refractor_rows=shift_editor.syntax.refractor_rows,
-          ~measured=shift_editor.syntax.measured,
+          ~syntax=shift_editor.syntax,
           shift_editor.state.zipper,
         );
         if (scroll_to_caret.contents) {

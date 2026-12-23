@@ -91,38 +91,17 @@ let before_render =
       }
       : None;
 
-/* refractor_rows holds nonzero entries only, so a drawer opening/closing
- * appears as a key appearing/disappearing: merge over the key union with
- * absent = 0 rows. A drawer's rows follow its term's LAST row (Measured
- * defers them past the tile's last shard), so that is what must be above. */
+/* Lays the code out again with the previous drawers, rather than adding up
+ * what each drawer grew by: drawers can share the rows reserved under a line,
+ * and Measured decides how. */
 let above_locus_delta_rows =
-    (
-      ~prev: Id.Map.t(int),
-      ~curr: Id.Map.t(int),
-      ~measured: Measured.t,
-      ~locus_row: int,
-    )
-    : int =>
-  Id.Map.merge(
-    prev,
-    curr,
-    ~f=(~key as _, heights) => {
-      let (old_h, new_h) =
-        switch (heights) {
-        | `Left(old_h) => (old_h, 0)
-        | `Right(new_h) => (0, new_h)
-        | `Both(old_h, new_h) => (old_h, new_h)
-        };
-      old_h == new_h ? None : Some(new_h - old_h);
-    },
-  )
-  |> Id.Map.fold(_, ~init=0, ~f=(~key as id, ~data as delta, acc) =>
-       switch (Measured.find_by_id(id, measured)) {
-       | Some({ last, _ }) when last.row < locus_row => acc + delta
-       | Some(_)
-       | None => acc
-       }
-     );
+    (~prev_rows: Id.Map.t(int), ~syntax: CachedSyntax.t, z: Zipper.t): int => {
+  let { segment, shape_map, measured, _ }: CachedSyntax.t = syntax;
+  let locus_row = (measured: Measured.t): int =>
+    Zipper.Caret.point(measured, z).row;
+  locus_row(measured)
+  - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+};
 
 /* How far to scroll for the locus to stand where it did, when the anchor
  * has moved down the screen by `moved`: a caret moves with its code, and down
@@ -144,8 +123,7 @@ let update =
     (
       ~editor_key: string,
       ~font_metrics: FontMetrics.t,
-      ~refractor_rows: Id.Map.t(int),
-      ~measured: Measured.t,
+      ~syntax: CachedSyntax.t,
       z: Zipper.t,
     )
     : unit => {
@@ -161,14 +139,7 @@ let update =
            shift(
              ~anchor,
              ~moved=new_top -. top,
-             ~delta_rows=
-               () =>
-                 above_locus_delta_rows(
-                   ~prev=prev_rows,
-                   ~curr=refractor_rows,
-                   ~measured,
-                   ~locus_row=Zipper.Caret.point(measured, z).row,
-                 ),
+             ~delta_rows=() => above_locus_delta_rows(~prev_rows, ~syntax, z),
              ~row_height=font_metrics.row_height,
            ),
          )
@@ -178,5 +149,5 @@ let update =
   | (None, _) => ()
   };
   before := None;
-  prev := Some((editor_key, refractor_rows));
+  prev := Some((editor_key, syntax.refractor_rows));
 };
