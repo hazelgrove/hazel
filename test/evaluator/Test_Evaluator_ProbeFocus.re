@@ -341,6 +341,12 @@ let r1 = first(-1) in
 let r2 = second(5) in
 (r1, r2)|};
 
+/* rows: 0 x * 2, 2 double(n), 3 the map */
+let two_callers_in_map = {|let double(x) = x * 2 in
+map([-1, 5], fun n ->
+  double(n)
+)|};
+
 /* The stack focus bar's click on its i-th entry from the outer end. */
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
@@ -2621,6 +2627,54 @@ f(399)|};
            now, but helper is first of all what second called. */
         let z = bar(click(ed, ed.z, 6, 0), -1);
         all_show(ed, z, helper @ [(5, "\"neg\""), (6, "\"pos\"")]);
+      },
+    ),
+    test_case(
+      "A call pinned from beside it is where you are",
+      `Quick,
+      () => {
+        let ed = load(two_callers);
+        let call = (row, k): CallStack.t => {
+          let id = probe_on_row(ed, row);
+          let sample = List.nth_exn(samples_of(ed, id), k);
+          CallStack.extend(~callee=sample.frame, id, sample.call_stack);
+        };
+        /* on first(-1), pin second(5) */
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            click(ed, ed.z, 7, 0),
+            call(8, 0),
+          );
+        let in_second = z =>
+          List.iter(
+            [(0, "5"), (1, "false"), (2, "⍟"), (3, "\"pos\""), (6, "\"pos\"")],
+            ~f=((row, expected)) =>
+            shows(ed, z, row, expected)
+          );
+        in_second(z);
+        check(
+          list(testable(Id.pp, Id.equal)),
+          "the focus bar shows the pinned call",
+          CallStack.ids_of_stack(call(8, 0)),
+          CallStack.ids_of_stack(z.refractors.sample_focus.call_stack),
+        );
+        /* the pinned line keeps its other samples; clicking one stays in the
+           pin */
+        let ed = load(two_callers_in_map);
+        let line = probe_on_row(ed, 2);
+        let sample = k => List.nth_exn(samples_of(ed, line), k);
+        let frame = k =>
+          CallStack.extend(
+            ~callee=sample(k).frame,
+            line,
+            sample(k).call_stack,
+          );
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(ed.z, frame(1));
+        shows(ed, z, 0, "10");
+        let z = click(ed, z, 2, 0);
+        shows(ed, z, 2, "-2");
+        shows(ed, z, 0, "10");
       },
     ),
   ],

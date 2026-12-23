@@ -117,6 +117,18 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
+/* The pinned call is where you are, with nothing remembered: after stepping
+ * into it, pinning it from elsewhere, or losing the call focused inside it. */
+let focus_on_pinned = (pinned: CallStack.t, focus: Sample.Focus.t) => {
+  ...Sample.Focus.init,
+  time: focus.time,
+  seq: focus.seq,
+  pending_focus: focus.pending_focus,
+  call_stack: pinned,
+  index: List.length(pinned) - 1,
+  pinned_stack: Some(pinned),
+};
+
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
   switch (z.refractors.sample_focus.pinned_stack) {
   | Some(existing) when CallStack.equal(call_stack, existing) =>
@@ -135,7 +147,18 @@ let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
     )
   | Some(_)
   | None =>
-    update_pinned_call(z, _ => Some(call_stack)) |> clear_pending_probe_cursor
+    move_by_hand(z, focus =>
+      List.is_suffix(
+        focus.call_stack,
+        ~suffix=call_stack,
+        ~equal=CallStack.equal_frame,
+      )
+        ? {
+          ...focus,
+          pinned_stack: Some(call_stack),
+        }
+        : focus_on_pinned(call_stack, focus)
+    )
   };
 
 let reset = (z: Zipper.t): Zipper.t =>

@@ -703,16 +703,12 @@ let step_into_call_stack =
 
   let z =
     /* also ends the request that adding the probes above made */
-    SampleFocusPerform.move_by_hand(z, _ => {
+    SampleFocusPerform.move_by_hand(z, focus =>
       {
-        ...z.refractors.sample_focus,
-        call_stack: new_stack,
-        index: List.length(call_stack),
-        pinned_stack: Some(new_stack),
+        ...SampleFocusPerform.focus_on_pinned(new_stack, focus),
         pending_focus: None,
-        anchor: None,
       }
-    });
+    );
 
   /* Schedule focus back to the main editor after render */
   FocusEffect.schedule_editor();

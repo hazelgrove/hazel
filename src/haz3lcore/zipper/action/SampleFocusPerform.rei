@@ -13,6 +13,9 @@ let capture:
 /* Move the focus along the sightline; -1 is the top level, outside all
    calls. */
 let set_index: (Zipper.t, int) => Zipper.t;
+/* The focus on the pinned call, with nothing remembered; as after Step into. */
+let focus_on_pinned:
+  (Language.CallStack.t, Language.Sample.Focus.t) => Language.Sample.Focus.t;
 let toggle_pin_call: (Zipper.t, Language.CallStack.t) => Zipper.t;
 let reset: Zipper.t => Zipper.t;
 let resolve_pending_focus:

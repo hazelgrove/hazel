@@ -379,37 +379,46 @@ module Focus = {
 
   /* The above-focus portion of the sightline: call_stack sliced to
    * index + 1 elements from the outer end. This is the focus bar's
-   * position. It is not exported, and only the two functions below read it:
-   * under a pin it can lie above the pinned call, whose lines are then not
-   * the ones shown. Every other reader asks shown_stack. */
+   * position. It is not exported, and only the functions below read it:
+   * under a pin it can lie outside the pinned call, whose lines are then the
+   * ones shown. Every other reader asks shown_stack. */
   let bar_stack = (cursor: t): CallStack.t =>
     ListUtil.slice(0, cursor.index + 1, cursor.call_stack |> List.rev)
     |> List.rev;
 
-  /* Where you are, the call whose lines are shown: the focus bar's position,
-   * or the pinned call when that is deeper on the sightline (you clicked a call where it is called
-   * and pinned it, or moved up out of the pin). The pin hides the lines of
-   * the calls above it, so a recursive function's lines would otherwise show
-   * nothing: not the call where you are, nor the pinned one. */
-  let shown_stack = (cursor: t): CallStack.t => {
-    let eff = bar_stack(cursor);
+  /* The path whose calls are shown: call_stack, whose frames name their
+   * functions; or the pinned call, when call_stack does not run through it
+   * (you clicked another sample of the pinned line, which shows them all). */
+  let sightline = (cursor: t): CallStack.t =>
     switch (cursor.pinned_stack) {
     | Some(pinned)
         when
-          List.length(pinned) > List.length(eff)
-          && List.is_suffix(
-               cursor.call_stack,
-               ~suffix=pinned,
-               ~equal=CallStack.equal_frame,
-             ) =>
-      /* the sightline's own frames, which name their functions */
-      List.drop(
-        cursor.call_stack,
-        List.length(cursor.call_stack) - List.length(pinned),
-      )
+          !
+            List.is_suffix(
+              cursor.call_stack,
+              ~suffix=pinned,
+              ~equal=CallStack.equal_frame,
+            ) => pinned
     | Some(_)
-    | None => eff
+    | None => cursor.call_stack
     };
+
+  /* Where you are, the call whose lines are shown: the focus bar's position,
+   * and under a pin at least the pinned call (you clicked a call where it is
+   * called and pinned it, or moved up out of the pin). The pin hides the
+   * lines of the calls above it, so a recursive function's lines would
+   * otherwise show nothing: not the call where you are, nor the pinned one. */
+  let shown_stack = (cursor: t): CallStack.t => {
+    let line = sightline(cursor);
+    let n_bar = List.length(bar_stack(cursor));
+    let n =
+      switch (cursor.pinned_stack) {
+      | None => n_bar
+      | Some(pinned) =>
+        phys_equal(line, cursor.call_stack)
+          ? max(n_bar, List.length(pinned)) : List.length(pinned)
+      };
+    List.drop(line, List.length(line) - n);
   };
 
   /* The call the focus is on: the clicked call, when a call was clicked
@@ -737,7 +746,7 @@ module Selection = {
       (~has_lines: Id.t => bool=_ => true, cursor: Focus.t)
       : (CallStack.t, CallStack.t) => {
     let eff = Focus.shown_stack(cursor);
-    let sightline = cursor.call_stack;
+    let sightline = Focus.sightline(cursor);
     let below =
       List.take(sightline, List.length(sightline) - List.length(eff));
     let fns_of = (stack: CallStack.t) =>
@@ -1169,7 +1178,7 @@ module Selection = {
         let r_ids = CallStack.ids_of_stack(r.stack);
         !
           List.is_suffix(
-            CallStack.ids_of_stack(cursor.call_stack),
+            CallStack.ids_of_stack(Focus.sightline(cursor)),
             ~suffix=r_ids,
             ~equal=Id.equal,
           )

@@ -110,7 +110,7 @@ module Focus: {
   let init: t;
   let pinned_span: t => option(span_ref);
   /* Where you are: the call whose lines are shown. The focus bar's position,
-     or the pinned call when that is deeper on the sightline. */
+     and under a pin at least the pinned call. */
   let shown_stack: t => CallStack.t;
   /* The focus bar's position, or the clicked call when a call was clicked where it is
      called. */

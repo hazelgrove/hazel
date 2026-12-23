@@ -47,8 +47,9 @@
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
  * focus or removes the probe of the pinned call, when no probes are left, or
  * when a finished run has no sample of the pinned call. While it lasts, only
- * its samples are shown, and "where you are" is never above the pinned call
- * (Sample.Focus.shown_stack).
+ * its samples are shown, and "where you are" is never outside the pinned call
+ * (Sample.Focus.shown_stack): pinning a call that the path does not run through
+ * moves the focus to it, as Step into does.
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
  *
@@ -446,19 +447,12 @@ let drop_dead_focus =
             step_range: None,
           };
       } else {
-        let none = {
-          ...Sample.Focus.init,
-          pending_focus: focus.pending_focus,
-        };
         switch (focus.pinned_stack) {
-        | None => none
-        /* as Step into leaves it */
-        | Some(pinned) => {
-            ...none,
-            call_stack: pinned,
-            index: List.length(pinned) - 1,
-            pinned_stack: Some(pinned),
+        | None => {
+            ...Sample.Focus.init,
+            pending_focus: focus.pending_focus,
           }
+        | Some(pinned) => SampleFocusPerform.focus_on_pinned(pinned, focus)
         };
       };
     let z = SampleFocusPerform.update(z, _ => kept);
