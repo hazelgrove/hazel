@@ -307,6 +307,90 @@ let tests = (
       },
     ),
     test_case(
+      "closing another probe's drawer leaves focus where it was",
+      `Quick,
+      () => {
+        /* A page whose focus is in the element of this id; pressing the
+           chevron of the probe, whose caret is elsewhere, then rendering,
+           which may drop focus. */
+        let info = probe([table(2)]);
+        let focus_after = (~dropped, focused: string): string => {
+          open Js_of_ocaml;
+          let page =
+            Js.Unsafe.fun_call(
+              Js.Unsafe.eval_string(
+                {|(focused => {
+                  const page = {};
+                  const el = id => ({id, isConnected: true,
+                    closest: s => s === "#" + id ? {} : null,
+                    focus() { page.active = this; }});
+                  const all = {};
+                  page.get = id => all[id] ??= el(id);
+                  page.active = page.get(focused);
+                  return page;
+                })|},
+              ),
+              [|Js.Unsafe.inject(Js.string(focused))|],
+            );
+          let active = () => Js.Unsafe.get(page, "active");
+          let show_focus = f =>
+            FakePage.with_props(
+              FakePage.document(),
+              [
+                ("activeElement", active()),
+                ("getElementById", Js.Unsafe.get(page, "get")),
+              ],
+              f,
+            );
+          show_focus(() => {
+            let chevron =
+              view(info, model_of("table")).offside
+              |> Option.value_exn
+              |> H.unsafe_convert_exn
+              |> H.select_first_exn(~selector=".drawer-mode-toggle");
+            let nothing = Js.Unsafe.inject(Js.wrap_callback(() => ()));
+            let press =
+              H.trigger(
+                chevron,
+                ~extra_fields=[
+                  ("preventDefault", nothing),
+                  ("stopPropagation", nothing),
+                ],
+              );
+            press(~event_name="onmousedown");
+            press(~event_name="onpointerdown");
+          });
+          if (dropped) {
+            Js.Unsafe.set(page, "active", Js.null);
+          };
+          show_focus(() => ignore(FocusEffect.execute(): bool));
+          Js.to_string(Js.Unsafe.get(active(), "id"));
+        };
+        List.iter(
+          [
+            "active-code-editor",
+            "another-probe",
+            "text-field",
+            Id.cls(info.id),
+          ],
+          ~f=focused => {
+            check(
+              string,
+              focused,
+              focused,
+              focus_after(~dropped=false, focused),
+            );
+            check(
+              string,
+              focused ++ ", moved by the render",
+              focused,
+              focus_after(~dropped=true, focused),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "pinning the enclosing call pins the call the sample came from",
       `Quick,
       () => {

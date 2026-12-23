@@ -126,15 +126,15 @@ module Page = {
   let make: Js.Unsafe.any =
     Js.Unsafe.eval_string(
       {|(() => {
-        const page = {scroll: 300, probe: 100, connected: true};
+        const page = {scroll: 300, cell: 700, probe: 100, connected: true};
         const at = (y, more) => ({
           getBoundingClientRect: () => ({top: 50 + y()}),
           get isConnected() { return page.connected; }, ...more});
         page.main = at(() => 0);
         Object.defineProperty(page.main, "scrollTop", {
           get: () => page.scroll, set: y => { page.scroll = Math.round(y); }});
-        const code = at(() => 700 - page.scroll);
-        const projector = at(() => 700 + page.probe - page.scroll);
+        const code = at(() => page.cell - page.scroll);
+        const projector = at(() => page.cell + page.probe - page.scroll);
         const live = {closest: s => s === ".projector" ? projector : null};
         page.focused = {closest: s => s.includes("data-probe-id") ? live : null};
         page.caret = {closest: s => s === ".code-container" ? code : null};
@@ -145,6 +145,8 @@ module Page = {
   type t = {
     /* The locus: the focused probe, or else the caret. */
     probe: bool,
+    /* Whether the drawer is in the locus's own cell, or in one above it. */
+    own_cell: bool,
     /* The rows a drawer above the locus grows by, 25px each. */
     grown: int,
     /* What the browser scrolls by in answer, before anything measures. */
@@ -156,7 +158,8 @@ module Page = {
   let row_height = 25.;
 
   /* How far the page has scrolled once the render is over. */
-  let scrolled_by = ({ probe, grown, anchored, connected }: t): float => {
+  let scrolled_by =
+      ({ probe, own_cell, grown, anchored, connected }: t): float => {
     let page = Js.Unsafe.fun_call(make, [||]);
     let get = name => Js.Unsafe.get(page, name);
     let set = (name, v) => Js.Unsafe.set(page, name, v);
@@ -169,8 +172,11 @@ module Page = {
         tiles(Zipper.unselect_and_zip(zipper)) |> List.hd_exn |> snd,
         rows,
       );
-    let render = refractor_rows => {
-      Web.RefractorShift.before_render(~editor_key, ~refractor_rows);
+    let no_drawer = Id.Map.empty;
+    let render = rows => {
+      let own = own_cell ? rows : no_drawer;
+      let cells = own_cell ? [own] : [rows, own];
+      Web.RefractorShift.before_render(~editor_key, ~own, ~cells);
       () =>
         Web.RefractorShift.update(
           ~editor_key,
@@ -178,7 +184,8 @@ module Page = {
             row_height,
             col_width: 10.,
           },
-          ~syntax=syntax_with(zipper, refractor_rows),
+          ~syntax=syntax_with(zipper, own),
+          ~cells,
           zipper,
         );
     };
@@ -205,7 +212,8 @@ module Page = {
       () => {
         render(drawer(10), ());
         let after_render = render(drawer(10 + grown));
-        set("probe", 100. +. float_of_int(grown) *. row_height);
+        let px = float_of_int(grown) *. row_height;
+        own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
         set("scroll", 300. +. anchored);
         set("connected", Js.bool(connected));
         after_render();
@@ -339,8 +347,13 @@ let tests = (
     test_case(
       "the page scrolls by what a drawer grew, anchored or not", `Quick, () =>
       List.iter(
-        [("focused probe", true), ("caret", false)],
-        ~f=((locus, probe)) => {
+        [
+          ("focused probe", true, true),
+          ("caret", false, true),
+          ("focused probe in a cell below", true, false),
+          ("caret in a cell below", false, false),
+        ],
+        ~f=((locus, probe, own_cell)) => {
           let scrolls = (msg, ~grown, ~anchored, expected) =>
             check(
               float(0.),
@@ -348,6 +361,7 @@ let tests = (
               expected,
               Page.scrolled_by({
                 probe,
+                own_cell,
                 grown,
                 anchored,
                 connected: true,
@@ -375,6 +389,7 @@ let tests = (
         60.,
         Page.scrolled_by({
           probe: true,
+          own_cell: true,
           grown: 4,
           anchored: 60.,
           connected: false,

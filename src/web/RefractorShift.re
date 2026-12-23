@@ -1,9 +1,9 @@
 /* When probe drawers above the locus (the caret, or the probe that owns the
  * keyboard) change height, scroll #main so that the locus stays put. This is
  * also what keeps a probe still when Left/Right sample nav reflows the
- * drawers above it. Compensates the editor Main hands it: the selected
- * cell's, so in multi-cell views (tutorials, exercises) any cell, not just
- * the primary one.
+ * drawers above it. The locus is in the editor Main hands it, the selected
+ * cell's; the drawers may be in any cell on the page (exercises,
+ * derivations), whose rows Main gives as `cells`.
  *
  * The browser may compensate too: scroll anchoring (Chromium, Firefox; not
  * Safari) can have moved #main by some or all of the change before
@@ -18,17 +18,28 @@ open Haz3lcore;
  * plus the selected cell): comparing one editor's map against another's
  * (slide/exercise/mode or cell switch) would read its already-open drawers
  * as freshly opened and scroll #main for nothing. */
-let prev: ref(option((string, Id.Map.t(int)))) = ref(None);
+type frame = {
+  editor_key: string,
+  /* The selected cell's refractor_rows, and every cell's */
+  own: Id.Map.t(int),
+  cells: list(Id.Map.t(int)),
+};
+let prev: ref(option(frame)) = ref(None);
 
 /* Whether drawers changed height since the last frame. Assumes CachedSyntax
  * is the sole producer of refractor_rows: it reuses the same physical map
  * while refractor shapes are unchanged. Cloning or rebuilding the map
  * elsewhere would silently defeat this, and have every frame measured. */
 let rows_changed =
-    (~editor_key: string, ~refractor_rows: Id.Map.t(int)): bool =>
+    (~editor_key: string, ~own: Id.Map.t(int), ~cells: list(Id.Map.t(int)))
+    : bool =>
   switch (prev^) {
-  | Some((key, prev_rows)) =>
-    String.equal(key, editor_key) && !phys_equal(prev_rows, refractor_rows)
+  | Some(prev) =>
+    String.equal(prev.editor_key, editor_key)
+    && !(
+         phys_equal(prev.own, own)
+         && List.equal(phys_equal, prev.cells, cells)
+       )
   | None => false
   };
 
@@ -76,9 +87,10 @@ let find_anchor = (): option((anchor, Js.t(Dom_html.element))) => {
 };
 
 let before_render =
-    (~editor_key: string, ~refractor_rows: Id.Map.t(int)): unit =>
+    (~editor_key: string, ~own: Id.Map.t(int), ~cells: list(Id.Map.t(int)))
+    : unit =>
   before :=
-    rows_changed(~editor_key, ~refractor_rows)
+    rows_changed(~editor_key, ~own, ~cells)
       ? {
         open Util.OptUtil.Syntax;
         let* (anchor, el) = find_anchor();
@@ -96,11 +108,15 @@ let before_render =
  * and Measured decides how. */
 let above_locus_delta_rows =
     (~prev_rows: Id.Map.t(int), ~syntax: CachedSyntax.t, z: Zipper.t): int => {
-  let { segment, shape_map, measured, _ }: CachedSyntax.t = syntax;
-  let locus_row = (measured: Measured.t): int =>
-    Zipper.Caret.point(measured, z).row;
-  locus_row(measured)
-  - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+  let { segment, shape_map, measured, refractor_rows, _ }: CachedSyntax.t = syntax;
+  if (phys_equal(prev_rows, refractor_rows)) {
+    0; /* the drawers that changed are in other cells */
+  } else {
+    let locus_row = (measured: Measured.t): int =>
+      Zipper.Caret.point(measured, z).row;
+    locus_row(measured)
+    - locus_row(Measured.of_program_segment(segment, shape_map, prev_rows));
+  };
 };
 
 /* How far to scroll for the locus to stand where it did, when the anchor
@@ -124,12 +140,13 @@ let update =
       ~editor_key: string,
       ~font_metrics: FontMetrics.t,
       ~syntax: CachedSyntax.t,
+      ~cells: list(Id.Map.t(int)),
       z: Zipper.t,
     )
     : unit => {
   switch (before^, prev^) {
   /* skip while EdgeScroll is driving the viewport, to avoid fighting it */
-  | (Some({ anchor, el, top }), Some((_, prev_rows)))
+  | (Some({ anchor, el, top }), Some({ own: prev_rows, _ }))
       when
         !EdgeScroll.is_active()
         && Js.to_bool(Js.Unsafe.get(el, "isConnected")) =>
@@ -149,5 +166,10 @@ let update =
   | (None, _) => ()
   };
   before := None;
-  prev := Some((editor_key, syntax.refractor_rows));
+  prev :=
+    Some({
+      editor_key,
+      own: syntax.refractor_rows,
+      cells,
+    });
 };
