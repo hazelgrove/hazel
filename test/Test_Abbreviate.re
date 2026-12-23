@@ -969,6 +969,24 @@ let number_tests = [
     let text = Atom.to_literal(number);
     String.length(text) > width || String.equal(shown, text);
   }),
+  /* `1.2…e19`: one more digit would not fit, or would be the last one. */
+  number_law(
+    "a cut number has all the digits that fit", (number, width, shown) =>
+    !String.is_substring(shown, ~substring=ellipsis ++ "e")
+    || (
+      switch (size_of(shown), size_of(Atom.to_literal(number))) {
+      | (Some((digits, _)), Some((all_digits, _))) =>
+        let kept = String.length(digits);
+        let all =
+          String.length(String.rstrip(all_digits, ~drop=Char.equal('0')));
+        /* A second digit comes with the point. */
+        let next = kept == 1 ? 2 : 1;
+        kept == all - 1 || columns(shown) + next > width;
+      | (None, _)
+      | (_, None) => false
+      }
+    )
+  ),
   number_law("more room never shows less of a number", (number, width, shown) =>
     columns(shown) <= columns(show_number(number, width + 1))
   ),
@@ -1102,8 +1120,14 @@ let colour_tests = [
       let long_name = "averylongname";
       List.iter(
         Exp.[
-          ("Int", int(-1234567890123456)),
-          ("SInt", sint(1234567890123456)),
+          /* In JavaScript an int has 32 bits, so this one is read. */
+          (
+            "Int",
+            IdTagged.fresh(
+              Atom(Int(Util.Bigint.of_string("-1234567890123456"))): Language.Exp.term,
+            ),
+          ),
+          ("SInt", sint(1234567890)),
           ("Nat", nat(Util.Bigint.of_int(1234567890))),
           ("Float", float(1.0 /. 3.0)),
           ("Bool", bool(false)),
