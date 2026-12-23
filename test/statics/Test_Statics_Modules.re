@@ -1950,11 +1950,27 @@ let is_type_member_mismatch_on_t: Language.Mark.t => bool =
   | ModuleTypeMemberMismatch({ name: "T", _ }) => true
   | _ => false;
 
+/* As in modules II part 3 (#2495): `m.T` in the signature names the outer
+   `m`, the one in scope there, so the let form has no error at all. */
 let test_cyclic_member_path_let =
-  single_mark_test(
-    "A signature naming a same-named outer binding is a type error, not a crash",
-    {|let m = { type T = Int } in let m : { type T = m.T } = { type T = Int } in let y : m.T = 1 in y|},
-    is_type_member_mismatch_on_t,
+  Alcotest.test_case(
+    "A signature naming a same-named outer binding means the outer one, without a crash",
+    `Quick,
+    () => {
+      let marks =
+        statics(
+          parse_exp(
+            {|let m = { type T = Int } in let m : { type T = m.T } = { type T = Int } in let y : m.T = 1 in y|},
+          ),
+        )
+        |> errors
+        |> List.concat_map(~f=snd);
+      Alcotest.(check(list(string)))(
+        "no marks",
+        [],
+        List.map(marks, ~f=Language.Mark.show),
+      );
+    },
   );
 
 let test_cyclic_member_path_module =

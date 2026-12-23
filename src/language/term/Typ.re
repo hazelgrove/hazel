@@ -382,11 +382,16 @@ let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
     free_vars(~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound, ty)
   | ProofOf(_) => []
   | Sig(items) =>
-    /* Type members bind their name for the items that follow. */
+    /* Type members bind their name for the items that follow, and so do
+       value and module members, as the roots of paths (`Inner.T`), as in
+       modules II part 3. */
     items
     |> List.fold_left(~init=(bound, []), ~f=((bound, acc), item) =>
          switch (Sig.member_of_item(item)) {
-         | Some(Val(_, ty)) => (bound, acc @ free_vars(~bound, ty))
+         | Some(Val(name, ty)) => (
+             [TyVar.of_written(name), ...bound],
+             acc @ free_vars(~bound, ty),
+           )
          | Some(TypeManifest(name, ty)) => (
              [TyVar.of_written(name), ...bound],
              acc @ free_vars(~bound, ty),

@@ -4326,6 +4326,8 @@ and uexp_to_info_map =
              type, as its binder does. */
           ~elab_syn_ty=List.is_empty(mismatched_types) ? sig_ty : ana,
           ~marks,
+          /* A missing member already says why the module does not fit. */
+          ~mark_mismatch=List.is_empty(marks),
           ~co_ctx=expanded_info.co_ctx,
           ~probe_targets=expanded_info.probe_targets,
           m,
