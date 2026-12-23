@@ -295,9 +295,10 @@ type span_ref = {
   /* Start step of the referenced span. Within a run (probe_id, stack)
    * practically names one span: iterations of map/fold bodies differ in
    * stack depth, since both are recursive. `opened` pins the exact
-   * instance anyway, and lets by_ref recover it by step when stack ids
-   * change across runs. None for call pins, which name the call by its
-   * stack (resolves to the first span at that stack). */
+   * instance anyway. An edit earlier in the program shifts the steps: the
+   * reference then names nothing, and the call stack decides. None for call
+   * pins, which name the call by its stack (resolves to the first span at
+   * that stack). */
   opened: option(int),
 };
 
@@ -1131,36 +1132,16 @@ module Selection = {
      * this probe's samples — the anchored (clicked) sample, or the
      * pinned sample — display it by reference; no matching. The
      * stack-pattern tiers below remain the fallback for probes the
-     * cursor holds no reference into (and for refs whose sample no
-     * longer exists after an edit — graceful degradation). Fixes the
+     * cursor holds no reference into, and for refs whose sample a
+     * later run no longer has: the call decides then, not the step, at
+     * which another call's sample can start. Fixes the
      * fact-pin misalignment: a pinned recursive call's stack PATTERN
      * matches two distinct spans; its reference names exactly one. */
     let by_ref = (r: option(span_ref)): option(int) =>
-      switch (r) {
-      | None => None
-      | Some(r) =>
-        switch (
-          List.findi(samples, ~f=(_, s) => ref_matches(r, s))
-          |> Option.map(~f=fst)
-        ) {
-        | Some(_) as hit => hit
-        | None =>
-          /* Stack ids can change between semantically identical runs
-           * (a call site rebuilt by an edit), killing the exact match.
-           * The step timeline is identical for semantics-preserving
-           * edits, so fall back to the span's start step (unique per
-           * probe within a run). Semantic edits shift steps → this also
-           * misses → tiers. */
-          switch (r.opened) {
-          | None => None
-          | Some(o) =>
-            List.findi(samples, ~f=(_, s: t) =>
-              Id.equal(r.probe_id, s.syntax_id) && o == s.step_start
-            )
-            |> Option.map(~f=fst)
-          }
-        }
-      };
+      Option.bind(r, ~f=r =>
+        List.findi(samples, ~f=(_, s) => ref_matches(r, s))
+      )
+      |> Option.map(~f=fst);
     let tiers = () => {
       most_aligned_by_tiers(~ap_id, ~below, ~by_ref, cursor, samples);
     };
@@ -1171,8 +1152,8 @@ module Selection = {
      * recursion the sample is off the cut path, and moved down it is
      * shadowed by the deeper call. Either way the line shows the call where
      * you are, as the other lines of its function do. A reference whose
-     * stack is not on the sightline at all (ids changed by an edit) keeps
-     * the old reading, where by_ref's step fallback finds it. */
+     * stack is not on the sightline at all is another sample of the pinned
+     * line, clicked under the pin. */
     let ref_on_path = (r: option(span_ref)): bool =>
       switch (below, r) {
       | (Coordinated(_, path), Some(r)) =>

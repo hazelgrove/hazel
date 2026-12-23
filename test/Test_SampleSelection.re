@@ -619,6 +619,32 @@ let mk_cursor_at_index =
 
 let intent_preservation_tests = [
   test_case(
+    "a clicked sample whose steps shifted: its call decides, not the step",
+    `Quick,
+    () => {
+      /* An edit made the program run other steps: the call at `a` now starts
+         later, and the one at `b` starts where it did. */
+      let at_a = mk_sample(~step_start=14, [frame(id_a)]);
+      let at_b = mk_sample(~step_start=10, [frame(id_b)]);
+      let clicked = mk_sample(~step_start=10, [frame(id_a)]);
+      let cursor = {
+        ...mk_cursor([frame(id_a)]),
+        anchor: Some(Sample.ref_of_sample(clicked)),
+      };
+      check(
+        option(int),
+        "the call at `a`",
+        Some(1),
+        Sample.Selection.most_aligned_index(
+          ~ap_id=None,
+          ~below=Sample.Selection.Coordinated(None, [frame(id_a)]),
+          cursor,
+          [at_b, at_a],
+        ),
+      );
+    },
+  ),
+  test_case(
     "most_aligned_index preserves inner selection",
     `Quick,
     () => {

@@ -8,9 +8,10 @@
  * lines of that function, or ⊖ if that call did not come to it.
  *
  *   on the path   | The path is the calls that lead to where you are, and
- *                 | those below it that you clicked or visited, as far as no
- *                 | function comes again. They are shown; of a function
- *                 | called twice on the way to where you are, the inner call.
+ *                 | those below it that you clicked or visited, up to the
+ *                 | first of a function shown already. They are shown; of a
+ *                 | function called twice on the way to where you are, the
+ *                 | inner call.
  *   below it      | Beneath the root: the first call to run of each function
  *                 | that is not shown yet, and only inside calls that are
  *                 | shown. Those beneath the end of the path come first, then
@@ -26,8 +27,9 @@
  *     called      |
  *   under a pin   | the pinned call, or the call inside it where you are. Only
  *                 | the samples of the pinned call and of calls beneath it are
- *                 | shown at all; the other lines show ⍟, except those of the
- *                 | calls that lead to it, and its own, which shows them all.
+ *                 | shown at all; the other lines show ⍟, except those whose
+ *                 | evaluation contains the pinned call, and its own, which
+ *                 | shows it and keeps the samples of its other calls.
  *
  * THE LIFE OF A FOCUS (Refractors.sample_focus)
  *
