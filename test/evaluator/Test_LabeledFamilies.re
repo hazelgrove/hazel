@@ -63,6 +63,31 @@ let tests = (
       "into which no value is lifted",
       stream ++ "let s : S(Int) = (1, []) in 0",
     ),
+    one_error(
+      "a tuple with another label is not lifted into a family of one label",
+      "type F(t) = (x=t) in let v : F((y=Int)) = (y=1) in 0",
+    ),
+    evaluates_to(
+      "but a variable is",
+      "(x=(y=1))",
+      "type F(t) = (x=t) in let u = (y=1) in let v : F((y=Int)) = u in v",
+    ),
+    evaluates_to(
+      "a rule for another label is not for the payload",
+      "2",
+      opt
+      ++ "let o : ? = S((b=1)) in case o | S((a=x)) => x | S((b=x)) => x + 1 | _ => 0 end",
+    ),
+    evaluates_to(
+      "the rest of a partial application keeps the labels of an argument",
+      "1",
+      "type P(s, t) = (a=s, b=t) in let f : P(Int, Bool) -> Int = fun (a=x, b=y) -> x in f(b=_, a=_)(a=1, b=true)",
+    ),
+    evaluates_to(
+      "and those of a poly",
+      "(x=1)",
+      "let f = typfun t -> fun (a=x : t, b=y : Int) -> x in f@<(x=Int)>(_, 2)(a=(x=1))",
+    ),
     evaluates_to(
       "a constructor is lifted into a tuple of one label, through ?",
       "1",
