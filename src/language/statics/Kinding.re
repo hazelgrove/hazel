@@ -7,9 +7,21 @@
    projection before the projection is reduced to find its kind, as only
    well-kinded types are reduced (erase_kind_errors). */
 let rec kind_with =
-        (~judge_operand: (Ctx.t, Typ.t) => Typ.t, ctx: Ctx.t, ty: Typ.t)
-        : TypKind.t => {
-  let kind_of_typ = kind_with(~judge_operand);
+        (
+          ~judge_operand: (Ctx.t, Typ.t) => Typ.t,
+          ~kinds: TypWalk.visits(TypKind.t),
+          ctx: Ctx.t,
+          ty: Typ.t,
+        )
+        : TypKind.t =>
+  TypWalk.visit(kinds, ty, () => find_kind(~judge_operand, ~kinds, ctx, ty))
+and find_kind = (~judge_operand, ~kinds, ctx, ty) => {
+  let kind_of_typ = kind_with(~judge_operand, ~kinds);
+  let kind_under = tp =>
+    kind_with(
+      ~judge_operand,
+      ~kinds=TypWalk.under(TPat.tyvars_of(tp), kinds),
+    );
   let slot_kinds = (ctx, arg) =>
     List.map(TypDeferral.slots(arg), ~f=slot =>
       TypDeferral.is_deferral(slot) ? None : Some(kind_of_typ(ctx, slot))
@@ -82,7 +94,10 @@ let rec kind_with =
   | TypAbs(param, body) =>
     let n = List.length(TPat.binders_of(param));
     let body_ctx = Typ.bind_apart(ctx, param);
-    TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
+    TypKind.arrows(
+      List.init(n, ~f=_ => type_),
+      kind_under(param, body_ctx, body),
+    );
   | TypParamAp(fn, arg) =>
     TypKind.apply_slots_kind(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))
   | Rec(param, body) =>
@@ -90,11 +105,12 @@ let rec kind_with =
        of a type function all have kind Type, so the body shows its kind with
        R's left unknown. Where it is R's own (`rec R -> R`) it stays unknown. */
     let body_ctx = Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, param);
-    kind_of_typ(body_ctx, body);
+    kind_under(param, body_ctx, body);
   };
 };
 
-let kind_of_judged = kind_with(~judge_operand=(_, ty) => ty);
+let kind_of_judged = (ctx, ty) =>
+  kind_with(~judge_operand=(_, ty) => ty, ~kinds=TypWalk.visits(), ctx, ty);
 
 /* The type function [ty] names, at `?` for each of its arguments, whatever
    arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
@@ -276,4 +292,9 @@ and judge_within = (~judged, ctx, ty) => {
 }
 /* Its own operand is all that judging a projection adds, so this ends. */
 and kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  kind_with(~judge_operand=erase_kind_errors(~any_kind=false), ctx, ty);
+  kind_with(
+    ~judge_operand=erase_kind_errors(~any_kind=false),
+    ~kinds=TypWalk.visits(),
+    ctx,
+    ty,
+  );

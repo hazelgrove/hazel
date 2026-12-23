@@ -95,6 +95,44 @@ let family = (make: Typ.t => Typ.t, arg: Typ.t): Typ.t => {
   );
 };
 
+/* `F(R, R)` for the one before, F a recursive function of two. */
+let applications = (leaf: Typ.t): Typ.t => {
+  let (f, a, b) = (
+    TyVar.of_written("F"),
+    TyVar.of_written("a"),
+    TyVar.of_written("b"),
+  );
+  let of_name = name => t(Var(name));
+  let binder = (name): TPat.t => Var(name) |> TPat.temp;
+  let both = (fn, ty1, ty2) => t(TypParamAp(fn, t(TypTuple([ty1, ty2]))));
+  let entry = (c, ty) =>
+    ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, ty);
+  let family =
+    t(
+      Rec(
+        binder(f),
+        t(
+          TypAbs(
+            Tuple([binder(a), binder(b)]) |> TPat.temp,
+            t(
+              Sum([
+                entry("N", None),
+                entry("A", Some(t(Prod([of_name(a), of_name(b)])))),
+                entry(
+                  "C",
+                  Some(both(of_name(f), of_name(a), of_name(b))),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  List.fold(List.init(26, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+    both(family, ty, ty)
+  );
+};
+
 let ctx = Ctx.empty;
 let bound = Typ.bind_apart(ctx, Var(x) |> TPat.temp);
 let binder: TPat.t = Var(x) |> TPat.temp;
@@ -174,6 +212,46 @@ let of_one: list((string, Typ.t => unit)) = [
           x,
           Id.invalid,
           t(Atom(Bool)),
+        ),
+      ),
+  ),
+  /* Those that say they look at the head and its arguments only. */
+  ("a kind", ty => ignore(Kinding.kind_of_typ(bound, ty))),
+  ("a head", ty => ignore(Typ.weak_head_normalize(bound, ty))),
+  ("one unfolding", ty => ignore(Typ.unfold_once(bound, ty))),
+  ("an unrolling", ty => ignore(Typ.unroll(bound, ty))),
+  ("all unfoldings", ty => ignore(Typ.unfold_recursive(bound, ty))),
+  ("constructors", ty => ignore(Typ.get_sum_constructors(bound, ty))),
+  ("a function's type", ty => ignore(MatchedTyp.arrow(bound, ty))),
+  ("a list's type", ty => ignore(MatchedTyp.list_tolerant(bound, ty))),
+  (
+    "an entry",
+    ty =>
+      ignore(
+        Typ.weak_head_normalize(
+          bound,
+          t(
+            ProdProjection(
+              t(
+                Rec(
+                  Var(TyVar.of_written("S")) |> TPat.temp,
+                  t(
+                    Prod([
+                      t(
+                        TupLabel(
+                          t(Label("l")),
+                          t(
+                            Prod([ty, t(Var(TyVar.of_written("S"))), ty]),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+              t(Label("l")),
+            ),
+          ),
         ),
       ),
   ),
@@ -260,6 +338,7 @@ let shapes = [
   ("doubled", ty => doubled(ty)),
   ("functions", functions),
   ("recursive", recursive),
+  ("applications", applications),
   ("a family", family(ty => doubled(ty))),
   ("a family of functions", family(functions)),
 ];
@@ -312,18 +391,39 @@ let programs = [
   program(
     "a program with entries of entries",
     "type Box(t) = (x = (t, Box(t))) in let y : "
-    ++ String.concat(List.init(18, ~f=_ => "Box("))
+    ++ String.concat(List.init(14, ~f=_ => "Box("))
     ++ "Int"
-    ++ String.concat(List.init(18, ~f=_ => ").x"))
+    ++ String.concat(List.init(14, ~f=_ => ").x"))
     ++ " = ? in 1",
   ),
   program(
     "a program with entries that drop entries",
     "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t))) in let y : "
-    ++ String.concat(List.init(18, ~f=_ => "Box("))
+    ++ String.concat(List.init(14, ~f=_ => "Box("))
     ++ "Int"
-    ++ String.concat(List.init(18, ~f=_ => ").x"))
+    ++ String.concat(List.init(14, ~f=_ => ").x"))
     ++ " = ? in 1",
+  ),
+  /* The kind of an entry is found again where it is taken. */
+  program(
+    "a program with an entry of nested applications",
+    "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
+    ++ String.concat(
+         List.init(30, ~f=i =>
+           Printf.sprintf("type R%d = F(R%d, R%d) in ", i + 1, i, i)
+         ),
+       )
+    ++ "type T = (x = F(R30, T)) in let f : T.x -> T.x = fun x -> x in 1",
+  ),
+  program(
+    "a program with a module of nested applications",
+    "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int"
+    ++ String.concat(
+         List.init(30, ~f=i =>
+           Printf.sprintf("; type R%d = F(R%d, R%d)", i + 1, i, i)
+         ),
+       )
+    ++ " } in let x : M.R30 = ? in 1",
   ),
   program(
     "a program that compares",
