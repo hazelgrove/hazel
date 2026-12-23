@@ -303,6 +303,16 @@ let edits = [
     ),
   ),
   edit_case(
+    "a constructor bound where a pattern found none",
+    same_as_fresh(
+      ~at=`First,
+      "type A = + J(Int) in let f = fun x -> case x | K(z) => z | _ => 0 end in f",
+      "J",
+      "K",
+      (1, 0),
+    ),
+  ),
+  edit_case(
     "a signature's sum for a member that leaves it open",
     same_as_fresh(
       ~at=`First,
@@ -476,6 +486,57 @@ let poison_is_found = () => {
   check(bool, "unrecorded: another", false, unchanged());
 };
 
+/* an answer is the same only while all it tells is */
+let entries_differ = () => {
+  let entry: Ctx.tvar_entry = {
+    name: TyVar.of_written("T"),
+    in_term: TyVar.of_written("T"),
+    id: Id.mk(),
+    kind: Abstract,
+    typ_kind: Type,
+  };
+  let ctx = entry => Ctx.of_entries([TVarEntry(entry)]);
+  let base = ctx(entry);
+  let (_, reads) =
+    Ctx.recording(base, () => Ctx.newest_type_written(base, "T"));
+  let same = entry => Ctx.same_answers(ctx(entry), reads);
+  check(bool, "the same", true, same(entry));
+  List.iter(
+    [
+      (
+        "its name in terms",
+        {
+          ...entry,
+          in_term: TyVar.of_written("U"),
+        },
+      ),
+      (
+        "its definition",
+        {
+          ...entry,
+          kind: Singleton(Typ.temp(Atom(Int))),
+        },
+      ),
+      (
+        "its kind",
+        {
+          ...entry,
+          typ_kind: Arrow([Type], Type),
+        },
+      ),
+      (
+        "its binder",
+        {
+          ...entry,
+          id: Id.mk(),
+        },
+      ),
+    ],
+    ~f=((what, entry)) =>
+    check(bool, what, false, same(entry))
+  );
+};
+
 /* === random sessions of edits === */
 
 exception Differs(string);
@@ -581,6 +642,7 @@ let tests = [
     [
       test_case("a definition in its own proof type", `Quick, probes),
       test_case("an unrecorded read is found", `Quick, poison_is_found),
+      test_case("what an answer tells", `Quick, entries_differ),
       test_case("slides, 1 of 4", `Slow, poisoned_corpus(0)),
       test_case("slides, 2 of 4", `Slow, poisoned_corpus(1)),
       test_case("slides, 3 of 4", `Slow, poisoned_corpus(2)),
