@@ -97,7 +97,18 @@ let probe_status =
       );
     all_statics ? Statics(target_ids) : Manual(target_ids);
   } else if (List.exists(
-               ~f=id => Id.Map.mem(refractors.multis.ids, id),
+               ~f=
+                 id =>
+                   Id.Map.mem(refractors.multis.ids, id)
+                   /* Auto Probe's own anchor is not the user's to remove
+                      (it would come back at once, the focus gone): it counts
+                      as the line it is */
+                   && !
+                        List.mem(
+                          refractors.autoprobe_target,
+                          id,
+                          ~equal=Id.equal,
+                        ),
                target_ids,
              )) {
     Multi;

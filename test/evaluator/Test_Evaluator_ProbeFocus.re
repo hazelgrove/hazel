@@ -2013,6 +2013,25 @@ let tests = (
       },
     ),
     test_case(
+      "Under Auto Probe, the line of the whole program can be hidden, and the focus stays",
+      `Quick,
+      () => {
+        let before = Live.load(nested_map) |> Live.click(1, 0);
+        let toggle = t =>
+          t |> Live.caret_to(6, 1) |> Live.act(Probe(ToggleManual));
+        let has_line = t =>
+          Id.Map.mem(
+            cell_zipper(t.Live.cell).refractors.multis.ephemerals,
+            probe_on_row(Live.editor(before), 6),
+          );
+        let t = toggle(before);
+        check(bool, "hidden", false, has_line(t));
+        let t = Live.finish(t);
+        Live.same_focus("the focus stays", before, t);
+        check(bool, "shown again", true, has_line(toggle(t)));
+      },
+    ),
+    test_case(
       "Lines that statics find after an edit ask for the focus only while its request waits",
       `Quick,
       () => {
