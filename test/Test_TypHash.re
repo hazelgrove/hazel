@@ -162,8 +162,16 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
+/* consistent_by_hash's question, asked with no memo */
+let consistent_directly = (x, y) =>
+  switch (Ascriptions.unroll(y)) {
+  | Some(y) => Ascriptions.unrolled_consistent(x, y)
+  | None => false
+  };
+
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
       ~count=500,
@@ -172,15 +180,10 @@ let remembered_is_direct =
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
       ),
       ((a, b)) => {
-        /* consistent_by_hash's question, asked with no memo */
-        let direct = (x, y) =>
-          switch (Ascriptions.unroll(y)) {
-          | Some(y) => Ascriptions.unrolled_consistent(x, y)
-          | None => false
-          };
         let memo = Ascriptions.consistent_by_hash;
         List.for_all(
-          ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),
+          ~f=
+            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
           [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
         );
       },
@@ -260,6 +263,24 @@ let tests = (
       }
     }),
     test_case("the corpus: one hash, one type", `Slow, census),
+    /* 2254/F273 */
+    test_case(
+      "a recursion without a name that is an unbound variable",
+      `Quick,
+      () => {
+        let unnamed = t(Rec(TPat.fresh(EmptyHole), variable("x")));
+        List.iter([ty_int(), variable("x"), variable("y")], ~f=ty =>
+          List.iter([(unnamed, ty), (ty, unnamed)], ~f=((a, b)) =>
+            check(
+              bool,
+              Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
+              consistent_directly(a, b),
+              Ascriptions.consistent_by_hash(a, b),
+            )
+          )
+        );
+      },
+    ),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */
     test_case(
