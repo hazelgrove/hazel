@@ -96,15 +96,6 @@ and element = (ty: found): found =>
   | _ => None
   };
 
-let rec is_constructor = (e: Exp.t): bool =>
-  switch (e.term) {
-  | Constructor(_) => true
-  | TypAp(e, _)
-  | Asc(e, _)
-  | Parens(e) => is_constructor(e)
-  | _ => false
-  };
-
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -199,12 +190,10 @@ let rec type_of =
       let arg_ty = go(arg);
       let* fn_ty = go(fn);
       switch (head(fn_ty)) {
-      /* A constructor holds what it is given, which can be more than it takes. A
-         function looks at its argument itself. */
+      /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         switch (arg_ty) {
-        | Some(ty) when is_constructor(fn) && !at_least(ty, ty_in) =>
-          at(e, Types([ty, ty_in]))
+        | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
         | Some(_)
         | None => ()
         };
@@ -212,9 +201,10 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
-    /* A function of the arguments left out. */
+    /* A function of the arguments left out. Those given are held as they are. */
     | DeferredAp(fn, args) =>
-      List.iter(args, ~f=arg => ignore(go(arg): found));
+      let given =
+        List.map(args, ~f=arg => Exp.is_deferral(arg) ? None : go(arg));
       let* fn = go(fn);
       switch (head(fn)) {
       | Arrow(ty_in, out) =>
@@ -226,6 +216,13 @@ let rec type_of =
           | _ => None
           };
         let+ tys = tys;
+        List.iter2_exn(given, tys, ~f=(ty, ty_in) =>
+          switch (ty) {
+          | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
+          | Some(_)
+          | None => ()
+          }
+        );
         let left =
           List.zip_exn(args, tys)
           |> List.filter_map(~f=((arg, ty)) =>
@@ -368,8 +365,8 @@ let differing =
   );
 };
 
-/* What a program without a mark ends in: every argument that a constructor holds
-   is of the type it takes, or under a cast that failed. A constructor holds it
+/* What a program ends in, with a mark or without: every argument that a
+   constructor holds is of the type it takes, or under a cast that failed. A constructor holds it
    as it is, so this rests on who gives it. The first that is not, as text. */
 let rec ill_held = (v: Exp.t): option(string) => {
   let rec is_of = (v: Exp.t, ty: Typ.t): bool =>
@@ -544,7 +541,7 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(30, rs)) {
+    switch (below(34, rs)) {
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
@@ -561,7 +558,9 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         };
       let k = fresh(scope);
       let by_name = (c, arg) =>
-        switch (below(7, rs)) {
+        switch (below(9, rs)) {
+        | 7 => sp("(%s |> %s)", arg, c)
+        | 8 => sp("(let %s : ? = %s in %s |> %s)", k, c, arg, k)
         | 0 => sp("(let %s : ? = %s in %s(%s))", k, c, k, arg)
         | 1 =>
           sp(
@@ -605,6 +604,59 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         | _ => by_name(c, sub(below(3, rs) == 0 ? any() : like(takes, rs)))
         };
       };
+    /* A constructor at type arguments, of which there can be too many. */
+    | 25
+    | 26 =>
+      let k = fresh(scope);
+      let c =
+        sp(
+          "%s@<%s>",
+          pick(["H", "G"], rs),
+          pick(["Int", "?", "Int, Bool", "Bool, ?"], rs),
+        );
+      let arg =
+        below(2, rs) == 0 ? sub(any()) : sp("(%s, %s)", rest(), rest());
+      switch (below(4, rs)) {
+      | 0 => sp("(let %s = %s in %s(%s))", k, c, k, arg)
+      | 1 => sp("(let %s : ? = %s in %s(%s))", k, c, k, arg)
+      | 2 => sp("(%s |> %s)", arg, c)
+      | _ => sp("%s(%s)", c, arg)
+      };
+    /* A function whose pattern says more of its argument than its type, which H
+       then holds. */
+    | 27
+    | 28
+    | 29 =>
+      let x = fresh(scope);
+      let k = x ++ "f";
+      let (pat, arg) =
+        pick(
+          [
+            (sp("[0, %s]", x), "[0, %s]"),
+            (sp("0 :: %s :: _", x), "[0, %s]"),
+            (sp("[(0, _), (%s, _)]", x), "[(0, 1), (%s, 2)]"),
+            (sp("H(%s)", x), "(type S = + H(Bool) + H(?) in H(%s))"),
+            (sp("(_, H(%s))", x), "(1, (type S = + H(Bool) in H(%s)))"),
+            (sp("(%s, 1)", x), "(%s, 1)"),
+          ],
+          rs,
+        );
+      let arg =
+        String.substr_replace_all(
+          arg,
+          ~pattern="%s",
+          ~with_=pick([sub(Int), sub(Bool), "true"], rs),
+        );
+      let ty = pick(["", " : ?", " : ? -> ?", " : ? -> Int"], rs);
+      sp(
+        "(let %s%s = fun %s -> H(%s) in %s((%s : ?)))",
+        k,
+        ty,
+        pat,
+        x,
+        k,
+        arg,
+      );
     /* Patterns of a list whose first says what the others are: with labels that
        the values may lack, `_`, and a type that holds itself. */
     | 23
@@ -999,7 +1051,7 @@ let program = (rs): string => {
       rs,
     );
   Printf.sprintf(
-    "type R = (x=Int, y=[R]) in %slet u : %s = %s in let v : %s = %s in %s",
+    "type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in %slet u : %s = %s in let v : %s = %s in %s",
     print_defs_for(defs, [left, right, Written(Applied, Int)]),
     print(left),
     value(left),
@@ -1015,15 +1067,11 @@ let holds = (src: string): bool => {
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
-    if (List.is_empty(Test_Statics_Prelude.errors(info_map))) {
-      let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-      switch (ill_held(result)) {
-      | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
-      | None => true
-      };
-    } else {
-      true;
-    }
+    let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+    switch (ill_held(result)) {
+    | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
+    | None => true
+    };
   };
 };
 

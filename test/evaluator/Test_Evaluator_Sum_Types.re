@@ -207,34 +207,39 @@ let tests = (
           "Indet when unboxing constructor as bool",
           if_(
             asc(
-              /* Not applied, it is a function. */
-              fn(
-                Pat.(asc(var("x"), Typ.float())),
-                ap(
-                  Forward,
-                  constructor(
-                    "B",
+              /* It is under a cast to its own type. */
+              asc(
+                constructor(
+                  "B",
+                  Some(
                     Some(
-                      Some(
-                        Typ.(
-                          arrow(
-                            float(),
-                            sum([
-                              Variant(
-                                "B",
-                                ConstructorMap.empty_variant_ann,
-                                Some(float()),
-                              ),
-                            ]),
-                          )
-                        ),
+                      Typ.(
+                        arrow(
+                          float(),
+                          sum([
+                            Variant(
+                              "B",
+                              ConstructorMap.empty_variant_ann,
+                              Some(float()),
+                            ),
+                          ]),
+                        )
                       ),
                     ),
                   ),
-                  var("x"),
                 ),
-                Some(Typ.float()),
-                Some("B"),
+                Typ.(
+                  arrow(
+                    float(),
+                    sum([
+                      Variant(
+                        "B",
+                        ConstructorMap.empty_variant_ann,
+                        Some(float()),
+                      ),
+                    ]),
+                  )
+                ),
               ),
               Typ.bool(),
             ),

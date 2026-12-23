@@ -101,6 +101,20 @@ in ^^probe(f(1)); ^^probe(f(2)); ^^probe(f(3))|},
 ];
 
 let step_into_tests = [
+  test_case("There is nothing to step into in a constructor", `Quick, () =>
+    List.iter(
+      [
+        "type T = + C(Int) in ^^probe(C(1))",
+        "type T = + C(Int) in let f = C in ^^probe(f(1))",
+        "let f : poly a -> a -> Option(a) = Some in ^^probe(f@<Int>(1))",
+      ],
+      ~f=code =>
+      switch (get_all_samples(code)) {
+      | [s] => check(bool, code, true, Option.is_none(s.args))
+      | samples => failf("%s: %d samples", code, List.length(samples))
+      }
+    )
+  ),
   test_case(
     "Step-into: inner samples visible after pin (regression)",
     `Quick,

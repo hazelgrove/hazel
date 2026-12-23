@@ -116,26 +116,14 @@ let is_nullary = (d: DHExp.t): bool =>
   };
 
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin or a partial application, which have no body to put the
-   cast in, or something that is no value. The type can be a recursive one that
-   unrolls to a function type, as `F` is in `type F = Int -> F`. None for a value
-   that is no function: its cast has failed, and stays. A constructor is only
-   there where it is applied, and is a function if it takes an argument
-   (StaticsBase.constructor_as_function). */
-let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
-  let is_no_function = (d: DHExp.t): bool =>
-    switch (DHExp.term_of(d)) {
-    | Constructor(_) => is_nullary(d)
-    | Ap(_, { term: Constructor(_), _ }, _)
-    | Atom(_)
-    | ListLit(_)
-    | Tuple(_)
-    | TypFun(_) => true
-    /* A function, or not a value yet. */
-    | _ => false
-    };
+   is cast to: a builtin, a partial application or a constructor, which have no
+   body to put the cast in. The type can be a recursive one that unrolls to a
+   function type, as `F` is in `type F = Int -> F`. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) when !is_no_function(d) =>
+  /* No function: its cast has failed, and stays. */
+  | Asc(d, _) when is_nullary(d) => None
+  | Asc(d, ty) =>
     switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
     | Some(Arrow(t1, t2)) => Some((d, t1, t2))
     /* A cast to a type of any other form is no function's. */
@@ -145,7 +133,6 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
   /* Nothing else is a cast. */
   | _ => None
   };
-};
 
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
@@ -192,6 +179,29 @@ let binders_for_cast =
     None;
   };
 };
+
+/* As cast_function, for a constructor that takes types: their binders, and the
+   type that it is cast to under them. */
+let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, ty) =>
+    let* tp =
+      switch (DHExp.constructor_type(d)) {
+      | Some({ term: Poly(tp, _), _ }) => Some(tp)
+      /* It may be under another cast. */
+      | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
+      };
+    let* ty = unroll(ty);
+    switch (Typ.term_of(ty)) {
+    | Poly(tp', body) =>
+      let+ (tp, body) = binders_for_cast(tp, tp', body);
+      (d, tp, body);
+    /* A cast to a type of any other form has failed, and stays. */
+    | _ => None
+    };
+  /* Nothing else is a cast. */
+  | _ => None
+  };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
@@ -385,17 +395,21 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | None => None
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      let* refinement = refinement(ty_con, t);
-      switch (refinement, Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      | (Same, _) => Some(e)
-      /* About to be applied (cast_function). */
-      | (To(_), Some(Arrow(_) | Poly(_))) => None
+      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+      /* The cast stays, and looks at the argument (cast_function), which the
+         constructor does not. It is the constructor's own, or says more. */
+      | Some(Arrow(_) | Poly(_)) => None
       /* A constructor without an argument is a value of the sum: it has what the
          two types say from here on. */
-      | (To(ty), _) =>
-        let (_, rewrap) = DHExp.unwrap(e);
-        Some(Constructor(c, Some(Some(ty))) |> rewrap);
-      };
+      | _ =>
+        let+ refinement = refinement(ty_con, t);
+        switch (refinement) {
+        | Same => e
+        | To(ty) =>
+          let (_, rewrap) = DHExp.unwrap(e);
+          Constructor(c, Some(Some(ty))) |> rewrap;
+        };
+      }
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
