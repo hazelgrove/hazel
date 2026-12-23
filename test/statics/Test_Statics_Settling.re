@@ -853,7 +853,9 @@ let tests = (
       "A signature of the wrong shape gets the tuple shape message",
       "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
       ~on="{ let a:Int; let b:Int; let c:Int }",
-      "Expecting a tuple of 2 elements but got 3 elements",
+      /* modules II: a signature is not read as a labeled tuple, so it is
+         an inconsistent type rather than a tuple of the wrong size. */
+      "Expecting type (a=Int, b=Int) but got inconsistent type { let a:Int; let b:Int; let c:Int }",
     ),
     one_mark_on_typ(
       "An expected _= entry is read as its type",

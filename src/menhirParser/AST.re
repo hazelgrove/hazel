@@ -621,7 +621,9 @@ and sig_item =
   /* Modules II: not generated (yet). */
   /* Drawn as a leaf at fuel 0, so its payload is drawn too; Sig's generator
      drops it. */
-  | [@weight 0] SigItemTypeAbstract([@gen QCheck.Gen.pure(EmptyHoleTPat)] tpat)
+  | [@weight 0] SigItemTypeAbstract(
+      [@gen QCheck.Gen.pure(EmptyHoleTPat)] tpat,
+    )
   | [@weight 0] SigItemModule([@gen not_generated] pat);
 
 /* The derived generators build their whole frequency tree before the first

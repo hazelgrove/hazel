@@ -43,14 +43,18 @@ let single_mark_test = (name, source, pred: Language.Mark.t => bool) =>
     () => {
       let marks =
         statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
-      Alcotest.(check(bool))(
-        name,
-        true,
+      let ok =
         switch (marks) {
         | [m] => pred(m)
         | _ => false
-        },
-      );
+        };
+      if (!ok) {
+        Alcotest.failf(
+          "%s; the marks: %s",
+          name,
+          String.concat(~sep=" | ", List.map(marks, ~f=Language.Mark.show)),
+        );
+      };
     },
   );
 
@@ -1479,11 +1483,13 @@ let only_marks_test = (name, source, pred: Language.Mark.t => bool) =>
     () => {
       let marks =
         statics(parse_exp(source)) |> errors |> List.concat_map(~f=snd);
-      Alcotest.(check(bool))(
-        name,
-        true,
-        !List.is_empty(marks) && List.for_all(marks, ~f=pred),
-      );
+      if (!(!List.is_empty(marks) && List.for_all(marks, ~f=pred))) {
+        Alcotest.failf(
+          "%s; the marks: %s",
+          name,
+          String.concat(~sep=" | ", List.map(marks, ~f=Language.Mark.show)),
+        );
+      };
     },
   );
 
