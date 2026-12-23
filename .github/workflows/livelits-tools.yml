@@ -22,7 +22,7 @@ jobs:
         run: |
           eval $(opam env)
           dune build test/haz3ltest.bc.js --profile dev 2>&1 | tail -30 > $RUNNER_TEMP/ul.txt || true
-          bash test/run_node.sh test UserLivelits >> $RUNNER_TEMP/ul.txt 2>&1 || true
+          IDB_STUB=$PWD/test/idb_stub.js TEST_JS=$PWD/_build/default/test/haz3ltest.bc.js bash test/run_node.sh test UserLivelits >> $RUNNER_TEMP/ul.txt 2>&1 || true
           cat _build/_tests/run/HazelTests/*/UserLivelits*.output >> $RUNNER_TEMP/ul.txt 2>/dev/null || true
           find _build/_tests -name '*UserLivelits*' -exec cat {} + >> $RUNNER_TEMP/ul.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v4
