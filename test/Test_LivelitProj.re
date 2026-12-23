@@ -149,6 +149,8 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       placement: p.placement,
     },
     core_settings: CoreSettings.on,
+    col_width: 10.,
+    row_height: 20.,
   }).
     inline
   |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
