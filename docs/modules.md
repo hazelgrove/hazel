@@ -254,8 +254,8 @@ After checking:
 
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
 elaborates to that `Let`. Where a value binder's scope ends (a `let` body, a
-function's domain and codomain, a `case` arm), `Typ.avoid` reads a type path
-rooted at a module it binds as what the path denotes in the scope, so a
+function's domain and codomain, a `case` arm), `Typ.leave_scope` reads a
+type path rooted at a module it binds as what the path denotes in the scope, so a
 path never outlives its root: `module M = { type T = Int } in let y : M.T =
 1 in y` has type `Int`. `Typ.meet` reduces a path on one side when the other
 is an abstract type variable, so `m.T` with `type T = a` meets `a`. `Dot(e, x)` on a signature-typed `e` is module
