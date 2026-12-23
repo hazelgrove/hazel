@@ -282,7 +282,11 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   `?` inserts nothing. Completion offers what statics accepts there: where
   `poly a -> Option(a)` is expected, `Some` and `None`.
 - **What the definition may name.** The variables of a `poly` in the
-  annotation, implicit or written, are in scope in the definition. Those of
+  annotation, implicit or written, are in scope in the whole definition. So the
+  `typfun` goes no further in than the first form that uses one beside the part
+  that the expected type is passed on to (`place`): in
+  `if b then id else fun x -> x` it is around the `fun`, and in
+  `type T = a in fun (x : T) -> x` around the whole. Those of
   one that is reached in another way are not, as they are not to be seen
   there: with `type P = poly a -> a -> a`, `let f : P = fun x -> x` is fine,
   and in `let f : P = fun (x : a) -> x` the `a` is unbound. The same holds

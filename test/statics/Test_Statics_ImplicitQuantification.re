@@ -1500,6 +1500,115 @@ y@<Int>|},
       },
     ),
     test_case(
+      "the typfun goes around the first form that uses a name beside the part it could go to (2955/F37)",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        /* Whether the whole of [def] gets the `typfun`, annotated with [t]. */
+        let around = (~t="a -> a", def: string): bool =>
+          switch (parse_exp("let f : " ++ t ++ " = " ++ def ++ " in f").term) {
+          | Let(p, def, _) =>
+            let (p, _) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
+            switch (p.term) {
+            | Asc(_, ana) =>
+              ImplicitQuantification.(
+                wrap_exp(
+                  ~ctx,
+                  ~ana,
+                  ~own=[],
+                  ~in_scope=pat_binders(p),
+                  ~chain=empty_chain,
+                  def,
+                )
+              )
+              |> Option.is_some
+            /* It is annotated above. */
+            | _ => fail("no annotation")
+            };
+          /* It is a `let` above. */
+          | _ => fail("no let")
+          };
+        let all = (expected, defs) =>
+          List.iter(defs, ~f=def => check(bool, def, expected, around(def)));
+        all(
+          true,
+          [
+            "let g(y : a) = y in g",
+            "let g = fun (y : a) -> y in g",
+            "let g : a -> a = fun y -> y in g",
+            "module M : { let g : a -> a } = { let g = fun y -> y } in M.g",
+            "module M = { let g = fun (y : a) -> y } in M.g",
+            "type T = a in fun (x : T) -> x",
+            "type T(b) = (a, b) in fun x -> x",
+            /* names the variable itself */
+            "type a = Int in fun x -> x",
+            "if (fun (y : a) -> true)(?) then g else h",
+            "case ([] : [a]) | _ => g end",
+            "case ? | (_ : a) => g end",
+            "(let z : [a] = [] in 1); g",
+            "g : (a -> a)",
+            "g@<a>",
+            "g(fun (y : a) -> y)",
+            "(let z : { let h : a } = ? in z).h",
+          ],
+        );
+        all(
+          false,
+          [
+            "g",
+            "if b then g else fun (x : a) -> x",
+            "case b | true => g | false => fun (x : a) -> x end",
+            "(let y = 1 in fun (x : a) -> x)",
+            "type T = Int in let y : T = 1 in fun (x : a) -> x",
+            "1; fun (x : a) -> x",
+            "g : (poly a -> a -> a)",
+            /* The name is another's. */
+            "let h = typfun a -> fun (y : a) -> y in g",
+            "let h : poly a -> a -> a = g in g",
+            "let h = (type a = Int in (1 : a)) in g",
+            "type T(a) = [a] in g",
+          ],
+        );
+        /* Of all `poly`s around the definition, and not only the outermost. */
+        check(
+          bool,
+          "a name of the inner poly",
+          true,
+          around(
+            ~t="poly a -> poly b -> a -> b -> b",
+            "let g(y : b) = y in fun x -> g",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the names of an annotation can be used in the whole definition (2955/F37)",
+      `Quick,
+      () => {
+        let id = "let id : b -> b = fun x -> x in ";
+        List.iter(
+          ~f=no_errors,
+          [
+            {|let f : a -> a = type T = a in fun (x : T) -> x in f@<Int>(1)|},
+            {|let f : a -> a = let g(y : a) = y in fun x -> g(x) in f@<Int>(1)|},
+            {|let f : a -> a = (fun x -> x) : (a -> a) in f@<Int>(1)|},
+            {|let f : poly a -> poly b -> a -> b -> b = let g(y : b) = y in fun x -> fun y -> g(y) in f@<Int>@<Bool>(1)(true)|},
+            id ++ {|let f : a -> a = id@<a> in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = if true then id else fun (x : a) -> x in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let h = typfun a -> fun (y : a) -> y in id in f@<Int>(1)|},
+            /* An item of a module has no names of its line in scope. */
+            {|module M : { let f : a -> a } = { let f = let g(y : a) = y in fun x -> (g@<Int>(1); x) } in M.f@<Bool>(true)|},
+          ],
+        );
+        /* The `a` of the line is what the definition says it is. */
+        has_error(
+          {|let f : a -> a = type a = Int in fun (x : a) -> x in f@<Int>(1)|},
+        );
+      },
+    ),
+    test_case(
       "a constructor is not looked at for a typfun where no poly is expected (2955/F38)",
       `Quick,
       () => {

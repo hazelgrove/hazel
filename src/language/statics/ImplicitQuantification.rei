@@ -17,10 +17,15 @@
       annotation is not quantified again.
    2. A form whose own type is never a `poly`, such as a function or a list,
       checked against `poly a -> t`, is checked as `typfun a -> e`. A variable
-      or application synthesizes its own type, which can be a `poly`. An unknown expected type inserts
-      nothing.
+      or application synthesizes its own type, which can be a `poly`. An
+      unknown expected type inserts nothing.
       A `poly` that is written in the annotation of a definition brings its
-      names into the scope of the definition. One that is reached in another
+      names into the scope of the whole definition. `let`, `type`, `if`, `case`
+      and parentheses pass the `poly` on to the part that their type is that
+      of, so that `if b then id else fun x -> x` has a `typfun` in the last
+      part only. But where a name is used in another part, the `typfun` goes
+      around the whole form ([place]).
+      A `poly` that is reached in another
       way (an alias, the parameter of a function, a signature's line for an
       item of the module) does not, as no reader of the definition sees them:
       the binder of its `typfun` has a name that nobody can write.

@@ -40,6 +40,20 @@ let tests = (
       },
     ),
     test_case(
+      "a definition that uses its annotation's names outside a function (2955/F37)",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "(1, true)",
+          {|let f : a -> a = type T = a in let g(y : a) = y in fun (x : T) -> g(x) in (f@<Int>(1), f@<Bool>(true))|},
+        );
+        parse_and_evaluate_test(
+          "(1, true)",
+          {|let f : a -> a = if (let z : [a] = [] in true) then fun x -> x else ? in (f@<Int>(1), f@<Bool>(true))|},
+        );
+      },
+    ),
+    test_case(
       "each line of a signature is instantiated by itself (2955/F27)",
       `Quick,
       () => {

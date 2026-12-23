@@ -506,10 +506,119 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
-/* Rule 2: the forms that are checked against a `poly` type's body under an
-   implicit `typfun`. They are those whose own type is never a `poly`, so that
-   without the `typfun` none could be right there. */
-let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
+/* Where the names of a definition's annotation are used: whether one of [names]
+   is free in [part]. A type that is declared in a module counts as a use of
+   its name, wherever it is. */
+let mentions = (names: list(TyVar.t), part: Any.t): bool => {
+  let found = ref(false);
+  let bound_by = tp => TPat.tyvars_of(tp);
+  let look = (names, xs) =>
+    if (List.exists(xs, ~f=List.mem(names, ~equal=TyVar.equal))) {
+      found := true;
+    };
+  let rec go = (~except=[], names, part: Any.t) => {
+    let names =
+      List.filter(names, ~f=x => !List.mem(except, x, ~equal=TyVar.equal));
+    if (! found^ && !List.is_empty(names)) {
+      ignore(
+        Any.map_term(
+          ~f_exp=in_exp(names),
+          ~f_typ=
+            (_, t) => {
+              look(names, Typ.free_vars(Typ.desugar_sig(Ctx.empty, t)));
+              t;
+            },
+          ~f_tpat=
+            (_, tp) => {
+              look(names, bound_by(tp));
+              tp;
+            },
+          part,
+        ),
+      );
+    };
+  }
+  and in_exp = (names, continue, e) =>
+    switch (e.term) {
+    | TypFun(tp, body, _) =>
+      go(~except=bound_by(tp), names, Exp(body));
+      e;
+    | TyAlias(tp, def, body) =>
+      let (head, params) =
+        switch (TPat.head_of(tp)) {
+        | Some((head, _, params)) => (
+            [head],
+            List.concat_map(params, ~f=bound_by),
+          )
+        | None => ([], [])
+        };
+      go(~except=head @ params, names, Typ(def));
+      go(~except=head, names, Exp(body));
+      e;
+    /* None of these binds a type variable. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Parens(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => continue(e)
+    };
+  go(names, part);
+  found^;
+};
+
+/* Rule 2: where the implicit `typfun` goes for a form that is checked against
+   a `poly`. */
+type place =
+  /* Around the form. Its own type is never a `poly`, so that it could not be
+     right without the `typfun`. */
+  | Around
+  /* Wherever the part that the `poly` is passed on to has it, if it is passed
+     on at all: these are the other parts. Where one of them mentions a
+     variable of the `poly`, that has to be in scope there, and so the `typfun`
+     goes around the form after all. */
+  | Inside(list(Any.t));
+
+let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   switch (e.term) {
   | Fun(_)
   | DeferredAp(_)
@@ -524,14 +633,15 @@ let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
   | Module(_)
   | DrvQuote(_)
   | ProofObject(_)
-  | Forall(_) => true
+  | Forall(_) => Around
   /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
-  | EmptyHole => true
+  | EmptyHole => Around
   /* A constructor that is not applied has a `poly` type, its schema, and gets a
      `typfun` only where that is not the expected one: `None` is a
      `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
   | Constructor(ctr, ty) =>
     !is_bound_var(ctx, ctr, ty) && !ctr_has_type(ctx, ctr, ty, ana)
+      ? Around : Inside([])
   /* Applied, it makes a value of a sum type, also if its type arguments are
      written. A function can return a `poly`. */
   | Ap(_, fn, _) =>
@@ -543,11 +653,34 @@ let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
       | _ => fn
       };
     switch (Exp.ctr_name(fn)) {
-    | Some(ctr) => !is_bound_var(ctx, ctr, None)
-    | None => false
+    | Some(ctr) when !is_bound_var(ctx, ctr, None) => Around
+    | Some(_)
+    | None => Inside([Exp(e)])
     };
+  /* pass the `poly` on to a part, which is asked in turn */
+  | Let(p, def, _)
+  | Theorem(p, def, _) => Inside([Pat(p), Exp(def)])
+  /* A declared `a` is not the variable `a` of the `poly`, and hides it. */
+  | TyAlias(tp, def, _) =>
+    let declared: list(Any.t) =
+      switch (TPat.head_of(tp)) {
+      | Some((_, head, _)) => [TPat(head)]
+      | None => []
+      };
+    let line = Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole)));
+    Inside(declared @ [Exp(line)]);
+  | Use(t, _) => Inside([Typ(t)])
+  | ModuleExp(mp, def, _) => Inside([MPat(mp), Exp(def)])
+  | If(cond, _, _) => Inside([Exp(cond)])
+  | Match(scrut, rules) =>
+    Inside([Exp(scrut), ...List.map(rules, ~f=((p, _)): Any.t => Pat(p))])
+  | Seq(first, _) => Inside([Exp(first)])
+  | Filter(Filter({ pat, _ }), _) => Inside([Exp(pat)])
+  | Filter(Residue(_), _)
+  | Parens(_)
+  | Projector(_) => Inside([])
   /* the `typfun` itself */
-  | TypFun(_)
+  | TypFun(_) => Inside([])
   /* have the type of something else, which can be a `poly` */
   | Var(_)
   | BuiltinFun(_)
@@ -557,31 +690,19 @@ let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
   | Asc(_)
   | FixF(_)
   | Closure(_)
-  /* pass the expected type on to a part, which is asked in turn */
-  | Let(_)
-  | Theorem(_)
-  | TyAlias(_)
-  | Use(_)
-  | ModuleExp(_)
-  | If(_)
-  | Match(_)
-  | Seq(_)
-  | Filter(_)
-  | Parens(_)
-  | Projector(_)
   /* have an unknown type, which fits a `poly` */
   | Invalid(_)
   | MultiHole(_)
   | DynamicErrorHole(_)
   | Undefined
+  /* A test is never a `poly`, but under a `typfun` it would not be run. */
+  | Test(_)
+  | HintedTest(_) => Inside([Exp(e)])
   /* no terms of their own, but parts of a tuple or an application */
   | Label(_)
   | ExplicitNonlabel
   | TupLabel(_)
-  | Deferral(_)
-  /* A test is never a `poly`, but under a `typfun` it would not be run. */
-  | Test(_)
-  | HintedTest(_) => false
+  | Deferral(_) => Inside([])
   };
 
 /* An implicit `typfun` around [e]. [depth] counts the implicit `typfun`s
@@ -745,6 +866,17 @@ let names_in_term =
   |> List.rev;
 };
 
+/* What the implicit `typfun`s call the variables of [ana], if it is a `poly`, a
+   `poly` of a `poly` and so on: of all those around one term. */
+let rec all_names_in_term = (~ctx, ~in_scope, ~chain, ana): list(TyVar.t) =>
+  switch (expected_typfun(~ctx, ~ana, ~chain)) {
+  | Some((tp, body, chain)) =>
+    let names = names_in_term(~ctx, ~in_scope, tp);
+    let (ctx, _, body) = Typ.under_binder(ctx, tp, body);
+    names @ all_names_in_term(~ctx, ~in_scope, ~chain, body);
+  | None => []
+  };
+
 /* [own] comes first: what an item of a module binds itself is matched with
    the `poly` of its signature's line as a written `typfun` would be. */
 let wrap_exp =
@@ -767,15 +899,28 @@ let wrap_exp =
       },
     ))
   | [] =>
-    /* Most expected types are no `poly`, which is less work to find than the
-       type of a constructor. */
+    /* Most expected types are no `poly`, which is less work to find than where
+       a `typfun` would go. */
     switch (expected_typfun(~ctx, ~ana, ~chain)) {
-    | Some((tp, _, extended)) when introduces(~ctx, ~ana, e) =>
-      Some((
-        mk_typfun(~depth=chain.depth, names_in_term(~ctx, ~in_scope, tp), e),
-        extended,
-      ))
-    | Some(_)
+    | Some((tp, _, extended)) =>
+      let here =
+        switch (place(~ctx, ~ana, e)) {
+        | Around => true
+        | Inside([]) => false
+        | Inside([_, ..._] as others) =>
+          let names = all_names_in_term(~ctx, ~in_scope, ~chain, ana);
+          List.exists(others, ~f=mentions(names));
+        };
+      here
+        ? Some((
+            mk_typfun(
+              ~depth=chain.depth,
+              names_in_term(~ctx, ~in_scope, tp),
+              e,
+            ),
+            extended,
+          ))
+        : None;
     | None => None
     }
   };

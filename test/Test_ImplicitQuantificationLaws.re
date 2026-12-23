@@ -6,8 +6,9 @@
 
    Generated: functions, lists, tuples, options, `if`, `let`, `case` and
    parentheses, definitions with an annotation, a header or an alias of a
-   `poly`, definitions nested in others whose variables they may use, and
-   modules whose signature's lines quantify, given through an alias or not. Not
+   `poly`, definitions nested in others whose variables they may use, `let`s,
+   `type`s, `if`s, `case`s and ascriptions around an annotated definition's
+   function that use its variables too, and modules whose signature's lines quantify, given through an alias or not. Not
    generated: recursive types and recursive functions, which
    Statics.ImplicitQuantification covers by example. */
 open Alcotest;
@@ -323,6 +324,71 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
   );
 }
 
+/* [inner], which makes a term of type [t], in up to two forms that use a
+   variable of the definition's annotation beside the part that has the type of
+   the whole. */
+and gen_around = (counter, env, names, t, inner: env => Gen.t(src), rs): src => {
+  let rec go = (n, env, rs) => {
+    let a = Gen.oneof_list(names, rs);
+    let rest = (~values=[], rs) =>
+      go(
+        n - 1,
+        {
+          ...env,
+          values: values @ env.values,
+        },
+        rs,
+      );
+    let around = (before, ~values=[], after) =>
+      cat([same(before), rest(~values, rs), same(after)]);
+    switch (n <= 0 ? 6 : Gen.int_bound(6, rs)) {
+    | 0 =>
+      let g = fresh(counter, "g");
+      around(
+        "(let " ++ g ++ "(y : " ++ a ++ ") = y in ",
+        ~values=[(g, Arrow(Var(a), Var(a)))],
+        ")",
+      );
+    | 1 =>
+      let z = fresh(counter, "z");
+      around(
+        "(let " ++ z ++ " : [" ++ a ++ "] = [] in ",
+        ~values=[(z, List(Var(a)))],
+        ")",
+      );
+    | 2 =>
+      let (alias, z) = (fresh(counter, "T"), fresh(counter, "z"));
+      around(
+        "(type "
+        ++ alias
+        ++ " = "
+        ++ a
+        ++ " in let "
+        ++ z
+        ++ " : Option("
+        ++ alias
+        ++ ") = None in ",
+        ~values=[(z, Option(Var(a)))],
+        ")",
+      );
+    | 3 =>
+      let e = rest(rs);
+      cat([
+        same("(if (let z : [" ++ a ++ "] = [] in true) then "),
+        e,
+        same(" else "),
+        rest(rs),
+        same(")"),
+      ]);
+    | 4 => around("(case ([] : [" ++ a ++ "]) | _ => ", " end)")
+    | 5 => around("((", ") : " ++ print(t) ++ ")")
+    /* 6 */
+    | _ => inner(env, rs)
+    };
+  };
+  go(Gen.int_bound(2, rs), env, rs);
+}
+
 /* A definition of [f] in this form, up to its `in`, or to the `;` of a
    module. It quantifies [quantified], the names of its type that nothing in
    [env] binds. */
@@ -344,12 +410,12 @@ and gen_binding =
     bound: quantified @ env.bound,
   };
   let xs = List.map(params, ~f=t => (fresh(counter, "x"), t));
-  let body = rs =>
+  let body = (~env=env', rs) =>
     gen_exp(
       ~ill,
       counter,
       {
-        ...env',
+        ...env,
         values: List.rev(xs) @ env.values,
       },
       fuel,
@@ -388,14 +454,27 @@ and gen_binding =
       poly,
       same(print(t) ++ " = "),
       typfun,
-      gen_exp(~ill, counter, env', fuel, t, rs),
+      gen_around(
+        counter,
+        env',
+        quantified,
+        t,
+        env => gen_exp(~ill, counter, env, fuel, t),
+        rs,
+      ),
     ])
   | PolyAnnotated =>
     cat([
       same("let " ++ f ++ " : " ++ poly.explicit ++ print(t) ++ " = "),
       typfun,
-      same(funs(fst)),
-      body(rs),
+      gen_around(
+        counter,
+        env',
+        quantified,
+        t,
+        (env, rs) => cat([same(funs(fst)), body(~env, rs)]),
+        rs,
+      ),
     ])
   | Sugar =>
     let written = {
@@ -638,16 +717,9 @@ let ctx = Builtins.ctx_init(Some(Int));
 
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
-let wrap = (~ana, e: Exp.t): option(Exp.t) =>
+let wrap = (~in_scope, ~ana, e: Exp.t): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=[],
-      ~in_scope=Id.Set.empty,
-      ~chain=empty_chain,
-      e,
-    )
+    wrap_exp(~ctx, ~ana, ~own=[], ~in_scope, ~chain=empty_chain, e)
   )
   |> Option.map(~f=fst);
 
@@ -703,7 +775,13 @@ let tests = (
           Poly.equal(hide_pat(quantified), p)
           && Poly.equal(quantify(quantified), quantified)
           && (
-            switch (wrap(~ana, def)) {
+            switch (
+              wrap(
+                ~in_scope=ImplicitQuantification.pat_binders(quantified),
+                ~ana,
+                def,
+              )
+            ) {
             | Some(wrapped) =>
               !Poly.equal(wrapped, def)
               && Poly.equal(ImplicitQuantification.strip_exp(wrapped), def)
