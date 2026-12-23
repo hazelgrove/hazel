@@ -358,7 +358,8 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
     | Projector(_) => [hd, ...remold(shape, tl)]
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
-      | None => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
+      /* Such as a `let` typed after a derivation whose `end` is missing. */
+      | None => [Tile(t), ...remold_after_stray(t, tl, remold)]
       | Some(t) when !Tile.has_end(Right, t) => [
           Tile(t),
           ...remold_after_stray(t, tl, remold),
