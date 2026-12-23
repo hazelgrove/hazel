@@ -830,9 +830,12 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      let ty_in' =
-        LabeledTupleStaticsHelpers.type_of_arguments_left(
-          [Unlabeled(List(unknown) |> Typ.temp), Unlabeled(unknown)],
+      let (_, ty_in') =
+        LabeledTupleStaticsHelpers.partial_application(
+          [
+            Unlabeled(List(unknown) |> Typ.temp),
+            Typ.closed_if(true, Unlabeled(unknown)),
+          ],
           entries,
         );
       (Arrow(ty_in', unknown) |> Typ.temp, [], m);
@@ -853,8 +856,8 @@ let custom_statics_deferred_ap =
 
     // to_lvs and omit_all_labels with the wrong arity
     | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
-      let ty_in' =
-        LabeledTupleStaticsHelpers.type_of_arguments_left(
+      let (_, ty_in') =
+        LabeledTupleStaticsHelpers.partial_application(
           List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
           entries,
         );

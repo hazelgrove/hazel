@@ -317,26 +317,95 @@ let repeats_explain_misfit =
     }
   );
 
-/* The type of the arguments a partial application still takes: of the `fields`
-   its function takes, those whose argument in `args` is deferred. The
-   evaluator takes them by position, so none of them takes a label, also where
-   its type is `?`. A single one is a value by itself. */
-let type_of_arguments_left =
-    (fields: list(TupleEntry.t(Typ.t)), args: list(TupleEntry.t(Exp.t)))
-    : Typ.t => {
-  let left =
-    List.zip_exn(fields, args)
-    |> List.filter(~f=((_, arg)) =>
-         Exp.is_deferral(TupleEntry.value(arg))
-       )
-    |> List.map(~f=((field, _)) => TupleEntry.value(field));
-  switch (left) {
-  | [ty] => ty
-  | []
-  | [_, _, ..._] =>
-    Prod(List.map(left, ~f=ty => Typ.closed_if(true, Unlabeled(ty))))
-    |> Typ.temp
+let partial_application =
+    (
+      fields: list(TupleEntry.t(Typ.t)),
+      written: list(TupleEntry.t(Exp.t)),
+    )
+    : (list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))), Typ.t) => {
+  /* The arguments in the order of the fields, with the labels they are inferred
+     to have, and in each its index and the argument as written */
+  let by_field =
+    List.mapi(written, ~f=(i, arg) => TupleEntry.map(_ => (i, arg), arg))
+    |> Typ.align_entries(fields)
+    |> List.zip_exn(fields);
+  let index = ((_, placed)) => fst(TupleEntry.value(placed));
+  let as_written = ((_, placed)) => snd(TupleEntry.value(placed));
+  let is_left = x => Exp.is_deferral(TupleEntry.value(as_written(x)));
+  let in_order_written =
+    List.sort(by_field, ~compare=(x, y) =>
+      Int.compare(index(x), index(y))
+    );
+  let left = List.filter(in_order_written, ~f=is_left);
+
+  /* Names are placed first, and the others around them. So a label in the rest
+     may move an argument, unless those without a name are all of the rest and
+     nothing else, which is then placed as at once, or every parameter is `?`. */
+  let is_named = ((field, _) as x) =>
+    switch (
+      TupleEntry.known_label_name(field),
+      TupleEntry.known_label_name(as_written(x)),
+    ) {
+    | (Some(name), Some(name')) => String.equal(name, name')
+    | (Some(_) | None, _) => false
+    };
+  let moves_none =
+    List.for_all(fields, ~f=Typ.is_open_entry)
+    || List.for_all(by_field, ~f=x => !Bool.equal(is_named(x), is_left(x)));
+  /* If only one deferral has no label, it may have its parameter's: that name
+     moves nothing. */
+  let has_no_label = x =>
+    switch (as_written(x)) {
+    | Grammar.Unlabeled(_) => true
+    | Labeled(_) => false
+    };
+  let keep_names = moves_none || List.count(left, ~f=has_no_label) <= 1;
+  let field_left = ((field, placed) as x) => {
+    let typed = entry => TupleEntry.map(_ => TupleEntry.value(field), entry);
+    Typ.closed_if(
+      !moves_none,
+      if (keep_names) {
+        switch (placed) {
+        | Grammar.Labeled(_) => typed(placed)
+        | Unlabeled(_) => field
+        };
+      } else {
+        typed(as_written(x));
+      },
+    );
   };
+  let type_left =
+    switch (left) {
+    /* a single one is a value by itself */
+    | [(field, _)] => TupleEntry.value(field)
+    | []
+    | [_, _, ..._] => Prod(List.map(left, ~f=field_left)) |> Typ.temp
+    };
+
+  /* The function puts them in its own order if their names say it. */
+  let in_order_of_names =
+    TupleEntry.in_order_of_names(
+      ~place=Typ.label_claim,
+      ~entry=TupleEntry.term_claim,
+      fields,
+      List.map(by_field, ~f=snd),
+    );
+  /* A deferral has no inferred label if the type of the rest says it: what
+     comes without one then is not to get it here. */
+  let has_name_in_rest = x =>
+    keep_names && is_left(x) && List.length(left) > 1;
+  (
+    (Option.is_some(in_order_of_names) ? in_order_written : by_field)
+    |> List.map(~f=((field, placed) as x) => {
+         let arg = as_written(x);
+         (
+           field,
+           has_name_in_rest(x)
+             ? arg : TupleEntry.map(_ => TupleEntry.value(arg), placed),
+         );
+       }),
+    type_left,
+  );
 };
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:

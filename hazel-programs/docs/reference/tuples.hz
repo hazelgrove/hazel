@@ -35,6 +35,13 @@ let more_people : [Person] = [
   make_person(consistent_variable_arg)   # Variables with labels #
 ] in
 
+# The arguments left by a partial application are given in the order of the `_`s, or by label #
+let make_aged = make_person(age=_, name=_) in
+let same_people : [Person] = [
+  make_aged(23, "Mallory"),
+  make_aged(name="Mallory", age=23)
+] in
+
 # Labeled args can also be inferred from the type signature #
 let make_name : (first=String, last=String) -> String = fun f, b -> f ++ " " ++ b in
 test string_compare(make_name(first="Hay", last="Zul"), "Hay Zul") == Eq end;

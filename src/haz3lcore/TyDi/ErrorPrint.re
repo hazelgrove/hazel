@@ -105,6 +105,13 @@ let core_mark_string =
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
+  | LateLabel(name) =>
+    let name = Token.quote_label_when_necessary(name);
+    prn(
+      "Label %s comes too late, as arguments without a label have their places. Write %s=_ where it is left out",
+      name,
+      name,
+    );
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(ty) =>
@@ -250,6 +257,7 @@ let exp_mark_to_string =
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | InvalidLabel(_, _)
   | IsMulti
   | DuplicateLabel(_, _)
@@ -311,6 +319,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | IsDeferral(_)

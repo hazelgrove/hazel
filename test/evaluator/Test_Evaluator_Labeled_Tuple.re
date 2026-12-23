@@ -426,23 +426,17 @@ let tests = (
       )
     ),
     test_case(
-      "Multiple reordered deferrals evaluate in parameter order", `Quick, () =>
+      "Multiple reordered deferrals are given in the order written", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(1, \"hi\")",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(\"hi\", 1)",
       )
     ),
-    /* A deferral's arguments are unlabeled, so labeled ones do not fill it */
-    test_case("Labeled arguments to a deferral are indeterminate", `Quick, () =>
-      switch (
-        parse_and_evaluate(
-          "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(a=10, b=3)",
-        ).
-          term
-      ) {
-      | Ap(_, { term: DeferredAp(_), _ }, _) => ()
-      | _ => fail("the deferred application was applied")
-      }
+    test_case("Labeled arguments fill the deferrals of their name", `Quick, () =>
+      parse_and_evaluate_test(
+        "7",
+        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(b=3, a=10)",
+      )
     ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>

@@ -59,9 +59,14 @@ let tests = (
       Some(arrow(string(), int())),
     ),
     fully_consistent_typecheck(
-      "Multiple deferred labels follow parameter order",
+      "Multiple deferred labels are taken in the order written",
       "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)",
-      Some(arrow(prod([int(), string()]), int())),
+      Some(
+        arrow(
+          prod_entries([labeled("b", string()), labeled("a", int())]),
+          int(),
+        ),
+      ),
     ),
     fully_consistent_typecheck(
       "Single deferred labeled argument has an unlabeled domain",
@@ -69,9 +74,19 @@ let tests = (
       Some(arrow(int(), int())),
     ),
     fully_consistent_typecheck(
-      "Multiple deferred labeled arguments have an unlabeled domain",
+      "Multiple deferred labeled arguments have a labeled domain",
       "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=_)",
-      Some(arrow(prod([int(), int()]), int())),
+      Some(
+        arrow(
+          prod_entries([labeled("a", int()), labeled("b", int())]),
+          int(),
+        ),
+      ),
+    ),
+    fully_consistent_typecheck(
+      "A single deferred argument of unknown type",
+      "let f = fun (x : Int, y : ?) -> x in f(1, _)",
+      Some(arrow(unknown(Hole(EmptyHole)), int())),
     ),
     fully_consistent_typecheck(
       "Function with unknown param",
@@ -123,7 +138,7 @@ let tests = (
       {|?(1, _, _)|},
       Some(
         arrow(
-          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
+          prod([unknown(Internal), unknown(Internal)]),
           unknown(Internal),
         ),
       ),
@@ -155,7 +170,7 @@ let tests = (
       annotated_tree_test(
         {|(? : (? -> ?))(1, _, _)|},
         arrow(
-          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
+          prod([unknown(Internal), unknown(Internal)]),
           unknown(Internal),
         ),
         FIError.(

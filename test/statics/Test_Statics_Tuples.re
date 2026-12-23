@@ -156,24 +156,50 @@ module LetPatternLabels = {
       "A long chain of dots on an unknown",
       "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
-    /* 2782/F105: what a partial application leaves is given by position. */
-    marks(
+    /* 2782/F80: what a partial application leaves keeps its labels. */
+    no_marks(
       "A label on an argument left by a partial application",
       "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
+    ),
+    no_marks(
+      "Also where the parameter has it",
+      "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
+    ),
+    no_marks(
+      "Also where only one parameter is of unknown type",
+      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
+    ),
+    marks(
+      "A label left that would move an argument given before",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, 3)",
+      [
+        "Label c comes too late, as arguments without a label have their places. Write c=_ where it is left out",
+      ],
+    ),
+    no_marks(
+      "As the mark says to write it",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(c=1, 3)",
+    ),
+    no_marks(
+      "A single argument left without a label has its parameter's",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(1, b=3)",
+    ),
+    marks(
+      "No parameter's label is only unexpected",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
+      ["Unexpected label d; no labels were expected"],
+    ),
+    marks(
+      "An argument left by itself is a value, whose label is not the parameter's",
+      "let f = fun (a=x, b=y) -> x in f(_, 2)(a=1)",
       ["Unexpected label a; no labels were expected"],
     ),
     marks(
-      "Also where the parameter has it",
-      "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
+      "A `_` for an argument left that has a label, as in a call",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(_, _)(_=10, _=3)",
       [
-        "Unexpected label a; no labels were expected",
-        "Unexpected label b; no labels were expected",
+        "Expecting type (a=Int, b=Int) but got inconsistent type (_=Int, _=Int)",
       ],
-    ),
-    marks(
-      "Also where only one parameter is of unknown type",
-      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
-      ["Unexpected label b; no labels were expected"],
     ),
     /* 2782/F125: true was put at b, and said to be no Int */
     marks(
@@ -222,18 +248,17 @@ module LetPatternLabels = {
       ],
     ),
     /* 2782/F111: the builtins on tuples of any size had missed it */
-    marks(
-      "Also where a builtin takes any number of arguments",
+    no_marks(
+      "A label is left also where a builtin takes any number of arguments",
       "omit_all_labels(_, _)(a=1, b=2)",
-      [
-        "Unexpected label a; no labels were expected",
-        "Unexpected label b; no labels were expected",
-      ],
     ),
     marks(
-      "Also for to_lvs",
+      "But not another one than is written",
       "to_lvs(a=_, b=0, c=_)(1, b=2)",
-      ["Unexpected label b; no labels were expected"],
+      [
+        "Missing label c; expecting labels a, c",
+        "Unexpected label b; expecting labels a, c",
+      ],
     ),
     /* 2782/F119: these were stuck and did not say why */
     marks(
