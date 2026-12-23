@@ -479,6 +479,7 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
         SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | SigTypeAbstract(tp) => SigTypeAbstract(map_tpat_annotation(f, tp))
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
@@ -503,7 +504,6 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
   };
 }
 and map_stepper_filter_kind_annotation
-        | SigTypeAbstract(tp) => SigTypeAbstract(map_tpat_annotation(f, tp))
     :
         'a 'b.
         ('a => 'b, stepper_filter_kind_t('a)) => stepper_filter_kind_t('b)
