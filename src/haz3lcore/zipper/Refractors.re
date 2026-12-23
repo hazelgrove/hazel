@@ -88,11 +88,15 @@ type t = {
   /* anchor ids of the top-level def being auto-probed; usually one (the body),
      but `let f(args) = body` sugar also anchors the param pattern, so it's a list. */
   autoprobe_target: list(Id.t),
+  /* That anchor is the whole program's, which Auto Probe's All mode takes. */
+  [@sexp.bool]
+  autoprobe_all: bool,
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
      for the line it edited: the next pass, which has the program after the
-     edit, does that (ProbeFocus.request_edited_line). Kept in the state, and set by the action, because undo and redo, which restore a
-     state, are no edits. */
+     edit, does that (ProbeFocus.request_edited_line). Kept in the state, and
+     set by the action, because undo and redo, which restore a state, are no
+     edits. */
   [@sexp.bool]
   line_edited: bool,
 };
@@ -102,6 +106,7 @@ let init = {
   multis: empty_multi_state,
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
+  autoprobe_all: false,
   pending_probe_cursor: None,
   line_edited: false,
 };

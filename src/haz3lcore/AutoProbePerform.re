@@ -118,6 +118,7 @@ let clear_autoprobe =
          {
            ...r,
            autoprobe_target: [],
+           autoprobe_all: false,
          }
        )
   };
@@ -253,12 +254,15 @@ let update_autoprobe =
       (anchors, add);
     };
   let prev_anchors = z.refractors.autoprobe_target;
+  let is_all = AutoProbe.equal(mode, All);
+  let same_mode = Bool.equal(z.refractors.autoprobe_all, is_all);
   /* An edit changed the anchor of the same code, rather than the caret or the
-     mode choosing other code: the old anchor is gone, or lies in the new one.
+     mode choosing other code (a definition's anchor lies in the program's): the old anchor is gone, or lies in the new one.
      This can be long after the edit, when statics are refreshed, so its lines
      only join the edit's request (ProbePerform.new_lines_join_request). */
   let same_code =
     switch (prev_anchors, current_anchors) {
+    | ([_, ..._], [_, ..._]) when !same_mode => false
     | ([prev, ..._], [current, ..._]) =>
       switch (Statics.Map.lookup(prev, info_map)) {
       | None => true
@@ -276,7 +280,9 @@ let update_autoprobe =
       ~f=id => Id.Map.mem(z.refractors.multis.ids, id),
       current_anchors,
     );
-  if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
+  if (List.equal(Id.equal, current_anchors, prev_anchors)
+      && same_mode
+      && anchors_intact) {
     z;
   } else {
     /* The old anchors go without ProbePerform.rm_multi: the user removes no
@@ -306,6 +312,7 @@ let update_autoprobe =
       {
         ...r,
         autoprobe_target: current_anchors,
+        autoprobe_all: is_all,
       }
     );
   };

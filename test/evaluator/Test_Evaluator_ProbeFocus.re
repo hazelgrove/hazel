@@ -2831,5 +2831,23 @@ classify(5)|},
         Live.shows(t, [(0, "150"), (2, "1000")]);
       },
     ),
+    test_case(
+      "Auto Probe going from the caret's definition to the whole program asks for its lines",
+      `Quick,
+      () => {
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=caret);
+        /* unused never runs: no focus */
+        let t =
+          Live.load("let unused(x) = x + 1 in\n42")
+          |> act(Project(SampleFocus(Reset)))
+          |> act(Move(Point(Live.point(0, 17), None)))
+          |> Live.finish(~autoprobe_mode=caret);
+        let has_focus = t => Option.is_some(Live.focus(t).anchor);
+        check(bool, "no focus", false, has_focus(t));
+        let t = t |> Live.pass |> Live.finish;
+        check(bool, "then on 42", true, has_focus(t));
+      },
+    ),
   ],
 );
