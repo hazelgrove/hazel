@@ -1296,6 +1296,8 @@ let to_gap = (s: session) =>
     let id = pick(s, lines);
     let ed = Live.editor(live(s));
     let expected = Law.gap_goes_to(ed, id);
+    /* an arrow does nothing then, and the step can be an earlier run's */
+    let had_focus = Sample.Focus.is_on(id, ed.z.refractors.sample_focus);
     let goes_there = () =>
       Option.iter(
         expected,
@@ -1308,7 +1310,7 @@ let to_gap = (s: session) =>
             Option.exists(anchor, ~f=a =>
               Id.equal(a.probe_id, id)
               && List.equal(Id.equal, ids(a.stack), call)
-              && Option.equal(Int.equal, a.opened, Some(step))
+              && (had_focus || Option.equal(Int.equal, a.opened, Some(step)))
             ),
           );
         },
