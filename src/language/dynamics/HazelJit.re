@@ -158,7 +158,8 @@ module Runtime = {
   samples: null,
   param(id, v) { const p = this.params; return p !== null && Object.prototype.hasOwnProperty.call(p, id) ? p[id] : v; },
   sample(id, v) { if (this.samples !== null) this.samples[id] = v; return v; },
-  /* (^ticket(1071)) foreign_query(ref, projection, period) at one call site: the projection of what the ref carries,
+  /* (^ticket(1071)) foreign_query(ref, projection, period) at one call site: the projection of what the ref names
+     (ForeignStore's value, by globalThis.hazelForeignRead, else what the ref carries),
      as the ref was when this site last looked, kept for the period (seconds; the value is kept, not the answer: a
      projection written by elaboration closes over the program's variables, which differ from call to call), so two contexts that ask at different periods are answered at different rates
      though the program is run again for both. An answer given from before its period ended notes when that is
@@ -172,8 +173,9 @@ module Runtime = {
       if (!(g.hazelForeignDue <= due)) g.hazelForeignDue = due;
       return f(c.v);
     }
-    t[k] = {at: now, v: ref.v[1]};
-    return f(ref.v[1]);
+    const read = g.hazelForeignRead, v = typeof read === "function" ? read(ref.v[0], ref.v[1]) : ref.v[1];
+    t[k] = {at: now, v};
+    return f(v);
   },
   reach(why) { throw new Error("hazel-jit: not compiled, and reached: " + why); },
   missing(why) { const f = () => { throw new Error("hazel-jit: not compiled: " + why); }; f.$missing = why; return f; },

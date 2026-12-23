@@ -125,4 +125,6 @@ let splice_ref_typ: Typ.t;
 let type_aliases: list((string, Typ.t));
 let splice_value_name: string;
 let splice_value: BuiltinsUtil.fn;
+let foreign_value_name: string;
+let foreign_value: BuiltinsUtil.fn;
 let monad_ops: list(BuiltinsUtil.const);

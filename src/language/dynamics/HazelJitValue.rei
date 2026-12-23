@@ -28,6 +28,8 @@ let has: (Js.Unsafe.any, string) => bool;
 let get: (Js.Unsafe.any, string) => Js.Unsafe.any;
 
 let to_js: Exp.t => Js.Unsafe.any;
+/* ForeignStore's value under an id, as JS (None: nothing stored) */
+let foreign_read: string => option(Js.Unsafe.any);
 
 type types = {
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),

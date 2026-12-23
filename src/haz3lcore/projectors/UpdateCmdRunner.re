@@ -16,16 +16,17 @@ open MvuShape;
    applies them (SpliceStore.write_model), so an update that fails
    halfway changes nothing. */
 
-/* (Matthew and Cyrus, 2026-12-16) Foreign data. A ForeignRef((id, value))
-   names a value the editor keeps beside the program and carries the value
-   as last recorded, as a SpliceRef carries its splice's. Within one run,
-   foreign_new and foreign_set note the value here and foreign_get reads
-   it; when the run ends, each ref in the model it yields is given its
-   new value, so whoever keeps that model keeps the data. */
+/* (Matthew and Cyrus, 2026-12-16) Foreign data. A ForeignRef(id, init)
+   names a value kept in ForeignStore, beside the program, not in its text:
+   the text holds the ref, its id and the value it started from. Within one
+   run, foreign_new and foreign_set note values here and foreign_get reads
+   them first; when the run succeeds they are written to the store (so an
+   update that fails halfway changes nothing, as for splices). The model is
+   not rewritten: the ref in it is as it was. */
 let foreign_now: Stdlib.Hashtbl.t(string, DHExp.t) =
   Stdlib.Hashtbl.create(4);
 
-/* ForeignRef((id, value)) ~> (id, value) */
+/* ForeignRef(id, value) ~> (id, value) */
 let foreign_ref = (r: DHExp.t): option((string, DHExp.t)) =>
   switch (of_constructor(r)) {
   | Some(("ForeignRef", body)) =>
@@ -41,24 +42,6 @@ let mk_foreign_ref = (id: string, v: DHExp.t): DHExp.t =>
     Exp.constructor("ForeignRef", None),
     Exp.tuple([Exp.string(id), v]),
   );
-/* the model with each ref's value as this run left it (a ref's own value
-   is not walked: it may be large) */
-let with_foreign = (m: DHExp.t): DHExp.t =>
-  Stdlib.Hashtbl.length(foreign_now) == 0
-    ? m
-    : TermBase.Exp.map_term(
-        ~f_exp=
-          (continue, e: TermBase.Exp.t) =>
-            switch (foreign_ref(e)) {
-            | Some((id, _)) =>
-              switch (Stdlib.Hashtbl.find_opt(foreign_now, id)) {
-              | Some(v) => mk_foreign_ref(id, v)
-              | None => e
-              }
-            | None => continue(e)
-            },
-        m,
-      );
 
 let rec run_cmd =
         (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) =>
@@ -164,7 +147,10 @@ let rec run_cmd =
         resume(
           ~done_=[],
           k,
-          Option.value(~default=v, Stdlib.Hashtbl.find_opt(foreign_now, id)),
+          switch (Stdlib.Hashtbl.find_opt(foreign_now, id)) {
+          | Some(x) => x
+          | None => ForeignStore.get(id, ~init=v)
+          },
         )
       | None => Error("foreign_get: expected a ForeignRef")
       }
@@ -187,12 +173,14 @@ and resume = (~done_, k: DHExp.t, x: DHExp.t) =>
   };
 
 /* One command tree, run to its model: the foreign values noted on the way
-   are written into the model's refs. */
+   are written to ForeignStore when it succeeds. */
 let run = (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) => {
   Stdlib.Hashtbl.reset(foreign_now);
   let r =
     switch (run_cmd(d)) {
-    | Ok((m, effects)) => Ok((with_foreign(m), effects))
+    | Ok(_) as ok =>
+      Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);
+      ok;
     | Error(_) as e => e
     };
   Stdlib.Hashtbl.reset(foreign_now);

@@ -2,9 +2,11 @@
 
 # Each click adds rows of 128 cells to this tape, a cellular automaton. #
 # The tape is FOREIGN data: the livelit's init allocates it with #
-# foreign_new, which answers a ForeignRef, the tape's id and its value. #
-# The model is that ref; update reads it with foreign_get and writes it #
-# with foreign_set, and view reads it with foreign_get. #
+# foreign_new, which answers a ForeignRef, the tape's id and the value #
+# it starts from. The tape itself lives in a store beside the program, #
+# never in this text: the model is the ref; update reads the tape with #
+# foreign_get and writes it with foreign_set, and view reads it with #
+# foreign_get. A click changes the store, not the text. #
 
 type Grid = [[Bool]] in
 

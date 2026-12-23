@@ -1332,6 +1332,9 @@ module M: Projector = {
              command: `update(m)(a)` describes the transition and
              UpdateCmdRunner performs it. */
           let applied = ap(Forward, ap(Forward, update_fn, base), action);
+          /* (foreign-ref design) foreign_set writes ForeignStore, not the
+             model: a write is a change even when the model is not. */
+          let foreign_before = ForeignStore.version^;
           switch (
             switch (compiled_update(def_elab, base, action)) {
             | Some(new_model) => Ok((new_model, []))
@@ -1358,6 +1361,7 @@ module M: Projector = {
                set_splice rewrites the client's code, not the refs. */
             let unchanged =
               List.is_empty(effects)
+              && ForeignStore.version^ == foreign_before
               && String.equal(
                    squish(print_term(new_model)),
                    squish(print_term(base)),
@@ -1433,6 +1437,7 @@ module M: Projector = {
   let view_memo:
     Stdlib.Hashtbl.t(Id.t, (TermBase.Exp.t, TermBase.Exp.t, TermBase.Exp.t)) =
     Stdlib.Hashtbl.create(16);
+  let view_memo_foreign = ref(0);
   let memo_view =
       (
         ~id: Id.t,
@@ -1441,6 +1446,11 @@ module M: Projector = {
         compute: unit => result(TermBase.Exp.t, string),
       )
       : result(TermBase.Exp.t, string) =>
+    /* a view's foreign_get reads ForeignStore: a write there redraws */
+    if (ForeignStore.version^ != view_memo_foreign^) {
+      Stdlib.Hashtbl.reset(view_memo);
+      view_memo_foreign := ForeignStore.version^;
+    };
     switch (Stdlib.Hashtbl.find_opt(view_memo, id)) {
     | Some((d, m, html))
         when

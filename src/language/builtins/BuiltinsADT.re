@@ -1907,6 +1907,26 @@ let constructors: Ctx.t = {
    in it already holds its splice's value from that run -- which is what
    eval_splice reads too. `%` is not lexable, so no program can name or
    shadow it. */
+/* %foreign_value((id, init)): what ForeignStore holds under id now, else
+   init (the value the ForeignRef carries in the text). foreign_query reads
+   a ref by it. */
+let foreign_value_name = "%foreign_value";
+let foreign_value: BuiltinsUtil.fn = {
+  name: foreign_value_name,
+  arg: Prod([Atom(String) |> Typ.temp, Unknown(Internal) |> Typ.temp]),
+  ret: Unknown(Internal),
+  imp: d =>
+    switch (ForeignStore.strip(d).term) {
+    | Tuple([id, init]) =>
+      switch (ForeignStore.strip(id).term) {
+      | Atom(String(id)) => Some(ForeignStore.get(id, ~init))
+      | _ => None
+      }
+    | _ => None
+    },
+  custom_statics: None,
+};
+
 let splice_value_name = "%splice_value";
 
 let splice_value: BuiltinsUtil.fn = {
@@ -2164,7 +2184,8 @@ let splice_builtins: list(hazel_fn) = [
        foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
        applied to what the ref names; the Float is how stale the answer
        may be, in seconds. Here, in the interpreter, it is the projection
-       of the value the ref carries. hazel-jit compiles a call of it by
+       of the value ForeignStore holds under the ref's id (the value the
+       ref carries, until something is stored). hazel-jit compiles a call of it by
        name ($R.query): the answer is kept for its period, each call site
        its own. */
     str: {|fix foreign_query -> fun (r, f, period) -> case r
@@ -2196,7 +2217,15 @@ let splice_builtins: list(hazel_fn) = [
                       ),
                       Pat.tuple([Pat.var("id"), Pat.var("v")]),
                     ),
-                    ap(Forward, var("f"), var("v")),
+                    ap(
+                      Forward,
+                      var("f"),
+                      ap(
+                        Forward,
+                        builtin_fun(foreign_value_name),
+                        tuple([var("id"), var("v")]),
+                      ),
+                    ),
                   ),
                 ],
               ),

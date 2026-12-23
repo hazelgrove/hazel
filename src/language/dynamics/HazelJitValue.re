@@ -877,3 +877,33 @@ let with_budget = (f: unit => 'a): 'a => {
     raise(exn);
   };
 };
+
+/* (foreign-ref design) ForeignStore's value under an id, as JS: what a
+   compiled view's foreign_get and $R.query (globalThis.hazelForeignRead)
+   read. undefined when nothing is stored, and the caller takes what the
+   ref carries. Each entry is converted once per store version. */
+let foreign_js: Stdlib.Hashtbl.t(string, (int, Js.Unsafe.any)) =
+  Stdlib.Hashtbl.create(4);
+let foreign_read = (id: string): option(Js.Unsafe.any) =>
+  switch (ForeignStore.find(id)) {
+  | None => None
+  | Some(v) =>
+    switch (Stdlib.Hashtbl.find_opt(foreign_js, id)) {
+    | Some((at, js)) when at == ForeignStore.version^ => Some(js)
+    | _ =>
+      let js = to_js(v);
+      Stdlib.Hashtbl.replace(foreign_js, id, (ForeignStore.version^, js));
+      Some(js);
+    }
+  };
+let () =
+  Js.Unsafe.set(
+    Js.Unsafe.global,
+    "hazelForeignRead",
+    Js.wrap_callback((id: Js.t(Js.js_string), carried: Js.Unsafe.any) =>
+      switch (foreign_read(Js.to_string(id))) {
+      | Some(js) => js
+      | None => carried
+      }
+    ),
+  );

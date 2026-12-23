@@ -146,13 +146,14 @@ and run = (~call_memo=?, d: DHExp.t): result(DHExp.t, string) =>
       }
     | _ => Error("malformed eval_splice: expected a ref and a continuation")
     }
-  /* foreign_get(r): the value the ref carries (UpdateCmdRunner's
-     ForeignRef((id, value))). */
+  /* foreign_get(r): the value ForeignStore holds under the ref's id, or
+     the value the ref carries while nothing is stored. */
   | Some(("GetForeign", body)) =>
     switch (of_tuple_open(body)) {
     | Some([r, k]) =>
       switch (UpdateCmdRunner.foreign_ref(r)) {
-      | Some((_, v)) => resume(~call_memo?, k, v)
+      | Some((id, v)) =>
+        resume(~call_memo?, k, ForeignStore.get(id, ~init=v))
       | None => Error("foreign_get: expected a ForeignRef")
       }
     | _ => Error("malformed foreign_get: expected a ref and a continuation")

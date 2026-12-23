@@ -525,22 +525,24 @@ let rec run = (types, cmd: any): any => {
         ),
       ),
     );
-  /* foreign_get(r): the value the ref carries (ViewCmdRunner's GetForeign) */
+  /* foreign_get(r): ForeignStore's value under the ref's id, else the value the ref carries (ViewCmdRunner's
+     GetForeign) */
   | "GetForeign" =>
-    let (_, value) = foreign_ref(at(body, 0));
-    run(types, call(at(body, 1), value));
+    let (id, value) = foreign_ref(at(body, 0));
+    run(
+      types,
+      call(at(body, 1), Option.value(~default=value, V.foreign_read(id))),
+    );
   | n => unsupported("drawing: not a view command: " ++ n)
   };
 };
 
-/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run): the foreign commands only, so an
-   update that reads and writes foreign data stays compiled. foreign_set notes the new value; foreign_get reads it, or
-   what the ref carries; at the end each ForeignRef in the model is given its new value (a ref's own value is not
-   walked). A command it does not know (new_splice, set_splice) is Unsupported, and the update runs through Hazel. */
+/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run): foreign_get only, which reads
+   ForeignStore (or what the ref carries). foreign_set is Unsupported: the store keeps Hazel values, and a JS value has
+   no way back without its type, so an update that writes foreign data runs through Hazel. So is any other command
+   (new_splice, set_splice). */
 let run_update = (cmd: any): any => {
-  let now: Stdlib.Hashtbl.t(string, any) = Stdlib.Hashtbl.create(2);
   let call = (k, x) => Js.Unsafe.fun_call(fn(k), [|x|]);
-  let unit: any = Js.Unsafe.inject(Js.array([||]));
   let rec go = (cmd: any): any => {
     let (name, body) = ctor(cmd);
     switch (name) {
@@ -548,53 +550,11 @@ let run_update = (cmd: any): any => {
     | "Bind" => go(call(at(body, 1), go(at(body, 0))))
     | "GetForeign" =>
       let (id, value) = foreign_ref(at(body, 0));
-      go(
-        call(
-          at(body, 1),
-          Option.value(~default=value, Stdlib.Hashtbl.find_opt(now, id)),
-        ),
-      );
-    | "SetForeign" =>
-      let args = at(body, 0);
-      let (id, _) = foreign_ref(at(args, 0));
-      Stdlib.Hashtbl.replace(now, id, at(args, 1));
-      go(call(at(body, 1), unit));
+      go(call(at(body, 1), Option.value(~default=value, V.foreign_read(id))));
     | n => unsupported("an update's command hazel-jit does not run: " ++ n)
     };
   };
-  let model = go(cmd);
-  if (Stdlib.Hashtbl.length(now) == 0) {
-    model;
-  } else {
-    let table = Js.Unsafe.obj([||]);
-    Stdlib.Hashtbl.iter(
-      (id, v) => Js.Unsafe.set(table, Js.string(id), v),
-      now,
-    );
-    Js.Unsafe.fun_call(
-      Js.Unsafe.js_expr(
-        {|(function (model, now) {
-            const obj = x => x !== null && typeof x === "object";
-            const go = x => {
-              if (!obj(x)) return x;
-              if (x.c === "ForeignRef" && Array.isArray(x.v) && typeof x.v[0] === "string")
-                return x.v[0] in now ? {c: "ForeignRef", v: [x.v[0], now[x.v[0]]]} : x;
-              if (Array.isArray(x)) {
-                const out = x.map(go);
-                for (const k of Object.keys(x)) if (!/^[0-9]+$/.test(k)) {
-                  const i = x.indexOf(x[k]); out[k] = i >= 0 ? out[i] : x[k];
-                }
-                return out;
-              }
-              if ("c" in x && "v" in x) return {c: x.c, v: go(x.v)};
-              return x;
-            };
-            return go(model);
-          })|},
-      ),
-      [|model, table|],
-    );
-  };
+  go(cmd);
 };
 
 /* A view's answer, a command, run and drawn as HazelDOM.go draws the Html it runs to */
