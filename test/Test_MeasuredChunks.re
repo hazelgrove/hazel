@@ -662,6 +662,38 @@ let shapes_of = (~root, programs, ()) =>
     programs,
   );
 
+/* a member that is a let chain, with every mix of comments and blank lines
+   around its items: whose chunk each line goes to */
+let trivia_case = (~root: Sort.t, ()) => {
+  let trivia = [
+    " ",
+    "\n  ",
+    "\n\n  ",
+    "\n  #note#\n  ",
+    "\n  #note#\n\n  ",
+    "\n\n  #note#\n\n  ",
+  ];
+  let close = Sort.equal(root, Sort.Mod) ? "};\nM.a" : "} in\nM.a";
+  List.iter(trivia, ~f=above =>
+    List.iter(trivia, ~f=inside =>
+      List.iter(
+        trivia,
+        ~f=below => {
+          let src =
+            "module M = {\n  let a = 1;"
+            ++ above
+            ++ "let d = 4 in"
+            ++ inside
+            ++ "a + d"
+            ++ below
+            ++ close;
+          parity(~root, src, CorpusUtil.seg_of(~root, src));
+        },
+      )
+    )
+  );
+};
+
 let corpus_case = (~root=Sort.Exp, file: string, ~min_chunks: int, ()) => {
   let seg = CorpusUtil.mega_seg(~root, file);
   let cache = M.Incr.mk_cache();
@@ -760,6 +792,16 @@ let tests = (
       "module body edges",
       `Quick,
       chunks_case(~root=Mod, body_edges_program, body_edges_chunks),
+    ),
+    test_case(
+      "trivia around a let chain in a module, Exp root",
+      `Quick,
+      trivia_case(~root=Exp),
+    ),
+    test_case(
+      "trivia around a let chain in a module, Mod root",
+      `Quick,
+      trivia_case(~root=Mod),
     ),
     test_case("split tiles", `Quick, split_counts),
     test_case(

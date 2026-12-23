@@ -1153,9 +1153,13 @@ module Partition = {
       switch (split_of(b.memo, lv, k)) {
       | Some(Module(lit)) => literal(b, lv, k, r0, r1, lit)
       | Some(Chain(cl)) =>
+        /* the chain owns the trivia around it, which can start above
+           [r0]: a blank line cuts there, and what is above it is in a
+           chunk already */
+        let end_ = cl.offset + Array.length(cl.pieces);
         push_range(b, lv.pieces, r0, cl.offset);
-        level(b, cl, 0, Array.length(cl.pieces));
-        push_range(b, lv.pieces, cl.offset + Array.length(cl.pieces), r1);
+        level(b, cl, max(0, r0 - cl.offset), min(r1, end_) - cl.offset);
+        push_range(b, lv.pieces, end_, r1);
       | None =>
         name(b, lv.spans[k].anchor);
         push_range(b, lv.pieces, r0, r1);
