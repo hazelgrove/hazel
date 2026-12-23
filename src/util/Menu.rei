@@ -105,6 +105,9 @@ type available_space = {
   left: float,
   right: float,
 };
+/* The box of `#main`, or without one of the window. */
+let main_viewport_rect:
+  unit => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.clientRect);
 /* The room around an anchor rectangle, within `#main`. */
 let space_from:
   (

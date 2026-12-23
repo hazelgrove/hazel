@@ -231,7 +231,9 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
       let viewport_left = base_left +. local_left;
       /* `flip`: a menu that opens down-right of its anchor flips above it
        * and/or right-aligns to it when its measured size doesn't fit within
-       * #main (Menu.fit_direction); the open-* class names the side taken. */
+       * #main (Menu.fit_direction); the open-* class names the side taken.
+       * A menu wider than either side has its left edge at #main's, as its
+       * items start there. */
       let (viewport_top, viewport_left) =
         switch (get_data_string(el, "flip")) {
         | None => (viewport_top, viewport_left)
@@ -257,7 +259,11 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
             },
             switch (dir.horizontal) {
             | `Right => viewport_left
-            | `Left => right -. width
+            | `Left =>
+              Float.max(
+                right -. width,
+                Js.to_float(Menu.main_viewport_rect()##.left),
+              )
             },
           );
         };

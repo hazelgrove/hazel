@@ -41,7 +41,8 @@ type placed = {
   side: list(string),
 };
 
-let place = (~box_bottom=800., (left, top, right, bottom)): placed => {
+let place =
+    (~box_bottom=800., ~menu_width=180, (left, top, right, bottom)): placed => {
   let page =
     Js.Unsafe.fun_call(
       make_page,
@@ -50,6 +51,7 @@ let place = (~box_bottom=800., (left, top, right, bottom)): placed => {
       ),
     );
   let menu = Js.Unsafe.get(page, "menu");
+  Js.Unsafe.set(menu, "offsetWidth", menu_width);
   with_props(
     document(),
     [
@@ -141,6 +143,13 @@ let floating_tests = [
       place((900., 700., 950., 725.))
       |> check_place("corner", ~left=767., ~top=500., ~side="open-up-left");
     },
+  ),
+  test_case(
+    "a menu too wide for either side starts at the pane's left edge",
+    `Quick,
+    () =>
+    place(~menu_width=979, (880., 100., 950., 125.))
+    |> check_place("wide", ~left=0., ~top=125., ~side="open-down-left")
   ),
   test_case(
     "a menu hangs from the part of its sample that shows",
