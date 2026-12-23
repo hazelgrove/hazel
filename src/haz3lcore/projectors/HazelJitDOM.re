@@ -550,7 +550,12 @@ let run_update = (cmd: any): any => {
     | "Bind" => go(call(at(body, 1), go(at(body, 0))))
     | "GetForeign" =>
       let (id, value) = foreign_ref(at(body, 0));
-      go(call(at(body, 1), Option.value(~default=value, V.foreign_read(id))));
+      go(
+        call(
+          at(body, 1),
+          Option.value(~default=value, V.foreign_read(id)),
+        ),
+      );
     | n => unsupported("an update's command hazel-jit does not run: " ++ n)
     };
   };

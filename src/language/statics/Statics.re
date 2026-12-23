@@ -1802,7 +1802,7 @@ and uexp_to_info_map =
                 switch (
                   LabeledTuple.find_label(Typ.match_tup_label, ts, name)
                 ) {
-                | Some({term: TupLabel(_, typ), _})
+                | Some({ term: TupLabel(_, typ), _ })
                 | Some(typ) => (typ, [], labels)
                 | None => (
                     Unknown(Internal) |> Typ.temp,
@@ -1831,203 +1831,224 @@ and uexp_to_info_map =
         switch (query_dot) {
         | Some(read) => read
         | None =>
-        let (ty, m) = {
-          switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
-          | (Unknown(_), Label(name)) =>
-            // This is so that the statics will result in Unknown(Internal)
-            let ty =
-              Prod([
-                TupLabel(
-                  Label(name) |> Typ.temp,
-                  Unknown(Internal) |> Typ.temp,
-                )
-                |> Typ.temp,
-              ])
-              |> Typ.temp;
-            let (_, _, m) = go(~ana=ty, e1, m);
-            (ty, m);
-          | _ => (whnf_dot(info_e1.elab_syn_ty), m)
-          };
-        };
-        switch (ty.term) {
-        | Prod(ts) =>
-          let labels =
-            List.filter_map(ts, ~f=Typ.match_tup_label) |> List.map(~f=fst);
-
-          switch (e2.term) {
-          | Label(name) =>
-            let element: option(Typ.t) =
-              LabeledTuple.find_label(Typ.match_tup_label, ts, name);
-            switch (element) {
-            | Some({ term: TupLabel(_, typ), _ })
-            | Some(typ) =>
-              add(
-                ~elab_term=dot_elab,
-                ~elab_syn_ty=typ,
-                ~marks=[],
-                ~dot_labels=available_labels,
-                ~co_ctx=dot_co_ctx,
-                ~probe_targets=dot_probe_targets,
-                m,
-              )
-            | None =>
-              add(
-                ~elab_term=dot_elab,
-                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-                ~marks=[LabelNotFound(name, labels)],
-                ~dot_labels=available_labels,
-                ~co_ctx=dot_co_ctx,
-                ~probe_targets=dot_probe_targets,
-                m,
-              )
-            };
-          | EmptyHole =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
-          | _ =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[BadLabel(Exp(e2))],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
-          };
-        | Sig(items) =>
-          /* Value member of a module. Manifest type members declared in the
-             signature are substituted into the member's type; abstract ones
-             become paths through the module when the module is a path
-             (`m.x : m.T`), `?` otherwise. */
-          let labels = Sig.value_names(Sig.members(items));
-          let self = ModuleHelpers.path_of_exp(ctx, e1);
-          /* A builtin module's member IS a constructor: elaborate to it, so
-             the runtime never carries the module value (which substitution
-             would otherwise copy into every closure that names `Html`). */
-          let member_elab = name =>
-            switch (Exp.term_of(e1)) {
-            | Var(m)
-                when
-                  Ctx.lookup_var(ctx, m)
-                  |> Option.map(~f=(v: Ctx.var_entry) =>
-                       Id.equal(v.id, Id.invalid)
-                     )
-                  |> Option.value(~default=false) =>
-              switch (BuiltinsADT.builtin_module_member(m, name)) {
-              | Some(v) => v.term |> rewrap
-              | None => dot_elab
-              }
-            | _ => dot_elab
-            };
-          switch (e2.term) {
-          | Label(name) =>
-            switch (Typ.sig_project_value(~self?, items, name)) {
-            | Some(typ) =>
-              /* A sub-module member names its abstract types through the
-                 extended path (`m.inner.T`). */
-              let typ =
-                switch (self) {
-                | Some(path) =>
-                  Typ.strengthen(
-                    ctx,
-                    typ,
-                    ~path=
-                      ProdProjection(path, Label(name) |> Typ.temp)
-                      |> Typ.temp,
+          let (ty, m) = {
+            switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
+            | (Unknown(_), Label(name)) =>
+              // This is so that the statics will result in Unknown(Internal)
+              let ty =
+                Prod([
+                  TupLabel(
+                    Label(name) |> Typ.temp,
+                    Unknown(Internal) |> Typ.temp,
                   )
-                | None => typ
-                };
-              add(
-                ~elab_term=member_elab(name),
-                ~elab_syn_ty=typ,
-                ~marks=[],
-                ~dot_labels=available_labels,
-                ~co_ctx=dot_co_ctx,
-                ~probe_targets=dot_probe_targets,
-                m,
-              );
-            | None =>
-              add(
-                ~elab_term=dot_elab,
-                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-                ~marks=[],
-                ~message=
-                  Message.Exp(
-                    ModuleMemberNotFound({
-                      name,
-                      members: labels,
-                    }),
-                  ),
-                ~dot_labels=available_labels,
-                ~co_ctx=dot_co_ctx,
-                ~probe_targets=dot_probe_targets,
-                m,
-              )
-            }
-          | EmptyHole =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
-          | _ =>
-            add(
-              ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[BadLabel(Exp(e2))],
-              ~dot_labels=available_labels,
-              ~co_ctx=dot_co_ctx,
-              ~probe_targets=dot_probe_targets,
-              m,
-            )
+                  |> Typ.temp,
+                ])
+                |> Typ.temp;
+              let (_, _, m) = go(~ana=ty, e1, m);
+              (ty, m);
+            | _ => (whnf_dot(info_e1.elab_syn_ty), m)
+            };
           };
-        | List({ term: Prod(ts), _ }) =>
-          let labels =
-            List.filter_map(ts, ~f=Typ.match_tup_label) |> List.map(~f=fst);
+          switch (ty.term) {
+          | Prod(ts) =>
+            let labels =
+              List.filter_map(ts, ~f=Typ.match_tup_label) |> List.map(~f=fst);
 
-          switch (e2.term) {
-          | Label(name) =>
-            let element: option(Typ.t) =
-              LabeledTuple.find_label(Typ.match_tup_label, ts, name);
-            switch (element) {
-            | Some({ term: TupLabel(_, typ), _ })
-            | Some(typ) =>
+            switch (e2.term) {
+            | Label(name) =>
+              let element: option(Typ.t) =
+                LabeledTuple.find_label(Typ.match_tup_label, ts, name);
+              switch (element) {
+              | Some({ term: TupLabel(_, typ), _ })
+              | Some(typ) =>
+                add(
+                  ~elab_term=dot_elab,
+                  ~elab_syn_ty=typ,
+                  ~marks=[],
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                )
+              | None =>
+                add(
+                  ~elab_term=dot_elab,
+                  ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                  ~marks=[LabelNotFound(name, labels)],
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                )
+              };
+            | EmptyHole =>
               add(
                 ~elab_term=dot_elab,
-                ~elab_syn_ty=List(typ) |> Typ.fresh,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
                 ~marks=[],
                 ~dot_labels=available_labels,
                 ~co_ctx=dot_co_ctx,
                 ~probe_targets=dot_probe_targets,
                 m,
               )
-            | None =>
+            | _ =>
               add(
                 ~elab_term=dot_elab,
                 ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-                ~marks=[LabelNotFound(name, labels)],
+                ~marks=[BadLabel(Exp(e2))],
                 ~dot_labels=available_labels,
                 ~co_ctx=dot_co_ctx,
                 ~probe_targets=dot_probe_targets,
                 m,
               )
             };
-          | EmptyHole =>
+          | Sig(items) =>
+            /* Value member of a module. Manifest type members declared in the
+               signature are substituted into the member's type; abstract ones
+               become paths through the module when the module is a path
+               (`m.x : m.T`), `?` otherwise. */
+            let labels = Sig.value_names(Sig.members(items));
+            let self = ModuleHelpers.path_of_exp(ctx, e1);
+            /* A builtin module's member IS a constructor: elaborate to it, so
+               the runtime never carries the module value (which substitution
+               would otherwise copy into every closure that names `Html`). */
+            let member_elab = name =>
+              switch (Exp.term_of(e1)) {
+              | Var(m)
+                  when
+                    Ctx.lookup_var(ctx, m)
+                    |> Option.map(~f=(v: Ctx.var_entry) =>
+                         Id.equal(v.id, Id.invalid)
+                       )
+                    |> Option.value(~default=false) =>
+                switch (BuiltinsADT.builtin_module_member(m, name)) {
+                | Some(v) => v.term |> rewrap
+                | None => dot_elab
+                }
+              | _ => dot_elab
+              };
+            switch (e2.term) {
+            | Label(name) =>
+              switch (Typ.sig_project_value(~self?, items, name)) {
+              | Some(typ) =>
+                /* A sub-module member names its abstract types through the
+                   extended path (`m.inner.T`). */
+                let typ =
+                  switch (self) {
+                  | Some(path) =>
+                    Typ.strengthen(
+                      ctx,
+                      typ,
+                      ~path=
+                        ProdProjection(path, Label(name) |> Typ.temp)
+                        |> Typ.temp,
+                    )
+                  | None => typ
+                  };
+                add(
+                  ~elab_term=member_elab(name),
+                  ~elab_syn_ty=typ,
+                  ~marks=[],
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                );
+              | None =>
+                add(
+                  ~elab_term=dot_elab,
+                  ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                  ~marks=[],
+                  ~message=
+                    Message.Exp(
+                      ModuleMemberNotFound({
+                        name,
+                        members: labels,
+                      }),
+                    ),
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                )
+              }
+            | EmptyHole =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            | _ =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[BadLabel(Exp(e2))],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            };
+          | List({ term: Prod(ts), _ }) =>
+            let labels =
+              List.filter_map(ts, ~f=Typ.match_tup_label) |> List.map(~f=fst);
+
+            switch (e2.term) {
+            | Label(name) =>
+              let element: option(Typ.t) =
+                LabeledTuple.find_label(Typ.match_tup_label, ts, name);
+              switch (element) {
+              | Some({ term: TupLabel(_, typ), _ })
+              | Some(typ) =>
+                add(
+                  ~elab_term=dot_elab,
+                  ~elab_syn_ty=List(typ) |> Typ.fresh,
+                  ~marks=[],
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                )
+              | None =>
+                add(
+                  ~elab_term=dot_elab,
+                  ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                  ~marks=[LabelNotFound(name, labels)],
+                  ~dot_labels=available_labels,
+                  ~co_ctx=dot_co_ctx,
+                  ~probe_targets=dot_probe_targets,
+                  m,
+                )
+              };
+            | EmptyHole =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            | _ =>
+              add(
+                ~elab_term=dot_elab,
+                ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+                ~marks=[BadLabel(Exp(e2))],
+                ~dot_labels=available_labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              )
+            };
+          | List({ term: Unknown(_), _ }) =>
             add(
               ~elab_term=dot_elab,
-              ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+              ~elab_syn_ty=List(Unknown(Internal) |> Typ.temp) |> Typ.temp,
               ~marks=[],
               ~dot_labels=available_labels,
               ~co_ctx=dot_co_ctx,
@@ -2038,34 +2059,13 @@ and uexp_to_info_map =
             add(
               ~elab_term=dot_elab,
               ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-              ~marks=[BadLabel(Exp(e2))],
+              ~marks=[DotOperatorRequiresTuple],
               ~dot_labels=available_labels,
               ~co_ctx=dot_co_ctx,
               ~probe_targets=dot_probe_targets,
               m,
             )
           };
-        | List({ term: Unknown(_), _ }) =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=List(Unknown(Internal) |> Typ.temp) |> Typ.temp,
-            ~marks=[],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
-        | _ =>
-          add(
-            ~elab_term=dot_elab,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[DotOperatorRequiresTuple],
-            ~dot_labels=available_labels,
-            ~co_ctx=dot_co_ctx,
-            ~probe_targets=dot_probe_targets,
-            m,
-          )
-        }
         };
       };
       dot_case(e1, e2);
@@ -4074,13 +4074,7 @@ and uexp_to_info_map =
           ~init=m,
           ~f=(m, (p, co_ctx)) => {
             let (info, p_elab, m) =
-              go_pat(
-                ~is_synswitch=false,
-                ~co_ctx,
-                ~ana=scrut_ty,
-                p,
-                m,
-              );
+              go_pat(~is_synswitch=false, ~co_ctx, ~ana=scrut_ty, p, m);
             (m, (Info.pat_constraint(info), p_elab));
           },
         );
@@ -4138,7 +4132,8 @@ and uexp_to_info_map =
         );
       let elab_term =
         switch (query_answer) {
-        | None => Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap
+        | None =>
+          Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap
         | Some(_) =>
           query_read(~rewrap, scrut_elab, answer =>
             IdTagged.FreshGrammar.Exp.match(

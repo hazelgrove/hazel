@@ -14,7 +14,8 @@
 let store: Stdlib.Hashtbl.t(string, Exp.t) = Stdlib.Hashtbl.create(8);
 let version: ref(int) = ref(0);
 
-let find = (id: string): option(Exp.t) => Stdlib.Hashtbl.find_opt(store, id);
+let find = (id: string): option(Exp.t) =>
+  Stdlib.Hashtbl.find_opt(store, id);
 
 /* the value the ref named id holds now: the stored one, else init */
 let get = (id: string, ~init: Exp.t): Exp.t =>
