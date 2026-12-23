@@ -1442,6 +1442,23 @@ let tests = (
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
       },
     ),
+    /* Permuting bound type variables keeps each side's own anonymous form
+       identical, while the pair's relative alignment changes; the limit has to
+       bound it instead of overflowing the stack. */
+    test_case(
+      "permuting bound type variables stays within the work limit",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            "type F(a, b, c, d, e, f, g) = (a, ?, F(b, c, d, e, f, g, a), F(b, a, c, d, e, f, g)) in type G(a, b, c, d, e, f, g) = (?, a, G(b, c, d, e, f, g, a), G(a, c, b, d, e, f, g)) in let x : (poly p1, p2, p3, p4, p5, p6, p7 -> F(p1, p2, p3, p4, p5, p6, p7), poly p1, p2, p3, p4, p5, p6, p7 -> G(p1, p2, p3, p4, p5, p6, p7)) = ? in 0",
+          );
+        let before = TypWalk.work^;
+        let _ = Typ.is_consistent(ctx, left, right);
+        let work = TypWalk.work^ - before;
+        check(bool, "bounded work", true, work <= 40_000);
+      },
+    ),
     /* The arguments double at each step. This is to end, whatever the answer. */
     test_case(
       "arguments that double, and one definition far from the other",

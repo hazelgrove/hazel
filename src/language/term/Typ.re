@@ -4257,9 +4257,21 @@ and meet_terms =
           same(call.fn, before.fn) && !same(call.shown, before.shown)
         | (Some(_) | None, Some(_) | None) => false
         };
+      let same_fn = (call, before) =>
+        switch (call, before) {
+        | (Some(call), Some(before)) => same(call.fn, before.fn)
+        | (Some(_) | None, Some(_) | None) => false
+        };
+      /* If both sides are calls of the same pair of recursive functions as an
+         assumed pair, and met_before did not match, their arguments changed
+         relative to each other even when each side's anonymous [shown] stayed
+         the same (e.g. permuting bound type variables). */
       let grows =
         List.exists(assumed, ~f=({ calls: (c1, c2), _ }) =>
-          changed(fst(calls), c1) || changed(snd(calls), c2)
+          changed(fst(calls), c1)
+          || changed(snd(calls), c2)
+          || same_fn(fst(calls), c1)
+          && same_fn(snd(calls), c2)
         );
       let growing = grows ? growing + 1 : growing;
       if (growing > 0) {
