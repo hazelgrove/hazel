@@ -677,6 +677,83 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo return the keyboard focus to the probe",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let element = (cls, fields) => {
+          let has = c => Js.bool(String.equal(Js.to_string(c), cls));
+          let class_list =
+            Js.Unsafe.obj([|
+              ("contains", Js.Unsafe.inject(Js.wrap_callback(has))),
+            |]);
+          Js.Unsafe.obj(
+            Array.of_list([
+              ("classList", Js.Unsafe.inject(class_list)),
+              ...fields,
+            ]),
+          );
+        };
+        let focuses = ref(0);
+        let probe =
+          element(
+            "live-offside",
+            [
+              ("id", Js.Unsafe.inject(Js.string("the-probe"))),
+              (
+                "focus",
+                Js.Unsafe.inject(Js.wrap_callback(() => incr(focuses))),
+              ),
+            ],
+          );
+        let fold =
+          element(
+            "fold-head",
+            [("closest", Js.Unsafe.inject(Js.wrap_callback(_ => probe)))],
+          );
+        let elsewhere = element("sidebar", []);
+        let find = id =>
+          String.equal(Js.to_string(id), "the-probe")
+            ? probe : Js.Unsafe.inject(Js.null);
+        let focus_on = el =>
+          Js.Unsafe.set(FakePage.document(), "activeElement", el);
+        /* an action with the focus on [from]; the next render finds it on
+           [now], and focuses the probe this many times */
+        let act = (~from, ~now, m, action) => {
+          focus_on(from);
+          let m = apply(m, action);
+          focus_on(now);
+          focuses := 0;
+          ignore(Haz3lcore.FocusEffect.execute(): bool);
+          (m, focuses^);
+        };
+        let m0 = with_probe();
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            ("activeElement", Js.Unsafe.inject(Js.null)),
+            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(find))),
+          ],
+          () => {
+            let on = (msg, from) => {
+              let step = probe_local(m0, SetFold("0", false));
+              let (m1, _) = act(~from, ~now=from, m0, step);
+              check(int, msg ++ ": a step", undo_len(m0) + 1, undo_len(m1));
+              let (_, n) = act(~from=elsewhere, ~now=elsewhere, m1, undo);
+              check(int, msg ++ ": undo focuses the probe", 1, n);
+              let (_, n) = act(~from=elsewhere, ~now=fold, m1, undo);
+              check(int, msg ++ ": but leaves its fold the focus", 0, n);
+              let (m3, _) = act(~from=probe, ~now=probe, m1, undo);
+              let (_, n) = act(~from=elsewhere, ~now=elsewhere, m3, redo);
+              check(int, msg ++ ": redo focuses the probe", 1, n);
+            };
+            on("from the probe", probe);
+            on("from its fold", fold);
+          },
+        );
+      },
+    ),
+    test_case(
       "Resizing a probe drawer by one drag is one undo step",
       `Quick,
       () => {
