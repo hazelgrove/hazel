@@ -38,7 +38,6 @@ let mk_cursor =
   step_range: None,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 /* Selection.select with ~below=PerLine: each line below the
@@ -437,7 +436,6 @@ let mk_cursor_at_index =
   step_range: None,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 let intent_preservation_tests = [
@@ -1238,23 +1236,13 @@ in fact(4)|};
           pin_stack,
         ),
       );
-      /* FIXED (was PR #2248's open bug): with the pin stored as a span
-       * REFERENCE (D1.2), the pinned call probe displays the pinned
-       * sample itself — no stack-pattern matching, so the recursion
-       * degeneracy (pinned sample's ap-extended stack id-identical to
-       * the next level's raw stack) can no longer misalign it. The
-       * cursor here mirrors what toggle_pin_call now stores: pinned_span
-       * recovered by decomposing the pin stack. */
-      let pinned_span: option(Sample.span_ref) =
-        Some({
-          probe_id: call_id,
-          stack: six.call_stack,
-          opened: Some(six.step_start),
-        });
-      let cursor = {
-        ...mk_cursor(~pinned=Some(pin_stack), pin_stack),
-        pinned_span,
-      };
+      /* FIXED (was PR #2248's open bug): with the pin's span reference
+       * derived from pinned_stack (Sample.Focus.pinned_span), the pinned
+       * call probe displays the pinned sample itself — no stack-pattern
+       * matching, so the recursion degeneracy (pinned sample's ap-extended
+       * stack id-identical to the next level's raw stack) can no longer
+       * misalign it. */
+      let cursor = mk_cursor(~pinned=Some(pin_stack), pin_stack);
       let (selected, _) =
         run_select(
           ~mode=Sample.Window.Single,
@@ -1357,15 +1345,12 @@ in fact(4)|};
        * the pin are depths {2,3}; deep history must not select 3. */
       let deep_sightline: CallStack.t =
         List.nth_exn(body_samples, 2).call_stack;
-      let history_cursor = {
-        ...
-          mk_cursor_at_index(
-            ~pinned=Some(pin_stack),
-            ~index=List.length(six.call_stack) - 1,
-            deep_sightline,
-          ),
-        pinned_span,
-      };
+      let history_cursor =
+        mk_cursor_at_index(
+          ~pinned=Some(pin_stack),
+          ~index=List.length(six.call_stack) - 1,
+          deep_sightline,
+        );
       let by_interval_cursor =
         Sample.Selection.most_aligned_index(
           ~below=Sample.Selection.PerLine,
@@ -1382,25 +1367,6 @@ in fact(4)|};
           List.length(List.nth_exn(by_interval, i).call_stack),
         )
       | None => fail("pinned history cursor found no sample")
-      };
-      /* Legacy-coordinate cursors (no ref stored) still take the tier
-       * path; the reference is what fixes the display. */
-      let (legacy_selected, _) =
-        run_select(
-          ~mode=Sample.Window.Single,
-          ~ap_id=Some(call_id),
-          ~cursor=mk_cursor(~pinned=Some(pin_stack), pin_stack),
-          call_samples,
-        );
-      switch (legacy_selected) {
-      | [s] =>
-        check(
-          int,
-          "legacy tier path unchanged (depth 2, the old ambiguity)",
-          2,
-          List.length(s.call_stack),
-        )
-      | _ => fail("legacy: expected 1 selected")
       };
     },
   ),

@@ -62,6 +62,7 @@ let probe = (values: list(Exp.t)): ProjectorBase.info => {
           index: 0,
         },
         pinned_interval: None,
+        below: PerLine,
       }),
     elaborated: None,
     utility: ProjectorInfo.utility,

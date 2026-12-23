@@ -63,7 +63,7 @@ let utility: ProjectorBase.utility = {
 let pinned_interval =
     (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
     : option((int, int)) =>
-  switch (sample_focus.pinned_span) {
+  switch (Sample.Focus.pinned_span(sample_focus)) {
   | None => None
   | Some(r) =>
     Dynamics.Map.lookup(r.probe_id, dynamics)

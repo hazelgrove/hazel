@@ -95,6 +95,11 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   };
 };
 
+let statics_of = (ed: editor): Haz3lcore.CachedStatics.t => {
+  ...Haz3lcore.CachedStatics.empty,
+  info_map: ed.info_map,
+};
+
 let probe_on_row = (ed: editor, row: int): Id.t =>
   ephemeral_on_row(ed.z, ed.syntax, row);
 
@@ -886,6 +891,293 @@ let tests = (
         [[], [7, 8, 9]],
       )
     }),
+    test_case(
+      "A dropped pin (sample gone or probe removed) leaves other probes unfiltered; removing another probe keeps the pin",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let call1_id = probe_on_row(ed, 7);
+        let call3_id = probe_on_row(ed, 9);
+        let call1_sample = List.hd_exn(samples_of(ed, call1_id));
+        let pin_stack =
+          CallStack.extend(
+            ~callee=call1_sample.frame,
+            call1_id,
+            call1_sample.call_stack,
+          );
+        /* Pin clamp(150) via Probe(Pin), promoting its probe to manual. */
+        let z_pinned =
+          Haz3lcore.ProbePerform.go(
+            ~syntax=ed.syntax,
+            ~statics=statics_of(ed),
+            Pin(pin_stack, call1_id),
+            click(ed, ed.z, 7, 0),
+          );
+        check(
+          bool,
+          "pinned_interval resolves while pinned",
+          true,
+          Option.is_some(
+            Haz3lcore.ProjectorInfo.pinned_interval(
+              ~sample_focus=z_pinned.refractors.sample_focus,
+              ed.dynamics,
+            ),
+          ),
+        );
+        shows(ed, z_pinned, 8, "⍟");
+        shows(ed, z_pinned, 3, "⍟");
+        /* Case 1: drop_dead_pin when the pinned call's samples are gone. */
+        let without_call1 =
+          Id.Map.map(ed.dynamics, ~f=samples =>
+            List.filter(samples, ~f=(s: Sample.t) =>
+              !Id.equal(s.syntax_id, call1_id)
+              && !
+                   List.exists(s.call_stack, ~f=(f: CallStack.frame) =>
+                     Id.equal(f.id, call1_id)
+                   )
+            )
+          );
+        let z_dropped =
+          Haz3lcore.ProbeFocus.drop_dead_pin(
+            ~dynamics=without_call1,
+            z_pinned,
+          );
+        check(
+          bool,
+          "drop_dead_pin clears pinned_stack",
+          true,
+          Option.is_none(z_dropped.refractors.sample_focus.pinned_stack),
+        );
+        check(
+          bool,
+          "drop_dead_pin clears derived pinned_span",
+          true,
+          Option.is_none(
+            Sample.Focus.pinned_span(z_dropped.refractors.sample_focus),
+          ),
+        );
+        check(
+          bool,
+          "drop_dead_pin clears pinned_interval",
+          true,
+          Option.is_none(
+            Haz3lcore.ProjectorInfo.pinned_interval(
+              ~sample_focus=z_dropped.refractors.sample_focus,
+              ed.dynamics,
+            ),
+          ),
+        );
+        /* Other probes are no longer filtered by the dropped pin. */
+        check(
+          int,
+          "clamp body probe has all 3 samples unfiltered",
+          3,
+          Sample.Selection.filter_by_pin(
+            ~ap_id=None,
+            ~pinned=z_dropped.refractors.sample_focus.pinned_stack,
+            ~pinned_interval=
+              Haz3lcore.ProjectorInfo.pinned_interval(
+                ~sample_focus=z_dropped.refractors.sample_focus,
+                ed.dynamics,
+              ),
+            samples_of(ed, probe_on_row(ed, 0)),
+          )
+          |> List.length,
+        );
+        shows(ed, z_dropped, 8, "0");
+        /* Case 2: removing another probe leaves the pin alone. */
+        let z_other_rm =
+          Haz3lcore.ProbePerform.rm_manual(
+            [call3_id],
+            Haz3lcore.Zipper.add_manual(call3_id, Probe, z_pinned),
+          );
+        check(
+          bool,
+          "removing another probe keeps pinned_stack",
+          true,
+          Option.is_some(z_other_rm.refractors.sample_focus.pinned_stack),
+        );
+        check(
+          bool,
+          "removing another probe keeps pinned_interval",
+          true,
+          Option.is_some(
+            Haz3lcore.ProjectorInfo.pinned_interval(
+              ~sample_focus=z_other_rm.refractors.sample_focus,
+              ed.dynamics,
+            ),
+          ),
+        );
+        shows(ed, z_other_rm, 8, "⍟");
+        /* Case 3: removing the pinned probe drops the pin and unfilters. */
+        let z_no_pin =
+          Haz3lcore.ProbePerform.rm_manual(
+            [call1_id],
+            Haz3lcore.ProbePerform.add_suppression([call1_id], z_pinned)
+            |> Haz3lcore.ProbePerform.add_ids_from_multi_term(
+                 ~syntax=ed.syntax,
+                 ~info_map=ed.info_map,
+               ),
+          );
+        check(
+          bool,
+          "removing pinned probe clears pinned_stack",
+          true,
+          Option.is_none(z_no_pin.refractors.sample_focus.pinned_stack),
+        );
+        check(
+          bool,
+          "removing pinned probe clears derived pinned_span",
+          true,
+          Option.is_none(
+            Sample.Focus.pinned_span(z_no_pin.refractors.sample_focus),
+          ),
+        );
+        check(
+          bool,
+          "removing pinned probe clears pinned_interval",
+          true,
+          Option.is_none(
+            Haz3lcore.ProjectorInfo.pinned_interval(
+              ~sample_focus=z_no_pin.refractors.sample_focus,
+              ed.dynamics,
+            ),
+          ),
+        );
+        check(
+          int,
+          "other probe unfiltered after removing pinned probe",
+          3,
+          Sample.Selection.filter_by_pin(
+            ~ap_id=None,
+            ~pinned=z_no_pin.refractors.sample_focus.pinned_stack,
+            ~pinned_interval=
+              Haz3lcore.ProjectorInfo.pinned_interval(
+                ~sample_focus=z_no_pin.refractors.sample_focus,
+                ed.dynamics,
+              ),
+            samples_of(ed, probe_on_row(ed, 0)),
+          )
+          |> List.length,
+        );
+        shows(ed, z_no_pin, 8, "0");
+      },
+    ),
+    test_case(
+      "Step-into on a recursive function shows the entered call on every line, call site probed or not",
+      `Quick,
+      () => {
+        let ed = load(fact_let);
+        let step_into = (row, k, z) => {
+          let id = probe_on_row(ed, row);
+          let sample = List.nth_exn(samples_of(ed, id), k);
+          let frame: CallStack.frame = {
+            id,
+            name: Option.bind(sample.frame, ~f=f => f.name),
+            fn_def_id: Option.bind(sample.frame, ~f=f => f.fn_def_id),
+          };
+          Haz3lcore.ProbePerform.go(
+            ~syntax=ed.syntax,
+            ~statics=statics_of(ed),
+            StepInto(sample.call_stack, frame),
+            z,
+          );
+        };
+        /* Step into outer call fact(4) (row 8, sample 0). */
+        let z4 = step_into(8, 0, ed.z);
+        shows(ed, z4, 0, "4");
+        shows(ed, z4, 4, "6");
+        shows(ed, z4, 5, "24");
+        shows(ed, z4, 8, "24");
+        /* Step into recursive call fact(3) (row 4, sample 3 = value 6):
+         * every line inside fact shows fact(3), including fact(x - 1) = 2
+         * (not the outer call's pinned sample 6), so stepping in again
+         * reaches fact(2). */
+        let z3 = step_into(4, 3, z4);
+        shows(ed, z3, 0, "3");
+        shows(ed, z3, 4, "2");
+        shows(ed, z3, 5, "6");
+        shows(ed, z3, 2, "⊖");
+        shows(ed, z3, 8, "24");
+        /* Step into fact(2) (row 4, sample 2 = value 2). */
+        let z2 = step_into(4, 2, z3);
+        shows(ed, z2, 0, "2");
+        shows(ed, z2, 4, "1");
+        shows(ed, z2, 5, "2");
+        /* Without the call site in dynamics (unprobed): falls back to stack
+         * filtering and shows the exact same values for body lines. */
+        let ed_unprobed = {
+          ...ed,
+          dynamics: Id.Map.remove(ed.dynamics, probe_on_row(ed, 4)),
+        };
+        check(
+          bool,
+          "unprobed call site has no pinned_interval",
+          true,
+          Option.is_none(
+            Haz3lcore.ProjectorInfo.pinned_interval(
+              ~sample_focus=z3.refractors.sample_focus,
+              ed_unprobed.dynamics,
+            ),
+          ),
+        );
+        shows(ed_unprobed, z3, 0, "3");
+        shows(ed_unprobed, z3, 5, "6");
+        shows(ed_unprobed, z3, 2, "⊖");
+        shows(ed_unprobed, z3, 8, "24");
+      },
+    ),
+    test_case(
+      "Step-into on two calls of one function filters to the entered call, probed or not",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let call2_id = probe_on_row(ed, 8);
+        let call2_sample = List.hd_exn(samples_of(ed, call2_id));
+        let frame: CallStack.frame = {
+          id: call2_id,
+          name: Option.bind(call2_sample.frame, ~f=f => f.name),
+          fn_def_id: Option.bind(call2_sample.frame, ~f=f => f.fn_def_id),
+        };
+        let z =
+          Haz3lcore.ProbePerform.go(
+            ~syntax=ed.syntax,
+            ~statics=statics_of(ed),
+            StepInto(call2_sample.call_stack, frame),
+            ed.z,
+          );
+        let check_view = (label, ed') => {
+          check(string, label ++ ": x", "-45", shown(ed', z, 0));
+          check(string, label ++ ": x < 0", "true", shown(ed', z, 3));
+          check(string, label ++ ": 0 branch", "0", shown(ed', z, 4));
+          check(
+            string,
+            label ++ ": 100 branch hidden",
+            "⍟",
+            shown(ed', z, 2),
+          );
+          check(
+            string,
+            label ++ ": clamp(150) hidden",
+            "⍟",
+            shown(ed', z, 7),
+          );
+          check(
+            string,
+            label ++ ": clamp(92) hidden",
+            "⍟",
+            shown(ed', z, 9),
+          );
+        };
+        check_view("probed call site", ed);
+        shows(ed, z, 8, "0");
+        let ed_unprobed = {
+          ...ed,
+          dynamics: Id.Map.remove(ed.dynamics, call2_id),
+        };
+        check_view("unprobed call site", ed_unprobed);
+      },
+    ),
     test_case(
       "Under a pin, a request for a line the pinned call never runs leaves the focus",
       `Quick,

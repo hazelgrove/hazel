@@ -343,12 +343,10 @@ module Focus = {
     seq: int,
     step_range: option((int, int)),
     pending_focus: option(pending_focus),
-    /* Span references: the identities the coordinates above are
-     * projections of. anchor = the focused sample; pinned_span = the
-     * pinned sample. Populated wherever the actual sample is in hand;
-     * Selection.most_aligned_index reads them first. */
+    /* Span reference for the focused sample, which the coordinate fields
+     * above project from. Populated wherever the actual sample is in hand;
+     * Selection.most_aligned_index reads it first. */
     anchor: option(span_ref),
-    pinned_span: option(span_ref),
   };
 
   let init: t = {
@@ -361,8 +359,23 @@ module Focus = {
     step_range: None,
     pending_focus: None,
     anchor: None,
-    pinned_span: None,
   };
+
+  /* The pinned call's sample reference, derived from pinned_stack: the
+   * head frame names the call site probe and the tail is its call stack
+   * (opened=None takes the first sample at that stack). None when unpinned
+   * or on an empty stack. */
+  let pinned_span = (cursor: t): option(span_ref) =>
+    switch (cursor.pinned_stack) {
+    | Some([head, ...stack]) =>
+      Some({
+        probe_id: head.id,
+        stack,
+        opened: None,
+      })
+    | Some([])
+    | None => None
+    };
 
   /* The above-focus portion of the sightline: call_stack sliced to
    * index + 1 elements from the outer end. This is where you ARE —
@@ -1091,16 +1104,17 @@ module Selection = {
     let tiers = () => {
       most_aligned_by_tiers(~ap_id, ~below, ~by_ref, cursor, samples);
     };
-    /* The anchor is shown by reference only while the path runs through
-     * it. Moving the focus with the stack focus bar leaves the anchor
-     * alone; moved up a recursion, the anchored sample (a deeper call) is
-     * off the cut path, and moved down, it is shadowed by the deeper call.
-     * Either way the anchored line shows the call where you are, as the
-     * other lines of its function do. An anchor whose stack is not on the
-     * sightline at all (ids changed by an edit) keeps the old reading,
-     * where by_ref's step fallback finds it. */
-    let anchor_on_path =
-      switch (below, cursor.anchor) {
+    /* A span reference (anchor or pinned call) is shown by reference only
+     * while the path runs through it. Moving the focus with the stack focus
+     * bar leaves the anchor alone, and stepping into a recursive call moves
+     * the path deeper than the pinned call's caller frame: moved up a
+     * recursion the sample is off the cut path, and moved down it is
+     * shadowed by the deeper call. Either way the line shows the call where
+     * you are, as the other lines of its function do. A reference whose
+     * stack is not on the sightline at all (ids changed by an edit) keeps
+     * the old reading, where by_ref's step fallback finds it. */
+    let ref_on_path = (r: option(span_ref)): bool =>
+      switch (below, r) {
       | (Coordinated(_, path), Some(r)) =>
         let r_ids = CallStack.ids_of_stack(r.stack);
         !
@@ -1116,12 +1130,13 @@ module Selection = {
            )
         && !shadowed_stack(~path, r.stack);
       | (Coordinated(_), None)
-      | (PerLine, _) => true
+      | (PerLine, Some(_) | None) => true
       };
-    switch (anchor_on_path ? by_ref(cursor.anchor) : None) {
+    let pinned_span = Focus.pinned_span(cursor);
+    switch (ref_on_path(cursor.anchor) ? by_ref(cursor.anchor) : None) {
     | Some(_) as res => res
     | None =>
-      switch (by_ref(cursor.pinned_span)) {
+      switch (ref_on_path(pinned_span) ? by_ref(pinned_span) : None) {
       | Some(_) as res => res
       | None => tiers()
       }
@@ -1199,9 +1214,9 @@ module Selection = {
      * Explicit focus-bar navigation still reaches deeper levels via
      * tier 1a above. */
     let pinned_shallowest = () =>
-      switch (cursor.pinned_stack, cursor.pinned_span) {
-      | (None, None) => None
-      | _ =>
+      switch (cursor.pinned_stack) {
+      | None => None
+      | Some(_) =>
         List.mapi(~f=(i, s: t) => (i, s), samples)
         /* off the sightline, only the coordinated choice decides */
         |> List.filter(~f=((_, s)) =>
@@ -1223,9 +1238,9 @@ module Selection = {
       switch (effective_match) {
       | Some(_) => effective_match
       | None =>
-        switch (cursor.pinned_stack, cursor.pinned_span) {
-        | (None, None) => suffix_scan(path)
-        | _ =>
+        switch (cursor.pinned_stack) {
+        | None => suffix_scan(path)
+        | Some(_) =>
           /* under a pin, a line below the sightline takes the coordinated
              choice before the pin's shallowest-candidate rule */
           switch (coordinated_pick) {

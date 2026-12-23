@@ -104,36 +104,13 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
 };
 
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
-  update(z, sample_focus => {
-    switch (sample_focus.pinned_stack) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => {
-        ...sample_focus,
-        pinned_stack: None,
-        pinned_span: None,
-      }
-    | _ =>
-      /* The pin stack [call_frame, ...sample_stack] names the call, whose
-       * span is the call site's sample at sample_stack (opened=None
-       * takes the first). If the call site is not probed, nothing
-       * resolves the span and the pin filters by stack instead
-       * (Selection.filter_by_pin). */
-      let pinned_span: option(Sample.span_ref) =
-        switch (call_stack) {
-        | [head, ...sample_stack] =>
-          Some({
-            probe_id: head.id,
-            stack: sample_stack,
-            opened: None,
-          })
-        | [] => None
-        };
-      {
-        ...sample_focus,
-        pinned_stack: Some(call_stack),
-        pinned_span,
-      };
+  update_pinned_call(z, existing =>
+    switch (existing) {
+    | Some(existing) when CallStack.equal(call_stack, existing) => None
+    | Some(_)
+    | None => Some(call_stack)
     }
-  });
+  );
 
 let reset = (z: Zipper.t): Zipper.t =>
   update(z, _ => Language.Sample.Focus.init);

@@ -77,7 +77,6 @@ let mk_cursor =
   step_range,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 /* Count how many samples Selection.select returns */
@@ -616,7 +615,6 @@ let mk_cursor_at_index =
   step_range,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 let intent_preservation_tests = [
@@ -938,7 +936,6 @@ let three_level_tests = [
         step_range: None,
         pending_focus: None,
         anchor: None,
-        pinned_span: None,
       };
       /* Step 1: navigate to mid level. capture with [M1, F] */
       let mid_data: Sample.Capture.t = {

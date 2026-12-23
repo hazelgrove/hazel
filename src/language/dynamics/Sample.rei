@@ -106,9 +106,9 @@ module Focus: {
     step_range: option((int, int)),
     pending_focus: option(pending_focus),
     anchor: option(span_ref),
-    pinned_span: option(span_ref),
   };
   let init: t;
+  let pinned_span: t => option(span_ref);
   let effective_stack: t => CallStack.t;
   type relative_level =
     | Above(int)

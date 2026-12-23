@@ -611,8 +611,8 @@ let pin_call = (ctx: probe_ctx) =>
   };
 
 /* Pin enclosing call: pin the call that produced the sample, the head of
- * its stack. toggle_pin_call takes the pin's span from that call; the
- * sample's own span would pin just the sample's evaluation and hide (⍟)
+ * its stack. Sample.Focus.pinned_span derives the pin's span from that call;
+ * the sample's own span would pin just the sample's evaluation and hide (⍟)
  * the rest of the call. */
 let enclosing_call_pin = (sample: Sample.t): option(Action.sample_focus) =>
   switch (sample.call_stack) {
