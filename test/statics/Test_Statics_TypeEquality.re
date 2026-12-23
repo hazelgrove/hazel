@@ -798,14 +798,13 @@ let two_with_holes = (rs): case => {
   };
 };
 
-/* Two type functions of records, of which they use an entry, that are one but
-   for `?`. Such a `?` can be written as an entry that mentions a parameter. So
-   on either side there are types that are not known before the parameter is, and
-   others that are `?` whatever it is. */
+/* Two type functions that are one but for `?`, with entries of tuples that hold a
+   parameter. Such a `?` can be written as one that mentions a parameter. An entry
+   of a parameter itself is an error, and `?` (Kinding). */
 let two_with_entries = (rs): case => {
   let rec entries = ty =>
     switch (ty) {
-    | Param(_) when below(2, rs) == 0 => Get(ty)
+    | Param(_) when below(2, rs) == 0 => Get(Record(ty, Int))
     | Hole when below(2, rs) == 0 => Dropped(Param(0))
     | _ => map_parts(entries, ty)
     };
@@ -1541,12 +1540,26 @@ let tests = (
       "G(Int)",
       true,
     ),
-    /* `r.x` is not known before `r` is, also where an alias hides it. */
+    /* `r.x` is not known where it is written, which is an error, and is `?`. */
     compared(
       "an entry of a parameter, taken by a type function",
       "type P(r) = r.x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
       "F((x=Bool, y=Int))",
       "G((x=Bool, y=Int))",
+      true,
+    ),
+    compared(
+      "an entry of a variable of a `poly`",
+      "type Id(a) = a in",
+      "poly p -> [Id(p).x]",
+      "poly q -> [Int]",
+      true,
+    ),
+    compared(
+      "an entry of a recursive type, inside it",
+      "type T = (x=Int, y=[T.x]) in",
+      "T",
+      "(x=Int, y=[Bool])",
       false,
     ),
     /* Both have `?` one step down, so nothing is known there: not the argument

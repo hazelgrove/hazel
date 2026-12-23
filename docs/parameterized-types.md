@@ -562,8 +562,10 @@ on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
-`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
-used only in part, as in `a.x`, counts as a whole: two types can then be told
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. An
+entry `a.x` of a parameter, or of a variable of a `poly`, is an error and is `?`
+(`Kinding`), as it cannot be known where it is written. A parameter used only in
+part, as in `P(a).x` inside `P`, counts as a whole: two types can then be told
 apart that are the same, never the other way round. Of two arguments
 that do not matter, the meet keeps one if they are the same or the other is `?`,
 and has `?` if not.

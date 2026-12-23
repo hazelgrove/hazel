@@ -3176,7 +3176,7 @@ type usage = {
    shows. No unrolling is needed to see it, which for a function that calls
    itself at a changing argument, `T(a) = + E + C(T((a, a)))`, would not end.
 
-   Where a parameter is used only in part, `a.x`, all of it counts: two
+   Where a parameter is used only in part, `P(a).x` in `P`, all of it counts: two
    arguments that differ in another entry only are then told apart, and types
    that differ are never taken for the same. So the rule above holds one way
    only there, and such a type can equal a third that both of the two equal,
