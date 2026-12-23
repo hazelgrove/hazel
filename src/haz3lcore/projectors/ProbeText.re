@@ -59,6 +59,12 @@ let prefix_within_columns = (cols: int, s: string): string => {
 
 /* Format a single sample value as text */
 let format_value = (~max_length: int=50, value: Exp.t): string => {
+  /* Cut as a probe in the editor cuts it, so that a cut number still shows
+     its size */
+  let (value, _) =
+    value
+    |> DHExp.strip_ascriptions
+    |> Abbreviate.abbreviate_exp(~available=max_length);
   let seg =
     ExpToSegment.exp_to_segment(
       ~settings={
@@ -67,7 +73,7 @@ let format_value = (~max_length: int=50, value: Exp.t): string => {
         use_literal_lexemes: false,
         hole_tiles: false,
       },
-      value |> DHExp.strip_ascriptions,
+      value,
     );
   let str = Printer.of_segment(~holes="?", seg);
   /* Remove any remaining newlines */

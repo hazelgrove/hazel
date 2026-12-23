@@ -858,6 +858,34 @@ let wider_tests = [
   ),
 ];
 
+/* ===== The text of a probe, as `hazel probe` prints it ===== */
+
+let probe_text_tests = [
+  test_case(
+    "a long float in probe text keeps its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let large = Exp.float(1e100);
+      let small = Exp.float(5e-324);
+      List.iter(
+        [
+          (large, "1e100"),
+          (small, "5e-324"),
+          (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
+        ],
+        ~f=((value, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          ProbeText.format_value(~max_length=40, value),
+        )
+      );
+    },
+  ),
+];
+
 /* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
    error ===== */
 
@@ -1213,6 +1241,7 @@ let tests = (
   @ colour_tests
   @ float_tests
   @ wider_tests
+  @ probe_text_tests
   @ structural_tests
   @ monotonicity_tests
   @ budget_tests
