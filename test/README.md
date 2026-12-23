@@ -177,7 +177,9 @@ build.
 - `Test_TypingOrder.re` checks that code typed or pasted in any order reads like
   the same text read whole. The orders in which it does not are its
   `known_exceptions`, each with its smallest examples; one that starts to pass
-  fails its test, to be taken off the list.
+  fails its test, to be taken off the list. It also edits broken programs, by
+  typing an opening delimiter or wrapping a selection, and checks that the text
+  is right and that every tile has the mold of its place.
 
 ## Performance Budgets
 
