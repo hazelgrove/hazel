@@ -173,8 +173,7 @@ let caret_on_row =
   };
 
 let effects =
-    (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t)
-    : Haz3lcore.Zipper.t =>
+    (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     /* load places the probes */
     ~autoprobe_mode=Off,
@@ -186,12 +185,13 @@ let effects =
   );
 
 /* What an edit's action leaves in the state (Editor.Update.update) */
-let mark_edited = Haz3lcore.Zipper.update_refractors(_, r =>
-  {
-    ...r,
-    line_edited: true,
-  }
-);
+let mark_edited =
+  Haz3lcore.Zipper.update_refractors(_, r =>
+    {
+      ...r,
+      line_edited: true,
+    }
+  );
 
 let edit_on_row =
     (ed: editor, z: Haz3lcore.Zipper.t, row: int): Haz3lcore.Zipper.t =>
@@ -388,32 +388,45 @@ module Live = {
     cell: Web.CellEditor.Model.t,
   };
 
+  /* As the page does, a deferred refresh is waited for until it comes. */
+  let refresh_waits = Web.CodeWithStatics.StaticsDebounce.force_on_next;
   let calculate =
       (
         ~autoprobe_mode=Haz3lcore.AutoProbe.All,
-        ~statics_mode=?,
+        ~statics_mode=Web.StaticsMode.Normal,
         ~is_edited,
         { queued, cell },
       ) => {
-    queued,
-    cell:
-      cell_calculate(
-        ~autoprobe_mode,
-        ~is_edited,
-        ~statics_mode?,
-        ~queued,
-        cell,
-      ),
+    switch (statics_mode) {
+    | Defer => refresh_waits := true
+    | Force => refresh_waits := false
+    | Normal => ()
+    };
+    {
+      queued,
+      cell:
+        cell_calculate(
+          ~autoprobe_mode,
+          ~is_edited,
+          ~statics_mode,
+          ~queued,
+          cell,
+        ),
+    };
   };
 
   /* a pass in which nothing changes, or a result comes in */
   let pass = calculate(~is_edited=false);
 
   let finish = (~autoprobe_mode=?, { queued, cell }) =>
-    calculate(~autoprobe_mode?, ~is_edited=false, {
-      queued,
-      cell: deliver(~queued, cell),
-    });
+    calculate(
+      ~autoprobe_mode?,
+      ~is_edited=false,
+      {
+        queued,
+        cell: deliver(~queued, cell),
+      },
+    );
 
   /* the worker's first `steps` steps, streamed */
   let stream = (~autoprobe_mode=?, ~steps, { queued, cell }) => {
@@ -426,18 +439,26 @@ module Live = {
       );
     ignore(Evaluator.run_yielding_slice(~step_budget=steps, evaluation));
     let update = Evaluator.drain_streaming_outbox(evaluation);
-    calculate(~autoprobe_mode?, ~is_edited=false, {
-      queued,
-      cell: on_result(UpdateStreamingEval(update), cell),
-    });
+    calculate(
+      ~autoprobe_mode?,
+      ~is_edited=false,
+      {
+        queued,
+        cell: on_result(UpdateStreamingEval(update), cell),
+      },
+    );
   };
 
   let time_out = (~autoprobe_mode=?, { queued, cell }) => {
     queued := [];
-    calculate(~autoprobe_mode?, ~is_edited=false, {
-      queued,
-      cell: on_result(UpdateResult(ResultFail(Timeout)), cell),
-    });
+    calculate(
+      ~autoprobe_mode?,
+      ~is_edited=false,
+      {
+        queued,
+        cell: on_result(UpdateResult(ResultFail(Timeout)), cell),
+      },
+    );
   };
 
   let act =
@@ -464,6 +485,9 @@ module Live = {
     );
 
   let load = (code: string): t => {
+    /* another test may have left them: no timer fires while tests run */
+    Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+    refresh_waits := false;
     let z =
       switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
       | Some(z) => z
@@ -1857,7 +1881,10 @@ let tests = (
           targets: Id.Map.remove(ed.targets, id),
         };
         List.iter(
-          [("automatic", Haz3lcore.Refractors.Fill_gap), ("explicit", Explicit)],
+          [
+            ("automatic", Haz3lcore.Refractors.Fill_gap),
+            ("explicit", Explicit),
+          ],
           ~f=((name, kind)) => {
             let waits = (msg, z) => {
               check(bool, name ++ ", " ++ msg, true, pending(z));
@@ -1914,11 +1941,7 @@ let tests = (
         let edited = Live.retype(~row=4, ~from=7, ~until=8, "7");
         let toggle = Live.act(Probe(ToggleManual));
         let shown_again = t =>
-          t
-          |> Live.caret_to(4, 7)
-          |> toggle
-          |> Live.finish
-          |> toggle;
+          t |> Live.caret_to(4, 7) |> toggle |> Live.finish |> toggle;
         let focus_action = a => Live.act(Project(SampleFocus(a)));
         let by_hand = [
           ("click", Live.click(0, 2)),
@@ -2105,6 +2128,55 @@ let tests = (
       },
     ),
     test_case(
+      "Auto Probe turned on while an edit waits: one run, with the new line",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let count = ref(0);
+        let t =
+          Live.load(clamp)
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> Live.finish(~autoprobe_mode=off)
+          |> Live.act(
+               ~autoprobe_mode=off,
+               Move(Point(Live.point(4, 8), None)),
+             );
+        let t =
+          List.fold([" ", "+", " ", "7"], ~init=t, ~f=(t, c) =>
+            Live.act(~autoprobe_mode=off, ~statics_mode=Defer, Insert(c), t)
+          );
+        t.queued := [];
+        let t = Live.pass(t);
+        count := List.length(t.queued^);
+        check(int, "a run", 1, count^);
+        let t = Live.calculate(~statics_mode=Force, ~is_edited=false, t);
+        check(int, "and no other", 1, List.length(t.queued^));
+        let t = Live.finish(t);
+        check(int, "the new line has its sample", 1, Live.n_samples(4, t));
+        Live.shows(t, [(4, "7")]);
+      },
+    ),
+    test_case(
+      "Statics that an edit left behind are refreshed when nothing else will",
+      `Quick,
+      () => {
+        /* undoing a pin made while the refresh was waiting restores such a
+           state, long after the page's timer */
+        let waiting =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.caret_to(4, 8)
+          |> Live.act(~statics_mode=Defer, Insert("7"));
+        let outdated = (t: Live.t) => t.cell.editor.statics.outdated;
+        check(bool, "waits", true, outdated(Live.pass(waiting)));
+        Live.refresh_waits := false;
+        let t = Live.pass(waiting);
+        check(bool, "refreshed", false, outdated(t));
+        check(bool, "and run", false, List.is_empty(t.queued^));
+      },
+    ),
+    test_case(
       "Lines that statics find after an edit ask for the focus only while its request waits",
       `Quick,
       () => {
@@ -2152,82 +2224,74 @@ let tests = (
       () => {
         let queued = ref([]);
         let (probe_id, cell) = run_then_edit(~queued);
-              let cell =
-                cell_calculate(
-                  ~is_edited=true,
-                  ~statics_mode=Defer,
-                  ~queued,
-                  cell,
-                );
-              check(
-                bool,
-                "nothing re-runs yet",
-                true,
-                List.is_empty(queued^),
-              );
-              request_waits("after the edit's passes", cell);
-              let cell = cell_calculate(~is_edited=false, ~queued, cell);
-              request_waits("after a caret move before the refresh", cell);
-              let cell =
-                cell_calculate(
-                  ~is_edited=false,
-                  ~statics_mode=Force,
-                  ~queued,
-                  cell,
-                );
-              check(
-                bool,
-                "the refresh re-runs",
-                true,
-                !List.is_empty(queued^),
-              );
-              request_waits("while the re-run runs", cell);
-              resolves_on_rerun(~queued, probe_id, cell);
+        let cell =
+          cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
+        check(bool, "nothing re-runs yet", true, List.is_empty(queued^));
+        request_waits("after the edit's passes", cell);
+        let cell = cell_calculate(~is_edited=false, ~queued, cell);
+        request_waits("after a caret move before the refresh", cell);
+        let cell =
+          cell_calculate(
+            ~is_edited=false,
+            ~statics_mode=Force,
+            ~queued,
+            cell,
+          );
+        check(bool, "the refresh re-runs", true, !List.is_empty(queued^));
+        request_waits("while the re-run runs", cell);
+        resolves_on_rerun(~queued, probe_id, cell);
       },
     ),
     test_case(
-      "Deep recursion: judging a path of 400 calls takes one pass", `Quick, () => {
-      let deep = {|let f(n: Int): Int =
+      "Deep recursion: judging a path of 400 calls takes one pass",
+      `Quick,
+      () => {
+        let deep = {|let f(n: Int): Int =
   if n == 0
   then 0
   else 1 + f(n - 1)
 in
 f(400);
 f(399)|};
-      let ed = load(deep);
-      /* n's 0, 400 calls deep, in f(400) */
-      let z = click(ed, ed.z, 0, 400);
-      check(
-        int,
-        "the path",
-        401,
-        List.length(z.refractors.sample_focus.call_stack),
-      );
-      /* f(400) gone: f(399)'s samples differ from its calls in the
-         outermost frame only, so no call of the path is found */
-      let call_id = probe_on_row(ed, 5);
-      let without_f_400 =
-        Id.Map.map(ed.dynamics, ~f=samples =>
-          List.filter(samples, ~f=(s: Sample.t) =>
-            !Id.equal(s.syntax_id, call_id)
-            && !
-                 List.exists(s.call_stack, ~f=(f: CallStack.frame) =>
-                   Id.equal(f.id, call_id)
-                 )
-          )
+        let ed = load(deep);
+        /* n's 0, 400 calls deep, in f(400) */
+        let z = click(ed, ed.z, 0, 400);
+        check(
+          int,
+          "the path",
+          401,
+          List.length(z.refractors.sample_focus.call_stack),
         );
-      let start = Stdlib.Sys.time();
-      let z' =
-        effects(~dynamics=without_f_400, ed, z);
-      check(
-        int,
-        "the focus is now the caret's line, f(399)",
-        1,
-        List.length(z'.refractors.sample_focus.call_stack),
-      );
-      /* it takes 0.03 s; with a pass for each call of the path, 4 s */
-      check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 1.0));
-    }),
+        /* f(400) gone: f(399)'s samples differ from its calls in the
+           outermost frame only, so no call of the path is found */
+        let call_id = probe_on_row(ed, 5);
+        let without_f_400 =
+          Id.Map.map(ed.dynamics, ~f=samples =>
+            List.filter(samples, ~f=(s: Sample.t) =>
+              !Id.equal(s.syntax_id, call_id)
+              && !
+                   List.exists(s.call_stack, ~f=(f: CallStack.frame) =>
+                     Id.equal(f.id, call_id)
+                   )
+            )
+          );
+        let start = Stdlib.Sys.time();
+        let z' = effects(~dynamics=without_f_400, ed, z);
+        check(
+          int,
+          "the focus is now the caret's line, f(399)",
+          1,
+          List.length(z'.refractors.sample_focus.call_stack),
+        );
+        /* it takes 0.03 s; with a pass for each call of the path, 4 s */
+        check(
+          bool,
+          "in time",
+          true,
+          Float.(Stdlib.Sys.time() -. start < 1.0),
+        );
+      },
+    ),
     test_case(
       "A pin ends only with a finished run that has no sample of its call",
       `Quick,
