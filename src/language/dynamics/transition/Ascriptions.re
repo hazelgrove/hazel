@@ -46,6 +46,17 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
     Typ.is_consistent(Ctx.empty, ty_rec, ty)
   );
 
+/* Whether [d] is an entry with a label. */
+let rec has_label = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | TupLabel({ term: Label(_), _ }, _) => true
+  | Asc(d, _)
+  | Closure(_, d)
+  | Parens(d) => has_label(d)
+  /* Any other form has none. */
+  | _ => false
+  };
+
 /* What a constructor's own type becomes where it is ascribed another: it is the
    same if it says all that the other does, and what the two say together if
    not. The value then has the type it was ascribed: `None` of type `Option(?)`
@@ -232,6 +243,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               TupLabel(l, inner') |> DHExp.fresh,
             ),
           );
+    /* An entry has no label that the type has: the cast has failed, as a whole. */
+    | (Tuple(es), Prod(tys))
+        when
+          List.length(es) == List.length(tys)
+          && List.exists2_exn(es, tys, ~f=(e, ty) =>
+               Option.is_some(Typ.match_tup_label(ty)) && !has_label(e)
+             ) =>
+      None
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       let es' =
         List.map2_exn(es, tys, ~f=(e, ty) =>
@@ -322,7 +341,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (
         Ap(
-          Forward,
+          dir,
           {
             term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
             _,
@@ -356,7 +375,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           : Some(
               IdTagged.fast_copy(
                 DHExp.rep_id(e),
-                Ap(Forward, con', payload') |> DHExp.fresh,
+                Ap(dir, con', payload') |> DHExp.fresh,
               ),
             );
       | Some(None) => None
