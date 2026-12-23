@@ -166,9 +166,9 @@ let mega = (~root, ~eval=true, ~delta=false, file, steps, ()) =>
    then warm after an edit to every `1` */
 let corpus_through_calc_auto = () => {
   let checked = ref(0);
-  List.iter(
+  List.iteri(
     ~f=
-      ((path, src)) =>
+      (doc, (path, src)) =>
         switch (CorpusUtil.parse(src)) {
         | None => ()
         | Some(seg) =>
@@ -177,6 +177,7 @@ let corpus_through_calc_auto = () => {
               ignore(
                 DefStatics.calc_auto(
                   ~settings=CoreSettings.on,
+                  ~doc,
                   MakeTerm.Incr.term_of(seg),
                 ),
               )
@@ -197,20 +198,18 @@ let corpus_through_calc_auto = () => {
   check(bool, "the corpus was there to check", true, checked^ >= 40);
 };
 
-/* module-rooted documents keep their own cache slots: the wrapper's id,
-   the slot key, differs per document */
+/* two documents keep their own cache slots, also of the same ids */
 let separate_slots = () => {
-  let term = src =>
-    MakeTerm.Incr.term_of_mod(CorpusUtil.seg_of(~root=Mod, src));
-  let (a, b) = (term("let x = 1;\nx"), term("let y = true;\ny"));
-  check(
-    bool,
-    "two documents, two keys",
-    false,
-    Exp.rep_id(a) == Exp.rep_id(b),
+  let seg = CorpusUtil.seg_of(~root=Mod, "let x = 1;\nx");
+  let (edited, _) = CorpusUtil.edit_token(~needle="1", ~repl="2", seg);
+  let (a, b) = (
+    MakeTerm.Incr.term_of_mod(seg),
+    MakeTerm.Incr.term_of_mod(edited),
   );
-  let ta = DefStatics.calc_auto(~settings=CoreSettings.on, a);
-  ignore(DefStatics.calc_auto(~settings=CoreSettings.on, b));
+  let calc = (doc, term) =>
+    DefStatics.calc_auto(~settings=CoreSettings.on, ~doc, term);
+  let ta = calc(1, a);
+  ignore(calc(2, b));
   check(
     bool,
     "the first document's calc is still cached",
@@ -220,6 +219,28 @@ let separate_slots = () => {
     | None => false
     },
   );
+};
+
+/* a document's slot is its editor's, whatever is its first item: [n]
+   definitions, one more written above them, and the first one deleted */
+let first_item = (~root, ~n, line, last, ()) => {
+  let src = from =>
+    String.concat(List.init(n - from, ~f=i => line(from + i)) @ [last]);
+  let analyzed = (what, want) =>
+    check(int, what, want, DefStatics.last_analyzed^);
+  let s = ItemSession.load(~root, src(0));
+  let s =
+    ItemSession.write(
+      "let z = 5" ++ String.drop_prefix(line(0), 10) ++ src(0),
+      s,
+    );
+  analyzed("one more above: the items checked", 1);
+  let s = ItemSession.write(src(0), s);
+  let s = ItemSession.write(src(1), s);
+  /* what goes is the text from the first name to the second, so the second is
+     defined by the first's `let` */
+  analyzed("the first deleted: the items checked", 1);
+  check(string, "it is", src(1), ItemSession.text(s));
 };
 
 /* the app's path (init_compositional_term, through calc_auto) finds the
@@ -235,6 +256,7 @@ let app_path_reuses_its_slot = () => {
     ignore(
       CachedStatics.init_compositional_term(
         ~settings,
+        ~doc=1,
         ~probe_ids=Id.Map.empty,
         MakeTerm.Incr.term_of(seg),
       ),
@@ -1268,7 +1290,27 @@ let corpus = [
 let tests = (
   "DefStaticsParity",
   [
-    test_case("module-rooted documents keep apart", `Quick, separate_slots),
+    test_case("documents keep apart", `Quick, separate_slots),
+    test_case(
+      "another first item",
+      `Quick,
+      first_item(
+        ~root=Exp,
+        ~n=100,
+        i => Printf.sprintf("let x%d = %d in\n", i, i),
+        "0",
+      ),
+    ),
+    test_case(
+      "another first member",
+      `Quick,
+      first_item(
+        ~root=Mod,
+        ~n=100,
+        i => Printf.sprintf("let x%d = %d;\n", i, i),
+        "0",
+      ),
+    ),
     test_case(
       "the app's path reuses its slot",
       `Quick,

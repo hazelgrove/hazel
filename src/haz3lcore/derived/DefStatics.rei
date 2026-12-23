@@ -176,16 +176,24 @@ let all_warning_ids: t => list(Id.t);
    checked again. */
 let refresh: (~around: list(Id.t), ~at: Id.Map.t(unit), t) => t;
 
-/* [calc] from the last one of the same document, which is kept. */
+/* [calc] from the last one of the same document, which is kept. [doc]: the
+   document, by its editor's handle (CachedSyntax.handle), the same for as long
+   as it is edited. */
 let calc_auto:
-  (~settings: CoreSettings.t, ~probe_ids: Id.Map.t(unit)=?, Exp.t) => t;
+  (
+    ~settings: CoreSettings.t,
+    ~doc: int,
+    ~probe_ids: Id.Map.t(unit)=?,
+    Exp.t
+  ) =>
+  t;
 
 /* [refresh] of the term's cached calc, kept as its document's: None when not
    cached or nothing asked for lags. */
 let refresh_auto:
   (~around: list(Id.t), ~at: Id.Map.t(unit), Exp.t) => option(t);
 
-/* The last calc of the term's document, if still cached. */
+/* The calc of this very term, if it is its document's last and still kept. */
 let cached: Exp.t => option(t);
 
 /* For tests: heads compared structurally, and the items analyzed and sums

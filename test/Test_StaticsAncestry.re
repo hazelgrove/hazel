@@ -41,6 +41,7 @@ let statics = (~root, z: Zipper.t): (CachedStatics.t, CachedStatics.t) => {
   let st =
     CachedStatics.init_compositional(
       ~settings,
+      ~doc=0,
       ~stitch=Fun.id,
       ~root,
       ~probe_ids=Id.Map.empty,

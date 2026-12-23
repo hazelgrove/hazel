@@ -136,6 +136,8 @@ module Incr: {
   /* one per editor */
   type cache;
   let mk_cache: unit => cache;
+  /* a number no other cache has */
+  let id_of: cache => int;
   /* test hook: chunks re-measured, cumulative */
   let built: ref(int);
   let of_segment:

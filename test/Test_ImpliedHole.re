@@ -32,7 +32,13 @@ let expected_type = info =>
 
 /* per-item statics, as Scratch and documentation slides run them */
 let checked_compositional = z =>
-  CachedStatics.init_compositional(~settings, ~stitch=Fn.id, ~root=Exp, z);
+  CachedStatics.init_compositional(
+    ~settings,
+    ~doc=0,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    z,
+  );
 
 /* as the editor runs them: on its syntax's segment and item parses */
 let checked_shared = z => {
@@ -46,6 +52,7 @@ let checked_shared = z => {
   );
   CachedStatics.init_compositional(
     ~settings,
+    ~doc=0,
     ~stitch=Fn.id,
     ~root=Exp,
     ~shared=syntax.t_cache,

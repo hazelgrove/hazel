@@ -271,8 +271,8 @@ let of_def_statics =
    set, and no whole-program recursion runs (it can overflow the browser
    stack). takes a term so callers holding a segment skip the zipper */
 let init_compositional_term =
-    (~settings: CoreSettings.t, ~probe_ids, term: Exp.t): t => {
-  let ds = DefStatics.calc_auto(~settings, ~probe_ids, term);
+    (~settings: CoreSettings.t, ~doc, ~probe_ids, term: Exp.t): t => {
+  let ds = DefStatics.calc_auto(~settings, ~doc, ~probe_ids, term);
   of_def_statics(
     ~settings,
     ~probe_ids,
@@ -284,7 +284,8 @@ let init_compositional_term =
   );
 };
 
-/* [shared]: the editor's parse cache, whose item parses stand in for
+/* [doc]: the editor, by its handle (CachedSyntax.handle), from whose last
+   statics these are made; [shared]: its parse cache, whose item parses stand in for
    parsing the same pieces again; [source]: [z]'s semantic source as the
    pieces it parsed (CachedSyntax.semantic_source).
    whole programs only: unlike [init], there is no outer [~ctx], [~ana]
@@ -293,6 +294,7 @@ let init_compositional_term =
 let init_compositional =
     (
       ~settings: CoreSettings.t,
+      ~doc,
       ~stitch,
       ~root,
       ~probe_ids=?,
@@ -322,7 +324,7 @@ let init_compositional =
       | None => probe_ids_of_zipper(z)
       };
     let st = {
-      ...init_compositional_term(~settings, ~probe_ids, term),
+      ...init_compositional_term(~settings, ~doc, ~probe_ids, term),
       /* what was typechecked, for the inspector's implied hole */
       completion:
         Some({

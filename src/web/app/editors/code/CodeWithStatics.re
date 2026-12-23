@@ -197,6 +197,7 @@ module Update = {
                (a stack overflow on large programs) */
             ? CachedStatics.init_compositional(
                 ~settings,
+                ~doc=CachedSyntax.handle(editor.syntax),
                 ~stitch,
                 ~root=editor.root,
                 ~shared=editor.syntax.t_cache,

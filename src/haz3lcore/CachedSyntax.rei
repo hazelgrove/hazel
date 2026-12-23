@@ -52,6 +52,8 @@ let init:
   ) =>
   t;
 let mark_old: t => t;
+/* a number the editor has for as long as it lives, and no other has */
+let handle: t => int;
 /* the syntax with [from]'s incremental caches */
 let with_caches_of: (~from: t, t) => t;
 /* the zipper's program as semantics reads it, when this syntax's segment

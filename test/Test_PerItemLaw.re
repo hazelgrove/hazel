@@ -367,6 +367,7 @@ let assistant = (~at_end, src, edit) => {
     on(
       CachedStatics.init_compositional(
         ~settings=S.settings.core,
+        ~doc=0,
         ~stitch=Fn.id,
         ~root=Exp,
         z,

@@ -75,9 +75,13 @@ let forget = () => {
   MakeTerm.Incr.last := None;
   MakeTerm.Incr.term_cache := None;
   /* DefStatics keeps the last 8 documents: eight others push them out */
-  for (_ in 1 to 8) {
+  for (i in 1 to 8) {
     ignore(
-      DefStatics.calc_auto(~settings=settings.core, Exp.fresh(EmptyHole)),
+      DefStatics.calc_auto(
+        ~settings=settings.core,
+        ~doc=- i,
+        Exp.fresh(EmptyHole),
+      ),
     );
   };
 };

@@ -33,6 +33,7 @@ let frame = (z: Zipper.t): (CachedSyntax.t, CachedStatics.t) => {
   let statics =
     CachedStatics.init_compositional(
       ~settings,
+      ~doc=0,
       ~stitch=Fn.id,
       ~root=Exp,
       ~shared=syntax.t_cache,

@@ -2616,6 +2616,7 @@ let sequential_operations_tests = (
         let statics =
           CachedStatics.init_compositional(
             ~settings=CoreSettings.on,
+            ~doc=0,
             ~stitch=Fn.id,
             ~root=Exp,
             z,

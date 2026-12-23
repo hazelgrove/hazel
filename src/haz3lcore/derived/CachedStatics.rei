@@ -52,10 +52,12 @@ let init:
   t;
 
 /* Per-item statics of a whole program (DefStatics): an edit re-analyzes only
-   what it affects. */
+   what it affects. [doc] is the editor's handle (CachedSyntax.handle): the
+   statics are made from its last ones. */
 let init_compositional_term:
   (
     ~settings: Language.CoreSettings.t,
+    ~doc: int,
     ~probe_ids: Language.Id.Map.t(unit),
     Language.Exp.t
   ) =>
@@ -66,6 +68,7 @@ let init_compositional_term:
 let init_compositional:
   (
     ~settings: Language.CoreSettings.t,
+    ~doc: int,
     ~stitch: Language.Exp.t => Language.Exp.t,
     ~root: Language.Sort.t,
     ~probe_ids: Language.Id.Map.t(unit)=?,

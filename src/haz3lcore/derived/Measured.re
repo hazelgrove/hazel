@@ -1296,6 +1296,8 @@ module Incr = {
     };
   };
 
+  let id_of = (c: cache): int => c.id;
+
   /* test hook: chunks re-measured, cumulative */
   let built = ref(0);
 

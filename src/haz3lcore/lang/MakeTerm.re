@@ -2344,20 +2344,13 @@ let go =
     go_impl(~masks=Id.Map.empty),
   );
 
-/* a Mod-rooted editor's Module wrapper: statics/elab reuse and DefStatics'
-   per-document slot key on its id, so it is derived from the first item's
-   (stable per document, distinct across documents). Every empty Mod-rooted
-   document shares the one fixed id: harmless while CompositionGo is the
-   only Mod-rooted editor */
-let empty_mod_wrap_id: Id.t = Id.mk();
-let wrap_module = (items: list(Mod.t)): Exp.t => {
-  let id =
-    switch (items) {
-    | [first, ..._] => Id.derive(~salt="module-root", Mod.rep_id(first))
-    | [] => empty_mod_wrap_id
-    };
-  IdTagged.fast_copy(id, Exp.fresh(Module(items)));
-};
+/* a Mod-rooted editor's Module wrapper. Every member's statics has its id, as
+   the members' parent, so it is always the same one: derived from an item, it
+   would be another when that item goes. No tile has it, and no program holds
+   another's wrapper */
+let mod_wrap_id: Id.t = Id.mk_str("module-root");
+let wrap_module = (items: list(Mod.t)): Exp.t =>
+  IdTagged.fast_copy(mod_wrap_id, Exp.fresh(Module(items)));
 
 /* monolithic parse of a Mod-rooted segment, which [go] would misparse at
    Exp: the parity reference and go_incr's fallback */

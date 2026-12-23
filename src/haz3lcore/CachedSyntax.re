@@ -201,6 +201,10 @@ let mark_old: t => t = old => {
   old: true,
 };
 
+/* What tells an editor from the others for as long as it lives: its caches go
+   with it from state to state, through undo too (with_caches_of). */
+let handle = (s: t): int => Measured.Incr.id_of(s.m_cache);
+
 /* [s] with [from]'s incremental caches. Their entries are keyed by anchor
    and checked against the pieces, so they serve any program, and hit for
    the pieces it shares with [from]'s; the measure cache's id is the code

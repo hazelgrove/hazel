@@ -2668,8 +2668,8 @@ let chain_root = (~prev: option(t), e: Exp.t) =>
   | _ => (chain(e), None)
   };
 
-/* what [t]'s items merge to: without the info of a Module root, whose id is
-   another as soon as another member is the first */
+/* what [t]'s items merge to: without the info of a Module root, which is no
+   item's */
 let without_root = (t: t): Statics.Map.t =>
   switch (t.term.term) {
   | Module(_) =>
@@ -2921,47 +2921,51 @@ let refresh = (~around: list(Id.t), ~at: Id.Map.t(unit), t: t): t => {
 let after_calc: ref(option((CoreSettings.t, t) => unit)) = ref(None);
 
 /* the last calc per document, most recent first, so switching documents
-   doesn't force a cold pass; keyed by the term's rep id, stable unless
-   the first item is replaced */
-let slots: ref(list((Id.t, t))) = ref([]);
+   doesn't force a cold pass; keyed by what stays the same while a document
+   is edited, its editor's handle (CachedSyntax.handle): any id of its term
+   goes with some edit */
+let slots: ref(list((int, t))) = ref([]);
 let slots_cap = 8;
 
-let calc_auto = (~settings, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
-  /* a probe change keeps the slot: calc re-analyzes just the affected items */
-  let key = Exp.rep_id(whole);
-  let prev = List.Assoc.find(slots^, ~equal=Id.equal, key);
-  let t = calc(~settings, ~prev?, ~probe_ids, whole);
+let keep_slot = (doc: int, t: t): unit =>
   slots :=
     [
-      (key, t),
+      (doc, t),
       ...List.take(
-           List.Assoc.remove(slots^, ~equal=Id.equal, key),
+           List.Assoc.remove(slots^, ~equal=Int.equal, doc),
            slots_cap - 1,
          ),
     ];
+
+let calc_auto =
+    (~settings, ~doc: int, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
+  /* a probe change keeps the slot: calc re-analyzes just the affected items */
+  let prev = List.Assoc.find(slots^, ~equal=Int.equal, doc);
+  let t = calc(~settings, ~prev?, ~probe_ids, whole);
+  keep_slot(doc, t);
   Option.iter(after_calc^, ~f=check => check(settings, t));
   t;
 };
 
+let slot_of = (whole: Exp.t): option((int, t)) =>
+  List.find(slots^, ~f=((_, t)) => phys_equal(t.term, whole));
+
 /* [refresh] of [whole]'s cached calc, kept as its document's: None when
    not cached or nothing asked for lags */
-let refresh_auto = (~around, ~at, whole: Exp.t): option(t) => {
-  let key = Exp.rep_id(whole);
-  switch (List.Assoc.find(slots^, ~equal=Id.equal, key)) {
-  | Some(t) when phys_equal(t.term, whole) =>
-    let t' = refresh(~around, ~at, t);
-    if (phys_equal(t', t)) {
-      None;
-    } else {
-      slots :=
-        [(key, t'), ...List.Assoc.remove(slots^, ~equal=Id.equal, key)];
-      Some(t');
-    };
-  | Some(_)
-  | None => None
-  };
-};
+let refresh_auto = (~around, ~at, whole: Exp.t): option(t) =>
+  Option.bind(
+    slot_of(whole),
+    ~f=((doc, t)) => {
+      let t' = refresh(~around, ~at, t);
+      if (phys_equal(t', t)) {
+        None;
+      } else {
+        keep_slot(doc, t');
+        Some(t');
+      };
+    },
+  );
 
-/* the last calc of [whole]'s document, if still cached */
+/* the calc of [whole], if it is its document's last and still kept */
 let cached = (whole: Exp.t): option(t) =>
-  List.Assoc.find(slots^, ~equal=Id.equal, Exp.rep_id(whole));
+  Option.map(slot_of(whole), ~f=snd);
