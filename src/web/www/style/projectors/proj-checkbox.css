@@ -7,7 +7,8 @@
   outline: none;
 }
 /* A cell one cannot edit drops the edit, so the box must not flip either */
-.code-editor.read-only .projector.check input {
+.code-editor.read-only .projector.check input,
+.code-editor.drops-edits .projector.check input {
   pointer-events: none;
 }
 .projector.check:not(.indicated):not(:hover) > svg {
