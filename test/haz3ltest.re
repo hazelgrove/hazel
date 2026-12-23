@@ -181,7 +181,8 @@ let (suite, exit_with_test_status) =
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
     @ [Test_CompletionItems.tests]
-    @ [Test_ModuleCompletion.tests],
+    @ [Test_ModuleCompletion.tests]
+    @ [Test_PerItemLaw.tests],
   );
 Junit.to_file(Junit.make([suite]), "junit_tests.xml");
 Bisect.Runtime.write_coverage_data();
