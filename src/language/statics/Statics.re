@@ -3162,6 +3162,7 @@ and upat_to_info_map =
         ~co_ctx,
         ~is_synswitch,
         ~ancestors=ancestors_inclusive,
+        ~duplicate_bindings,
         ~ana=inner_ty,
         ~probe_ids,
         ~warn_unused,

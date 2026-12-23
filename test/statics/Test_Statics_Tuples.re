@@ -141,6 +141,16 @@ module LetPatternLabels = {
         );
       },
     ),
+    marks(
+      "A repeated variable is marked in entries lifted into labeled tuples",
+      "fun (((a, a)) : ((a=Int), (a=Int))) -> a",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked inside a lifted entry",
+      "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
