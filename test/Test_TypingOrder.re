@@ -1877,6 +1877,33 @@ let kept = {
       },
     ),
     Alcotest.test_case(
+      "probes and statics pasted through splice_paste keep their refractors",
+      `Quick,
+      () => {
+      List.iter(
+        ["^^probe(a +)", "^^probe_table(a +)", "^^statics(a +)"],
+        ~f=src => {
+          let typed = enter(Typed, Zipper.init(), src);
+          let pasted = enter(Pasted, Zipper.init(), src);
+          Alcotest.(check(string))(
+            src ++ ": text",
+            String.strip(text(typed)),
+            String.strip(text(pasted)),
+          );
+          Alcotest.(check(int))(
+            src ++ ": refractors",
+            List.length(typed.refractors.manuals),
+            List.length(pasted.refractors.manuals),
+          );
+          Alcotest.(check(string))(
+            src ++ ": model",
+            snd(List.hd_exn(typed.refractors.manuals)).model,
+            snd(List.hd_exn(pasted.refractors.manuals)).model,
+          );
+        },
+      )
+    }),
+    Alcotest.test_case(
       "selected when a projector whose code ends in a hole is removed",
       `Quick,
       () => {

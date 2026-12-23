@@ -234,8 +234,9 @@ let split_settled =
    so the time would grow with the square of the length. The settled pieces are
    put aside at the first blank [min_segment_size] characters or more after the
    last time. */
-let to_pieces =
-    (~min_segment_size=100, str: string, ~root): option(list(Segment.t)) => {
+let to_pieces_with_refractors =
+    (~min_segment_size=100, str: string, ~root)
+    : option((list(Segment.t), Refractors.t)) => {
   let segments = ref([]);
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
@@ -267,15 +268,34 @@ let to_pieces =
 
   let+ z = current_z^;
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  List.rev([final_seg, ...segments^]);
+  (List.rev([final_seg, ...segments^]), z.refractors);
+};
+
+let to_pieces =
+    (~min_segment_size=?, str: string, ~root): option(list(Segment.t)) =>
+  Option.map(
+    to_pieces_with_refractors(~min_segment_size?, str, ~root),
+    ~f=fst,
+  );
+
+let to_segment_with_refractors =
+    (~min_segment_size=?, str: string, ~root)
+    : option((Segment.t, Refractors.t)) => {
+  let+ (pieces, refractors) =
+    to_pieces_with_refractors(~min_segment_size?, str, ~root);
+  (
+    Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces)),
+    refractors,
+  );
 };
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
-let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) => {
-  let+ pieces = to_pieces(~min_segment_size?, str, ~root);
-  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-};
+let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
+  Option.map(
+    to_segment_with_refractors(~min_segment_size?, str, ~root),
+    ~f=fst,
+  );
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
    Under the Menhir path unbalanced text just fails to parse and falls
@@ -391,8 +411,13 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ seg = to_segment(clipboard, ~root);
-  Zipper.insert_segment(z, seg);
+  let+ (seg, refractors) = to_segment_with_refractors(clipboard, ~root);
+  List.fold_left(
+    List.rev(refractors.manuals),
+    ~init=Zipper.insert_segment(z, seg),
+    ~f=(z, (id, entry: Refractors.entry)) =>
+    ZipperBase.add_manual(~model=entry.model, id, entry.kind, z)
+  );
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {
