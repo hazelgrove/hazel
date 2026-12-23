@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       run-fast:
-        description: Run Fast checks (the suite without Slow-tagged tests).
+        description: Run Fast checks (the suite without Slow-tagged tests, and the performance tests).
         type: boolean
         default: true
       run-full:
@@ -23,9 +23,9 @@ on:
         default: true
       upload-coverage:
         description: >
-          Send coverage to Codecov: Fast checks' and Full tests' (which adds the
-          Slow-tagged QCheck paths). Off for forks and pre-land runs, which get
-          no token.
+          Send coverage to Codecov and keep it as a run artifact: Fast checks'
+          and Full tests' (which adds the Slow-tagged QCheck paths). Off for
+          forks and pre-land runs, which get no token.
         type: boolean
         default: true
       runs-on:
@@ -68,6 +68,10 @@ jobs:
       - name: Test the CI check planner
         run: node --test .github/scripts/plan-checks.test.js
 
+      # Offline and about a second; stubs bisect-ppx-report and needs node.
+      - name: Test the coverage report script
+        run: bash .github/scripts/test-write-coverage-report.sh
+
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
       - name: Check formatting
@@ -99,11 +103,12 @@ jobs:
         run: bash scripts/test-opam-repositories.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
+        id: toolchain
 
       # alcotest's -q filter skips Slow-tagged tests, which include every QCheck
       # property and dominate the full suite's runtime.
       - name: Run quick tests
-        run: make ci-quick
+        run: make ci-test-quick
         timeout-minutes: 20
 
       # Coverage is informational (codecov.yml); a Codecov outage must not fail
@@ -114,6 +119,24 @@ jobs:
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
@@ -134,6 +157,18 @@ jobs:
           # use-actions-summary stays true: a check run would join whichever of
           # the commit's check suites GitHub picks, which used to be Deploy's.
 
+      # The tests that count work (docs/performance.md): the evaluator's budgets
+      # and the scaling check. In this job to reuse its build, and to block a
+      # merge without a required check of their own; a step of their own, so
+      # that a failure names itself, and run even if the quick tests failed.
+      # Last, because dune deletes files it does not know from _build/default
+      # when it starts, such as the coverage and the JUnit report that the steps
+      # above read.
+      - name: Performance tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: make ci-test-perf
+        timeout-minutes: 10
+
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
@@ -148,32 +183,23 @@ jobs:
 
       - uses: ./.github/actions/setup-hazel-toolchain
 
-      # New QCheck draws per run (test/run_node.sh's default seed is fixed).
-      # From the run id, so a re-run keeps the seed and a counterexample fails
-      # again rather than being re-run away.
-      - name: Choose the QCheck seed
-        id: seed
-        run: |
-          seed=$(( GITHUB_RUN_ID % 2147483647 ))
-          echo "seed=$seed" >> "$GITHUB_OUTPUT"
-          printf 'QCheck seed `%s`; replay with `QCHECK_SEED=%s ./run_tests`.\n' \
-            "$seed" "$seed" >> "$GITHUB_STEP_SUMMARY"
-
       # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
       # includes the Slow/QCheck paths that Fast checks skips. Not gated on the
       # ref: the planner reuses a successful Full tests check for the same
       # commit, so every run of it must produce the same coverage. Callers that
       # don't want the slowdown pass upload-coverage: false.
+      #
+      # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
+      # the change under test. Extended Tests tries new seeds.
       - name: Run tests
         env:
-          QCHECK_SEED: ${{ steps.seed.outputs.seed }}
           # An env var rather than inline ${{ }}: one step covers both modes.
           COVERAGE: ${{ inputs.upload-coverage }}
         run: |
           if [ "$COVERAGE" = true ]; then
             dune runtest --force --instrument-with bisect_ppx
           else
-            make ci
+            dune runtest --force
           fi
         timeout-minutes: 60
 
@@ -185,6 +211,24 @@ jobs:
         run: bisect-ppx-report send-to Codecov --verbose
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # Informational too: the same counts with the commit, kept with the run for
+      # tools that ask which lines no test ran (test/README.md).
+      - name: Write coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-full.json
+
+      - name: Keep coverage report
+        if: ${{ inputs.upload-coverage }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-full
+          path: coverage-full.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
       # Results UI, not the gate: the Run tests step above already fails on a red suite.
       - name: Test Report

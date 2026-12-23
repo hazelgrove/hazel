@@ -384,6 +384,116 @@ let pattern_equivalence_singleton_label_test =
     },
   );
 
+/* A type to write in a program, and two values of it. `aliases` declares the
+   aliases that `typ` and the values use, innermost first. */
+type aliased = {
+  aliases: string,
+  typ: string,
+  value: string,
+  other: string,
+};
+
+/* `path` keeps the names of the aliases and constructors apart. */
+let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
+  open QCheck.Gen;
+  let part = i => gen_aliased(~path=path ++ Int.to_string(i), depth - 1);
+  let int =
+    map(
+      n =>
+        {
+          aliases: "",
+          typ: "Int",
+          value: Int.to_string(n),
+          other: Int.to_string(n + 1),
+        },
+      int_range(0, 9),
+    );
+  let string =
+    return({
+      aliases: "",
+      typ: "String",
+      value: {|"a"|},
+      other: {|"b"|},
+    });
+  if (depth == 0) {
+    oneof([int, string]);
+  } else {
+    let named = t => {
+      ...t,
+      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
+      typ: "T" ++ path,
+    };
+    let list =
+      map(
+        t =>
+          {
+            ...t,
+            typ: "[" ++ t.typ ++ "]",
+            value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
+            other: "[" ++ t.other ++ "]",
+          },
+        part(0),
+      );
+    let pair =
+      map2(
+        (t, u) =>
+          {
+            aliases: t.aliases ++ u.aliases,
+            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
+            other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
+          },
+        part(0),
+        part(1),
+      );
+    /* Always named, since that is what puts its constructors in scope. */
+    let sum =
+      map(
+        t =>
+          named({
+            ...t,
+            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            value: "B" ++ path ++ "(" ++ t.value ++ ")",
+            other: "A" ++ path,
+          }),
+        part(0),
+      );
+    oneof([sum, map(named, part(0)), map(named, list), pair]);
+  };
+};
+
+/* A branch of unknown type is cast to the type the branches meet at, which
+   the program may know by an alias. The cast must do what it does under the
+   type the alias stands for, which for a value of that type is nothing: the
+   evaluator has no context to look an alias up in, so one left in a cast
+   leaves the value stuck behind it. */
+let qcheck_cast_to_alias_test =
+  QCheck.Test.make(
+    ~name="A branch cast to a type alias gives the branch's value",
+    ~count=200,
+    QCheck.make(
+      ~print=
+        ({ aliases, typ, value, other }) =>
+          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
+      gen_aliased(~path="", 3),
+    ),
+    ({ aliases, typ, value, other }) => {
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        value,
+        aliases
+        ++ "let known : "
+        ++ typ
+        ++ " = "
+        ++ other
+        ++ " in\nlet unknown : ? = "
+        ++ value
+        ++ " in\nif true then unknown else known",
+      );
+      true;
+    },
+  );
+
 // Taking a step should result in a consistent type that is more precise than the original type
 [@warning "-52"]
 let qcheck_preservation_test =
@@ -717,6 +827,22 @@ let incremental_literal_edit_stuck_result_test =
     )
   );
 
+/* The two results are the same, but a comparison of literals that takes NaN
+   as unequal to itself, as IEEE equality does, reports a disagreement. */
+let incremental_literal_edit_nan_test =
+  test_case(
+    "Incremental eval agrees with fresh eval beside a NaN after a literal edit",
+    `Quick,
+    () =>
+    check_incremental_against_fresh_after_edit(
+      ~literal_index=0,
+      ~testable=testable_core_exp,
+      ~msg="Incremental eval and fresh eval agree",
+      ~require_comparison=true,
+      parse_exp("(0, nan)"),
+    )
+  );
+
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
     fail("Yielding evaluation did not complete");
@@ -1005,11 +1131,16 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_cast_to_alias_test,
+    ),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_singleton_label_test,
     pattern_equivalence_filter_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
+    incremental_literal_edit_nan_test,
     /* Preservation does not currently hold: stepping can produce a type that
        is not more precise than the original. */
     test_case("Preservation of types (disabled)", `Quick, () => {
