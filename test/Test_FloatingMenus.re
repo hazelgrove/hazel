@@ -42,12 +42,7 @@ type placed = {
 };
 
 let place =
-    (
-      ~box_bottom=800.,
-      ~menu_width=180,
-      ~data=[],
-      (left, top, right, bottom),
-    )
+    (~box_bottom=800., ~menu_width=180, ~data=[], (left, top, right, bottom))
     : placed => {
   let page =
     Js.Unsafe.fun_call(

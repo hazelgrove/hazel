@@ -531,11 +531,7 @@ let view =
     div(
       ~attrs=[
         Attr.id(element_id),
-        Attr.classes([
-          "context-menu",
-          "nut-menu",
-          "floating-fixed",
-        ]),
+        Attr.classes(["context-menu", "nut-menu", "floating-fixed"]),
         ...pos_attrs(caret_point, font_metrics),
       ],
       [div_c("group", [div_c("contents", menu_items)])],

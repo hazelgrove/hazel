@@ -834,14 +834,17 @@ let tests = (
           |> attribute(_, "id")
           |> Option.value_exn;
         let ids =
-          List.concat_map([0, 1], ~f=focus => {
-            let info = probe(~focus, [table(1), table(2)]);
-            let another = {
-              ...info,
-              id: Id.mk_str("another probe"),
-            };
-            [menu_id(info, focus), menu_id(another, focus)];
-          });
+          List.concat_map(
+            [0, 1],
+            ~f=focus => {
+              let info = probe(~focus, [table(1), table(2)]);
+              let another = {
+                ...info,
+                id: Id.mk_str("another probe"),
+              };
+              [menu_id(info, focus), menu_id(another, focus)];
+            },
+          );
         check(
           bool,
           "all different",
