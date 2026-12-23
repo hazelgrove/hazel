@@ -824,6 +824,20 @@ let raw_partial_application: Gen.t(string) = {
   Gen.return(Printf.sprintf("let f = %s in %s", f, call));
 };
 
+/* A builtin on tuples of any size, partially applied, to arguments that may
+   have labels */
+let builtin_partial_application: Gen.t(string) = {
+  let arg = pick(["", "", "_=", "a=", "b="]);
+  let* m1 = arg;
+  let* m2 = arg;
+  pick([
+    Printf.sprintf("omit_all_labels(_, _)(%s1, %s2)", m1, m2),
+    Printf.sprintf("omit_all_labels(_, 1, _)(%s1, %s2)", m1, m2),
+    Printf.sprintf("omit_all_labels(_, 1)(%s1)", ""),
+    Printf.sprintf("omit_labels(_, `a`)((%s1, %s2))", m1, m2),
+  ]);
+};
+
 /* Two tuples of the same values' types that differ in what is written for a
    label, one of them a variable, as the branches of an if, and a use that
    tells labels apart */
@@ -1061,6 +1075,14 @@ let tests = (
       raw_partial_application,
       raw =>
       precision(raw)
+    ),
+    law(
+      "A partial application of a builtin gives a value",
+      ~count=60,
+      ~enough=20,
+      ~print=Fn.id,
+      builtin_partial_application,
+      soundness,
     ),
     law(
       "An arm marked Redundant never runs",

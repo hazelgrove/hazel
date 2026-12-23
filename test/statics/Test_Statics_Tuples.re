@@ -175,6 +175,24 @@ module LetPatternLabels = {
       "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
       ["Unexpected label b; no labels were expected"],
     ),
+    /* 2782/F111: the builtins on tuples of any size had missed it */
+    marks(
+      "Also where a builtin takes any number of arguments",
+      "omit_all_labels(_, _)(a=1, b=2)",
+      [
+        "Unexpected label a; no labels were expected",
+        "Unexpected label b; no labels were expected",
+      ],
+    ),
+    marks(
+      "Also for to_lvs",
+      "to_lvs(_, 0, _)(1, b=2)",
+      ["Unexpected label b; no labels were expected"],
+    ),
+    no_marks(
+      "But a single argument left is a value of any type",
+      "omit_all_labels(_, 0)((a=1, b=2))",
+    ),
     no_marks(
       "And without labels there is none",
       "let f = fun (a=x, b=y) -> x - y in f(b=_, a=_)(10, 3)",

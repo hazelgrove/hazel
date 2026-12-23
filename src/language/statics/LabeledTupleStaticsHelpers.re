@@ -306,6 +306,28 @@ let repeats_explain_misfit =
     }
   );
 
+/* The type of the arguments a partial application still takes: of the `fields`
+   its function takes, those whose argument in `args` is deferred. The
+   evaluator takes them by position, so none of them takes a label, also where
+   its type is `?`. A single one is a value by itself. */
+let type_of_arguments_left =
+    (fields: list(TupleEntry.t(Typ.t)), args: list(TupleEntry.t(Exp.t)))
+    : Typ.t => {
+  let left =
+    List.zip_exn(fields, args)
+    |> List.filter(~f=((_, arg)) =>
+         Exp.is_deferral(TupleEntry.value(arg))
+       )
+    |> List.map(~f=((field, _)) => TupleEntry.value(field));
+  switch (left) {
+  | [ty] => ty
+  | []
+  | [_, _, ..._] =>
+    Prod(List.map(left, ~f=ty => Typ.closed_if(true, Unlabeled(ty))))
+    |> Typ.temp
+  };
+};
+
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:
    each entry in the order it was matched in, with the label it is inferred to
    have, if any, and the entries' expected types in that order.

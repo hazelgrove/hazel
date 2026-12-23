@@ -852,9 +852,10 @@ let custom_statics_deferred_ap =
     // to_lvs and omit_all_labels with the wrong arity
     | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
       let ty_in' =
-        List.filter(~f=e => Exp.is_deferral(e), args)
-        |> List.map(~f=_ => unknown)
-        |> Typ.to_product;
+        LabeledTupleStaticsHelpers.type_of_arguments_left(
+          List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
+          entries,
+        );
       (Arrow(ty_in', unknown) |> Typ.temp, [], m);
     };
 
