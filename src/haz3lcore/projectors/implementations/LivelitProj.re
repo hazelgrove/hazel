@@ -1445,7 +1445,7 @@ module M: Projector = {
         ~view_model: TermBase.Exp.t,
         compute: unit => result(TermBase.Exp.t, string),
       )
-      : result(TermBase.Exp.t, string) =>
+      : result(TermBase.Exp.t, string) => {
     /* a view's foreign_get reads ForeignStore: a write there redraws */
     if (ForeignStore.version^ != view_memo_foreign^) {
       Stdlib.Hashtbl.reset(view_memo);
@@ -1466,6 +1466,7 @@ module M: Projector = {
       };
       r;
     };
+  };
 
   let user_view =
       (
