@@ -3193,8 +3193,7 @@ and uexp_to_info_map =
               let p = List.nth_exn(ps, row);
               switch (Id.Map.find_exn(m, IdTagged.rep_id(p))) {
               | Info.InfoPat(info) =>
-                let info =
-                  prepend_pat_mark(info, Mark.Redundant, ~warnings=[], ());
+                let info = prepend_pat_mark(info, Mark.Redundant);
                 add_info(IdTagged.ids(p), InfoPat(info), m);
               | _ => failwith("Invalid sort for pattern.")
               };
@@ -4991,7 +4990,7 @@ and upat_to_info_map =
         switch (ctr) {
         | Some(_) => m
         | _ =>
-          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor, ());
+          let info = prepend_pat_mark(fn', Mark.ExpectedConstructor);
           add_info(IdTagged.ids(fn), InfoPat(info), m);
         };
       };

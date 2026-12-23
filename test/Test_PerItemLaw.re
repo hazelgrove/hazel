@@ -23,8 +23,6 @@ module S = ItemSession;
    example among the "Known Bug" tests. Any other difference fails */
 
 type known =
-  /* per-item statics keeps a stale item: which bug, KnownStale says */
-  | Stale(KnownStale.bug)
   /* unfinished syntax that is read or completed otherwise item by item */
   | Shape(LayerCheck.shape)
   | Phantom_item
@@ -32,19 +30,16 @@ type known =
   | Broken_member
   | Token_sort
   | Lone_label
-  | Warning_list
   | Lost_opener;
 
 let name =
   fun
-  | Stale(bug) => KnownStale.name(bug)
   | Shape(shape) => LayerCheck.show_shape(shape)
   | Phantom_item => "#2937 3: a member without `=` or its `;` runs on into the next; item by item the record has items for which there is no piece"
   | Adopted_ids => "#2937 2: a module of one broken member: whether the member's ids are the module's"
   | Broken_member => "a broken member the whole parse records and the parse by items doesn't"
   | Token_sort => "the sort recorded for a token that is no operator"
   | Lone_label => "an element with a label alone: recorded as a tuple or as its element"
-  | Warning_list => "the list of warnings has unused variables whose own infos have no warning"
   | Lost_opener => "a `)` or `}` that lost its opener: what it closed has no info";
 
 /* the known bugs that explain [diffs] of [s], and the differences left */
@@ -100,37 +95,15 @@ let excuse =
       | known => First(known)
       }
     );
-  let of_statics =
-    switch (statics, DefStatics.cached(s.model.statics.term)) {
-    | ([], _) => Some([])
-    | (_, None) => None
-    | (_, Some(ds)) =>
-      switch (
-        KnownStale.explain(
-          ds,
-          LayerCheck.statics_of(~settings=S.settings.core, ds),
-        )
-      ) {
-      | Ok(bugs) => Some(List.map(~f=b => Stale(b), bugs))
-      | Error(_) =>
-        let all = says =>
-          List.for_all(statics, ~f=((_, why)) =>
-            String.is_prefix(why, ~prefix=says)
-          );
-        if (all("no info")
-            && List.mem(shapes, Shape(LayerCheck.Not_prefix), ~equal=(==))) {
-          Some([Lost_opener]);
-        } else if (all("warnings: missing []")) {
-          Some([Warning_list]);
-        } else {
-          None;
-        };
-      }
-    };
+  let lost_opener =
+    List.mem(shapes, Shape(LayerCheck.Not_prefix), ~equal=(==))
+    && List.for_all(statics, ~f=((_, why)) =>
+         String.is_prefix(why, ~prefix="no info")
+       );
   let (known, left) =
-    switch (of_statics) {
-    | Some(known) => (known, left)
-    | None => ([], statics @ left)
+    switch (statics) {
+    | [] => ([], left)
+    | _ => lost_opener ? ([Lost_opener], left) : ([], statics @ left)
     };
   (
     List.dedup_and_sort(~compare=Poly.compare, known @ List.concat(excused)),
@@ -184,12 +157,6 @@ let known_bug = (~root: Sort.t=Exp, bug: known, title, src, edits) =>
   );
 
 let known_bugs = [
-  known_bug(
-    Stale(Nested_function),
-    "f's binder in a tuple has no unused warning of its own",
-    "let (y, f(x)) = 1 in 0",
-    [],
-  ),
   known_bug(
     ~root=Mod,
     Shape(Grout_in_chain),
@@ -358,6 +325,16 @@ let dependencies = [
     "an undo that gives a join between operands a new id",
     "let x = 1 in\n0",
     [Type(0, 11, ["\""]), To("0"), Undo],
+  ),
+  agrees_after(
+    "a function's name inside a pattern: nothing uses it",
+    "let (y, f(x)) = 1 in 0",
+    [],
+  ),
+  agrees_after(
+    "a function of a function's name in parentheses",
+    "let (f)(x) = 1 in 0",
+    [],
   ),
 ];
 
@@ -534,17 +511,12 @@ let statics = (~prev=?, ~root, seg) =>
     MakeTerm.semantic_term(~root, seg),
   );
 
-/* [ds] against whole-program statics, past the known bugs */
-let agrees = (~what: unit => string, ds: DefStatics.t): unit => {
-  let r = LayerCheck.statics_of(~settings=S.settings.core, ds);
-  if (r.diffs != []) {
-    switch (KnownStale.explain(ds, r)) {
-    | Ok(_) => ()
-    | Error(at) =>
-      fail(what() ++ "\nat " ++ at ++ "\n" ++ LayerCheck.show(r.diffs))
-    };
+/* [ds] against whole-program statics */
+let agrees = (~what: unit => string, ds: DefStatics.t): unit =>
+  switch (LayerCheck.statics(~settings=S.settings.core, ds)) {
+  | [] => ()
+  | diffs => fail(what() ++ "\n" ++ LayerCheck.show(diffs))
   };
-};
 
 type trial = {
   ids: Stdlib.Hashtbl.t(string, Id.t),
@@ -910,22 +882,7 @@ let holds = (s: S.t): S.t =>
   switch (excuse(s, S.check(s))) {
   | ([], []) => s
   | (known, []) =>
-    let stale =
-      List.exists(
-        known,
-        ~f=
-          fun
-          | Stale(_)
-          | Lost_opener
-          | Warning_list => true
-          | Shape(_)
-          | Phantom_item
-          | Adopted_ids
-          | Broken_member
-          | Token_sort
-          | Lone_label => false,
-      );
-    stale ? S.afresh(s) : s;
+    List.mem(known, Lost_opener, ~equal=(==)) ? S.afresh(s) : s
   | (_, left) =>
     QCheck.Test.fail_report(
       "after: " ++ S.text(s) ++ "\n" ++ LayerCheck.show(left),

@@ -23,11 +23,8 @@ type item = {
   d_asked: asked,
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
-  d_warning_ids: list(Id.t), /* never its top-level binders (own_unused) */
+  d_warning_ids: list(Id.t), /* never its top-level binders (s_unused) */
   d_exports: list(Ctx.entry),
-  /* free expression vars of pat+def, for unused-binding warnings: what the
-     item depends on is d_reads */
-  d_free: list(string),
   d_ctx_out: Ctx.t,
   d_elab: Exp.t, /* elaboration of the hollow item; a member's, its module of it */
   d_hole: option(Id.t), /* the body hole's id (None: trailing exp, member) */
@@ -37,8 +34,6 @@ type item = {
   d_binders: list(Id.t),
   /* a member's signature items, each typed outside its module */
   d_sig: list(Sig.t),
-  /* the names a member exports, which its module uses by exporting them */
-  d_used: list(string),
   /* a nested item chain, memoized per item: a module literal def's
      members, or a let-chain ModExp member's links */
   d_members: list(item),
@@ -60,11 +55,9 @@ and sum = {
   s_syn: option((Typ.t, Typ.t)),
   /* what summing asked of the item's ctx */
   s_reads: Ctx.reads,
-  s_free: list(string),
-  s_holes: bool, /* a real hole at or below */
   s_errors: list(Id.t),
   s_warnings: list(Id.t),
-  s_unused: list(Id.t),
+  s_unused: list(Id.t), /* the items' own binders that nothing uses */
   /* written over the item's own entries: its patched root info and, for
      a module member, its ids reclassified */
   s_overlay: list((Id.t, Info.t)),
@@ -157,10 +150,6 @@ let ctx_stale: item => bool;
 
 /* CoCtx.union([a, b]) in a pass over each, where [b]'s names are unique. */
 let co_union: (CoCtx.t, CoCtx.t) => CoCtx.t;
-
-/* The ids of a function definition's wrappers (`f(x)`, `f(x) : T`), which
-   carry its name's info. */
-let fun_wrapper_ids: (Exp.t, Id.t) => list(Id.t);
 
 /* The ctx a whole program starts from. */
 let ctx0: Ctx.t;

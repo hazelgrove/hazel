@@ -571,7 +571,6 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
               ids(g.d_warning_ids),
               ids(w.d_warning_ids),
             );
-            same(at ++ " free", names, g.d_free, w.d_free);
             let asked = (it: DefStatics.item) =>
               sorted(
                 List.map(~f=Ctx.show_question, Ctx.questions(it.d_reads)),

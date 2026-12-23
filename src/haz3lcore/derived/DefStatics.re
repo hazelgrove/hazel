@@ -50,11 +50,8 @@ type item = {
   d_asked: asked,
   d_map: Statics.Map.t,
   d_error_ids: list(Id.t),
-  d_warning_ids: list(Id.t), /* never its top-level binders (own_unused) */
+  d_warning_ids: list(Id.t), /* never its top-level binders (s_unused) */
   d_exports: list(Ctx.entry),
-  /* free expression vars of pat+def, for unused-binding warnings: what the
-     item depends on is d_reads */
-  d_free: list(string),
   d_ctx_out: Ctx.t,
   d_elab: Exp.t, /* elaboration of the hollow item; a member's, its module of it */
   d_hole: option(Id.t), /* the body hole's id (None: trailing exp, member) */
@@ -64,8 +61,6 @@ type item = {
   d_binders: list(Id.t),
   /* a member's signature items, each typed outside its module */
   d_sig: list(Sig.t),
-  /* the names a member exports, which its module uses by exporting them */
-  d_used: list(string),
   /* a nested item chain, memoized per item: a module literal def's
      members, or a let-chain ModExp member's links */
   d_members: list(item),
@@ -88,11 +83,9 @@ and sum = {
   /* what summing asked of the item's ctx: the types that leave its scope
      are written out there, whether or not the item read them */
   s_reads: Ctx.reads,
-  s_free: list(string),
-  s_holes: bool, /* a real hole at or below */
   s_errors: list(Id.t),
   s_warnings: list(Id.t),
-  s_unused: list(Id.t),
+  s_unused: list(Id.t), /* the items' own binders that nothing uses */
   /* written over the item's own entries: its patched root info and, for
      a module member, its ids reclassified */
   s_overlay: list((Id.t, Info.t)),
@@ -407,13 +400,6 @@ let ctx_stale = (it: item): bool => {
   };
 };
 
-/* [names] but those a value export binds: only a value binding shadows a
-   free variable */
-let shadow_filter = (exports: list(Ctx.entry), names: list(string)) => {
-  let bound = var_names(exports);
-  List.filter(~f=v => !List.mem(bound, v, ~equal=String.equal), names);
-};
-
 /* observability: how many items the last calc actually re-analyzed */
 let last_analyzed: ref(int) = ref(0);
 
@@ -596,56 +582,28 @@ let probes_in = (~probe_ids, it: item): SubexpProbeTargets.t =>
       ? SubexpProbeTargets.add_self(~is_probed=true, pid, acc) : acc
   );
 
-/* the `f(x)`, `f(x)(y)` and `f(x) : T` wrappers of a function
-   definition carry its name's info, unused warning included
+/* the `f(x)`, `f(x)(y)` and `f(x) : T` patterns of a function definition,
+   which carry its name's info, unused warning included
    (FunctionSugar.add_binder_infos) */
-let fun_wrapper_ids = (node: Exp.t, name_id: Id.t): list(Id.t) => {
-  /* the Aps down the spine to the name, outermost first */
-  let rec spine = (p: Pat.t): option(list(Id.t)) =>
+let fun_wrappers = (node: Exp.t): list(Id.t) => {
+  let rec spine = (p: Pat.t) =>
     switch (p.term) {
-    | Ap(fn, _) when Pat.rep_id(fn) == name_id => Some([Pat.rep_id(p)])
-    | Ap(fn, _) => Option.map(spine(fn), ~f=ids => [Pat.rep_id(p), ...ids])
-    | _ => None
-    };
-  let of_binder = (p: Pat.t) =>
-    switch (p.term) {
-    | Asc(inner, _) =>
-      Option.value_map(spine(inner), ~default=[], ~f=ids =>
-        [Pat.rep_id(p), ...ids]
-      )
-    | _ => Option.value(~default=[], spine(p))
+    | Ap(fn, _) => IdTagged.ids(p) @ spine(fn)
+    /* the name, where the spine ends */
+    | _ => []
     };
   switch (node.term) {
   | Let(p, _, _)
-  | Module([{ term: ModLet(p, _), _ }]) => of_binder(p)
+  | Module([{ term: ModLet(p, _), _ }])
+      when Option.is_some(Pat.function_sugar(p)) =>
+    switch (p.term) {
+    | Asc(fn, _) => IdTagged.ids(p) @ spine(fn)
+    | _ => spine(p)
+    }
+  /* no other form defines a function */
   | _ => []
   };
 };
-
-/* a chain export is used iff a later item mentions it before a value
-   rebinding ([used]: the free names of the items below, which is that),
-   its module exports it, or a hole below could ([holes]: "$hole" in a
-   d_free below, real holes only, since synthetic body holes aren't in
-   any def) */
-let own_unused = (it: item, ~used: list(string), ~holes: bool): list(Id.t) =>
-  holes
-    ? []
-    : List.concat_map(
-        ~f=
-          fun
-          | Ctx.VarEntry({ name, id, _ }) => {
-              let name = TyVar.written(name);
-              List.exists(~f=String.equal(name), used)
-              || List.exists(~f=String.equal(name), it.d_used)
-              || String.length(name) > 0
-              && name.[0] == '_'
-                ? [] : [id, ...fun_wrapper_ids(it.d_node, id)];
-            }
-          | ConstructorEntry(_)
-          | TVarEntry(_)
-          | LivelitEntry(_) => [],
-        it.d_exports,
-      );
 
 /* the type an alias item stands for and the pattern that binds it, as
    Statics' TyAlias arm substitutes it out of what its scope synthesizes:
@@ -682,28 +640,17 @@ let summarize =
     )
     : sum => {
   incr(summed);
-  let (wit, co, elab, free, holes, errors, warnings, unused) =
+  let (wit, co, elab, errors, warnings, unused) =
     switch (below) {
     | Some(s) => (
         s.s_wit,
         s.s_co,
         s.s_elab,
-        s.s_free,
-        s.s_holes,
         s.s_errors,
         s.s_warnings,
         s.s_unused,
       )
-    | None => (
-        SubexpProbeTargets.empty,
-        CoCtx.empty,
-        None,
-        [],
-        false,
-        [],
-        [],
-        [],
-      )
+    | None => (SubexpProbeTargets.empty, CoCtx.empty, None, [], [], [])
     };
   let bound = var_names(it.d_exports);
   /* the root's elab_term is the whole suffix: a hollow one reads as
@@ -791,6 +738,7 @@ let summarize =
     };
   /* a binder's scope is the items below: its uses there, and so its
      unused warning */
+  let wrappers = fun_wrappers(it.d_node);
   let binders =
     List.filter_map(
       ~f=
@@ -814,8 +762,11 @@ let summarize =
                         },
                     i.warnings,
                   )
-                  /* a function definition's wrappers carry its name's */
-                  @ Warning.pat_is_unused(co_ctx, Pat.binder(i.user_term)),
+                  @ Warning.pat_is_unused(
+                      co_ctx,
+                      List.mem(wrappers, id, ~equal=Id.equal)
+                        ? Pat.binder(i.user_term) : i.user_term,
+                    ),
               }),
             ));
           /* d_binders are hollow_binders', all patterns in d_map */
@@ -828,6 +779,11 @@ let summarize =
           | None => None
           },
       it.d_binders,
+    );
+  let unused_here =
+    List.filter_map(binders, ~f=((id, info)) =>
+      Info.is_warning(info) && Id.equal(id, Info.id_of(info))
+        ? Some(id) : None
     );
   /* a member's scope is the members after it, as its module has it */
   let binders =
@@ -907,15 +863,9 @@ let summarize =
     s_elab,
     s_syn,
     s_reads: Ctx.no_reads,
-    s_free:
-      List.dedup_and_sort(
-        ~compare=String.compare,
-        it.d_free @ shadow_filter(it.d_exports, free),
-      ),
-    s_holes: holes || List.mem(it.d_free, "$hole", ~equal=Poly.equal),
     s_errors: it.d_error_ids @ errors,
     s_warnings: it.d_warning_ids @ warnings,
-    s_unused: own_unused(it, ~used=free, ~holes) @ unused,
+    s_unused: unused_here @ unused,
     s_overlay: Id.Map.to_alist(overlay),
   };
 };
@@ -935,7 +885,6 @@ let sums_still =
     && phys_equal(q.d_map, it.d_map)
     && phys_equal(q.d_elab, it.d_elab)
     && phys_equal(q.d_exports, it.d_exports)
-    && phys_equal(q.d_free, it.d_free)
     && phys_equal(q.d_error_ids, it.d_error_ids)
     && phys_equal(q.d_warning_ids, it.d_warning_ids)
     && phys_equal(q.d_node, it.d_node)
@@ -1850,7 +1799,7 @@ and calc_item_in =
   switch (member, Option.bind(member, ~f=_ => member_of(node))) {
   | (Some(mc), Some(item)) =>
     switch (member_chain(item), member_module(~ctx=ctx_in, ~mc, item)) {
-    | (_, Some((binder, def, members, against))) =>
+    | (_, Some((def, members, against))) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1858,7 +1807,6 @@ and calc_item_in =
         ~prev,
         ~ctx_in,
         ~site=Member(mc, item),
-        ~binder,
         ~def,
         ~members,
         ~against,
@@ -1883,7 +1831,7 @@ and calc_item_in =
     }
   | _ =>
     switch (module_literal_members(~ctx=ctx_in, node)) {
-    | Some((rebuild, binder, def, members, against)) =>
+    | Some((rebuild, def, members, against)) =>
       calc_module_item(
         ~settings,
         ~probe_ids,
@@ -1891,7 +1839,6 @@ and calc_item_in =
         ~prev,
         ~ctx_in,
         ~site=Top(rebuild),
-        ~binder,
         ~def,
         ~members,
         ~against,
@@ -1921,64 +1868,7 @@ and calc_plain_item =
     | Some(info) => info.ctx
     | None => ctx_in /* trailing exp: no hole in the map */
     };
-  /* read the DEF's co_ctx: the item node may lack an InfoExp (e.g.
-     ModuleExp), and a silent [] would make items falsely clean. a
-     function definition's is its desugared Fun's, which its parameters
-     bind */
-  let free = {
-    let src =
-      switch (node.term) {
-      | Let(p, d, _) =>
-        switch (Pat.function_sugar(p)) {
-        | Some((_, [args, ..._], _)) => Some(FunctionSugar.fun_id(args))
-        | _ => Some(Exp.rep_id(d))
-        }
-      | ModuleExp(_, d, _) => Some(Exp.rep_id(d))
-      | Seq(e, _)
-      | Filter(Filter({ pat: e, _ }), _) => Some(Exp.rep_id(e))
-      | TyAlias(_)
-      | Filter(Residue(_), _) => None
-      | _ => Some(Exp.rep_id(node))
-      };
-    switch (src) {
-    | None => []
-    | Some(d) =>
-      switch (Statics.Map.lookup_exp(d, map)) {
-      | Some(info) => CoCtx.names(info.co_ctx)
-      | None =>
-        /* refuse to fail silent: treat as depending on everything */
-        ["*"]
-      }
-    };
-  };
-  /* module refs in the item's own annotations are uses too, as in the
-     monolithic Let/TyAlias co_ctx */
-  let free =
-    free
-    @ CoCtx.names(
-        switch (node.term) {
-        | Let(p, _, _) => ModuleHelpers.pat_refs(ctx_in, map, p)
-        | ModuleExp(mp, _, _) =>
-          ModuleHelpers.pat_refs(ctx_in, map, MPat.to_pat(mp))
-        | TyAlias(_, ty, _) => ModuleHelpers.typ_refs(ctx_in, map, ty)
-        | _ => CoCtx.empty
-        },
-      );
   let exports = Ctx.added(ctx_out, ctx_in);
-  /* of the names it binds itself, those its definition uses from above are
-     the Let's to say, which monolithic statics reads: a recursive
-     definition's info drops its own name (the FixF patch) while the Let
-     keeps it, and an implicit type function's definition is the other way
-     round */
-  let free =
-    switch (node.term, Statics.Map.lookup_exp(Exp.rep_id(node), map)) {
-    | (Let(_), Some(root)) =>
-      let own = var_names(exports);
-      let bound = List.mem(own, ~equal=String.equal);
-      List.filter(free, ~f=n => !bound(n))
-      @ List.filter(CoCtx.names(root.co_ctx), ~f=bound);
-    | _ => free
-    };
   /* the hole is scaffolding, not program: keep it out of the merged
      whole-program view (ctx_out was already read above) */
   let (map, binders) =
@@ -2001,13 +1891,11 @@ and calc_plain_item =
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
     d_exports: exports,
-    d_free: free,
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: is_tail ? None : Some(Exp.rep_id(hole)),
     d_binders: binders,
     d_sig: [],
-    d_used: [],
     d_members: [],
     d_nest: None,
   };
@@ -2092,13 +1980,6 @@ and calc_member =
     | _ => map
     };
   let (map, binders) = hollow_binders(tail_id, map);
-  /* a bare expression item's info is its expression's */
-  let free =
-    switch (Id.Map.find(map, rep)) {
-    | Some(InfoMod({ co_ctx, _ }))
-    | Some(InfoExp({ co_ctx, _ })) => CoCtx.names(co_ctx)
-    | _ => ["*"]
-    };
   {
     d_id: rep,
     d_node: node,
@@ -2112,13 +1993,11 @@ and calc_member =
     d_error_ids: Statics.Map.error_ids(map),
     d_warning_ids: Statics.Map.warning_ids(map),
     d_exports: Ctx.added(ctx_out, ctx_in),
-    d_free: free,
     d_ctx_out: ctx_out,
     d_elab: elab,
     d_hole: None,
     d_binders: binders,
     d_sig,
-    d_used: input_of(mc, item).i_exported.values,
     d_members: [],
     d_nest: None,
   };
@@ -2133,18 +2012,12 @@ and calc_member =
 and module_literal_members =
     (~ctx: Ctx.t, node: Exp.t)
     : option(
-        (
-          (Exp.t, Exp.t) => Exp.term,
-          Pat.t,
-          Exp.t,
-          list(Mod.t),
-          option(against),
-        ),
+        ((Exp.t, Exp.t) => Exp.term, Exp.t, list(Mod.t), option(against)),
       ) => {
   let literal = (rebuild, p, def: Exp.t) =>
     Option.map(
       bound_literal(~ctx, ~expected=None, p, def), ~f=((members, against)) =>
-      (rebuild, p, def, members, against)
+      (rebuild, def, members, against)
     );
   switch (node.term) {
   | Let(p, def, _) => literal((d, b): Exp.term => Let(p, d, b), p, def)
@@ -2195,7 +2068,7 @@ and bound_literal =
 /* a member binding a module literal, as module_literal_members */
 and member_module =
     (~ctx: Ctx.t, ~mc: member_level, item: Mod.t)
-    : option((Pat.t, Exp.t, list(Mod.t), option(against))) => {
+    : option((Exp.t, list(Mod.t), option(against))) => {
   let literal = (p: Pat.t, def: Exp.t) => {
     let expected =
       Option.bind(Id.Map.find(mc.mc_inputs, Mod.rep_id(item)), ~f=input =>
@@ -2208,7 +2081,7 @@ and member_module =
       |> Option.map(~f=(e: ModuleHelpers.pat_expectation) => e.ty);
     Option.map(
       bound_literal(~ctx, ~expected, p, def), ~f=((members, against)) =>
-      (p, def, members, against)
+      (def, members, against)
     );
   };
   switch (item.term) {
@@ -2231,7 +2104,6 @@ and calc_module_item =
       ~ctx_in: Ctx.t,
       ~site: binding_site,
       /* the binding's pattern, a name plain or ascribed (bound_literal) */
-      ~binder: Pat.t,
       ~def: Exp.t,
       ~members: list(Mod.t),
       /* the signature it is checked against */
@@ -2444,15 +2316,11 @@ and calc_module_item =
       };
     let (d_map, touched) =
       nest_map(~prev=prev_nest, ~touched, chain_map, wrap);
-    let (errors, warnings, unused, free) =
+    let (errors, warnings, unused) =
       switch (top) {
-      | Some(s) => (s.s_errors, s.s_warnings, s.s_unused, s.s_free)
-      | None => ([], [], [], [])
+      | Some(s) => (s.s_errors, s.s_warnings, s.s_unused)
+      | None => ([], [], [])
       };
-    /* the binder's ascription uses modules too, as calc_plain_item reads
-       its annotations */
-    let asc_free =
-      CoCtx.names(ModuleHelpers.pat_refs(ctx_in, sur.u_map, binder));
     /* the binding of the module's value, as the `let` or the member
        elaborates it */
     let elab =
@@ -2499,8 +2367,6 @@ and calc_module_item =
           /* members' unused bindings (a shadowed one), as the top chain's */
           d_warning_ids: warnings @ unused @ sur.u_warnings,
           d_exports: Ctx.added(ctx_out, ctx_in),
-          /* the members' frees minus module-internal bindings */
-          d_free: free @ asc_free,
           d_ctx_out: ctx_out,
           d_elab,
           d_hole:
@@ -2510,11 +2376,6 @@ and calc_module_item =
             },
           d_binders: binders,
           d_sig: sur.u_sig,
-          d_used:
-            switch (sur.u_input) {
-            | Some(i) => i.i_exported.values
-            | None => []
-            },
           d_members: items_m,
           d_nest:
             Some({
@@ -2598,10 +2459,9 @@ and calc_member_chain =
         d_asked: nothing_asked,
         d_map,
         d_error_ids: s.s_errors,
-        /* the links' binders are own_unused's call, as the top chain's */
+        /* the links' unused binders, as the top chain's */
         d_warning_ids: s.s_warnings @ s.s_unused,
         d_exports: [],
-        d_free: s.s_free,
         d_ctx_out: ctx_in,
         d_elab: {
           ...mc.mc_module,
@@ -2617,7 +2477,6 @@ and calc_member_chain =
         d_hole: None,
         d_binders: [],
         d_sig: [],
-        d_used: [],
         d_members: links,
         d_nest:
           Some({
@@ -2958,7 +2817,7 @@ let all_error_ids = (t: t): list(Id.t) =>
   };
 
 /* an item never flags its own top-level binders (its body hole could use
-   them): unused ones are own_unused's call, wrappers included */
+   them): summing finds the unused ones, wrappers included */
 let all_warning_ids = (t: t): list(Id.t) =>
   switch (t.sums) {
   | [s, ..._] => s.s_warnings @ s.s_unused

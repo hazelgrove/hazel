@@ -245,32 +245,16 @@ let app_path_reuses_its_slot = () => {
 };
 
 /* an item never flags its own top-level binders unused (its body hole
-   could use them), so top-level unused warnings are unused_binders' */
+   could use them): what it adds up to with the items below does */
 let items_leave_binders_unflagged = () => {
   let check_calc = (what, term) => {
     let ds = DefStatics.calc(~settings, term);
-    let binders =
-      List.concat_map(
-        ~f=
-          (it: DefStatics.item) =>
-            List.concat_map(
-              ~f=
-                fun
-                | Ctx.VarEntry({ id, _ }) => [
-                    id,
-                    ...DefStatics.fun_wrapper_ids(it.d_node, id),
-                  ]
-                | _ => [],
-              it.d_exports,
-            ),
-        ds.items,
-      );
     let flagged =
       List.concat_map(
         ~f=
           (it: DefStatics.item) =>
             List.filter(
-              ~f=id => List.mem(binders, id, ~equal=Poly.equal),
+              ~f=id => List.mem(it.d_binders, id, ~equal=Id.equal),
               it.d_warning_ids,
             ),
         ds.items,
