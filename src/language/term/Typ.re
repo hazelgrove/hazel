@@ -3392,6 +3392,45 @@ let argument_group = (slots: list(t)): t =>
 let parameter_matters = (used: usage, i: int): bool =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
 
+/* [ty] with `?` for each argument that is [idle], by its place, of a call of the
+   variable [name]. */
+let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
+  let visits = TypWalk.visits();
+  let rec go = ty =>
+    !List.mem(free_vars(ty), name, ~equal=TyVar.equal)
+      ? ty : TypWalk.visit(visits, ty, () => within(ty))
+  /* A binder of that name hides it, and then it is not free. */
+  and within = ty =>
+    switch (term_of(ty)) {
+    | TypParamAp(_) => fst(call(ty))
+    /* A call is an application. */
+    | _ => TypWalk.map_parts(go, ty)
+    }
+  /* Applied to arguments, and how many of the variable's own they are; None for
+     another function. */
+  and call = (ty: t): (t, option(int)) =>
+    switch (unwrap(ty)) {
+    | (Var(x), _) when TyVar.equal(x, name) => (ty, Some(0))
+    | (TypParamAp(fn, arg), rewrap) =>
+      let (fn, before) = call(fn);
+      let slots = TypDeferral.slots(arg);
+      let slots' =
+        List.mapi(slots, ~f=(i, slot) =>
+          Option.exists(before, ~f=n => idle(n + i))
+          && !TypDeferral.is_deferral(slot)
+            ? Unknown(Internal) |> temp : go(slot)
+        );
+      (
+        TypParamAp(fn, argument_group(slots')) |> rewrap,
+        /* What a deferred slot takes comes after the others. */
+        TypDeferral.has_deferral(arg)
+          ? None : Option.map(before, ~f=n => n + List.length(slots)),
+      );
+    | _ => (go(ty), None)
+    };
+  go(ty);
+};
+
 /* The types [ty] is made of, itself included, one object once, however often it
    is held, counted no further than [limit].
 
@@ -3550,12 +3589,15 @@ type call = {
 
 /* A pair of types assumed to meet, as they are being met: their own meet, where
    it comes up again below, is called [name]. [as_both]: it is first taken to be
-   both of the two, as it is wherever nothing tells them apart. */
+   both of the two, as it is wherever nothing tells them apart. [is1] and [is2]:
+   whether it is, of the types (as in [met]). */
 type assumed = {
   calls: (option(call), option(call)),
   sides: (t, t),
   name: TyVar.t,
   as_both: bool,
+  is1: Lazy.t(bool),
+  is2: Lazy.t(bool),
   mutable came_up: bool,
 };
 
@@ -3908,14 +3950,14 @@ and meet_terms =
       && (Option.is_some(c1) || same(s1, ty1))
       && (Option.is_some(c2) || same(s2, ty2));
     switch (List.findi(assumed, ~f=(_, pair) => met_before(pair))) {
-    | Some((i, { name, as_both, _ } as pair)) =>
+    | Some((i, { name, as_both, is1, is2, _ } as pair)) =>
       pair.came_up = true;
       Some({
         ty: Var(name) |> temp,
         left: as_both,
         right: as_both,
-        is1: as_both ? yes : no,
-        is2: as_both ? yes : no,
+        is1,
+        is2,
         unmatched: [],
         on: List.length(assumed) - 1 - i,
         blocked: false,
@@ -3965,13 +4007,15 @@ and meet_terms =
           |> TyVar.fresh(~taken=is_bound(ctx));
         let tp: TPat.t = Var(name) |> TPat.temp;
         let place = List.length(assumed);
-        let rec go = (~as_both) => {
+        let rec go = (~as_both, ~is1, ~is2) => {
           let before = known.resting;
           let pair = {
             calls,
             sides: (ty1, ty2),
             name,
             as_both,
+            is1,
+            is2,
             came_up: false,
           };
           let met =
@@ -3994,15 +4038,28 @@ and meet_terms =
                  }
                );
           settle_resting(~before, ~place, met);
-          switch (met) {
-          | Some({ left: false, right: false, _ })
+          switch ((met: option(met))) {
+          /* It is gone through again for the text of its meet. Whether that is
+             one of the two types is found: if it is under the assumption that
+             it is, it is, as nothing in it says less. */
+          | Some({ left: false, right: false, is1, is2, _ })
               when as_both && pair.came_up =>
-            go(~as_both=false)
+            go(~as_both=false, ~is1, ~is2)
+            |> Option.map(~f=(met: met) =>
+                 {
+                   ...met,
+                   is1,
+                   is2,
+                 }
+               )
           | Some(_)
           | None => met
           };
         };
-        let met = go(~as_both);
+        let met =
+          as_both
+            ? go(~as_both, ~is1=yes, ~is2=yes)
+            : go(~as_both, ~is1=no, ~is2=no);
         let+ met = met;
         note(met);
         whole(
@@ -4044,6 +4101,23 @@ and meet_terms =
     | (Rec(tp1, body1), Rec(tp2, body2)) =>
       let (tp, body1, body2) =
         shared_binder(~apart=true, ctx, tp1, body1, tp2, body2);
+      /* What the two hand on that matters to neither tells nothing of them. */
+      let (body1, body2) = {
+        let (used1, used2) = (usage(ty1), usage(ty2));
+        let idle = i =>
+          !parameter_matters(used1, i) && !parameter_matters(used2, i);
+        let is_any =
+          List.existsi(used1.params, ~f=(i, _) => idle(i))
+          && List.length(used1.params) == List.length(used2.params);
+        switch (TPat.tyvar_of_utpat(tp)) {
+        | Some(name) when is_any => (
+            without_idle_arguments(~idle, name, body1),
+            without_idle_arguments(~idle, name, body2),
+          )
+        | Some(_)
+        | None => (body1, body2)
+        };
+      };
       let+ met =
         meet_within(
           ~work,

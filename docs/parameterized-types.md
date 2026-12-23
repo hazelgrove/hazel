@@ -649,6 +649,9 @@ Focused coverage lives in:
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
+- `test/statics/Test_Statics_ElabTypes.re` for the type of each expression's
+  elaboration, found again from the elaborated term, against what statics
+  records.
 - `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
   to type, over parameterized and recursive types with `?` in them.
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types

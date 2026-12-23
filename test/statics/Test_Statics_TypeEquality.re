@@ -324,6 +324,7 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
           true;
         | (Atom(l), Atom(r), Atom(m)) =>
           Atom.equal_cls(l, m) && Atom.equal_cls(r, m)
+        | (Var(l), Var(r), Var(m)) => TyVar.equal(l, m) && TyVar.equal(r, m)
         | (List(l), List(r), List(m)) => all([l], [r], [m])
         | (Arrow(l1, l2), Arrow(r1, r2), Arrow(m1, m2)) =>
           all([l1, l2], [r1, r2], [m1, m2])
@@ -706,13 +707,14 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 /* [always]: the types are of one family, where statics needs no limit, so that
    it finds what the reference does even where that gave up. [at_least]: an entry
    of a parameter counts as all of it (Typ.usage), so two types that are the same
-   can be told apart. */
+   can be told apart. [exactly]: the two are one type, which statics is to know. */
 let agrees =
     (
       ~speed_level=`Quick,
       ~count=100,
       ~always=false,
       ~at_least=false,
+      ~exactly=false,
       name,
       gen,
     ) =>
@@ -729,7 +731,26 @@ let agrees =
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
-        switch (reference(case), there, back) {
+        let same = reference(case);
+        /* The first says as much as the second if it is their meet. Statics can
+           miss that where the two are so at these arguments only. */
+        let precise = (l, r) => {
+          let written = Typ.is_more_precise(ctx, l, r);
+          if (Poly.equal(same, Same)
+              && !at_least
+              && (written || exactly)
+              && !Bool.equal(written, is_meet(ctx, l, r, l))) {
+            QCheck.Test.fail_reportf(
+              "%s is%s taken to be more precise than %s",
+              Typ.pretty_print(l),
+              written ? "" : " not",
+              Typ.pretty_print(r),
+            );
+          };
+        };
+        precise(left, right);
+        precise(right, left);
+        switch (same, there, back) {
         | (Differ, Some(_), _) =>
           QCheck.Test.fail_report("different types are taken for the same")
         | (Same, None, _) when !at_least =>
@@ -1197,6 +1218,46 @@ let tests = (
         );
       },
     ),
+    test_case("a type is as precise as itself, by any names", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T(a) = + D(?) + C((+ D(a) + C((+ D(a) + C(T(a)) + N)) + N)) + N in",
+            "T(Bool)",
+            "(+ D(?) + C((+ D(?) + C(T(?)) + N)) + N)",
+          ),
+          (
+            "type T(a) = + N + C(Bool) + D(T(T(?))) in type U(a) = + N + C(Bool) + D(U(U(Bool))) in",
+            "T(?)",
+            "U(?)",
+          ),
+        ],
+        ~f=((defs, left, right)) => {
+          let (ctx, left, right) =
+            pair_of(
+              Printf.sprintf(
+                "%s let x : (%s, %s) = ? in 0",
+                defs,
+                left,
+                right,
+              ),
+            );
+          let normal = Typ.normalize(ctx);
+          check(
+            bool,
+            "by name",
+            true,
+            Typ.is_more_precise(ctx, left, right),
+          );
+          check(
+            bool,
+            "written out",
+            true,
+            Typ.is_more_precise(ctx, normal(left), normal(right)),
+          );
+        },
+      )
+    ),
     /* A `?` that is written as something else is one in either order. */
     compared(
       "an application that is unknown",
@@ -1344,7 +1405,11 @@ let tests = (
         check(bool, "swapped", false, meet(h2, h1));
       },
     ),
-    agrees("one type written twice", two_definitions(~changes=false)),
+    agrees(
+      ~exactly=true,
+      "one type written twice",
+      two_definitions(~changes=false),
+    ),
     agrees(
       "one type written twice, and changed",
       two_definitions(~changes=true),
@@ -1366,6 +1431,7 @@ let tests = (
     ),
     agrees(
       ~always=true,
+      ~exactly=true,
       "a type written through others",
       one_written_through,
     ),
@@ -1387,6 +1453,7 @@ let tests = (
       ~speed_level=`Slow,
       ~count=1000,
       ~always=true,
+      ~exactly=true,
       "a type written through others, more",
       one_written_through,
     ),
@@ -1414,6 +1481,7 @@ let tests = (
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
+      ~exactly=true,
       "one type written twice, more",
       two_definitions(~changes=false),
     ),

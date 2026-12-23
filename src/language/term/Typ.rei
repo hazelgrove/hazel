@@ -443,11 +443,9 @@ let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;
 
-/**
-   * Determines if one type (`ty1`) is more precise than another type (`ty2`) within a given context (`ctx`).
-   *
-   * @return - `true` if `ty1` is more precise than `ty2`, otherwise `false`.
-   */
+/* Whether the first type says all that the second does: it is their meet. As
+   types, however the two are written. True is always right; two types that are
+   so only at the arguments they have can be missed. */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
 /* What [ty] is once it is seen through recursion: [ty] reduced to its head and

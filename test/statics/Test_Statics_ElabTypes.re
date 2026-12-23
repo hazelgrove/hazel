@@ -31,10 +31,12 @@ let head = (ty: Typ.t): Typ.term =>
   |> Option.value(~default=ty)
   |> Typ.term_of;
 
-let agree = (a: Typ.t, b: Typ.t): bool =>
-  Typ.fast_equal(a, b)
-  || Typ.is_more_precise(Ctx.empty, a, b)
-  && Typ.is_more_precise(Ctx.empty, b, a);
+/* Whether [a] says all that [b] does, and whether they say the same. Where
+   statics says so it is so; where it does not see it, the check of
+   Test_Statics_TypeEquality can, which looks at the types as far as they go. */
+let at_least = (a: Typ.t, b: Typ.t): bool =>
+  Typ.is_more_precise(Ctx.empty, a, b) || is_meet(Ctx.empty, a, b, a);
+let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
@@ -184,8 +186,7 @@ let rec type_of =
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         switch (arg_ty) {
-        | Some(ty) when !Typ.is_more_precise(Ctx.empty, ty, ty_in) =>
-          at(e, Types([ty, ty_in]))
+        | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
         | Some(_)
         | None => ()
         };
@@ -289,11 +290,7 @@ let differing =
           | None => ()
           | Some(Types(types)) => differ(types)
           | Some(Type(ty)) =>
-            if (!(
-                  exactly
-                    ? agree(ty, recorded)
-                    : Typ.is_more_precise(Ctx.empty, ty, recorded)
-                )) {
+            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))) {
               differ([ty]);
             }
           };

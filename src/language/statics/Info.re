@@ -13,7 +13,10 @@ open OptUtil.Syntax;
    elab_syn_ty, or ana where that is inconsistent with ana. The
    inconsistency is marked here and goes no further up. Where ana agrees
    with it but says more (a hole expected to be an Int), elab_syn_ty stays as
-   the rule built it: the elaboration is not ascribed for that.
+   the rule built it: the elaboration is not ascribed for that. Only a
+   constructor settles on that type, and is ascribed it. So elab_syn_ty is
+   never more than the elaboration has (see `add` in Statics.re, and
+   test/statics/Test_Statics_ElabTypes.re).
 
    A pattern has ana and syn_ty too, syn_ty being what it demands on its own.
    Its ty is the type of the value it matches: the type its rule builds from
