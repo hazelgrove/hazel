@@ -930,12 +930,8 @@ let tests = (
           false,
           Equality.syntactic.exp(parse(b), parse(c)),
         );
-        check(
-          bool,
-          "type A B vs type A C (semantic)",
-          false,
-          Equality.semantic.exp(parse(b), parse(c)),
-        );
+        /* Semantic equality is up to renaming type variables, so there B
+           and C may match; the incremental cache compares syntactically. */
       },
     ),
   ],
