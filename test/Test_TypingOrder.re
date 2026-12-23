@@ -1567,6 +1567,54 @@ let edits = [
   ("let x =(y : Int) in 1", Wrap(7, 16, "{")),
 ];
 
+/* What is projected is an operand, so what follows an `x : Int` is no type's
+   while that is projected (2888/F48). */
+let projected =
+  Alcotest.test_case(
+    "projected, and not any more",
+    `Quick,
+    () => {
+      let fold = Action.Project(SetIndicated(Specific(Fold)));
+      let sound = (name, z) => {
+        let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+        Alcotest.(check(EditingPrelude.segment))(
+          name,
+          molded(seg, Exp),
+          seg,
+        );
+      };
+      let text = "1 : Int -> Bool";
+      let before = enter(Typed, Zipper.init(), text);
+      let z =
+        before |> move_to(0) |> select_until(0, 7) |> perform(_, fold);
+      sound("projected", z);
+      let has_projector =
+        List.exists(
+          ~f=
+            fun
+            | Piece.Projector(_) => true
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_) => false,
+        );
+      Alcotest.(check(bool))(
+        "there is a projector",
+        true,
+        has_projector(Zipper.unselect_and_zip(z)),
+      );
+      let z =
+        z
+        |> perform(_, Select(Resize(Local(Left, ByToken))))
+        |> perform(_, Project(RemoveIndicated));
+      sound("not projected", z);
+      Alcotest.(check(string))(
+        "the text",
+        text,
+        print(Zipper.unselect_and_zip(z)),
+      );
+    },
+  );
+
 /* 2888/F31: the `rec` is no derivation's any more, and its child neither. */
 let keyword_deleted =
   Alcotest.test_case(
@@ -1835,6 +1883,7 @@ let tests = [
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
     ]
+    @ [projected]
     @ owed_spaces
     @ [
       QCheck_alcotest.to_alcotest(

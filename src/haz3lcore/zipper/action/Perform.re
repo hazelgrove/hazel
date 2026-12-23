@@ -58,8 +58,8 @@ let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
   };
 };
 
-let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
-  ProjectorPerform.insert_text_in_string(z, text, ~elaborated)
+let text_in_string = (~elaborated, ~root, z: Zipper.t, text: string) =>
+  ProjectorPerform.insert_text_in_string(z, text, ~elaborated, ~root)
   |> Option.map(~f=((z, id, offset)) => {
        FocusEffect.schedule_textarea(id, offset);
        z;
@@ -367,7 +367,7 @@ let rec go =
       z,
     )
     |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
+         ~f=Introduce.introduce(~root, Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
@@ -376,11 +376,11 @@ let rec go =
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
     String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
-    |> text_in_string(~elaborated=statics.elaborated, z)
+    |> text_in_string(~elaborated=statics.elaborated, ~root, z)
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=statics.elaborated, z, char)
+    text_in_string(~elaborated=statics.elaborated, ~root, z, char)
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);

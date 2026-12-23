@@ -768,7 +768,7 @@ let go =
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
-  let z = Triggers.insert(~ci, z);
+  let z = Triggers.insert(~ci, z, ~root);
   switch (z.caret) {
   /* What was wrapped is still selected, and settled (wrap_balanced). */
   | _ when !Selection.is_empty(z.selection) => z

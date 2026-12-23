@@ -1176,7 +1176,13 @@ module Local = {
                       seg,
                     );
                   did_change
-                    ? Zipper.replace_selection(focus, new_seg, z_sel') : new_z;
+                    ? Zipper.replace_and_select(
+                        focus,
+                        new_seg,
+                        z_sel',
+                        ~root=Sort.Exp,
+                      )
+                    : new_z;
                 };
               }) {
               | Failure(_) => new_z

@@ -19,6 +19,8 @@ let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: (t, ~root: Sort.t) => t;
 let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
+/* Only shows or selects the segment: to edit, replace_selected and
+ * replace_and_select settle what is around it too. */
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
 let grow_selection_raw: t => option(t);
@@ -44,6 +46,14 @@ let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
 let insert_segment: (~d: Util.Direction.t=?, t, Segment.t, ~root: Sort.t) => t;
+/* Like insert_segment, for text that comes from elsewhere: its delimiters can
+ * be those that a form around it waits for. */
+let paste_segment: (t, Segment.t, ~root: Sort.t) => t;
+/* Put a segment in place of what is selected, with the caret on the given
+ * side of it, and what is around it molded for it. */
+let replace_selected: (Util.Direction.t, Segment.t, t, ~root: Sort.t) => t;
+/* The same, with the segment selected after. */
+let replace_and_select: (Util.Direction.t, Segment.t, t, ~root: Sort.t) => t;
 let adj_pos: (Util.Direction.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t, ~root: Sort.t) => t;

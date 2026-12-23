@@ -51,7 +51,8 @@ let introduction_test = (before: string, expected: string) => {
         Builtins.ctx_init(Some(Operators.default_mode)),
         exp,
       );
-    let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+    let+ zip =
+      Introduce.introduce(Indicated.ci_of(zip, statics), zip, ~root=Exp);
     Printer.of_zipper(~holes="?", zip);
   };
 

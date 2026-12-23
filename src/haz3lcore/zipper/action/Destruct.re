@@ -277,7 +277,7 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
 
 let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
-  switch (Triggers.destruct(z)) {
+  switch (Triggers.destruct(z, ~root)) {
   | Some(z) => Some(z)
   | None =>
     switch (chunk) {

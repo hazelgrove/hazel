@@ -495,6 +495,8 @@ let normalize_and_destroy_selection = (z: t, ~root): t =>
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
 
+/* Only shows or selects `segment`: to edit, replace_selected and
+ * replace_and_select settle what is around it too. */
 let replace_selection = (focus, segment, z: t): t => {
   ...z,
   selection: Selection.mk(~focus, segment),
@@ -792,6 +794,44 @@ let put = (seg: Segment.t, z: t, ~root): t =>
 let insert_segment = (~d=Direction.Right, z: t, seg: Segment.t, ~root): t =>
   put(seg, z, ~root) |> remold_regrout(d, ~root);
 
+/* Like insert_segment, for text that comes from elsewhere: its delimiters can
+ * be those that a form around it waits for. New holes go left of the caret,
+ * where typing the text would put them. */
+let paste_segment = (z: t, seg: Segment.t, ~root): t =>
+  insert_segment(~d=Left, z, seg, ~root)
+  |> rescan_reassemble(~with_parent=true, Left, ~root);
+
+/* Put `seg` in place of what is selected, with the caret on its `d` side. */
+let replace_selected = (d: Direction.t, seg: Segment.t, z: t, ~root): t =>
+  {
+    ...z,
+    caret: Outer,
+  }
+  |> replace_selection(d, seg)
+  |> unselect_to(~edit=edited(z, ~root), d)
+  |> remold_regrout(d, ~root);
+
+/* Like replace_selected, with `seg` selected after. It is molded for its place
+ * and what follows for what is before it now, which selecting it with
+ * replace_selection does not do. */
+let replace_and_select = (d: Direction.t, seg: Segment.t, z: t, ~root): t => {
+  let z = replace_selected(Left, seg, z, ~root);
+  let (l, r) = z.relatives.siblings;
+  let is_last = p =>
+    Option.exists(List.last(seg), ~f=last =>
+      Id.equal(Piece.id(p), Piece.id(last))
+    );
+  switch (List.findi(r, ~f=(_, p) => is_last(p))) {
+  | None => z
+  | Some((i, _)) =>
+    let (content, r) = List.split_n(r, i + 1);
+    {
+      ...update_siblings(_ => (l, r), z),
+      selection: Selection.mk(~focus=d, content),
+    };
+  };
+};
+
 let adj_pos = (d: Direction.t, z: t): t =>
   switch (d) {
   | Left => z
@@ -817,7 +857,8 @@ let put_down_core = (seg: Segment.t, z: t, ~root): t => {
 /* Like put_down_core but skips Relatives.reassemble.
  * Used for Inner-caret edits where the replaced token would
  * otherwise be absorbed back into an ancestor tile during
- * reassembly, leaving the caret pointing at the wrong piece. */
+ * reassembly, leaving the caret pointing at the wrong piece.
+ * So the caller settles it: Insert.go once the caret can stand outside. */
 let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
   let z = z |> replace_selection(Right, seg);
   let relatives =

@@ -299,12 +299,7 @@ let fast_paste =
          lands BEFORE any grout a body-less fragment opens (matching the
          typing path), not after it. */
       Ok(
-        Zipper.rescan_reassemble(
-          ~with_parent=true,
-          Left,
-          Zipper.insert_segment(~d=Left, z, segment, ~root),
-          ~root,
-        )
+        Zipper.paste_segment(z, segment, ~root)
         |> Triggers.apply_refractors(refractors),
       )
     }
