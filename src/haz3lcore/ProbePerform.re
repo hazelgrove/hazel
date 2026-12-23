@@ -25,8 +25,8 @@ let set_pending_probe =
     )
   };
 
-/* Automatic focus paths (ephemeral capture, post-edit alignment, stale-cursor
- * fallback) are honored only in auto mode; pinning switches to manual and
+/* Automatic focus paths (ephemeral capture, post-edit alignment, replacing a
+ * dead focus) are honored only in auto mode; pinning switches to manual and
  * suppresses them. New automatic paths MUST gate on `auto_focus(z)`. */
 let auto_focus = (z: Zipper.t): bool =>
   Option.is_none(z.refractors.sample_focus.pinned_stack);

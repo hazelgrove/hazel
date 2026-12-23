@@ -95,19 +95,18 @@ module Update = {
     };
   };
 
-  /* Whether the result's dynamics are the current program's, so a focus
-     request can resolve on them: no re-run is pending or streaming (with the
-     worker, the result stays pending until it answers, keeping the old
-     dynamics), and no deferred statics refresh, which would start one, is
-     waiting. */
-  let dynamics_current = (~statics_mode: StaticsMode.t, result): bool => {
+  /* The run that the result's dynamics come from, for the program as it now
+     is: a deferred statics refresh, which would start another, may be
+     waiting. (With the worker, the result stays pending until it answers,
+     keeping the old dynamics.) */
+  let run = (~statics_mode: StaticsMode.t, result): Language.Dynamics.run => {
     let statics_waiting =
       switch (statics_mode) {
       | Defer => true
       | Normal
       | Force => CodeWithStatics.StaticsDebounce.pending()
       };
-    !statics_waiting && !EvalResult.Model.eval_is_pending(result);
+    statics_waiting ? Unsettled : EvalResult.Model.run(result);
   };
 
   let calculate =
@@ -134,11 +133,11 @@ module Update = {
         ~dynamics=EvalResult.Model.dynamics(result),
         /* A forced refresh recomputes statics in this pass, which may start
            a re-run: like an edit's pass, it leaves requests to the second. */
-        ~dynamics_current=
+        ~run=
           switch (statics_mode) {
-          | Normal => dynamics_current(~statics_mode, result)
+          | Normal => run(~statics_mode, result)
           | Defer
-          | Force => false
+          | Force => Unsettled
           },
         ~is_dynamic_term=false,
         editor,
@@ -166,7 +165,13 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    let current = dynamics_current(~statics_mode, result);
+    let run = run(~statics_mode, result);
+    let settled =
+      switch (run) {
+      | Unsettled => false
+      | Stopped
+      | Finished => true
+      };
     /* Second pass: if there's a pending focus, a pending_probe_cursor the
        current dynamics can resolve, or dynamics changed since the first pass */
     let has_pending_focus =
@@ -178,7 +183,7 @@ module Update = {
         editor.editor.state.zipper.refractors.pending_probe_cursor,
       );
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor && current || dynamics_changed;
+      has_pending_focus || has_pending_cursor && settled || dynamics_changed;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */
@@ -189,7 +194,7 @@ module Update = {
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
-          ~dynamics_current=current,
+          ~run,
           ~is_dynamic_term=false,
           editor,
         );

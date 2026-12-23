@@ -411,6 +411,26 @@ module Focus = {
     };
   };
 
+  /* The call the focus is on: the clicked call, when a call was clicked
+   * where it is called (its frame is then just below where you are), else
+   * where you are. Empty at the top level. */
+  let focused_call = (cursor: t): CallStack.t => {
+    let eff = effective_stack(cursor);
+    let one_deeper =
+      List.drop(
+        cursor.call_stack,
+        List.length(cursor.call_stack) - List.length(eff) - 1,
+      );
+    switch (cursor.anchor, one_deeper) {
+    | (Some(anchor), [frame, ...callers])
+        when
+          List.length(callers) == List.length(eff)
+          && Id.equal(anchor.probe_id, frame.id)
+          && CallStack.equal(anchor.stack, callers) => one_deeper
+    | (Some(_) | None, _) => eff
+    };
+  };
+
   /* Relative call-stack depth between two samples */
   type relative_level =
     | Above(int)

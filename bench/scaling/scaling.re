@@ -191,7 +191,7 @@ let calculate = (~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
-    ~dynamics_current=true,
+    ~run=Unsettled,
     statics,
     Id.Map.empty,
     model,

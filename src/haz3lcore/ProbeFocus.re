@@ -1,6 +1,23 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
  * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics. */
+ * sample-focus resolution/alignment against the latest dynamics.
+ *
+ * THE LIFE OF A FOCUS (Refractors.sample_focus)
+ *
+ * Set by
+ *   - a click on a sample, the arrow keys, the focus bar, Step into
+ *   - a request (Refractors.pending_probe_cursor), when it is resolved
+ * Ends when
+ *   - a finished run has no sample of the focused call (drop_dead_focus).
+ *     The caret's line then requests a new one. Under a pin, the pinned call
+ *     becomes the focus instead.
+ *   - no probes are left, or the probes are cleared
+ * Calls remembered deeper on its path end the same way, one by one.
+ *
+ * Only a finished run of the program as it now is (Dynamics.run) ends a
+ * focus: not one that stopped, is running or is yet to start, nor the pass of
+ * an edit, whose samples are from before it. Undo restores the editor's whole
+ * state, so the focus comes back with the text. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -18,69 +35,6 @@ let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =
       z';
     }
   };
-
-let cursor_is_aligned_uncached =
-    (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
-  let cursor = z.refractors.sample_focus;
-  if (List.is_empty(cursor.call_stack)) {
-    true;
-  } else {
-    let all_probe_ids =
-      List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
-      @ List.map(~f=fst, z.refractors.manuals);
-    List.exists(
-      ~f=
-        id =>
-          switch (Dynamics.Map.lookup(id, dynamics)) {
-          | Some([_, ..._] as samples) =>
-            Option.is_some(
-              Sample.Selection.most_aligned_index(
-                ~ap_id=None,
-                ~below=
-                  Sample.Selection.below_of(~cursor, ~probe_id=id, dynamics),
-                cursor,
-                samples,
-              ),
-            )
-          | _ => false
-          },
-      all_probe_ids,
-    );
-  };
-};
-
-/* Memoize the O(probes x samples) verdict on physical identity (runs every Editor.calculate incl. caret moves; inputs ref-stable). */
-let cia_key:
-  ref(
-    option(
-      (
-        Dynamics.Map.t,
-        Id.Map.t(Refractors.entry),
-        list((Id.t, Refractors.entry)),
-        Sample.Focus.t,
-        bool,
-      ),
-    ),
-  ) =
-  ref(None);
-
-let cursor_is_aligned = (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
-  let cursor = z.refractors.sample_focus;
-  let ephemerals = z.refractors.multis.ephemerals;
-  let manuals = z.refractors.manuals;
-  switch (cia_key^) {
-  | Some((d, e, m, c, verdict))
-      when
-        phys_equal(d, dynamics)
-        && phys_equal(e, ephemerals)
-        && phys_equal(m, manuals)
-        && Sample.Focus.equal(c, cursor) => verdict
-  | _ =>
-    let verdict = cursor_is_aligned_uncached(~dynamics, z);
-    cia_key := Some((dynamics, ephemerals, manuals, cursor, verdict));
-    verdict;
-  };
-};
 
 let caret_nearest_ephemeral =
     (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
@@ -134,10 +88,9 @@ let shows_aligned_sample =
     ),
   );
 
-/* No focus at all: nothing has been selected or captured yet. Then no line
- * shows ⊖, but each shows its own first sample, possibly from different
- * calls, so an automatic request sets a focus rather than only filling
- * gaps. */
+/* No focus at all: nothing has been selected or captured yet, or the focused
+ * call is gone. The lines then share the choice made from the top level, and
+ * an automatic request sets a focus rather than only filling gaps. */
 let has_focus = (z: Zipper.t): bool =>
   Option.is_some(z.refractors.sample_focus.anchor)
   || !List.is_empty(z.refractors.sample_focus.call_stack);
@@ -150,15 +103,13 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
     }
   );
 
-/* Case 1: a pending request → its first probe with samples, caret-nearest
+/* A pending request → its first probe with samples, caret-nearest
  * first. Automatic requests (Refractors.pending_probe_cursor) move the focus
  * only to fill a gap: when that probe already shows an aligned sample, nothing
  * moves, unless there is no focus at all, which they then set. The
  * caret-nearest probe is automatic even when injected into an explicit
- * request, which then falls through to its own probes. Case 2: no
- * pending but the cursor went stale (structural edit) → caret-nearest probe.
- * A pin skips case 2 (preserve pinned context) and drops automatic requests,
- * but still resolves explicit ones. */
+ * request, which then falls through to its own probes. A pin drops automatic
+ * requests, but still resolves explicit ones. */
 let resolve_pending_probe_cursor =
     (
       ~dynamics: Dynamics.Map.t,
@@ -177,27 +128,9 @@ let resolve_pending_probe_cursor =
       clear_pending_probe_cursor(z)
     | _ => z
     };
-  let request =
-    switch (z.refractors.pending_probe_cursor) {
-    | Some({ ids, kind }) => Some((ids, kind))
-    | None =>
-      if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
-        None;
-      } else {
-        /* Nothing is aligned, so there is always a gap to fill. */
-        let all_ids =
-          List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
-          @ List.map(~f=fst, z.refractors.manuals);
-        switch (all_ids) {
-        | [] => None
-        | _ => Some((all_ids, Explicit))
-        };
-      }
-    };
-
-  switch (request) {
+  switch (z.refractors.pending_probe_cursor) {
   | None => z
-  | Some((ids, kind: Refractors.request_kind)) =>
+  | Some({ ids, kind }) =>
     /* Prioritize caret-nearest probe; each candidate carries its own
      * kind (the caret's, injected, fills a gap only). */
     let tag = id => (id, kind);
@@ -294,15 +227,10 @@ let resolve_pending_probe_cursor =
   };
 };
 
-/* When grout ID preservation keeps the same id across a structural edit,
- * add_ids_from_multi_term won't set pending_probe_cursor; align to the
- * caret-nearest ephemeral instead. Indicated.index gives a piece id, ephemerals
- * key on term ids — try a direct match, then fall back to spatial proximity.
- * Automatic: the edited line moves the focus only if it shows ⊖. */
-let align_to_indicated_probe =
-    (~is_edited: bool, ~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  if (!is_edited
-      || Option.is_some(z.refractors.pending_probe_cursor)
+/* The usual automatic request, for the caret's line, unless another is
+ * pending. */
+let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  if (Option.is_some(z.refractors.pending_probe_cursor)
       || !ProbePerform.auto_focus(z)) {
     z;
   } else {
@@ -312,54 +240,159 @@ let align_to_indicated_probe =
     };
   };
 
+/* When grout ID preservation keeps the same id across a structural edit,
+ * add_ids_from_multi_term won't set pending_probe_cursor; align to the
+ * caret-nearest ephemeral instead. Indicated.index gives a piece id, ephemerals
+ * key on term ids — try a direct match, then fall back to spatial proximity.
+ * Automatic: the edited line moves the focus only if it shows ⊖. */
+let align_to_indicated_probe =
+    (~is_edited: bool, ~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  is_edited ? request_caret_line(~syntax, z) : z;
+
+/* Whether the samples show that this call ran: one was taken in it or
+ * beneath it, or is of its result where it is called. Judged on eval RESULTS,
+ * not statics: stacks contain library (builtin) frame ids absent from UI
+ * statics, and samples and stacks both come from the worker. */
+let is_sampled = (~dynamics: Dynamics.Map.t, call: CallStack.t): bool => {
+  let ids = CallStack.ids_of_stack(call);
+  let is_result = (s: Sample.t, s_ids) =>
+    switch (ids) {
+    | [call_site, ...callers] =>
+      Id.equal(s.syntax_id, call_site)
+      && List.equal(Id.equal, s_ids, callers)
+    | [] => false
+    };
+  Id.Map.exists(dynamics, ~f=samples =>
+    List.exists(
+      samples,
+      ~f=(s: Sample.t) => {
+        let s_ids = CallStack.ids_of_stack(s.call_stack);
+        List.is_suffix(s_ids, ~suffix=ids, ~equal=Id.equal)
+        || is_result(s, s_ids);
+      },
+    )
+  );
+};
+
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
- * auto_focus. Checked against eval RESULTS, not statics: pinned stacks contain
- * library (builtin) frame ids absent from UI statics, and samples+pins both
- * come from the worker. Skipped on empty dynamics. */
+ * auto_focus. Skipped on empty dynamics. */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   SampleFocusPerform.update_pinned_call(z, p =>
     switch (p) {
-    | Some(stack) when !Id.Map.is_empty(dynamics) =>
-      let pinned_ids = CallStack.ids_of_stack(stack);
-      let (head_id, tail_ids) =
-        switch (pinned_ids) {
-        | [hd, ...tl] => (Some(hd), tl)
-        | [] => (None, [])
-        };
-      let alive = (s: Sample.t) => {
-        let s_ids = CallStack.ids_of_stack(s.call_stack);
-        List.is_suffix(s_ids, ~suffix=pinned_ids, ~equal=Id.equal)
-        || Option.equal(Id.equal, Some(s.syntax_id), head_id)
-        && List.equal(Id.equal, s_ids, tail_ids);
-      };
-      Id.Map.exists(dynamics, ~f=samples => List.exists(~f=alive, samples))
-        ? Some(stack) : None;
-    | x => x
+    | Some(stack)
+        when !Id.Map.is_empty(dynamics) && !is_sampled(~dynamics, stack) =>
+      None
+    | Some(_)
+    | None => p
     }
   );
 
-/* Focus requests resolve only on dynamics of the program as it now is: not
- * in an edit's pass, which runs on the dynamics from before the edit, and not
- * while `dynamics_current` is false (a re-run is pending or streaming, or the
- * statics it waits on are deferred). The request waits for a later pass. */
-let resolve_when_current =
+/* The outer part of a path whose calls all ran. Memoized on physical
+ * identity: every pass asks, caret moves included, and the inputs are
+ * ref-stable. */
+let sampled_path_memo:
+  ref(option((Dynamics.Map.t, CallStack.t, CallStack.t))) =
+  ref(None);
+let sampled_path = (~dynamics: Dynamics.Map.t, path: CallStack.t): CallStack.t =>
+  switch (sampled_path_memo^) {
+  | Some((d, p, sampled))
+      when phys_equal(d, dynamics) && phys_equal(p, path) => sampled
+  | Some(_)
+  | None =>
+    /* a call that ran was called, so the first hit from the inside is it */
+    let rec outer_part = (call: CallStack.t) =>
+      switch (call) {
+      | [] => []
+      | [_, ..._] when is_sampled(~dynamics, call) => call
+      | [_, ...callers] => outer_part(callers)
+      };
+    let sampled = outer_part(path);
+    sampled_path_memo := Some((dynamics, path, sampled));
+    sampled;
+  };
+
+/* See THE LIFE OF A FOCUS, above. A call that is gone must also leave the
+ * remembered part of the path: calls on the path count as shown, so its
+ * function's lines would all show ⊖. */
+let drop_dead_focus =
+    (~dynamics: Dynamics.Map.t, ~syntax: CachedSyntax.t, z: Zipper.t)
+    : Zipper.t => {
+  let focus = z.refractors.sample_focus;
+  let path = sampled_path(~dynamics, focus.call_stack);
+  let n_path = List.length(path);
+  if (n_path == List.length(focus.call_stack)) {
+    z;
+  } else {
+    let kept: Sample.Focus.t =
+      if (n_path >= List.length(Sample.Focus.focused_call(focus))) {
+        let anchored =
+          Option.exists(focus.anchor, ~f=anchor =>
+            List.is_suffix(
+              path,
+              ~suffix=anchor.stack,
+              ~equal=CallStack.equal_frame,
+            )
+          );
+        let focus = {
+          ...focus,
+          call_stack: path,
+        };
+        anchored
+          ? focus
+          : {
+            ...focus,
+            anchor: None,
+            time: None,
+            step_range: None,
+          };
+      } else {
+        let none = {
+          ...Sample.Focus.init,
+          pending_focus: focus.pending_focus,
+        };
+        switch (focus.pinned_stack) {
+        | None => none
+        /* as Step into leaves it */
+        | Some(pinned) => {
+            ...none,
+            call_stack: pinned,
+            index: List.length(pinned) - 1,
+            pinned_stack: Some(pinned),
+          }
+        };
+      };
+    let z = SampleFocusPerform.update(z, _ => kept);
+    has_focus(z) ? z : request_caret_line(~syntax, z);
+  };
+};
+
+/* What only the samples of the program as it now is can decide: whether the
+ * focus still stands, and focus requests. An edit's own pass runs on the
+ * dynamics from before the edit, so its request waits for a later pass, as it
+ * does while the run is Unsettled. */
+let settle =
     (
       ~is_edited: bool,
-      ~dynamics_current: bool,
+      ~run: Dynamics.run,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
     )
-    : Zipper.t =>
-  is_edited || !dynamics_current
-    ? z : resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map, z);
+    : Zipper.t => {
+  let resolve = resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map);
+  switch (is_edited ? Dynamics.Unsettled : run) {
+  | Unsettled => z
+  | Stopped => resolve(z)
+  | Finished => z |> drop_dead_focus(~dynamics, ~syntax) |> resolve
+  };
+};
 
 let editor_effects =
     (
       ~is_edited: bool,
-      ~dynamics_current: bool,
+      ~run: Dynamics.run,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
@@ -372,11 +405,5 @@ let editor_effects =
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> resolve_when_current(
-       ~is_edited,
-       ~dynamics_current,
-       ~dynamics,
-       ~syntax,
-       ~info_map,
-     )
+  |> settle(~is_edited, ~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

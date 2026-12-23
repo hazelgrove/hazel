@@ -113,6 +113,9 @@ module Focus: {
   /* effective_stack, or the pinned call when that is deeper on the
      sightline. */
   let shown_stack: t => CallStack.t;
+  /* effective_stack, or the clicked call when a call was clicked where it is
+     called. */
+  let focused_call: t => CallStack.t;
   type relative_level =
     | Above(int)
     | Below(int)

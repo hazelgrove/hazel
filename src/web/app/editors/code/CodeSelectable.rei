@@ -17,7 +17,7 @@ module Update: {
       ~ctx: Language.Ctx.t=?,
       ~stitch: Language.Exp.t => Language.Exp.t,
       ~dynamics: Language.Dynamics.Map.t,
-      ~dynamics_current: bool,
+      ~run: Language.Dynamics.run,
       ~is_dynamic_term: bool,
       ~ana: Language.Typ.t=?,
       CodeWithStatics.Model.t

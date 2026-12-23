@@ -52,7 +52,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
-      ~dynamics_current: bool,
+      ~run: Language.Dynamics.run,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

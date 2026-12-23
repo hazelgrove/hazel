@@ -818,7 +818,7 @@ and Stepper: {
         ~is_edited,
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
         ~dynamics=Dynamics.Map.empty,
-        ~dynamics_current=true,
+        ~run=Unsettled,
         ~ana=Calc.get_value(ana),
         ~stitch=_ => Calc.get_value(expr),
         Calc.get_value(editor),

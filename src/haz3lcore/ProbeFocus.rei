@@ -7,13 +7,13 @@ let resolve_pending_probe_cursor:
     Zipper.t
   ) =>
   Zipper.t;
-/* resolve_pending_probe_cursor, unless the dynamics are not the current
-   program's: in an edit's own pass, or while `dynamics_current` is false.
-   The request then waits for a later pass. */
-let resolve_when_current:
+/* Drops a focus whose call has no sample in a finished run, and resolves
+   focus requests; neither in an edit's own pass, or while the run is
+   Unsettled, when the dynamics are not the current program's. */
+let settle:
   (
     ~is_edited: bool,
-    ~dynamics_current: bool,
+    ~run: Language.Dynamics.run,
     ~dynamics: Language.Dynamics.Map.t,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
@@ -24,7 +24,7 @@ let drop_dead_pin: (~dynamics: Language.Dynamics.Map.t, Zipper.t) => Zipper.t;
 let editor_effects:
   (
     ~is_edited: bool,
-    ~dynamics_current: bool,
+    ~run: Language.Dynamics.run,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     ~dynamics: Language.Dynamics.Map.t,

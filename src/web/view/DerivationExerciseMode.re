@@ -443,11 +443,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~dynamics_current=
-            CellEditor.Update.dynamics_current(
-              ~statics_mode=Normal,
-              cell.result,
-            ),
+          ~run=CellEditor.Update.run(~statics_mode=Normal, cell.result),
           cell.editor.statics,
           cell.editor.dynamics,
         );

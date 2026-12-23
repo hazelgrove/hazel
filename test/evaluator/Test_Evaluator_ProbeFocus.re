@@ -166,7 +166,7 @@ let effects =
     : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     ~is_edited,
-    ~dynamics_current=true,
+    ~run=Finished,
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
     ~dynamics,
@@ -273,6 +273,17 @@ let fact_let_1 = {|let fact = fun x ->
 in
 fact(1)|};
 
+/* rows: 0 y, 1 y * 2, 3 x, 4 g(x), 5 g(x + 1), 7 f(3), 8 f(5) */
+let two_calls_in_f = {|let g(y: Int): Int =
+  y * 2
+in
+let f(x: Int): Int =
+  g(x);
+  g(x + 1)
+in
+f(3);
+f(5)|};
+
 /* The stack focus bar's click on its i-th entry from the outer end. */
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
@@ -280,9 +291,16 @@ let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
 /* A cell evaluated as on the page: calculate queues a worker request,
    which `deliver` answers as the worker would. */
 let cell_calculate =
-    (~is_edited, ~statics_mode=Web.StaticsMode.Normal, ~queued, cell) =>
+    (
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+      ~is_edited,
+      ~statics_mode=Web.StaticsMode.Normal,
+      ~queued,
+      cell,
+    ) =>
   Web.CellEditor.Update.calculate(
     ~settings=CoreSettings.on,
+    ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
     ~queue_worker=Some(request => queued := [request, ...queued^]),
@@ -290,12 +308,22 @@ let cell_calculate =
     cell,
   );
 
+let last_request = (~queued): WorkerServer.Request.value =>
+  switch (queued^) {
+  | [request, ..._] => request
+  | [] => fail("no evaluation was requested")
+  };
+
+let on_result = (action, cell: Web.CellEditor.Model.t) =>
+  Web.CellEditor.Update.update(
+    ~settings=Web.Settings.Model.init,
+    ResultAction(action),
+    cell,
+  ).
+    model;
+
 let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
-  let request =
-    switch (queued^) {
-    | [request, ..._] => request
-    | [] => fail("no evaluation was requested")
-    };
+  let request = last_request(~queued);
   queued := [];
   let result: ProgramResult.t(ProgramResult.inner) =
     switch (WorkerServer.evaluate_sync(request)) {
@@ -306,12 +334,7 @@ let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
       })
     | Error(e) => ResultFail(e)
     };
-  Web.CellEditor.Update.update(
-    ~settings=Web.Settings.Model.init,
-    ResultAction(UpdateResult(result)),
-    cell,
-  ).
-    model;
+  on_result(UpdateResult(result), cell);
 };
 
 let cell_zipper = (cell: Web.CellEditor.Model.t) =>
@@ -325,13 +348,159 @@ let request_waits = (msg, cell) =>
     Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
   );
 
+/* Requests also wait for debounced statics, which an earlier test may have
+   left pending: its timer can't fire while the suite runs. */
+let settle_statics = () => {
+  Web.CodeWithStatics.StaticsDebounce.timer_id := None;
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+};
+
+/* A cell under Auto Probe, driven by the actions and results that the page
+   sends it. */
+module Live = {
+  type t = {
+    queued: ref(list(WorkerServer.Request.value)),
+    cell: Web.CellEditor.Model.t,
+  };
+
+  let calculate = (~is_edited, { queued, cell }) => {
+    queued,
+    cell: cell_calculate(~autoprobe_mode=All, ~is_edited, ~queued, cell),
+  };
+
+  /* a pass in which nothing changes, or a result comes in */
+  let pass = calculate(~is_edited=false);
+
+  let finish = ({ queued, cell }) =>
+    pass({
+      queued,
+      cell: deliver(~queued, cell),
+    });
+
+  /* the worker's first `steps` steps, streamed */
+  let stream = (~steps, { queued, cell }) => {
+    let request = last_request(~queued);
+    let evaluation =
+      Evaluator.start_yielding_evaluation(
+        ~eval_info=request.eval_info_map,
+        ~env=Builtins.env_init,
+        request.expr,
+      );
+    ignore(Evaluator.run_yielding_slice(~step_budget=steps, evaluation));
+    let update = Evaluator.drain_streaming_outbox(evaluation);
+    pass({
+      queued,
+      cell: on_result(UpdateStreamingEval(update), cell),
+    });
+  };
+
+  let time_out = ({ queued, cell }) => {
+    queued := [];
+    pass({
+      queued,
+      cell: on_result(UpdateResult(ResultFail(Timeout)), cell),
+    });
+  };
+
+  let act = (action: Haz3lcore.Action.t, { queued, cell }) =>
+    calculate(
+      ~is_edited=Haz3lcore.Action.is_edit(action),
+      {
+        queued,
+        cell:
+          Web.CellEditor.Update.update(
+            ~settings=Web.Settings.Model.init,
+            MainEditor(Perform(action)),
+            cell,
+          ).
+            model,
+      },
+    );
+
+  let load = (code: string): t => {
+    settle_statics();
+    let z =
+      switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
+      | Some(z) => z
+      | None => fail("Failed to parse: " ++ code)
+      };
+    calculate(
+      ~is_edited=true,
+      {
+        queued: ref([]),
+        cell:
+          Web.CellEditor.Model.mk(Haz3lcore.Editor.Model.mk(~root=Exp, z)),
+      },
+    )
+    |> finish;
+  };
+
+  let point = (row, col): Util.Point.t => {
+    row,
+    col,
+  };
+
+  /* Select columns of a row, delete them, then type. */
+  let retype = (~row, ~from, ~until, text, t) => {
+    let t =
+      t
+      |> act(Select(PointToPoint((point(row, from), point(row, until)))))
+      |> act(Destruct(Local(Left, ByChar)));
+    String.to_list(text)
+    |> List.fold(~init=t, ~f=(t, c) => act(Insert(String.of_char(c)), t));
+  };
+
+  let caret_to = (row, col) => act(Move(Point(point(row, col), None)));
+
+  let editor = ({ cell, _ }): editor => {
+    z: cell_zipper(cell),
+    syntax: cell.editor.editor.syntax,
+    info_map: cell.editor.statics.info_map,
+    dynamics: Web.EvalResult.Model.dynamics(cell.result),
+  };
+
+  let click = (row, k, t) => {
+    let ed = editor(t);
+    let id = probe_on_row(ed, row);
+    act(
+      Project(
+        SampleFocus(
+          Capture(
+            Sample.capture_of_sample(List.nth_exn(samples_of(ed, id), k)),
+            ap_id_of(ed, id),
+          ),
+        ),
+      ),
+      t,
+    );
+  };
+
+  let focus = (t): Sample.Focus.t =>
+    cell_zipper(t.cell).refractors.sample_focus;
+
+  let n_samples = (row, t) => {
+    let ed = editor(t);
+    List.length(samples_of(ed, probe_on_row(ed, row)));
+  };
+
+  /* what each row shows */
+  let shows = (t, rows: list((int, string))) =>
+    List.iter(
+      rows,
+      ~f=((row, expected)) => {
+        let ed = editor(t);
+        shows(ed, ed.z, row, expected);
+      },
+    );
+
+  let same_focus = (msg, expected, t) =>
+    check(focus_testable, msg, focus(expected), focus(t));
+};
+
 /* `f(1)` run once, then edited to `f(1) + f(2)` with a focus request on
    its probe, as adding or focusing one leaves it. */
 let run_then_edit = (~queued) => {
-  /* Requests also wait for debounced statics, which an earlier test may have
-     left pending: its timer can't fire while the suite runs. */
-  Web.CodeWithStatics.StaticsDebounce.timer_id := None;
-  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
+  settle_statics();
   let z =
     switch (
       Haz3lcore.Parser.to_zipper(
@@ -1254,6 +1423,172 @@ let tests = (
           true,
           Option.is_none(z'.refractors.pending_probe_cursor),
         );
+      },
+    ),
+    test_case(
+      "A call deleted and typed again: the focus follows the caret's line to the new call",
+      `Quick,
+      () => {
+        let run = click_calls => {
+          let t = Live.load(clamp) |> click_calls;
+          Live.shows(t, [(0, "-45"), (3, "true"), (4, "0"), (2, "⊖")]);
+          let t = Live.retype(~row=8, ~from=0, ~until=10, "clamp(-7)", t);
+          /* nothing is judged before the new program has run */
+          check(
+            int,
+            "the path is kept until then",
+            1,
+            List.length(Live.focus(t).call_stack),
+          );
+          let t = Live.finish(t);
+          Live.shows(
+            t,
+            [
+              (0, "-7"),
+              (1, "false"),
+              (2, "⊖"),
+              (3, "true"),
+              (4, "0"),
+              (5, "⊖"),
+              (7, "100"),
+              (8, "0"),
+              (9, "92"),
+            ],
+          );
+        };
+        /* the call's own sample, then x's; and the call's alone */
+        run(t => t |> Live.click(8, 0) |> Live.click(0, 1));
+        run(Live.click(8, 0));
+      },
+    ),
+    test_case(
+      "A deleted call's focus comes back when the deletion is undone",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(8, 0) |> Live.click(0, 1);
+        let after =
+          before
+          |> Live.retype(~row=8, ~from=0, ~until=10, "clamp(-7)")
+          |> Live.finish;
+        check(
+          bool,
+          "the focus is on another call",
+          false,
+          Sample.Focus.equal(Live.focus(before), Live.focus(after)),
+        );
+        /* Undo restores the model from before the edit (Test_Undo), which is
+           then recalculated as an edit. */
+        let undone = before |> Live.calculate(~is_edited=true) |> Live.pass;
+        Live.same_focus("focus restored", before, undone);
+        Live.shows(undone, [(0, "-45"), (4, "0"), (2, "⊖")]);
+      },
+    ),
+    test_case(
+      "A run that times out does not end the focus; the next finished one does",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(8, 0) |> Live.click(0, 1);
+        let t =
+          before
+          |> Live.retype(~row=8, ~from=0, ~until=10, "clamp(-7)")
+          |> Live.stream(~steps=120)
+          |> Live.time_out;
+        check(
+          bool,
+          "the path is kept when the run times out",
+          true,
+          CallStack.equal(
+            Live.focus(before).call_stack,
+            Live.focus(t).call_stack,
+          ),
+        );
+        let t =
+          t |> Live.caret_to(8, 8) |> Live.act(Insert("8")) |> Live.finish;
+        Live.shows(t, [(0, "-78"), (4, "0"), (5, "⊖")]);
+      },
+    ),
+    test_case(
+      "While results stream in, a focused call that has not run yet keeps the focus",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(9, 0) |> Live.click(0, 2);
+        Live.shows(before, [(0, "92"), (4, "⊖")]);
+        /* an edit on another line, so clamp(92) is still there */
+        let t = Live.retype(~row=8, ~from=7, ~until=9, "46", before);
+        let t = Live.stream(~steps=120, t);
+        check(
+          bool,
+          "clamp(150) has a sample, clamp(92) none yet",
+          true,
+          Live.n_samples(7, t) == 1 && Live.n_samples(9, t) == 0,
+        );
+        Live.same_focus("kept while streaming", before, t);
+        /* the result's first pass still has the streamed samples */
+        let t = Live.finish(t);
+        Live.same_focus("kept when finished", before, t);
+        Live.shows(t, [(0, "92"), (4, "⊖")]);
+      },
+    ),
+    test_case(
+      "Under a pin, a focus on a deleted call goes to the pinned call",
+      `Quick,
+      () => {
+        let t = Live.load(two_calls_in_f);
+        /* pin f(3), then go to its g(x + 1): y = 4 */
+        let ed = Live.editor(t);
+        let call = probe_on_row(ed, 7);
+        let sample = List.hd_exn(samples_of(ed, call));
+        let pin =
+          CallStack.extend(~callee=sample.frame, call, sample.call_stack);
+        let t =
+          t
+          |> Live.click(7, 0)
+          |> Live.act(Probe(Pin(pin, call)))
+          |> Live.click(0, 1);
+        Live.shows(t, [(0, "4"), (3, "3"), (8, "⍟")]);
+        let t =
+          t
+          |> Live.retype(~row=5, ~from=2, ~until=10, "g(x + 7)")
+          |> Live.finish;
+        check(
+          bool,
+          "still pinned",
+          true,
+          Option.equal(
+            CallStack.equal,
+            Some(pin),
+            Live.focus(t).pinned_stack,
+          ),
+        );
+        check(
+          bool,
+          "the focus is on the pinned call",
+          true,
+          CallStack.equal(pin, Live.focus(t).call_stack),
+        );
+        Live.shows(
+          t,
+          [(0, "3"), (1, "6"), (3, "3"), (5, "20"), (8, "⍟")],
+        );
+      },
+    ),
+    test_case(
+      "A deleted call remembered below the focus is forgotten, and the focus stays",
+      `Quick,
+      () => {
+        /* f(5)'s g(x + 1), then back up to f(5) */
+        let t =
+          Live.load(two_calls_in_f) |> Live.click(0, 3) |> Live.click(3, 1);
+        Live.shows(t, [(0, "6"), (1, "12"), (3, "5")]);
+        let t =
+          t
+          |> Live.retype(~row=5, ~from=2, ~until=10, "g(x + 7)")
+          |> Live.finish;
+        /* g's lines show its first call in f(5) again */
+        Live.shows(t, [(0, "5"), (1, "10"), (3, "5"), (5, "24")]);
       },
     ),
     /* With the worker, the edit's result stays pending (with the old
