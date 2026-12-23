@@ -4966,7 +4966,9 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         let { ctx, items1, items2, _ } = open_together(ctx, sx, sy);
         let mx = Sig.members(items1);
         let my = Sig.members(items2);
-        same_member_names(mx, my)
+        /* A hole stands for members that a value may have. */
+        Bool.equal(Sig.has_hole_item(items1), Sig.has_hole_item(items2))
+        && same_member_names(mx, my)
         && List.for_all(
              ~f=
                (m: Sig.member) =>

@@ -1144,6 +1144,15 @@ let leaving = [
   ),
 ];
 
+/* A hole in a signature stands for members a value may have. */
+let holes = [
+  once(
+    "A value with more members where the other branch has none",
+    {|let m : { let x : Int; ? } = { let x = 1; let y = 2 } in let n = if true then m else { let x = 1 } in (n, n == { let x = 1 })|},
+    Value("({ let x = 1 }, true)"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1157,5 +1166,6 @@ let tests = (
     one_way,
     any_order,
     leaving,
+    holes,
   ]),
 );
