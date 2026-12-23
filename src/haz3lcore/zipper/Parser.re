@@ -106,7 +106,9 @@ let to_zipper =
    After an operand, an infix's mold depends on it (the `...` in
    `x : (T) ... U`), and after a type's `...` the operand is a type. */
 let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
-  Token.is_secondary(c)
+  /* [Token.is_secondary] also takes `#`, which closes a comment that the next
+     `#` must still find at its left. A CRLF pair is one character here. */
+  List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal)
   && z.caret == Outer
   && List.is_empty(z.relatives.ancestors)
   && List.is_empty(Zipper.local_missing_shards(z))
