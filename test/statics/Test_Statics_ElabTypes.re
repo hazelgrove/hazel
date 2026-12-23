@@ -14,7 +14,8 @@
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
    statics of its own (labels of tuples), tuple extension, names and
    constructors that are free, terms that did not parse, livelits, derivations,
-   theorems and proofs. Modules and recursive functions are only in the programs
+   theorems and proofs, a partial application that a labeled argument is still to
+   come for. Modules and recursive functions are only in the programs
    of the documentation, and type definitions only in front of the random
    ones. */
 
@@ -217,7 +218,7 @@ let rec type_of =
             Some(List.map(args, ~f=_ => Grammar.Unlabeled(unknown)))
           | _ => None
           };
-        let+ tys = tys;
+        let* tys = tys;
         List.iter2_exn(
           given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
           switch (ty) {
@@ -226,20 +227,23 @@ let rec type_of =
           | None => ()
           }
         );
+        let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
+        /* One with a label takes an argument with it or without. */
+        let takes_two_ways =
+          List.exists(args, ~f=arg =>
+            is_left(arg) && Option.is_some(TupleEntry.known_label_name(arg))
+          );
         let left =
           List.zip_exn(args, tys)
           |> List.filter_map(~f=((arg, ty)) =>
-               Exp.is_deferral(TupleEntry.value(arg))
-                 ? Some(TupleEntry.value(ty)) : None
+               is_left(arg) ? Some(ty) : None
              );
-        /* Evaluation takes them by their places, and no label of theirs. */
         let ty_in =
           switch (left) {
-          | [ty] => ty
-          | tys =>
-            Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))) |> temp
+          | [ty] => TupleEntry.value(ty)
+          | tys => Prod(tys) |> temp
           };
-        Arrow(ty_in, out) |> temp;
+        takes_two_ways ? None : Some(Arrow(ty_in, out) |> temp);
       | Unknown(_) => Some(unknown)
       | _ => None
       };

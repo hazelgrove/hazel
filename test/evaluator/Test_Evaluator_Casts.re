@@ -212,11 +212,35 @@ let rec has_constructor = (v: value): bool =>
   | Int(_)
   | Bool(_) => false
   };
-/* Whether a value can be written where nothing says its type. A constructor in
-   another would there be of the type declared last. */
-let stands_alone = (v: value): bool =>
+let rec has_tuple = (v: value): bool =>
   switch (v) {
-  | Constructor(_, Some(v)) => !has_constructor(v)
+  | Tuple(_) => true
+  | List(vs) => List.exists(vs, ~f=has_tuple)
+  | Constructor(_, Some(v))
+  | Fun(_, v) => has_tuple(v)
+  | Constructor(_, None)
+  | Int(_)
+  | Bool(_) => false
+  };
+let rec has_label = (ty: typ): bool =>
+  switch (ty) {
+  | Tuple(entries)
+      when
+        List.exists(entries, ~f=((label, _)) =>
+          !Poly.equal(label, Unwritten)
+        ) =>
+    true
+  /* Any other has one, if a part of it has. */
+  | _ => List.exists(parts(ty), ~f=has_label)
+  };
+/* Whether a value can be written where nothing says its type. A constructor
+   would there be of the type declared last: one in another, or a tuple in it
+   that takes that type's labels, would not be the same value. */
+let stands_alone = (defs: list(def), v: value): bool =>
+  switch (v) {
+  | Constructor(_, Some(v)) =>
+    !has_constructor(v)
+    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -273,7 +297,7 @@ let last_type = p =>
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
-  let again = stands_alone(value) ? v : "m";
+  let again = stands_alone(defs, value) ? v : "m";
   let beside = (x, ty) =>
     Printf.sprintf(
       "let z : %s = %s in let m = if true then %s else z in ",
@@ -601,7 +625,7 @@ let holds = (p: program): bool => {
 };
 
 let program = (rs): option(program) => {
-  let case = pick([two_with_holes, one_family], rs, rs);
+  let case = pick([two_with_holes, one_family, two_with_labels], rs, rs);
   let { defs, left, right } =
     below(3, rs) == 0 ? case_written_through(case, rs) : case;
   let near = () =>

@@ -523,8 +523,7 @@ and uexp_to_info_map =
      if there is none, as in (a=1, 2) for (a=(a=Int, Int)). The rest is checked,
      and runs, as if the missing labels were around it. */
   let refused_literal = (entries, inner_ty, l, ~inner_labels, m) => {
-    let (info, elab, m) =
-      lift_into_singleton(~inner_labels, l, inner_ty, m);
+    let (info, elab, m) = lift_into_singleton(~inner_labels, l, inner_ty, m);
     let unexpected =
       List.filter_map(entries, ~f=entry =>
         switch (entry) {

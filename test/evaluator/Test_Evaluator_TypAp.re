@@ -857,8 +857,8 @@ let g = fun (y : T) -> y in
         },
       )
     ),
-    /* Only a variable casts the value: a label in a pattern is a name for the
-       entry, which the value need not have. */
+    /* The value gets no labels from the one beside it, nor from the pattern, so
+       the next rule is taken. */
     test_case("labels beside a value that has none", `Quick, () =>
       List.iter(
         [
@@ -871,13 +871,12 @@ let g = fun (y : T) -> y in
         check(
           string,
           src,
-          "3",
+          "0",
           printed_with_ascriptions(parse_and_evaluate(src)),
         )
       )
     ),
-    /* Whether a value gets labels as the program runs is for #2782 to say. Until
-       then the cast fails on the pair, and not on its entries. */
+    /* The cast fails on the pair, and not on its entries. */
     test_case("a pair cast to a type with labels", `Quick, () =>
       List.iter(
         [

@@ -165,7 +165,7 @@ let label_tests = [
   cast_case(
     "an unlabeled value against an unknown label stays stuck",
     ~expect="(1, 2):(Int, ?=Int)",
-    "let f = fun (x : (Int, ?=Int)) -> x in f((1, 2) : ?)",
+    "let x : (Int, ?=Int) = ((1, 2) : ?) in x",
   ),
   cast_case(
     "an unlabeled value to a labeled tuple type stays stuck",
