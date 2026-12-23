@@ -1,0 +1,385 @@
+# ADVENT OF PROOF 2026, Q12: TINY MODELS #
+# Problem by Bharat Haria, University of Warwick, for TypeSig's #
+# Advent of Proof 2026: https://typesig.tardis.ac/aop-2026/ #
+
+# The Tortoise's formal system: strings over the alphabet Star, P, Q. #
+use Nat in
+type Symbol = + Star + P + Q in
+
+let star_only = fun s ->
+  case s
+  | [] => true
+  | Star :: t => star_only(t)
+  | P :: t => false
+  | Q :: t => false
+  end
+in
+
+# The string x P y Q z #
+let pq = fun (x, y, z) -> x @ (P :: (y @ (Q :: z))) in
+
+# A derivation, and the string it proves. The axioms are the strings #
+# z P Q z; production takes x P y Q z to x P y Star Q z Star. #
+type Deriv =
+  + Axiom([Symbol])
+  + Production([Symbol], [Symbol], [Symbol], Deriv)
+in
+let proves = fun (d, s) ->
+  case d
+  | Axiom(z) => star_only(z) && s == pq(z, [], z)
+  | Production(x, y, z, e) =>
+    star_only(x) && (star_only(y) && (star_only(z)
+    && (proves(e, pq(x, y, z)) && s == pq(x, y @ [Star], z @ [Star]))))
+  end
+in
+
+# The model: the triples whose third entry is the sum of the others. #
+let model = fun (m, n, o) -> o == m + n in
+
+let len = fun s -> case s | [] => 0 | x :: t => len(t) + 1 end in
+let stars = fun (n : Nat) -> case n | 0 => [] | k + 1 => Star :: stars(k) end in
+
+# The string that a triple stands for #
+let formula = fun (m, n, o) -> pq(stars(m), stars(n), stars(o)) in
+
+# From derivations to triples, and back. bwd recurses on n: each star #
+# between P and Q is one production. #
+let fwd = fun d ->
+  case d
+  | Axiom(z) => (len(z), 0, len(z))
+  | Production(x, y, z, e) => (len(x), len(y) + 1, len(z) + 1)
+  end
+in
+let bwd = fun (m, n : Nat, o) ->
+  case n
+  | 0 => Axiom(stars(m))
+  | k + 1 => Production(stars(m), stars(k), stars(m + k), bwd(m, k, m + k))
+  end
+in
+
+# The stars before Q, and the symbols after it #
+let before = fun s ->
+  case s
+  | [] => 0
+  | Star :: t => before(t) + 1
+  | P :: t => before(t)
+  | Q :: t => 0
+  end
+in
+let after = fun s ->
+  case s
+  | [] => 0
+  | Star :: t => after(t)
+  | P :: t => after(t)
+  | Q :: t => len(t)
+  end
+in
+
+# Lemmas #
+
+theorem star_only_stars = forall n: Nat -> star_only(stars(n)) proof
+  induction n
+  | 0 => evaluate
+  | k + 1 =>
+    at stars(k + 1) do step end;
+    at star_only(Star :: stars(k)) do step end;
+    rewrite ih_k end
+  end
+in
+
+theorem len_stars = forall n: Nat -> len(stars(n)) == n proof
+  induction n
+  | 0 => evaluate
+  | k + 1 =>
+    at stars(k + 1) do step end;
+    at len(Star :: stars(k)) do step end;
+    at len(stars(k)) do rewrite ih_k end end;
+    rewrite refl end
+  end
+in
+
+theorem stars_len = forall z: [Symbol] -> star_only(z) ==> stars(len(z)) == z proof
+  induction z
+  | [] => evaluate
+  | Star :: t =>
+    at star_only(Star :: t) do step end;
+    assume h = star_only(t) =>
+    at len(Star :: t) do step end;
+    at stars(len(t) + 1) do step end;
+    at stars(len(t)) do rewrite ih_t end end;
+    rewrite refl end
+  | P :: t => at star_only(P :: t) do step end; rewrite false_impl end
+  | Q :: t => at star_only(Q :: t) do step end; rewrite false_impl end
+  end
+in
+
+theorem stars_snoc = forall n: Nat -> stars(n) @ [Star] == stars(n + 1) proof
+  induction n
+  | 0 => evaluate
+  | k + 1 =>
+    at stars(k + 1) do step end;
+    at (Star :: stars(k)) @ [Star] do rewrite cons_app end end;
+    at stars(k) @ [Star] do rewrite ih_k end end;
+    at stars(k + 1 + 1) do step end;
+    rewrite refl end
+  end
+in
+
+theorem star_only_snoc = forall y: [Symbol] -> star_only(y) ==> star_only(y @ [Star]) proof
+  induction y
+  | [] => evaluate
+  | Star :: t =>
+    at star_only(Star :: t) do step end;
+    at (Star :: t) @ [Star] do rewrite cons_app end end;
+    at star_only(Star :: (t @ [Star])) do step end;
+    rewrite ih_t end
+  | P :: t => at star_only(P :: t) do step end; rewrite false_impl end
+  | Q :: t => at star_only(Q :: t) do step end; rewrite false_impl end
+  end
+in
+
+theorem len_snoc = forall y: [Symbol] -> len(y @ [Star]) == len(y) + 1 proof
+  induction y
+  | [] => evaluate
+  | x :: t =>
+    at (x :: t) @ [Star] do rewrite cons_app end end;
+    at len(x :: (t @ [Star])) do step end;
+    at len(t @ [Star]) do rewrite ih_t end end;
+    at len(x :: t) do step end;
+    rewrite refl end
+  end
+in
+
+theorem before_app = forall x: [Symbol] -> forall w: [Symbol] ->
+  star_only(x) ==> before(x @ w) == len(x) + before(w) proof
+  induction x
+  | [] =>
+    at star_only([]) do step end;
+    at [] @ w do rewrite nil_app end end;
+    at len([]) do step end;
+    algebra true end
+  | Star :: t =>
+    at star_only(Star :: t) do step end;
+    assume h = star_only(t) =>
+    at (Star :: t) @ w do rewrite cons_app end end;
+    at before(Star :: (t @ w)) do step end;
+    at before(t @ w) do rewrite ih_t end end;
+    at len(Star :: t) do step end;
+    algebra true end
+  | P :: t => at star_only(P :: t) do step end; rewrite false_impl end
+  | Q :: t => at star_only(Q :: t) do step end; rewrite false_impl end
+  end
+in
+
+theorem after_app = forall x: [Symbol] -> forall w: [Symbol] ->
+  star_only(x) ==> after(x @ w) == after(w) proof
+  induction x
+  | [] =>
+    at star_only([]) do step end;
+    at [] @ w do rewrite nil_app end end;
+    algebra true end
+  | Star :: t =>
+    at star_only(Star :: t) do step end;
+    at (Star :: t) @ w do rewrite cons_app end end;
+    at after(Star :: (t @ w)) do step end;
+    rewrite ih_t end
+  | P :: t => at star_only(P :: t) do step end; rewrite false_impl end
+  | Q :: t => at star_only(Q :: t) do step end; rewrite false_impl end
+  end
+in
+
+theorem before_pq = forall x: [Symbol] -> forall y: [Symbol] -> forall z: [Symbol] ->
+  star_only(x) ==> star_only(y) ==> before(pq(x, y, z)) == len(x) + len(y) proof
+  assume hx = star_only(x) => assume hy = star_only(y) =>
+  at pq(x, y, z) do step end;
+  at before(x @ (P :: (y @ (Q :: z)))) do rewrite before_app end end;
+  at before(P :: (y @ (Q :: z))) do step end;
+  at before(y @ (Q :: z)) do rewrite before_app end end;
+  at before(Q :: z) do step end;
+  algebra true end
+in
+
+theorem after_pq = forall x: [Symbol] -> forall y: [Symbol] -> forall z: [Symbol] ->
+  star_only(x) ==> star_only(y) ==> after(pq(x, y, z)) == len(z) proof
+  assume hx = star_only(x) => assume hy = star_only(y) =>
+  at pq(x, y, z) do step end;
+  at after(x @ (P :: (y @ (Q :: z)))) do rewrite after_app end end;
+  at after(P :: (y @ (Q :: z))) do step end;
+  at after(y @ (Q :: z)) do rewrite after_app end end;
+  at after(Q :: z) do step end;
+  rewrite refl end
+in
+
+# Every theorem of the system has as many stars after Q as before it. #
+theorem balanced = forall d: Deriv -> forall s: [Symbol] ->
+  proves(d, s) ==> after(s) == before(s) proof
+  generalize s =>
+  induction d
+  | Axiom(z) => forall s =>
+    at proves(Axiom(z), s) do step end;
+    algebra star_only(z) ==> s == pq(z, [], z) ==> after(s) == before(s) end;
+    assume hz = star_only(z) =>
+    assume s_is = s == pq(z, [], z) =>
+    have nil = star_only([]) proof evaluate =>
+    at s do rewrite s_is end end;
+    at s do rewrite s_is end end;
+    at after(pq(z, [], z)) do rewrite after_pq end end;
+    at before(pq(z, [], z)) do rewrite before_pq end end;
+    at len([]) do step end;
+    algebra true end
+  | Production(x, y, z, e) => forall s =>
+    at proves(Production(x, y, z, e), s) do step end;
+    algebra star_only(x) ==> star_only(y) ==> star_only(z) ==> proves(e, pq(x, y, z))
+      ==> s == pq(x, y @ [Star], z @ [Star]) ==> after(s) == before(s) end;
+    assume hx = star_only(x) => assume hy = star_only(y) => assume hz = star_only(z) =>
+    assume he = proves(e, pq(x, y, z)) =>
+    assume s_is = s == pq(x, y @ [Star], z @ [Star]) =>
+    have hys = star_only(y @ [Star]) proof rewrite star_only_snoc end =>
+    have smaller = after(pq(x, y, z)) == before(pq(x, y, z)) proof rewrite ih_e end =>
+    have sum = len(z) == len(x) + len(y) proof
+      revert smaller =>
+      at after(pq(x, y, z)) do rewrite after_pq end end;
+      at before(pq(x, y, z)) do rewrite before_pq end end;
+      algebra true end =>
+    at s do rewrite s_is end end;
+    at s do rewrite s_is end end;
+    at after(pq(x, y @ [Star], z @ [Star])) do rewrite after_pq end end;
+    at before(pq(x, y @ [Star], z @ [Star])) do rewrite before_pq end end;
+    at len(z @ [Star]) do rewrite len_snoc end end;
+    at len(y @ [Star]) do rewrite len_snoc end end;
+    at len(z) do rewrite sum end end;
+    algebra true end
+  end
+in
+
+# Challenge: fwd takes every theorem of the system into the model. #
+theorem fwd_model = forall d: Deriv -> forall s: [Symbol] ->
+  proves(d, s) ==> model(fwd(d)) proof
+  cases d
+  | Axiom(z) =>
+    assume h = proves(Axiom(z), s) =>
+    at fwd(Axiom(z)) do step end;
+    at model(len(z), 0, len(z)) do step end;
+    algebra true end
+  | Production(x, y, z, e) =>
+    at proves(Production(x, y, z, e), s) do step end;
+    algebra star_only(x) ==> star_only(y) ==> star_only(z) ==> proves(e, pq(x, y, z))
+      ==> s == pq(x, y @ [Star], z @ [Star]) ==> model(fwd(Production(x, y, z, e))) end;
+    assume hx = star_only(x) => assume hy = star_only(y) => assume hz = star_only(z) =>
+    assume he = proves(e, pq(x, y, z)) =>
+    assume s_is = s == pq(x, y @ [Star], z @ [Star]) =>
+    have smaller = after(pq(x, y, z)) == before(pq(x, y, z)) proof rewrite balanced with d = e end =>
+    have sum = len(z) == len(x) + len(y) proof
+      revert smaller =>
+      at after(pq(x, y, z)) do rewrite after_pq end end;
+      at before(pq(x, y, z)) do rewrite before_pq end end;
+      algebra true end =>
+    at fwd(Production(x, y, z, e)) do step end;
+    at model(len(x), len(y) + 1, len(z) + 1) do step end;
+    at len(z) do rewrite sum end end;
+    algebra true end
+  end
+in
+
+theorem bwd_sum = forall m: Nat -> forall n: Nat ->
+  proves(bwd(m, n, m + n), formula(m, n, m + n)) proof
+  have hm = star_only(stars(m)) proof rewrite star_only_stars end =>
+  induction n
+  | 0 =>
+    at bwd(m, 0, m + 0) do step end;
+    at formula(m, 0, m + 0) do step end;
+    at stars(0) do step end;
+    at m + 0 do algebra m end end;
+    at proves(Axiom(stars(m)), pq(stars(m), [], stars(m))) do step end;
+    at pq(stars(m), [], stars(m)) == pq(stars(m), [], stars(m)) do rewrite refl end end;
+    revert hm =>
+    algebra true end
+  | k + 1 =>
+    have hk = star_only(stars(k)) proof rewrite star_only_stars end =>
+    have ho = star_only(stars(m + k)) proof rewrite star_only_stars end =>
+    revert ih_k =>
+    at bwd(m, k + 1, m + (k + 1)) do step end;
+    at formula(m, k, m + k) do step end;
+    at formula(m, k + 1, m + (k + 1)) do step end;
+    at m + (k + 1) do algebra m + k + 1 end end;
+    at proves(Production(stars(m), stars(k), stars(m + k), bwd(m, k, m + k)), pq(stars(m), stars(k + 1), stars(m + k + 1))) do step end;
+    at stars(k) @ [Star] do rewrite stars_snoc end end;
+    at stars(m + k) @ [Star] do rewrite stars_snoc end end;
+    at pq(stars(m), stars(k + 1), stars(m + k + 1)) == pq(stars(m), stars(k + 1), stars(m + k + 1)) do rewrite refl end end;
+    revert hm => revert hk => revert ho =>
+    algebra true end
+  end
+in
+
+# Challenge: bwd takes every triple of the model to a derivation of the #
+# string it stands for. #
+theorem bwd_proves = forall m: Nat -> forall n: Nat -> forall o: Nat ->
+  model(m, n, o) ==> proves(bwd(m, n, o), formula(m, n, o)) proof
+  at model(m, n, o) do step end;
+  assume o_is = o == m + n =>
+  at o do rewrite o_is end end;
+  at o do rewrite o_is end end;
+  rewrite bwd_sum end
+in
+
+# Challenge: going to a derivation and back gives the same triple. #
+theorem isomorphism = forall m: Nat -> forall n: Nat -> forall o: Nat ->
+  model(m, n, o) ==> fwd(bwd(m, n, o)) == (m, n, o) proof
+  at model(m, n, o) do step end;
+  assume o_is = o == m + n =>
+  at o do rewrite o_is end end;
+  at o do rewrite o_is end end;
+  cases n
+  | 0 =>
+    at bwd(m, 0, m + 0) do step end;
+    at fwd(Axiom(stars(m))) do step end;
+    at len(stars(m)) do rewrite len_stars end end;
+    at len(stars(m)) do rewrite len_stars end end;
+    at m + 0 do algebra m end end;
+    rewrite refl end
+  | k + 1 =>
+    at bwd(m, k + 1, m + (k + 1)) do step end;
+    at fwd(Production(stars(m), stars(k), stars(m + k), bwd(m, k, m + k))) do step end;
+    at len(stars(m)) do rewrite len_stars end end;
+    at len(stars(k)) do rewrite len_stars end end;
+    at len(stars(m + k)) do rewrite len_stars end end;
+    at m + (k + 1) do algebra m + k + 1 end end;
+    rewrite refl end
+  end
+in
+
+# Challenge: going to a triple and back gives the same string. #
+theorem isomorphism_back = forall d: Deriv -> forall s: [Symbol] ->
+  proves(d, s) ==> formula(fwd(d)) == s proof
+  cases d
+  | Axiom(z) =>
+    at proves(Axiom(z), s) do step end;
+    algebra star_only(z) ==> s == pq(z, [], z) ==> formula(fwd(Axiom(z))) == s end;
+    assume hz = star_only(z) =>
+    assume s_is = s == pq(z, [], z) =>
+    at s do rewrite s_is end end;
+    at fwd(Axiom(z)) do step end;
+    at formula(len(z), 0, len(z)) do step end;
+    at stars(len(z)) do rewrite stars_len end end;
+    at stars(len(z)) do rewrite stars_len end end;
+    at stars(0) do step end;
+    rewrite refl end
+  | Production(x, y, z, e) =>
+    at proves(Production(x, y, z, e), s) do step end;
+    algebra star_only(x) ==> star_only(y) ==> star_only(z) ==> proves(e, pq(x, y, z))
+      ==> s == pq(x, y @ [Star], z @ [Star]) ==> formula(fwd(Production(x, y, z, e))) == s end;
+    assume hx = star_only(x) => assume hy = star_only(y) => assume hz = star_only(z) =>
+    assume he = proves(e, pq(x, y, z)) =>
+    assume s_is = s == pq(x, y @ [Star], z @ [Star]) =>
+    at s do rewrite s_is end end;
+    at fwd(Production(x, y, z, e)) do step end;
+    at formula(len(x), len(y) + 1, len(z) + 1) do step end;
+    at stars(len(y) + 1) do rewriteleft stars_snoc end end;
+    at stars(len(z) + 1) do rewriteleft stars_snoc end end;
+    at stars(len(x)) do rewrite stars_len end end;
+    at stars(len(y)) do rewrite stars_len end end;
+    at stars(len(z)) do rewrite stars_len end end;
+    rewrite refl end
+  end
+in
+formula(fwd(bwd(2, 3, 5)))
