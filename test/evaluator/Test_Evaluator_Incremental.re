@@ -2763,9 +2763,60 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
   );
 };
 
+/* Renaming a let-bound type function changes the name stamped onto the
+ * elaborated TypFun; Equality must compare it when ignore_function_names is
+ * false, or incremental evaluation reuses the TypFun with the old name. */
+let test_typfun_rename_invalidates_reuse = () => {
+  let exp = parse_exp("let f = typfun a -> fun x -> x in f");
+  let edited =
+    Exp.map_term(
+      ~f_pat=
+        (continue, p) =>
+          switch (p.term) {
+          | Var("f") => {
+              ...p,
+              term: Var("g"),
+            }
+          /* Only the `f` pattern is renamed, whatever other forms exist. */
+          | _ => continue(p)
+          },
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Var("f") => {
+              ...e,
+              term: Var("g"),
+            }
+          /* Only the `f` reference is renamed, whatever other forms exist. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let (_, _, prev) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (incremental, _, _) = eval_incr(~prev, edited);
+  check(
+    option(string),
+    "fresh run carries the renamed type function's name",
+    Some("g"),
+    Exp.get_fn_name(fresh),
+  );
+  check(
+    option(string),
+    "incremental run carries the renamed type function's name",
+    Some("g"),
+    Exp.get_fn_name(incremental),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
+    test_case(
+      "Renaming a type function updates its name in incremental eval",
+      `Quick,
+      test_typfun_rename_invalidates_reuse,
+    ),
     test_case(
       "Explicit probes keep captured bindings fresh after edits",
       `Quick,
