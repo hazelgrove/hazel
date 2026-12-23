@@ -11,6 +11,7 @@ let typ_equal = (a: Typ.t, b: Typ.t): bool =>
   );
 
 let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), typ_equal);
+let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 
 /* An expected type is written as source: read it as statics reads a written
    type, its signatures closed. */
@@ -19,7 +20,7 @@ let expected_typ = (ty: Typ.t): Typ.t => {
   Typ.close(ctx, Typ.resolve_vars(ctx, ty));
 };
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type issue =
   | Marks(list(Mark.t))
   | Warnings(list(Warning.list_item));
@@ -31,8 +32,8 @@ let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
   switch (a, b) {
   | (NoDeferredArgs, NoDeferredArgs) => true
   | (
-      ArityMismatch({expected: e1, actual: a1}),
-      ArityMismatch({expected: e2, actual: a2}),
+      ArityMismatch({ expected: e1, actual: a1 }),
+      ArityMismatch({ expected: e2, actual: a2 }),
     ) =>
     e1 == e2 && a1 == a2
   | _ => false
@@ -54,119 +55,169 @@ let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   | _ => false
   };
 
-let rec equal_mark: (Mark.t, Mark.t) => bool =
-  (a, b) =>
-    switch (a, b) {
-    | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
-      j1 == j2 && List.equal(source_equal, s1, s2)
-    | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-      String.equal(l1, l2) && typ_equal(t1, t2)
-    | (CompareFun({ty: t1, found: f1}), CompareFun({ty: t2, found: f2})) =>
-      typ_equal(t1, t2)
-      && typ_equal(f1.ty, f2.ty)
-      && List.equal(String.equal, f1.members, f2.members)
-    | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
-      String.equal(n1, n2) && typ_equal(t1, t2)
-    | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
-    | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
-    | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-      String.equal(l1, l2) && ls1 == ls2
-    | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
-      String.equal(l1, l2)
-    | (
-        TupleLabelError({
-          malformed_labels: m1,
-          duplicate_labels: d1,
-          invalid_labels: i1,
-          typ: t1,
-        }),
-        TupleLabelError({
-          malformed_labels: m2,
-          duplicate_labels: d2,
-          invalid_labels: i2,
-          typ: t2,
-        }),
-      ) =>
-      List.equal(Any.fast_equal, m1, m2)
-      && d1 == d2
-      && i1 == i2
-      && typ_equal(t1, t2)
-    | (IsMulti, IsMulti) => true
-    | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
-    | (ExplicitNonlabel, ExplicitNonlabel) => true
-    | (
-        ExpectationMismatch({ana: a1, syn: s1}),
-        ExpectationMismatch({ana: a2, syn: s2}),
-      ) =>
-      typ_equal(a1, a2) && typ_equal(s1, s2)
-    | (Free(v1), Free(v2)) => Var.equal(v1, v2)
-    | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
-      List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
-    | (IsDeferral(p1), IsDeferral(p2)) => p1 == p2
-    | (IsBadPartialAp(e1), IsBadPartialAp(e2)) => equal_partial_ap(e1, e2)
-    | (BuiltinError(b1), BuiltinError(b2)) => equal_builtin(b1, b2)
-    | (
-        InvalidUseMode({bad_typ: b1, inner_typ: i1}),
-        InvalidUseMode({bad_typ: b2, inner_typ: i2}),
-      ) =>
-      typ_equal(b1, b2) && typ_equal(i1, i2)
-    | (
-        IsLivelitName({name: n1, exp_t: e1}),
-        IsLivelitName({name: n2, exp_t: e2}),
-      ) =>
-      String.equal(n1, n2) && typ_equal(e1, e2)
-    | (BadTrivAp(t1), BadTrivAp(t2)) => typ_equal(t1, t2)
-    | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
-    | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
-    | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-      String.equal(l1, l2) && ls1 == ls2
-    | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
-      List.equal(String.equal, ns1, ns2)
-    | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
-      Mark.equal_member_not_found(nf1, nf2)
-    | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) =>
-      String.equal(n1, n2)
-    | (SigDuplicateMember(m1), SigDuplicateMember(m2)) =>
-      Sig.same_kind(m1, m2)
-    | (SigLetNotAName, SigLetNotAName) => true
-    | (
-        ModuleTypeMemberNotFound(mm1, nf1),
-        ModuleTypeMemberNotFound(mm2, nf2),
-      ) =>
-      TypExpectation.equal_module_member(mm1, mm2)
-      && Mark.equal_member_not_found(nf1, nf2)
-    | (
-        TypWantModule({name: n1, typ: t1}),
-        TypWantModule({name: n2, typ: t2}),
-      ) =>
-      String.equal(n1, n2) && typ_equal(t1, t2)
-    | (
-        ModuleTypeMemberMismatch({name: n1, expected: e1, actual: a1}),
-        ModuleTypeMemberMismatch({name: n2, expected: e2, actual: a2}),
-      ) =>
-      String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
-    | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
-    | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-    | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
-    | (Redundant, Redundant) => true
-    | (ExpectedConstructor, ExpectedConstructor) => true
-    | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
-    | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
-      Constructor.equal(c1, c2)
-    | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
-      ls1 == ls2 && typ_equal(t1, t2)
-    | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
-    | (TypWantLabel, TypWantLabel) => true
-    | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
-    | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
-      typ_equal(t1, t2)
-    | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
-    | (TypParseFailure, TypParseFailure) => true
-    | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
-      String.equal(s1, s2) && src1 == src2
-    | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
-    | _ => false
-    };
+let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
+  switch (a, b) {
+  | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
+    j1 == j2 && List.equal(source_equal, s1, s2)
+  | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
+    String.equal(l1, l2) && typ_equal(t1, t2)
+  | (CompareFun({ ty: t1, found: f1 }), CompareFun({ ty: t2, found: f2 })) =>
+    typ_equal(t1, t2)
+    && typ_equal(f1.ty, f2.ty)
+    && List.equal(String.equal, f1.members, f2.members)
+  | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
+    String.equal(n1, n2) && typ_equal(t1, t2)
+  | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
+  | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
+  | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
+    String.equal(l1, l2) && ls1 == ls2
+  | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
+    String.equal(l1, l2)
+  | (
+      TupleLabelError({
+        malformed_labels: m1,
+        duplicate_labels: d1,
+        invalid_labels: i1,
+        typ: t1,
+      }),
+      TupleLabelError({
+        malformed_labels: m2,
+        duplicate_labels: d2,
+        invalid_labels: i2,
+        typ: t2,
+      }),
+    ) =>
+    List.equal(Any.fast_equal, m1, m2)
+    && d1 == d2
+    && i1 == i2
+    && typ_equal(t1, t2)
+  | (IsMulti, IsMulti) => true
+  | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
+  | (ExplicitNonlabel, ExplicitNonlabel) => true
+  | (
+      ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
+      ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
+    ) =>
+    typ_equal(a1, a2)
+    && typ_equal(s1, s2)
+    && Option.equal(Int.equal, w1, w2)
+  | (Free(v1), Free(v2)) => Var.equal(v1, v2)
+  | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
+    List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
+  | (IsDeferral(p1), IsDeferral(p2)) => p1 == p2
+  | (IsBadPartialAp(e1), IsBadPartialAp(e2)) => equal_partial_ap(e1, e2)
+  | (BuiltinError(b1), BuiltinError(b2)) => equal_builtin(b1, b2)
+  | (
+      InvalidUseMode({ bad_typ: b1, inner_typ: i1 }),
+      InvalidUseMode({ bad_typ: b2, inner_typ: i2 }),
+    ) =>
+    typ_equal(b1, b2) && typ_equal(i1, i2)
+  | (
+      IsLivelitName({ name: n1, exp_t: e1 }),
+      IsLivelitName({ name: n2, exp_t: e2 }),
+    ) =>
+    String.equal(n1, n2) && typ_equal(e1, e2)
+  | (BadTrivAp(t1), BadTrivAp(t2)) => typ_equal(t1, t2)
+  | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
+  | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
+  | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
+    String.equal(l1, l2) && ls1 == ls2
+  | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
+    List.equal(String.equal, ns1, ns2)
+  | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
+    Mark.equal_member_not_found(nf1, nf2)
+  | (ModuleMemberIsType(n1), ModuleMemberIsType(n2)) => String.equal(n1, n2)
+  | (SigDuplicateMember(m1), SigDuplicateMember(m2)) => Sig.same_kind(m1, m2)
+  | (SigLetNotAName, SigLetNotAName) => true
+  | (ModuleTypeMemberNotFound(mm1, nf1), ModuleTypeMemberNotFound(mm2, nf2)) =>
+    TypExpectation.equal_module_member(mm1, mm2)
+    && Mark.equal_member_not_found(nf1, nf2)
+  | (
+      TypWantModule({ name: n1, typ: t1 }),
+      TypWantModule({ name: n2, typ: t2 }),
+    ) =>
+    String.equal(n1, n2) && typ_equal(t1, t2)
+  | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
+  | (
+      ModuleTypeMemberMismatch({ name: n1, expected: e1, actual: a1 }),
+      ModuleTypeMemberMismatch({ name: n2, expected: e2, actual: a2 }),
+    ) =>
+    String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
+  | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
+  | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
+  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
+  | (Redundant, Redundant) => true
+  | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (ExpectedConstructor, ExpectedConstructor) => true
+  | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
+  | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
+    Constructor.equal(c1, c2)
+  | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
+    ls1 == ls2 && typ_equal(t1, t2)
+  | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
+  | (TypWantLabel, TypWantLabel) => true
+  | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
+  | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
+    typ_equal(t1, t2)
+  | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
+  | (TypParseFailure, TypParseFailure) => true
+  | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
+    String.equal(s1, s2) && src1 == src2
+  | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
+  /* Mismatched constructors. Every constructor is listed on the left (no
+     wildcard) so a new Mark.t constructor must be compared above. */
+  | (
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      LabelNotFound(_) |
+      ModuleMissingMembers(_) |
+      ModuleMemberNotFound(_) |
+      ModuleMemberIsType(_) |
+      SigDuplicateMember(_) |
+      SigLetNotAName |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      ModuleTypeMemberMismatch(_) |
+      BadToken(_) |
+      BadLabel(_) |
+      InvalidLabel(_) |
+      UnexpectedLabelSort(_) |
+      ExplicitNonlabel |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TypFreeTypeVariable(_) |
+      TypDuplicateConstructor(_) |
+      TypDuplicateLabels(_) |
+      TypWantTypeFoundAp |
+      TypWantLabel |
+      TypWantProduct(_) |
+      ModuleTypeMemberNotFound(_) |
+      TypWantModule(_) |
+      TypFreePathRoot(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      TupleLabelError(_) |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      IsMulti |
+      DuplicateLabel(_) |
+      DuplicateVar(_),
+      _,
+    ) =>
+    false
+  };
 
 let equal_issue = (a: issue, b: issue): bool =>
   switch (a, b) {
@@ -224,9 +275,22 @@ let parse_exp = (s: string) => {
   };
 };
 
+let parse_typ = (s: string): Typ.t =>
+  switch (
+    Haz3lcore.Parser.to_segment(s, ~root=Typ)
+    |> Option.bind(~f=Haz3lcore.MakeTerm.for_projection)
+  ) {
+  | Some(Typ(ty)) => ty
+  | Some(
+      Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Any(_),
+    )
+  | None => Alcotest.fail("Failed to parse type: " ++ s)
+  };
+
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
-    ({ids, _}: IdTagged.IdTag.t) => {
+    ({ ids, _ }: IdTagged.IdTag.t) => {
       switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
       | Some(info) =>
         switch (Info.marks_of(info), Info.warnings_of(info)) {
@@ -264,11 +328,7 @@ let fresh = (exp: Grammar.exp_t(unit)): TermBase.exp_t => {
 
 // Get the type from the statics
 let type_of = (~static_map=?, f) => {
-  let m =
-    switch (static_map) {
-    | Some(s) => s
-    | None => statics(f)
-    };
+  let m = Option.value_or_thunk(static_map, ~default=() => statics(f));
   Statics.Map.ty_of(IdTagged.rep_id(f), m);
 };
 
@@ -320,8 +380,7 @@ let inconsistent_typecheck = (name, exp) => {
     () => {
       let s = statics(exp);
 
-      let errors =
-        List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
+      let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
       Alcotest.check(
         neg(list(testable_issue)),
@@ -342,7 +401,7 @@ let synthesized_type = (~normalize=false, static_map, exp) =>
 let check_fully_consistent = (~normalize=false, serialized, expected) => {
   let exp = parse_exp(serialized);
   let s = statics(exp);
-  let errors = List.map(~f=ms => Marks(ms), List.map(~f=snd, errors(s)));
+  let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
   Alcotest.check(list(testable_issue), "Static Errors", [], errors);
   Alcotest.check(
     Alcotest.option(testable_typ),
@@ -418,3 +477,120 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+/* A signature is open as written, and statics closes it (Typ.close)
+   wherever the type it is part of is well formed: no type statics uses,
+   in the info map, its contexts or the elaborated term, is an open
+   signature. Where a type is a sort error (a signature in a label's
+   place, or where a sum expects a constructor) it is left as written, and
+   is only compared as written, never read as a type. A proof type's
+   proposition is held as written too. The checker looks where the types
+   statics uses are; the types marks hold for their messages are not among
+   them. The QCheck generator writes signatures, but never in those sort
+   error places, so the tests for them place signatures by hand. */
+let open_signatures_of = (term: Exp.t): list(string) => {
+  let (info_map, elab) =
+    Language.Statics.mk(
+      Language.CoreSettings.on,
+      Language.Builtins.ctx_init(Some(Int)),
+      term,
+    );
+  let found = ref([]);
+  let rec check = (where: string, ty: Language.Typ.t) =>
+    ignore(
+      Language.Typ.map_term(
+        ~f_typ=
+          (continue, t: Language.Typ.t) =>
+            switch (t.term) {
+            | Sig(Open(_)) =>
+              found := [where, ...found^];
+              continue(t);
+            | TupLabel(label, body) when !Language.Typ.is_label_form(label) =>
+              check(where, body);
+              t;
+            | Sum(variants) =>
+              List.iter(variants, ~f=variant =>
+                switch (variant) {
+                | Variant(_, _, Some(ty)) => check(where, ty)
+                | Variant(_, _, None)
+                | BadEntry(_) => ()
+                }
+              );
+              t;
+            | ProofOf(_) => t
+            | Sig(Closed(_))
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProdProjection(_)
+            | ProdExtension(_)
+            | TypeMember(_) => continue(t)
+            },
+        ty,
+      ),
+    );
+  let check_ctx = (where, ctx: Language.Ctx.t) =>
+    List.iter(ctx.entries, ~f=entry =>
+      switch (entry) {
+      | VarEntry({ typ, _ })
+      | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
+      | TVarEntry({ kind: Singleton(typ), _ }) =>
+        check(where ++ " context", typ)
+      | TVarEntry({ kind: Abstract, _ })
+      | LivelitEntry(_) => ()
+      }
+    );
+  Language.Id.Map.iteri(info_map, ~f=(~key as _, ~data as info) =>
+    switch (info) {
+    | InfoExp({ ana, elab_syn_ty, syn_ty, ctx, _ }) =>
+      List.iter(~f=check("expression"), [ana, elab_syn_ty, syn_ty]);
+      check_ctx("expression", ctx);
+    | InfoPat({ ana, syn_ty, ty, ctx, _ }) =>
+      List.iter(~f=check("pattern"), [ana, syn_ty, ty]);
+      check_ctx("pattern", ctx);
+    | InfoTyp({ ty, ctx, _ }) =>
+      check("type", ty);
+      check_ctx("type", ctx);
+    | InfoMod({ ty, ctx, _ }) =>
+      Option.iter(ty, ~f=check("module item"));
+      check_ctx("module item", ctx);
+    | InfoSig({ member, ctx, _ }) =>
+      switch (member) {
+      | Some(Val(_, ty) | TypeManifest(_, ty)) =>
+        check("signature member", ty)
+      | None => ()
+      };
+      check_ctx("signature item", ctx);
+    | InfoTPat({ ctx, _ }) => check_ctx("type pattern", ctx)
+    | InfoMPat({ ctx, _ }) => check_ctx("module pattern", ctx)
+    | Secondary({ ctx, _ }) => check_ctx("secondary", ctx)
+    | InfoDrv(_) => ()
+    }
+  );
+  ignore(
+    Language.Exp.map_term(
+      /* check walks the whole type, skipping what the model leaves alone */
+      ~f_typ=
+        (_, t) => {
+          check("elaborated term", t);
+          t;
+        },
+      elab,
+    ),
+  );
+  List.dedup_and_sort(~compare=String.compare, found^);
+};
+
+let open_signatures = (source: string): list(string) =>
+  open_signatures_of(parse_exp(source));

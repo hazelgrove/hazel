@@ -37,7 +37,7 @@ type entry =
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode), // None if elaboration has already occurred
@@ -56,6 +56,22 @@ let extend_tvar: (t, tvar_entry) => t;
 let extend_alias: (t, TyVar.t, Id.t, TermBase.Typ.t) => t;
 let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
+
+/* Index the builtin entries, the tail every statics ctx ends in, so a
+   lookup that reaches them answers in constant time. Builtins calls this
+   once, on the list it never changes afterwards; a lookup recognizes the
+   tail by physical equality. */
+let index_tail: list(entry) => unit;
+
+/* Whether lookups in a ctx reach the indexed tail (for tests). */
+let ends_in_indexed_tail: t => bool;
+
+/* [retail(~from, ~onto)] maps a ctx whose entries end in the list [from]
+   (physically: a ctx some analysis consed onto it) to the same ctx with
+   that tail swapped for [onto], and anything else to None. Rebuilt
+   prefixes are shared, so mapping every ctx of a subtree costs the number
+   of distinct prefix cells. */
+let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
 
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Id.t);

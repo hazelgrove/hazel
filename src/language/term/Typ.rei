@@ -3,7 +3,7 @@
    them, binding and resolving type variables, substitution, normalizing,
    meet and consistency, and showing them to the user. */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -45,6 +45,10 @@ let term_of: t => term;
 
 let unwrap: t => (term, term => t);
 
+/* Parens and Projector are transparent: code that inspects the head or
+   shape of a type without normalizing it must look through them. */
+let strip_wrappers: t => t;
+
 let rep_id: t => Id.t;
 
 let fresh: term => t;
@@ -77,9 +81,11 @@ let is_arrow: t => bool;
 
 let has_fun: t => bool;
 
+let is_sig: t => bool;
+
 let is_void: t => bool;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -90,6 +96,9 @@ let add_source: (list(Id.t), list(t)) => list(source);
 /* Strip location information from a list of sources */
 let of_source: list(source) => list(t);
 
+/* Whether a type in a label's place is one: a name or a hole. Anything
+   else there is a sort error, left as written. */
+let is_label_form: t => bool;
 let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));
@@ -199,6 +208,11 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
+/* [ty] without the projectors (a fold, say) wrapping any part of it: a
+   projector is how the editor shows a written type, not part of the type
+   it stands for. Parentheses stay. */
+let forget_projectors: t => t;
+
 /* The name a type binder, written `name` at the pattern `id`, gives its
    mentions: `name` at that site, unless it already names one. */
 let named_at: (TyVar.t, Id.t) => TyVar.t;
@@ -216,6 +230,12 @@ let bind_tvar:
 /* ctx extended with [tp] bound as [name]: a binder bind_tvar has already
    named. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
+
+/* The binder two binding forms compared under one are both shown with:
+   the second's, unless only the first names a variable. Their bodies refer
+   to it by number, so neither is renamed: open it with open_binder to read
+   both bodies under it. */
+let shared_binder: (TPat.t, TPat.t) => TPat.t;
 
 /* Bind a value written as [name], named by its site, [id], as a type
    variable is, so a type's path root (`m` in `m.T`) names one binding
@@ -394,7 +414,7 @@ let normalize:
 /* A function inside a type: its type, and the signature members it is
    found under, outermost first (none when the type itself is a function,
    or the function sits in a tuple, list or sum). */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type fun_in = {
   members: list(Var.t),
   ty: t,
@@ -479,7 +499,7 @@ let equal_up_to_aliases: (Ctx.t, t, t) => bool;
    `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
    [def]'s own free variables are read, so a definition reaching the alias
    through another alias, as in `type y = x in type x = y`, is Plain. */
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -524,6 +544,8 @@ let is_more_precise: (Ctx.t, t, t) => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* Exactly Unknown(SynSwitch), without is_syn's look-through. */
+let is_syn_switch: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 

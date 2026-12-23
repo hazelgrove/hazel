@@ -8,11 +8,10 @@ let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => 
   Typ.free_vars(typ)
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
-       switch (Ctx.lookup_var(ctx, name)) {
-       | Some(_) =>
-         Some(CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp))
-       | None => None
-       }
+       Ctx.lookup_var(ctx, name)
+       |> Option.map(~f=_ =>
+            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
+          )
      )
   |> CoCtx.union;
 };
@@ -45,8 +44,15 @@ let declared_type_names = (items: list(Mod.t)): list(Var.t) =>
   items
   |> List.filter_map(~f=(item: Mod.t) =>
        switch (item.term) {
-       | ModType({term: Var(n), _}, _) => Some(TyVar.written(n))
-       | _ => None
+       | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
+       | Invalid(_)
+       | EmptyHole
+       | MultiHole(_)
+       | ModLet(_)
+       | ModType(_)
+       | ModExp(_)
+       | ModuleMod(_)
+       | ModVal(_) => None
        }
      )
   |> Util.ListUtil.dedup_f(String.equal);
@@ -129,7 +135,7 @@ let rec expected_pat_type =
   | Asc(p, _)
   | Parens(p)
   | Projector(_, p) => go(p)
-  | TupLabel({term: Label(l), _}, p) =>
+  | TupLabel({ term: Label(l), _ }, p) =>
     go(p)
     |> Option.map(~f=e =>
          {
@@ -226,7 +232,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         | MultiHole(_) => true
         | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
         | ModuleMod(mp, _) => MPat.has_hole(mp)
-        | ModType({term: EmptyHole | MultiHole(_), _}, _) => true
+        | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
         | ModType(_)
         | ModExp(_)
         | ModVal(_)
