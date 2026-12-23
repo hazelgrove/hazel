@@ -14,7 +14,12 @@ let remold_tests = [
       ~f=
         src => {
           let sibs = siblings(src);
-          check(bool, src, true, phys_equal(sibs, Siblings.remold(sibs, Exp)));
+          check(
+            bool,
+            src,
+            true,
+            phys_equal(sibs, Siblings.remold(sibs, Exp)),
+          );
         },
       [
         "let a = 1 in let b = (2, [3]) in a + b",
@@ -23,17 +28,21 @@ let remold_tests = [
       ],
     )
   ),
-  test_case("a remold at another sort returns the new pieces", `Quick, () => {
-    let (pre, suf) = siblings("(Int, Bool)");
-    let got = Siblings.remold((pre, suf), Typ);
-    check(bool, "remolded", false, phys_equal(got, (pre, suf)));
-    check(
-      bool,
-      "as the whole segment does",
-      true,
-      Segment.equal(Segment.remold(pre @ suf, Typ), Siblings.zip(got)),
-    );
-  }),
+  test_case(
+    "a remold at another sort returns the new pieces",
+    `Quick,
+    () => {
+      let (pre, suf) = siblings("(Int, Bool)");
+      let got = Siblings.remold((pre, suf), Typ);
+      check(bool, "remolded", false, phys_equal(got, (pre, suf)));
+      check(
+        bool,
+        "as the whole segment does",
+        true,
+        Segment.equal(Segment.remold(pre @ suf, Typ), Siblings.zip(got)),
+      );
+    },
+  ),
 ];
 
 /* typed and deleted key by key, so that pieces lose and gain delimiters
