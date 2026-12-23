@@ -490,22 +490,6 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* Whether some part of e is missing a delimiter. Parens around it can't
-   nest with the delimiter it has: `(module M = { … ) }`. */
-let has_incomplete = (e: Exp.t): bool => {
-  exception Found;
-  switch (
-    Grammar.map_exp_annotation(
-      (ann: IdTagged.IdTag.t) =>
-        List.is_empty(ann.incomplete) ? ann : raise(Found),
-      e,
-    )
-  ) {
-  | _ => false
-  | exception Found => true
-  };
-};
-
 let paren_any_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -891,10 +875,7 @@ and parenthesize_mod_item =
      open an item, not an expression's `… in` form. So a
      definition takes parens when it opens with one of those, or when its
      last part is a sequence that nothing closes (`fun x -> a; b`). Any
-     other reads the same without them (`let f = fun x -> x`).
-
-     Parens around a part missing a delimiter would cross it, so those
-     stay bare. */
+     other reads the same without them (`let f = fun x -> x`). */
   let rec needs_parens = (~at_start, e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
@@ -956,8 +937,7 @@ and parenthesize_mod_item =
     | Structural => e
     | Defensive =>
       /* not `paren_at`, which never wraps a labeled value */
-      needs_parens(~at_start=true, e) && !has_incomplete(e)
-        ? Exp.fresh(Parens(e)) : e
+      needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
     };
   };
   let term: Mod.term =
