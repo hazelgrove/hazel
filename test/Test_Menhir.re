@@ -756,6 +756,10 @@ let tests =
         "let r : Result(String, _)(Int) = ? in r",
       ),
       menhir_maketerm_equivalent_test(
+        "Labeled type argument of a value",
+        "(f@<a=Int>, f@<Int, a=Bool>)",
+      ),
+      menhir_maketerm_equivalent_test(
         "Deferred type argument beside a labeled one",
         "type T = F(_ = Int, _) in 1",
       ),

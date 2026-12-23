@@ -616,7 +616,9 @@ exp:
     |  E_EXP; s = STRING; { InvalidExp(s) }
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typ; GREATER_THAN; {TypAp(e, ty)}
-    | e = exp; TYP_AP_SYMBOL; ty = typ; COMMA; tys = separated_nonempty_list(COMMA, typ); GREATER_THAN; {TypAp(e, TypTuple(ty :: tys))}
+    (* A labeled argument is a tuple of one label. *)
+    | e = exp; TYP_AP_SYMBOL; l = label; SINGLE_EQUAL; ty = typ; GREATER_THAN; {TypAp(e, TupleType([TupLabelType(LabelType(l), ty)]))}
+    | e = exp; TYP_AP_SYMBOL; ty = tupTypeEntry; COMMA; tys = separated_nonempty_list(COMMA, tupTypeEntry); GREATER_THAN; {TypAp(e, TypTuple(ty :: tys))}
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | LESS_THAN; LESS_THAN; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {DynamicErrorHole(e, s)}
     | UNDEF; {Undefined}
