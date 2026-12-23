@@ -483,6 +483,26 @@ let programs = [
          n,
        )
   ),
+  /* 2254/F272: each name uses the one before twice, at its own parameter. */
+  program("a program with a chain of type functions", n =>
+    "type P0(a) = a in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type P%d(a) = (P%d(a), P%d(a))", i, before, before)
+       )
+    ++ Printf.sprintf("let x : P%d(Int) = ? in 1", n)
+  ),
+  program("a program with a chain of functions of two parameters", n =>
+    "type P0(a, b) = a in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf(
+           "type P%d(a, b) = P%d(a, [b]) -> P%d(a, [b])",
+           i,
+           before,
+           before,
+         )
+       )
+    ++ Printf.sprintf("let x : P%d(Int, Bool) = ? in 1", n)
+  ),
   /* An entry of a recursive tuple type is normalized where it is taken. */
   program("a program with entries of entries", n =>
     entries(n, "type Box(t) = (x = (t, Box(t)))")

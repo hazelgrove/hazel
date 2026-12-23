@@ -2230,6 +2230,12 @@ let rec callee = ty =>
    start, and other types after some [steps], as most are small, and gone
    through in less than it takes to keep anything.
 
+   Two applications of one name are two objects, though what they are applied to
+   is written alike: `type P2(a) = (P1(a), P1(a))`. So what one gives is found
+   again by the normal form of its function, which is one object, and by how
+   that of its argument is written ([applied]). Else each name in such a chain
+   would write the one before it out twice.
+
    VALID in one ctx, for one [expand]. A binder on the way adds an abstract
    variable to ctx, which changes nothing for a type without its name. Where it
    has the name of an alias, as that of the alias's own definition has, the
@@ -2243,6 +2249,7 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2250,6 +2257,7 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
+  applied: ObjectTable.create(),
 };
 
 /* In the scope of a binder of these names. */
@@ -2257,6 +2265,7 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   ...forms,
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
+  applied: ObjectTable.create(),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2626,6 +2635,35 @@ and normalize_kept =
     normal;
   };
 }
+/* What the application of [t1] to [t2], two normal forms, gives, found once. */
+and applied_once =
+    (~forms, t1: t, t2: t, give: unit => option(t)): option(t) =>
+  switch (TypHash.hash(t2)) {
+  /* It has an expression in it. */
+  | None => give()
+  | Some(key) =>
+    let of_fn =
+      switch (ObjectTable.find(forms.applied, t1)) {
+      | Some(table) => table
+      | None =>
+        let table = Hashtbl.Poly.create();
+        ObjectTable.set(forms.applied, t1, table);
+        table;
+      };
+    let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
+    /* The hash does not tell how a `?` came about. */
+    switch (
+      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+    ) {
+    | Some((_, normal)) => Some(normal)
+    | None =>
+      let given = give();
+      Option.iter(given, ~f=normal =>
+        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      );
+      given;
+    };
+  }
 and normalize_term =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let normalize_naming = normalize(~rec_counter=rec_counter + 1, ~expand);
@@ -2679,10 +2717,16 @@ and normalize_term =
        discard or repeat would otherwise pile up in each type built on it. */
     let t1 = normalize_with(~apply=true, ctx, t1);
     let t2 = normalize_with(~apply=true, ctx, t2);
-    switch (apply ? beta(t1, t2) : None) {
-    | Some(ty) => normalize(ctx, ty)
-    | None => TypParamAp(t1, t2) |> rewrap
-    };
+    let give = () => beta(t1, t2) |> Option.map(~f=ty => normalize(ctx, ty));
+    let given =
+      if (!apply) {
+        None;
+      } else if (forms.steps^ < steps_to_keep) {
+        give();
+      } else {
+        applied_once(~forms, t1, t2, give);
+      };
+    Option.value(given, ~default=TypParamAp(t1, t2) |> rewrap);
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | TypTuple(ts) => TypTuple(List.map(~f=normalize(ctx), ts)) |> rewrap
