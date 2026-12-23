@@ -1277,6 +1277,17 @@ let dynamics_info = (ed: editor, id): Dynamics.Info.t => {
       ),
   };
 };
+
+let focus_bar = (s: session) => {
+  let i = int(s, List.length(Live.focus(live(s)).call_stack) + 1) - 1;
+  act(
+    s,
+    By_hand,
+    Printf.sprintf("focus bar %d", i),
+    Project(SampleFocus(SetIndex(i))),
+  );
+};
+
 let gaps = (s: session): list(Id.t) => {
   let ed = Live.editor(live(s));
   List.filter(probes_from_top(s), ~f=id =>
@@ -1288,33 +1299,53 @@ let gaps = (s: session): list(Id.t) => {
   );
 };
 
-/* Click ⊖, or come to it with an arrow. */
-let to_gap = (s: session) =>
+/* The clicked sample, if it is this line's and you are in its call: the focus
+   bar moves you, and leaves the sample remembered. */
+let focus_on_line = (s: session, line): option(Sample.span_ref) => {
+  let focus = Live.focus(live(s));
+  Option.filter(focus.anchor, ~f=anchor =>
+    Id.equal(anchor.probe_id, line)
+    && List.length(anchor.stack) == focus.index
+    + 1
+  );
+};
+
+/* Click ⊖, or come to it with an arrow; often in a finished run, where it is
+   known where this goes, and after leaving a line with the focus bar. */
+let to_gap = (s: session) => {
+  if (int(s, 2) == 0) {
+    answer(s, `Finish);
+  };
+  if (int(s, 2) == 0) {
+    focus_bar(s);
+  };
   switch (gaps(s)) {
   | [] => ()
   | lines =>
-    let id = pick(s, lines);
+    /* often the line that the focus has left */
+    let left =
+      Option.map(Live.focus(live(s)).anchor, ~f=anchor => anchor.probe_id)
+      |> Option.filter(~f=List.mem(lines, ~equal=Id.equal));
+    let id =
+      switch (left) {
+      | Some(id) when int(s, 2) == 0 => id
+      | Some(_)
+      | None => pick(s, lines)
+      };
     let ed = Live.editor(live(s));
     let expected = Law.gap_goes_to(ed, id);
-    /* an arrow does nothing then, and the step can be an earlier run's */
-    let had_focus = Sample.Focus.is_on(id, ed.z.refractors.sample_focus);
     let goes_there = () =>
-      Option.iter(
-        expected,
-        ~f=((call, step)) => {
-          let anchor = Live.focus(live(s)).anchor;
-          check(
-            bool,
-            "⊖ goes to the sample nearest to where you are",
-            true,
-            Option.exists(anchor, ~f=a =>
-              Id.equal(a.probe_id, id)
-              && List.equal(Id.equal, ids(a.stack), call)
-              && (had_focus || Option.equal(Int.equal, a.opened, Some(step)))
-            ),
-          );
-        },
-      );
+      Option.iter(expected, ~f=((call, step)) => {
+        check(
+          bool,
+          "⊖ goes to the sample nearest to where you are",
+          true,
+          Option.exists(focus_on_line(s, id), ~f=a =>
+            List.equal(Id.equal, ids(a.stack), call)
+            && Option.equal(Int.equal, a.opened, Some(step))
+          ),
+        )
+      });
     if (int(s, 2) == 0) {
       Dynamics.Info.most_aligned_sample(
         ap_id_of(ed, id),
@@ -1343,13 +1374,26 @@ let to_gap = (s: session) =>
         | Stopped
         | Unsettled => false
         };
+      let before = focus_on_line(s, id);
       focus_probe(s, Ask(id), id);
+      switch (before) {
+      | Some(_) =>
+        /* as when another call of the pinned line was clicked */
+        check(
+          option(testable(Sample.pp_span_ref, Poly.equal)),
+          "an arrow leaves the focus on its line",
+          before,
+          focus_on_line(s, id),
+        )
       /* the caret can bring other lines of Auto Probe, and so a run */
-      if (settled && List.is_empty(s.now.queued)) {
-        goes_there();
+      | None =>
+        if (settled && List.is_empty(s.now.queued)) {
+          goes_there();
+        }
       };
     };
   };
+};
 
 /* P on a line: pin the call it is of, or the one around it, or unpin. */
 let pin_line = (s: session) => {
@@ -1500,14 +1544,7 @@ let step = (s: session) => {
         focus_probe(s, By_hand, id);
       },
     )
-  | n when n < 50 =>
-    let i = int(s, List.length(focus.call_stack) + 1) - 1;
-    act(
-      s,
-      By_hand,
-      Printf.sprintf("focus bar %d", i),
-      Project(SampleFocus(SetIndex(i))),
-    );
+  | n when n < 50 => focus_bar(s)
   | n when n < 51 => act(s, Reset, "reset", Project(SampleFocus(Reset)))
   | n when n < 55 =>
     switch (focus.pinned_stack) {
