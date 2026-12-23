@@ -876,6 +876,18 @@ let hides = (~count) =>
     ),
   );
 
+/* A tag as in `A~077` without the id of the binder, which changes. */
+let without_site = (shown: string): string =>
+  String.split(shown, ~on='~')
+  |> List.mapi(~f=(i, part) =>
+       i == 0
+         ? part
+         : String.lstrip(part, ~drop=c =>
+             Char.is_digit(c) || Char.is_alpha(c) && Char.is_lowercase(c)
+           )
+     )
+  |> String.concat(~sep="~");
+
 /* A program, the type of what it ends in, as shown there, and its result. */
 let shown_where_hidden =
   Alcotest.test_case(
@@ -908,7 +920,7 @@ let shown_where_hidden =
         /* What `A` means there is another module. */
         (
           "module A : { type T; let f : T -> T } = { type T = Float; let f = fun x -> x } in let y = A.f(true : ?) in module A = { let z = 1 } in y",
-          "A'.T",
+          "A~.T",
           "true:T",
         ),
         /* A recursive type with a parameter. */
@@ -927,7 +939,7 @@ let shown_where_hidden =
           Alcotest.(check(string))(
             "type in " ++ source,
             type_,
-            ErrorPrint.Print.typ(~ctx, syn_ty),
+            ErrorPrint.Print.typ(~ctx, syn_ty) |> without_site,
           )
         | None => Alcotest.fail("no info of the end of " ++ source)
         };

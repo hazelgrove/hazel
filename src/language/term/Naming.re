@@ -421,7 +421,8 @@ and called_anew =
                 Option.is_some(shown_hidden(ctx, called))
               ) => {
             ...item,
-            term: SigTypeAbstract(tp),
+            term:
+              Sig.abstract_item(tp, Typ.written_params(def)).term,
           }
         /* Any other item says all it does. */
         | _ => item
