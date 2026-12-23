@@ -129,14 +129,6 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
          ~f=
            fun
            | Grammar.Mod(m) => flatten_mod(m)
-           /* a hole is the item itself, as it is when it stands alone
-              between two `;` (mod_term) */
-           | Grammar.Exp({ term: EmptyHole, annotation }) => [
-               {
-                 term: EmptyHole,
-                 annotation,
-               },
-             ]
            | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
            | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
        )
@@ -153,8 +145,8 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
    Non-Sig children are wrapped to isolate breakage, as flatten_mod wraps a
-   module's (which also keeps a bare hole as the item itself). A hole made of
-   an operator (its lexeme: see item_op) stays one item. */
+   module's. A hole made of an operator (its lexeme: see item_op) stays one
+   item. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
