@@ -59,10 +59,18 @@ let parts = (text: string, ~name: string, ~use: string) => {
   );
 };
 
+let glimpse = (s: string) =>
+  String.length(s) > 300 ? String.sub(s, ~pos=0, ~len=300) : s;
+
+/* A command as the evaluator leaves it, evaluated again whole. */
+let whole = (d: Exp.t): Exp.t =>
+  switch (Haz3lcore.MvuShape.safe_evaluate(d)) {
+  | Ok(v) => v
+  | Error(e) => fail("the command did not evaluate: " ++ e)
+  };
+
 /* Each mark's message, with a glimpse of the term it is on. */
 let errors = (m: Statics.Map.t): list(string) => {
-  let glimpse = (s: string) =>
-    String.length(s) > 300 ? String.sub(s, ~pos=0, ~len=300) : s;
   Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
     switch (Info.marks_of(info)) {
     | [] => acc
@@ -133,9 +141,17 @@ let play =
       ~init=None,
       ~f=(i, before, cmd) => {
         let t = now();
-        switch (Haz3lcore.UpdateCmdRunner.run(cmd)) {
+        /* (as the editor does: the command, evaluated whole) */
+        switch (Haz3lcore.UpdateCmdRunner.run(whole(cmd))) {
         | Error(e) =>
-          fail("update " ++ List.nth_exn(actions, i) ++ ": " ++ e)
+          fail(
+            "update "
+            ++ List.nth_exn(actions, i)
+            ++ ": "
+            ++ e
+            ++ " ON "
+            ++ glimpse(Exp.show(cmd)),
+          )
         | Ok(_) => ()
         };
         Printf.eprintf(
@@ -156,7 +172,7 @@ let play =
       },
     );
   let t2 = now();
-  switch (Haz3lcore.ViewCmdRunner.run(List.last_exn(cmds))) {
+  switch (Haz3lcore.ViewCmdRunner.run(whole(List.last_exn(cmds)))) {
   | Error(e) => fail("the view did not run: " ++ e)
   | Ok(h) =>
     Printf.eprintf("[%s] view: %s\n%!", name, ms(t2));
