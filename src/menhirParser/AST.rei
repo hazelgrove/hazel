@@ -182,12 +182,17 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module(list(mod_item))
-  | ModuleExp(pat, exp, exp)
+  | ModuleExp(mpat, exp, exp)
 and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(pat, exp)
+  | ModItemModule(mpat, exp)
+and mpat =
+  | InvalidMPat(string)
+  | EmptyHoleMPat
+  | VarMPat(string)
+  | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
@@ -212,6 +217,7 @@ let pat_typ_opt: pat => option(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
+let shrink_mpat: QCheck.Shrink.t(mpat);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 
