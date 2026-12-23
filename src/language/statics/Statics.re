@@ -3154,7 +3154,7 @@ and upat_to_info_map =
   /* This lifts a pattern into a singleton labeled tuple, as
      autolabel_singleton_tuple does an expression: the value's pattern is
      analyzed once, and the tuple has what the tuple rule would make of it. */
-  let elaborate_singleton_tuple = (upat: Pat.t, inner_ty, l, m) => {
+  let elaborate_singleton_tuple = (inner_ty, l, m) => {
     let original_pattern = Pat.fresh(term);
     let (inner_info, inner_elab, m) =
       upat_to_info_map(
@@ -3792,13 +3792,13 @@ and upat_to_info_map =
         switch (Pat.strip_wrappers(upat).term) {
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
-          elaborate_singleton_tuple(upat, ana_ty, l1, m)
+          elaborate_singleton_tuple(ana_ty, l1, m)
         | _ =>
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
       | Entries(_)
-      | NoTuple => elaborate_singleton_tuple(upat, ana_ty, l1, m)
+      | NoTuple => elaborate_singleton_tuple(ana_ty, l1, m)
       };
     | None => default_case()
     };
