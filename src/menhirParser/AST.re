@@ -113,7 +113,7 @@ let builtin_ctr_names: list(string) =
   Language.Builtins.ctx_init(None).entries
   |> List.filter_map(~f=(entry: Language.Ctx.entry) =>
        switch (entry) {
-       | ConstructorEntry({ name, _ }) => Some(name)
+       | ConstructorEntry({ name, _ }) => Some(Language.TyVar.written(name))
        | _ => None
        }
      );
@@ -431,25 +431,7 @@ type typ =
   | IndicationTyp(typ)
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
-  /* Items the generator switches off are dropped: at fuel 0 the derived
-     sig_item generator has only SigItemTypeAbstract, its one constructor
-     outside the recursive group, to draw, weight 0 or not. */
-  | Sig(
-      [@gen
-        QCheck.Gen.map(
-          List.filter(
-            ~f=
-              fun
-              | SigItemTypeAbstract(_)
-              | SigItemModule(_) => false
-              | SigItemLet(_)
-              | SigItemType(_) => true,
-          ),
-          gen_ppx_list(gen_sig_item_sized(n / 2)),
-        )
-      ]
-      list(sig_item),
-    )
+  | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
 and sumterm =
   | Variant([@gen Constructor.gen] string, option(typ))
   /* No distinct surface syntax — prints as the inner typ. Menhir classifies
@@ -618,13 +600,15 @@ and mod_item =
 and sig_item =
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
-  /* Modules II: not generated (yet). */
-  /* Drawn as a leaf at fuel 0, so its payload is drawn too; Sig's generator
-     drops it. */
-  | [@weight 0] SigItemTypeAbstract(
-      [@gen QCheck.Gen.pure(EmptyHoleTPat)] tpat,
-    )
-  | [@weight 0] SigItemModule([@gen not_generated] pat);
+  | SigItemTypeAbstract(tpat)
+  /* Binders as ModItemModule's. */
+  | SigItemModule(
+      [@gen
+        QCheck.Gen.(
+          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
+        )
+      ] pat,
+    );
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -1052,6 +1036,32 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let* t1 = self((n - 1) / 2);
               let+ t2 = self((n - 1) / 2);
               ProdExtension(t1, t2);
+            },
+            {
+              /* Signature: value members with a type, and type members
+                 with a definition. */
+              let* sizes = gen_sized_array(n - 1);
+              let+ items =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      (size: int) =>
+                        oneof([
+                          {
+                            let* x = gen_ident;
+                            let+ t = self(size);
+                            SigItemLet(AscPat(VarPat(x), t));
+                          },
+                          {
+                            let* tp = gen_tpat;
+                            let+ t = self(size);
+                            SigItemType(tp, t);
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              Sig(Array.to_list(items));
             },
           ])
         },
@@ -1942,7 +1952,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         | SigItemTypeAbstract(_)
-        | SigItemModule(_) /* not generated */ => Iter.empty
+        | SigItemModule(_) => Iter.empty
         }
       )
   );

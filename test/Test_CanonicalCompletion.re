@@ -16,12 +16,8 @@ let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
      is what gloms |/=> shards into rule tiles, and Zipper.init's
      trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. Character by character (~by_run=false),
-     as typing builds it: the whole-run load path regrouts once at the
-     end, and on incomplete text can seat a hole on the other side of a
-     space (`let x~ 1` for `let x ~1`), which moves where a junction drop
-     lands. These tests are about the drop, not that. */
-  switch (Parser.to_segment(~by_run=false, ~root=Exp, s)) {
+     actually feeds completion. */
+  switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
   };
@@ -213,7 +209,7 @@ let regrout_debug_tests = [
             | Piece.Tile(t) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Tile("
                 ++ String.concat(~sep=",", Tile.label(t))
                 ++ ") shards=["
@@ -232,7 +228,7 @@ let regrout_debug_tests = [
                   (ci, child) => {
                     print_endline(
                       "    child["
-                      ++ string_of_int(ci)
+                      ++ Int.to_string(ci)
                       ++ "]: "
                       ++ print_seg(child),
                     )
@@ -242,7 +238,7 @@ let regrout_debug_tests = [
             | Piece.Secondary(s) =>
               print_endline(
                 "  ["
-                ++ string_of_int(i)
+                ++ Int.to_string(i)
                 ++ "]: Secondary("
                 ++ (Secondary.is_linebreak(s) ? "linebreak" : "space/other")
                 ++ ")",
@@ -2045,7 +2041,14 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
+           clippable_sort stands.
+           88 -> 89, +1 at Exp/Pat/Typ/TPat: SigModule's `["module"]`
+           label enters the table, carrying the atomic molds the bare
+           `module` token already had at those sorts. Re-decided: every
+           frontier moves by one label, so clippable_sort stands.
+           89 -> 90: SigTypeAbstract's `["type"]` label, likewise.
+           90 -> 93: the livelits' `quote`, `unquote` and `do` labels, +3
+           at Exp and +1 at Pat/Typ/TPat. */
         "Exp 72/93 | Pat 12/93 | Typ 18/93 | TPat 7/93 | Rul 1/93",
         table,
       )

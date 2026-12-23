@@ -272,7 +272,12 @@ let label_positions =
       check(
         list(string),
         "expression classes in label position",
-        ["Expression hole: hole", "Label: name label"],
+        /* A module member's name (`x` in `m.x`) is a label term. */
+        [
+          "Expression hole: hole",
+          "Label: name label",
+          "Module member: name label",
+        ],
         labels_among(Exp.all_of_cls, ~show_cls=Exp.show_cls, ~position=cls =>
           Test_Grammar.sample_expression(cls)
           |> Grammar.map_exp_annotation(fresh)
@@ -294,17 +299,24 @@ let label_positions =
 
 /* A binder that conflicts with what is expected in one part still takes
    what is expected of the others. */
+/* The types statics holds: resolved, so each binder is referred to by
+   number and each name by the binding it means (Typ.resolve_vars). */
+let refined = (ana, syn) => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  StaticsBase.refined_where_consistent(
+    ctx,
+    Typ.resolve_vars(ctx, ana),
+    Typ.resolve_vars(ctx, syn),
+  );
+};
+
 let refines = (name, ~ana, ~syn, expected) =>
   test_case(name, `Quick, () =>
     check(
       testable_typ,
       "refined",
-      expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        ana,
-        syn,
-      ),
+      Typ.resolve_vars(Builtins.ctx_init(Some(Int)), expected),
+      refined(ana, syn),
     )
   );
 
@@ -316,12 +328,7 @@ let refines_written = (name, ~ana, ~syn, expected) =>
       string,
       "refined",
       expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        parse_typ(ana),
-        parse_typ(syn),
-      )
-      |> Typ.pretty_print,
+      refined(parse_typ(ana), parse_typ(syn)) |> Typ.pretty_print,
     )
   );
 
@@ -386,7 +393,7 @@ let other_marks_on_a_typ =
           BuiltinError(ArgumentMustBeTuple),
           Free("x"),
           IsBadPartialAp(NoDeferredArgs),
-          InexhaustiveMatch(ty, [], any),
+          InexhaustiveMatch([], any),
           InvalidUseMode({
             bad_typ: ty,
             inner_typ: ty,
@@ -416,12 +423,26 @@ let other_marks_on_a_typ =
           IsDeferral(InAp),
           FreeConstructor("A"),
           CtrPatMissingArg("A"),
-          CompareFun(ty),
+          CompareFun({
+            ty,
+            found: {
+              members: [],
+              ty,
+            },
+          }),
           NoMeet(List, []),
           Redundant,
           ExpectedConstructor,
           IsMulti,
           DuplicateVar("x", ty),
+          ModuleMissingMembers(["x"]),
+          ModuleMemberNotFound({
+            name: "x",
+            members: [],
+          }),
+          ModuleMemberIsType("x"),
+          SigDuplicateMember(Val("x", ty)),
+          SigLetNotAName,
         ],
       );
     },
@@ -503,6 +524,10 @@ let programs = [
   "module M : {let x : Int} = {let x = true} in M.x",
   "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
   "let tm : (x=Int) = {let x = true} in tm",
+  /* Arms typed at their pattern's module path. */
+  "let x = { type T = Bool; let v : T = true } in case x | m => (m.v : m.T) | _ => 1 end",
+  "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+  "let x = { type T = Bool; let v : T = true } in case x | m => m.v | _ => 1 end",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
@@ -850,11 +875,11 @@ let tests = (
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_on_typ(
-      "A signature of the wrong shape gets the tuple shape message",
+      /* A signature is the type of a module, not a tuple: it meets only a
+         signature, so there are no tuple shapes to compare. */
+      "A signature where a tuple type is expected gets the general message",
       "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
       ~on="{ let a:Int; let b:Int; let c:Int }",
-      /* modules II: a signature is not read as a labeled tuple, so it is
-         an inconsistent type rather than a tuple of the wrong size. */
       "Expecting type (a=Int, b=Int) but got inconsistent type { let a:Int; let b:Int; let c:Int }",
     ),
     one_mark_on_typ(
@@ -1749,6 +1774,29 @@ let tests = (
       ["Typ: Expecting type Int but got inconsistent type String"],
     ),
     types_of(
+      "A case arm typed at its pattern's module path has what the path means outside the arm",
+      {|case { type T = Int; let v = 1 } | m => (m.v : m.T) end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    types_of(
+      "A case arm whose member is typed at its module's type has what that type means outside the arm",
+      {|case { type T = Int; let v : T = 1 } | m => m.v end|},
+      fun
+      | Match(_) => true
+      | _ => false,
+      ~syn=T.int(),
+      ~elab_syn=T.int(),
+    ),
+    ascriptions(
+      "A case arm typed at its pattern's module path is not ascribed again",
+      "case { type T = Int } | m => (fun (x : m.T) -> x) end",
+      0,
+    ),
+    types_of(
       "A function's syn type keeps its body's error",
       "let f : Int -> Bool = fun x -> x + 1 in f",
       fun
@@ -2096,7 +2144,8 @@ let tests = (
            ("T", "T", "T"),
            ("rec A -> [A]", "rec A -> [A]", "rec A -> [A]"),
            ("poly A -> A", "poly A -> A", "poly A -> A"),
-           /* modules II: a signature is shown as itself, not as a tuple. */
+           /* A signature is shown as written: it is the type of a module,
+              not the labeled tuple type of its members. */
            ("{ let x : Int }", "{ let x:Int }", "{ let x:Int }"),
          ],
        ),

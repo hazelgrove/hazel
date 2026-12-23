@@ -1,6 +1,6 @@
 include TermBase.Rul;
 
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Rule;
 

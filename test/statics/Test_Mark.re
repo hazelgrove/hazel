@@ -19,7 +19,7 @@ let ordered = (): list(Mark.t) => [
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
-  InexhaustiveMatch(Typ.int(), [Redundant], hole_any()),
+  InexhaustiveMatch([Redundant], hole_any()),
   BadTrivAp(Typ.int()),
   BadOperator("+++"),
   ExpectationMismatch({

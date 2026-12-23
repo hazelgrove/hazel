@@ -43,7 +43,9 @@ let typ_of = (ctx: Ctx.t, name: string): Typ.t =>
     List.find_map(ctx.entries, ~f=(e: Ctx.entry) =>
       switch (e) {
       | VarEntry({ name: n, typ, _ })
-      | ConstructorEntry({ name: n, typ, _ }) when n == name => Some(typ)
+      | ConstructorEntry({ name: n, typ, _ })
+          when String.equal(TyVar.written(n), name) =>
+        Some(typ)
       | _ => None
       }
     )
@@ -64,7 +66,7 @@ let contains = (hay: string, needle: string): bool => {
 let name_of = (e: Ctx.entry): string =>
   switch (e) {
   | VarEntry({ name, _ })
-  | ConstructorEntry({ name, _ }) => name
+  | ConstructorEntry({ name, _ }) => TyVar.written(name)
   | TVarEntry({ name, _ }) => TyVar.written(name)
   | LivelitEntry({ name, _ }) => "^" ++ name
   };

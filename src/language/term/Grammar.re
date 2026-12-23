@@ -134,8 +134,17 @@ and typ_term('a) =
   | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), typ_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
-  | Sig(list(sig_t('a)))
+  | Sig(signature('a))
+  /* Inside a closed signature, the type member of that name declared by the
+     nearest enclosing signature item before this one. Only closing makes
+     it; it is not written, and prints as its name. */
+  | TypeMember(string)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
+/* A signature type as written, its items scoping sequentially (a later item
+   may mention an earlier type member), or closed (Typ.close). */
+and signature('a) =
+  | Open(list(sig_t('a)))
+  | Closed(ClosedSig.t(sig_t('a)))
 and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -417,7 +426,11 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
         ProdProjection(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
       | ProdExtension(t1, t2) =>
         ProdExtension(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-      | Sig(items) => Sig(List.map(~f=map_sig_annotation(f), items))
+      | Sig(Open(items)) =>
+        Sig(Open(List.map(~f=map_sig_annotation(f), items)))
+      | Sig(Closed(items)) =>
+        Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
+      | TypeMember(name) => TypeMember(name)
       },
     annotation: new_annotation,
   };
@@ -963,8 +976,12 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Prod(l),
       annotation: default_annotation(ann),
     };
+    let type_member = (~ann=?, name): typ_t(DefaultAnnotation.t) => {
+      term: TypeMember(name),
+      annotation: default_annotation(ann),
+    };
     let sig_ = (~ann=?, items): typ_t(DefaultAnnotation.t) => {
-      term: Sig(items),
+      term: Sig(Open(items)),
       annotation: default_annotation(ann),
     };
     let prod_projection = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {

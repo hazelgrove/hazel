@@ -96,7 +96,7 @@ open PatternMatch;
     turn f2 from 'c => 'b  into 'b.
    */
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -132,8 +132,7 @@ type step_kind =
   | RemoveUse
   | RemoveParens
   | ModuleBind(string)
-  | ModuleDiscardExp
-  | ModuleDiscardType;
+  | ModuleDiscardExp;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -163,7 +162,6 @@ let provenance_of_kind: step_kind => provenance =
   | TheoremBind
   | ModuleBind(_)
   | ModuleDiscardExp
-  | ModuleDiscardType
   | UpdateTest
   | TypFunAp
   | FunAp
@@ -199,6 +197,9 @@ type rule =
       side_effects: list(EvaluatorState.effect),
       kind: step_kind,
       is_value: bool,
+      /* The id the stepper anchors this step on, when it isn't the redex's:
+         a module item's binding rewrites the whole module. */
+      at: option(Id.t),
     })
   | Constructor
   | Indet
@@ -216,16 +217,6 @@ let (let-unbox) = ((request, v), f) => {
   f(result);
 };
 
-/* A `module M = ...` item binds its name like a let; the module name pattern
-   is a variable, optionally ascribed. */
-let rec pat_of_mpat = (mp: MPat.t): Pat.t =>
-  switch (mp.term) {
-  | Var(x) => Pat.fresh(Var(x))
-  | Asc(inner, ty) => Pat.fresh(Asc(pat_of_mpat(inner), ty))
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Pat.fresh(Wild)
-  };
 module type EV_MODE = {
   type result;
   type inner_result;
@@ -272,6 +263,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: WrapClosure,
         is_value: true,
+        at: None,
       })
     | (Some(f), Constructor | Indet | Value) =>
       f();
@@ -524,6 +516,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: VarLookup,
           is_value,
+          at: None,
         });
       | None =>
         let.wrap_closure _ = (env, d);
@@ -541,6 +534,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: Seq,
         is_value: false,
+        at: None,
       });
     | Let(dp, d1, d2) =>
       let. _ = otherwise(env, d1 => Let(dp, d1, d2) |> rewrap)
@@ -573,6 +567,7 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: LetBind(matches_str),
           is_value: false,
+          at: None,
         });
       };
 
@@ -592,6 +587,7 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: TheoremBind,
         is_value: false,
+        at: None,
       });
     | Theorem(_) =>
       let. _ = otherwise(env, d);
@@ -609,6 +605,7 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: RecordTheorem,
           is_value: true,
+          at: None,
         })
       };
     // Note[Matt]: we could make this spin, but for now it's indet
@@ -641,6 +638,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: FixClosure,
         is_value: false,
+        at: None,
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
@@ -670,6 +668,7 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: FixUnwrap,
         is_value: false,
+        at: None,
       });
     | Test(d'') =>
       let. _ = otherwise(env, d => Test(d) |> rewrap)
@@ -691,6 +690,7 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: UpdateTest,
         is_value: true,
+        at: None,
       });
     | HintedTest(d'', h) =>
       let. _ = otherwise(env, d => HintedTest(d, h) |> rewrap)
@@ -717,6 +717,7 @@ module Transition = (EV: EV_MODE) => {
         ],
         kind: UpdateTest,
         is_value: true,
+        at: None,
       });
     | TypAp(d, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
@@ -729,7 +730,7 @@ module Transition = (EV: EV_MODE) => {
           expr:
             DHExp.assign_name_if_none(
               /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
+              DHExp.ty_subst(~into_closures=false, tau, utpat, tfbody),
               Option.map(
                 ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
                 name,
@@ -738,6 +739,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: TypFunAp,
           is_value: false,
+          at: None,
         })
       };
     | DeferredAp(d1, ds) =>
@@ -771,6 +773,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: Ascription,
           is_value: false,
+          at: None,
         })
       | _ =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
@@ -800,6 +803,7 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: FunAp,
               is_value: false,
+              at: None,
             });
           };
         | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
@@ -824,6 +828,7 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: FunAp,
               is_value: false,
+              at: None,
             })
           };
         | FunNoEnv(_) => Indet
@@ -838,6 +843,7 @@ module Transition = (EV: EV_MODE) => {
               ],
               kind: BuiltinAp(ident),
               is_value: true,
+              at: None,
             });
           } else {
             let builtin =
@@ -859,6 +865,7 @@ module Transition = (EV: EV_MODE) => {
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
+                at: None,
               })
             | None => Indet
             };
@@ -907,6 +914,7 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
             kind: DeferredAp,
             is_value: false,
+            at: None,
           });
         };
       };
@@ -939,6 +947,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: CompleteClosure,
           is_value: true,
+          at: None,
         });
       };
     | If(c, d1, d2) =>
@@ -954,6 +963,7 @@ module Transition = (EV: EV_MODE) => {
         // Attach c' to indicate which branch taken.
         kind: Conditional(b),
         is_value: false,
+        at: None,
       });
     | UnOp(op, d1) =>
       let. _ = otherwise(env, d1 => UnOp(op, d1) |> rewrap)
@@ -977,6 +987,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: UnOp(op),
           is_value: true,
+          at: None,
         });
       };
     | BinOp(Bool(And), d1, d2) =>
@@ -994,6 +1005,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: BinOp(Bool(And)),
         is_value: false,
+        at: None,
       });
     | BinOp(Bool(Or), d1, d2) =>
       let. _ = otherwise(env, d1 => BinOp(Bool(Or), d1, d2) |> rewrap)
@@ -1010,6 +1022,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: BinOp(Bool(Or)),
         is_value: false,
+        at: None,
       });
     | BinOp(op, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => BinOp(op, d1, d2) |> rewrap)
@@ -1035,6 +1048,7 @@ module Transition = (EV: EV_MODE) => {
               side_effects: [],
               kind: BinOp(op),
               is_value: true,
+              at: None,
             })
           | Some(false) =>
             Step({
@@ -1045,6 +1059,7 @@ module Transition = (EV: EV_MODE) => {
               side_effects: [],
               kind: BinOp(op),
               is_value: false,
+              at: None,
             })
           };
         }
@@ -1065,14 +1080,30 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: BinOp(op),
           is_value: true,
+          at: None,
         });
       };
     | Dot(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Dot(d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Dot1(d1, d2) |> wrap_ctx, d1)
       and. d2' = req_final(req(env), d2 => Dot2(d1, d2) |> wrap_ctx, d2);
-      switch (DHExp.term_of(d2')) {
-      | Label(name) as lab =>
+      switch (DHExp.term_of(d2'), DHExp.term_of(d1')) {
+      /* `m.x`: the module's member x. A module stuck on an item keeps its
+         environment for the rest. */
+      | (Label(name), Module(items))
+      | (Label(name), Closure(_, { term: Module(items), _ })) =>
+        switch (Mod.member(items, name)) {
+        | Some(v) =>
+          Step({
+            expr: v,
+            side_effects: [],
+            kind: Dot,
+            is_value: true,
+            at: None,
+          })
+        | None => Indet
+        }
+      | (Label(name) as lab, _) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
         | Matches(d1'') =>
           switch (DHExp.term_of(d1'')) {
@@ -1100,6 +1131,7 @@ module Transition = (EV: EV_MODE) => {
                    value, which would trigger duplicate probe samples when the
                    value carries a probe target ID. */
                 is_value: true,
+                at: None,
               })
             | _ => Indet
             };
@@ -1113,6 +1145,7 @@ module Transition = (EV: EV_MODE) => {
                   side_effects: [],
                   kind: Dot,
                   is_value: true,
+                  at: None,
                 })
               : Indet
           | ListLit(ds) =>
@@ -1124,19 +1157,8 @@ module Transition = (EV: EV_MODE) => {
               side_effects: [],
               kind: Dot,
               is_value: false,
+              at: None,
             });
-          | Module(items) =>
-            /* Member of a module value; definitions are already values. */
-            switch (Mod.modval_lookup(items, name)) {
-            | Some(v) =>
-              Step({
-                expr: v,
-                side_effects: [],
-                kind: Dot,
-                is_value: true,
-              })
-            | None => Indet
-            }
           | _ => Indet
           }
         | _ => Indet
@@ -1181,6 +1203,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: TupleExtension,
         is_value: true,
+        at: None,
       });
     | Cons(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
@@ -1193,6 +1216,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: ListCons,
           is_value: true,
+          at: None,
         })
       | DoesNotMatch => Indet
       | IndetMatch => Constructor // Treat list cons with indet tail as constructors
@@ -1210,6 +1234,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: ListConcat,
         is_value: true,
+        at: None,
       });
     | ListLit(ds) =>
       let. _ = otherwise(env, ds => ListLit(ds) |> rewrap)
@@ -1252,6 +1277,7 @@ module Transition = (EV: EV_MODE) => {
           ],
           kind: CaseApply,
           is_value: false,
+          at: None,
         })
       | None =>
         let.wrap_closure _ = (env, Match(d1', rules) |> rewrap);
@@ -1278,6 +1304,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: CompleteClosure,
           is_value: true,
+          at: None,
         });
       };
     | MultiHole(_) =>
@@ -1304,6 +1331,7 @@ module Transition = (EV: EV_MODE) => {
           side_effects: [],
           kind: Ascription,
           is_value: false,
+          at: None,
         });
       | None =>
         let. _ = otherwise(env, d => Asc(d, t) |> rewrap)
@@ -1322,6 +1350,7 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [],
             kind: Ascription,
             is_value: true,
+            at: None,
           })
         | None => Constructor
         };
@@ -1336,6 +1365,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
+        at: None,
       });
     /* TODO: May want a distinct RemoveProjector step kind later for stepper clarity */
     | Projector(_, d') =>
@@ -1345,6 +1375,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
+        at: None,
       });
     | Splice(d') =>
       let. _ = otherwise(env, d);
@@ -1353,6 +1384,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveParens,
         is_value: false,
+        at: None,
       });
     | TyAlias(_, _, d) =>
       let. _ = otherwise(env, d);
@@ -1361,6 +1393,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveTypeAlias,
         is_value: false,
+        at: None,
       });
     | Use(_, d) =>
       let. _ = otherwise(env, d);
@@ -1369,6 +1402,7 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: RemoveUse,
         is_value: true,
+        at: None,
       });
     | Filter(f1, d1) =>
       let. _ = otherwise(env, d1 => Filter(f1, d1) |> rewrap)
@@ -1378,13 +1412,11 @@ module Transition = (EV: EV_MODE) => {
         side_effects: [],
         kind: CompleteFilter,
         is_value: true,
+        at: None,
       });
     | Module(items) =>
-      /* Modules evaluate item by item with sequential scoping: the first
-         pending item's definition is evaluated, its pattern is matched, and
-         the bindings extend the environment for the remaining items.
-         Evaluated bindings become ModVal items; a module whose items are all
-         ModVal is a value once each definition is. */
+      /* Items evaluate in order, each binding scoping over the items after
+         it; manifest type items are inert, and evaluated value bindings are ModVal. */
       switch (Mod.split_pending(items)) {
       | (prefix, None) =>
         let. _ =
@@ -1401,39 +1433,13 @@ module Transition = (EV: EV_MODE) => {
       | (prefix, Some((item, suffix))) =>
         let rebuild = (item: Mod.t) =>
           Module(prefix @ [item] @ suffix) |> rewrap;
-        switch (item.term) {
-        | ModType(_, _) =>
-          let. _ = otherwise(env, d);
-          Step({
-            expr: Module(prefix @ suffix) |> rewrap,
-            side_effects: [],
-            kind: ModuleDiscardType,
-            /* Evaluated bindings are never re-traversed: once nothing is
-               pending, the module is a value. */
-            is_value: List.is_empty(suffix),
-          });
-        | ModExp(d1) =>
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
-          and. _ =
-            req_final(
-              req(env),
-              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
-              d1,
-            );
-          Step({
-            expr: Module(prefix @ suffix) |> rewrap,
-            side_effects: [],
-            kind: ModuleDiscardExp,
-            is_value: List.is_empty(suffix),
-          });
-        | ModLet(_, _)
-        | ModuleMod(_, _) =>
-          let (dp, d1) =
-            switch (item.term) {
-            | ModLet(dp, d1) => (dp, d1)
-            | ModuleMod(mp, d1) => (pat_of_mpat(mp), d1)
-            | _ => failwith("unreachable: module item is a binding")
-            };
+        /* Whether this is the last pending item: only inert type items
+           follow, so once it is done the module is a value. A probed literal
+           keeps its id, so re-traversing the module would sample it twice. */
+        let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
+        /* A binding item: its definition evaluated, then matched against
+           the pattern, the bindings scoping over the items after it. */
+        let bind = (dp: Pat.t, d1) => {
           let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
           and. d1' =
             req_final(
@@ -1447,18 +1453,11 @@ module Transition = (EV: EV_MODE) => {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(env') =>
-            /* Export the bindings in pattern order. */
-            let order = Pat.bound_vars(dp);
-            let index = x =>
-              List.findi(order, ~f=(_, y) => String.equal(x, y))
-              |> Option.value_map(~f=fst, ~default=0);
-            let bound =
-              List.stable_sort(env', ~compare=((x, _), (y, _)) =>
-                Int.compare(index(x), index(y))
-              );
             let prefix' =
-              List.fold_left(bound, ~init=prefix, ~f=(prefix, (x, v)) =>
-                Mod.add_modval(prefix, x, v)
+              List.fold_left(
+                ~f=(prefix, (x, v)) => Mod.add_modval(prefix, x, v),
+                ~init=prefix,
+                env',
               );
             let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
@@ -1470,37 +1469,85 @@ module Transition = (EV: EV_MODE) => {
             ];
             let kind =
               ModuleBind(
-                bound |> List.map(~f=fst) |> String.concat(~sep=", "),
+                env' |> List.map(~f=fst) |> String.concat(~sep=", "),
               );
-            switch (suffix) {
-            | [] =>
-              /* Nothing pending: the module is a value. Its bindings were
-                 evaluated by the steps that recorded them and must not be
-                 traversed again (a probed literal keeps its id as a value
-                 and would be sampled twice). */
+            if (is_last) {
               Step({
-                expr: Module(prefix') |> rewrap,
+                expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
                 kind,
                 is_value: true,
-              })
-            | _ =>
-              /* The continuation gets a fresh id: it is evaluated as a
-                 sub-expression of this module, and a probe on the module
-                 must sample its value once, at this level. */
+                at: Some(Mod.rep_id(item)),
+              });
+            } else {
+              /* Fresh id: a probe on the module samples its value once, at
+                 this level. The new bindings scope over the items after
+                 this one, not the members already evaluated before it. */
               Step({
                 expr:
-                  subst_env(env'', Module(prefix' @ suffix) |> DHExp.fresh),
+                  switch (mode) {
+                  | `Environment =>
+                    subst_env(env'', Module(prefix' @ suffix) |> DHExp.fresh)
+                  | `Substitution =>
+                    Module(
+                      prefix' @ Substitution.in_mod_items(env'', suffix),
+                    )
+                    |> DHExp.fresh
+                  },
                 side_effects,
                 kind,
                 is_value: false,
-              })
+                at: Some(Mod.rep_id(item)),
+              });
             };
           };
-        | ModVal(_, _)
+        };
+        /* The module once a non-binding item is discarded. Its id is
+           fresh until it is a value, as after a binding item. */
+        let discarded = () =>
+          is_last
+            ? Module(prefix @ suffix) |> rewrap
+            : Module(prefix @ suffix) |> DHExp.fresh;
+        switch (item.term) {
+        | ModExp(d1) =>
+          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
+          and. d1' =
+            req_final(
+              req(env),
+              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
+              d1,
+            );
+          Step({
+            expr: discarded(),
+            side_effects: [],
+            kind: ModuleDiscardExp,
+            is_value: is_last,
+            /* The item is rendered as its expression. */
+            at: Some(DHExp.rep_id(d1')),
+          });
+        | ModLet(dp, d1) => bind(dp, d1)
+        /* Elaboration turns a `module` item into a `let` item, as
+           ModuleExp into Let. Type items are skipped by split_pending. */
+        | ModuleMod(_, _)
+        | ModType(_, _) =>
+          let. _ = otherwise(env, d);
+          Indet;
+        /* A hole item binds nothing, as `1; ?; 2` sequences past its
+           hole. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) =>
+          let. _ = otherwise(env, d);
+          Step({
+            expr: discarded(),
+            side_effects: [],
+            kind: ModuleDiscardExp,
+            is_value: is_last,
+            at: Some(Mod.rep_id(item)),
+          });
+        | ModVal(_, _) =>
+          /* Never pending: split_pending takes evaluated bindings as the
+             prefix. */
           let. _ = otherwise(env, d);
           Indet;
         };
@@ -1534,7 +1581,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | Conditional(_)
   | ModuleBind(_)
   | ModuleDiscardExp
-  | ModuleDiscardType
   | RemoveTypeAlias
   | RemoveUse
   | InvalidStep
@@ -1602,7 +1648,6 @@ let stepper_justification: step_kind => string =
   | RemoveParens => "remove parentheses"
   | ModuleBind(s) => "module binding for " ++ s
   | ModuleDiscardExp => "discard module expression"
-  | ModuleDiscardType => "define module type"
   | Dot => "member access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

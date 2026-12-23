@@ -16,7 +16,11 @@ type kind =
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
-  name: Var.t,
+  /* A value is named by its binding site (see Typ.bind_var), as a type
+     variable is: a type's path root names its binder exactly (`m` in
+     `m.T`), so a later `m` cannot capture it. An expression looks a value
+     up by its written name. */
+  name: TyVar.t,
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
@@ -28,10 +32,6 @@ type tvar_entry = {
   id: Id.t,
   kind,
 };
-
-type node_or_list =
-  | Node(Virtual_dom.Vdom.Node.t)
-  | List(list(Virtual_dom.Vdom.Node.t));
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry =
@@ -46,10 +46,12 @@ type t = {
   entries: list(entry),
 };
 
-let empty: t = {
-  use_mode: None,
-  entries: [],
+let of_entries = (~use_mode=None, entries: list(entry)): t => {
+  use_mode,
+  entries,
 };
+
+let empty: t = of_entries([]);
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
@@ -60,9 +62,8 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
   extend(ctx, TVarEntry(tvar_entry));
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
-   types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which renames it apart first, and a module's name through
-   Typ.extend_alias. */
+   types' references to that name. Bind only a name its binding site
+   distinguishes, as Typ.bind_tvar does. */
 let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
   extend_tvar(
     ctx,
@@ -89,7 +90,10 @@ let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
  * call index_tail again with the new list. */
 type tail_index = {
   tail: list(entry),
-  tvars: Hashtbl.t(TyVar.t, kind),
+  /* type variables by written name, each with the name it is bound as */
+  tvars: Hashtbl.t(string, (TyVar.t, kind)),
+  /* values and constructors by written name, as an expression looks them
+     up */
   vars: Hashtbl.t(string, var_entry),
   ctrs: Hashtbl.t(string, var_entry),
 };
@@ -97,7 +101,7 @@ type tail_index = {
 let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
-  let tvars = Hashtbl.create(~size=64, (module TyVar));
+  let tvars = Hashtbl.create(~size=64, (module String));
   let vars = Hashtbl.create(~size=256, (module String));
   let ctrs = Hashtbl.create(~size=256, (module String));
   /* Core's add keeps an existing binding, so the first (newest) wins. */
@@ -105,9 +109,10 @@ let index_tail = (tail: list(entry)): unit => {
   List.iter(
     ~f=
       fun
-      | TVarEntry(v) => first(tvars, v.name, v.kind)
-      | VarEntry(v) => first(vars, v.name, v)
-      | ConstructorEntry(v) => first(ctrs, v.name, v)
+      | TVarEntry(v) =>
+        first(tvars, TyVar.written(v.name), (v.name, v.kind))
+      | VarEntry(v) => first(vars, TyVar.written(v.name), v)
+      | ConstructorEntry(v) => first(ctrs, TyVar.written(v.name), v)
       | LivelitEntry(_) => (),
     tail,
   );
@@ -135,47 +140,6 @@ let ends_in_indexed_tail = (ctx: t): bool =>
       );
     go(ctx.entries);
   };
-
-/* Bind the member declared by a signature item, if any. Signature items
-   scope sequentially: later items may mention earlier type members (`T`)
-   and, through paths, earlier value and module members (`Inner.T`). */
-let extend_sig_item = (ctx: t, item: TermBase.Sig.t): t =>
-  switch (item.term) {
-  | SigType({ term: Var(name), _ } as tp, ty) =>
-    extend_alias(ctx, name, IdTagged.rep_id(tp), ty)
-  | SigTypeAbstract({ term: Var(name), _ } as tp) =>
-    extend_tvar(
-      ctx,
-      {
-        name,
-        id: IdTagged.rep_id(tp),
-        kind: Abstract,
-      },
-    )
-  | SigLet(_)
-  | SigModule(_) =>
-    switch (Sig.member_of_item(item)) {
-    | Some(Val(name, typ)) =>
-      extend(
-        ctx,
-        VarEntry({
-          name,
-          id: IdTagged.rep_id(item),
-          typ,
-          custom_statics: None,
-        }),
-      )
-    | _ => ctx
-    }
-  | SigType(_, _)
-  | SigTypeAbstract(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => ctx
-  };
-
-let extend_sig_items = (ctx: t, items: list(TermBase.Sig.t)): t =>
-  List.fold(items, ~init=ctx, ~f=extend_sig_item);
 
 /* The first entry for which ENTRY answers, or the index's answer on
    reaching the indexed tail. Before Builtins registers the tail there is no
@@ -208,7 +172,11 @@ let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
-    Hashtbl.find(ix.tvars, name)
+    switch (Hashtbl.find(ix.tvars, TyVar.written(name))) {
+    | Some((bound, kind)) when TyVar.equal(bound, name) => Some(kind)
+    | Some(_)
+    | None => None
+    }
   );
 
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
@@ -242,18 +210,33 @@ let get_id: entry => Id.t =
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
+/* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(v)
+      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
     Hashtbl.find(ix.vars, name)
+  );
+
+/* The value bound exactly as [name], as a resolved type names it. */
+let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) =>
+  List.find_map(
+    ~f=
+      fun
+      | VarEntry(v) when TyVar.equal(v.name, name) => Some(v)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
   );
 
 /* the NEWEST binding of a capitalized name, whichever kind: a module (or
@@ -270,8 +253,10 @@ let newest_var_or_ctr =
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(`Var(v))
+      | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
+        Some(`Ctr(c))
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -279,12 +264,57 @@ let newest_var_or_ctr =
     ctx.entries,
   );
 
+/* The binding of [name] as a type or a value, as a resolved path root
+   (`M` in `M.T`) names it. A binder is named by its binding site, so one
+   site's entries are all that have [name]; the newest of them, of either
+   kind, is the one in scope. */
+let newest_tvar_or_var =
+    (ctx: t, name: TyVar.t)
+    : option(
+        [
+          | `TVar(tvar_entry)
+          | `Var(var_entry)
+        ],
+      ) =>
+  List.find_map(
+    ~f=
+      fun
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(`TVar(v))
+      | VarEntry(v) when TyVar.equal(v.name, name) => Some(`Var(v))
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
+  );
+
+/* How many binders of types being walked are open in ctx (see
+   Typ.open_binder): each is numbered by how many were open before it, so
+   the newest has the highest number. */
+let open_level = (ctx: t): int =>
+  List.find_map(
+    ~f=
+      fun
+      | TVarEntry({ name, _ }) =>
+        switch (TyVar.site(name)) {
+        | Some(Opened(n)) => Some(n + 1)
+        | Some(Builtin | Binder(_))
+        | None => None
+        }
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+    ctx.entries,
+  )
+  |> Option.value(~default=0);
+
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | ConstructorEntry(v) when String.equal(v.name, name) => Some(v)
+      | ConstructorEntry(t) when String.equal(TyVar.written(t.name), name) =>
+        Some(t)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -382,7 +412,7 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t => {
             let ctr_id = List.hd_exn(ann.ids);
             Some(
               ConstructorEntry({
-                name: ctr,
+                name: TyVar.of_written(ctr),
                 id: ctr_id,
                 typ:
                   switch (typ) {
@@ -431,8 +461,7 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   };
 };
 
-let added_bindings = (ctx_after: t, ctx_before: t): t => {
-  /* Precondition: new_ctx is old_ctx plus some new bindings */
+let added_bindings_by_count = (ctx_after: t, ctx_before: t): t => {
   let new_count =
     List.length(ctx_after.entries) - List.length(ctx_before.entries);
   switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
@@ -447,8 +476,30 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
   };
 };
 
+let added_bindings = (ctx_after: t, ctx_before: t): t => {
+  /* Precondition: new_ctx is old_ctx plus some new bindings. They are
+     usually consed onto it, so they end where its entries begin: found
+     that way, the cost is the new bindings', not the builtins' too. */
+  let rec consed = (entries: list(entry), acc) =>
+    if (phys_equal(entries, ctx_before.entries)) {
+      Some(List.rev(acc));
+    } else {
+      switch (entries) {
+      | [] => None
+      | [e, ...rest] => consed(rest, [e, ...acc])
+      };
+    };
+  switch (consed(ctx_after.entries, [])) {
+  | Some(entries) => {
+      ...ctx_after,
+      entries,
+    }
+  | None => added_bindings_by_count(ctx_after, ctx_before)
+  };
+};
+
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name, renamed apart or not. */
+   by a later one with the same written name, whatever site binds it. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:
@@ -459,9 +510,10 @@ let filter_shadowed = (ctx: t): t => {
              switch (entry) {
              | VarEntry({ name, _ })
              | ConstructorEntry({ name, _ }) =>
+               let name = TyVar.written(name);
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
-                 : ([entry, ...ctx], Set.add(term_set, name), typ_set)
+                 : ([entry, ...ctx], Set.add(term_set, name), typ_set);
              | TVarEntry({ name, _ }) =>
                let written = TyVar.written(name);
                Set.mem(typ_set, written)
@@ -487,9 +539,9 @@ let filter_stepper_filter_variables = (ctx: t): t => {
            (ctx, entry) => {
              let name =
                switch (entry) {
+               | LivelitEntry({ name, _ }) => name
                | VarEntry({ name, _ })
                | ConstructorEntry({ name, _ })
-               | LivelitEntry({ name, _ }) => name
                | TVarEntry({ name, _ }) => TyVar.written(name)
                };
              String.is_prefix(name, ~prefix="$") ? ctx : [entry, ...ctx];

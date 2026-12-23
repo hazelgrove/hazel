@@ -44,14 +44,114 @@ let ctx_entries =
       BuiltinsColorScheme.type_aliases,
     );
 
+/* A builtin type or value is named by the builtin site, and the builtins'
+   types mention each other by those names, so nothing a program binds
+   under a builtin's written name captures them. */
+let ctx_entries = {
+  let at = (name: TyVar.t) => TyVar.at(TyVar.written(name), Builtin);
+  let named =
+    List.map(
+      ~f=
+        (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry(e) =>
+            Ctx.TVarEntry({
+              ...e,
+              name: at(e.name),
+            })
+          | VarEntry(e) =>
+            VarEntry({
+              ...e,
+              name: at(e.name),
+            })
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => entry
+          },
+      ctx_entries,
+    );
+  let named_ctx = Ctx.of_entries(named);
+  let resolve = Typ.resolve_vars(named_ctx);
+  let resolved =
+    List.map(
+      ~f=
+        (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+            Ctx.TVarEntry({
+              ...e,
+              kind: Singleton(resolve(ty)),
+            })
+          | VarEntry(e) =>
+            VarEntry({
+              ...e,
+              typ: resolve(e.typ),
+            })
+          | ConstructorEntry(e) =>
+            ConstructorEntry({
+              ...e,
+              typ: resolve(e.typ),
+            })
+          | TVarEntry({ kind: Abstract, _ })
+          | LivelitEntry(_) => entry
+          },
+      named,
+    );
+  /* A builtin module's type (Html's) and the Livelit signature are
+     signatures, closed as statics closes a written one. Closing reads a
+     path in a signature (`Attr.T` in Html's) through the module it is
+     rooted at when that module's type is known, and Html's and Attr's
+     mention each other; so they are closed where no builtin module's type
+     is known, and their paths stay paths, read when statics reaches them. */
+  let open_sig = (ty: Typ.t) =>
+    switch (Typ.term_of(ty)) {
+    | Sig(Open(_)) => true
+    | _ => false
+    };
+  let closing_ctx =
+    Ctx.of_entries(
+      List.filter(
+        ~f=
+          (entry: Ctx.entry) =>
+            switch (entry) {
+            | VarEntry({ typ, _ })
+            | TVarEntry({ kind: Singleton(typ), _ }) => !open_sig(typ)
+            | ConstructorEntry(_)
+            | TVarEntry({ kind: Abstract, _ })
+            | LivelitEntry(_) => true
+            },
+        resolved,
+      ),
+    );
+  let close = (ty: Typ.t): Typ.t =>
+    open_sig(ty) ? Typ.close(closing_ctx, ty) : ty;
+  List.map(
+    ~f=
+      (entry: Ctx.entry) =>
+        switch (entry) {
+        | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+          Ctx.TVarEntry({
+            ...e,
+            kind: Singleton(close(ty)),
+          })
+        | VarEntry(e) =>
+          VarEntry({
+            ...e,
+            typ: close(e.typ),
+          })
+        | ConstructorEntry(_)
+        | TVarEntry({ kind: Abstract, _ })
+        | LivelitEntry(_) => entry
+        },
+    resolved,
+  );
+};
+
 /* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
    The index relies on this list never changing after this point. */
 let () = Ctx.index_tail(ctx_entries);
 
-let ctx_init: option(Operators.mode) => Ctx.t = use_mode => {
-  use_mode,
-  entries: ctx_entries,
-};
+let ctx_init: option(Operators.mode) => Ctx.t = use_mode =>
+  Ctx.of_entries(~use_mode, ctx_entries);
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
