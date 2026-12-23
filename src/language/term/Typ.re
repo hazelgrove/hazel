@@ -2610,8 +2610,11 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         switch (term_of(ty)) {
         | Parens(t)
         | Projector(_, t)
-        | TupLabel(_, t)
-        | ProdProjection(t, _) => go(~members, ctx, t)
+        | TupLabel(_, t) => go(~members, ctx, t)
+        /* What the path denotes: `M.f` has type `M.T`. One that denotes
+           nothing reduces to unknown. */
+        | ProdProjection(_) =>
+          go(~members, ctx, weak_head_normalize(ctx, ty))
         | Arrow(_)
         | Poly(_)
         | ProofOf(_) =>

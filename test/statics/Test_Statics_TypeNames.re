@@ -326,7 +326,20 @@ let place_tests = [
   ),
 ];
 
+/* ===== Naming a type loses no error and no type ===== */
+
+let agreement_tests = [
+  check(
+    "The function check behind == reads a member's path",
+    "module M = { type T = Int -> Int; let f : T = fun x -> x } in [M.f] == []",
+    [("M.f", "M.T")],
+    ~errors=[
+      "Error in term: [M.f] == [] Nature of error: Values of type [M.T] cannot be compared: the function type Int -> Int has no equality",
+    ],
+  ),
+];
+
 let tests = (
   "Statics.TypeNames",
-  place_tests @ design_tests,
+  place_tests @ agreement_tests @ design_tests,
 );
