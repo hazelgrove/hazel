@@ -14,7 +14,6 @@ type shape =
 type t = {
   id: Id.t,
   shape,
-  [@default 0] [@sexp_drop_default (==)] [@yojson_drop_default (==)]
   spaces: int,
 };
 let mk = (~id=?, ~spaces=0, shape: shape): t => {

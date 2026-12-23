@@ -6,7 +6,6 @@ type shape =
 type t = {
   id: Util.Id.t,
   shape,
-  [@default 0] [@sexp_drop_default (==)] [@yojson_drop_default (==)]
   spaces: int,
 };
 let mk: (~id: Util.Id.t=?, ~spaces: int=?, shape) => t;
