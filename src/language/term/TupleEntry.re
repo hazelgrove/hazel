@@ -365,27 +365,47 @@ let arrange =
   | MayFit(_) => entries
   | Misfit when List.length(places) != List.length(entries) => entries
   | Misfit =>
-    /* Entries go to the places of their names first. */
+    /* Entries go to the places of their names first. Of a repeated name, one
+       that is at such a place already stays: what is arranged is to stay so
+       when it is arranged again. */
+    let indexed = List.mapi(entries, ~f=(i, e) => (i, e));
+    let staying =
+      List.map3_exn(place_claims, entry_claims, indexed, ~f=(place, claim, e) =>
+        switch (claimed_name(place), claimed_name(claim)) {
+        | (Some(name), Some(name'))
+            when LabeledTuple.equal_label(name, name') =>
+          Some(e)
+        | (Some(_) | None, _) => None
+        }
+      );
     let by_name =
-      List.zip_exn(entry_claims, entries)
-      |> List.filter_mapi(~f=(i, (claim, e)) =>
-           claimed_name(claim) |> Option.map(~f=name => (name, (i, e)))
-         )
+      List.map3_exn(entry_claims, staying, indexed, ~f=(claim, staying, e) =>
+        switch (claimed_name(claim), staying) {
+        | (Some(name), None) => Some((name, e))
+        | (_, Some(_))
+        | (None, _) => None
+        }
+      )
+      |> List.filter_opt
       |> String.Map.of_alist_multi;
     let (_, named) =
-      List.fold_map(place_claims, ~init=by_name, ~f=(by_name, claim) =>
+      List.fold_map(
+        List.zip_exn(place_claims, staying),
+        ~init=by_name,
+        ~f=(by_name, (claim, staying)) =>
         switch (
+          staying,
           claimed_name(claim)
           |> Option.bind(~f=name =>
                Map.find(by_name, name) |> Option.map(~f=es => (name, es))
-             )
+             ),
         ) {
-        | Some((name, [found, ...rest])) => (
+        | (Some(_), _) => (by_name, staying)
+        | (None, Some((name, [found, ...rest]))) => (
             Map.set(by_name, ~key=name, ~data=rest),
             Some(found),
           )
-        | Some((_, []))
-        | None => (by_name, None)
+        | (None, Some((_, [])) | None) => (by_name, None)
         }
       );
     let taken =

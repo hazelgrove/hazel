@@ -44,15 +44,17 @@ let test_arrange = (name, places, entries, expected) =>
     )
   );
 
-/* All tuples of n labels, none with a label twice */
+/* All tuples of n labels */
+let labels = ["", any, "a", "b", "_", "?"];
+let rec all_tuples = (n: int): list(list(string)) =>
+  n == 0
+    ? [[]]
+    : List.concat_map(all_tuples(n - 1), ~f=rest =>
+        List.map(labels, ~f=l => [l, ...rest])
+      );
+/* Those with no label twice */
 let tuples = (n: int): list(list(string)) => {
-  let rec lists = n =>
-    n == 0
-      ? [[]]
-      : List.concat_map(lists(n - 1), ~f=rest =>
-          List.map(["", any, "a", "b", "_", "?"], ~f=l => [l, ...rest])
-        );
-  List.filter(lists(n), ~f=labels =>
+  List.filter(all_tuples(n), ~f=labels =>
     List.filter(labels, ~f=l => List.mem(["a", "b"], l, ~equal=String.equal))
     |> List.contains_dup(~compare=String.compare)
     |> (!)
@@ -112,6 +114,123 @@ let arrange_finds_what_fits = () => {
     List.iter(tuples(n), ~f=places =>
       List.iter(tuples(n), ~f=check(places))
     )
+  );
+};
+
+/* What is arranged stays as it is when it is arranged again, whatever is wrong
+   with it: a label twice, more entries than places, a label with no place. So
+   it does once the entries without a label have those of their places, as
+   statics gives them (Typ.align_entries). And where a match or a cast puts
+   entries in the order of the names, that is the same order. None if all of
+   it holds. */
+let arranged_again = (places, entries): option(string) => {
+  let arrange = es =>
+    TupleEntry.arrange(
+      ~place,
+      ~entry=((label, _)) => entry(label),
+      places,
+      es,
+    );
+  let shown = es =>
+    written(
+      List.map(es, ~f=((label, i)) => label ++ "#" ++ Int.to_string(i)),
+    );
+  let named = es =>
+    switch (List.zip(places, es)) {
+    | Ok(es) =>
+      List.map(es, ~f=((place, (label, i))) =>
+        (
+          List.mem(["a", "b", "c"], place, ~equal=String.equal)
+          && List.mem(["", any], label, ~equal=String.equal)
+            ? place : label,
+          i,
+        )
+      )
+    | Unequal_lengths => es
+    };
+  let entries_shown = written(entries);
+  let entries = List.mapi(entries, ~f=(i, label) => (label, i + 1));
+  let once = arrange(entries);
+  let by_name =
+    TupleEntry.in_order_of_names(
+      ~place,
+      ~entry=((label, _)) => entry(label),
+      places,
+      entries,
+    );
+  switch (by_name) {
+  | Some(es) when !List.equal(Poly.equal, es, once) =>
+    Some(
+      Printf.sprintf(
+        "(%s) at (%s) goes to (%s), but by the names alone to (%s)",
+        entries_shown,
+        written(places),
+        shown(once),
+        shown(es),
+      ),
+    )
+  | Some(_)
+  | None =>
+    List.find_map(
+      [once, named(once)],
+      ~f=es => {
+        let again = arrange(es);
+        List.equal(Poly.equal, es, again)
+          ? None
+          : Some(
+              Printf.sprintf(
+                "(%s) at (%s) goes to (%s), and that to (%s)",
+                entries_shown,
+                written(places),
+                shown(es),
+                shown(again),
+              ),
+            );
+      },
+    )
+  };
+};
+let arrange_once_is_enough = () =>
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(all_tuples(n), ~f=places =>
+      List.iter(all_tuples(n), ~f=entries =>
+        Option.iter(arranged_again(places, entries), ~f=why =>
+          failf("%s", why)
+        )
+      )
+    )
+  );
+let random_arrange_once_is_enough = {
+  open QCheck;
+  let tuple = n =>
+    Gen.(list_size(n, oneof_list(["c", "a", "a", "b", ...labels])));
+  let gen =
+    Gen.(
+      int_range(2, 9)
+      >>= (
+        n =>
+          pair(
+            tuple(return(n)),
+            tuple(
+              oneof_weighted([(9, return(n)), (1, int_range(0, 9))]),
+            ),
+          )
+      )
+    );
+  Test.make(
+    ~name="Entries arranged stay as they are",
+    ~count=20_000,
+    make(
+      ~print=
+        ((places, entries)) =>
+          Printf.sprintf("(%s) at (%s)", written(entries), written(places)),
+      gen,
+    ),
+    ((places, entries)) =>
+    switch (arranged_again(places, entries)) {
+    | None => true
+    | Some(why) => Test.fail_report(why)
+    }
   );
 };
 
@@ -276,6 +395,19 @@ let tests = (
       `Quick,
       arrange_finds_what_fits,
     ),
+    /* 2782/F114 */
+    test_arrange(
+      "Of a repeated label, the entry at its place stays there",
+      ["", "a"],
+      ["a", "a"],
+      [1, 2],
+    ),
+    test_case(
+      "Entries arranged stay as they are: all small tuples",
+      `Quick,
+      arrange_once_is_enough,
+    ),
+    QCheck_alcotest.to_alcotest(random_arrange_once_is_enough),
     /* 2782/F88 */
     test_case(
       "Whether entries fit does not change as their label holes are filled",
