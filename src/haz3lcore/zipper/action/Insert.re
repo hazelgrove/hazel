@@ -274,6 +274,31 @@ let has_complete_multishard_right_sibling = (z: t): bool =>
   | _ => false
   };
 
+/* A symbol typed beside a hole that stands only for a missing operand joins
+ * the symbol across the hole: `::` typed into `1end` is one token, though the
+ * first `:` has a hole after it, and so is `->` when its `-` comes last. */
+let step_over_hole = (char: string, z: t): t => {
+  let joins = (t: Tile.t, join) =>
+    switch (Tile.effective_label(t)) {
+    | [tok] => Token.is_potential_token(join(tok))
+    | []
+    | [_, _, ..._] => false
+    };
+  let (pre, suf) = z.relatives.siblings;
+  let step = d => move(d, z) |> Option.value(~default=z);
+  z.caret == Outer && Token.is_potential_operator(char)
+    ? switch (List.rev(pre), suf) {
+      | ([Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._], _)
+          when joins(t, Token.append(_, char)) =>
+        step(Left)
+      | (_, [Grout({ shape: Convex, spaces: 0, _ }), Tile(t), ..._])
+          when joins(t, Token.append(char)) =>
+        step(Right)
+      | _ => z
+      }
+    : z;
+};
+
 /* Decide which if any sibling we can append `char` to.
  * We bias towards the left sibling */
 let sibling_appendability = (char: string, z: t): appendability =>
@@ -458,7 +483,8 @@ let adjust_caret_pos = (~z_final: t, ~z_init: t): t => {
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
-    (~auto_indent: bool, char: string, z: t, ~root): option(t) =>
+    (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
+  let z = step_over_hole(char, z);
   switch (sibling_appendability(char, z)) {
   | Some((Right, t))
       when
@@ -494,6 +520,7 @@ let insert_or_append =
       |> merge_or_noop(~root);
     adjust_caret_pos(~z_final, ~z_init);
   };
+};
 
 /* === SELECTION WRAPPING ===
  * When the user types an opening delimiter with an active selection,

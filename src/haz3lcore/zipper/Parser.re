@@ -24,8 +24,8 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`)? Shared by the segment-cache
-   paste, the FastParse paste gate and the splice-paste gate. A whole-piece
+   (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
+   segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
    spliced over at all — replacing its pieces would drop their unselected
@@ -38,6 +38,25 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Typed, it would join what is on the other side of a hole too, where that
+       is all there is between them. */
+    let is_gap = (p: Piece.t) =>
+      switch (p) {
+      | Grout({ spaces: 0, _ }) => true
+      | Grout(_)
+      | Tile(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    let z =
+      Zipper.update_siblings(
+        ((l, r)) =>
+          (
+            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
+            List.drop_while(r, ~f=is_gap),
+          ),
+        z,
+      );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
         Token.is_potential_token(Token.append(t, first_char))
