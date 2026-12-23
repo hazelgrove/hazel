@@ -478,12 +478,7 @@ module Update = {
           ignore(
             CodeExercise.map_stitched(
               (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(timeout),
-                  ),
-                ),
+                schedule_action(Editor(pos, ResultAction(timeout))),
               model.cells,
             ),
           ),

@@ -114,14 +114,14 @@ let ran = (ed: editor, call: CallStack.t): bool => {
   let call = ids(call);
   List.is_empty(call)
   || Id.Map.exists(
-    ed.dynamics,
-    ~f=
-      List.exists(~f=(s: Sample.t) => {
-        let stack = ids(s.call_stack);
-        List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
-        || List.equal(Id.equal, [s.syntax_id, ...stack], call);
-      }),
-  );
+       ed.dynamics,
+       ~f=
+         List.exists(~f=(s: Sample.t) => {
+           let stack = ids(s.call_stack);
+           List.is_suffix(stack, ~suffix=call, ~equal=Id.equal)
+           || List.equal(Id.equal, [s.syntax_id, ...stack], call);
+         }),
+     );
 };
 
 let run = Web.CellEditor.Update.run;
@@ -559,8 +559,7 @@ let send = (s: session, request: WorkerServer.Request.value) => {
     [("", request)],
     ~pos_of_key=Fn.id,
     ~dispatch=(_, answer) => Queue.enqueue(s.answers, answer),
-    ~on_timeout=(timeout, _) =>
-    Queue.enqueue(s.answers, timeout)
+    ~on_timeout=(timeout, _) => Queue.enqueue(s.answers, timeout),
   );
   let latest = Option.value_exn(Web.WorkerClient.latest_request^);
   latest.callbacks.on_ack([

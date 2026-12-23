@@ -136,7 +136,10 @@ let late_result_on_fresh_pad = () => {
         Editor(
           premise_of_goal,
           ResultAction(
-            UpdateResult(Web.WorkerClient.upcoming_request(), Language.ProgramResult.ResultFail(Timeout)),
+            UpdateResult(
+              Web.WorkerClient.upcoming_request(),
+              Language.ProgramResult.ResultFail(Timeout),
+            ),
           ),
         ),
         m,

@@ -26,7 +26,10 @@ let request =
             })
           | Error(e) => ResultFail(e)
           };
-        dispatch(pos_of_key(key), EvalResult.Update.UpdateResult(request_id, result));
+        dispatch(
+          pos_of_key(key),
+          EvalResult.Update.UpdateResult(request_id, result),
+        );
       }),
     ~on_timeout=on_timeout(UpdateResult(request_id, ResultFail(Timeout))),
     ~on_ack=
@@ -40,6 +43,9 @@ let request =
         )
       ),
     ~on_stream=(key, stream) =>
-    dispatch(pos_of_key(key), EvalResult.Update.MergeStreamingEval(request_id, stream))
+    dispatch(
+      pos_of_key(key),
+      EvalResult.Update.MergeStreamingEval(request_id, stream),
+    )
   );
 };

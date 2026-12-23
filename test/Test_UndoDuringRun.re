@@ -150,7 +150,8 @@ let type_ = (page, text) =>
 let tests = (
   "Undo during a run",
   [
-    test_case("The undone program's result is not the restored one's", `Quick, () =>
+    test_case(
+      "The undone program's result is not the restored one's", `Quick, () =>
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);
@@ -170,7 +171,8 @@ let tests = (
         check_shown("after redo", ("12", "12"), page);
       })
     ),
-    test_case("A restored state whose run was overtaken gets its result", `Quick, () =>
+    test_case(
+      "A restored state whose run was overtaken gets its result", `Quick, () =>
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);
@@ -187,7 +189,8 @@ let tests = (
       })
     ),
     /* Its request was answered, but to the state with the pin. */
-    test_case("A restored state whose run has ended since gets its result", `Quick, () =>
+    test_case(
+      "A restored state whose run has ended since gets its result", `Quick, () =>
       with_page((page, ~run, ~finish) => {
         type_(page, "1");
         refresh(page);

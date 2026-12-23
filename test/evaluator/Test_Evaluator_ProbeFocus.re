@@ -466,7 +466,11 @@ module Live = {
       ~is_edited=false,
       {
         queued,
-        cell: on_result(UpdateResult(this_request(), ResultFail(Timeout)), cell),
+        cell:
+          on_result(
+            UpdateResult(this_request(), ResultFail(Timeout)),
+            cell,
+          ),
       },
     );
   };

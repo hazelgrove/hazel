@@ -1036,11 +1036,8 @@ module Update = {
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
       EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=timeout =>
-        List.iter(~f=((key, _)) => dispatch(key, timeout)),
+        worker_request^, ~pos_of_key=Fn.id, ~dispatch, ~on_timeout=timeout =>
+        List.iter(~f=((key, _)) => dispatch(key, timeout))
       );
       let new_sp =
         ListUtil.put_nth(

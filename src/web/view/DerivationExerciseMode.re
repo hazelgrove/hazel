@@ -423,12 +423,7 @@ module Update = {
           ignore(
             DerivationExercise.map_stitched(
               (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(timeout),
-                  ),
-                ),
+                schedule_action(Editor(pos, ResultAction(timeout))),
               model.cells,
             ),
           ),

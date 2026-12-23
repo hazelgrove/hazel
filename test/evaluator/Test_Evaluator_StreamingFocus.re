@@ -552,6 +552,305 @@ let last = double(100) in
     })
   );
 
+/* Programs of a review of this branch, in a live cell under Auto Probe, whose
+   runs all stream before they end. */
+let doubles = {|let double = fun n -> n * 2 in
+let last = double(100) in
+let first = double(45) in
+first|};
+
+let defer = Live.act(~statics_mode=Defer);
+let type_text = (text, t) =>
+  String.to_list(text)
+  |> List.fold(~init=t, ~f=(t, c) => defer(Insert(String.of_char(c)), t));
+let refresh_statics = Live.calculate(~statics_mode=Force, ~is_edited=false);
+let finish_streamed = t =>
+  List.fold([10, 25, 60], ~init=t, ~f=(t, steps) => Live.stream(~steps, t))
+  |> Live.finish;
+
+/* As far as the first sample of this row. */
+let stream_first = (row, t) => {
+  let rec go = steps => {
+    let t = Live.stream(~steps, t);
+    Live.n_samples(row, t) > 0 ? t : go(steps + 10);
+  };
+  go(10);
+};
+
+let review_cases = [
+  test_case(
+    "Unpinning after a streamed run timed out shows what ran",
+    `Quick,
+    () => {
+      let off = Haz3lcore.AutoProbe.Off;
+      let act = Live.act(~autoprobe_mode=off);
+      let t =
+        Live.load(
+          {|let f = fun x -> ^^probe(x * 10) in
+let loop: Int -> Int = fun n -> if n < 1 then 0 else loop(n - 1) in
+let early = f(1) in
+let wait = loop(200) in
+let late = f(2) in
+late|},
+        )
+        |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+        |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+        |> Live.finish(~autoprobe_mode=off);
+      let probe_id =
+        fst(List.hd_exn(cell_zipper(t.cell).refractors.manuals));
+      let shown = t => {
+        let ed = Live.editor(t);
+        value_of(snd(selection(ed, ed.z, probe_id)));
+      };
+      let late = List.nth_exn(cell_samples(t.cell, probe_id), 1);
+      let pin: Haz3lcore.Action.t =
+        Project(SampleFocus(TogglePin(late.call_stack)));
+      let t =
+        t
+        |> act(
+             Project(
+               SampleFocus(Capture(Sample.capture_of_sample(late), None)),
+             ),
+           )
+        |> act(pin)
+        |> act(Move(End))
+        |> act(Insert(" "))
+        |> act(Insert("+"))
+        |> act(Insert("0"))
+        |> Live.stream(~autoprobe_mode=off, ~steps=300);
+      check(
+        int,
+        "only the early call has streamed",
+        1,
+        List.length(cell_samples(t.cell, probe_id)),
+      );
+      let t = Live.time_out(~autoprobe_mode=off, t);
+      check(
+        bool,
+        "the pin stays",
+        true,
+        Option.is_some(Live.focus(t).pinned_stack),
+      );
+      check(string, "unpinned", "10", shown(act(pin, t)));
+    },
+  ),
+  test_case(
+    "A clicked sample stays, clicked while statics wait or while results stream",
+    `Quick,
+    () => {
+      let edited =
+        Live.load(doubles) |> Live.caret_to(2, 20) |> type_text("1");
+      let click_on = t => t |> Live.click(0, 0) |> Live.caret_to(2, 15);
+      let deferred = edited |> click_on |> refresh_statics |> finish_streamed;
+      Live.shows(deferred, [(0, "200")]);
+      let streaming =
+        edited
+        |> refresh_statics
+        |> stream_first(0)
+        |> click_on
+        |> finish_streamed;
+      Live.shows(streaming, [(0, "200")]);
+    },
+  ),
+  test_case(
+    "A new line typed beside one that stays asks for the focus itself",
+    `Quick,
+    () => {
+      let t =
+        Live.load(doubles)
+        |> Live.act(Project(SampleFocus(Reset)))
+        |> Live.caret_to(3, 0)
+        |> type_text("\n")
+        |> defer(Move(Vertical(Up, ByChar)))
+        |> type_text("let mid = double(50) in")
+        |> refresh_statics
+        |> finish_streamed;
+      check(
+        list(string),
+        "the focus is on it",
+        ["100"],
+        focused_values(t.cell),
+      );
+      Live.shows(t, [(0, "100")]);
+    },
+  ),
+  test_case(
+    "Auto Probe turned on over a waiting edit: one streamed run, and no gap left",
+    `Quick,
+    () => {
+      let off = Haz3lcore.AutoProbe.Off;
+      let t =
+        Live.load(
+          {|let f = fun x -> x + 1 in
+let g = fun y -> y * 2 in
+let r1 = f(5) in
+r1|},
+        )
+        |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+        |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+        |> Live.finish(~autoprobe_mode=off);
+      let act = Live.act(~autoprobe_mode=off, ~statics_mode=Defer);
+      let t =
+        t
+        |> Live.act(
+             ~autoprobe_mode=off,
+             Move(Point(Live.point(3, 0), None)),
+           )
+        |> act(Insert("\n"))
+        |> Live.act(~autoprobe_mode=off, Move(Vertical(Up, ByChar)));
+      let t =
+        String.to_list("let r2 = g(7) in")
+        |> List.fold(~init=t, ~f=(t, c) =>
+             act(Insert(String.of_char(c)), t)
+           )
+        /* on the call: past `in` the caret is on no probe of the line */
+        |> Live.act(
+             ~autoprobe_mode=off,
+             Move(Point(Live.point(3, 10), None)),
+           );
+      let t = Live.pass(t) |> refresh_statics;
+      check(int, "runs", 1, List.length(t.queued^));
+      let t = finish_streamed(t);
+      check(int, "and none after", 0, List.length(t.queued^));
+      Live.shows(t, [(1, "14"), (3, "14")]);
+    },
+  ),
+  test_case(
+    "Unpinning a call leaves the statics and the focus alone, also in a run",
+    `Quick,
+    () => {
+      let t = Live.load(doubles) |> Live.click(0, 0);
+      let ed = Live.editor(t);
+      let call = probe_on_row(ed, 1);
+      let frame = frame_of(call, List.hd_exn(cell_samples(t.cell, call)));
+      let pin = Live.act(Probe(Pin([frame], call)));
+      let t = t |> pin |> Live.caret_to(2, 12);
+      let unpinned = pin(t);
+      check(
+        bool,
+        "statics are not left behind",
+        false,
+        unpinned.cell.editor.statics.outdated,
+      );
+      Live.shows(unpinned, [(0, "200")]);
+      /* the same while an edit's run streams */
+      let t =
+        t
+        |> Live.caret_to(3, 5)
+        |> type_text("+1")
+        |> refresh_statics
+        |> Live.stream(~steps=30)
+        |> pin
+        |> finish_streamed;
+      Live.shows(t, [(0, "200")]);
+    },
+  ),
+  test_case(
+    "Undoing a pin made while statics waited gets them and a run",
+    `Quick,
+    () => {
+      let waiting =
+        Live.load(doubles)
+        |> Live.click(0, 0)
+        |> Live.caret_to(2, 20)
+        |> type_text("1");
+      let queued = waiting.queued^;
+      ignore(
+        waiting
+        |> Live.act(
+             Project(
+               SampleFocus(TogglePin(Live.focus(waiting).call_stack)),
+             ),
+           )
+        |> refresh_statics
+        |> finish_streamed,
+      );
+      /* undo: the state from before the pin, with the timer long gone */
+      waiting.queued := queued;
+      let t = Live.pass(waiting);
+      check(bool, "refreshed", false, t.cell.editor.statics.outdated);
+      let t = finish_streamed(t);
+      check(
+        list(string),
+        "the edited call ran",
+        ["200", "830"],
+        values(t.cell, probe_on_row(Live.editor(t), 0)),
+      );
+      check(bool, "no request", true, Option.is_none(Live.request(t)));
+    },
+  ),
+  test_case(
+    "A request for a deleted probe ends with a streamed run, also when all is probed",
+    `Quick,
+    () =>
+    Exn.protect(
+      ~finally=() => probe_all := false,
+      ~f=
+        () => {
+          let off = Haz3lcore.AutoProbe.Off;
+          let t =
+            Live.load(
+              ~probe_all=true,
+              {|let f = fun x -> x * 2 in
+let a = f(1) in
+let b = ^^probe(f(2)) in
+(a, b)|},
+            )
+            |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+            |> Live.calculate(~autoprobe_mode=off, ~is_edited=false);
+          let id = fst(List.hd_exn(cell_zipper(t.cell).refractors.manuals));
+          let z =
+            Haz3lcore.ProbePerform.set_pending_probe(
+              [id],
+              cell_zipper(t.cell),
+            );
+          let act = Live.act(~autoprobe_mode=off, ~statics_mode=Defer);
+          let t: Live.t = {
+            ...t,
+            cell: {
+              ...t.cell,
+              editor: {
+                ...t.cell.editor,
+                editor: {
+                  ...t.cell.editor.editor,
+                  state: {
+                    ...t.cell.editor.editor.state,
+                    zipper: z,
+                  },
+                },
+              },
+            },
+          };
+          let t =
+            t
+            |> act(
+                 Select(
+                   PointToPoint((Live.point(2, 8), Live.point(2, 12))),
+                 ),
+               )
+            |> act(Destruct(Local(Left, ByChar)))
+            |> act(Insert("0"));
+          check(
+            bool,
+            "the probe is still kept",
+            true,
+            Haz3lcore.ProbePerform.has_probe(id, cell_zipper(t.cell)),
+          );
+          let t =
+            Live.calculate(
+              ~autoprobe_mode=off,
+              ~statics_mode=Force,
+              ~is_edited=false,
+              t,
+            )
+            |> Live.stream(~autoprobe_mode=off, ~steps=20)
+            |> Live.finish(~autoprobe_mode=off);
+          check(bool, "no request", true, Option.is_none(Live.request(t)));
+        },
+    )
+  ),
+];
+
 let tests = (
   "Evaluator.StreamingFocus",
   [
@@ -876,7 +1175,9 @@ late|},
           |> cell_calculate(~is_edited=false, ~queued);
         let cell =
           cell
-          |> receive(UpdateStreamingEval(this_request(), IncrEval.empty_outbox))
+          |> receive(
+               UpdateStreamingEval(this_request(), IncrEval.empty_outbox),
+             )
           |> receive(MergeStreamingEval(this_request(), streamed));
         check(
           int,
@@ -1119,7 +1420,9 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
         let cell =
           Web.CellEditor.Update.update(
             ~settings=Web.Settings.Model.init,
-            ResultAction(UpdateStreamingEval(this_request(), IncrEval.empty_outbox)),
+            ResultAction(
+              UpdateStreamingEval(this_request(), IncrEval.empty_outbox),
+            ),
             cell,
           ).
             model
@@ -1326,6 +1629,6 @@ let last = double(100) in
     }),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
-    ...by_hand_cases(),
+    ...by_hand_cases() @ review_cases,
   ],
 );
