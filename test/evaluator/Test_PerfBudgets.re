@@ -170,7 +170,9 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 980 nodes on 2026-12-22, with a recursive let's fixpoint carrying its
+  /* 770 on 2026-12-23, as a walk over a term skips the types in it that hold no
+     expression (#2891).
+     980 nodes on 2026-12-22, with a recursive let's fixpoint carrying its
      types: a cache hit copies the entries of the elaboration it reuses
      (copy_descendant_entries), which is now the whole fixpoint, its binder's
      type included, not the function in it. The steps are the same 270.
@@ -185,7 +187,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=1_080,
+    ~budget=847,
     rerun,
   );
 };
