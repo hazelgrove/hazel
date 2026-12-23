@@ -48,9 +48,6 @@ type session = {
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
-  /* the pass that turns Auto Probe off, or an undo while it is off: its lines are drawn once more, and only
-     the next pass settles what they leave (clear_autoprobe) */
-  mutable turning_off: bool,
   rng: Random.State.t,
 };
 
@@ -58,6 +55,7 @@ type step =
   /* the focus, or the pin, is what the user has now set */
   | By_hand
   | Reset
+  | Clear_all
   | Unpin
   | Edit
   | Restore
@@ -602,7 +600,8 @@ let check_step = (s: session, step: step, before: state) => {
       promise("no request after a new pin", Option.is_none(request));
       none;
     | By_hand
-    | Reset =>
+    | Reset
+    | Clear_all =>
       promise("no request after a move by hand", Option.is_none(request));
       none;
     | Unpin =>
@@ -720,6 +719,7 @@ let check_step = (s: session, step: step, before: state) => {
         switch (step) {
         | Edit
         | Toggle_probe
+        | Clear_all
         | Restore => true
         | By_hand
         | Reset
@@ -760,8 +760,6 @@ let check_step = (s: session, step: step, before: state) => {
       || List.is_empty(live_probes)
       || mem(probes(before.cell), line)
       && !mem(live_probes, line)
-      || s.turning_off
-      && !mem(manuals(s.now.cell), line)
       /* Auto Probe's line may take the place of the probe removed */
       || mem(manuals(before.cell), line)
       && !mem(manuals(s.now.cell), line),
@@ -814,12 +812,7 @@ let check_step = (s: session, step: step, before: state) => {
   /* the clicked line's probe was taken away */
   let forgotten =
     Option.exists(was.focus.probe, ~f=id =>
-      mem(probes(before.cell), id)
-      && (
-        !mem(live_probes, id)
-        || s.turning_off
-        && !mem(manuals(s.now.cell), id)
-      )
+      mem(probes(before.cell), id) && !mem(live_probes, id)
     )
     && !was_clicked_call
       ? Some({
@@ -827,9 +820,11 @@ let check_step = (s: session, step: step, before: state) => {
           probe: None,
         })
       : None;
-  /* Auto Probe has gone from the clicked line to another definition */
+  /* Auto Probe has gone from the clicked line to another definition; with a call
+     remembered, the line may be one of a function */
   let is_left_by_auto_probe =
     Haz3lcore.AutoProbe.equal(s.mode, Caret)
+    && List.is_empty(cell_zipper(before.cell).refractors.sample_focus.calls)
     && Option.exists(focus.probe, ~f=id =>
          !mem(live_probes, id)
          && Option.exists(Id.Map.find(ed.info_map, id), ~f=info =>
@@ -840,10 +835,7 @@ let check_step = (s: session, step: step, before: state) => {
             )
        );
   let is_placed = () =>
-    !has_focus(focus)
-    || is_on_something(ed, focus)
-    || is_left_by_auto_probe
-    || s.turning_off;
+    !has_focus(focus) || is_on_something(ed, focus) || is_left_by_auto_probe;
   switch (step) {
   | Toggle_probe
       when
@@ -867,7 +859,7 @@ let check_step = (s: session, step: step, before: state) => {
     if (same_place(was.focus, focus)) {
       was;
     } else if (no_probes) {
-      promise("no probes, no focus", !has_focus(focus) || s.turning_off);
+      promise("no probes, no focus", !has_focus(focus));
       none;
     } else if (Option.exists(forgotten, ~f=same_place(_, focus))) {
       {
@@ -1127,19 +1119,7 @@ let restore = (s: session, name, state, ~is_edit) => {
     queued: queued^,
     cell,
   };
-  /* Auto Probe's lines come back with a state from before it was turned off, and
-     go as they went then */
-  s.turning_off = Haz3lcore.AutoProbe.equal(s.mode, Off);
   check_step(s, Restore, before);
-  s.turning_off = false;
-  if (Haz3lcore.AutoProbe.equal(s.mode, Off)) {
-    take(
-      s,
-      Other,
-      "the next frame",
-      Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
-    );
-  };
 };
 
 let refresh = (s: session) =>
@@ -1188,21 +1168,20 @@ let answer = (s: session, how) =>
     };
   };
 
-let set_mode = (s: session) => {
-  let was_on = !Haz3lcore.AutoProbe.equal(s.mode, Off);
-  s.mode = pick(s, [Haz3lcore.AutoProbe.Off, Off, Caret, Caret, All, All]);
-  let runs = List.length(s.now.queued);
-  let pass = () =>
-    take(
-      s,
-      Other,
-      "Auto Probe " ++ Haz3lcore.AutoProbe.show(s.mode),
-      Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
+let set_mode = (~mode=?, s: session) => {
+  s.mode =
+    Option.value(
+      mode,
+      ~default=
+        pick(s, [Haz3lcore.AutoProbe.Off, Off, Caret, Caret, All, All]),
     );
-  s.turning_off = was_on && Haz3lcore.AutoProbe.equal(s.mode, Off);
-  pass();
-  s.turning_off = false;
-  pass();
+  let runs = List.length(s.now.queued);
+  take(
+    s,
+    Other,
+    "Auto Probe " ++ Haz3lcore.AutoProbe.show(s.mode),
+    Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
+  );
   check(
     bool,
     "one run has all of Auto Probe's lines",
@@ -1547,8 +1526,62 @@ let pin_line = (s: session) => {
   };
 };
 
-/* Pin a call, best a recursive one, and go along its line: with an arrow, or a
-   click on one of its samples, or on its ⊖. The focus then is there. */
+/* Go along a line: with an arrow, or a click on one of its samples, or on its ⊖.
+   The focus then is there. */
+let go_along = (s: session, id) => {
+  let ed = Live.editor(live(s));
+  let { samples, index, goes_to, _ }: Shown.line = line(ed, ed.z, id);
+  let (name, target) =
+    switch (index, int(s, 3)) {
+    | (Some(i), 0) => ("right", List.nth(samples, i + 1))
+    | (Some(i), 1) => ("left", List.nth(samples, i - 1))
+    | (Some(_), _) => (
+        "click",
+        List.is_empty(samples) ? None : Some(pick(s, samples)),
+      )
+    | (None, _) => ("click ⊖", goes_to)
+    };
+  Option.iter(
+    target,
+    ~f=sample => {
+      act(
+        s,
+        By_hand,
+        name
+        ++ " on a line, to "
+        ++ Test_Evaluator_Probes.format_sample_value(sample.value),
+        Project(SampleFocus(Capture(Sample.capture_of_sample(sample)))),
+      );
+      let ed = Live.editor(live(s));
+      let now = line(ed, ed.z, id);
+      /* the first in its call: the 10 of add(10, _) has one more for each call
+         of that, all at the top level */
+      let shown =
+        List.find(samples, ~f=other =>
+          CallStack.equal(other.call_stack, sample.call_stack)
+        );
+      check(
+        bool,
+        "the line shows the sample gone to",
+        true,
+        now.has_focus && Option.equal(Sample.equal, now.goes_to, shown),
+      );
+    },
+  );
+};
+
+/* Some steps along one line, as with the arrow keys held. */
+let along_a_line = (s: session) =>
+  switch (probes_from_top(s)) {
+  | [] => ()
+  | lines =>
+    let id = pick(s, lines);
+    for (_ in 0 to int(s, 4)) {
+      go_along(s, id);
+    };
+  };
+
+/* Pin a call, best a recursive one, and go along its line. */
 let on_pinned_line = (s: session) => {
   let is_recursive = (sample: Sample.t) =>
     Option.exists(sample.frame, ~f=({ fn_def_id: fn, _ }) =>
@@ -1563,43 +1596,8 @@ let on_pinned_line = (s: session) => {
     );
   };
   for (_ in 0 to int(s, 3)) {
-    let ed = Live.editor(live(s));
     Option.bind(Live.focus(live(s)).pinned, ~f=List.hd)
-    |> Option.iter(~f=id => {
-         let { samples, index, goes_to, _ }: Shown.line = line(ed, ed.z, id);
-         let (name, target) =
-           switch (index, int(s, 3)) {
-           | (Some(i), 0) => ("right", List.nth(samples, i + 1))
-           | (Some(i), 1) => ("left", List.nth(samples, i - 1))
-           | (Some(_), _) => (
-               "click",
-               List.is_empty(samples) ? None : Some(pick(s, samples)),
-             )
-           | (None, _) => ("click ⊖", goes_to)
-           };
-         Option.iter(
-           target,
-           ~f=sample => {
-             act(
-               s,
-               By_hand,
-               name ++ " on the pinned call's line",
-               Project(
-                 SampleFocus(Capture(Sample.capture_of_sample(sample))),
-               ),
-             );
-             let ed = Live.editor(live(s));
-             let now = line(ed, ed.z, id);
-             check(
-               bool,
-               "the pinned line shows the sample gone to",
-               true,
-               now.has_focus
-               && Option.equal(Sample.equal, now.goes_to, target),
-             );
-           },
-         );
-       });
+    |> Option.iter(~f=go_along(s));
   };
 };
 
@@ -1716,6 +1714,20 @@ let toggle = (s: session) => {
   act(s, Toggle_probe, "toggle a probe", Probe(ToggleManual));
 };
 
+let toggle_auto = (s: session) => {
+  let (row, col) = random_place(s);
+  caret(s, row, col);
+  act(s, Toggle_probe, "toggle probes on lines", Probe(ToggleAuto));
+};
+
+/* The focus bar's button */
+let clear_all = (s: session) => {
+  set_mode(~mode=Off, s);
+  act(s, Clear_all, "clear all", Probe(RemoveAll));
+  check(bool, "no probes", true, List.is_empty(probes(s.now.cell)));
+  check(bool, "and no focus", false, has_focus(Live.focus(live(s))));
+};
+
 let is_call = (sample: Sample.t) => Option.is_some(sample.frame);
 
 let step = (s: session) => {
@@ -1736,7 +1748,7 @@ let step = (s: session) => {
           ed.z,
         ),
       );
-  switch (int(s, 150)) {
+  switch (int(s, 162)) {
   | n when n < 3 => set_mode(s)
   | n when n < 14 =>
     let (row, col) = random_place(s);
@@ -1845,7 +1857,10 @@ let step = (s: session) => {
   | n when n < 130 => edit_callee(s)
   | n when n < 136 => on_pinned_line(s)
   | n when n < 142 => edit_condition(s)
-  | _ => in_argument(s)
+  | n when n < 150 => in_argument(s)
+  | n when n < 157 => along_a_line(s)
+  | n when n < 161 => toggle_auto(s)
+  | _ => clear_all(s)
   };
 };
 
@@ -1870,7 +1885,6 @@ let session = (~seed, ~steps, code) => {
     steps: [],
     requested: [],
     mode: All,
-    turning_off: false,
     rng: Random.State.make([|seed|]),
   };
   /* a third of the sessions start in another mode, some of them with only
@@ -2053,6 +2067,17 @@ mk(2);
 p(3);
 p(1)|};
 
+let type_function = {|let twice = typfun a -> fun (f, x) ->
+  let y = f(x) in
+  f(y)
+in
+let inc(n) =
+  n + 1
+in
+twice@<Int>(inc, 1);
+twice@<Int>(fun s ->
+  s * 2, 5)|};
+
 let programs = [
   ("clamp", clamp),
   ("clamp, a line that never runs", clamp_no_negative),
@@ -2076,6 +2101,7 @@ let programs = [
   ("calls in arguments", arguments),
   ("a call in one branch", one_branch),
   ("applications that are no calls", no_calls),
+  ("calls of a type function", type_function),
 ];
 
 let env_int = (name, default) =>

@@ -58,7 +58,9 @@
  *     same way, one by one.
  *   - at the top level with no path left, the line that was clicked has no
  *     sample. While Auto Probe follows the caret and is at another definition,
- *     the line has no probe, and that says nothing: the focus stays.
+ *     the line has no probe, and that says nothing: the focus stays. But if a
+ *     call was remembered that is gone, it ends: the line may be in a function,
+ *     and then has no sample at the top level.
  *   - there is no path, and the probe of the line that was clicked is taken away
  *     (in any way in which that would end a pin)
  *   - no probes are left, or the probes are cleared
@@ -196,6 +198,7 @@ let is_lost =
     : bool => {
   let is_left_by_auto_probe = id =>
     AutoProbe.equal(autoprobe_mode, Caret)
+    && List.is_empty(shown.focus.calls)
     && !SampleFocusPerform.has_probe(id, z)
     && Statics.Map.lookup(id, info_map)
     |> Option.exists(~f=info =>

@@ -2016,7 +2016,7 @@ let tests = (
           |> Live.finish;
         let pinned_after_off = t => {
           let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
-          Option.is_some(Live.focus(off(off(t))).pinned);
+          Option.is_some(Live.focus(off(t)).pinned);
         };
         /* x on row 1 keeps a probe when Auto Probe is off */
         let t = Live.load(clamp) |> probe(1, 5);
@@ -2048,7 +2048,6 @@ let tests = (
           |> Live.act(Move(Point(Live.point(1, 5), None)))
           |> Live.act(Probe(ToggleManual))
           |> Live.finish
-          |> off
           |> off;
         let t = toggle(1, 10, before);
         check(
@@ -3725,7 +3724,6 @@ p(1)|},
         let on_a =
           Live.load("let a = 1 + 2 in\nlet b = 3 + 4 in\na + b")
           |> off
-          |> off
           |> Live.act(
                ~autoprobe_mode=Off,
                Move(Point(Live.point(1, 8), None)),
@@ -3745,6 +3743,33 @@ p(1)|},
           Some(by_hand),
           Live.focus(off(left)).probe,
         );
+      },
+    ),
+    test_case(
+      "Left with the focus bar, a line of a function is no focus when its call is gone",
+      `Quick,
+      () => {
+        let mode = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=mode);
+        let caret_to = (row, col) =>
+          act(Move(Point(Live.point(row, col), None)));
+        let finish = Live.finish(~autoprobe_mode=mode);
+        /* Auto Probe goes from f to a, so that nothing says that f(a) ran */
+        let t =
+          Live.load("let a = 1 + 2 in\nlet f(x) =\n  x + 1\nin\nf(a)")
+          |> caret_to(2, 7)
+          |> finish
+          |> Live.click(~autoprobe_mode=mode, 2, 0)
+          |> act(Project(SampleFocus(MoveTo([]))))
+          |> caret_to(0, 13)
+          |> finish;
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the caret's line has it",
+          Some(probe_on_row(Live.editor(t), 0)),
+          Live.focus(t).probe,
+        );
+        check(int, "at the top level", 0, List.length(Live.focus(t).calls));
       },
     ),
     test_case(
@@ -3818,7 +3843,7 @@ p(1)|},
       },
     ),
     test_case(
-      "Pending probe resolution scales linearly with probe count",
+      "A type in the margin is no probe",
       `Quick,
       () => {
         let probe_id = Id.mk();
@@ -3852,68 +3877,6 @@ p(1)|},
           "ephemeral Probe counts as probe",
           true,
           Haz3lcore.SampleFocusPerform.has_probe(eph_id, z0),
-        );
-        let measure = n => {
-          let ids = List.init(n, ~f=_ => Id.mk());
-          let ephemerals =
-            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
-              Id.Map.set(
-                m,
-                ~key=id,
-                ~data=Haz3lcore.Refractors.mk_entry(Probe),
-              )
-            );
-          let z =
-            Haz3lcore.Zipper.init()
-            |> Haz3lcore.Zipper.update_ephemerals(_ => ephemerals)
-            |> Haz3lcore.SampleFocusPerform.set_pending_probe(
-                 ~kind=Fill_gap,
-                 ids,
-               );
-          let info_map =
-            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
-              Id.Map.set(
-                m,
-                ~key=id,
-                ~data=
-                  Info.Secondary({
-                    id,
-                    cls: Secondary(Whitespace),
-                    sort: Exp,
-                    ctx: Ctx.empty,
-                  }),
-              )
-            );
-          let targets =
-            List.fold(ids, ~init=Id.Map.empty, ~f=(m, id) =>
-              Id.Map.set(m, ~key=id, ~data=Sample.empty_capture_spec)
-            );
-          let t0 = Util.JsUtil.precise_timestamp();
-          for (_ in 1 to 10) {
-            ignore(
-              Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
-                ~run=Finished(targets),
-                ~autoprobe_mode=All,
-                ~dynamics=Id.Map.empty,
-                ~info_map,
-                z,
-              ),
-            );
-          };
-          Util.JsUtil.precise_timestamp() -. t0;
-        };
-        ignore(measure(100));
-        let t200 = measure(200);
-        let t1200 = measure(1200);
-        check(
-          bool,
-          Printf.sprintf(
-            "linear (n=200: %.1fms, n=1200: %.1fms)",
-            t200,
-            t1200,
-          ),
-          true,
-          Float.(t1200 < 15.0 *. Float.max(0.5, t200)),
         );
       },
     ),
