@@ -515,8 +515,16 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
     };
   } else {
     let rewrap = (term: Exp.term): Exp.t => {
+      let annotation =
+        switch (term) {
+        | Atom(Int(_) | Nat(_) | SInt(_) | Float(_)) => {
+            ...exp.annotation,
+            lexeme: None,
+          }
+        | _ => exp.annotation
+        };
       {
-        ...exp,
+        annotation,
         term,
       };
     };
@@ -1390,8 +1398,16 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
     };
   } else {
     let rewrap = (term: Pat.term): Pat.t => {
+      let annotation =
+        switch (term) {
+        | Atom(Int(_) | Nat(_) | SInt(_) | Float(_)) => {
+            ...pat.annotation,
+            lexeme: None,
+          }
+        | _ => pat.annotation
+        };
       {
-        ...pat,
+        annotation,
         term,
       };
     };

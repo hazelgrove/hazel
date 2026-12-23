@@ -825,6 +825,48 @@ let float_tests = [
       );
     },
   ),
+  test_case(
+    "abbreviated numeric atoms drop oversized source lexemes",
+    `Quick,
+    () => {
+      let settings = ExpToSegment.Settings.editable(~inline=true);
+      let exp: Exp.t = {
+        let base = IdTagged.fresh(Atom(Float(4.0)): Exp.term);
+        {
+          ...base,
+          annotation: {
+            ...base.annotation,
+            lexeme: Some("4.000000"),
+          },
+        };
+      };
+      let (abbr_exp, width_exp) =
+        Abbreviate.abbreviate_exp(~available=3, exp);
+      let exp_text =
+        ExpToSegment.exp_to_segment(~settings, abbr_exp)
+        |> Printer.of_segment(~holes="?", _);
+      check(int, "exp charged width", 3, width_exp);
+      check(string, "exp printed text fits budget", "4.0", exp_text);
+
+      let pat: Pat.t = {
+        let base = IdTagged.fresh(Atom(Float(4.0)): Pat.term);
+        {
+          ...base,
+          annotation: {
+            ...base.annotation,
+            lexeme: Some("4.000000"),
+          },
+        };
+      };
+      let (abbr_pat, width_pat) =
+        Abbreviate.abbreviate_pat(~available=3, pat);
+      let pat_text =
+        ExpToSegment.any_to_segment(~settings, Pat(abbr_pat))
+        |> Printer.of_segment(~holes="?", _);
+      check(int, "pat charged width", 3, width_pat);
+      check(string, "pat printed text fits budget", "4.0", pat_text);
+    },
+  ),
 ];
 
 /* ===== Stepping wider ===== */
