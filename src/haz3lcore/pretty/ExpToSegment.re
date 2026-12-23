@@ -2792,7 +2792,23 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
         }),
       ]
       @ typ_seg;
-    | _ => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
+    | Invalid(s) => invalid_to_pretty(mp |> MPat.rep_id, Sort.MPat, s)
+    | EmptyHole =>
+      let id = mp |> MPat.rep_id;
+      /* Hole tokens have no form at MPat, so like invalid tokens they keep
+         the (form, sort) the editor leaves on them. */
+      let hole_token = invalid_to_pretty(id, Sort.MPat);
+      switch (hole_lexeme(mp.annotation)) {
+      | Some(tok) => hole_token(tok)
+      | None when settings.hole_tiles => hole_token("?")
+      | None => [
+          Grout({
+            id,
+            shape: Convex,
+          }),
+        ]
+      };
+    | MultiHole(_) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
     };
   wrap(mp, content);
 }
