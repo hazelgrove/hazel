@@ -190,6 +190,23 @@ let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
     None
   };
 
+/* A tile that has no form at the sort of its segment stays as it is, unless it
+   is molded as a label: only a dot or a labeled-tuple `=` makes it one, so it
+   gets the form its text would have if it were typed there. For the sorts at
+   which a label's text may have no form: names, `_`, quoted labels and holes all
+   have one in expressions, patterns and types. */
+let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
+  if (Sort.equal(Tile.mold(t).out, Label)) {
+    let (form, sort) = Form.classify_label(sort, Tile.label(t));
+    {
+      ...t,
+      form,
+      sort,
+    };
+  } else {
+    t;
+  };
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -636,7 +653,9 @@ and remold_tpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(TPat, t);
+        [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -925,7 +944,9 @@ and remold_sig = (shape, seg: t): t =>
     | Projector(p) => [hd, ...remold_sig(snd(ProjectorCore.shapes(p)), tl)]
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(Sig, t);
+        [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -959,7 +980,9 @@ and remold_mpat = (shape, seg: t): t =>
       ]
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(MPat, t);
+        [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)];
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
