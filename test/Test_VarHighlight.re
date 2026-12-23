@@ -372,7 +372,7 @@ let find_ctr_refs =
 let find_ctr_def =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>

@@ -84,8 +84,7 @@ let has_deferral = (arg: Typ.t): bool =>
 let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let names = ref([]);
   let visits = TypWalk.visits();
-  let rec go = (ty: Typ.t) =>
-    TypWalk.visit(visits, ty, () => within(ty))
+  let rec go = (ty: Typ.t) => TypWalk.visit(visits, ty, () => within(ty))
   and within = ty => {
     /* A name's arguments have names in them too. */
     List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>

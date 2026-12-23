@@ -375,7 +375,8 @@ and in_typ_with_exp = (avoid, env, typ) =>
         switch (term) {
         /* The types of its items only: the traversal would also visit the
            patterns of the items. */
-        | Sig(Open(items)) => Sig(Open(List.map(~f=in_item, items))) |> rewrap
+        | Sig(Open(items)) =>
+          Sig(Open(List.map(~f=in_item, items))) |> rewrap
         | Sig(Closed(items)) =>
           Sig(Closed(ClosedSig.map(in_item, items))) |> rewrap
         /* No other form has patterns in it. */

@@ -207,7 +207,12 @@ let of_one: list((string, Typ.t => unit)) = [
     ty => ignore(Typ.apply_written_abs(ty)),
   ),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
-  ("signatures", ty => ignore(Typ.desugar_sig(ctx, ty))),
+  ("names dropped", ty => ignore(Typ.nameless(ty))),
+  (
+    "hidden parts",
+    ty => ignore(Typ.with_hidden_parts(Typ.hidden_as(ty, ty))),
+  ),
+  ("hidden types", ty => ignore(Typ.erase_hidden(bound, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
@@ -253,9 +258,9 @@ let of_one: list((string, Typ.t => unit)) = [
     "a name that shadows",
     ty =>
       ignore(
-        Typ.extend_alias(
-          Typ.extend_alias(
-            Typ.extend_alias(ctx, x, Id.invalid, int_ty()),
+        Ctx.extend_alias(
+          Ctx.extend_alias(
+            Ctx.extend_alias(ctx, x, Id.invalid, int_ty()),
             TyVar.of_written("y"),
             Id.invalid,
             ty,
@@ -324,6 +329,7 @@ let of_one: list((string, Typ.t => unit)) = [
     ty =>
       ignore(
         DHExp.ty_subst(
+          ~into_closures=false,
           int_ty(),
           binder,
           Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh,

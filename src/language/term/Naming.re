@@ -242,7 +242,9 @@ let place = (~scopes=[], ctx: Ctx.t): place => {
 };
 
 let rec called = (~fuel=1000, place: place, ty: Typ.t): Typ.t =>
-  ObjectTable.find_or_add(place.done_, ty, () => called_anew(~fuel, place, ty))
+  ObjectTable.find_or_add(place.done_, ty, () =>
+    called_anew(~fuel, place, ty)
+  )
 and called_anew =
     (~fuel, { ctx, scopes, definitions, done_: _ } as here: place, ty: Typ.t)
     : Typ.t => {
@@ -421,8 +423,7 @@ and called_anew =
                 Option.is_some(shown_hidden(ctx, called))
               ) => {
             ...item,
-            term:
-              Sig.abstract_item(tp, Typ.written_params(def)).term,
+            term: Sig.abstract_item(tp, Typ.written_params(def)).term,
           }
         /* Any other item says all it does. */
         | _ => item

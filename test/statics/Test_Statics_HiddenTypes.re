@@ -115,7 +115,19 @@ let check_step = (~program, ~ty: Typ.t, e: Exp.t): unit => {
     |> Str.global_replace(capitalized_let, "module \\1");
   let read = Option.value(fast_parse(printed), ~default=e);
   let map = statics(read);
-  switch (marks(map)) {
+  /* What is left of a module when it runs shows its hidden types by name, also
+     where no module is around it that has them. Such a name is no mistake. */
+  let hidden_name =
+    fun
+    | Mark.TypFreeTypeVariable(name) =>
+      Str.string_match(
+        Str.regexp(".*type " ++ name ++ " *[;(}]"),
+        program,
+        0,
+      )
+    /* Only that mark is about a name of a type. */
+    | _ => false;
+  switch (List.filter(marks(map), ~f=mark => !hidden_name(mark))) {
   | [] => ()
   | marks =>
     fail(
@@ -427,6 +439,32 @@ let hidden = [
     "A hidden type with a parameter is not at another argument",
     "def $A : { type T(a); let one : T(Int); let all : T(Bool) -> Int } = { type T(a) = [a]; let one = [1]; let all(l) = 0 } in $A.all($A.one)",
     mismatch("$A.T(Int)", "$A.T(Bool)"),
+  ),
+  /* `T` and `abs a -> T(a)` are one type. */
+  program(
+    "A hidden type with a parameter, applied to one's own",
+    "def $A : { type T(a); let one : T(Int) } = { type T(a) = [a]; let one = [1] } in type E(e) = $A.T(e) in def $B : { type T(e) = E(e); let x : Int } = { type T = $A.T; let x = 1 } in $B.x",
+    always(Value("1")),
+  ),
+  program(
+    "A type of a hidden type and of a type function that it is",
+    "def $A : { type T(a); let one : T(Int) } = { type T(a) = [a]; let one = [1] } in def $B : { type T = $A.T; let x : T(Int) } = { type T(b) = $A.T(b); let x = $A.one } in def $C : { type T(c) = $A.T(c); let x : T(Int) } = $B in 1",
+    always(Value("1")),
+  ),
+  program(
+    "A hidden type with a parameter where nothing is said of the definition",
+    "def $A : { type T(a); let one : T(Int) } = { type T(a) = [a]; let one = [1] } in let f = fun (m : { type T = abs a -> ?; let one : ? }) -> 1 in f($A)",
+    always(Value("1")),
+  ),
+  program(
+    "A hidden type with its parameters the other way round",
+    "def $A : { type T(a, b); let one : T(Int, Bool) } = { type T(a, b) = (a, b); let one = (1, true) } in def $B : { type T(p, q) = $A.T(q, p); let x : Int } = { type T = $A.T; let x = 1 } in $B.x",
+    always(Marked),
+  ),
+  program(
+    "A hidden type is not a function of more parameters",
+    "def $A : { type T(a); let one : T(Int) } = { type T(a) = [a]; let one = [1] } in let f = fun (m : { type T = abs a, b -> ?; let one : ? }) -> 1 in f($A)",
+    always(Marked),
   ),
   program(
     "A definition with other parameters does not fit",

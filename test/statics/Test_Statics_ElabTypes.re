@@ -304,18 +304,17 @@ let differing =
                                                                ],
     );
   let builtins =
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
+    List.map(
+      Ctx.get_var_entries(Builtins.ctx_init(Some(Operators.default_mode))),
+      ~f=({ name, typ, custom_statics, _ }) =>
+      (
+        TyVar.written(name),
+        switch (custom_statics) {
         /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
+        | Some(_) => None
+        | None => Some(Typ.normalize(Builtins.ctx_init(None), typ))
+        },
+      )
     );
   ignore(type_of(~at, builtins, elab): found);
   let differences = ref([]);
@@ -323,7 +322,8 @@ let differing =
     ~f=
       fun
       | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
-          let recorded = Typ.normalize(ctx, elab_syn_ty);
+          /* A hidden type is unknown in what runs. */
+          let recorded = Typ.erase_hidden(ctx, elab_syn_ty);
           /* An ascription that is written takes the place of the one that was
              put under it, and then the node is not as recorded, nor needs to
              be. */

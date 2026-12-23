@@ -431,7 +431,10 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                    : [];
                let type_member = (name, ty) =>
                  Mod.fresh(
-                   ModType(TPat.fresh(Var(TyVar.of_written(name))), ty),
+                   ModType(
+                     TPat.fresh(Var(TyVar.of_written(name))),
+                     Typ.not_hidden(ty),
+                   ),
                  );
                let type_members =
                  Typ.sig_members(s)

@@ -241,8 +241,10 @@ printing, id collection, counting.
   type. A hidden type and a defined one do not meet.
 - A path to a hidden type (`Typ.hidden_path`) is a head normal form: a
   `ProdProjection` that nothing reduces, in the canonical form of its module's
-  path, equal only to itself. Reading a signature's members without a path
-  (`Typ.sig_members` without `~self`) reads a hidden one as `?`.
+  path, equal only to itself. One with parameters is a type function, and so is
+  one type with `abs a -> A.T(a)` (`Typ.written_as_function`). Reading a
+  signature's members without a path (`Typ.sig_members` without `~self`) reads
+  a hidden one as `?`.
 - `Typ.coerce(~from, to_)` is what sealing does to a type. The types `to_`
   hides are first defined as the module defines them (`filled`); the module
   must then have the members of that, compared as anywhere else. A recursive

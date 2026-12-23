@@ -155,6 +155,8 @@ let earlier_names: t => list(IdTagged.IdTag.called);
 let hidden_as: (t, t) => t;
 /* [ty], another form of [from], marked as that is. */
 let as_hidden_as: (~from: t, t) => t;
+/* [ty] where it is the definition itself, in the module that has it. */
+let not_hidden: t => t;
 /* [ty], a head normal form. If it is marked, so are its parts. */
 let with_hidden_parts: t => t;
 

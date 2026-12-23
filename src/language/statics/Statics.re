@@ -414,8 +414,7 @@ and uexp_to_info_map =
        signature settles on that (coerce). */
     let settled =
       switch (mismatch, met) {
-      | (Some(_), _) when !Typ.is_syn_plus(ana) =>
-        Some(ana')
+      | (Some(_), _) when !Typ.is_syn_plus(ana) => Some(ana')
       | (None, Some(met)) when refined_by_ana => Some(met)
       | (Some(_), _)
       | (None, _) => None

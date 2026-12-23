@@ -234,9 +234,8 @@ let abstract_item = (head: TermBase.TPat.t, params: list(TermBase.TPat.t)): t =>
 
 let item_of_member = (m: member): t =>
   switch (m) {
-  | Val(x, ty) => TempGrammar.Sig.sig_let(
-      TempGrammar.Pat.asc(TempGrammar.Pat.var(x), ty),
-    )
+  | Val(x, ty) =>
+    TempGrammar.Sig.sig_let(TempGrammar.Pat.asc(TempGrammar.Pat.var(x), ty))
   | TypeManifest(name, ty) => TempGrammar.(Sig.sig_type(TPat.var(name), ty))
   | TypeAbstract(name, params) =>
     abstract_item(TempGrammar.TPat.var(name), params)

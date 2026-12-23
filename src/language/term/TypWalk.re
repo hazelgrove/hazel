@@ -40,7 +40,8 @@ let map_parts = (f: t => t, ty: t): t => {
     | TypeMember(_)
     | Var(_) => term
     | Sig(Open(items)) => Sig(Open(List.map(items, ~f=Sig.map_typ(f))))
-    | Sig(Closed(items)) => Sig(Closed(ClosedSig.map(Sig.map_typ(f), items)))
+    | Sig(Closed(items)) =>
+      Sig(Closed(ClosedSig.map(Sig.map_typ(f), items)))
     | Parens(ty) => Parens(f(ty))
     | Projector(data, ty) => Projector(data, f(ty))
     | List(ty) => List(f(ty))

@@ -568,6 +568,18 @@ let hidden_as = (name: t, def: t): t => {
 let as_hidden_as = (~from: t, ty: t): t =>
   IdTagged.is_called_hidden(ty) ? ty : also_called(hidden_names(from), ty);
 
+let not_hidden = (ty: t): t =>
+  IdTagged.with_called(
+    List.filter(IdTagged.called(ty), ~f=({ of_, _ }: IdTagged.IdTag.called) =>
+      switch (of_) {
+      | Known => true
+      | Hidden
+      | PartOfHidden => false
+      }
+    ),
+    ty,
+  );
+
 /* [ty], a head normal form, with its parts marked if it is hidden. */
 let with_hidden_parts: t => t = {
   let table = ObjectTable.create();
@@ -2871,13 +2883,18 @@ let normal_called =
   switch (names) {
   | [] => normal
   | [_, ..._] =>
-    let known = ObjectTable.find(forms.named, normal) |> Option.value(~default=[]);
+    let known =
+      ObjectTable.find(forms.named, normal) |> Option.value(~default=[]);
     switch (List.Assoc.find(known, names, ~equal=same_names)) {
     | Some(named) => named
     | None =>
       let named = also_called(names, normal);
       ObjectTable.set(forms.named, normal, [(names, named), ...known]);
-      ObjectTable.set(TypWalk.table_for([named], forms.reduced), named, named);
+      ObjectTable.set(
+        TypWalk.table_for([named], forms.reduced),
+        named,
+        named,
+      );
       named;
     };
   };
@@ -3127,15 +3144,8 @@ let rec weak_head_normalize =
     let (_, rewrap) = unwrap(left);
     let projected =
       switch (label.term) {
-      | Label(l) => projection(
-          ~rec_counter,
-          ~apply,
-          ~on_variable,
-          ~forms?,
-          ctx,
-          left,
-          l,
-        )
+      | Label(l) =>
+        projection(~rec_counter, ~apply, ~on_variable, ~forms?, ctx, left, l)
       /* Only a label names an entry. It would be better to do this via a more
          direct error recovery mechanism in statics. */
       | _ => Nothing
@@ -3502,7 +3512,10 @@ and pick_entries =
     let forms = Option.map(forms, ~f=under_names(own));
     let+ picked = pick_entries(~on_variable, ~forms?, ctx, ~pick, ty);
     let mentions_itself = picked =>
-      List.exists(mentioned_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
+      List.exists(
+        mentioned_vars(picked),
+        ~f=List.mem(own, ~equal=TyVar.equal),
+      );
     let to_normalize = picked =>
       mentions_itself(picked) && may_project(picked);
     let picked =
@@ -4695,7 +4708,8 @@ let open_together =
   } else {
     let free = lazy(free_vars(as_type(s1)) @ free_vars(as_type(s2)));
     let opened: ref(list((list(string), TyVar.t))) = ref([]);
-    let hidden = ({ path, _ }) => {
+    let ctx = ref(ctx);
+    let hidden = ({ path, params }) => {
       let x =
         switch (
           List.Assoc.find(opened^, path, ~equal=List.equal(String.equal))
@@ -4706,24 +4720,26 @@ let open_together =
             TyVar.fresh(
               ~taken=
                 x =>
-                  is_bound(ctx, x)
-                  || List.mem(Lazy.force(free), x, ~equal=TyVar.equal)
-                  || List.exists(opened^, ~f=((_, y)) => TyVar.equal(x, y)),
+                  is_bound(ctx^, x)
+                  || List.mem(Lazy.force(free), x, ~equal=TyVar.equal),
               TyVar.of_written(String.concat(~sep=".", path)),
             );
           opened := [(path, x), ...opened^];
+          ctx :=
+            bind_apart(
+              ~typ_kind=Sig.hidden_kind(params),
+              ctx^,
+              Var(x) |> TPat.fresh,
+            );
           x;
         };
       Var(x) |> temp;
     };
-    let read = read_items(~hidden, ~signature=signature_named(ctx));
+    let read = read_items(~hidden, ~signature=signature_named(ctx^));
     let items1 = read(s1);
     let items2 = read(s2);
     {
-      ctx:
-        List.fold(opened^, ~init=ctx, ~f=(ctx, (_, x)) =>
-          bind_apart(~typ_kind=TypKind.Unknown, ctx, Var(x) |> TPat.fresh)
-        ),
+      ctx: ctx^,
       items1,
       items2,
       as_members:
@@ -4754,6 +4770,37 @@ let same_member_names = (a: list(Sig.member), b: list(Sig.member)): bool => {
     );
   same(Sig.value_names(a), Sig.value_names(b))
   && same(Sig.type_names(a), Sig.type_names(b));
+};
+
+/* [ty], a type function that has no definition, written as one: `abs a -> M.T(a)`
+   for the hidden type `M.T`. The two are one type, and this is how it compares
+   with another that is written. None if [ty] is anything else. */
+let written_as_function = (ctx: Ctx.t, ty: t): option(t) => {
+  let arity =
+    switch (term_of(ty)) {
+    | ProdProjection(_) =>
+      hidden_type_params(ctx, ty) |> Option.map(~f=List.length)
+    | Var(x) when Ctx.is_abstract(ctx, x) =>
+      switch (Ctx.lookup_tvar_typ_kind(ctx, x)) {
+      | Some(Arrow(params, _)) => Some(List.length(params))
+      | Some(Type | Unknown)
+      | None => None
+      }
+    /* Only these name a type that has no definition. */
+    | _ => None
+    };
+  switch (arity) {
+  | None
+  | Some(0) => None
+  | Some(n) =>
+    let deferred = List.init(n, ~f=_ => ExplicitNonlabel |> temp);
+    let arg =
+      switch (deferred) {
+      | [slot] => slot
+      | slots => TypTuple(slots) |> temp
+      };
+    TypDeferral.expand(~annotation=temp(TypTuple([])).annotation, ty, arg);
+  };
 };
 
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
@@ -4854,6 +4901,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
           | None => false
           }
         );
+      | (TypAbs(_), Var(_) | ProdProjection(_)) =>
+        Option.exists(written_as_function(ctx, b), ~f=go(ctx, a))
+      | (Var(_) | ProdProjection(_), TypAbs(_)) =>
+        Option.exists(written_as_function(ctx, a), ~f=a => go(ctx, a, b))
       | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
         go(ctx, f1, f2) && go(ctx, a1, a2)
       | (TypTuple(xs), TypTuple(ys)) =>
@@ -6394,6 +6445,14 @@ and meet_terms =
     /* The hidden type of a module meets only itself, as an abstract type
        variable does. */
     | (ProdProjection(_), ProdProjection(_)) when same(ty1, ty2) => first
+    | (TypAbs(_), Var(_) | ProdProjection(_)) =>
+      let* ty2 = written_as_function(ctx, ty2);
+      let+ ty = part(ty1, ty2);
+      whole(ty);
+    | (Var(_) | ProdProjection(_), TypAbs(_)) =>
+      let* ty1 = written_as_function(ctx, ty1);
+      let+ ty = part(ty1, ty2);
+      whole(ty);
     | (
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
         ProdExtension(_),

@@ -24,31 +24,31 @@
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
      TermBase's holds_other_terms.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
-     apply_written_abs, resolve_vars (once under each binder, as it names
-     binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns.
+     apply_written_abs, nameless (by a table that lasts), resolve_vars (once
+     under each binder, as it names binders apart from those around them),
+     Exp.replace_all_ids, TyDiForms.normalize_unknowns.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal), and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet.
-   - Typ.desugar_sig and match_synswitch go only into parts that have what they
-     change. Such parts are as written, or made by statics, and small.
+   - Typ.match_synswitch goes only into parts that have what it changes. Such
+     parts are as written, or made by statics, and small.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
-     TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
-     go through a whole type, by one of those above: beta, unfold and unroll
-     substitute, expand looks for the names in the arguments, and taking an
-     entry of a recursive tuple type normalizes it (Typ.pick_entries). Who
-     reduces many types in one ctx passes on what that found
-     (Typ.normal_forms). The kind of an application is no such thing: it takes
-     those of all its arguments.
+     with_hidden_parts, written_as_function, TypDeferral.expand, MatchedTyp,
+     ConstructorStaticsHelpers. A step can still go through a whole type, by one
+     of those above: beta, unfold and unroll substitute, expand looks for the
+     names in the arguments, and taking an entry of a recursive tuple type
+     normalizes it (Typ.pick_entries). Who reduces many types in one ctx passes
+     on what that found (Typ.normal_forms). The kind of an application is no
+     such thing: it takes those of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
-     show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
-     types of a program in Statics. For a name given to something at run time
-     there is Typ.pretty_print_short. */
+     show_vars_in, written_apart_by, Naming.called_here, pretty_print,
+     resolve_vars's signatures, Abbreviate, TypToSegment and ExpToSegment,
+     Equality.annotation_trace, the types of a program in Statics. For a name
+     given to something at run time there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
 

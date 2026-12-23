@@ -718,15 +718,42 @@ let test_member_annotation_is_checked =
       [
         ({|module M = { let x : Int = (true : ?) } in M.x + 1|}, "Int"),
         ({|let m = { let x : Int = (true : ?) } in m.x + 1|}, "Int"),
-        ({|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|}, "Int"),
-        ({|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|}, "Int"),
-        ({|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|}, "Int"),
-        ({|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|}, "Int"),
-        ({|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|}, "Int"),
-        ({|module M : { type T; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|}, "T"),
-        ({|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|}, "Int"),
-        ({|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|}, "Int"),
-        ({|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|}, "Int"),
+        (
+          {|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M : { type T; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|},
+          "T",
+        ),
+        (
+          {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
+          "Int",
+        ),
+        (
+          {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+          "Int",
+        ),
+        (
+          {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
+          "Int",
+        ),
       ],
     )
   );

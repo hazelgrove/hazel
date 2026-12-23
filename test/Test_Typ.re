@@ -2380,8 +2380,8 @@ let sig_tests = {
           check_raises("has_fun", Sig.OpenSignature, () =>
             ignore(Typ.has_fun(s))
           );
-          check_raises("count_unknowns", Sig.OpenSignature, () =>
-            ignore(Typ.count_unknowns(s))
+          check_raises("has_unknown", Sig.OpenSignature, () =>
+            ignore(Typ.has_unknown(s))
           );
         },
       ),

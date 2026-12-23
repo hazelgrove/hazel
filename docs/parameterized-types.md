@@ -526,12 +526,13 @@ by hash gives back no names (`Typ.nameless`).
 
 `Naming.called_here` answers what a type is called where a context is in scope,
 and every place that shows a type goes through it. It shows, of these, the
-first that can be read there and means the type: a name the type was written by,
-its own name, another name of that name (`U` for `type U = T`, a module's
-`M.T`). Else it writes the type out. So `Age` is not shown for `Size` where both
-are `Int`, and a shadowed `T` is shown as what it stands for. Only a variable
-that stands for no type, as `a` in `typfun a -> …`, is shown with a tag where
-it is shadowed (`a~077`).
+first that can be read there and means the type: a name the type was written
+by, its own name, another name of that name (`U` for `type U = T`, a module's
+`M.T`). Else it writes the type out, but never what a module hides: that shows
+by the hidden name (`docs/modules.md`, Hidden types). So `Age` is not shown for
+`Size` where both are `Int`, and a shadowed `T` is shown as what it stands for.
+Only a variable that stands for no type, as `a` in `typfun a -> …`, is shown
+with a tag where it is shadowed (`a~077`).
 
 ### Where this matters
 
