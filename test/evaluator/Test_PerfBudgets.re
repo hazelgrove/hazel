@@ -235,6 +235,28 @@ let typed_test = () => {
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
 };
 
+/* Mutual recursion: a call unrolls the fixpoint and projects each function
+   from it by a `let` of the pattern (Transition's FixF). A pattern that casts
+   the tuple again there casts every function at every call. */
+let mutual_recursion = (calls: int) =>
+  Printf.sprintf(
+    {|let (e, o) = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    calls,
+  );
+
+let mutual_test = () => {
+  let (result, _, steps, nodes) =
+    work_and_nodes(parse_exp(mutual_recursion(200)));
+  check(dhexp_typ, "the program's value", parse_exp("true"), result);
+  /* 27,144 steps and 5,427 nodes on 2026-12-23; 29,534 and 10,824 with the
+     binder's type on the projecting pattern too */
+  within_budget("mutual recursion", ~budget=29_000, steps);
+  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=6_000, nodes);
+};
+
 /* The performance report's work counter (bench/perf_work.re) counts under
    a step limit, in one evaluation: the count must be the one the budgets
    see, and a program over the limit must stop rather than hang. */
@@ -318,6 +340,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Mutual recursion: steps and nodes within budget",
+      `Quick,
+      mutual_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

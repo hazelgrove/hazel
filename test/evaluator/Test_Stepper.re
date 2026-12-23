@@ -201,6 +201,14 @@ let tests = (
       "A constructor pattern under a binder renamed as its own was",
       "type A = Int in let or_else : poly A -> (+ No + Yes(A), A) -> A = typfun A -> fun (o, d) -> case o | Yes(x) => x | No => d end in let same : poly A -> A -> A = typfun A -> fun x -> or_else@<A>((Yes(x), x)) in same@<Bool>(true)",
     ),
+    no_marks_when_stepped(
+      "Mutually recursive functions",
+      "let (e, o) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
+    no_marks_when_stepped(
+      "Mutually recursive functions, annotated",
+      "let (e, o) : (Int -> Bool, Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+    ),
     /* Only the inner binder is renamed. A type of the outer one, still
        called `A`, is not a use of the inner one. */
     no_marks_when_stepped(

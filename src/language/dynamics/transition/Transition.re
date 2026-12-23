@@ -617,13 +617,36 @@ module Transition = (EV: EV_MODE) => {
         switch (Pat.is_var(dp)) {
         | Some(v) => [(v, FixF(dp, d1, fix_env) |> rewrap)]
         | None =>
-          // If the pattern is not a single variable, we need to unpack the results of inner evaulations
+          /* A pattern of several variables: each is unpacked from the
+             fixpoint. Its body already has the binder's type (elaboration
+             casts it), so the unpacking pattern leaves that type out: with it,
+             each projection would cast every function again at every call. */
+          let unpack =
+            switch (Pat.term_of(dp)) {
+            | Asc(p, _) => p
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | Wild
+            | ExplicitNonlabel
+            | Atom(_)
+            | ListLit(_)
+            | Constructor(_)
+            | Cons(_)
+            | Var(_)
+            | Tuple(_)
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Ap(_) => dp
+            };
           List.map(
             ~f=
               (Binding.{ name: v, id: _ }) =>
-                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
+                (v, let_(unpack, FixF(dp, d1, fix_env) |> rewrap, var(v))),
             Pat.bindings(dp),
-          )
+          );
         };
       let env'' = Environment.add_bindings(env, env');
       Step({
