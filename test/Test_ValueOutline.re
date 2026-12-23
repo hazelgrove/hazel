@@ -1345,7 +1345,7 @@ let gen_any: QCheck.Gen.t(Language.Exp.t) = {
       map2(apply, callee, part),
       map2(apply, callee, map(E.tuple, parts(0, labeled(part)))),
       map(f => apply(f, no_argument), callee),
-      map2(E.deferred_ap, callee, parts(1, part)),
+      map2(E.deferred_ap, callee, parts(0, part)),
       map(E.parens, part),
     ]);
   };
@@ -1442,6 +1442,46 @@ let opened_is_printed =
     },
   );
 
+/* Folds of paths that the value has, and of others: samples share them. */
+let gen_folds: QCheck.Gen.t(folds) = {
+  open QCheck.Gen;
+  let key =
+    list_size(0 -- 3, 0 -- 4)
+    |> map(path => String.concat(~sep=".", List.map(path, ~f=Int.to_string)));
+  let settings = value => list_size(0 -- 6, pair(key, value));
+  map2(
+    (opened, shown) =>
+      {
+        opened,
+        shown,
+      },
+    settings(bool),
+    settings(0 -- 700),
+  );
+};
+
+let layout_is_total =
+  any_value(
+    "any value has a layout, at any width, rows and folds",
+    ~count=1000,
+    QCheck.Gen.(triple(0 -- 120, 0 -- 30, gen_folds)),
+    ((width, rows, folds)) =>
+      sprintf(
+        "%d columns, %d rows, %s",
+        width,
+        rows,
+        String.concat(
+          ~sep=" ",
+          List.map(folds.opened, ~f=((k, b)) => sprintf("%s:%b", k, b))
+          @ List.map(folds.shown, ~f=((k, n)) => sprintf("%s:%d", k, n)),
+        ),
+      ),
+    ((v, (width, rows, folds))) => {
+      let o = layout(u, v, ~width, ~rows, ~folds);
+      List.length(lines(o)) >= 1 && ValueOutline.rows(o) >= 1;
+    },
+  );
+
 let tests = (
   "ValueOutline",
   [
@@ -1521,5 +1561,6 @@ let tests = (
     tab_stops,
     whole_line_is_printed,
     opened_is_printed,
+    layout_is_total,
   ],
 );

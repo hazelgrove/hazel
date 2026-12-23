@@ -38,6 +38,7 @@ type node = {
 }
 and shape =
   | Leaf
+  /* at least one item: made by `group` alone */
   | Group(kind, array(item))
 and item = {
   label: option(string),
@@ -110,10 +111,14 @@ let rec build_printed = (e: Exp.t): node => {
     | _ => unlabeled()
     };
   };
+  /* Without items there is nothing to open or fold: a leaf. */
   let group = (kind, es) =>
-    mk(Group(kind, Array.of_list(List.map(~f=item, es))));
+    mk(
+      List.is_empty(es)
+        ? Leaf : Group(kind, Array.of_list(List.map(~f=item, es))),
+    );
   switch (Exp.term_of(e)) {
-  | ListLit([_, ..._] as es) => group(List, es)
+  | ListLit(es) => group(List, es)
   | Parens(inner) =>
     switch (Exp.term_of(inner)) {
     | Tuple([_, ..._] as es) => group(Tuple, es)
@@ -145,7 +150,6 @@ let rec build_printed = (e: Exp.t): node => {
   | Module(_)
   | ModuleExp(_)
   /* the rest have no items; a tuple is handled with what is around it */
-  | ListLit([])
   | Tuple(_)
   | Ap(Reverse, _, _)
   | Invalid(_)

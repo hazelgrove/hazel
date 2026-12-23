@@ -2427,6 +2427,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
+  | DeferredAp(e, []) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, e @ [mk_form(ApEmpty, id, [])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
