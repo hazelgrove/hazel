@@ -130,6 +130,7 @@ let known: list(exception_) = {
         "nested lets",
         "nested functions",
         "nested recursive",
+        "nested shadowed",
       ],
     ),
     hold(
@@ -140,12 +141,17 @@ let known: list(exception_) = {
         "nested lets",
         "nested functions",
         "nested recursive",
+        "nested shadowed",
       ],
     ),
     /* Every level of nesting goes through all the definition holds again:
        Statics' reuse_probe repairs the ctx of each info in it, and a let that
        calls itself takes two passes over it for its type alone. */
-    hold(2., Statics, ["nested functions", "nested recursive"]),
+    hold(
+      2.,
+      Statics,
+      ["nested functions", "nested recursive", "nested shadowed"],
+    ),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */

@@ -390,6 +390,8 @@ let rec replace_exp =
             |> rewrap;
           }
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
+          let exp = Let(p, e1, e2) |> rewrap;
           if (is_bound(p)) {
             if (uses_blacklist_var(
                   exp,
@@ -405,7 +407,7 @@ let rec replace_exp =
             |> rewrap;
           } else {
             continue(exp);
-          }
+          };
         | FixF(p, e, env) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(exp, blacklist_vars)) {

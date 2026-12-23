@@ -2224,17 +2224,8 @@ and uexp_to_info_map =
          the info map for pattern ids that vanish in the rewrite
          (the Ap wrapper and optional outer Asc). Same structural
          pattern as `ModuleExp` expansion above and `Typ.desugar_sig`. */
-      let (f_name, args, ret_ty) =
-        Option.value_exn(FunctionSugar.detect(p));
-      let rewritten =
-        FunctionSugar.rewrite(
-          ~orig_let=uexp,
-          ~f_name,
-          ~args,
-          ~ret_ty,
-          ~def,
-          ~body,
-        );
+      let (f_name, fun_exp) = FunctionSugar.desugar(p, def);
+      let rewritten = Let(f_name, fun_exp, body) |> rewrap;
       let (rewritten_info, rewritten_elab, m) = go(~ana, rewritten, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p, ~f_name);
       add(

@@ -80,13 +80,14 @@ let nested_lets = (n: int): string =>
      + f0(x - 1) in f0(1)
    As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
-let nested_recursive = (n: int): string => {
+let recursive_after = (~before: int => string, n: int): string => {
   let rec go = i =>
     i == n
       ? "x"
       : Printf.sprintf(
-          "let f%d = fun x : Int -> if x < 1 then %s else (%s) + f%d(x - 1) in f%d(1)",
+          "let f%d = fun x : Int -> %sif x < 1 then %s else (%s) + f%d(x - 1) in f%d(1)",
           i,
+          before(i),
           lit(i),
           go(i + 1),
           i,
@@ -94,6 +95,13 @@ let nested_recursive = (n: int): string => {
         );
   go(0);
 };
+
+let nested_recursive = recursive_after(~before=_ => "");
+
+/* The same, each first defining a helper whose parameter has the function's
+   name, `let g(f0) = 1 in`, which hides the function in the helper only. */
+let nested_shadowed = (n: int): string =>
+  recursive_after(~before=i => Printf.sprintf("let g(f%d) = 1 in ", i), n);
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
@@ -155,6 +163,12 @@ let all: list(t) = [
   {
     name: "nested recursive",
     text: nested_recursive,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested shadowed",
+    text: nested_shadowed,
     edit_after: middle_lit,
     largest: 16,
   },

@@ -483,6 +483,19 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      ~depth=16,
+      "recursive functions whose name is also a helper's parameter",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let g(f%d) = 1 in (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
       ~well_typed=false,
       /* 2^n passes, not 3^n */
       ~depth=20,
@@ -516,6 +529,18 @@ let tests = (
       "in a proof object",
       "let p = proof_object f(true) == 1 end in 1",
     ),
+    /* The parameters of function sugar are not in scope in its body. */
+  ]
+  @ List.map(["g(f)", "g(a)(f)", "g(a, f)", "g(f : Int) : Int"], ~f=binder =>
+      recursive_use_is_checked(
+        "after a function whose parameter has its name: " ++ binder,
+        Printf.sprintf(
+          "let %s = 1 in let p = proof_object f(true) == 1 end in 1",
+          binder,
+        ),
+      )
+    )
+  @ [
     submodule_use_is_checked(
       "in a proof type",
       "let p : proof_of F(true) == 1 end = ? in 1",

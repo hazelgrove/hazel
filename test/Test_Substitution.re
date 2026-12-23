@@ -202,6 +202,12 @@ let tests = (
       "let x' = x in (x', x)",
     ),
     named_case(
+      "function sugar's parameter is bound in the definition, not the body",
+      [("x", "1")],
+      "let g(x) = (x, g) in (x, g)",
+      "let g = fun x' -> (x', g) in (1, g)",
+    ),
+    named_case(
       "a forall's binder is renamed like a function's",
       [("y", "x")],
       "forall x -> (x, y)",

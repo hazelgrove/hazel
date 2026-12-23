@@ -148,6 +148,30 @@ let tests = [
         ),
       ),
       test_case(
+        "Function sugar's parameter is matched in the definition",
+        `Quick,
+        match_check(
+          ~ctx_in=[("x", (hole_typ, None))],
+          "let g(u) = (u, x) in g",
+          "let h(v) = (v, 5) in h",
+          Some([("x", (hole_typ, Some(int(5))))]),
+        ),
+      ),
+      test_case(
+        "Function sugar's parameter is not matched in the body",
+        `Quick,
+        match_check("let g(u) = 1 in u", "let g(v) = 1 in v", None),
+      ),
+      test_case(
+        "Function sugar matches the function it stands for",
+        `Quick,
+        match_check(
+          "let g(u : Int) : Int = u in g",
+          "let h = fun v -> v in h",
+          Some([]),
+        ),
+      ),
+      test_case(
         "Let alpha equivalence",
         `Quick,
         match_check(
