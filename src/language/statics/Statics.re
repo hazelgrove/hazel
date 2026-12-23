@@ -3182,10 +3182,18 @@ and uexp_to_info_map =
         /* What the command is a command OF. None means it is not a command
            at all; the pattern then analyzes against Unknown and the
            inconsistency is reported where the command is, not here. */
-        let monad =
-          BuiltinsADT.monad_of_typ(
-            Typ.weak_head_normalize(ctx, cmd.elab_syn_ty),
-          );
+        let monad = {
+          let cmd_ty = Typ.weak_head_normalize(ctx, cmd.elab_syn_ty);
+          switch (BuiltinsADT.monad_of_typ(cmd_ty), Typ.term_of(cmd_ty)) {
+          | (Some(_) as known, _) => known
+          /* A command whose type says neither monad, as foreign_get's,
+             which is both an UpdateCmd and a ViewCmd, is a command of the
+             monad its context is in: else the `do` over it would stay a
+             bare node that neither runner runs. */
+          | (None, Unknown(_)) => BuiltinsADT.monad_of_typ(cmd_ana)
+          | (None, _) => None
+          };
+        };
         let payload =
           switch (monad) {
           | Some((_, a)) => a
