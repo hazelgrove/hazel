@@ -1,10 +1,10 @@
 /* A Merkle hash of an immutable OCaml value, by its runtime structure,
    remembered per object in a JS WeakMap: two values built the same way,
    ids and all, hash alike, and two values that hash alike are built the
-   same way, but for two 32-bit hashes colliding together and for numbers
-   equal under JS's `^` or their printed form (0.0 and -0.0 hash alike,
-   which Equality treats as equal; so do all NaNs, which Equality's walk,
-   using OCaml's `=`, does not, as Equality.equality's comment says).
+   same way, but for two 32-bit hashes colliding together. A number that
+   is not a small integer hashes by its 64 bits, the way Equality compares
+   float literals (FloatUtil.same): 0.0 and -0.0 hash apart, every NaN
+   alike.
    Hashing a value costs a walk of the parts not seen before; asking again
    about an object already hashed is one lookup. The walk keeps its own
    stack, so a value of any depth (a list of any length) has a hash.
@@ -28,6 +28,7 @@ let impl: Lazy.t(Js.Unsafe.any) =
       {js|(function () {
   const memo = new WeakMap();
   const BUSY = {}, NONE = {};
+  const bits = new DataView(new ArrayBuffer(8));
   /* The blocks being walked, innermost last: each block, the next field
      to mix in, and its hash so far. An explicit stack, not recursion, so
      that a value of any depth has a hash (an OCaml list is one block per
@@ -76,9 +77,13 @@ let impl: Lazy.t(Js.Unsafe.any) =
   const enter = v => {
     switch (typeof v) {
       case "number":
-        return Number.isInteger(v) && Math.abs(v) < 2147483648
-          ? [(v ^ 0x5bd1e995) >>> 0, Math.imul(v, 0x27d4eb2d) >>> 0]
-          : fnv("f" + v, 0x811c9dc5, 7);
+        if (Number.isInteger(v) && Math.abs(v) < 2147483648 && !Object.is(v, -0))
+          return [(v ^ 0x5bd1e995) >>> 0, Math.imul(v, 0x27d4eb2d) >>> 0];
+        /* any other number by its 64 bits, as FloatUtil.same compares
+           floats: 0.0 and -0.0 differ (1.0 /. x tells them apart) */
+        if (v !== v) return fnv("fNaN", 0x811c9dc5, 7); /* one NaN, as there */
+        bits.setFloat64(0, v);
+        return fnv("f" + bits.getUint32(0) + ":" + bits.getUint32(4), 0x811c9dc5, 7);
       case "string": return fnv(v, 0x811c9dc5 ^ 0x51, 0x2545f491);
       case "boolean": return v ? [1, 3] : [2, 5];
       case "bigint": return fnv("n" + v, 3, 11);

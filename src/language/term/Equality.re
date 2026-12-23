@@ -112,10 +112,10 @@ let identity_alphas = (~equal: ('a, 'a) => bool, alphas: Alphas.t('a)): bool =>
    subterms, like the eval worker's reuse check, which compares every
    node's elaboration with the cached one. Off when the settings carry
    environments, a free-variable handler or expression wildcards.
-   Identical terms are then always equal, even where the walk alone would
-   say not: a NaN float against itself. Such a term is the same term, so
-   that answer is the right one for a reuse check, but the shortcut does
-   not always agree with the walk. */
+   Identical terms are equal under the walk too, since float literals
+   compare by their bits with every NaN alike (FloatUtil.same), and
+   ValueHash hashes numbers the same way, so 0.0 and -0.0 never share a
+   hash. */
 let equality =
     (
       ~hash_shortcut=false,

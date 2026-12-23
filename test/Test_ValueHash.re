@@ -287,6 +287,29 @@ let tests = (
       },
     ),
     test_case(
+      "floats hash by their bits, as Equality compares them",
+      `Quick,
+      () => {
+        /* 1.0 /. x tells 0.0 from -0.0, so a reuse check must not take
+           one for the other */
+        check(bool, "0.0 vs -0.0", false, Util.ValueHash.same(0.0, -0.0));
+        check(
+          bool,
+          "[0.0] vs [-0.0]",
+          false,
+          Util.ValueHash.same([0.0], [-0.0]),
+        );
+        check(bool, "-0.0 vs -0.0", true, Util.ValueHash.same(-0.0, -0.0));
+        check(
+          bool,
+          "every NaN alike",
+          true,
+          Util.ValueHash.same(Float.nan, Float.of_string("nan")),
+        );
+        check(bool, "1e-9 vs 2e-9", false, Util.ValueHash.same(1e-9, 2e-9));
+      },
+    ),
+    test_case(
       "parts that differ only in the same bit do not cancel", `Quick, () => {
       /* Each step of the hash used to be an xor and a multiply, which
          carries a difference only toward the high bits: one in bit 30 or
