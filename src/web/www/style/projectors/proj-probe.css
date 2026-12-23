@@ -571,8 +571,10 @@
   color: var(--frame-2) !important;
 } */
 
+/* A bare `…` also has this class. A sample's own color overrides this one, so
+   it shows only in a table, whose cells are on a light ground. */
 .live-offside .value .token.explicit-hole {
-  color: var(--text-inverse);
+  color: var(--token-exp);
   text-shadow: none;
 }
 
