@@ -252,6 +252,7 @@ let core_mark_err_view =
           ...List.map(~f=code, expected_labels),
         ]
       }
+    | LateLabel(name) => late_label_view(name)
     | UnexpectedLabelSort(name) => [
         text("Label "),
         label_view(name),
@@ -635,6 +636,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | IsDeferral(_)
@@ -725,6 +727,7 @@ let exp_mark_err_view =
           BadLabel(_) |
           InvalidLabel(_) |
           UnexpectedLabelSort(_) |
+          LateLabel(_) |
           TPatShadowsType(_) |
           TPatNotAVar(_) |
           TypFreeTypeVariable(_) |
@@ -884,6 +887,7 @@ let exp_mark_err_view =
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | InvalidLabel(_, _)
   | IsMulti
   | DuplicateLabel(_, _)
@@ -1221,6 +1225,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       text(" is not part of the expected labels: "),
       ...List.map(expected, ~f=label_view),
     ])
+  | Some(LateLabel(name)) => div_err(late_label_view(name))
   | Some(DuplicateLabel(name, _)) =>
     div_err([text("Duplicate Label:"), label_view(name)])
   | Some(LabelNotFound(name, labels)) =>
@@ -1246,6 +1251,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       UnexpectedLabelSort(_) |
+      LateLabel(_) |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
       TypFreeTypeVariable(_) |

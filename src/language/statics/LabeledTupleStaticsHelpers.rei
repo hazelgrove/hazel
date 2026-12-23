@@ -48,10 +48,24 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
-/* The type of the arguments a partial application still takes, given the fields
-   its function takes and, for each, the argument or a deferral */
-let type_of_arguments_left:
-  (list(TupleEntry.t(Typ.t)), list(TupleEntry.t(Exp.t))) => Typ.t;
+/* A partial application's arguments and deferrals, each with the field of its
+   function that it goes to. Applied to the rest, it is to be what the function
+   is, applied to all of them at once. */
+type partial_application = {
+  fields: list(TupleEntry.t(Typ.t)),
+  /* with the labels they are inferred to have */
+  args: list(TupleEntry.t(Exp.t)),
+  /* The type of the rest, in the order the deferrals are written in. It has the
+     names of the function's parameters, unless a label in the rest could still
+     move an argument to another one: then it takes none. */
+  left: Typ.t,
+  /* Whether the function is to cast them: to its own order, if the names, all
+     known, have them in another, or because a label is not its parameter's */
+  to_cast: bool,
+};
+let partial_application:
+  (list(TupleEntry.t(Typ.t)), list(TupleEntry.t(Exp.t))) =>
+  partial_application;
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

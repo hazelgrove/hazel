@@ -317,25 +317,104 @@ let repeats_explain_misfit =
     }
   );
 
-/* The type of the arguments a partial application still takes: of the `fields`
-   its function takes, those whose argument in `args` is deferred. The
-   evaluator takes them by position, so none of them takes a label, also where
-   its type is `?`. A single one is a value by itself. */
-let type_of_arguments_left =
-    (fields: list(TupleEntry.t(Typ.t)), args: list(TupleEntry.t(Exp.t)))
-    : Typ.t => {
+type partial_application = {
+  fields: list(TupleEntry.t(Typ.t)),
+  args: list(TupleEntry.t(Exp.t)),
+  left: Typ.t,
+  to_cast: bool,
+};
+let partial_application =
+    (
+      fields: list(TupleEntry.t(Typ.t)),
+      written: list(TupleEntry.t(Exp.t)),
+    )
+    : partial_application => {
+  let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
+  /* Each argument's place among those written, with its field */
+  let places =
+    List.mapi(written, ~f=(i, arg) => TupleEntry.map(_ => i, arg))
+    |> Typ.align_entries(fields)
+    |> List.map(~f=TupleEntry.value);
+  let aligned = Typ.align_entries(fields, written);
+  let by_field = List.zip_exn(fields, aligned);
+  let as_written =
+    List.zip_exn(places, by_field)
+    |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
+    |> List.map(~f=snd);
+
+  /* A label that comes with the rest moves the arguments without one, as in
+     f(c=1, 2, 3). It moves none if there is only one, nor if all are still to
+     come, so that they are arranged with it. Otherwise what is left without a
+     label is given by position. */
+  let has_place = ((field, arg)) =>
+    switch (
+      TupleEntry.known_label_name(field),
+      TupleEntry.known_label_name(arg),
+    ) {
+    | (Some(name), Some(name')) => String.equal(name, name')
+    | (Some(_) | None, _) => false
+    };
+  let has_no_place =
+    List.zip_exn(List.map(as_written, ~f=fst), written)
+    |> List.filter(~f=x => !has_place(x))
+    |> List.map(~f=snd);
+  let settled =
+    List.for_all(fields, ~f=Typ.is_open_entry)
+    || List.length(has_no_place) <= 1
+    || List.for_all(has_no_place, ~f=is_left)
+    && List.length(has_no_place) == List.count(written, ~f=is_left);
   let left =
-    List.zip_exn(fields, args)
-    |> List.filter(~f=((_, arg)) =>
-         Exp.is_deferral(TupleEntry.value(arg))
-       )
-    |> List.map(~f=((field, _)) => TupleEntry.value(field));
-  switch (left) {
-  | [ty] => ty
-  | []
-  | [_, _, ..._] =>
-    Prod(List.map(left, ~f=ty => Typ.closed_if(true, Unlabeled(ty))))
-    |> Typ.temp
+    List.zip_exn(written, as_written)
+    |> List.filter(~f=((arg, _)) => is_left(arg))
+    |> List.map(~f=((arg, (field, _))) =>
+         switch (
+           TupleEntry.line_up(
+             Typ.label_claim(field),
+             TupleEntry.term_claim(arg),
+           )
+         ) {
+         | Agree(_)
+             when !settled && Option.is_some(TupleEntry.unlabeled_value(arg)) =>
+           Typ.closed_if(true, Unlabeled(TupleEntry.value(field)))
+         | Agree(slot)
+         | NotKnownYet(slot) =>
+           TupleEntry.with_slot(slot, TupleEntry.value(field))
+         /* an error of its own */
+         | Differ => field
+         }
+       );
+  /* The evaluator takes them in the order written if the names say where each
+     goes, and otherwise finds the place of a label. */
+  let reordered =
+    !List.is_sorted(places, ~compare=Int.compare)
+    && Option.is_some(
+         TupleEntry.in_order_of_names(
+           ~place=Typ.label_claim,
+           ~entry=TupleEntry.term_claim,
+           fields,
+           aligned,
+         ),
+       );
+  let (fields, args) = List.unzip(reordered ? as_written : by_field);
+  {
+    fields,
+    args,
+    left:
+      switch (left) {
+      /* a single one is a value by itself */
+      | [field] => TupleEntry.value(field)
+      | []
+      | [_, _, ..._] => Prod(left) |> Typ.temp
+      },
+    to_cast:
+      reordered
+      || List.exists(by_field, ~f=((field, arg)) =>
+           !
+             TupleEntry.may_line_up(
+               Typ.label_claim(field),
+               TupleEntry.term_claim(arg),
+             )
+         ),
   };
 };
 

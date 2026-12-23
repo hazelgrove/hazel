@@ -1402,6 +1402,195 @@ let cast_keeps_type = (src: string): verdict => {
   };
 };
 
+/* A function applied to some of its arguments and then to the rest, and to all
+   of them at once */
+type two_ways = {
+  in_part: string,
+  at_once: string,
+  /* Whether a label in the rest could move an argument that has none, as c does
+     in f(c=1, 2, 3), but the place of one was settled without it. No type says
+     that, so where the function's is known, the rest may be refused. So may a
+     single argument with another label, which at once goes into the parameter
+     with its label. */
+  may_be_refused: bool,
+};
+let two_ways: Gen.t(two_ways) = {
+  let* n = pick([1, 2, 2, 2, 3, 3]);
+  let some_labels = (~stray) => {
+    let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+    Gen.flatten_list(
+      List.map(List.take(names, n), ~f=l =>
+        weighted([(5, l), (2, ""), (stray, "_=")])
+      ),
+    );
+  };
+  let* params = some_labels(~stray=0);
+  let* tys =
+    Gen.list_size(Gen.return(n), weighted([(3, "Int"), (1, "?")]));
+  let entries = (sep, xs) =>
+    written(
+      List.map2_exn(params, List.zip_exn(xs, tys), ~f=(l, (x, ty)) =>
+        (l, x ++ sep ++ ty)
+      ),
+    );
+  let names = List.init(n, ~f=i => "p" ++ Int.to_string(i));
+  let ty = entries("", List.map(names, ~f=_ => ""));
+  let* f =
+    pick([
+      Printf.sprintf(
+        "fun %s -> (%s, 0)",
+        entries(" : ", names),
+        String.concat(~sep=", ", names),
+      ),
+      Printf.sprintf("fun (t : %s) -> t", ty),
+    ]);
+  /* The arguments: mostly those of the parameters, in some order */
+  let* order =
+    weighted([(1, true), (1, false)])
+    |> Gen.bind(_, in_order =>
+         in_order
+           ? Gen.return(List.init(n, ~f=Fn.id))
+           : Gen.shuffle_list(List.init(n, ~f=Fn.id))
+       );
+  let* strays = some_labels(~stray=2);
+  let* labels =
+    Gen.flatten_list(
+      List.map2_exn(order, strays, ~f=(i, stray) =>
+        weighted([(6, List.nth_exn(params, i)), (2, ""), (1, stray)])
+      ),
+    );
+  let* values =
+    Gen.flatten_list(
+      List.init(n, ~f=i =>
+        weighted([(12, Int.to_string(i + 1)), (1, "true")])
+      ),
+    );
+  /* A label that comes twice is an error of its own. */
+  let labels =
+    List.mapi(labels, ~f=(i, l) =>
+      is_name(l) && List.mem(List.take(labels, i), l, ~equal=String.equal)
+        ? "" : l
+    );
+  let args = List.zip_exn(labels, values);
+  let* deferred = Gen.list_size(Gen.return(n), Gen.bool);
+  let deferred =
+    List.exists(deferred, ~f=Fn.id)
+      ? deferred : List.map(deferred, ~f=_ => true);
+  let is_only = List.count(deferred, ~f=Fn.id) == 1;
+  /* An argument's label is given with the argument, or before, or both. A
+     single one is a value by itself. */
+  let* split =
+    Gen.flatten_list(
+      List.map2_exn(args, deferred, ~f=((l, v), deferred) =>
+        if (!deferred) {
+          Gen.return(((l, v), None));
+        } else if (is_only) {
+          Gen.return(((l, "_"), Some(("", v))));
+        } else {
+          pick([
+            ((l, "_"), Some(("", v))),
+            (("", "_"), Some((l, v))),
+            ((l, "_"), Some((l, v))),
+          ]);
+        }
+      ),
+    );
+  let (first, rest) = List.unzip(split);
+  let rest = List.filter_opt(rest);
+  let named = List.for_all(rest, ~f=((l, _)) => is_name(l));
+  let* reversed = pick([true, false]);
+  /* Given by name on both sides, the order is free. */
+  let by_name =
+    named
+    && !is_only
+    && List.for_all(first, ~f=((l, v)) =>
+         !String.equal(v, "_") || is_name(l)
+       )
+    && !
+         List.contains_dup(rest, ~compare=((l, _), (l', _)) =>
+           String.compare(l, l')
+         );
+  let rest = by_name && reversed ? List.rev(rest) : rest;
+  let given = args =>
+    switch (args) {
+    | [("", v)] => "(" ++ v ++ ")"
+    | args => written(args)
+    };
+  let* bind =
+    pick([
+      Printf.sprintf("let f = %s in ", f),
+      Printf.sprintf("let f : ? = %s in ", f),
+    ]);
+  let without_label =
+    List.filter(first, ~f=((l, _)) =>
+      !List.mem(params, l, ~equal=String.equal) || String.is_empty(l)
+    );
+  let left_without_label =
+    List.count(without_label, ~f=((_, v)) => String.equal(v, "_"));
+  Gen.return({
+    may_be_refused:
+      n == 1
+      || List.length(without_label) > 1
+      && (
+        left_without_label < List.length(without_label)
+        || left_without_label < List.length(rest)
+      )
+      && List.exists(rest, ~f=((l, _)) => !String.is_empty(l)),
+    in_part: bind ++ "f" ++ given(first) ++ given(rest),
+    at_once: bind ++ "f" ++ given(args),
+  });
+};
+
+/* Both have an error or neither, the same type, and the same finished value, if
+   any. */
+let same_in_part = ({ in_part, at_once, may_be_refused }: two_ways): verdict => {
+  let look = src => {
+    let exp = parse_exp(src);
+    let (map, elab) = statics(exp);
+    let v = evaluate(elab);
+    (
+      has_errors(map),
+      synthesized_type(~normalize=true, map, exp),
+      Option.is_some(same_value(~holes=false, v, v)) ? Some(v) : None,
+      v,
+    );
+  };
+  let (errs, ty, v, d) = look(in_part);
+  let (errs', ty', v', d') = look(at_once);
+  let fails = why =>
+    Fails(
+      Printf.sprintf(
+        "%s:\n  `%s` gives %s : %s\n  `%s` gives %s : %s",
+        why,
+        in_part,
+        show(d),
+        Option.value_map(ty, ~default="-", ~f=Typ.pretty_print),
+        at_once,
+        show(d'),
+        Option.value_map(ty', ~default="-", ~f=Typ.pretty_print),
+      ),
+    );
+  if (errs && !errs' && may_be_refused) {
+    SaysNothing;
+  } else if (!Bool.equal(errs, errs')) {
+    fails(errs ? "Only in part has errors" : "Only at once has errors");
+  } else if (!Option.equal(Typ.equal, ty, ty')) {
+    fails("The types differ");
+  } else {
+    switch (v, v') {
+    | (None, None) => Holds
+    | (Some(v), Some(v')) =>
+      switch (same_value(~holes=false, v, v')) {
+      | Some(true) => Holds
+      | Some(false)
+      | None => fails("The values differ")
+      }
+    | (Some(_), None) => fails("Only in part gives a value")
+    | (None, Some(_)) => fails("Only at once gives a value")
+    };
+  };
+};
+
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
 let plain_program: Gen.t(string) = {
@@ -1672,6 +1861,14 @@ let tests = (
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
+    ),
+    law(
+      "In part and then to the rest is at once",
+      ~count=600,
+      ~enough=500,
+      ~print=({ in_part, at_once, _ }) => in_part ++ " and " ++ at_once,
+      two_ways,
+      same_in_part,
     ),
     law(
       "An arm marked Redundant never runs",
