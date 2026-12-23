@@ -9,7 +9,14 @@
    [type_of] below finds that type again. It takes nothing from statics but the
    elaborated term: the type a constructor carries, that of a cast, and those of
    variables from what they are bound to, as evaluation binds them. It expects
-   nothing of a term, as statics does, so nothing can be read into it. */
+   nothing of a term, as statics does, so nothing can be read into it.
+
+   NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
+   statics of its own (labels of tuples), tuple extension, names and
+   constructors that are free, terms that did not parse, livelits, derivations,
+   theorems and proofs. Modules, recursive functions and labeled tuples are only
+   in the programs of the documentation, and type definitions only in front of
+   the random ones. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -194,6 +201,49 @@ let rec type_of =
       | Unknown(_) => Some(unknown)
       | _ => None
       };
+    /* A function of the arguments left out. Those given are held as they are. */
+    | DeferredAp(fn, args) =>
+      let given =
+        List.map(args, ~f=arg => Exp.is_deferral(arg) ? None : go(arg));
+      let* fn = go(fn);
+      switch (head(fn)) {
+      | Arrow(ty_in, out) =>
+        let tys =
+          switch (head(ty_in)) {
+          | Prod(tys) when List.length(tys) == List.length(args) =>
+            Some(tys)
+          | Unknown(_) => Some(List.map(args, ~f=_ => unknown))
+          | _ => None
+          };
+        let+ tys = tys;
+        List.iter2_exn(given, tys, ~f=(ty, ty_in) =>
+          switch (ty) {
+          | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
+          | Some(_)
+          | None => ()
+          }
+        );
+        let left =
+          List.zip_exn(args, tys)
+          |> List.filter_map(~f=((arg, ty)) =>
+               Exp.is_deferral(arg) ? Some(ty) : None
+             );
+        let ty_in =
+          switch (left) {
+          | [ty] => ty
+          | tys => Prod(tys) |> temp
+          };
+        Arrow(ty_in, out) |> temp;
+      | Unknown(_) => Some(unknown)
+      | _ => None
+      };
+    | Dot(e, l) =>
+      let* ty = go(e);
+      switch (head(ty), l.term) {
+      | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
+      | (Unknown(_), _) => Some(unknown)
+      | _ => None
+      };
     | Seq(e1, e2) =>
       ignore(go(e1));
       go(e2);
@@ -248,10 +298,10 @@ let differing =
   /* What is said first of a node is of its parts. */
   let at = (e, says) =>
     ignore(
-      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=says): [
-                                                           | `Duplicate
-                                                           | `Ok
-                                                         ],
+      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, says)): [
+                                                                 | `Duplicate
+                                                                 | `Ok
+                                                               ],
     );
   let builtins =
     List.filter_map(
@@ -274,24 +324,29 @@ let differing =
       fun
       | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
           let recorded = Typ.normalize(ctx, elab_syn_ty);
-          let differ = types =>
-            differences :=
-              [
-                Printf.sprintf(
-                  "%s\n  is of type %s\n  and statics says %s",
-                  text(elab_term),
-                  List.map(types, ~f=Typ.pretty_print)
-                  |> String.concat(~sep=" and "),
-                  Typ.pretty_print(recorded),
-                ),
-                ...differences^,
-              ];
+          /* An ascription that is written takes the place of the one that was
+             put under it, and then the node is not as recorded, nor needs to
+             be. */
+          let differ = (e, types) =>
+            if (Exp.fast_equal(e, elab_term)) {
+              differences :=
+                [
+                  Printf.sprintf(
+                    "%s\n  is of type %s\n  and statics says %s",
+                    text(elab_term),
+                    List.map(types, ~f=Typ.pretty_print)
+                    |> String.concat(~sep=" and "),
+                    Typ.pretty_print(recorded),
+                  ),
+                  ...differences^,
+                ];
+            };
           switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
           | None => ()
-          | Some(Types(types)) => differ(types)
-          | Some(Type(ty)) =>
+          | Some((e, Types(types))) => differ(e, types)
+          | Some((e, Type(ty))) =>
             if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))) {
-              differ([ty]);
+              differ(e, [ty]);
             }
           };
         }
@@ -429,9 +484,155 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
   } else if (fuel <= 0) {
     below(3, rs) == 0 ? var() : of_form();
   } else {
-    switch (below(13, rs)) {
+    let rest = () => sub(like(ty, rs));
+    let any = () =>
+      pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
+    switch (below(24, rs)) {
     | 0
     | 1 => var()
+    /* An argument given now, and the other later: to a constructor that takes
+       two, or to a function. */
+    | 13
+    | 14 =>
+      let two =
+        switch (unroll(scope.defs, ty)) {
+        | Sum(entries) =>
+          List.filter_map(entries, ~f=((c, payload)) =>
+            switch (payload) {
+            | Some(Tuple([t1, t2])) => Some((c, t1, t2))
+            | _ => None
+            }
+          )
+        | _ => []
+        };
+      let (f, t1, t2) =
+        switch (two) {
+        | [] =>
+          let (t1, t2) = (any(), any());
+          let body =
+            bind(t1, (x, scope) => (x, scope))
+            |> (
+              ((x, scope)) => {
+                let y = fresh(scope);
+                let scope = {
+                  ...scope,
+                  vars: [
+                    {
+                      name: y,
+                      ty: t2,
+                    },
+                    ...scope.vars,
+                  ],
+                };
+                below(2, rs) == 0
+                  ? sp("(fun (%s, %s) -> %s)", x, y, sub(~scope, ty))
+                  : sp(
+                      "(fun (%s : %s, %s) -> %s)",
+                      x,
+                      print(like(t1, rs)),
+                      y,
+                      sub(~scope, ty),
+                    );
+              }
+            );
+          (body, t1, t2);
+        | _ => pick(two, rs)
+        };
+      below(2, rs) == 0
+        ? sp("%s(%s, _)(%s)", f, sub(like(t1, rs)), sub(like(t2, rs)))
+        : sp("%s(_, %s)(%s)", f, sub(like(t2, rs)), sub(like(t1, rs)));
+    /* Patterns that say more of a list than its type: an element beside gives
+       the variable its type. */
+    | 15
+    | 16
+    | 17 =>
+      let elem = any();
+      let known =
+        switch (unroll(scope.defs, elem)) {
+        | Int => "0"
+        | Bool => "true"
+        | List(_) => "[]"
+        | Tuple([_, _]) => pick(["(0, _)", "(_, true)"], rs)
+        | Sum([(c, None), ..._]) => c
+        | Sum([(c, Some(_)), ..._]) => c ++ "(_)"
+        | _ => pick(["0", "true", "N"], rs)
+        };
+      bind(
+        like(elem, rs),
+        (x, scope') => {
+          let pat =
+            switch (below(5, rs)) {
+            | 0 => sp("[%s, %s]", known, x)
+            | 1 => sp("[%s, %s]", x, known)
+            | 2 => sp("%s :: %s :: _", known, x)
+            | 3 => sp("%s :: [%s]", known, x)
+            | _ => sp("(%s, _) :: _", x)
+            };
+          sp(
+            "(case %s | %s => %s | _ => %s end)",
+            sub(List(below(3, rs) == 0 ? Hole : like(elem, rs))),
+            pat,
+            sub(~scope=scope', ty),
+            rest(),
+          );
+        },
+      );
+    /* A tuple taken apart, and a payload that is one. */
+    | 18 =>
+      let (t1, t2) = (any(), any());
+      bind(
+        t1,
+        (x, scope') => {
+          let y = fresh(scope');
+          let scope' = {
+            ...scope',
+            vars: [
+              {
+                name: y,
+                ty: t2,
+              },
+              ...scope'.vars,
+            ],
+          };
+          let of_ = sub(like(Tuple([t1, t2]), rs));
+          switch (below(3, rs)) {
+          | 0 =>
+            sp(
+              "(let (%s, %s) = %s in %s)",
+              x,
+              y,
+              of_,
+              sub(~scope=scope', ty),
+            )
+          | 1 =>
+            sp(
+              "(let (%s : %s, %s) = %s in %s)",
+              x,
+              print(like(t1, rs)),
+              y,
+              of_,
+              sub(~scope=scope', ty),
+            )
+          | _ =>
+            sp(
+              "(case (%s : ?) | C(%s, %s) => %s | _ => %s end)",
+              sub(any()),
+              x,
+              y,
+              sub(~scope=scope', ty),
+              rest(),
+            )
+          };
+        },
+      );
+    | 19 =>
+      switch (below(5, rs)) {
+      | 0 => sp("(%s + %s)", sub(Int), sub(Int))
+      | 1 => sp("(%s == %s)", sub(ty), rest())
+      | 2 => sp("(%s; %s)", sub(any()), sub(ty))
+      | 3 => sp("(l=%s, m=%s).l", sub(ty), sub(any()))
+      | _ => sp("(test %s end; %s)", sub(Bool), sub(ty))
+      }
     | 2 => sp("(%s : %s)", sub(like(ty, rs)), print(like(ty, rs)))
     | 3 =>
       sp(
@@ -490,7 +691,13 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     | 8 when !List.is_empty(scope.polys) =>
       /* `f@<a, b>` for a type function to this type, or near it. */
       let (f, _) = pick(scope.polys, rs);
-      sp("%s@<%s, %s>", f, print(like(ty, rs)), print(like(ty, rs)));
+      switch (below(4, rs)) {
+      /* Too few types, or too many. */
+      | 0 => sp("%s@<%s>", f, print(like(ty, rs)))
+      | 1 => sp("%s@<%s, Int, Bool>", f, print(like(ty, rs)))
+      | _ =>
+        sp("%s@<%s, %s>", f, print(like(ty, rs)), print(like(ty, rs)))
+      };
     | 9 =>
       let (t, ty') = poly(scope, ~fuel=fuel - 1, rs);
       let name = fresh(scope);

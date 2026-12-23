@@ -716,6 +716,48 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* Each has an Int where a Bool comes in through `?`. No mark, so the cast to
+       Int fails there and not the `+`. */
+    test_case("a value has the type it is taken for", `Quick, () =>
+      List.iter(
+        [
+          "let f : poly a -> ? -> Option(a) = Some in case f@<Int>(true) | Some(n) => n + 1 | None => 0 end",
+          "let f : ? -> Option(Int) = Some@<Int> in case f(true) | Some(n) => n + 1 | None => 0 end",
+          "type Box = + Box(Int) in let f : ? -> Box = Box in case f(true) | Box(n) => n + 1 end",
+          "type P(a) = + Pair(a, Int) in let x = Pair@<Int>(true : ?, _)(1) in case x | Pair(n, _) => n + 1 end",
+          "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+        ],
+        ~f=src => {
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            "true:Int+1",
+            printed_with_ascriptions(parse_and_evaluate(src))
+            |> String.filter(~f=c => !Char.equal(c, ' ')),
+          );
+        },
+      )
+    ),
+    test_case("a constructor that a hole in the sum stands for", `Quick, () =>
+      check(
+        string,
+        "D(1)",
+        "D(1)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            "type T = + N + D(Int) in let x : ? = D(1) in let y : (+ N + ?) = x in y",
+          ),
+        ),
+      )
+    ),
     /* None of these has a body to put the cast in. */
     test_case("a function cast to a recursive function type", `Quick, () =>
       List.iter(

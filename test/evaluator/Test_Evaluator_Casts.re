@@ -149,7 +149,10 @@ type step =
      to the value's argument, of type `?`. The argument is taken from x0: as
      written, a constructor in it would be of the type declared last. The
      result is annotated: a constructor alone does not cast its argument. */
-  | Rebuilt(typ);
+  | Rebuilt(typ)
+  /* The same, with `?` for what the function takes, alone or under the types of
+     a definition with parameters, `poly a, b -> ? -> T(a, b)`. */
+  | Rebuilt_from_unknown(typ);
 
 let rec has_constructor = (v: value): bool =>
   switch (v) {
@@ -190,7 +193,8 @@ let type_of_step =
   | Applied_to_two(ty)
   | Applied_unnamed(ty)
   | Misapplied(ty)
-  | Rebuilt(ty) => ty;
+  | Rebuilt(ty)
+  | Rebuilt_from_unknown(ty) => ty;
 
 /* The types that a constructor in the last value has been given: those since it
    was written. With them, those that make up the type statics has for it. */
@@ -208,7 +212,8 @@ let given_types = (p: program): list(typ) => {
       | Merged(ty) => ([ty, ...given], [ty, ...known])
       | Beside_in_list(ty)
       | Beside_in_branch(ty) => ([ty, ...known], [ty, ...known])
-      | Rebuilt(ty) => ([ty], [ty])
+      | Rebuilt(ty)
+      | Rebuilt_from_unknown(ty) => ([ty], [ty])
       }
     );
   given;
@@ -284,6 +289,47 @@ let print_program = ({ defs, start, value, steps }) => {
         print(ty),
         x,
       )
+    | Rebuilt_from_unknown(ty) =>
+      switch (value, unroll(defs, ty), ty) {
+      | (Constructor(c, Some(_)), Sum(entries) | Open(entries), _)
+          when
+            !
+              Option.is_some(
+                Option.join(
+                  List.Assoc.find(entries, c, ~equal=String.equal),
+                ),
+              ) =>
+        through(ty)
+      | (
+          Constructor(c, Some(_)),
+          Sum(_) | Open(_),
+          Use(d, [_, ..._] as args),
+        )
+          /* Where a `poly` is expected, a constructor is of the type declared
+             last. */
+          when d == List.length(defs) - 1 =>
+        let params = List.mapi(args, ~f=(i, _) => param(i));
+        Printf.sprintf(
+          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : poly %s -> ? -> %s = %s in let %s : %s = mk@<%s>(h) in ",
+          c,
+          String.concat(~sep=", ", params),
+          print(Use(d, List.mapi(args, ~f=(i, _) => Param(i)))),
+          c,
+          y,
+          print(ty),
+          String.concat(~sep=", ", List.map(args, ~f=print)),
+        );
+      | (Constructor(c, Some(_)), Sum(_) | Open(_), _) =>
+        Printf.sprintf(
+          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : ? -> %s = %s in let %s : %s = mk(h) in ",
+          c,
+          print(ty),
+          c,
+          y,
+          print(ty),
+        )
+      | _ => through(ty)
+      }
     | Rebuilt(ty) =>
       switch (value, unroll(defs, ty)) {
       | (Constructor(c, Some(_)), Sum(entries)) =>
@@ -326,7 +372,8 @@ let print_program = ({ defs, start, value, steps }) => {
           | Applied_to_two(_)
           | Applied_unnamed(_)
           | Misapplied(_)
-          | Rebuilt(_) => "",
+          | Rebuilt(_)
+          | Rebuilt_from_unknown(_) => "",
       ),
     ),
   );
@@ -453,7 +500,8 @@ let holds = (p: program): bool => {
         | Applied(_)
         | Applied_to_two(_)
         | Applied_unnamed(_)
-        | Rebuilt(_) => false,
+        | Rebuilt(_)
+        | Rebuilt_from_unknown(_) => false,
     );
   let fits_all =
     !two_types
@@ -504,7 +552,7 @@ let program = (rs): option(program) => {
     };
   let step = _ => {
     let ty = near();
-    switch (below(10, rs)) {
+    switch (below(12, rs)) {
     | 0 => Annotated(ty)
     | 1 => Through_hole(ty)
     | 2 => Merged(ty)
@@ -515,6 +563,8 @@ let program = (rs): option(program) => {
     | 6 when below(3, rs) == 0 => Misapplied(ty)
     | 7 => Applied_to_two(ty)
     | 8 => Applied_unnamed(ty)
+    | 9
+    | 10 => Rebuilt_from_unknown(ty)
     | _ => Rebuilt(ty)
     };
   };
