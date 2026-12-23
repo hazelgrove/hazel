@@ -18,8 +18,8 @@ changes.
 | Editor decorations (carets, holes, highlights) | `src/web/app/editors/decoration/` | `src/web/app/editors/decoration/` |
 | Evaluation results | `src/web/app/editors/result/EvalResult.re` | `src/web/app/editors/result/EvalResult.re` |
 | Stepper | `src/web/app/editors/result/StepperEditor.re`, `src/web/view/StepperView.re` | `src/web/app/editors/result/StepperEditor.re` |
-| Cursor inspector | `src/web/app/inspector/CursorInspector.re` | `src/web/app/inspector/CursorInspector.re` |
-| Context inspector | `src/web/view/ContextInspector.re` | `src/web/view/ContextInspector.re` |
+| Cursor inspector | `src/web/app/inspector/CursorInspector.re` | `src/web/app/inspector/CursorInspector.re`, `src/web/app/Page.re` |
+| Context inspector | `src/web/view/ContextInspector.re` | `src/web/view/ContextInspector.re`, `src/web/app/Page.re`, `src/web/Settings.re` |
 | Sidebar | `src/web/app/sidebar/Sidebar.re` | `src/web/app/sidebar/Sidebar.re`, `src/web/app/sidebar/SidebarModel.re` |
 | Sidebar panels (problems, settings, debug) | `src/web/app/sidebar/ProblemSidebar.re`, `src/web/app/sidebar/SettingsPanel.re`, `src/web/app/sidebar/DebugSidebar.re` | `src/web/app/sidebar/` |
 | Explain This panel | `src/web/app/explainthis/ExplainThis.re`, `src/web/app/explainthis/ExplainThisForm.re` | `src/web/app/explainthis/ExplainThisModel.re`, `src/web/app/explainthis/ExplainThisUpdate.re` |
