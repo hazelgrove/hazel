@@ -31,6 +31,36 @@ let check_point = (row, col, z) => {
   check(pair(int, int), "caret row/column", (row, col), (p.row, p.col));
 };
 let run = (name, f) => test_case(name, `Quick, f);
+/* Select by character from (row, col) to the goal point */
+let select = (text, (row, col), (goal_row, goal_col)) => {
+  let z = at(text, row, col);
+  Select.to_point(
+    ~measured=measure(z),
+    ~goal=
+      Point.{
+        row: goal_row,
+        col: goal_col,
+      },
+    ~chunkiness=ByChar,
+    z,
+  )
+  |> Option.value_exn;
+};
+/* The selection backing's rows as (row, left column, right column) */
+let check_extents = (expected, z) =>
+  check(
+    list(triple(int, int, int)),
+    "highlight extents",
+    expected,
+    Web.Highlight.selection_rows(
+      ~measured=measure(z),
+      ~shape_map=Id.Map.empty,
+      z,
+    )
+    |> List.map(~f=(r: Web.Highlight.row_data) =>
+         (r.row_num, r.left_col, r.right_col)
+       ),
+  );
 let tests = (
   "MultilineComments",
   [
@@ -102,11 +132,7 @@ let tests = (
         bool,
         "comment rows retained",
         true,
-        StringUtil.plain_search(
-          "# first\n  中🙂\n\nlast #",
-          printed(z),
-          0,
-        )
+        StringUtil.plain_search("# first\n  中🙂\n\nlast #", printed(z), 0)
         >= 0,
       );
     }),
@@ -251,7 +277,7 @@ let tests = (
         |> Option.value_exn;
       check_point(1, 3, z);
     }),
-    run("multiline selection highlights and deletes exact characters", () => {
+    run("multiline selection hugs the text, deletes exact characters", () => {
       let z = at("# first\n  second\nthird # 1", 0, 3);
       let z =
         Select.to_point(
@@ -266,30 +292,57 @@ let tests = (
         )
         |> Option.value_exn;
       check(string, "copied text", "irst\n  sec", Insert.selected_text(z));
-      let rows =
-        Web.Highlight.rows_of_segment(
-          ~measured=measure(z),
-          ~shape_map=Id.Map.empty,
-          ~shape_init=None,
-          z.selection.content,
-        )
-        |> List.map(~f=((m, tips)) => Web.Highlight.row_data_of(m, tips));
-      let rows =
-        Web.Highlight.clip_char_selection(~measured=measure(z), z, rows);
-      check(
-        list(triple(int, int, int)),
-        "highlight extents",
-        [(0, 3, 7), (1, 0, 5)],
-        List.map(
-          ~f=
-            (r: Web.Highlight.row_data) =>
-              (r.row_num, r.left_col, r.right_col),
-          rows,
-        ),
-      );
+      check_extents([(0, 3, 7), (1, 2, 5)], z);
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       check(string, "deleted", "# fond\nthird # 1", printed(z));
     }),
+    run("a selection ending in comment indentation is not inverted", () => {
+      let text = "# first\n  second\nthird # 1";
+      check_extents(
+        [(0, 3, 7), (1, 0, 1)],
+        select(text, (0, 3), (1, 1)),
+      );
+      check_extents(
+        [(0, 3, 7), (1, 0, 2)],
+        select(text, (0, 3), (1, 2)),
+      );
+      check_extents(
+        [(0, 3, 7), (1, 0, 0)],
+        select(text, (0, 3), (1, 0)),
+      );
+    }),
+    run("a selection ending on an empty comment line is not inverted", () => {
+      let text = "1 + # a\n\n  b # 2";
+      check_extents(
+        [(0, 5, 7), (1, 0, 0)],
+        select(text, (0, 5), (1, 0)),
+      );
+    }),
+    run("a blank row inside a selection bridges its clipped neighbours", () => {
+      /* Bridged before clipping, row 1 spanned 4-5, from the unclipped
+       * rows 0-7 and 2-5, and floated off the clipped rows 5-7 and 0-1 */
+      let text = "1 + # a\n\n  b # 2";
+      check_extents(
+        [(0, 5, 7), (1, 0, 7), (2, 0, 1)],
+        select(text, (0, 5), (2, 1)),
+      );
+      check_extents(
+        [(0, 5, 7), (1, 2, 7), (2, 2, 4)],
+        select(text, (0, 5), (2, 4)),
+      );
+    }),
+    run("a selection starting past a bridged blank row is not inverted", () =>
+      check_extents(
+        [(1, 5, 6), (2, 2, 3)],
+        select("# a\n      \n  b # 1", (1, 5), (2, 3)),
+      )
+    ),
+    run("a selection ending on a whitespace-only row draws its whitespace", () =>
+      check_extents(
+        [(0, 1, 3), (1, 0, 3)],
+        select("# a\n      \n  b # 1", (0, 1), (1, 3)),
+      )
+    ),
     run("wrap multiline selection as one block", () => {
       let z = parse("1 +\n2") |> Select.all |> perform(_, [Insert("#")]);
       check(string, "block", "#1 +\n2#", printed(z));
@@ -470,26 +523,7 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      let rows =
-        Web.Highlight.rows_of_segment(
-          ~measured=measure(z),
-          ~shape_map=Id.Map.empty,
-          ~shape_init=None,
-          z.selection.content,
-        )
-        |> List.map(~f=((m, tips)) => Web.Highlight.row_data_of(m, tips))
-        |> Web.Highlight.clip_char_selection(~measured=measure(z), z);
-      check(
-        list(triple(int, int, int)),
-        "single row",
-        [(1, 3, 6)],
-        List.map(
-          ~f=
-            (r: Web.Highlight.row_data) =>
-              (r.row_num, r.left_col, r.right_col),
-          rows,
-        ),
-      );
+      check_extents([(1, 3, 6)], z);
     }),
     run("backspace reverses Enter's comment indent in one action", () => {
       let settings = {
@@ -790,7 +824,7 @@ let tests = (
         Zipper.unselect_and_zip(z)
         |> List.map(~f=(p: Piece.t) =>
              switch (p) {
-             | Grout({shape: Concave, _}) => "_"
+             | Grout({ shape: Concave, _ }) => "_"
              | _ => Option.value(Piece.token_of(p), ~default="?")
              }
            )

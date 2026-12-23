@@ -25,10 +25,10 @@ let init =
     (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
     : option(syntax) => {
   let (module P) = to_module(kind);
-  switch (P.init(any)) {
-  | None => None
-  | Some(model) => Some(Projector(ProjectorCore.mk(kind, syntax, model)))
-  };
+  P.init(any)
+  |> Option.map(~f=(model): syntax =>
+       Projector(ProjectorCore.mk(kind, syntax, model))
+     );
 };
 
 let init_or_noop =
@@ -52,22 +52,3 @@ let init_or_noop_from_str =
   | Some(_) => Projector(ProjectorCore.mk(kind, syntax, model_str))
   };
 };
-
-/* Whether replacing model a with b is invisible to undo: equal models, or
- * ones differing only in a repaint counter. */
-let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
-  switch (kind) {
-  | Probe => ProbeProj.same_for_history(a, b)
-  | Fold
-  | Statics
-  | Slider
-  | SliderF
-  | Checkbox
-  | TextArea
-  | Livelit
-  | Card
-  | Keybinding
-  | Color
-  | Table
-  | Csv => String.equal(a, b)
-  };

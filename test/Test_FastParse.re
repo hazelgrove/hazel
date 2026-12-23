@@ -10,27 +10,15 @@ open Poly;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module = {
-  let src =
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        [
-          "hazel-programs/docs/livelits/graph-editor.hz",
-          "../hazel-programs/docs/livelits/graph-editor.hz",
-        ],
-      )
-    ) {
-    | Some(p) =>
-      let ic = Stdlib.open_in_bin(p);
-      let n = Stdlib.in_channel_length(ic);
-      let s = Stdlib.really_input_string(ic, n);
-      Stdlib.close_in(ic);
-      Some(s);
-    | None => None
-    };
-  src;
-};
+let graph_module =
+  List.find(
+    ~f=Stdlib.Sys.file_exists,
+    [
+      "hazel-programs/docs/livelits/graph-editor.hz",
+      "../hazel-programs/docs/livelits/graph-editor.hz",
+    ],
+  )
+  |> Option.map(~f=In_channel.read_all);
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -58,15 +46,11 @@ let semantic = (name, txt) =>
     `Quick,
     () => {
       let fast_term =
-        switch (FastParse.of_text(~root=Exp, txt)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        FastParse.of_text(~root=Exp, txt)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       let slow_term =
-        switch (Parser.to_segment(txt, ~root=Exp)) {
-        | Some(seg) => Some(MakeTerm.go(seg).term)
-        | None => None
-        };
+        Parser.to_segment(txt, ~root=Exp)
+        |> Option.map(~f=seg => MakeTerm.go(seg).term);
       switch (fast_term, slow_term) {
       | (Some(f), Some(s)) =>
         check(
@@ -143,6 +127,21 @@ let tests = (
     ),
     verbatim("hole", "let x = ? in x"),
     test_case(
+      "float spellings match by the float they spell",
+      `Quick,
+      () => {
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
+      },
+    ),
+    test_case(
       "? lands as explicit tile, \xc2\xbf as Grout",
       `Quick,
       () => {
@@ -154,7 +153,7 @@ let tests = (
                   pred(p)
                   || (
                     switch (p) {
-                    | Tile({children, _}) => List.exists(~f=go, children)
+                    | Tile({ children, _ }) => List.exists(~f=go, children)
                     | _ => false
                     }
                   ),
@@ -262,14 +261,25 @@ let tests = (
       "at a Mod root the typing parser still splits after a member's `;`",
       `Quick,
       () => {
-        let split_after = txt =>
-          Parser.is_split_point(
-            ~root=Mod,
-            " ",
-            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
-          );
-        check(bool, "after `;`", true, split_after("let a = 1; "));
-        check(bool, "in a definition", false, split_after("let a = 1 + "));
+        let settled = txt =>
+          Parser.to_zipper(~root=Mod, txt)
+          |> Option.value_exn
+          |> Parser.split_settled(~root=Mod)
+          |> Option.map(~f=((seg, _)) =>
+               Printer.of_segment(~holes="?", ~refractors=[], seg)
+             );
+        check(
+          option(string),
+          "after `;`",
+          Some("let a = 1;"),
+          settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "in a definition",
+          None,
+          settled("let a = 1 + "),
+        );
       },
     ),
     delims_typed_in(
@@ -308,7 +318,7 @@ let tests = (
             ~f=
               (p: Piece.t) =>
                 switch (p) {
-                | Tile({children, _}) =>
+                | Tile({ children, _ }) =>
                   List.exists(
                     ~f=
                       List.exists(~f=q =>
@@ -409,11 +419,11 @@ let tests = (
           true,
           List.exists(parsed.segment, ~f=(p: Piece.t) =>
             switch (p) {
-            | Tile({children, _}) =>
+            | Tile({ children, _ }) =>
               List.exists(children, ~f=child =>
                 List.exists(child, ~f=(p: Piece.t) =>
                   switch (p) {
-                  | Projector({kind: Slider, _}) => true
+                  | Projector({ kind: Slider, _ }) => true
                   | _ => false
                   }
                 )
