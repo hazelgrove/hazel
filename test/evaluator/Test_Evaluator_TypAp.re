@@ -687,6 +687,63 @@ let g = fun (y : T) -> y in
         ),
       )
     ),
+    /* A constructor has the type it is cast to from there on. */
+    test_case("a constructor cast to a more precise type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "None == None",
+          ),
+          (
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "L(1) == L(1)",
+          ),
+          (
+            "type T = + A + B(?) in type U = + A + B(Int -> Int) in let t : T = A in let u : U = t in u == u",
+            "A == A",
+          ),
+          (
+            "type DynBox(a) = + DBox(?, a) in let mk : poly a -> (Int, a) -> DynBox(a) = DBox in let f : (Int, Bool) -> DynBox(Bool) = mk@<Bool> in let x : ? = (\"no\", true) in f(x)",
+            "DBox(\"no\" : Int, true)",
+          ),
+          (
+            "type Dyn = + D(?) in let f : Int -> Dyn = D in let x : ? = \"no\" in f(x)",
+            "D(\"no\" : Int)",
+          ),
+          ("type Dyn = + D(?) in let f : Int -> Dyn = D in f(1)", "D(1)"),
+        ],
+        ~f=((src, value)) => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(printed),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a type function cast to one of another number of types is stuck",
+      `Quick,
+      () => {
+        let f = "let f : ? = typfun a -> fun (x : a) -> x in let g : poly a, b -> a -> b = f in ";
+        let evaluated = src =>
+          printed_with_ascriptions(parse_and_evaluate(f ++ src));
+        /* The cast that failed is still there, so its result is no Int. */
+        check(
+          bool,
+          evaluated("g@<Int, String>(1)"),
+          true,
+          String.is_substring(
+            evaluated("g@<Int, String>(1)"),
+            ~substring="poly a, b",
+          ),
+        );
+      },
+    ),
     /* 2254/F218. The cast is kept in the body until the type is applied:
        before, `b` could be any type. */
     test_case(

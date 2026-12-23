@@ -55,7 +55,8 @@ let own_hidden: (~inner: Ctx.t, ~outer: Ctx.t, list(Sig.t)) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* The items with the missing ones beside them, as the expected signature
    declares them; a missing hidden type may be anything. */
-let with_missing: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
+let with_missing:
+  (~ctx: Ctx.t, ~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 let has_hole_binder: list(Mod.t) => bool;
 
 /* Use the expected type for disagreements already reported on an item. */

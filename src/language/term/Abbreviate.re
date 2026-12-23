@@ -703,6 +703,7 @@ and mod_last_token = (item: Mod.t): option(string) =>
   | MultiHole(things) => Option.bind(List.last(things), ~f=any_last_token)
   | ModType(_, t) => typ_last_token(t)
   | ModLet(_, e)
+  | ModRenamed(_, _, e)
   | ModExp(e)
   | ModuleMod(_, e)
   | ModVal(_, e) => exp_last_token(e)
@@ -1635,7 +1636,12 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           indet_term;
         } else {
           available := available^ - 2; // { }
-          Module(List.map(~f=abbreviate_mod_item, items));
+          Module(
+            List.map(
+              ~f=abbreviate_mod_item,
+              Exp.module_items_as_written(items),
+            ),
+          );
         }
       | ModuleExp(mp, def, body) =>
         if (available^ <= 12) {
@@ -1710,6 +1716,12 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         let e' = abbreviate_exp(e);
         ModLet(p', e');
       }
+    | ModRenamed(labels, p, e) =>
+      abbreviate_mod_item({
+        ...item,
+        term: Mod.renamed_as_written(labels, p, e),
+      }).
+        term
     | ModType(tp, t) =>
       if (available^ <= 6) {
         Invalid(flat_ellipses);

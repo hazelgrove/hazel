@@ -55,31 +55,36 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   );
 
 /* Where a constructor is suggested: the strategy its suggestion carries, and
-   the type statics gives a constructor there. */
+   the type statics gives a constructor there. That is judged in [scope], the
+   whole ctx of the place, as statics does: the ctx the suggestions are listed
+   from has no shadowed names, which types in it can mention, and lookups in it
+   go through every builtin. */
 type ctr_position = {
+  scope: Ctx.t,
   wrap: strategy_common => strategy,
   ctr_typ:
-    (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
+    (~is_ap_head: bool, Constructor.t, Typ.t) => (Typ.t, list(Mark.t)),
 };
 
-let exp_position: ctr_position = {
+let exp_position = (scope: Ctx.t): ctr_position => {
+  scope,
   wrap: x => Exp(Common(x)),
-  ctr_typ: (~is_ap_head as _, ctx, name, ana) =>
-    ConstructorStaticsHelpers.exp_typ(ctx, name, ana, None),
+  ctr_typ: (~is_ap_head as _, name, ana) =>
+    ConstructorStaticsHelpers.exp_typ(scope, name, ana, None),
 };
 
-let pat_position: ctr_position = {
+let pat_position = (scope: Ctx.t): ctr_position => {
+  scope,
   wrap: x => Pat(Common(x)),
-  ctr_typ: (~is_ap_head, ctx, name, ana) =>
-    ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, name, ana, None),
+  ctr_typ: (~is_ap_head, name, ana) =>
+    ConstructorStaticsHelpers.pat_typ(~is_ap_head, scope, name, ana, None),
 };
 
 /* Whether statics accepts constructor [name] on its own where [ty] is
    expected. */
-let ctr_fits =
-    ({ ctr_typ, _ }: ctr_position, ctx: Ctx.t, name, ty: Typ.t): bool => {
-  let (typ, marks) = ctr_typ(~is_ap_head=false, ctx, name, ty);
-  List.is_empty(marks) && Typ.is_consistent(ctx, ty, typ);
+let ctr_fits = ({ ctr_typ, scope, _ }: ctr_position, name, ty: Typ.t): bool => {
+  let (typ, marks) = ctr_typ(~is_ap_head=false, name, ty);
+  List.is_empty(marks) && Typ.is_consistent(scope, ty, typ);
 };
 
 let bound_constructors =
@@ -88,7 +93,7 @@ let bound_constructors =
     ~f=
       fun
       | Ctx.ConstructorEntry({ typ, name, _ })
-          when ctr_fits(position, ctx, TyVar.written(name), ty) =>
+          when ctr_fits(position, TyVar.written(name), ty) =>
         Some({
           content: TyVar.written(name),
           strategy: position.wrap(FromCtx(typ)),
@@ -132,18 +137,13 @@ let bound_constructor_aps =
       | Ctx.ConstructorEntry({ name, _ }) => {
           let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
           let (typ, marks) =
-            position.ctr_typ(
-              ~is_ap_head=true,
-              ctx,
-              TyVar.written(name),
-              ana,
-            );
+            position.ctr_typ(~is_ap_head=true, TyVar.written(name), ana);
           switch (typ.term) {
           | Arrow(_, ty_out)
               when
                 List.is_empty(marks)
-                && Typ.is_consistent(ctx, ty, ty_out)
-                && !ctr_fits(position, ctx, TyVar.written(name), ty) =>
+                && Typ.is_consistent(position.scope, ty, ty_out)
+                && !ctr_fits(position, TyVar.written(name), ty) =>
             Some({
               content: TyVar.written(name) ++ "(",
               strategy: position.wrap(FromCtxAp(ty_out)),
@@ -346,6 +346,7 @@ let bound_types =
  * builtin context. */
 let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
+  let scope = ctx;
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
@@ -354,12 +355,12 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_aps(ana, ctx)
     @ bound_qualified(~prefix?, ana, ctx)
     @ bound_qualified_aps(~prefix?, ana, ctx)
-    @ bound_constructors(exp_position, ana, ctx)
-    @ bound_constructor_aps(exp_position, ana, ctx)
+    @ bound_constructors(exp_position(scope), ana, ctx)
+    @ bound_constructor_aps(exp_position(scope), ana, ctx)
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(ana, ctx, co_ctx)
-    @ bound_constructors(pat_position, ana, ctx)
-    @ bound_constructor_aps(pat_position, ana, ctx)
+    @ bound_constructors(pat_position(scope), ana, ctx)
+    @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
   | _ => []
   };
@@ -394,17 +395,18 @@ let suggest_lookahead_variable =
     strategy,
   };
   let ctx = Info.ctx_of(ci);
+  let scope = ctx;
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     let exp_refs = ty =>
       bound_variables(ty, ctx)
       @ bound_qualified(~prefix?, ty, ctx)
-      @ bound_constructors(exp_position, ty, ctx);
+      @ bound_constructors(exp_position(scope), ty, ctx);
     let exp_aps = ty =>
       bound_aps(ty, ctx)
       @ bound_qualified_aps(~prefix?, ty, ctx)
-      @ bound_constructor_aps(exp_position, ty, ctx);
+      @ bound_constructor_aps(exp_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), exp_aps(ty))
@@ -429,8 +431,8 @@ let suggest_lookahead_variable =
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
       free_variables(ty, ctx, co_ctx)
-      @ bound_constructors(pat_position, ty, ctx);
-    let pat_aps = ty => bound_constructor_aps(pat_position, ty, ctx);
+      @ bound_constructors(pat_position(scope), ty, ctx);
+    let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
     | List(ty) =>
       List.map(~f=restrategize(" )::"), pat_aps(ty))

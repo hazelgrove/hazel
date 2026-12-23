@@ -3929,9 +3929,16 @@ let binder_property_tests = {
           | None => Dangling(up)
           },
         ]
-      /* It shows as the path it was written as. */
-      | TypeMember({ path: [root, ..._], _ }) => [
-          Free(TyVar.of_written(root)),
+      /* A path is its root: a type member, or else a module, which shows as it
+         was written. */
+      | TypeMember({ up, path: [root, _, ..._] }) => [
+          switch (
+            List.nth(members, up)
+            |> Option.bind(~f=List.Assoc.find(~equal=String.equal, _, root))
+          ) {
+          | Some(n) => Own(n)
+          | None => Free(TyVar.of_written(root))
+          },
         ]
       | TypeMember({ path: [], _ })
       | Unknown(_)

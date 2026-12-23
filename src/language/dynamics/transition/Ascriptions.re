@@ -46,42 +46,46 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
     Typ.is_consistent(Ctx.empty, ty_rec, ty)
   );
 
-/* Whether a constructor's own type [ty_con], unrolled, is consistent with
-   [ty], the type it is ascribed, unrolled: the question both constructor
-   arms of [transition] ask. Every constructor application the evaluator
-   ascribes asks it of two copies of the same sum type, a full meet each
-   time; the copies are fresh objects, so only their Merkle hashes (TypHash)
-   recognize them, and the answer is remembered by the two hashes. The
-   context is always Ctx.empty, and is_consistent ignores an Unknown's
-   provenance, as the hash does, so the answer depends only on the two
-   hashes. The memo holds answers to this one question, so the question is
-   fixed here rather than passed in. Past 4096 pairs the table is dropped
-   whole and refilled. */
-let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
+/* What a constructor's own type becomes where it is ascribed another: it is the
+   same if it says all that the other does, and what the two say together if
+   not. The value then has the type it was ascribed: `None` of type `Option(?)`
+   at `Option(Int -> Int)` holds functions from there on, which `==` looks at. */
+type refinement =
+  | Same
+  | To(Typ.t);
+
+/* The refinement of a constructor's own type [ty_con] by [ty], the type it is
+   ascribed; None if the two, unrolled, are not consistent: the question the
+   constructor arms of [transition] ask. Every constructor application the
+   evaluator ascribes asks it of two copies of the same sum type, a full meet
+   each time; the copies are fresh objects, so only their Merkle hashes
+   (TypHash) recognize them, and the answer is remembered by the two hashes.
+   The context is always Ctx.empty, and whether types meet, and the meet but
+   for how a `?` in it came about, ignore an Unknown's provenance, as the hash
+   does, so the answer depends only on the two hashes. The memo holds answers
+   to this one question, so the question is fixed here rather than passed in.
+   Past 4096 pairs the table is dropped whole and refilled. */
+let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(refinement)) =
   Hashtbl.Poly.create(~size=64, ());
-let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
-  let compute = () =>
-    switch (unroll(ty)) {
-    | Some(ty) => unrolled_consistent(ty_con, ty)
-    | None => false
-    };
+let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
+  let compute = () => {
+    let* _ = unroll(ty);
+    let* _ = unroll(ty_con);
+    let+ met = Typ.meet(Ctx.empty, ty_con, ty);
+    Typ.fast_equal(met, ty_con) ? Same : To(met);
+  };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
   | (Some(ha), Some(hb)) =>
-    let key = (ha, hb);
-    switch (Hashtbl.find(consistent_memo, key)) {
-    | Some(r) => r
-    | None =>
-      let r = compute();
-      if (Hashtbl.length(consistent_memo) > 4096) {
-        Hashtbl.clear(consistent_memo);
-      };
-      Hashtbl.set(consistent_memo, ~key, ~data=r);
-      r;
+    if (Hashtbl.length(refinement_memo) > 4096) {
+      Hashtbl.clear(refinement_memo);
     };
+    Hashtbl.find_or_add(refinement_memo, (ha, hb), ~default=compute);
   | (None, _)
   | (_, None) => compute()
   };
 };
+let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
+  Option.is_some(refinement(ty_con, ty));
 
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
@@ -191,6 +195,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
+        | ModRenamed(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None
@@ -270,6 +275,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | EmptyHole
             | MultiHole(_)
             | ModLet(_)
+            | ModRenamed(_)
             | ModExp(_)
             | ModuleMod(_) => ([item, ...items], dropped)
             };
@@ -399,31 +405,28 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(tp', t'))
+        when
+          List.length(TPat.binders_of(tp))
+          == List.length(TPat.binders_of(tp')) =>
       /* Push the ascription into the body, renaming the `poly`'s binders
          to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
-         are a type error, so the body is left unconstrained. The ascription
-         stays there, even in a recursive push, as in a function's body: until
-         the `typfun` is applied its type has variables, which in the empty
-         context fit anything, and judged now it would be dropped. */
-      let user_binders = TPat.binders_of(tp);
-      let outer_binders = TPat.binders_of(tp');
-      let body_ty =
-        if (List.length(user_binders) == List.length(outer_binders)) {
-          let args =
-            List.map(
-              ~f=
-                (b: TPat.t): Typ.t =>
-                  switch (TPat.tyvar_of_utpat(b)) {
-                  | Some(tyvar) => Var(tyvar) |> Typ.temp
-                  | None => Unknown(Internal) |> Typ.temp
-                  },
-              user_binders,
-            );
-          Typ.subst_many(args, outer_binders, t');
-        } else {
-          Unknown(Internal) |> Typ.temp;
-        };
+         are a type error, and the ascription is stuck, as on a tuple of another
+         size: to drop it would leave a value of another type. The ascription
+         stays in the body, even in a recursive push, as in a function's body:
+         until the `typfun` is applied its type has variables, which in the
+         empty context fit anything, and judged now it would be dropped. */
+      let args =
+        List.map(
+          ~f=
+            (b: TPat.t): Typ.t =>
+              switch (TPat.tyvar_of_utpat(b)) {
+              | Some(tyvar) => Var(tyvar) |> Typ.temp
+              | None => Unknown(Internal) |> Typ.temp
+              },
+          TPat.binders_of(tp),
+        );
+      let body_ty = Typ.subst_many(args, TPat.binders_of(tp'), t');
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
@@ -468,24 +471,71 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Sum(m),
       )
         when consistent_by_hash(sumt, t) =>
-      let entry = ConstructorMap.get_entry(c, m);
-      switch (entry) {
+      let refined =
+        switch (refinement(sumt, t)) {
+        | Some(To(ty)) =>
+          let+ m = Typ.get_sum_constructors(Ctx.empty, ty);
+          (ty, m);
+        | Some(Same)
+        | None => None
+        };
+      let m = Option.value_map(refined, ~default=m, ~f=snd);
+      switch (ConstructorMap.get_entry(c, m)) {
       | Some(Some(t')) =>
         let payload' = recur(Asc(payload, t') |> DHExp.fresh);
-        phys_equal(payload', payload)
+        let con' =
+          switch (refined) {
+          | None => con
+          | Some((ty, _)) =>
+            let (_, rewrap) = DHExp.unwrap(con);
+            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
+          };
+        phys_equal(payload', payload) && phys_equal(con', con)
           ? Some(e)
           : Some(
               IdTagged.fast_copy(
                 DHExp.rep_id(e),
-                Ap(Forward, con, payload') |> DHExp.fresh,
+                Ap(Forward, con', payload') |> DHExp.fresh,
               ),
             );
       | Some(None)
       | None => None
       };
-    | (Constructor(_, Some(Some(ty_con))), _)
-        when consistent_by_hash(ty_con, t) =>
-      Some(e)
+    | (Constructor(c, Some(Some(ty_con))), _) =>
+      let* refinement = refinement(ty_con, t);
+      switch (refinement, Typ.term_of(t_unrolled)) {
+      | (Same, _) => Some(e)
+      /* A constructor that takes an argument, cast to a function type: the
+         argument is cast where it is applied, so the ascription stays, as one
+         on any other function that is no [Fun] does. */
+      | (To(_), Arrow(_)) => None
+      /* The same under type arguments, which the ascription has to wait for. */
+      | (To(_), Poly(tp, body_ty)) =>
+        let args =
+          List.map(TPat.binders_of(tp), ~f=b =>
+            switch (TPat.tyvar_of_utpat(b)) {
+            | Some(x) => Var(x) |> Typ.temp
+            | None => Unknown(Internal) |> Typ.temp
+            }
+          );
+        let arg =
+          switch (args) {
+          | [arg] => arg
+          | args => TypTuple(args) |> Typ.temp
+          };
+        let body = Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            TypFun(tp, body, None) |> DHExp.fresh,
+          ),
+        );
+      /* A constructor without an argument is a value of the sum: it has the
+         type from here on. */
+      | (To(ty), _) =>
+        let (_, rewrap) = DHExp.unwrap(e);
+        Some(Constructor(c, Some(Some(ty))) |> rewrap);
+      };
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),

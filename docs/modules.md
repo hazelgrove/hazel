@@ -169,7 +169,8 @@ Three sorts implement the surface syntax:
 
 **Module items** (`mod_term` in `Grammar.re`): `ModLet(pat, exp)`,
 `ModType(tpat, typ)`, `ModuleMod(mpat, exp)`, `ModExp(exp)`, holes, and the
-dynamics-only `ModVal(name, exp)` — an evaluated binding.
+dynamics-only `ModVal(name, exp)` — an evaluated binding — and
+`ModRenamed(labels, pat, exp)` — a `let` item with renamed binders.
 
 **Signature items** (`sig_term`): `SigLet(pat)` (the pattern carries the
 optional `: Type`), `SigType(tpat, typ)`, `SigTypeAbstract(tpat)`, `SigModule(mpat)` (the module name
@@ -354,7 +355,10 @@ environment for the remaining items, and each bound name becomes a
 expression item is discarded once evaluated, and a `module` item is
 elaborated to a `let` item before it reaches dynamics. A `type` item stays,
 inert, with its definition closed at elaboration. A module whose items are
-all `ModVal` or `type` items is a value.
+all `ModVal` or `type` items is a value. An item's label and the name it binds are
+two things: where a value put into later items mentions a variable written as
+an item's name, the item becomes `ModRenamed`, which binds a new name and keeps
+the member's label, and shows as `let (y=y') = e`.
 
 `Dot` on a module value returns the named binding. Ascribing a module value
 to a signature (`Ascriptions.re`) seals it: the signature's type members

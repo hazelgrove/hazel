@@ -8,9 +8,11 @@ open Typ;
 
 /* A loop has no shape, and stays the type it is. */
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
-    weak_head_normalize(ctx, ty)
-  );
+  is_own_head(ty)
+    ? ty
+    : Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
+        weak_head_normalize(ctx, ty)
+      );
 
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {

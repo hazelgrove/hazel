@@ -2,8 +2,8 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Ctx.lookup_tvar, lookup_var and lookup_ctr answer from an index once a
-   scan reaches the builtin tail. They must answer exactly as the plain
+/* Ctx's lookups by name answer from an index once a scan reaches the builtin
+   tail. They must answer exactly as the plain
    scan does: the same entry, not merely an equal one. */
 
 let scan_tvar = (ctx: Ctx.t, name) =>
@@ -32,6 +32,29 @@ let scan_ctr = (ctx: Ctx.t, name) =>
       | Ctx.ConstructorEntry(v)
           when String.equal(TyVar.written(v.name), name) =>
         Some(v)
+      | _ => None,
+    ctx.entries,
+  );
+
+let scan_ctrs = (ctx: Ctx.t, name) =>
+  List.filter_map(
+    ~f=
+      fun
+      | Ctx.ConstructorEntry(v)
+          when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
+      /* Only a constructor entry declares a constructor. */
+      | _ => None,
+    ctx.entries,
+  );
+
+/* The first type variable for which [f] holds. */
+let scan_tvar_entry = (ctx: Ctx.t, f): option(Ctx.tvar_entry) =>
+  List.find_map(
+    ~f=
+      fun
+      | Ctx.TVarEntry(v) when f(v) => Some(v)
+      /* Only this entry is of a type variable. */
       | _ => None,
     ctx.entries,
   );
@@ -105,8 +128,29 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
           ~f=
             name => {
               incr(checked);
+              let x = TyVar.of_written(name);
+              /* A term calls a binder by what it is written as, whatever its
+                 site. A renaming is never written. */
+              let called =
+                scan_tvar_entry(ctx, v =>
+                  String.equal(TyVar.written(v.in_term), name)
+                  && (
+                    Option.is_some(TyVar.as_written(v.in_term))
+                    || Option.is_some(TyVar.site(v.in_term))
+                  )
+                );
               let ok =
-                same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
+                Option.equal(
+                  TyVar.equal,
+                  Ctx.lookup_in_term(ctx, x),
+                  Option.map(called, ~f=v => v.name),
+                )
+                && List.equal(
+                     phys_equal,
+                     Ctx.lookup_ctrs(ctx, name),
+                     scan_ctrs(ctx, name),
+                   )
+                && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
                 && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
               if (!ok) {
                 fail(Printf.sprintf("%s: ctx %d, name %s", what, i, name));
@@ -118,7 +162,21 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
           ~f=
             name => {
               incr(checked);
-              if (!same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))) {
+              let named =
+                scan_tvar_entry(ctx, v => TyVar.equal(v.name, name));
+              let ok =
+                same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))
+                && Option.equal(
+                     Id.equal,
+                     Ctx.lookup_tvar_id(ctx, name),
+                     Option.map(named, ~f=v => v.id),
+                   )
+                && Option.equal(
+                     Poly.equal,
+                     Ctx.lookup_tvar_typ_kind(ctx, name),
+                     Option.map(named, ~f=v => v.typ_kind),
+                   );
+              if (!ok) {
                 fail(
                   Printf.sprintf(
                     "%s: ctx %d, type variable %s",

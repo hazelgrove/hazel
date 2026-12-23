@@ -30,6 +30,7 @@ let tests =
     Test_Statics_AlphaRenaming.tests,
     Test_Statics_TypeLoops.tests,
     Test_Statics_TypeEquality.tests,
+    Test_Statics_TypeSites.tests,
     Test_Statics_EmbeddedTypes.tests,
     Test_Statics_FamilyMeet.tests,
     Test_Statics_RecursiveLabels.tests,

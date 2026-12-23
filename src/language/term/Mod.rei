@@ -29,6 +29,15 @@ let pat: t => option(TermBase.Any.t);
 let def: t => option(TermBase.Any.t);
 /* The value names an item binds for the items after it. */
 let bound_names: t => list(string);
+/* The label of the member an item binds under a name: the name itself, unless
+   substitution renamed the binder. */
+let label: (t, string) => string;
+/* The labels of the members a binding item exports. */
+let labels: t => list(string);
+/* A renamed item as the `let` item it shows as: `let (y=y') = e` for the
+   member `y`, bound as `y'`. */
+let renamed_as_written:
+  (list((string, string)), Pat.t, TermBase.Exp.t) => term;
 /* Replace the definition carried by an item. */
 let with_def: (t, TermBase.Exp.t) => t;
 /* Type declarations are inert; split at the first pending value item. */

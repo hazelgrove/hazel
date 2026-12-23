@@ -1507,6 +1507,7 @@ let mod_view =
       | EmptyHole
       | MultiHole(_)
       | ModLet(_)
+      | ModRenamed(_)
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
@@ -1527,6 +1528,7 @@ let mod_view =
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
+        | ModRenamed(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => ":"
