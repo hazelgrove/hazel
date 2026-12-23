@@ -214,12 +214,14 @@ b;
 
 
 # RICH PROBES: Domain-specific interfaces for probe samples             #
-# A probe sample's context menu offers "View as ..." entries that open  #
+# Right-click a probe sample for its menu: "View as ..." entries open   #
 # domain-specific interactive views of the sample's value. Today there  #
 # are two: table, for lists of labeled tuples, and card, for playing    #
-# cards. Try "View as table" on the sample below. The table opens under #
-# the code; the × beside its header row closes it. Inside the table you #
-# can drop columns, rename, sort, filter, group by, etc.                #
+# cards. The probe below shows its table already, in its drawer.        #
+# Click the × beside the table to see the value as text again, or the   #
+# chevron at the end of the probe's line (or press Cmd/Ctrl+↑) to close #
+# the drawer. Inside the table you can drop columns, rename, sort,      #
+# filter, group by, etc.                                                #
 
 let inventory = ^^table([
   (item="Apple",  qty=24, price=0.50),
@@ -228,7 +230,7 @@ let inventory = ^^table([
   (item="Donut",  qty=12, price=1.10),
   (item="Eggs",   qty= 6, price=3.40)
 ]) in
-^^probe(inventory)
+^^probe_table(inventory)
 
 
 
@@ -236,7 +238,7 @@ let inventory = ^^table([
 
 
 
-# Actions you take in the table are real syntax edits — they          #
+# Actions you take in the table drawer are real syntax edits — they   #
 # rewrite the underlying probed expression. Try dropping a column,    #
-# then close the table: the source above now ends in `|> map(...)`.   #
+# then close the drawer: the source above now ends in `|> map(...)`.  #
 
