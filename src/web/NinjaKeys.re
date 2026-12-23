@@ -76,15 +76,18 @@ let apply_override =
   hotkey: ShortcutAction.hotkey(~overrides, action.id),
 };
 
-let initialize =
+let data =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
-    ) => {
-  let opts =
-    actions
-    |> List.map(~f=apply_override(~overrides))
-    |> List.map(~f=of_contextual_action)
-    |> Array.of_list;
-  Js.Unsafe.set(elem(), "data", Js.array(opts));
-};
+    )
+    : Js.Unsafe.any =>
+  actions
+  |> List.map(~f=apply_override(~overrides))
+  |> List.map(~f=of_contextual_action)
+  |> Array.of_list
+  |> Js.array
+  |> Js.Unsafe.inject;
+
+let initialize = (~overrides=?, actions: list(ContextualAction.t)) =>
+  Js.Unsafe.set(elem(), "data", data(~overrides?, actions));
