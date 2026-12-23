@@ -49,15 +49,6 @@ let differ = (name, a, b) =>
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
-let rec hz_files = dir =>
-  Stdlib.Sys.readdir(dir)
-  |> Array.to_list
-  |> List.sort(~compare=String.compare)
-  |> List.concat_map(~f=f => {
-       let path = Filename.concat(dir, f);
-       Stdlib.Sys.is_directory(path)
-         ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
-     });
 /* every type in every program's info map: what each expression and
    pattern has and is expected to have, and each type annotation */
 let corpus_types =
@@ -70,7 +61,9 @@ let corpus_types =
     ) {
     | None => []
     | Some(root) =>
-      hz_files(root)
+      /* mega and bench are composed from the others, and slow */
+      ParsedCorpus.find_hz(~skip=["mega", "bench"], root)
+      |> List.sort(~compare=String.compare)
       |> List.concat_map(~f=file => {
            let ic = Stdlib.open_in_bin(file);
            let text =
