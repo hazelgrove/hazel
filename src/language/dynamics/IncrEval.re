@@ -14,8 +14,9 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(option(string))
-  /* a value takes the type it is ascribed (Ascriptions) */
-  | Ascribed(Typ.t);
+  /* A value takes the type it is ascribed (Ascriptions). Once the type is
+     found equal to a previous run's, that one replaces it (equal_projection). */
+  | Ascribed(ref(Typ.t));
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
@@ -173,15 +174,28 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
 /* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
 let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
-let equal_projection = (a: projection, b: projection): bool =>
-  switch (a, b) {
+/* Whether a projection of an entry's reuse map is the one there is now.
+ *
+ * [PERF] Every read of a variable asks this of its type, so equal types
+ * become one object: the type there is now gives way to the entry's. The
+ * other reads then see that it is the same object, and so do those of the
+ * next run, whose entries record it. So a binding's type is compared in full
+ * once in each pass, however many expressions read the variable. */
+let equal_projection = (previous: projection, now: projection): bool =>
+  switch (previous, now) {
   | (TupleIndex(n1, i1), TupleIndex(n2, i2))
   | (ListIndex(n1, i1), ListIndex(n2, i2)) => n1 == n2 && i1 == i2
   | (ConsHead, ConsHead)
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Option.equal(String.equal, l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal_with_annotations(t1, t2)
+  | (Ascribed(t1), Ascribed(t2)) =>
+    phys_equal(t1^, t2^)
+    || Typ.fast_equal_with_annotations(t1^, t2^)
+    && {
+      t2 := t1^;
+      true;
+    }
   | (
       TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
       TupleLabel(_) |
@@ -195,8 +209,8 @@ let equal_projection = (a: projection, b: projection): bool =>
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && List.equal(equal_projection, a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+  && Poly.equal(a.flag, b.flag)
+  && List.equal(equal_projection, a.path, b.path);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -307,7 +321,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, t) => go([Ascribed(t), ...path], p)
+    | Asc(p, t) => go([Ascribed(ref(t)), ...path], p)
     | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {

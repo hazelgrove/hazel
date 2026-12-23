@@ -190,9 +190,43 @@ let match_synswitch =
   inter' @ left;
 };
 
+/* The pairs that venn_regions(same_constructor(_)) makes of two maps of the
+   same constructors in the same order, or None for any other two maps. As
+   there, only the first of several variants of one constructor counts. */
+let pairs_in_order =
+    (m1: t('a), m2: t('a)): option(list((variant('a), variant('a)))) => {
+  let rec go = (m1, m2, seen, acc) =>
+    switch (m1, m2) {
+    | ([], []) => Some(List.rev(acc))
+    | (
+        [Variant(ctr1, _, _) as x, ...m1],
+        [Variant(ctr2, _, _) as y, ...m2],
+      ) =>
+      if (!Constructor.equal(ctr1, ctr2)) {
+        None;
+      } else if (Set.mem(seen, ctr1)) {
+        go(m1, m2, seen, acc);
+      } else {
+        go(m1, m2, Set.add(seen, ctr1), [(x, y), ...acc]);
+      }
+    | ([], [_, ..._])
+    | ([_, ..._], [])
+    | ([BadEntry(_), ..._], [Variant(_) | BadEntry(_), ..._])
+    | ([Variant(_), ..._], [BadEntry(_), ..._]) => None
+    };
+  go(m1, m2, String.Set.empty, []);
+};
+
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(eq), m1, m2)) {
-  | (inter, [], []) =>
+  /* [PERF] Mostly the maps compared are two copies of one type. venn_regions
+     looks for each constructor in the whole of the other map. */
+  let (inter, left, right) =
+    switch (pairs_in_order(m1, m2)) {
+    | Some(pairs) => (pairs, [], [])
+    | None => venn_regions(same_constructor(eq), m1, m2)
+    };
+  switch (left, right) {
+  | ([], []) =>
     List.for_all(
       ~f=
         ((x, y)) =>
@@ -208,7 +242,8 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
           },
       inter,
     )
-  | _ => false
+  | ([_, ..._], _)
+  | (_, [_, ..._]) => false
   };
 };
 
