@@ -110,6 +110,13 @@ let nested_shadowed =
     Printf.sprintf("let g(f%d) = 1 in %s", i, call_inner(i, inner))
   );
 
+/* Each holds the next after a derivation, and does not call itself. A pass over
+   a derivation cannot stand in for one where the function has another type. */
+let nested_derivations =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf("let d = of_alfa_exp %s end in (%s)", lit(i), inner)
+  );
+
 /* let r = NESTED in [0, 1, ...], where each function of NESTED holds the next
    in a type, in what BINDING(inner) binds. Evaluation does not go into types,
    so the list is there to give that stage work that grows with n. */
@@ -139,6 +146,13 @@ let nested_type_holes = nested_in_type(Printf.sprintf("p = (? : Int (%s))"));
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 let all: list(t) = [
+  {
+    name: "nested derivations",
+    text: nested_derivations,
+    edit_after: middle_lit,
+    /* Its slow parse (see `known`) leaves no time for more. */
+    largest: 8,
+  },
   {
     name: "nested proof types",
     text: nested_proof_types,

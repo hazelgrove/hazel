@@ -2381,13 +2381,13 @@ and uexp_to_info_map =
            the final pass would build afresh). The co_ctx does not record
            every mention (it leaves out uses in proof_object, in proof_of
            types and in label position), so names_binders, which looks at the
-           definition itself, must find none either. Neither sees a
-           derivation's quotes, so a definition holding a derivation is not
-           reused then.
+           definition itself, must find none either.
 
          So the probe must run in full when it may be the final pass, and for
          its type alone when it may not. may_be_final guesses which. A wrong
-         guess costs time only: reuse_probe is what decides.
+         guess costs time only: reuse_probe is what decides. But a full probe
+         that is then thrown away doubles the passes at every level of nesting,
+         so whatever makes reuse_probe refuse must make may_be_final false.
 
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
@@ -2395,25 +2395,40 @@ and uexp_to_info_map =
         lazy({
           let bound = Pat.bound_vars(p);
           let is_bound = x => List.mem(bound, x, ~equal=String.equal);
-          /* A module's name is written as a constructor where it is used,
-             which free_vars does not count. */
-          let names_module = () => {
+          /* The uses free_vars does not count: a module's name is written as a
+             constructor, and a derivation quotes names (any derivation counts,
+             whatever it quotes). */
+          let other_use = () => {
             let found = ref(false);
             let f_exp = (continue, e: Exp.t) => {
               switch (e.term) {
               | Constructor(x, _) when is_bound(x) => found := true
-              /* Only a constructor writes a module's name other than as a
-                 variable, whatever forms there are. */
+              | DrvQuote(_) => found := true
+              /* Every other form writes a name as a variable, or has it in an
+                 expression inside, whatever forms there are. */
               | _ => ()
               };
               continue(e);
             };
-            ignore(Exp.map_term(~f_exp, def));
+            let f_any = (continue, any: Any.t) => {
+              switch (any) {
+              | Drv(_) => found := true
+              | Exp(_)
+              | Pat(_)
+              | TPat(_)
+              | Typ(_)
+              | Rul(_)
+              | Mod(_)
+              | Sig(_)
+              | MPat(_)
+              | Any(_) => ()
+              };
+              continue(any);
+            };
+            ignore(Exp.map_term(~f_exp, ~f_any, def));
             found^;
           };
-          List.exists(Exp.free_vars(def), ~f=is_bound)
-          || List.exists(bound, ~f=Token.is_ctr)
-          && names_module();
+          List.exists(Exp.free_vars(def), ~f=is_bound) || other_use();
         });
       let may_be_final =
         lazy(
@@ -2476,22 +2491,7 @@ and uexp_to_info_map =
             ~init=Some(m),
             ~f=(~key as id, ~data as info, m) => {
               let* m = m;
-              let+ info =
-                switch (info) {
-                /* A derivation's quotes look variables up without
-                   recording them in co_ctx, so the probe can only stand in
-                   where they find the same */
-                | Info.InfoDrv(_) =>
-                  Lazy.force(same_binders) ? Some(info) : None
-                | InfoExp(_)
-                | InfoPat(_)
-                | InfoTyp(_)
-                | InfoTPat(_)
-                | InfoMod(_)
-                | InfoSig(_)
-                | InfoMPat(_)
-                | Secondary(_) => Info.map_ctx(retail, info)
-                };
+              let+ info = Info.map_ctx(retail, info);
               Id.Map.set(m, ~key=id, ~data=info);
             },
           );
@@ -2500,8 +2500,11 @@ and uexp_to_info_map =
       };
       let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
         if (!is_rec) {
+          /* The probe only if is_rec has run it: where the annotation says
+             that the let is not recursive, one pass in ctx is all it takes. */
+          let probed = Lazy.is_val(probe) ? reuse_probe(ctx) : None;
           let (def, def_elab, m) =
-            switch (reuse_probe(ctx)) {
+            switch (probed) {
             | Some(reused) => reused
             | None => go(~ana=p_syn.ty, def, m)
             };

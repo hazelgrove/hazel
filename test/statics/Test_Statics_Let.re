@@ -547,6 +547,23 @@ let tests = (
         i,
       )
     ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      ~depth=20,
+      "functions with a derivation, annotated with a type that is not a function's",
+      (_, inner) =>
+      Printf.sprintf(
+        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
+        inner,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~depth=20, "functions with a derivation", (_, inner) =>
+      Printf.sprintf(
+        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
+        inner,
+      )
+    ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_uses_see_binder_types,
