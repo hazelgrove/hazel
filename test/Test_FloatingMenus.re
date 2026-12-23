@@ -169,8 +169,8 @@ let floating_tests = [
           ~data=[
             ("anchor-edge", None),
             ("local-left", Some(Float.to_string(x))),
-            ("local-top", Some(Float.to_string(y +. 25.))),
-            ("local-above", Some(Float.to_string(y))),
+            ("local-top", Some(Float.to_string(y))),
+            ("local-height", Some("25.")),
           ],
           (100., 100., 950., 790.),
         );
@@ -180,6 +180,19 @@ let floating_tests = [
       |> check_place("bottom", ~left=150., ~top=500., ~side="open-up-right");
       at_caret(~x=800., ~y=600.)
       |> check_place("corner", ~left=720., ~top=500., ~side="open-up-left");
+      at_caret(~x=50., ~y=685.)
+      |> check_place(
+           "a line half out of the pane",
+           ~left=150.,
+           ~top=585.,
+           ~side="open-up-right",
+         );
+      check(
+        bool,
+        "a line all out of it",
+        false,
+        at_caret(~x=50., ~y=710.).visible,
+      );
     },
   ),
   test_case(
