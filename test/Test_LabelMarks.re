@@ -232,7 +232,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let p : (b=Int, Int) = (⟦a⟧=1, 2) in p",
+        "let p : (b=Int, Int) = (b=1, ⟦a⟧=2) in p",
         "Unexpected label a; expecting label b",
       ),
       marked(
@@ -363,7 +363,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let (⟦a⟧=x, y) : (b=Int, Int) = (b=1, 2) in x + y",
+        "let (b=x, ⟦a⟧=y) : (b=Int, Int) = (b=1, 2) in x + y",
         "Unexpected label a; expecting label b",
       ),
       marked(
@@ -418,7 +418,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let p : (b=Int, Int) = (? : (⟦a⟧=Int, Int)) in p",
+        "let p : (b=Int, Int) = (? : (b=Int, ⟦a⟧=Int)) in p",
         "Unexpected label a; expecting label b",
       ),
       marked(
