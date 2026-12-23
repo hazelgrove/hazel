@@ -1399,6 +1399,30 @@ let ex5 = list_of_mylist(x) in
         ),
         {|{ module Internal = 1 }|},
       ),
+      menhir_maketerm_equivalent_test(
+        "Void, Unknown and Internal as constructors",
+        "(Void, Unknown, Internal)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void, Unknown and Internal as constructor patterns",
+        "let (Void, Unknown, Internal) = 1 in 2",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown and Internal as type variables",
+        "let x : (Unknown, Internal) = 1 in x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Void in a fun parameter's annotation",
+        "fun x : Void -> x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Unknown in a fun parameter's annotation",
+        "fun x : Unknown -> x",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Internal in a fun parameter's annotation",
+        "fun x : Internal -> x",
+      ),
       full_parser_test(
         "Module item binder with ascription",
         Fresh.Exp.(

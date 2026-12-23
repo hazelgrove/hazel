@@ -279,6 +279,33 @@ binExp:
     | e1 = exp; b = binOp; e2 = exp { BinExp (e1, b, e2) }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
+(* The keywords the lexer makes of the base types' names, `Unknown` and
+   `Internal`. As in the editor, each is an ordinary name where an
+   expression, pattern or module binder stands. *)
+%inline baseTypName:
+    | INT_TYPE { "Int" }
+    | SINT_TYPE { "SInt" }
+    | NAT_TYPE { "Nat" }
+    | FLOAT_TYPE { "Float" }
+    | BOOL_TYPE { "Bool" }
+    | STRING_TYPE { "String" }
+    | VOID_TYPE { "Void" }
+    | UNKNOWN { "Unknown" }
+    | INTERNAL { "Internal" }
+
+(* The same keywords as types. The editor has no base type called `Unknown`
+   or `Internal`, so alone each is a type variable. *)
+%inline baseTyp:
+    | INT_TYPE { IntType }
+    | SINT_TYPE { SIntType }
+    | NAT_TYPE { NatType }
+    | FLOAT_TYPE { FloatType }
+    | BOOL_TYPE { BoolType }
+    | STRING_TYPE { StringType }
+    | VOID_TYPE { VoidType }
+    | UNKNOWN { TypVar("Unknown") }
+    | INTERNAL { TypVar("Internal") }
+
 label:
     | l = IDENT { l }
     | l = QUOTED_LABEL { l }
@@ -311,13 +338,7 @@ typ:
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
-    | VOID_TYPE { VoidType }
+    | t = baseTyp { t }
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
@@ -367,12 +388,7 @@ nonAscriptingPat:
        (JSON's Int/Float/Bool/String cases; `let (x : Int) ⧖ Bool` is a
        pattern-level hole beside a constructor pattern) — MakeTerm
        parity, as in exp. *)
-    | INT_TYPE { ConstructorPat("Int", None) }
-    | SINT_TYPE { ConstructorPat("SInt", None) }
-    | NAT_TYPE { ConstructorPat("Nat", None) }
-    | FLOAT_TYPE { ConstructorPat("Float", None) }
-    | BOOL_TYPE { ConstructorPat("Bool", None) }
-    | STRING_TYPE { ConstructorPat("String", None) }
+    | n = baseTypName { ConstructorPat(n, None) }
     | p = IDENT { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
@@ -481,12 +497,7 @@ ascTyp:
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
-    | INT_TYPE { IntType }
-    | SINT_TYPE { SIntType }
-    | NAT_TYPE { NatType }
-    | FLOAT_TYPE { FloatType }
-    | BOOL_TYPE { BoolType }
-    | STRING_TYPE { StringType }
+    | t = baseTyp { t }
     | UNIT { TupleType([]) }
     | QUESTION { UnknownType(EmptyHole) }
     | t = tupleType { t }
@@ -537,12 +548,7 @@ exp:
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
-    | INT_TYPE { Constructor("Int", None) }
-    | SINT_TYPE { Constructor("SInt", None) }
-    | NAT_TYPE { Constructor("Nat", None) }
-    | FLOAT_TYPE { Constructor("Float", None) }
-    | BOOL_TYPE { Constructor("Bool", None) }
-    | STRING_TYPE { Constructor("String", None) }
+    | n = baseTypName { Constructor(n, None) }
     | c = CONSTRUCTOR_IDENT { Constructor(c, None)}
     | l = QUOTED_LABEL { Label(l) }
     | c = CONSTRUCTOR_IDENT; SLASH_TILDE; { Constructor(c, Some(None)) }
@@ -615,15 +621,7 @@ modItemExp:
 mpat:
     | i = IDENT { VarMPat(i) }
     | c = CONSTRUCTOR_IDENT { VarMPat(c) }
-    | INT_TYPE { VarMPat("Int") }
-    | SINT_TYPE { VarMPat("SInt") }
-    | NAT_TYPE { VarMPat("Nat") }
-    | FLOAT_TYPE { VarMPat("Float") }
-    | BOOL_TYPE { VarMPat("Bool") }
-    | STRING_TYPE { VarMPat("String") }
-    | VOID_TYPE { VarMPat("Void") }
-    | UNKNOWN { VarMPat("Unknown") }
-    | INTERNAL { VarMPat("Internal") }
+    | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
