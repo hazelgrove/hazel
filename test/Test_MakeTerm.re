@@ -84,6 +84,10 @@ let tests =
             "a;| ",
             "let a = 1 in # comment #| ",
             "a + |^^fold(b) ",
+            /* before the last operand */
+            "a b |c ",
+            "f (1) |f (1) ",
+            "a; |b ",
             /* not inside what is not complete, */
             "a;| (b; c; ",
             "a;| let b = c; ",

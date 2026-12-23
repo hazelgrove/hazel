@@ -109,10 +109,14 @@ let to_zipper =
      is done past one: there is one between the cut and the caret.
    - Remolding and regrouting go left to right, with a sort and a shape. A
      piece is read from the root sort and a concave shape. So the cut is where
-     that is their state: after a tile of the root sort that expects an operand
-     of it (`in`, `;`, `+`), and after the blanks and comments that follow that
-     tile, up to a hole: a hole's place among the blanks is settled from the
-     tile on.
+     that is their state, or where the state's shape makes no difference:
+     + after a tile of the root sort that expects an operand of it (`in`, `;`,
+       `+`), and after the blanks and comments that follow that tile, up to a
+       hole: a hole's place among the blanks is settled from the tile on;
+     + before an operand of the root sort, if the tile before it also has that
+       sort, and expects nothing or something of it. The same operand after an
+       operand of another sort, as in `x : (T) ... U`, is not one: there the
+       sort is another.
 
    The left siblings must also be as remolding and regrouting leave them, which
    is not so just after a `)` that expanded a `^^probe(...)`. They are after a
@@ -124,6 +128,14 @@ let split_settled =
     (~root: Sort.t, z: Zipper.t): option((Segment.t, Zipper.t)) => {
   let has_root_sort = (t: Tile.t) =>
     Sort.equal(t.sort, root) && Sort.equal(snd(Tile.nibs(t)).sort, root);
+  let is_operand = (t: Tile.t) =>
+    Nib.Shape.equal(fst(Tile.shapes(t)), Convex)
+    && (
+      switch (Segment.remold_tile(root, Nib.Shape.concave(), t)) {
+      | Some(t') => t'.form == t.form && Sort.equal(t'.sort, t.sort)
+      | None => false
+      }
+    );
   /* [before] is what is left of [seg], reversed. [cut] is the last place that
      has a blank or a comment after it, and [next] a later one still without.
      [at_root]: the state's sort is the root's. [due]: its shape is also
@@ -146,6 +158,7 @@ let split_settled =
       go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest)
     | [Tile(t), ..._] when !Tile.is_complete(t) => cut
     | [Tile(t) as p, ...rest] =>
+      let next = at_root && is_operand(t) ? Some((before, seg)) : next;
       let before = [p, ...before];
       let at_root = has_root_sort(t);
       let due = at_root && !Nib.Shape.equal(snd(Tile.shapes(t)), Convex);
