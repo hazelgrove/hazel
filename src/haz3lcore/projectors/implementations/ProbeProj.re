@@ -1009,7 +1009,17 @@ let get_arg_var_info =
     switch (arg.term) {
     | Var(name) => [Some(name)]
     | Parens(inner) => [extract_var(inner)]
-    | Tuple(elements) => List.map(~f=extract_var, elements)
+    /* The argument value has its labeled entries in the function's order,
+       not as written, so a written name is shown only for an entry
+       matched by position */
+    | Tuple(elements) =>
+      List.map(
+        elements,
+        ~f=
+          fun
+          | Unlabeled(e) => extract_var(e)
+          | Labeled(_) => None,
+      )
     | _ => [None]
     }
   | _ => []
@@ -1048,6 +1058,29 @@ let arg_row =
     ),
   );
 
+/* The name beside a call argument's row, and the value in it. A labeled
+   argument shows its label where a positional one shows its parameter's
+   name (var_info); a label not known yet shows as written, inside its
+   one-entry tuple. */
+let call_arg_row =
+    (~var_info: option(string), elem: TupleEntry.t(Exp.t))
+    : (option(string), Exp.t) =>
+  switch (elem) {
+  | Unlabeled(v) => (var_info, v)
+  | Labeled(_, { term: Label(name), _ }, v) => (
+      Some(Token.quote_label_when_necessary(name)),
+      v,
+    )
+  | Labeled(
+      _,
+      { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+      _,
+    ) => (
+      None,
+      Exp.fresh(Tuple([elem])),
+    )
+  };
+
 let sample_call_display =
     (ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) =>
   switch (sample.args, get_fn_name_from_statics(ctx.statics)) {
@@ -1075,18 +1108,19 @@ let sample_call_display =
         let num_elems = List.length(elements);
         let arg_rows =
           List.mapi(
-            ~f=
-              (i, elem) =>
-                arg_row(
-                  ~var_info=
-                    switch (List.nth(arg_var_info, i)) {
-                    | Some(v) => v
-                    | None => None
-                    },
-                  ~is_last=i == num_elems - 1,
-                  render_exp(elem),
-                ),
             elements,
+            ~f=(i, elem) => {
+              let (var_info, value) =
+                call_arg_row(
+                  ~var_info=Option.join(List.nth(arg_var_info, i)),
+                  elem,
+                );
+              arg_row(
+                ~var_info,
+                ~is_last=i == num_elems - 1,
+                render_exp(value),
+              );
+            },
           );
         [
           div(
@@ -1879,20 +1913,18 @@ module SteadyValues = {
      took ten times as long as the rest on a large table. The forms of a table
      are gone through here; anything else is left to the traces. */
   let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
-    let all = List.for_all2(~f=same_annotations);
+    let all = (same, xs, ys) =>
+      switch (List.for_all2(xs, ys, ~f=same)) {
+      | Ok(same) => same
+      | Unequal_lengths => false
+      };
     let below =
       switch (a.term, b.term) {
       | (Atom(_), Atom(_)) => true
-      | (ListLit(xs), ListLit(ys))
-      | (Tuple(xs), Tuple(ys)) =>
-        switch (all(xs, ys)) {
-        | Ok(same) => same
-        | Unequal_lengths => false
-        }
+      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
-      | (TupLabel(l, x), TupLabel(m, y)) =>
-        same_annotations(l, m) && same_annotations(x, y)
-      | (Label(_), Label(_)) => true
+      | (LabelLit(_), LabelLit(_)) => true
       | _ =>
         List.equal(
           IdTagged.IdTag.equal_annotation_entry,
@@ -1905,7 +1937,21 @@ module SteadyValues = {
          IdTagged.annotation_entry_of(a),
          IdTagged.annotation_entry_of(b),
        );
-  };
+  }
+  and same_entry_annotations =
+      (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>
+    switch (a, b) {
+    | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
+    | (Labeled(_, l, x), Labeled(_, m, y)) =>
+      List.equal(
+        IdTagged.IdTag.equal_annotation_entry,
+        Equality.annotation_trace(Label(l)),
+        Equality.annotation_trace(Label(m)),
+      )
+      && same_annotations(x, y)
+    | (Unlabeled(_), Labeled(_))
+    | (Labeled(_), Unlabeled(_)) => false
+    };
   let equal = (a: Exp.t, b: Exp.t): bool =>
     Equality.syntactic.exp(a, b) && same_annotations(a, b);
 

@@ -87,6 +87,9 @@ let suites =
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
+      Test_TupleEntry.tests,
+      Test_Token.tests,
+      Test_Exp.tests,
       Test_Operators.tests,
       Test_BuiltinsADT.tests,
       Test_Builtins_String.tests,
@@ -97,6 +100,9 @@ let suites =
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
+      Test_CardSyntax.tests,
+      Test_SyntaxTest.tests,
+      Test_ProbeProj.tests,
       Test_ParserPieces.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
@@ -147,6 +153,7 @@ let suites =
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
+    @ Test_LabelMarks.tests
     @ [Test_TermData.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
@@ -181,6 +188,8 @@ let suites =
       Test_ObsTraceShadow.tests,
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
+      Test_LabelSoundness.tests,
+      Test_LabeledLiteral.tests,
     ]
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests

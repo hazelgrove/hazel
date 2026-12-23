@@ -11,7 +11,7 @@ module G = IdTagged.FreshGrammar.Exp;
 let table = (rows: int): Exp.t =>
   G.list_lit(
     List.init(rows, ~f=n =>
-      G.parens(G.tuple([G.tup_label(G.label("x"), G.int(n))]))
+      G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
   );
 
@@ -668,6 +668,28 @@ let tests = (
         );
         ignore(of_values([first]));
         kept("another", false, table(4));
+        let record = (~lexeme=?, ()) =>
+          G.tuple_entries([
+            G.labeled(
+              ~label_ann={
+                ...IdTagged.IdTag.fresh(),
+                lexeme,
+              },
+              "x",
+              G.int(1),
+            ),
+          ]);
+        let plain = record();
+        ignore(of_values([plain]));
+        let kept_plain = value =>
+          phys_equal(plain, List.hd_exn(of_values([value])));
+        check(bool, "a record", true, kept_plain(record()));
+        check(
+          bool,
+          "one whose label is written another way",
+          false,
+          kept_plain(record(~lexeme="`x`", ())),
+        );
         /* two cells take turns to draw the probe, and are evaluated anew */
         let cells = () =>
           List.map([3, 4], ~f=rows => of_values([table(rows)]));

@@ -623,6 +623,7 @@ module Update = {
               ~mode=Editors.Model.mode_of(editors),
               ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
+              ~indicated=Cursor.indicated_id(cursor_info),
               cursor_info.info,
             )
           }
