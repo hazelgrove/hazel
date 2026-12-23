@@ -568,9 +568,10 @@ module M: Projector = {
   let init = (any: Language.Any.t, seg: Base.segment) => {
     /* A use, `^f(model)` or `Lib.^f(model)`, or a direct use with
        parameters, `^a(args)(model)`, possibly parenthesized. */
-    let rec is_use = (e: Exp.t) =>
-      switch (e.term) {
-      | Parens(e) => is_use(e)
+    /* Through Parens, and the Projector and Splice layers the statics at
+       the projector's id put around it (Exp.split_wrappers). */
+    let is_use = (e: Exp.t) =>
+      switch (Exp.strip_wrappers(e).term) {
       | Ap(_, head, _) =>
         Option.is_some(UserLivelit.head_key(head))
         || Option.is_some(UserLivelit.ap_head_key(head))

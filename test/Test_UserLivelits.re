@@ -1239,6 +1239,84 @@ let foreign_store_round_trip = () => {
   );
 };
 
+/* foreign_get is both an UpdateCmd and a ViewCmd, so a `do` over it takes
+   the monad of the update or view it is in, and each runner runs it. */
+let foreign_get_in_update_and_view = () => {
+  let def = "{
+type Model = ForeignRef;
+type Action = Int;
+type Expansion = Int;
+let init = foreign_new(1);
+let update = fun r : Model -> fun a : Action ->
+  do m <- foreign_get(r) in do _u <- foreign_set(r, m + a) in Pure(r);
+let view = fun r : Model ->
+  do m <- foreign_get(r) in Pure(Html.text(string_of_int(m)));
+let expand = Functional(fun r : Model -> 0)
+}";
+  let r = "ForeignRef(\"foreign-get-test\", 1)";
+  switch (
+    Haz3lcore.UpdateCmdRunner.run(
+      run("let ^fg = " ++ def ++ " in ^fg.update(" ++ r ++ ")(4)"),
+    )
+  ) {
+  | Error(e) => fail("the update did not run: " ++ e)
+  | Ok(_) => ()
+  };
+  check(
+    option(dhexp_typ),
+    "the update read the ref and wrote 1 + 4",
+    Some(run("5")),
+    ForeignStore.find("foreign-get-test"),
+  );
+  switch (
+    Haz3lcore.ViewCmdRunner.run(
+      run("let ^fg = " ++ def ++ " in ^fg.view(" ++ r ++ ")"),
+    )
+  ) {
+  | Error(e) => fail("the view did not run: " ++ e)
+  | Ok(h) =>
+    check(dhexp_typ, "the view read the store", run("Html.text(\"5\")"), h)
+  };
+};
+
+/* foreign.hz's ^tape: its update and view, each a `do` over foreign_get,
+   run under the interpreter. */
+let foreign_slide_runs = () => {
+  let slide = read_file("hazel-programs/docs/livelits/foreign.hz");
+  let defs =
+    switch (String.substr_index(slide, ~pattern="# ---- The use")) {
+    | Some(i) => String.prefix(slide, i)
+    | None => fail("foreign.hz has no use section")
+    };
+  let r = "ForeignRef(\"foreign-slide-test\", [])";
+  switch (
+    Haz3lcore.UpdateCmdRunner.run(
+      run(defs ++ "^tape.update(" ++ r ++ ")(Grow(2))"),
+    )
+  ) {
+  | Error(e) => fail("^tape's update did not run: " ++ e)
+  | Ok(_) => ()
+  };
+  check(
+    bool,
+    "the update stored the tape",
+    true,
+    Option.is_some(ForeignStore.find("foreign-slide-test")),
+  );
+  check(
+    dhexp_typ,
+    "two rows in the store",
+    run("2"),
+    run(defs ++ "length(foreign_query(" ++ r ++ ", fun g -> g, 1.))"),
+  );
+  switch (
+    Haz3lcore.ViewCmdRunner.run(run(defs ++ "^tape.view(" ++ r ++ ")"))
+  ) {
+  | Error(e) => fail("^tape's view did not run: " ++ e)
+  | Ok(_) => ()
+  };
+};
+
 /* (^ticket(1071)) a field read or a case on a query value elaborates to
    foreign_query, so it reads the store */
 let query_elaborates = () => {
@@ -2317,6 +2395,16 @@ let tests = [
         "foreign data round-trips through the store",
         `Quick,
         foreign_store_round_trip,
+      ),
+      test_case(
+        "foreign_get runs in a livelit's update and view",
+        `Quick,
+        foreign_get_in_update_and_view,
+      ),
+      test_case(
+        "foreign.hz's update and view run",
+        `Quick,
+        foreign_slide_runs,
       ),
       test_case(
         "a read of a query elaborates to foreign_query",

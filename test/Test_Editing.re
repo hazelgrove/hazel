@@ -7732,11 +7732,24 @@ let projector_has_hidden_error =
   let statics =
     CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
   let measured = CachedSyntax.measured(CachedSyntax.init(z));
+  /* An error at a splice, or under one, is in a cell, which the cell's
+     own editor shows: since dev's merge (fffd4d914e) a cell's term can
+     share the splice's id, which the main editor never measures, so
+     located walks past it to the projector. */
+  let splice_ids = List.map(splices_of(z), ~f=(s: Base.splice) => s.id);
+  let in_cell = id =>
+    List.exists(
+      [id, ...Language.Statics.Map.ancestors_of(id, statics.info_map)], ~f=a =>
+      List.mem(splice_ids, a, ~equal=Id.equal)
+    );
   List.exists(statics.error_ids, ~f=id =>
-    switch (ErrorSites.located(~info_map=statics.info_map, ~measured, id)) {
-    | Some(shown) => Id.equal(shown, pr.id)
-    | None => false
-    }
+    !in_cell(id)
+    && (
+      switch (ErrorSites.located(~info_map=statics.info_map, ~measured, id)) {
+      | Some(shown) => Id.equal(shown, pr.id)
+      | None => false
+      }
+    )
   );
 };
 
