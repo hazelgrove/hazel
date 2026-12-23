@@ -8,8 +8,6 @@ type cls =
   | SigTypeAbstract
   | SigModule;
 include (module type of TermBase.Sig);
-let fast_equal: (t, t) => bool;
-let fast_equal_with_annotations: (t, t) => bool;
 let fresh: term => t;
 let rep_id: t => Id.t;
 let hole: list(TermBase.Any.t) => TermBase.Sig.term;
@@ -31,6 +29,11 @@ type reading =
   | NotAName;
 let read_item: t => reading;
 let member_of_item: t => option(member);
+
+/* What an item of a signature as written declares, for the items after it: the
+   name as written, which is its label, and the name its mentions have once they
+   are resolved, that of its site. */
+let declared_by: t => option((string, TyVar.t));
 let members: list(t) => list(member);
 /* A hole item could declare any member. */
 let is_hole: t => bool;

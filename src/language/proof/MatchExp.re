@@ -347,7 +347,7 @@ and match_typ = (typ_r: Typ.t, typ: Typ.t): option(unit) =>
 
 // TODO complete
 and match_tpat = (tpat_r: TPat.t, tpat: TPat.t): option(unit) =>
-  if (TPat.fast_equal(tpat_r, tpat)) {
+  if (Equality.syntactic.tpat(tpat_r, tpat)) {
     Some();
   } else {
     None;

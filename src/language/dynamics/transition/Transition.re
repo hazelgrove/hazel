@@ -742,7 +742,7 @@ module Transition = (EV: EV_MODE) => {
                     x =>
                       x
                       ++ "@<"
-                      ++ Typ.pretty_print(
+                      ++ Typ.pretty_print_short(
                            Naming.called_here(Ctx.empty, tau),
                          )
                       ++ ">",
@@ -772,14 +772,8 @@ module Transition = (EV: EV_MODE) => {
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
-      switch (d1'.term) {
-      | Asc(d1'', { term: Arrow(_), _ } as ty) =>
-        let (t1, t2) =
-          switch (Typ.term_of(Typ.with_hidden_parts(ty))) {
-          | Arrow(t1, t2) => (t1, t2)
-          /* Marking parts leaves the form as it is. */
-          | _ => assert(false)
-          };
+      switch (Ascriptions.cast_function(d1')) {
+      | Some((d1'', t1, t2)) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
              keeps identity through the cast — probes/step-into still resolve */
@@ -794,8 +788,8 @@ module Transition = (EV: EV_MODE) => {
           kind: Ascription,
           is_value: false,
           at: None,
-        });
-      | _ =>
+        })
+      | None =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');

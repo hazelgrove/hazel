@@ -9,6 +9,11 @@ open Language;
    differs, nearest first. If the pairs it comes to run out, the two are the
    same. If not, it gives up after a number of them, or at a size. */
 
+type way =
+  | Applied
+  | Applied_to_two
+  | Entry;
+
 type typ =
   | Int
   | Bool
@@ -19,7 +24,67 @@ type typ =
   | Tuple(list(typ))
   | Sum(list((string, option(typ))))
   /* The definition of that number, at arguments. */
-  | Use(int, list(typ));
+  | Use(int, list(typ))
+  /* The type, written as something that reduces to it. */
+  | Written(way, typ)
+  /* `(x=…, y=…)`, and the entry x of a type. That of a parameter is not known
+     before the parameter is. */
+  | Record(typ, typ)
+  | Get(typ)
+  /* `?`, written as an entry that mentions the type: `Box(…).x`, for
+     `type Box(t) = (x = Drop(t, Box(t)))` and `type Drop(u, v) = ?`. */
+  | Dropped(typ)
+  /* A sum with a hole for other entries, `+ N + ?`. */
+  | Open(list((string, option(typ))))
+  /* `poly ? -> …`, which does not say how many types it takes, or `poly p -> …`
+     and `poly p, q -> …`, and these variables. */
+  | Poly(binders, typ)
+  | Bound(int)
+and binders =
+  | Any
+  | Named(int);
+
+/* The types a type is made of, and the type with [f] of each. */
+let parts = (ty: typ): list(typ) =>
+  switch (ty) {
+  | Int
+  | Bool
+  | Hole
+  | Bound(_)
+  | Param(_) => []
+  | List(ty)
+  | Poly(_, ty)
+  | Written(_, ty)
+  | Get(ty)
+  | Dropped(ty) => [ty]
+  | Arrow(t1, t2)
+  | Record(t1, t2) => [t1, t2]
+  | Tuple(tys)
+  | Use(_, tys) => tys
+  | Sum(entries)
+  | Open(entries) => List.filter_map(entries, ~f=snd)
+  };
+let map_parts = (f: typ => typ, ty: typ): typ =>
+  switch (ty) {
+  | Int
+  | Bool
+  | Hole
+  | Bound(_)
+  | Param(_) => ty
+  | List(ty) => List(f(ty))
+  | Poly(binders, ty) => Poly(binders, f(ty))
+  | Written(way, ty) => Written(way, f(ty))
+  | Get(ty) => Get(f(ty))
+  | Dropped(ty) => Dropped(f(ty))
+  | Arrow(t1, t2) => Arrow(f(t1), f(t2))
+  | Record(t1, t2) => Record(f(t1), f(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f))
+  | Use(i, tys) => Use(i, List.map(tys, ~f))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Open(entries) =>
+    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  };
 
 type def = {
   arity: int,
@@ -48,8 +113,24 @@ let rec print = (ty: typ): string => {
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
   | Tuple(tys) => "(" ++ commas(tys) ++ ")"
   | Sum(entries) => "(" ++ print_sum(entries) ++ ")"
+  | Open(entries) => "(" ++ print_sum(entries) ++ " + ?)"
+  | Poly(binders, ty) =>
+    let binders =
+      switch (binders) {
+      | Any => "?"
+      | Named(1) => "p"
+      | Named(_) => "p, q"
+      };
+    "(poly " ++ binders ++ " -> " ++ print(ty) ++ ")";
+  | Bound(i) => i == 0 ? "p" : "q"
   | Use(i, []) => "T" ++ Int.to_string(i)
   | Use(i, args) => Printf.sprintf("T%d(%s)", i, commas(args))
+  | Written(Applied, ty) => "Id(" ++ print(ty) ++ ")"
+  | Written(Applied_to_two, ty) => "Const(" ++ print(ty) ++ ", Int)"
+  | Written(Entry, ty) => "(x=" ++ print(ty) ++ ", y=Bool).x"
+  | Record(t1, t2) => Printf.sprintf("(x=%s, y=%s)", print(t1), print(t2))
+  | Get(ty) => print(ty) ++ ".x"
+  | Dropped(ty) => "Box(" ++ print(ty) ++ ").x"
   };
 }
 and print_sum = entries =>
@@ -62,8 +143,20 @@ and print_sum = entries =>
   )
   |> String.concat(~sep=" ");
 
-let print_defs = defs =>
-  List.mapi(defs, ~f=(i, { arity, body }) =>
+let rec is_written = ty =>
+  switch (ty) {
+  | Written(_)
+  | Dropped(_) => true
+  /* Any other is, if a part of it is. */
+  | _ => List.exists(parts(ty), ~f=is_written)
+  };
+
+/* The definitions in front of a program with these types in it. */
+let print_defs_for = (defs, tys: list(typ)): string => {
+  let written =
+    List.exists(defs, ~f=d => is_written(d.body))
+    || List.exists(tys, ~f=is_written);
+  let def = (i, { arity, body }) =>
     Printf.sprintf(
       "type T%d%s = %s in ",
       i,
@@ -72,39 +165,50 @@ let print_defs = defs =>
         : "(" ++ String.concat(~sep=", ", List.init(arity, ~f=param)) ++ ")",
       switch (body) {
       | Sum(entries) => print_sum(entries)
+      | Open(entries) => print_sum(entries) ++ " + ?"
       | _ => print(body)
       },
-    )
+    );
+  (
+    written
+      ? "type Id(x) = x in type Const(x, y) = x in type Drop(u, v) = ? in type Box(t) = (x=Drop(t, Box(t))) in "
+      : ""
   )
-  |> String.concat;
+  ++ String.concat(List.mapi(defs, ~f=def));
+};
 
 let source = ({ defs, left, right }) =>
   Printf.sprintf(
     "%slet x : (%s, %s) = ? in 0",
-    print_defs(defs),
+    print_defs_for(defs, [left, right]),
     print(left),
     print(right),
   );
 
 /* The reference. */
 
-let rec subst = (args: list(typ), ty: typ): typ => {
-  let go = subst(args);
+let rec subst = (args: list(typ), ty: typ): typ =>
   switch (ty) {
   | Param(i) => List.nth_exn(args, i)
-  | Int
-  | Bool
-  | Hole => ty
-  | List(ty) => List(go(ty))
-  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
-  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
-  | Sum(entries) =>
-    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
-  | Use(i, tys) => Use(i, List.map(tys, ~f=go))
+  | _ => map_parts(subst(args), ty)
   };
-};
+/* [ty] as it is, however it is written. */
+let rec plain = (ty: typ): typ =>
+  switch (ty) {
+  | Written(_, ty) => plain(ty)
+  | Dropped(_) => Hole
+  | _ => map_parts(plain, ty)
+  };
 let rec unroll = (defs, ty: typ): typ =>
   switch (ty) {
+  | Written(_, ty) => unroll(defs, ty)
+  | Dropped(_) => Hole
+  | Get(ty) =>
+    switch (unroll(defs, ty)) {
+    | Record(ty, _) => unroll(defs, ty)
+    /* Only a record has entries. */
+    | _ => Hole
+    }
   | Use(i, args) => unroll(defs, subst(args, List.nth_exn(defs, i).body))
   | _ => ty
   };
@@ -114,24 +218,17 @@ type verdict =
   | Same
   | Not_found;
 
-let rec size = ty =>
-  switch (ty) {
-  | Int
-  | Bool
-  | Hole
-  | Param(_) => 1
-  | List(ty) => 1 + size(ty)
-  | Arrow(t1, t2) => 1 + size(t1) + size(t2)
-  | Tuple(tys)
-  | Use(_, tys) => 1 + List.sum((module Int), tys, ~f=size)
-  | Sum(entries) =>
-    1
-    + List.sum((module Int), entries, ~f=((_, ty)) =>
-        Option.value_map(ty, ~default=0, ~f=size)
-      )
-  };
+let rec size = ty => 1 + List.sum((module Int), parts(ty), ~f=size);
 
 let reference = (~limit=2000, { defs, left, right }): verdict => {
+  let defs =
+    List.map(defs, ~f=d =>
+      {
+        ...d,
+        body: plain(d.body),
+      }
+    );
+  let (left, right) = (plain(left), plain(right));
   let seen = Hashtbl.create((module String));
   let pairs = Queue.create();
   let given_up = ref(false);
@@ -144,8 +241,28 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
       | `Duplicate => ()
       };
     };
-  let sorted =
-    List.sort(~compare=((c1, _), (c2, _)) => String.compare(c1, c2));
+  /* An entry that one side lacks has to be one that its hole can stand for. */
+  let sums = (~open_l, ~open_r, ls, rs) => {
+    let find = (entries, c) =>
+      List.Assoc.find(entries, c, ~equal=String.equal);
+    let has_all = (entries, others) =>
+      List.for_all(others, ~f=((c, _)) =>
+        Option.is_some(find(entries, c))
+      );
+    (open_l || has_all(ls, rs))
+    && (open_r || has_all(rs, ls))
+    && List.for_all(ls, ~f=((c, l)) =>
+         switch (l, find(rs, c)) {
+         | (_, None)
+         | (None, Some(None)) => true
+         | (Some(l), Some(Some(r))) =>
+           add((l, r));
+           true;
+         | (Some(_), Some(None))
+         | (None, Some(Some(_))) => false
+         }
+       );
+  };
   let rec go = () =>
     switch (Queue.dequeue(pairs)) {
     | None => given_up^ ? Not_found : Same
@@ -164,23 +281,30 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
           add((l1, r1));
           add((l2, r2));
           true;
+        | (Record(l1, l2), Record(r1, r2)) =>
+          add((l1, r1));
+          add((l2, r2));
+          true;
+        /* An entry that is not known can have a label. */
+        | (Record(_), Tuple([t1, t2]))
+        | (Tuple([t1, t2]), Record(_)) =>
+          List.for_all([t1, t2], ~f=ty =>
+            Poly.equal(unroll(defs, ty), Hole)
+          )
         | (Tuple(ls), Tuple(rs)) when List.length(ls) == List.length(rs) =>
           List.iter2_exn(ls, rs, ~f=(l, r) => add((l, r)));
           true;
-        | (Sum(ls), Sum(rs)) when List.length(ls) == List.length(rs) =>
-          List.for_all2_exn(sorted(ls), sorted(rs), ~f=((c1, l), (c2, r)) =>
-            String.equal(c1, c2)
-            && (
-              switch (l, r) {
-              | (None, None) => true
-              | (Some(l), Some(r)) =>
-                add((l, r));
-                true;
-              | (Some(_), None)
-              | (None, Some(_)) => false
-              }
-            )
-          )
+        | (Sum(ls), Sum(rs)) => sums(~open_l=false, ~open_r=false, ls, rs)
+        | (Open(ls), Sum(rs)) => sums(~open_l=true, ~open_r=false, ls, rs)
+        | (Sum(ls), Open(rs)) => sums(~open_l=false, ~open_r=true, ls, rs)
+        | (Open(ls), Open(rs)) => sums(~open_l=true, ~open_r=true, ls, rs)
+        | (Poly(Named(m), l), Poly(Named(n), r)) =>
+          add((l, r));
+          m == n;
+        | (Poly(_, l), Poly(_, r)) =>
+          add((l, r));
+          true;
+        | (Bound(i), Bound(j)) => i == j
         /* Any other two forms are of two types. */
         | _ => false
         };
@@ -192,7 +316,12 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 
 /* Whether [m] is the meet of [l] and [r]: each where the other is unknown, and
    both everywhere else, as far down as [limit] triples of small types go. */
+let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
+  let ctx =
+    List.fold([0, 1], ~init=ctx, ~f=(ctx, i) =>
+      Typ.bind_apart(ctx, Var(placeholder(i)) |> TPat.temp)
+    );
   let expose = ty =>
     Typ.unfold_recursive(ctx, ty) |> Option.value(~default=ty) |> Typ.term_of;
   let small = (ty: Typ.t) => {
@@ -223,16 +352,64 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
       );
       true;
     };
-  let payloads = sm =>
-    List.map(
-      sm,
-      ~f=
-        fun
-        | ConstructorMap.Variant(c, _, ty) => (c, ty)
-        | BadEntry(ty) => ("", Some(ty)),
-    )
-    |> List.sort(~compare=((c1, _), (c2, _)) => String.compare(c1, c2))
-    |> List.filter_map(~f=snd);
+  /* The entries of the meet are those of both, but for a side that has a hole
+     for them, and it has a hole if both do. */
+  let sums = (ls, rs, ms) => {
+    let is_open = ConstructorMap.has_bad_entry;
+    let named = sm =>
+      List.filter_map(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, ty) => Some((c, ty))
+          | BadEntry(_) => None,
+      );
+    let find = (sm, c) =>
+      List.Assoc.find(named(sm), c, ~equal=String.equal);
+    let has_all = (sm, others) =>
+      List.for_all(named(others), ~f=((c, _)) =>
+        Option.is_some(find(sm, c))
+      );
+    Bool.equal(is_open(ms), is_open(ls) && is_open(rs))
+    && has_all(ms, ls)
+    && has_all(ms, rs)
+    && List.for_all(named(ms), ~f=((c, m)) =>
+         switch (find(ls, c), find(rs, c), m) {
+         | (Some(Some(l)), Some(Some(r)), Some(m)) =>
+           add(l, r, m);
+           true;
+         | (Some(Some(ty)), None, Some(m)) =>
+           add(ty, ty, m);
+           is_open(rs);
+         | (None, Some(Some(ty)), Some(m)) =>
+           add(ty, ty, m);
+           is_open(ls);
+         | (Some(None), Some(None), None) => true
+         | (Some(None), None, None) => is_open(rs)
+         | (None, Some(None), None) => is_open(ls)
+         | _ => false
+         }
+       );
+  };
+  /* The body, with its variables by their place. */
+  let by_place = (tp, body) => {
+    let binders = TPat.binders_of(tp);
+    Typ.subst_many(
+      List.mapi(binders, ~f=(i, _): Typ.t =>
+        Var(placeholder(i)) |> Typ.temp
+      ),
+      binders,
+      body,
+    );
+  };
+  let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
+    let any = TPat.binds_any_number;
+    let count = tp => List.length(TPat.binders_of(tp));
+    add(by_place(tpl, l), by_place(tpr, r), by_place(tpm, m));
+    Bool.equal(any(tpm), any(tpl) && any(tpr))
+    && (any(tpl) || count(tpm) == count(tpl))
+    && (any(tpr) || count(tpm) == count(tpr));
+  };
   let rec go = () =>
     switch (Queue.dequeue(triples)) {
     | None => true
@@ -250,12 +427,16 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
           true;
         | (Atom(l), Atom(r), Atom(m)) =>
           Atom.equal_cls(l, m) && Atom.equal_cls(r, m)
+        | (Var(l), Var(r), Var(m)) => TyVar.equal(l, m) && TyVar.equal(r, m)
         | (List(l), List(r), List(m)) => all([l], [r], [m])
         | (Arrow(l1, l2), Arrow(r1, r2), Arrow(m1, m2)) =>
           all([l1, l2], [r1, r2], [m1, m2])
         | (Prod(ls), Prod(rs), Prod(ms)) => all(ls, rs, ms)
-        | (Sum(ls), Sum(rs), Sum(ms)) =>
-          all(payloads(ls), payloads(rs), payloads(ms))
+        | (TupLabel(_, l), TupLabel(_, r), TupLabel(_, m)) =>
+          all([l], [r], [m])
+        | (Sum(ls), Sum(rs), Sum(ms)) => sums(ls, rs, ms)
+        | (Poly(tpl, l), Poly(tpr, r), Poly(tpm, m)) =>
+          polys((tpl, l), (tpr, r), (tpm, m))
         /* The generated types have no other form, and any other three are not
            of one type. */
         | _ => false
@@ -277,9 +458,29 @@ let rec typ = (~params, ~arities, fuel, rs): typ => {
   let sub = () => typ(~params, ~arities, fuel - 1, rs);
   let leaf = () =>
     pick([Int, Bool] @ List.init(params * 2, ~f=i => Param(i / 2)), rs);
-  switch (fuel <= 0 ? 0 : below(8, rs)) {
+  /* Its variables are not handed to a definition: they could get under another
+     `poly` there. */
+  let poly = () => {
+    let n = 1 + below(2, rs);
+    let one = () =>
+      switch (below(4, rs)) {
+      | 0 => leaf()
+      | 1 => List(Bound(below(n, rs)))
+      | _ => Bound(below(n, rs))
+      };
+    Poly(
+      Named(n),
+      switch (below(3, rs)) {
+      | 0 => one()
+      | 1 => Arrow(one(), one())
+      | _ => Tuple([one(), one()])
+      },
+    );
+  };
+  switch (fuel <= 0 ? 0 : below(9, rs)) {
   | 0
   | 1 => leaf()
+  | 8 => poly()
   | 2 => List(sub())
   | 3 => Tuple([sub(), sub()])
   | 4 => Arrow(sub(), sub())
@@ -343,18 +544,13 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
   let go = ty => respell(~fuel, ~defs, ~params, ~name, ~changes, ty, rs);
   let inside = ty =>
     switch (ty) {
-    | Int
-    | Bool
-    | Hole
-    | Param(_) => ty
-    | List(ty) => List(go(ty))
-    | Arrow(t1, t2) => Arrow(go(t1), go(t2))
-    | Tuple(tys) => Tuple(List.map(tys, ~f=go))
-    | Sum(entries) =>
-      let entries =
-        List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go)));
-      Sum(below(2, rs) == 0 ? entries : List.rev(entries));
+    | Sum(_) when below(2, rs) == 0 =>
+      switch (map_parts(go, ty)) {
+      | Sum(entries) => Sum(List.rev(entries))
+      | ty => ty
+      }
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
+    | _ => map_parts(go, ty)
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -370,6 +566,11 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
     )
   | (_, 4) when changes => Hole
   | (_, 5) when changes => typ(~params, ~arities=[], 1, rs)
+  | (_, 6) =>
+    Written(
+      pick([Applied, Applied_to_two, Entry]: list(way), rs),
+      inside(ty),
+    )
   | _ => inside(ty)
   };
 };
@@ -406,21 +607,149 @@ let two_definitions = (~changes, rs): case => {
   };
 };
 
-/* [ty] with `?` for some of its parts. */
-let rec with_holes = (ty: typ, rs): typ => {
-  let go = ty => with_holes(ty, rs);
+/* [ty] with the definitions it uses renumbered. */
+let rec renumbered = (~name: int => int, ty: typ): typ =>
   switch (ty) {
-  | _ when below(5, rs) == 0 => Hole
+  | Use(i, args) => Use(name(i), List.map(args, ~f=renumbered(~name)))
+  | _ => map_parts(renumbered(~name), ty)
+  };
+
+/* [ty] with `?` for some of its parts. */
+/* A sum that does not say all its entries, and a `poly` that does not say its
+   types. */
+let less_said = (ty: typ, rs): typ => {
+  let rec nameless = ty =>
+    switch (ty) {
+    | Bound(_) => Hole
+    | Poly(_) => ty
+    | _ => map_parts(nameless, ty)
+    };
+  switch (ty) {
+  | Sum(entries) when below(3, rs) == 0 =>
+    Open(List.filter(entries, ~f=_ => below(3, rs) > 0))
+  | Poly(_, body) when below(2, rs) == 0 => Poly(Any, nameless(body))
+  | _ => ty
+  };
+};
+let rec with_holes = (ty: typ, rs): typ =>
+  below(5, rs) == 0
+    ? Hole : less_said(map_parts(with_holes(_, rs), ty), rs);
+
+/* [ty] with some of its parts written as what reduces to them, `?` too. */
+let rec written_through = (ty: typ, rs): typ => {
+  let ty = map_parts(written_through(_, rs), ty);
+  below(4, rs) == 0
+    ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
+    : ty;
+};
+/* The same in the body of a definition, which stays a type former. */
+let within_body = (f: typ => typ, body: typ): typ =>
+  switch (body) {
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Open(entries) =>
+    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Tuple(tys) => Tuple(List.map(tys, ~f))
+  | List(ty) => List(f(ty))
   | Int
   | Bool
   | Hole
-  | Param(_) => ty
-  | List(ty) => List(go(ty))
-  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
-  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
-  | Sum(entries) =>
-    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
-  | Use(i, args) => Use(i, List.map(args, ~f=go))
+  | Param(_)
+  | Arrow(_)
+  | Use(_)
+  | Written(_)
+  | Record(_)
+  | Get(_)
+  | Poly(_)
+  | Bound(_)
+  | Dropped(_) => body
+  };
+let case_written_through = ({ defs, left, right }, rs): case => {
+  let go = ty => written_through(ty, rs);
+  {
+    defs:
+      List.map(defs, ~f=d =>
+        {
+          ...d,
+          body: within_body(go, d.body),
+        }
+      ),
+    left: go(left),
+    right: go(right),
+  };
+};
+
+/* [ty], in the definition [self], with `?` for some of the parts that neither a
+   parameter nor the definition itself is in. */
+let rec with_closed_holes = (~self: int, ty: typ, rs): typ => {
+  let rec is_open = ty =>
+    switch (ty) {
+    | Param(_) => true
+    | Use(i, _) when i == self => true
+    | _ => List.exists(parts(ty), ~f=is_open)
+    };
+  !is_open(ty) && below(3, rs) == 0
+    ? Hole : map_parts(with_closed_holes(~self, _, rs), ty);
+};
+
+/* Definitions, and the same once more, each with `?` of its own for parts that
+   have nothing of the definition in them. Statics needs no limit for these,
+   however the arguments grow: the two define one family wherever that matters.
+   */
+let two_with_closed_holes = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let copy = (~name) =>
+    List.mapi(defs, ~f=(self, d) => {
+      {
+        ...d,
+        body:
+          renumbered(
+            ~name,
+            within_body(with_closed_holes(~self, _, rs), d.body),
+          ),
+      }
+    });
+  let args =
+    List.init(List.last_exn(defs).arity, ~f=_ =>
+      typ(~params=0, ~arities=[], 1, rs)
+    );
+  let at = () => List.map(args, ~f=with_closed_holes(~self=-1, _, rs));
+  let case = {
+    defs: copy(~name=Fn.id) @ copy(~name=i => i + n),
+    left: Use(n - 1, at()),
+    right: Use(2 * n - 1, at()),
+  };
+  below(2, rs) == 0 ? case : case_written_through(case, rs);
+};
+
+/* A type and the same with parts written through others: one type, which
+   statics finds without a limit. */
+let one_written_through = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let left = use(defs, n - 1, rs);
+  let case =
+    case_written_through(
+      {
+        defs,
+        left,
+        right: left,
+      },
+      rs,
+    );
+  let renamed = renumbered(~name=i => i + n);
+  {
+    defs:
+      defs
+      @ List.map(case.defs, ~f=d =>
+          {
+            ...d,
+            body: renamed(d.body),
+          }
+        ),
+    left,
+    right: renamed(case.right),
   };
 };
 
@@ -437,34 +766,9 @@ let two_with_holes = (rs): case => {
     ...last,
     body: {
       let holes = ty => with_holes(ty, rs);
-      let rec renamed = ty =>
-        switch (ty) {
-        | Use(i, args) =>
-          Use(i == shared ? name : i, List.map(args, ~f=renamed))
-        | Int
-        | Bool
-        | Hole
-        | Param(_) => ty
-        | List(ty) => List(renamed(ty))
-        | Arrow(t1, t2) => Arrow(renamed(t1), renamed(t2))
-        | Tuple(tys) => Tuple(List.map(tys, ~f=renamed))
-        | Sum(entries) =>
-          Sum(
-            List.map(entries, ~f=((c, ty)) =>
-              (c, Option.map(ty, ~f=renamed))
-            ),
-          )
-        };
+      let renamed = renumbered(~name=i => i == shared ? name : i);
       /* The definition itself stays a type former. */
-      switch (renamed(last.body)) {
-      | Sum(entries) =>
-        Sum(
-          List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=holes))),
-        )
-      | Tuple(tys) => Tuple(List.map(tys, ~f=holes))
-      | List(ty) => List(holes(ty))
-      | ty => ty
-      };
+      less_said(within_body(holes, renamed(last.body)), rs);
     },
   };
   let args =
@@ -482,6 +786,47 @@ let two_with_holes = (rs): case => {
     left: Use(shared, at(args)),
     right: Use(shared + 1, at(args)),
   };
+};
+
+/* Two type functions of records, of which they use an entry, that are one but
+   for `?`. Such a `?` can be written as an entry that mentions a parameter. So
+   on either side there are types that are not known before the parameter is, and
+   others that are `?` whatever it is. */
+let two_with_entries = (rs): case => {
+  let rec entries = ty =>
+    switch (ty) {
+    | Param(_) when below(2, rs) == 0 => Get(ty)
+    | Hole when below(2, rs) == 0 => Dropped(Param(0))
+    | _ => map_parts(entries, ty)
+    };
+  let { defs, left, right } = two_with_holes(rs);
+  let defs =
+    List.map(defs, ~f=d =>
+      d.arity == 0
+        ? d
+        : {
+          ...d,
+          body: within_body(entries, d.body),
+        }
+    );
+  let record = ty =>
+    switch (ty) {
+    | Use(i, args) =>
+      Use(
+        i,
+        List.map(args, ~f=ty =>
+          below(5, rs) == 0 ? ty : Record(ty, pick([Int, Bool, Hole], rs))
+        ),
+      )
+    /* The two are uses of definitions. */
+    | _ => ty
+    };
+  let case = {
+    defs,
+    left: record(left),
+    right: record(right),
+  };
+  below(2, rs) == 0 ? case : case_written_through(case, rs);
 };
 
 let show_case = c =>
@@ -505,8 +850,19 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 };
 
 /* [always]: the types are of one family, where statics needs no limit, so that
-   it finds what the reference does even where that gave up. */
-let agrees = (~speed_level=`Quick, ~count=100, ~always=false, name, gen) =>
+   it finds what the reference does even where that gave up. [at_least]: an entry
+   of a parameter counts as all of it (Typ.usage), so two types that are the same
+   can be told apart. [exactly]: the two are one type, which statics is to know. */
+let agrees =
+    (
+      ~speed_level=`Quick,
+      ~count=100,
+      ~always=false,
+      ~at_least=false,
+      ~exactly=false,
+      name,
+      gen,
+    ) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -520,10 +876,29 @@ let agrees = (~speed_level=`Quick, ~count=100, ~always=false, name, gen) =>
         if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
           QCheck.Test.fail_report("the answer depends on the order");
         };
-        switch (reference(case), there, back) {
+        let same = reference(case);
+        /* The first says as much as the second if it is their meet. Statics can
+           miss that where the two are so at these arguments only. */
+        let precise = (l, r) => {
+          let written = Typ.is_more_precise(ctx, l, r);
+          if (Poly.equal(same, Same)
+              && !at_least
+              && (written || exactly)
+              && !Bool.equal(written, is_meet(ctx, l, r, l))) {
+            QCheck.Test.fail_reportf(
+              "%s is%s taken to be more precise than %s",
+              Typ.pretty_print(l),
+              written ? "" : " not",
+              Typ.pretty_print(r),
+            );
+          };
+        };
+        precise(left, right);
+        precise(right, left);
+        switch (same, there, back) {
         | (Differ, Some(_), _) =>
           QCheck.Test.fail_report("different types are taken for the same")
-        | (Same, None, _) =>
+        | (Same, None, _) when !at_least =>
           QCheck.Test.fail_report("the same type is taken for two")
         | (Not_found, None, _) when always =>
           QCheck.Test.fail_report("one family is taken for two types")
@@ -538,6 +913,85 @@ let agrees = (~speed_level=`Quick, ~count=100, ~always=false, name, gen) =>
         | (_, None, _)
         | (_, _, None) => true
         };
+      },
+    ),
+  );
+
+/* One part of [ty], somewhere in it, replaced by `?`. */
+let rec with_one_hole = (ty: typ, rs): typ => {
+  let n = List.length(parts(ty));
+  if (n == 0 || below(4, rs) == 0) {
+    Hole;
+  } else {
+    let i = below(n, rs);
+    let j = ref(-1);
+    map_parts(
+      ty => {
+        incr(j);
+        i == j^ ? with_one_hole(ty, rs) : ty;
+      },
+      ty,
+    );
+  };
+};
+/* Two types, and the same with one part of a definition, or of one of the two,
+   replaced. */
+let two_and_one_hole = (rs): (case, case) => {
+  let gen =
+    pick(
+      [
+        two_definitions(~changes=false),
+        two_with_holes,
+        two_with_closed_holes,
+        one_family,
+      ],
+      rs,
+    );
+  let { defs, left, right } as case = gen(rs);
+  let i = below(List.length(defs) + 2, rs);
+  (
+    case,
+    {
+      defs:
+        List.mapi(defs, ~f=(j, d) =>
+          i == j
+            ? {
+              ...d,
+              body: within_body(with_one_hole(_, rs), d.body),
+            }
+            : d
+        ),
+      left: i == List.length(defs) ? with_one_hole(left, rs) : left,
+      right: i > List.length(defs) ? with_one_hole(right, rs) : right,
+    },
+  );
+};
+/* To know less of a type never makes it another: with `?` for a part, two types
+   that met still do. Not where the limit is met, with arguments that grow:
+   there the reference gives up as well. */
+let still_meets = (~speed_level=`Quick, ~count=100, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+        show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
+      ),
+      ((case, less)) => {
+        let meets = case => {
+          let (ctx, left, right) = pair_of(source(case));
+          Typ.is_consistent(ctx, left, right);
+        };
+        !meets(case)
+        || meets(less)
+        || (
+          switch (reference(less)) {
+          | Not_found => true
+          | Same
+          | Differ => false
+          }
+        );
       },
     ),
   );
@@ -710,9 +1164,52 @@ let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => 
   (q, apply(h, int));
 };
 
+/* What was found where a name is an alias is not asked where it is a variable,
+   nor the other way round. Under the binder of an alias's own definition both
+   are the same type, so an answer taken from the other place could not be wrong
+   of the types. But it depended on what was compared before. */
+let names_in_two_scopes =
+  test_case(
+    "an answer about a name that is an alias here and a variable there",
+    `Quick,
+    () => {
+      let t = Typ.temp;
+      let name = TyVar.of_written("T");
+      let tp: TPat.t = Var(name) |> TPat.fresh;
+      let by_name = () => t(Var(name));
+      let recursive = body => t(Rec(tp, body));
+      let written = recursive(t(List(by_name())));
+      let ctx = Typ.extend_alias(Ctx.empty, name, TPat.rep_id(tp), written);
+      let equal = Typ.equal_up_to_aliases(ctx);
+      /* Unrolled once inside itself. */
+      let unrolled = recursive(t(List(written)));
+      /* So many pairs that those after them are kept. */
+      let filler = List.init(60, ~f=i => t(Label(Int.to_string(i))));
+      let pairs = [(by_name(), written), (written, unrolled)];
+      let apart = List.for_all(pairs, ~f=((a, b)) => equal(a, b));
+      let together = pairs => {
+        let (ls, rs) = List.unzip(pairs);
+        equal(
+          t(Prod(filler @ ls)),
+          t(Prod(List.map(filler, ~f=Typ.all_ids_temp) @ rs)),
+        );
+      };
+      check(bool, "in this order", apart, together(pairs));
+      check(bool, "and in the other", apart, together(List.rev(pairs)));
+      /* The two are one type, which the meet knows. */
+      check(
+        bool,
+        "one type",
+        true,
+        Typ.is_consistent(ctx, written, unrolled),
+      );
+    },
+  );
+
 let tests = (
   "Statics.TypeEquality",
   [
+    names_in_two_scopes,
     /* 2254/F171. */
     compared(
       "an argument that is never used",
@@ -866,6 +1363,138 @@ let tests = (
         );
       },
     ),
+    test_case("a type is as precise as itself, by any names", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T(a) = + D(?) + C((+ D(a) + C((+ D(a) + C(T(a)) + N)) + N)) + N in",
+            "T(Bool)",
+            "(+ D(?) + C((+ D(?) + C(T(?)) + N)) + N)",
+          ),
+          (
+            "type T(a) = + N + C(Bool) + D(T(T(?))) in type U(a) = + N + C(Bool) + D(U(U(Bool))) in",
+            "T(?)",
+            "U(?)",
+          ),
+        ],
+        ~f=((defs, left, right)) => {
+          let (ctx, left, right) =
+            pair_of(
+              Printf.sprintf(
+                "%s let x : (%s, %s) = ? in 0",
+                defs,
+                left,
+                right,
+              ),
+            );
+          let normal = Typ.normalize(ctx);
+          check(
+            bool,
+            "by name",
+            true,
+            Typ.is_more_precise(ctx, left, right),
+          );
+          check(
+            bool,
+            "written out",
+            true,
+            Typ.is_more_precise(ctx, normal(left), normal(right)),
+          );
+        },
+      )
+    ),
+    /* `b` is only handed on. The two arguments for it are one type too, but one
+       whose recursion grows, which is not decided. */
+    compared(
+      "an argument that is handed on and never used",
+      "type T0(a) = + N + C(T0(T0(a))) + D(((Bool -> a) -> a)) in type T1(a, b) = (T1(T1(Int, Bool), T0(Bool)), ((a, Int) -> [a])) in type T2(a) = + D(((Bool -> a) -> a)) + C(T2((+ D(((Bool -> a) -> a)) + C((+ N + C(T2(T2(T2(a)))) + D(((Bool -> T2(a)) -> T2(a))))) + N))) + N in type T3(a, b) = (T3(T3(Int, Bool), (+ D(((Bool -> Bool) -> Bool)) + C(T2(T2(Bool))) + N)), ((a, Int) -> [a])) in",
+      "T1((Int -> Int), (Int -> Bool))",
+      "T3((Int -> Int), (Int -> Bool))",
+      true,
+    ),
+    /* Neither has all that the meet has, though each has as many entries. */
+    test_case("a meet that is neither of the two, in both orders", `Quick, () =>
+      List.iter(
+        [
+          ("(+ A(Int) + ?)", "(+ A(Int) + B(Bool))"),
+          ("(+ A(Int) + ?)", "(+ B(Bool) + ?)"),
+          ("(+ A + B)", "(+ A + ?)"),
+          ("(poly ? -> Int)", "(poly a, b -> Int)"),
+          ("(poly ? -> Int)", "(poly a -> Int)"),
+          ("(poly ?, ? -> Int)", "(poly a, b -> Int)"),
+          ("[(poly ? -> ?)]", "[(poly a, b -> (a, b))]"),
+        ],
+        ~f=((left, right)) => {
+          let (ctx, l, r) =
+            pair_of(
+              Printf.sprintf("let x : (%s, %s) = ? in 0", left, right),
+            );
+          let met = (a, b) =>
+            Option.exists(Typ.meet(ctx, a, b), ~f=is_meet(ctx, l, r));
+          check(bool, left ++ " and " ++ right, true, met(l, r));
+          check(bool, "swapped", true, met(r, l));
+          check(
+            bool,
+            left ++ " says less",
+            is_meet(ctx, l, r, l),
+            Typ.is_more_precise(ctx, l, r),
+          );
+        },
+      )
+    ),
+    /* A `?` that is written as something else is one in either order. */
+    compared(
+      "an application that is unknown",
+      "type Id(x) = x in type Const(x, y) = x in type T0(a, b) = (T0(Const(?, Int), T0(b, Bool)), b) in type T1(a, b) = (T1(Id(?), Id(?)), b) in",
+      "T0(?, ?)",
+      "T1(?, ?)",
+      true,
+    ),
+    compared(
+      "a name that is unknown",
+      "type H = ? in type F(a) = + N + C(H, a, F([a])) in type G(a) = + N + C(?, a, G([a])) in",
+      "F(?)",
+      "G(Int)",
+      true,
+    ),
+    /* What the two definitions differ in has nothing of the parameter in it. */
+    compared(
+      "a growing family in two types with holes",
+      "type P1 = + A(?, Int) + B(P1) + C((rec F -> abs a -> + L(a) + N(P1, F([a])))(Int)) in type P2 = + A(Int, ?) + B(P2) + C((rec G -> abs a -> + L(a) + N(P2, G([a])))(Int)) in",
+      "P1",
+      "P2",
+      true,
+    ),
+    compared(
+      "a parameter handed on through a type function",
+      "type Id(x) = x in type T(a) = + N + C(a, T(Id(a))) in type S = + N + C(Int, S) in",
+      "T(Int)",
+      "S",
+      true,
+    ),
+    compared(
+      "a parameter handed on through tuples",
+      "type T(a) = + N + C(a, T((x=(x=a, y=Bool).x, y=Bool).x)) in type S = + N + C(Int, S) in",
+      "T(Int)",
+      "S",
+      true,
+    ),
+    /* `R(a).x` is `?`, but not known to be before `a` is. */
+    compared(
+      "an entry that mentions a parameter, and a hole",
+      "type Drop(u, v) = ? in type R(a) = (x = Drop(a, R(a))) in type Id(t) = t in type F(a) = (Id(R(a).x), F((a, a))) in type G(a) = (Id(?), G((a, a))) in",
+      "F(Int)",
+      "G(Int)",
+      true,
+    ),
+    /* `r.x` is not known before `r` is, also where an alias hides it. */
+    compared(
+      "an entry of a parameter, taken by a type function",
+      "type P(r) = r.x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
+      "F((x=Bool, y=Int))",
+      "G((x=Bool, y=Int))",
+      false,
+    ),
     /* Both have `?` one step down, so nothing is known there: not the argument
        that one of them is given here, and that the other hands on. */
     test_case("the meet says no more than the two", `Quick, () =>
@@ -960,17 +1589,71 @@ let tests = (
         check(bool, "swapped", false, meet(h2, h1));
       },
     ),
-    agrees("one type written twice", two_definitions(~changes=false)),
+    agrees(
+      ~exactly=true,
+      "one type written twice",
+      two_definitions(~changes=false),
+    ),
     agrees(
       "one type written twice, and changed",
       two_definitions(~changes=true),
     ),
     agrees("two definitions with holes", two_with_holes),
+    agrees(~at_least=true, "two definitions with entries", two_with_entries),
+    agrees(
+      ~speed_level=`Slow,
+      ~at_least=true,
+      ~count=2000,
+      "two definitions with entries, more",
+      two_with_entries,
+    ),
+    still_meets("a part that is not known"),
+    still_meets(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "a part that is not known, more",
+    ),
+    agrees(
+      ~always=true,
+      ~exactly=true,
+      "a type written through others",
+      one_written_through,
+    ),
+    agrees(
+      ~always=true,
+      "two definitions with holes in closed parts",
+      two_with_closed_holes,
+    ),
+    agrees("two definitions with holes, written through others", rs =>
+      case_written_through(two_with_holes(rs), rs)
+    ),
     agrees(
       ~speed_level=`Slow,
       ~count=2000,
       "two definitions with holes, more",
       two_with_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      ~exactly=true,
+      "a type written through others, more",
+      one_written_through,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      "two definitions with holes in closed parts, more",
+      two_with_closed_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "two definitions with holes, written through others, more",
+      rs =>
+      case_written_through(two_with_holes(rs), rs)
     ),
     agrees(
       ~speed_level=`Slow,
@@ -982,6 +1665,7 @@ let tests = (
     agrees(
       ~speed_level=`Slow,
       ~count=1000,
+      ~exactly=true,
       "one type written twice, more",
       two_definitions(~changes=false),
     ),

@@ -7,9 +7,25 @@
    projection before the projection is reduced to find its kind, as only
    well-kinded types are reduced (erase_kind_errors). */
 let rec kind_with =
-        (~judge_operand: (Ctx.t, Typ.t) => Typ.t, ctx: Ctx.t, ty: Typ.t)
-        : TypKind.t => {
-  let kind_of_typ = kind_with(~judge_operand);
+        (
+          ~judge_operand: (Ctx.t, Typ.t) => Typ.t,
+          ~kinds: TypWalk.visits(TypKind.t),
+          ~forms: Typ.normal_forms,
+          ctx: Ctx.t,
+          ty: Typ.t,
+        )
+        : TypKind.t =>
+  TypWalk.visit(kinds, ty, () =>
+    find_kind(~judge_operand, ~kinds, ~forms, ctx, ty)
+  )
+and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
+  let kind_of_typ = kind_with(~judge_operand, ~kinds, ~forms);
+  let kind_under = tp =>
+    kind_with(
+      ~judge_operand,
+      ~kinds=TypWalk.under(TPat.tyvars_of(tp), kinds),
+      ~forms=Typ.under_names(TPat.tyvars_of(tp), forms),
+    );
   let slot_kinds = (ctx, arg) =>
     List.map(TypDeferral.slots(arg), ~f=slot =>
       TypDeferral.is_deferral(slot) ? None : Some(kind_of_typ(ctx, slot))
@@ -36,6 +52,7 @@ let rec kind_with =
        parameterized member's is `(Type, …) -> Type`. */
     let resolved =
       Typ.weak_head_normalize(
+        ~forms,
         ctx,
         {
           ...ty,
@@ -87,7 +104,10 @@ let rec kind_with =
   | TypAbs(param, body) =>
     let n = List.length(TPat.binders_of(param));
     let body_ctx = Typ.bind_apart(ctx, param);
-    TypKind.arrows(List.init(n, ~f=_ => type_), kind_of_typ(body_ctx, body));
+    TypKind.arrows(
+      List.init(n, ~f=_ => type_),
+      kind_under(param, body_ctx, body),
+    );
   | TypParamAp(fn, arg) =>
     TypKind.apply_slots_kind(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))
   | Rec(param, body) =>
@@ -95,17 +115,24 @@ let rec kind_with =
        of a type function all have kind Type, so the body shows its kind with
        R's left unknown. Where it is R's own (`rec R -> R`) it stays unknown. */
     let body_ctx = Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, param);
-    kind_of_typ(body_ctx, body);
+    kind_under(param, body_ctx, body);
   };
 };
 
-let kind_of_judged = kind_with(~judge_operand=(_, ty) => ty);
+let kind_of_judged = (~forms, ctx, ty) =>
+  kind_with(
+    ~judge_operand=(_, ty) => ty,
+    ~kinds=TypWalk.visits(),
+    ~forms,
+    ctx,
+    ty,
+  );
 
 /* The type function [ty] names, at `?` for each of its arguments, whatever
    arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
    by a `?` (Typ.ill_kinded). A plain `?` if [ty] names no type function. [ty]
    is judged. */
-let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
+let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let rec callee = (ty: Typ.t): Typ.t =>
     switch (ty.term) {
     | Parens(ty)
@@ -147,11 +174,18 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Unknown => ty
     };
   let fn = callee(ty);
-  switch (kind_of_judged(ctx, fn)) {
+  switch (kind_of_judged(~forms, ctx, fn)) {
   | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
   | Type
   | Unknown => Unknown(Internal) |> Typ.temp
   };
+};
+
+/* What one judgement keeps: the judged form and the kind of each type, and the
+   normal forms that finding kinds takes. */
+type judged = {
+  types: TypWalk.visits((Typ.t, TypKind.t)),
+  forms: Typ.normal_forms,
 };
 
 /* [ty], a type that must be a proper type, with each ill-kinded part
@@ -175,12 +209,22 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    judged where its earlier members are bound, when it is closed
    (TypeDecl.close); and a projection or an extension is of types already
    judged, as its own kind is found by reducing it. */
-let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let (judged, kind) = judge(ctx, ty);
+let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  erase(
+    ~any_kind,
+    ~judged={
+      types: TypWalk.visits(),
+      forms: Typ.new_normal_forms(),
+    },
+    ctx,
+    ty,
+  )
+and erase = (~any_kind=false, ~judged as visits, ctx, ty) => {
+  let (judged, kind) = judge(~judged=visits, ctx, ty);
   switch (kind) {
   | TypKind.Arrow(_) when !any_kind =>
     /* [judged] and not [ty], as what the `?` holds is normalized with it. */
-    at_unknown_args(ctx, judged)
+    at_unknown_args(~forms=visits.forms, ctx, judged)
   | TypKind.Arrow(_)
   | TypKind.Type
   | TypKind.Unknown => judged
@@ -189,8 +233,19 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 /* [ty], of whatever kind, with its ill-kinded parts replaced, and the kind it
    has as written. Both at once, as finding the kind of a projection takes the
    other. */
-and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
-  let go = erase_kind_errors(~any_kind=false, ctx);
+and judge = (~judged, ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) =>
+  TypWalk.visit(judged.types, ty, () => judge_within(~judged, ctx, ty))
+and judge_within = (~judged, ctx, ty) => {
+  let go = erase(~judged, ctx);
+  let judge_under = judge;
+  let judge = judge(~judged);
+  /* The body of a binder [tp], in the ctx it is read in. */
+  let under = tp => {
+    types: TypWalk.under(TPat.tyvars_of(tp), judged.types),
+    forms: Typ.under_names(TPat.tyvars_of(tp), judged.forms),
+  };
+  let kind_of_judged = kind_of_judged(~forms=judged.forms);
+  let at_unknown_args = at_unknown_args(~forms=judged.forms);
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
     term,
@@ -237,7 +292,8 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
     (rewrap(Parens(t)), kind);
   | Projector(_, t) => judge(ctx, t)
   | TypAbs(tp, body) =>
-    let (body, kind) = judge(Typ.bind_apart(ctx, tp), body);
+    let (body, kind) =
+      judge_under(~judged=under(tp), Typ.bind_apart(ctx, tp), body);
     let params = List.map(TPat.binders_of(tp), ~f=_ => TypKind.Type);
     (rewrap(TypAbs(tp, body)), TypKind.arrows(params, kind));
   | Arrow(t1, t2) => proper(Arrow(go(t1), go(t2)))
@@ -247,12 +303,17 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
   | Sum(variants) =>
     proper(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
   | Poly(tp, body) =>
-    proper(Poly(tp, erase_kind_errors(Typ.bind_apart(ctx, tp), body)))
+    proper(
+      Poly(tp, erase(~judged=under(tp), Typ.bind_apart(ctx, tp), body)),
+    )
   /* A recursive type's name has the kind of the type. */
   | Rec(tp, body) =>
     let kind = kind_of_typ(ctx, ty);
     let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
-    (rewrap(Rec(tp, erase_kind_errors(~any_kind=true, ctx, body))), kind);
+    (
+      rewrap(Rec(tp, erase(~any_kind=true, ~judged=under(tp), ctx, body))),
+      kind,
+    );
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
   | Sig(Closed(_)) => proper(ty.term)
   | Sig(Open(_)) => raise(Sig.OpenSignature)
@@ -270,4 +331,10 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
 }
 /* Its own operand is all that judging a projection adds, so this ends. */
 and kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  kind_with(~judge_operand=erase_kind_errors(~any_kind=false), ctx, ty);
+  kind_with(
+    ~judge_operand=erase_kind_errors(~any_kind=false),
+    ~kinds=TypWalk.visits(),
+    ~forms=Typ.new_normal_forms(),
+    ctx,
+    ty,
+  );

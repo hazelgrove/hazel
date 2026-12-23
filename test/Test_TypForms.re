@@ -276,7 +276,7 @@ let classification_tests = [
       check_holding(
         "has an unknown",
         ["unknown", "synswitch", "hole", "invalid", "signature"],
-        Typ.contains_unknown,
+        Typ.has_unknown,
       );
     },
   ),
@@ -757,7 +757,7 @@ let shape_tests = [
           check(int, n, binders, List.length(TPat.binders_of(p)));
           ignore(TPat.to_written(p): TPat.t);
           ignore(TPat.rename(name("z"), p): TPat.t);
-          check(bool, n, true, TPat.equal(p, p));
+          check(bool, n, true, Equality.syntactic.tpat(p, p));
           let cls = TPat.cls_of_term(p.term);
           check(
             bool,

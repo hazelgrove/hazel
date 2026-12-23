@@ -656,13 +656,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
     }
     |> continue;
   /* The ids are the nodes' own: a type variable is named by the site that bound
-     it, whatever ids the copies of that binder have. */
+     it, whatever ids the copies of that binder have. A type object gets new
+     ids once, wherever it is. */
   (
     (e: t) =>
       map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=f,
+        ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=f,
@@ -674,7 +675,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       Typ.map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=f,
+        ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=f,

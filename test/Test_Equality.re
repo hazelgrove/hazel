@@ -872,8 +872,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,

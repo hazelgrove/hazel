@@ -83,42 +83,21 @@ let has_deferral = (arg: Typ.t): bool =>
    could capture, so a name outside it captures nothing. */
 let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let names = ref([]);
-  let named = TypHash.table();
-  let rec f_typ = (continue, ty: Typ.t) => {
-    /* Each argument once, as a name's arguments have names in them too. */
+  let visits = TypWalk.visits();
+  let rec go = (ty: Typ.t) =>
+    TypWalk.visit(visits, ty, () => within(ty))
+  and within = ty => {
+    /* A name's arguments have names in them too. */
     List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>
-      List.iter(args, ~f=arg =>
-        TypHash.find_or_add(named, arg, () => go(arg))
-      )
+      List.iter(args, ~f=go)
     );
     switch (ty.term) {
     | Var(x) => names := [x, ...names^]
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | ExplicitNonlabel
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | TypeMember(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => ()
+    /* Only a variable is a name. */
+    | _ => ()
     };
-    continue(ty);
-  }
-  and go = ty => ignore(Typ.map_term(~f_typ, ty): Typ.t);
+    List.iter(TypWalk.parts(ty), ~f=go);
+  };
   List.iter(tys, ~f=go);
   names^;
 };

@@ -25,6 +25,12 @@ let as_written =
   | Renamed(_)
   | At(_) => None;
 
+let named_at = (x: t, id: Id.t): t =>
+  switch (as_written(x)) {
+  | None => x
+  | Some(written) => at(written, Binder(id))
+  };
+
 let site =
   fun
   | At(_, site) => Some(site)

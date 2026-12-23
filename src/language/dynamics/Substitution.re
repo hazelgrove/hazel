@@ -31,6 +31,19 @@
  * lists: the ones free in the expression. */
 type avoid = list(Var.t);
 
+/* Whether an expression is in the type: a proof's, or one written where a type
+   should be. */
+let holds_exp: Typ.t => bool =
+  TypWalk.somewhere(ty =>
+    switch (Typ.term_of(ty)) {
+    | ProofOf(_) => true
+    | Unknown(Hole(MultiHole([Typ(_)]))) => false
+    | Unknown(Hole(MultiHole(_))) => true
+    /* Any other form is made of types and names. */
+    | _ => false
+    }
+  );
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -346,8 +359,10 @@ and in_pat =
 }
 
 /* Elaboration wrote each type out (Statics.embedded_typ), so a type mentions no
-   value, but for a proof's expression. */
+   value: only an expression in it has anything to substitute for. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
+  holds_exp(typ) ? in_typ_with_exp(avoid, env, typ) : typ
+and in_typ_with_exp = (avoid, env, typ) =>
   Typ.map_term(
     ~f_exp=_ => go(avoid, env),
     ~f_pat=
@@ -355,41 +370,16 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         failwith("patterns should be handled separately in substitution"),
     ~f_typ=
       (cont, t) => {
+        let in_item = Sig.map_typ(in_typ(avoid, env));
         let (term, rewrap) = Typ.unwrap(t);
         switch (term) {
-        // Cases without patterns: recurse
-        | Unknown(_)
-        | Atom(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_, _)
-        | TypAbs(_, _)
-        | TypParamAp(_, _)
-        | TypTuple(_)
-        | Sum(_)
-        | Prod(_)
-        | ExplicitNonlabel
-        | Label(_)
-        | TupLabel(_, _)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_, _)
-        | Poly(_, _)
-        | ProdProjection(_, _)
-        | ProdExtension(_, _)
-        | ProofOf(_)
-        | TypeMember(_)
-        | DrvQuoteTy(_) => cont(t)
-        // The item types only: the generic traversal would also visit the
-        // item patterns
-        | Sig(Open(items)) =>
-          Sig(Open(List.map(~f=Sig.map_typ(in_typ(avoid, env)), items)))
-          |> rewrap
+        /* The types of its items only: the traversal would also visit the
+           patterns of the items. */
+        | Sig(Open(items)) => Sig(Open(List.map(~f=in_item, items))) |> rewrap
         | Sig(Closed(items)) =>
-          Sig(
-            Closed(ClosedSig.map(Sig.map_typ(in_typ(avoid, env)), items)),
-          )
-          |> rewrap
+          Sig(Closed(ClosedSig.map(in_item, items))) |> rewrap
+        /* No other form has patterns in it. */
+        | _ => cont(t)
         };
       },
     typ,

@@ -6,6 +6,8 @@
      makes up, such as that of two branches, says no more than the program.
    - if not, a cast has failed, or what comes out is of the last type. So a cast
      is neither dropped nor judged against another type.
+   - a constructor in what comes out keeps all that the types on its way say,
+     and not only the last: a `?` on the way takes nothing back.
 
    Types and what fits them are those of Test_Statics_TypeEquality, which knows
    nothing of how statics or evaluation go about it. */
@@ -60,7 +62,9 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     | Arrow(t1, t2) =>
       let+ v = sub(t2);
       Fun(t1, v);
-    | Sum(entries) =>
+    | Open([]) => None
+    | Sum(entries)
+    | Open(entries) =>
       let (c, payload) = pick(entries, rs);
       switch (payload) {
       | None => Some(Constructor(c, None))
@@ -75,7 +79,13 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
       };
     /* Unrolled, a type is of one of the forms above. */
     | Param(_)
-    | Use(_) => None
+    | Use(_)
+    | Written(_)
+    | Record(_)
+    | Get(_)
+    | Poly(_)
+    | Bound(_)
+    | Dropped(_) => None
     };
   };
 };
@@ -100,6 +110,15 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
     | (Some(None), Some(_))
     | (None, _) => false
     }
+  | (Constructor(c, payload), Open(entries)) =>
+    switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
+    | (Some(Some(ty)), Some(v)) => fits(~defs, v, ty)
+    | (Some(Some(_)), None)
+    | (Some(None), Some(_)) => false
+    /* It can be one of those not said. */
+    | (Some(None), None)
+    | (None, _) => true
+    }
   /* A value of any other form than its type's. */
   | _ => false
   };
@@ -112,15 +131,50 @@ type step =
   /* `if true then x else z`, where z is the value the program begins with, at
      the type. */
   | Merged(typ)
+  /* The value the program begins with, written once more beside one of a type
+     that nobody wrote, the meet of x's and the type: as the second of a list, or
+     in a branch. It is expected to have that type from the start. If it does not
+     stand alone, x is taken again. */
+  | Beside_in_list(typ)
+  | Beside_in_branch(typ)
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
-  /* The same, f cast to a type function of two types. */
+  /* The same, f of two types, or of types it does not name, `typfun ? -> …`, and
+     cast through a type that does not say how many, `poly ? -> …`. */
+  | Applied_to_two(typ)
+  | Applied_unnamed(typ)
+  /* The same, f of one type cast to a type function of two. */
   | Misapplied(typ)
   /* The constructor of the value, cast to a function to the type, and applied
      to the value's argument, of type `?`. The argument is taken from x0: as
      written, a constructor in it would be of the type declared last. The
      result is annotated: a constructor alone does not cast its argument. */
-  | Rebuilt(typ);
+  | Rebuilt(typ)
+  /* The same, with `?` for what the function takes, alone or under the types of
+     a definition with parameters, `poly a, b -> ? -> T(a, b)`. */
+  | Rebuilt_from_unknown(typ);
+
+let rec has_constructor = (v: value): bool =>
+  switch (v) {
+  | Constructor(_) => true
+  | List(vs)
+  | Tuple(vs) => List.exists(vs, ~f=has_constructor)
+  | Fun(_, v) => has_constructor(v)
+  | Int(_)
+  | Bool(_) => false
+  };
+/* Whether a value can be written where nothing says its type. A constructor in
+   another would there be of the type declared last. */
+let stands_alone = (v: value): bool =>
+  switch (v) {
+  | Constructor(_, Some(v)) => !has_constructor(v)
+  | Constructor(_, None) => true
+  | List(_)
+  | Tuple(_)
+  | Fun(_)
+  | Int(_)
+  | Bool(_) => !has_constructor(v)
+  };
 
 type program = {
   defs: list(def),
@@ -133,15 +187,51 @@ let type_of_step =
   | Annotated(ty)
   | Through_hole(ty)
   | Merged(ty)
+  | Beside_in_list(ty)
+  | Beside_in_branch(ty)
   | Applied(ty)
+  | Applied_to_two(ty)
+  | Applied_unnamed(ty)
   | Misapplied(ty)
-  | Rebuilt(ty) => ty;
+  | Rebuilt(ty)
+  | Rebuilt_from_unknown(ty) => ty;
+
+/* The types that a constructor in the last value has been given: those since it
+   was written. With them, those that make up the type statics has for it. */
+let given_types = (p: program): list(typ) => {
+  let (given, _) =
+    List.fold(
+      p.steps, ~init=([p.start], [p.start]), ~f=((given, known), step) =>
+      switch (step) {
+      | Annotated(ty)
+      | Through_hole(ty)
+      | Applied(ty)
+      | Applied_to_two(ty)
+      | Applied_unnamed(ty)
+      | Misapplied(ty) => ([ty, ...given], [ty])
+      | Merged(ty) => ([ty, ...given], [ty, ...known])
+      | Beside_in_list(ty)
+      | Beside_in_branch(ty) => ([ty, ...known], [ty, ...known])
+      | Rebuilt(ty)
+      | Rebuilt_from_unknown(ty) => ([ty], [ty])
+      }
+    );
+  given;
+};
 
 let last_type = p =>
   List.last(p.steps) |> Option.value_map(~default=p.start, ~f=type_of_step);
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
+  let again = stands_alone(value) ? v : "m";
+  let beside = (x, ty) =>
+    Printf.sprintf(
+      "let z : %s = %s in let m = if true then %s else z in ",
+      print(ty),
+      v,
+      x,
+    );
   let step = (i, step) => {
     let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
     let through = ty =>
@@ -163,12 +253,34 @@ let print_program = ({ defs, start, value, steps }) => {
         y,
         x,
       )
+    /* The rest of the program is in the rule, as nothing casts the list's second
+       on its way there. */
+    | Beside_in_list(ty) =>
+      beside(x, ty)
+      ++ Printf.sprintf("case m :: [%s] | _ :: %s :: _ => ", again, y)
+    | Beside_in_branch(ty) =>
+      beside(x, ty)
+      ++ Printf.sprintf("let %s = if true then %s else m in ", y, again)
     | Applied(ty) =>
       Printf.sprintf(
         "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
         x,
         y,
         print(ty),
+      )
+    | Applied_to_two(ty) =>
+      Printf.sprintf(
+        "let h : poly ? -> ? -> ? = typfun a, c -> fun (w : c) -> w in let f : poly b, a -> a -> a = h in let h : ? = %s in let %s = f@<Int, %s>(h) in ",
+        x,
+        y,
+        print(ty),
+      )
+    | Applied_unnamed(ty) =>
+      Printf.sprintf(
+        "let h : ? = typfun ? -> fun w -> w in let f : poly a, b -> ? -> b = h in let %s = f@<Int, %s>(%s) in ",
+        y,
+        print(ty),
+        x,
       )
     | Misapplied(ty) =>
       Printf.sprintf(
@@ -177,6 +289,47 @@ let print_program = ({ defs, start, value, steps }) => {
         print(ty),
         x,
       )
+    | Rebuilt_from_unknown(ty) =>
+      switch (value, unroll(defs, ty), ty) {
+      | (Constructor(c, Some(_)), Sum(entries) | Open(entries), _)
+          when
+            !
+              Option.is_some(
+                Option.join(
+                  List.Assoc.find(entries, c, ~equal=String.equal),
+                ),
+              ) =>
+        through(ty)
+      | (
+          Constructor(c, Some(_)),
+          Sum(_) | Open(_),
+          Use(d, [_, ..._] as args),
+        )
+          /* Where a `poly` is expected, a constructor is of the type declared
+             last. */
+          when d == List.length(defs) - 1 =>
+        let params = List.mapi(args, ~f=(i, _) => param(i));
+        Printf.sprintf(
+          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : poly %s -> ? -> %s = %s in let %s : %s = mk@<%s>(h) in ",
+          c,
+          String.concat(~sep=", ", params),
+          print(Use(d, List.mapi(args, ~f=(i, _) => Param(i)))),
+          c,
+          y,
+          print(ty),
+          String.concat(~sep=", ", List.map(args, ~f=print)),
+        );
+      | (Constructor(c, Some(_)), Sum(_) | Open(_), _) =>
+        Printf.sprintf(
+          "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : ? -> %s = %s in let %s : %s = mk(h) in ",
+          c,
+          print(ty),
+          c,
+          y,
+          print(ty),
+        )
+      | _ => through(ty)
+      }
     | Rebuilt(ty) =>
       switch (value, unroll(defs, ty)) {
       | (Constructor(c, Some(_)), Sum(entries)) =>
@@ -199,12 +352,30 @@ let print_program = ({ defs, start, value, steps }) => {
     };
   };
   Printf.sprintf(
-    "%slet x0 : %s = %s in %sx%d",
-    print_defs(defs),
+    "%slet x0 : %s = %s in %sx%d%s",
+    print_defs_for(defs, [start, ...List.map(steps, ~f=type_of_step)]),
     print(start),
     v,
     String.concat(List.mapi(steps, ~f=step)),
     List.length(steps),
+    String.concat(
+      List.map(
+        steps,
+        ~f=
+          fun
+          | Beside_in_list(_) => " | _ => ? end"
+          | Annotated(_)
+          | Through_hole(_)
+          | Merged(_)
+          | Beside_in_branch(_)
+          | Applied(_)
+          | Applied_to_two(_)
+          | Applied_unnamed(_)
+          | Misapplied(_)
+          | Rebuilt(_)
+          | Rebuilt_from_unknown(_) => "",
+      ),
+    ),
   );
 };
 
@@ -283,8 +454,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
     && (
       switch (ConstructorMap.get_entry(c, entries)) {
       | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None)
-      | None => false
+      | Some(None) => false
+      | None => ConstructorMap.has_bad_entry(entries)
       }
     )
   | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
@@ -302,14 +473,17 @@ let holds = (p: program): bool => {
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
   let result = Test_Evaluator_Prelude.evaluate(elab);
-  let (ctx, ty) =
-    Test_Statics_TypeLoops.annotation(
-      Printf.sprintf(
-        "%slet x : %s = ? in 0",
-        print_defs(p.defs),
-        print(last_type(p)),
-      ),
-    );
+  let keeps = given => {
+    let (ctx, ty) =
+      Test_Statics_TypeLoops.annotation(
+        Printf.sprintf(
+          "%slet x : %s = ? in 0",
+          print_defs_for(p.defs, [given]),
+          print(given),
+        ),
+      );
+    keeps_type(result, Typ.normalize(ctx, ty));
+  };
   let shown = () => Test_Evaluator_Prelude.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
@@ -321,8 +495,13 @@ let holds = (p: program): bool => {
         | Annotated(_)
         | Through_hole(_)
         | Merged(_)
+        | Beside_in_list(_)
+        | Beside_in_branch(_)
         | Applied(_)
-        | Rebuilt(_) => false,
+        | Applied_to_two(_)
+        | Applied_unnamed(_)
+        | Rebuilt(_)
+        | Rebuilt_from_unknown(_) => false,
     );
   let fits_all =
     !two_types
@@ -353,14 +532,16 @@ let holds = (p: program): bool => {
     QCheck.Test.fail_reportf("another value: %s", shown())
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
     QCheck.Test.fail_reportf("not of the last type: %s", shown())
-  | Some(Value(_)) when !keeps_type(result, Typ.normalize(ctx, ty)) =>
+  | Some(Value(_)) when !List.for_all(given_types(p), ~f=keeps) =>
     QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
   | Some(Value(_)) => true
   };
 };
 
 let program = (rs): option(program) => {
-  let { defs, left, right } = pick([two_with_holes, one_family], rs, rs);
+  let case = pick([two_with_holes, one_family], rs, rs);
+  let { defs, left, right } =
+    below(3, rs) == 0 ? case_written_through(case, rs) : case;
   let near = () =>
     switch (below(5, rs)) {
     | 0 => Hole
@@ -371,16 +552,23 @@ let program = (rs): option(program) => {
     };
   let step = _ => {
     let ty = near();
-    switch (below(6, rs)) {
+    switch (below(12, rs)) {
     | 0 => Annotated(ty)
     | 1 => Through_hole(ty)
     | 2 => Merged(ty)
     | 3 => Applied(ty)
-    | 4 when below(3, rs) == 0 => Misapplied(ty)
+    /* The two types as they are, as their meet says more than either. */
+    | 4 => Beside_in_list(pick([left, right], rs))
+    | 5 => Beside_in_branch(pick([left, right], rs))
+    | 6 when below(3, rs) == 0 => Misapplied(ty)
+    | 7 => Applied_to_two(ty)
+    | 8 => Applied_unnamed(ty)
+    | 9
+    | 10 => Rebuilt_from_unknown(ty)
     | _ => Rebuilt(ty)
     };
   };
-  let start = near();
+  let start = below(2, rs) == 0 ? near() : pick([left, right], rs);
   value_of(~defs, start, rs)
   |> Option.map(~f=value =>
        {

@@ -336,6 +336,9 @@ and uexp_to_info_map =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* Whether the node settles on what ana says beyond [elab_syn_ty], as a
+           constructor does. */
+        ~refined_by_ana=false,
         /* How many entries a tuple is written with, for that mark. */
         ~written_size: option(int)=?,
         m: Map.t,
@@ -399,22 +402,35 @@ and uexp_to_info_map =
           Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
         }
       );
-    /* The rule's elab syn type, unless it fails ana (marked here): then ana,
-       so the failure goes no further up, and the elaboration is ascribed
-       with it so it still synthesizes its elab syn type on its own. A
-       synthetic ana, such as a function position's, leaves the rule's type
-       as it is. */
+    /* INVARIANT: the type recorded is the one the elaboration has. A rule gives
+       both, and builds the type from those of the parts, as they are. Here only
+       can the node settle on another, and then the elaboration is cast to it.
+       A rule that says more than it built has a value go on under a type it
+       knows nothing of. test/statics/Test_Statics_ElabTypes.re checks this.
+
+       The type is the rule's, unless it fails ana (marked here): then ana, so
+       the failure goes no further up. A synthetic ana, such as a function
+       position's, leaves the rule's type as it is. A module that is given a
+       signature settles on that (coerce). */
+    let settled =
+      switch (mismatch, met) {
+      | (Some(_), _) when !Typ.is_syn_plus(ana) =>
+        Some(ana')
+      | (None, Some(met)) when refined_by_ana => Some(met)
+      | (Some(_), _)
+      | (None, _) => None
+      };
     let (elab_syn_ty, elab_term) =
-      switch (coercion, mismatch) {
+      switch (coercion, settled) {
       | (Some(coercion), _) => (
           coercion.ty,
           coerced(ctx, elab_term, elab_syn_ty, coercion),
         )
-      | (None, Some(_)) when !Typ.is_syn_plus(ana) => (
-          ana',
-          ascribe(ctx, elab_term, elab_syn_ty, Some(ana')),
+      | (None, Some(ty)) => (
+          ty,
+          ascribe(ctx, elab_term, elab_syn_ty, settled),
         )
-      | (None, _) => (elab_syn_ty, elab_term)
+      | (None, None) => (elab_syn_ty, elab_term)
       };
     /* Every expression's co-context is made here, so no form can leave out
        what its types and patterns use. */
@@ -1139,6 +1155,12 @@ and uexp_to_info_map =
       switch (meet_ty) {
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        /* As in ascribe_branch: of one type, `?`, with the disagreement at the
+           mark. */
+        let ds =
+          List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
+            cast_unless_equal(ctx, d, t, Unknown(Internal) |> Typ.temp)
+          );
         add(
           ~elab_term=ListLit(ds) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
@@ -1243,11 +1265,18 @@ and uexp_to_info_map =
           ),
         )
         |> Typ.temp;
+      /* The elements of both go on under one type. */
+      let concat = elem_ty => {
+        let list_ty = List(elem_ty) |> Typ.temp;
+        let part = (e: Info.exp, elab) =>
+          cast_unless_equal(ctx, elab, e.elab_syn_ty, list_ty);
+        ListConcat(part(e1, e1_elab), part(e2, e2_elab)) |> rewrap;
+      };
       switch (elem_meet) {
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=concat(Unknown(Internal) |> Typ.temp),
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
@@ -1269,7 +1298,7 @@ and uexp_to_info_map =
         );
       | Some(elem_ty) =>
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=concat(elem_ty),
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -2452,21 +2481,7 @@ and uexp_to_info_map =
           );
         };
       | _ =>
-        /* The constructor's type, refined by ana where the two agree.
-           Where they do not, it keeps its own type, so that add marks the
-           mismatch and settles on ana with an ascription, as for any other
-           term. Preserving parameterized alias form (`TypParamAp(Var("List"), Int)`)
-           lets the surrounding `Ap` propagate it into nested constructor
-           analyses for implicit instantiation. */
-        let refined = ty =>
-          Option.value(Typ.meet(ctx, ana, ty), ~default=ty);
-        /* One that takes an argument is a function, and what ana says of its
-           argument has to be a cast on it, as on any other function: it is to
-           reach the argument. It keeps its own type under that cast. */
-        let takes_argument =
-          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_res));
-        let ctor_ty = takes_argument ? syn_res : refined(syn_res);
-        let ctor_ty_for_ann = embedded_typ(ctx, ctor_ty) |> Typ.all_ids_temp;
+        let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
              *normalized* — a `Poly` whose body exposes the
@@ -2525,25 +2540,15 @@ and uexp_to_info_map =
               elab_type_args,
             );
           };
-        /* When the elaboration wraps the constructor in
-           `TypAp(_, type_args)`, the resulting expression's syn
-           type is the schema's body with the args substituted —
-           not the schema itself. Where it agrees with `ana`, refine
-           by `ana` so parameterized alias forms propagate; where it
-           does not, keep its own type so `add` marks the mismatch
-           and settles on `ana` with an ascription. */
+        /* The type the annotation gives it, at the type arguments. add refines it
+           by ana, which keeps names written there, `List(Int)`, for messages and
+           for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
-        let elab_syn_ty = refined(syn_ty);
-        let elab_term =
-          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
-            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty)) : elab_term;
-        /* The elaboration carries the type normalized; the recorded type
-           keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty,
-          ~syn_ty,
+          ~elab_syn_ty=syn_ty,
+          ~refined_by_ana=true,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
           m,
@@ -2647,6 +2652,8 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          let arg_elab =
+            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2685,32 +2692,51 @@ and uexp_to_info_map =
           m,
         );
       let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
+      let unknown = Unknown(Internal) |> Typ.temp;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
          multi-binder `poly a, b -> …` at once. On an arity mismatch the
          result is unknown, so the body's binders don't leak out. */
-      let (elab_syn_ty, marks) =
+      let (elab_term, elab_syn_ty, marks) =
         switch (option_name) {
-        | None => (ty_body, []) /* invalid name matches with no free type variables. */
+        | None => (elab_term, ty_body, []) /* invalid name matches with no free type variables. */
+        /* It takes any arguments, and names none in its body. */
+        | Some(name) when TPat.binds_any_number(name) => (
+            elab_term,
+            ty_body,
+            [],
+          )
         | Some(name) =>
           let binders = TPat.binders_of(name);
           let args = TypDeferral.slots(arg_ty);
-          let (n_expected, n_actual) = (
+          let (expected, actual) = (
             List.length(binders),
             List.length(args),
           );
-          n_expected == n_actual
-            ? (Typ.subst_many(args, binders, ty_body), [])
-            : (
-              Unknown(Internal) |> Typ.temp,
+          if (expected == actual) {
+            (elab_term, Typ.subst_many(args, binders, ty_body), []);
+          } else {
+            /* Evaluation goes on with `?` for each binder (DHExp.type_args), and
+               the type that gives is cast to `?`, so that the mark is the only
+               one. */
+            let ty =
+              Typ.subst_many(
+                List.map(binders, ~f=_ => unknown),
+                binders,
+                ty_body,
+              );
+            (
+              cast_unless_equal(ctx, elab_term, ty, unknown),
+              unknown,
               [
                 Mark.TypFunApplyArityMismatch({
-                  expected: n_expected,
-                  actual: n_actual,
+                  expected,
+                  actual,
                 }),
               ],
             );
+          };
         };
       add(
         ~elab_term,
@@ -2756,6 +2782,12 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
+          let args_elabs =
+            List.map3_exn(
+              args_elabs, args_infos, ty_ins, ~f=(elab, arg: Info.exp, ty_in) =>
+              Exp.is_deferral(arg.user_term)
+                ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
+            );
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -2897,34 +2929,29 @@ and uexp_to_info_map =
       let mode_body =
         switch (name_expected_opt) {
         | Some(expected_tpat) =>
+          /* Each expected binder by the name the user has for it, and `?` where
+             there is none: a hole, a name of a base type (an error), or another
+             number of binders, which the abstraction reports if it does not fit.
+             The expected name is not in scope in the body, where it could mean
+             another binder or an outer type. */
           let expected_binders = TPat.binders_of(expected_tpat);
-          if (List.length(expected_binders) != List.length(user_binders)) {
-            /* The abstraction reports the arity mismatch. Keep the rest of
-               the expected type for its body, but no expected binder is in
-               scope there. A same-named typfun binder could capture it. */
-            let args =
-              List.map(expected_binders, ~f=_ =>
-                Unknown(Internal) |> Typ.temp
-              );
-            Typ.subst_many(args, expected_binders, item);
-          } else {
-            /* A binder the user did not name (or named after a base
-               type, an error) keeps the expected name. */
-            let args =
-              List.map2_exn(
-                expected_binders, user_binders, ~f=(exp_b, user_b) =>
-                switch (
-                  TPat.tyvar_of_utpat(user_b),
-                  TPat.tyvar_of_utpat(exp_b),
-                ) {
-                | (Some(name), _) when !Ctx.is_base_typ(name) =>
-                  Var(name) |> Typ.temp
-                | (_, Some(name)) => Var(name) |> Typ.temp
-                | (_, None) => Unknown(Internal) |> Typ.temp
-                }
-              );
-            Typ.subst_many(args, expected_binders, item);
-          };
+          let name_of = (user_b): Typ.term =>
+            switch (TPat.tyvar_of_utpat(user_b)) {
+            | Some(name) when !Ctx.is_base_typ(name) => Var(name)
+            | Some(_)
+            | None => Unknown(Internal)
+            };
+          let args =
+            List.length(expected_binders) == List.length(user_binders)
+              ? List.map(user_binders, ~f=name_of)
+              : List.map(expected_binders, ~f=_: Typ.term =>
+                  Unknown(Internal)
+                );
+          Typ.subst_many(
+            List.map(args, ~f=Typ.temp),
+            expected_binders,
+            item,
+          );
         | None => item
         };
       let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
@@ -4425,6 +4452,11 @@ and upat_to_info_map =
         |> Option.value(~default=mode);
       let (ctx, tys, cons, m, infos, ps_elabs) =
         Typ.equal(refined_mode, mode) ? first : analyze_at(refined_mode);
+      /* What an element says of the others is not known of the values. */
+      let ps_elabs =
+        List.map(ps_elabs, ~f=p =>
+          ascribe_pat(ctx, p, ~of_=mode, refined_mode)
+        );
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -4484,6 +4516,11 @@ and upat_to_info_map =
           ? first : go(~ctx, ~ana=refined_inner, hd, m);
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+      /* As in a list literal. */
+      let list = ty => List(ty) |> Typ.temp;
+      let hd_elab = ascribe_pat(ctx, hd_elab, ~of_=inner_ty, refined_inner);
+      let tl_elab =
+        ascribe_pat(ctx, tl_elab, ~of_=list(inner_ty), list(refined_inner));
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
@@ -5051,6 +5088,18 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
+      /* Where ana does not say what the constructor holds, the value matched
+         need not hold what is said of it here, and it is cast. */
+      let arg_elab =
+        switch (
+          Option.bind(
+            ctr,
+            ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
+          )
+        ) {
+        | Some(_) => arg_elab
+        | None => ascribe_pat(ctx, arg_elab, ~of_=unknown, ty_in)
+        };
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =

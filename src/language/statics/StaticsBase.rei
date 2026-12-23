@@ -72,6 +72,9 @@ let prepend_pat_mark:
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let coerced: (Ctx.t, Exp.t, Typ.t, Typ.coercion) => Exp.t;
+let cast_unless_equal: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_pat: (Ctx.t, Pat.t, ~of_: Typ.t, Typ.t) => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;
@@ -131,6 +134,7 @@ module type ExpressionStatics = {
       ~dot_labels: list(string)=?,
       ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
+      ~refined_by_ana: bool=?,
       ~written_size: int=?,
       Map.t
     ) =>

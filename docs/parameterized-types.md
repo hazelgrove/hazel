@@ -265,6 +265,11 @@ simultaneously (renaming apart first when an argument mentions a binder),
 so permuted names never capture. `Typ.shared_binders` does the same when
 two multi-binder `poly`s or `abs`es meet.
 
+A hole alone, as in `poly ? -> …` or `typfun ? -> …`, is a binder list that is
+not written yet (`TPat.binds_any_number`). It stands for any binders, one or
+more, in statics as in a cast, and takes those of the other side. In
+`poly ?, ? -> …` each hole stands for one.
+
 ## Parsing & disambiguation
 
 Source-level `T(args)` is always a `Typ.TypParamAp(T, arg)` at the AST. The
@@ -580,11 +585,15 @@ is looked for, so that types that differ only there are found again.
 
 Before it unrolls two recursive functions, the meet compares their
 definitions, with one name for both. That decides functions whose arguments
-grow alike. It answers for the types at their arguments only if the meet of the
-definitions is one of the two, and the meet of the arguments is those of the
-same one. Any other meet of definitions can say more than the two types do:
-that of `F(a) = + N + C(a)` and `G(a) = + N + C(?)` has `a`, but `F(?)` and
-`G(Int)` both have `?` there.
+grow alike. The meet of the definitions is that of the types if neither has a
+`?` where the other has a parameter or a call of itself, or if it is one of the
+two, and the meet of the arguments is those of the same one. Any other meet of
+definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
+`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
+
+How a type is written says nothing: a type is what it reduces to. So where the
+meet asks whether a type is `?`, or whether a call has come up before, it asks
+that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
 
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
@@ -596,7 +605,8 @@ what is written. Records whose fields name other records are written small and
 stand for types that are huge: with 8 fields on 5 levels, 40 fields stand for
 32,768. For the same reason `Typ.normalize` gives what a name stands for as one
 object, however often it is used. A pass over a normalized type should take
-each object once (`TypHash.table`).
+each object once: `TypWalk` has the ways to do so, and the list of what goes
+through types.
 
 ### Non-uniform recursion
 
@@ -654,6 +664,9 @@ Focused coverage lives in:
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
+- `test/statics/Test_Statics_ElabTypes.re` for the type of each expression's
+  elaboration, found again from the elaborated term, against what statics
+  records.
 - `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
   to type, over parameterized and recursive types with `?` in them.
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types

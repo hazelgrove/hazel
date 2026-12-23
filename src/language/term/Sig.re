@@ -12,9 +12,6 @@ type cls =
 
 include TermBase.Sig;
 
-let fast_equal = Equality.syntactic.sig_;
-let fast_equal_with_annotations = Equality.syntactic_with_annotations.sig_;
-
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
@@ -162,6 +159,31 @@ let member_of_item = (item: t): option(member) =>
   | NotAName => None
   };
 
+/* What an item of a signature as written declares, for the items after it: the
+   name as written, which is its label, and the name its mentions have once they
+   are resolved, that of its site. A type is declared at its name's pattern, as
+   an alias is, and a value at the item. */
+let declared_by = (item: t): option((string, TyVar.t)) =>
+  switch (item.term) {
+  | SigType(tp, _)
+  | SigTypeAbstract(tp) =>
+    TPat.alias_head(tp)
+    |> Option.map(~f=((name, head, _)) =>
+         (TyVar.written(name), TyVar.named_at(name, TPat.rep_id(head)))
+       )
+  | SigLet(_)
+  | SigModule(_) =>
+    switch (member_of_item(item)) {
+    | Some(Val(name, _)) =>
+      Some((name, TyVar.at(name, Binder(IdTagged.rep_id(item)))))
+    | Some(TypeManifest(_) | TypeAbstract(_))
+    | None => None
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
 let members = (items: list(t)): list(member) =>
   List.filter_map(~f=member_of_item, items);
 
@@ -212,7 +234,9 @@ let abstract_item = (head: TermBase.TPat.t, params: list(TermBase.TPat.t)): t =>
 
 let item_of_member = (m: member): t =>
   switch (m) {
-  | Val(x, ty) => TempGrammar.(Sig.sig_let(Pat.asc(Pat.var(x), ty)))
+  | Val(x, ty) => TempGrammar.Sig.sig_let(
+      TempGrammar.Pat.asc(TempGrammar.Pat.var(x), ty),
+    )
   | TypeManifest(name, ty) => TempGrammar.(Sig.sig_type(TPat.var(name), ty))
   | TypeAbstract(name, params) =>
     abstract_item(TempGrammar.TPat.var(name), params)

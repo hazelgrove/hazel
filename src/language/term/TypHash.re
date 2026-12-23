@@ -1,6 +1,6 @@
 /* A Merkle hash of a type: computed from its constructor and its children's
    hashes, ignoring ids, so two copies of the same type hash alike. Each type
-   object's hash is remembered in a JS WeakMap keyed by the object itself, so
+   object's hash is remembered in a table by the object itself, so
    asking again about an object already seen is one lookup, and a type built
    from parts already seen costs only its new nodes.
 
@@ -28,8 +28,6 @@
    count, so alpha-equivalent types hash differently: a missed reuse, never a
    wrong one. An Unknown's provenance does not count; callers whose answer
    depends on it must not use this. */
-open Js_of_ocaml;
-
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
@@ -104,8 +102,13 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
-/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
-   [hash] gives None and callers compute as if there were no cache. */
+/* Each object's hash. VALID for good: names are hashed as they are, by numbers
+   that are never given again ([interned]), and ids are left out. So who keeps an
+   answer by hash has to see to two things: that the names in the types mean the
+   same wherever it is asked, and that the answer is right for types with other
+   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
+   and [hash] gives None, so that callers compute as if there were no cache. */
+let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -113,38 +116,9 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
-let table: Lazy.t(Js.Unsafe.any) =
-  lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
-
-let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
-  let v: Js.Optdef.t(option(t)) =
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "get",
-      [|Js.Unsafe.inject(ty)|],
-    );
-  Js.Optdef.to_option(v);
-};
-let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
-  ignore(
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "set",
-      [|Js.Unsafe.inject(ty), Js.Unsafe.inject(h)|],
-    ),
-  );
-  h;
-};
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  if (!on_js) {
-    None;
-  } else {
-    switch (remembered(ty)) {
-    | Some(h) => h
-    | None => remember(ty, compute(ty))
-    };
-  }
+  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
@@ -265,41 +239,3 @@ and tpat = (p: TermBase.TPat.t): option(t) => {
     }
   );
 };
-
-type table('a) = option(Js.Unsafe.any);
-
-let table = (): table('a) =>
-  on_js
-    ? Some(
-        Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]),
-      )
-    : None;
-
-let find = (table: table('a), ty: TermBase.Typ.t): option('a) =>
-  Option.bind(
-    table,
-    ~f=table => {
-      let found: Js.Optdef.t('a) =
-        Js.Unsafe.meth_call(table, "get", [|Js.Unsafe.inject(ty)|]);
-      Js.Optdef.to_option(found);
-    },
-  );
-let set = (table: table('a), ty: TermBase.Typ.t, a: 'a): unit =>
-  Option.iter(table, ~f=table =>
-    ignore(
-      Js.Unsafe.meth_call(
-        table,
-        "set",
-        [|Js.Unsafe.inject(ty), Js.Unsafe.inject(a)|],
-      ),
-    )
-  );
-let find_or_add =
-    (table: table('a), ty: TermBase.Typ.t, compute: unit => 'a): 'a =>
-  switch (find(table, ty)) {
-  | Some(a) => a
-  | None =>
-    let a = compute();
-    set(table, ty, a);
-    a;
-  };

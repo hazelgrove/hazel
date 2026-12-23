@@ -72,7 +72,11 @@ type remembered =
    for how a `?` in it came about, ignore an Unknown's provenance, as the hash
    does, so the answer depends only on the two hashes. The memo holds answers
    to this one question, so the question is fixed here rather than passed in.
-   Past 4096 pairs the table is dropped whole and refilled. */
+   Past 4096 pairs the table is dropped whole and refilled.
+
+   VALID for good: in the empty context a name means nothing but itself, and
+   embedded types have no aliases in them (StaticsBase.embedded_typ). The type of
+   a refinement has the ids of the first pair, which are temporary ones. */
 let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(remembered)) =
   Hashtbl.Poly.create(~size=64, ());
 let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
@@ -80,9 +84,13 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = Typ.meet(Ctx.empty, ty_con, ty);
-    Typ.fast_equal(met, ty_con)
-      ? Its_own
-      : Typ.fast_equal(met, ty) ? As_ascribed : Made(Typ.nameless(met));
+    if (Typ.is_more_precise(Ctx.empty, ty_con, ty)) {
+      Its_own;
+    } else if (Typ.fast_equal(met, ty)) {
+      As_ascribed;
+    } else {
+      Made(Typ.nameless(met));
+    };
   };
   let remembered =
     switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
@@ -105,6 +113,86 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 };
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
+
+/* What the argument of [d] is cast to where [d], cast to a function of [t], is
+   applied. A constructor holds its argument as it is, so it is also of the type
+   the constructor takes. */
+let argument_type = (d: DHExp.t, t: Typ.t): Typ.t =>
+  switch (DHExp.term_of(d)) {
+  | Constructor(_, Some(Some(ty_con))) =>
+    switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+    | Some(Arrow(ty_in, _)) =>
+      Typ.meet(Ctx.empty, t, ty_in)
+      |> Option.value_map(~default=t, ~f=Typ.as_hidden_as(~from=t))
+    /* It takes none. */
+    | _ => t
+    }
+  /* Anything else looks at its argument itself. */
+  | _ => t
+  };
+
+/* A function under a cast that stays on it, with the argument and result type it
+   is cast to: a builtin, a partial application or a constructor, which have no
+   body to put the cast in. The type can be a recursive one that unrolls to a
+   function type, as `F` is in `type F = Int -> F`. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, ty) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(t1, t2)) => Some((d, argument_type(d, t1), t2))
+    /* A cast to a type of any other form is no function's. */
+    | Some(_)
+    | None => None
+    }
+  /* Nothing else is a cast. */
+  | _ => None
+  };
+
+/* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
+   [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
+   and binders of which one side does not say the number are the other's. A
+   binder that the `typfun` does not name is the `poly`'s, so that the cast says
+   of its argument what the type says. None if the numbers differ. */
+let binders_for_cast =
+    (tp: TPat.t, tp': TPat.t, ty': Typ.t): option((TPat.t, Typ.t)) => {
+  let (binders, binders') = (TPat.binders_of(tp), TPat.binders_of(tp'));
+  if (List.length(binders) == List.length(binders')) {
+    let names = TPat.tyvars_of(tp);
+    let (_, binders) =
+      List.fold_map(
+        List.zip_exn(binders, binders'),
+        ~init=names @ TPat.tyvars_of(tp'),
+        ~f=(taken, (b, b')) =>
+        switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
+        | (None, Some(x)) when List.mem(names, x, ~equal=TyVar.equal) =>
+          let x = TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x, ...taken], TPat.rename(x, b'));
+        | (None, Some(_)) => (taken, b')
+        | (Some(_), _)
+        | (None, None) => (taken, b)
+        }
+      );
+    let args =
+      List.map(binders, ~f=b =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) => Var(x) |> Typ.temp
+        | None => Unknown(Internal) |> Typ.temp
+        }
+      );
+    let tp =
+      switch (binders) {
+      | [b] => b
+      | binders => Tuple(binders) |> TPat.fresh
+      };
+    Some((tp, Typ.subst_many(args, binders', ty')));
+  } else if (TPat.binds_any_number(tp)) {
+    Some((tp', ty'));
+  } else if (TPat.binds_any_number(tp')) {
+    Some((tp, ty'));
+  } else {
+    None;
+  };
+};
 
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
@@ -259,7 +347,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                     /* Mentions name the item by its site. */
                     (
                       TPat.rename(
-                        Typ.named_at(
+                        TyVar.named_at(
                           TyVar.of_written(name),
                           TPat.rep_id(tp),
                         ),
@@ -426,33 +514,20 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t'))
-        when
-          List.length(TPat.binders_of(tp))
-          == List.length(TPat.binders_of(tp')) =>
-      /* Push the ascription into the body, renaming the `poly`'s binders
-         to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
-         are a type error, and the ascription is stuck, as on a tuple of another
-         size: to drop it would leave a value of another type. The ascription
-         stays in the body, even in a recursive push, as in a function's body:
-         until the `typfun` is applied its type has variables, which in the
-         empty context fit anything, and judged now it would be dropped. */
-      let args =
-        List.map(
-          ~f=
-            (b: TPat.t): Typ.t =>
-              switch (TPat.tyvar_of_utpat(b)) {
-              | Some(tyvar) => Var(tyvar) |> Typ.temp
-              | None => Unknown(Internal) |> Typ.temp
-              },
-          TPat.binders_of(tp),
-        );
-      let body_ty = Typ.subst_many(args, TPat.binders_of(tp'), t');
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
-        ),
+    | (TypFun(tp, body, name), Poly(tp', t')) =>
+      /* Push the ascription into the body, with the `poly`'s binders renamed
+         to the `typfun`'s. The ascription stays in the body, even in a recursive
+         push, as in a function's body: until the `typfun` is applied its type
+         has variables, which in the empty context fit anything, and judged now
+         it would be dropped.
+
+         Arities that differ are a type error, and the ascription is stuck, as on
+         a tuple of another size: to drop it would leave a value of another
+         type. */
+      let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
+      IdTagged.fast_copy(
+        DHExp.rep_id(e),
+        TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
       );
     | (If(cond, e1, e2), _) =>
       Some(
@@ -519,41 +594,64 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                 Ap(Forward, con', payload') |> DHExp.fresh,
               ),
             );
-      | Some(None)
+      | Some(None) => None
+      /* One of those that a hole in the sum stands for: the type says nothing of
+         its argument. */
+      | None when ConstructorMap.has_bad_entry(m) => Some(e)
       | None => None
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
       let* refinement = refinement(ty_con, t);
-      switch (refinement, Typ.term_of(t_unrolled)) {
-      | (Same, _) => Some(e)
-      /* A constructor that takes an argument, cast to a function type: the
-         argument is cast where it is applied, so the ascription stays, as one
-         on any other function that is no [Fun] does. */
-      | (To(_), Arrow(_)) => None
-      /* The same under type arguments, which the ascription has to wait for. */
-      | (To(_), Poly(tp, body_ty)) =>
-        let args =
-          List.map(TPat.binders_of(tp), ~f=b =>
-            switch (TPat.tyvar_of_utpat(b)) {
-            | Some(x) => Var(x) |> Typ.temp
-            | None => Unknown(Internal) |> Typ.temp
-            }
-          );
-        let arg =
-          switch (args) {
-          | [arg] => arg
-          | args => TypTuple(args) |> Typ.temp
+      switch (Option.map(unroll(ty_con), ~f=Typ.term_of), refinement) {
+      /* One that takes an argument is a function that does not look at it, so its
+         own type is no cast: whoever calls it by the type [t] may give it what
+         [t] lets through (cast_function). Only if [t] says of the argument all
+         that its own type does, is there nothing to keep. */
+      | (Some(Arrow(ty_in, _)), _) =>
+        let looks_at_argument =
+          switch (Typ.term_of(t_unrolled)) {
+          | Arrow(t_in, _) => Typ.is_more_precise(Ctx.empty, t_in, ty_in)
+          /* The two are consistent, so it is a function type or `?`, above. */
+          | _ => false
           };
-        let body = Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
-        Some(
+        switch (refinement) {
+        | Same when looks_at_argument => Some(e)
+        | Same
+        | To(_) => None
+        };
+      /* The same under type arguments, which the cast has to wait for. They are
+         the constructor's, as the cast may not say how many. */
+      | (Some(Poly(tp, _)), _) =>
+        switch (refinement, Typ.term_of(t_unrolled)) {
+        | (Same, _) when Typ.is_more_precise(Ctx.empty, t, ty_con) =>
+          Some(e)
+        | (_, Poly(tp', body_ty)) =>
+          let+ (tp, body_ty) = binders_for_cast(tp, tp', body_ty);
+          let arg =
+            switch (
+              List.map(TPat.binders_of(tp), ~f=b =>
+                switch (TPat.tyvar_of_utpat(b)) {
+                | Some(x) => Var(x) |> Typ.temp
+                | None => Unknown(Internal) |> Typ.temp
+                }
+              )
+            ) {
+            | [arg] => arg
+            | args => TypTuple(args) |> Typ.temp
+            };
+          let body =
+            Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
           IdTagged.fast_copy(
             DHExp.rep_id(e),
             TypFun(tp, body, None) |> DHExp.fresh,
-          ),
-        );
-      /* A constructor without an argument is a value of the sum: it has the
-         type from here on. */
-      | (To(ty), _) =>
+          );
+        /* As above, it is no other form. */
+        | (Same | To(_), _) => None
+        }
+      /* A constructor without an argument is a value of the sum: it has what the
+         two types say from here on. */
+      | (_, Same) => Some(e)
+      | (_, To(ty)) =>
         let (_, rewrap) = DHExp.unwrap(e);
         Some(Constructor(c, Some(Some(ty))) |> rewrap);
       };

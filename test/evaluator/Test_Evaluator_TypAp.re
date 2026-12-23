@@ -712,6 +712,12 @@ let g = fun (y : T) -> y in
             "D(\"no\" : Int)",
           ),
           ("type Dyn = + D(?) in let f : Int -> Dyn = D in f(1)", "D(1)"),
+          /* N is expected to have the type of m, which is neither of the two
+             definitions, and keeps what that says. */
+          (
+            "type S(a) = + N + C((Int, ?)) + D(S(a)) in type T(a) = + N + C((?, Bool)) + D(T(a)) in let x : S(Int) = N in let z : T(Int) = N in let m = if true then x else z in case m :: [N] | _ :: h :: _ => let y : + N + C((Bool, Bool)) + D(?) = (h : ?) in y | _ => ? end",
+            "N:(N+C(Bool,Bool)+D(?))",
+          ),
         ],
         ~f=((src, value)) => {
           let printed = printed_with_ascriptions(parse_and_evaluate(src));
@@ -721,6 +727,128 @@ let g = fun (y : T) -> y in
             src,
             without_spaces(value),
             without_spaces(printed),
+          );
+        },
+      )
+    ),
+    /* Each has an Int where a Bool comes in through `?`. No mark, so the cast to
+       Int fails there and not the `+`. */
+    test_case("a value has the type it is taken for", `Quick, () =>
+      List.iter(
+        [
+          "let f : poly a -> ? -> Option(a) = Some in case f@<Int>(true) | Some(n) => n + 1 | None => 0 end",
+          "let f : ? -> Option(Int) = Some@<Int> in case f(true) | Some(n) => n + 1 | None => 0 end",
+          "type Box = + Box(Int) in let f : ? -> Box = Box in case f(true) | Box(n) => n + 1 end",
+          "type P(a) = + Pair(a, Int) in let x = Pair@<Int>(true : ?, _)(1) in case x | Pair(n, _) => n + 1 end",
+          "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+        ],
+        ~f=src => {
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            "true:Int+1",
+            printed_with_ascriptions(parse_and_evaluate(src))
+            |> String.filter(~f=c => !Char.equal(c, ' ')),
+          );
+        },
+      )
+    ),
+    test_case("a constructor that a hole in the sum stands for", `Quick, () =>
+      check(
+        string,
+        "D(1)",
+        "D(1)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            "type T = + N + D(Int) in let x : ? = D(1) in let y : (+ N + ?) = x in y",
+          ),
+        ),
+      )
+    ),
+    /* None of these has a body to put the cast in. */
+    test_case("a function cast to a recursive function type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
+            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+          ),
+          (
+            "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
+            "[]",
+          ),
+          (
+            "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
+            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    /* `poly ? -> …` does not say how many types it takes, and `typfun ? -> …`
+       not what it calls them. */
+    test_case(
+      "a type function cast to one with a hole for its types", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a, b) = + K(a, ?) in let id = fun (x : poly ? -> (?, Int) -> ?) -> x in let g : poly a, b -> (a, Int) -> P(a, b) = id(K) in g@<String, Bool>(\"hi\", 1)",
+            "K(\"hi\", 1)",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ? -> fun x -> x in let g : poly a -> ? -> a = f in g@<String>(1)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
+            "(1, 2 : String)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
           );
         },
       )

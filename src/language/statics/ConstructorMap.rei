@@ -21,6 +21,9 @@ let free_variables: ('a => list('b), list(variant('a))) => list('b);
 let venn_regions:
   (('a, 'a) => bool, list('a), list('a)) =>
   (list(('a, 'a)), list('a), list('a));
+/* Whether the sum has a hole in it, for entries not said. */
+let has_bad_entry: t('a) => bool;
+
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));

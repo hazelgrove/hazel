@@ -2393,13 +2393,13 @@ let sig_tests = {
             bool,
             "with a hole item",
             true,
-            Typ.contains_unknown(cs([sv("x", ti), F.Sig.empty_hole()])),
+            Typ.has_unknown(cs([sv("x", ti), F.Sig.empty_hole()])),
           );
           check(
             bool,
             "without",
             false,
-            Typ.contains_unknown(cs([sv("x", ti)])),
+            Typ.has_unknown(cs([sv("x", ti)])),
           );
         },
       ),

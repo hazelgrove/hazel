@@ -162,10 +162,9 @@ let with_hidden_parts: t => t;
    remembered for a type by its hash has none, as they are not in the hash. */
 let nameless: t => t;
 
-/* Number of Unknown constructors in type AST */
-let count_unknowns: t => int;
-
-let contains_unknown: t => bool;
+/* Whether a `?` is in the type, or a hole among the items of a signature, which
+   could declare anything. */
+let has_unknown: t => bool;
 
 /* A binder, or a group of them, and its scope, with each variable that would
    capture one free in what is substituted for [x] in the scope renamed. The
@@ -221,10 +220,6 @@ let forget_tokens: t => t;
    projector is how the editor shows a written type, not part of the type
    it stands for. Parentheses stay. */
 let forget_projectors: t => t;
-
-/* The name a type binder, written `name` at the pattern `id`, gives its
-   mentions: `name` at that site, unless it was given one already. */
-let named_at: (TyVar.t, Id.t) => TyVar.t;
 
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
    [kind]. Every binder in a program binds through here, or through bind_named
@@ -474,6 +469,14 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
+/* The normal forms found on one way through types in one ctx, to be passed on
+   where many types there are reduced: reducing one that takes an entry of a
+   recursive tuple type normalizes what is in it. Under a binder of these
+   names, [under_names] are those to pass. */
+type normal_forms;
+let new_normal_forms: unit => normal_forms;
+let under_names: (list(TyVar.t), normal_forms) => normal_forms;
+
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
    A projection `M.T` from a module, or from a type that is a signature, is the
@@ -481,9 +484,19 @@ let remove_duplicate_labels:
    tuple type it is the entry. A reference to a member of the signature around
    ([TypeMember]) is itself a head: nothing here says what it refers to.
    With [recursive_names] true, a name for a recursive type is itself a head,
-   so `Tree(Int)` is left as it is. */
+   so `Tree(Int)` is left as it is. [on_variable] is called where a projection
+   from a type variable is taken for `?`: another type can come of it once the
+   variable is known. */
 let weak_head_normalize:
-  (~rec_counter: int=?, ~apply: bool=?, ~recursive_names: bool=?, Ctx.t, t) =>
+  (
+    ~rec_counter: int=?,
+    ~apply: bool=?,
+    ~recursive_names: bool=?,
+    ~on_variable: unit => unit=?,
+    ~forms: normal_forms=?,
+    Ctx.t,
+    t
+  ) =>
   t;
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
@@ -534,7 +547,7 @@ let path_definition: (Ctx.t, t) => t;
    Without it, what each name stands for is one object in the result, however
    often the name is used. Records of records are small as such objects, and
    huge as a tree: what goes through a normalized type should take each object
-   once (TypHash.table), or look no further than it has to. */
+   once (TypWalk), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
 /* The labeled tuple type the left of a projection denotes, if any, with
    its root read as [projection] reads it: `P.x` projects a tuple alias `P`
@@ -644,9 +657,6 @@ let coerce: (Ctx.t, ~seal: bool, ~from: t, t) => option(coercion);
    defines it, if that has a definition with as many parameters. */
 let fill_hidden: (Ctx.t, ~from: t, t) => t;
 
-/* Whether `?` is anywhere in the type. */
-let has_unknown: t => bool;
-
 /* Whether a signature is written anywhere in the type. */
 let has_signature: t => bool;
 
@@ -741,11 +751,9 @@ let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;
 
-/**
-   * Determines if one type (`ty1`) is more precise than another type (`ty2`) within a given context (`ctx`).
-   *
-   * @return - `true` if `ty1` is more precise than `ty2`, otherwise `false`.
-   */
+/* Whether the first type says all that the second does: it is their meet. As
+   types, however the two are written. True is always right; two types that are
+   so only at the arguments they have can be missed. */
 let is_more_precise: (Ctx.t, t, t) => bool;
 
 /* What [ty] is once it is seen through recursion: [ty] reduced to its head and
@@ -781,6 +789,8 @@ let pretty_print_tvar: TPat.t => string;
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;
+/* The same for a name given to something: `…` for a type that is long. */
+let pretty_print_short: t => string;
 
 /* The elements of a tuple of two or more. Written bare as an argument, in
    `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple

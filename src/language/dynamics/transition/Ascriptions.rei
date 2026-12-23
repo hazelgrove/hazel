@@ -10,3 +10,7 @@ let unroll: Typ.t => option(Typ.t);
    unrolling and is consistent with nothing. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
+
+/* A function under a cast that stays on it, with the argument and result type it
+   is cast to, unrolled if the type is recursive; None if [d] is no such cast. */
+let cast_function: DHExp.t => option((DHExp.t, Typ.t, Typ.t));

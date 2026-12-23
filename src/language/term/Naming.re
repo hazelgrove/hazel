@@ -221,7 +221,7 @@ type place = {
   definitions: Lazy.t(list((Typ.t, Typ.t))),
   /* What is called already: a part that a type has many times is the same
      object. */
-  done_: TypHash.table(Typ.t),
+  done_: ObjectTable.t(Typ.t, Typ.t),
 };
 
 let place = (~scopes=[], ctx: Ctx.t): place => {
@@ -238,11 +238,11 @@ let place = (~scopes=[], ctx: Ctx.t): place => {
         )
       )
     ),
-  done_: TypHash.table(),
+  done_: ObjectTable.create(),
 };
 
 let rec called = (~fuel=1000, place: place, ty: Typ.t): Typ.t =>
-  TypHash.find_or_add(place.done_, ty, () => called_anew(~fuel, place, ty))
+  ObjectTable.find_or_add(place.done_, ty, () => called_anew(~fuel, place, ty))
 and called_anew =
     (~fuel, { ctx, scopes, definitions, done_: _ } as here: place, ty: Typ.t)
     : Typ.t => {

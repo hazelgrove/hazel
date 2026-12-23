@@ -41,6 +41,10 @@ let written: t => string;
    which no written name refers to. */
 let as_written: t => option(string);
 
+/* The name a type binder, written [x] at the pattern of the id, gives its
+   mentions: [x] at that site, unless it was given one already. */
+let named_at: (t, Id.t) => t;
+
 /* A renaming of [x] that [taken] does not hold of: the first in a fixed
    sequence, so the same type is shown with the same renaming. */
 let fresh: (~taken: t => bool, t) => t;
