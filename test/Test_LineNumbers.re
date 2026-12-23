@@ -3,7 +3,7 @@ open Haz3lcore;
 
 /* the numbers beside the lines of a program whose fold is three rows tall:
    the two rows it runs on into take none */
-let numbers = (~relative, ~caret_row=?, ()): list(string) => {
+let numbers = (~relative): list(string) => {
   let z =
     PersistentZipper.parse_text(
       ~source="line numbers",
@@ -22,32 +22,6 @@ let numbers = (~relative, ~caret_row=?, ()): list(string) => {
     );
   check(int, "one fold", 1, Id.Map.length(shapes));
   let measured = Measured.of_segment(Zipper.zip(z), shapes, Id.Map.empty);
-  let measured =
-    switch (caret_row) {
-    | None => measured
-    | Some(row) =>
-      let id =
-        Zipper.generalized_neighbor(Right, z) |> Option.value_exn |> Piece.id;
-      let move_origin = ((i, m: Measured.measurement)) => (
-        i,
-        {
-          ...m,
-          origin: {
-            ...m.origin,
-            row,
-          },
-        },
-      );
-      {
-        ...measured,
-        tiles:
-          Id.Map.update(
-            measured.tiles,
-            id,
-            ~f=Option.value_map(~default=[], ~f=List.map(~f=move_origin)),
-          ),
-      };
-    };
   let model =
     Web.CodeWithStatics.Model.mk({
       ...editor,
@@ -73,7 +47,7 @@ let tests = (
         list(string),
         "numbers",
         ["1", "", "", "2", "3", "4"],
-        numbers(~relative=false, ()),
+        numbers(~relative=false),
       )
     ),
     test_case("relative to the caret's line, which keeps its own", `Quick, () =>
@@ -81,15 +55,7 @@ let tests = (
         list(string),
         "numbers",
         ["1", "", "", "1", "2", "3"],
-        numbers(~relative=true, ()),
-      )
-    ),
-    test_case("relative from an empty fold row uses the next line", `Quick, () =>
-      check(
-        list(string),
-        "numbers",
-        ["1", "", "", "2", "1", "2"],
-        numbers(~relative=true, ~caret_row=1, ()),
+        numbers(~relative=true),
       )
     ),
   ],

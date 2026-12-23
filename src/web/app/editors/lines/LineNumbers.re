@@ -12,9 +12,9 @@ module View = {
   let view = (model: Model.t, show_relative_numbers: bool, selected: bool) => {
     let { editor: { syntax: { measured, _ }, state: { zipper, _ }, _ }, _ }: Model.t = model;
     let Point.{ row, _ } = Zipper.Caret.point(measured, zipper);
-    /* each row's line number, 0 for an empty row, which takes none */
     let rows = List.rev(measured.piece_rows);
     let has_code = pieces => !List.is_empty(pieces);
+    /* each row's line number, 0 for an empty row, which takes none */
     let line_numbers =
       List.folding_map(rows, ~init=0, ~f=(count, pieces) =>
         has_code(pieces) ? (count + 1, count + 1) : (count, 0)
@@ -22,12 +22,9 @@ module View = {
     /* on an empty row, the next line's number */
     let cursor_line_number =
       1 + List.count(List.take(rows, row), ~f=has_code);
-    let num_rows = List.length(line_numbers);
-    /*
-     Converts a row index to its display text.
-     Returns "\n" for empty rows, or the line number (absolute or relative) with newline.
-     */
-    let index_to_text = (i, line_number): string => {
+    /* "\n" for an empty row, else the line number (absolute or relative) with a
+       newline */
+    let to_text = (line_number): string => {
       line_number == 0
         ? "\n"  // if this is a line we want to skip
         : {
@@ -41,14 +38,14 @@ module View = {
               string_of_int(line_number);
             }
           )
-          ++ (i == num_rows ? "" : "\n"); // Add a line break if this is not the last row
+          ++ "\n";
         };
     };
     let index_to_span = (i, line_number): Node.t => {
       Node.span(
         ~attrs=
           i == row && selected ? [Attr.classes(["line-numbers-bold"])] : [],
-        [Text(index_to_text(i, line_number))],
+        [Text(to_text(line_number))],
       );
     };
     [
