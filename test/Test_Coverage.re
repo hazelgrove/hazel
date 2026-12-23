@@ -837,7 +837,7 @@ let exhaustive_column_tests =
   ];
 
 /* An arm is redundant only "if that branch will never be matched no matter how
-   he/she fills the pattern holes" (Peanut paper, Theorem 4.10): its own holes
+   the pattern holes are filled" (Yuan et al., Theorem 4.10): its own holes
    count as wildcards, and an arm with a hole covers nothing for later ones. */
 let holes_redundancy_tests =
   [
