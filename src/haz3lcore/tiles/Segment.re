@@ -844,16 +844,35 @@ and remold_mpat = (shape, seg: t): t =>
 
 /* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
    already, and what follows never changes it, but it says how `seg` starts:
-   `Int` after `x :` is a type. Only its end does: a tile of sort `s` there
-   was molded as one of `s`'s own run and not of another sort's within it, so
-   remolding can start at the last such tile. The exceptions are where the
-   run of another sort does not end again, or has tiles of sort `s` in it
-   too: after an unfinished form, a rule, or a derivation's keyword.
+   `Int` after `x :` is a type. Only its end does. All that follows a form
+   without its end is inside the form, so what is before that says nothing. And
+   a tile of sort `s` was molded as one of `s`'s own run and not of another
+   sort's within it, so remolding can start at the last such tile. The
+   exceptions are where the run of another sort does not end again, or has
+   tiles of sort `s` in it too: after a rule, or a derivation's keyword.
    In a module or a rule the expressions are another sort's run, so there all of
-   `pre` is remolded: 645 tiles for a `(` typed after 320 terms in
+   a member is remolded: 645 tiles for a `(` typed after 320 terms in
    `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
    that run would need its place in it, which only remolding knows. */
 let remold_after = (pre: t, seg: t, s: Sort.t): t => {
+  let unfinished = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => !Tile.has_end(Right, t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let (pre, shape, s) =
+    switch (List.split_while(List.rev(pre), ~f=p => !unfinished(p))) {
+    | (inside, [Tile(t), ..._]) =>
+      let { shape, sort }: Nib.t = snd(Tile.nibs(t));
+      (List.rev(inside), shape, sort);
+    | (_, [Grout(_) | Secondary(_) | Projector(_), ..._] | []) => (
+        pre,
+        Nib.Shape.concave(),
+        s,
+      )
+    };
   let rec restart = (i, found, ps: t) =>
     switch (ps) {
     | [] => found
@@ -865,7 +884,6 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
       switch (after) {
       | Rul => found
       | Drv(_) when !Sort.equal(after, s) => found
-      | _ when !Tile.has_end(Right, t) && !Sort.equal(after, s) => found
       | Drv(_)
       | Exp
       | Pat
@@ -878,7 +896,7 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
       };
     };
   let (before, from) = List.split_n(pre, restart(0, 0, pre));
-  let (_, shape, _) = shape_affix(Left, before, Nib.Shape.concave());
+  let (_, shape, _) = shape_affix(Left, before, shape);
   let remolded = remold(~shape, from @ seg, s);
   List.drop(remolded, List.length(from));
 };
@@ -1082,9 +1100,10 @@ let settle = (~was: t, seg: t, s: Sort.t): t => {
   let molds_alike = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u)) =>
-      Id.equal(t.id, u.id)
-      && Poly.equal(t.shards, u.shards)
-      && Poly.equal(t.form, u.form)
+      phys_equal(t, u)
+      || Id.equal(t.id, u.id)
+      && List.equal(Int.equal, t.shards, u.shards)
+      && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
       && Sort.equal(t.sort, u.sort)
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
