@@ -97,8 +97,8 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;
 
-/* False only if no expression is anywhere in the type, so that a traversal
-   after expressions can skip it. */
+/* False only if no expression is anywhere in the type, so that what goes
+   through a term after expressions can skip it, as map_term does. */
 let may_hold_exp: t => bool;
 
 /* Capture-avoiding substitution of `s` for `x` in `ty`.

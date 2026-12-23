@@ -55,9 +55,7 @@ let all_ids_temp = {
     }
     |> continue;
   /* One object stays one object, wherever the type holds it. */
-  let table = TypHash.table();
-  let f_typ = (continue, ty) =>
-    TypHash.find_or_add(table, ty, () => f(continue, ty));
+  let f_typ = TypHash.once(f);
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ, ~f_tpat=f, ~f_rul=f, ty);
 };
 
@@ -407,39 +405,7 @@ let rec count_unknowns = (ty: t): int =>
 
 let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
 
-let rec may_hold_exp = (ty: t): bool =>
-  switch (ty.term) {
-  | ProofOf(_) => true
-  /* The terms in a hole and a signature's items aren't looked into. */
-  | Unknown(Hole(MultiHole(_)))
-  | Sig(_) => true
-  | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | ExplicitNonlabel
-  | Label(_) => false
-  | List(ty)
-  | Parens(ty)
-  | Projector(_, ty) => may_hold_exp(ty)
-  | Rec({ term: MultiHole(_), _ }, _)
-  | Poly({ term: MultiHole(_), _ }, _) => true
-  | Rec({ term: Invalid(_) | EmptyHole | Var(_), _ }, ty)
-  | Poly({ term: Invalid(_) | EmptyHole | Var(_), _ }, ty) =>
-    may_hold_exp(ty)
-  | Arrow(ty1, ty2)
-  | TupLabel(ty1, ty2)
-  | ProdProjection(ty1, ty2)
-  | ProdExtension(ty1, ty2) => may_hold_exp(ty1) || may_hold_exp(ty2)
-  | Prod(tys) => List.exists(tys, ~f=may_hold_exp)
-  | Sum(sm) =>
-    List.exists(sm, ~f=variant =>
-      switch (variant) {
-      | ConstructorMap.BadEntry(ty) => may_hold_exp(ty)
-      | Variant(_, _, ty) => Option.exists(ty, ~f=may_hold_exp)
-      }
-    )
-  };
+let may_hold_exp = TermBase.may_hold_exp;
 
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   let avoid_capture = (tp2: TPat.t, body: t): (TPat.t, t) =>
@@ -1146,13 +1112,15 @@ let written_apart_by =
     let _ =
       map(
         ~f_typ=
-          past_ctrs(
-            ~f_exp=(continue, exp) => continue(exp),
-            ~f_tpat,
-            (continue, ty) => {
-              Option.iter(var_of(ty), ~f=note);
-              continue(ty);
-            },
+          TypHash.once(
+            past_ctrs(
+              ~f_exp=(continue, exp) => continue(exp),
+              ~f_tpat,
+              (continue, ty) => {
+                Option.iter(var_of(ty), ~f=note);
+                continue(ty);
+              },
+            ),
           ),
         ~f_tpat,
         node,

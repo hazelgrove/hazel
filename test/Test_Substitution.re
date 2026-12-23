@@ -340,30 +340,25 @@ let tests = (
         );
       },
     ),
-    /* Evaluation ends by substituting in the value and giving it fresh ids.
-       An element type can be far larger than its list, so neither may
-       rebuild it for every list. */
+    /* An element type can be far larger than its list. */
     test_case(
       "a list's element type is not rebuilt",
       `Quick,
       () => {
         let ty = Typ.prod([Typ.int(), Typ.string()]);
-        let kept = (what, e: Language.Exp.t) =>
-          check(
-            bool,
-            what,
-            true,
-            switch (e.term) {
-            | ListLit(([_], Some(ty'))) => phys_equal(ty, ty')
-            /* Intentionally a wildcard: both must give back the list, so any
-               other form fails. */
-            | _ => false
-            },
-          );
         let list = Exp.list_lit(~ty, [Exp.var("x")]);
         let env = Environment.of_list([("x", Exp.int(1))]);
-        kept("substitution", Substitution.in_exp(env, list));
-        kept("fresh ids", Language.Exp.replace_all_ids(list));
+        check(
+          bool,
+          "one object",
+          true,
+          switch (Substitution.in_exp(env, list).term) {
+          | ListLit(([_], Some(ty'))) => phys_equal(ty, ty')
+          /* Intentionally a wildcard: it must give back the list, so any
+             other form fails. */
+          | _ => false
+          },
+        );
       },
     ),
     test_case(

@@ -180,3 +180,7 @@ let table = Util.WeakTable.create;
 let find = Util.WeakTable.find;
 let set = Util.WeakTable.set;
 let find_or_add = Util.WeakTable.find_or_add;
+let once = (f: ('b, TermBase.Typ.t) => 'a): (('b, TermBase.Typ.t) => 'a) => {
+  let table = lazy(table());
+  (b, ty) => find_or_add(Lazy.force(table), ty, () => f(b, ty));
+};

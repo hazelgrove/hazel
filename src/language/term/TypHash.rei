@@ -17,3 +17,7 @@ let table: unit => table('a);
 let find: (table('a), TermBase.Typ.t) => option('a);
 let set: (table('a), TermBase.Typ.t, 'a) => unit;
 let find_or_add: (table('a), TermBase.Typ.t, unit => 'a) => 'a;
+/* `f`, called once for each type object, for as long as the function it gives
+   is used. What `f` does with a type must not depend on where the type is. Its
+   first argument, a `continue` say, must be the same one, in effect, for all. */
+let once: (('b, TermBase.Typ.t) => 'a, 'b, TermBase.Typ.t) => 'a;
