@@ -92,7 +92,6 @@ let run_abbreviation = (~available: int, exp: Exp.t): Exp.t => {
   abbreviated;
 };
 
-/* abbreviated labels use Invalid */
 let label_text = (l: TermBase.Label.t): option(string) =>
   switch (l.term) {
   | Label(name)
@@ -225,13 +224,6 @@ let structural_tests = [
         switch (List.hd_exn(elements)) {
         | Labeled(_, { term: Label(name), _ }, _) =>
           check(Alcotest.string, "first label name", "alpha", name)
-        | Labeled(_, { term: Invalid(name), _ }, _) =>
-          check(
-            Alcotest.bool,
-            "label has content",
-            true,
-            String.length(name) > 0,
-          )
         | _ => fail("expected a labeled first element")
         };
       | _ => fail("expected tuple at budget 12")
@@ -726,9 +718,726 @@ let module_abbreviation_tests = [
   ),
 ];
 
+/* ===== Floats, through the functions that probe samples and table cells use ===== */
+
+let utility = ProjectorInfo.utility;
+
+let shown_at = (budget: int, f: float): string => {
+  let (seg, _) =
+    ProbeUtil.abbreviated_seg_of(
+      utility,
+      budget,
+      IdTagged.FreshGrammar.Exp.float(f),
+    );
+  utility.seg_to_string(seg);
+};
+
+/* As EvalResult prints a result. */
+let result_text = (f: float): string =>
+  IdTagged.FreshGrammar.Exp.float(f)
+  |> ExpToSegment.exp_to_segment(
+       ~settings=
+         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+     )
+  |> seg_to_str;
+
+let float_law = (name, law: float => bool) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=200,
+      QCheck.(oneof([float, map(Float.of_int, int_range(-1000, 1000))])),
+      law,
+    ),
+  );
+
+let float_tests = [
+  test_case("a float is cut to its width with an ellipsis", `Quick, () =>
+    List.iter(
+      [
+        (4.0, 12, "4.0"),
+        (4.0, 3, "4.0"),
+        (4.0, 2, "…"),
+        (4.0, 1, "…"),
+        (0.0000172, 12, "0.0000172"),
+        (0.0000172, 8, "0.00001…"),
+        (0.1 +. 0.2, 19, "0.30000000000000004"),
+        (0.1 +. 0.2, 18, "0.300000000000000…"),
+        (0.1 +. 0.2, 12, "0.300000000…"),
+        (0.1 +. 0.2, 8, "0.30000…"),
+        ((-1.0) /. 3.0, 6, "-0.33…"),
+        (1e20, 23, "100000000000000000000.0"),
+        (1e20, 8, "1e20"),
+        (Float.infinity, 12, result_text(Float.infinity)),
+        (Float.neg_infinity, 12, result_text(Float.neg_infinity)),
+        (Float.nan, 12, result_text(Float.nan)),
+      ],
+      ~f=((f, budget, expected)) =>
+      check(
+        string,
+        expected ++ " at " ++ string_of_int(budget),
+        expected,
+        shown_at(budget, f),
+      )
+    )
+  ),
+  test_case("a float in a pattern is written the same way", `Quick, () =>
+    List.iter(
+      [(4.0, 12, "4.0"), (0.1 +. 0.2, 8, "0.30000…")],
+      ~f=((f, available, expected)) => {
+        let (pat, _) =
+          Abbreviate.abbreviate_pat(
+            ~available,
+            IdTagged.FreshGrammar.Pat.float(f),
+          );
+        check(
+          string,
+          expected,
+          expected,
+          utility.seg_to_string(
+            utility.term_to_seg(~inline=true, Pat(pat)),
+          ),
+        );
+      },
+    )
+  ),
+  float_law("with room, a float shows as in the result", f =>
+    String.equal(shown_at(400, f), result_text(f))
+  ),
+  test_case(
+    "stepping wider reaches the whole float, narrower one …",
+    `Quick,
+    () => {
+      let f = 0.1 +. 0.2;
+      let exp = IdTagged.FreshGrammar.Exp.float(f);
+      let rec steps = (step, budget, n) =>
+        n == 0 ? budget : steps(step, step(utility, ~budget, exp), n - 1);
+      let wider = (utility, ~budget, exp) =>
+        ProbeUtil.wider_budget(utility, ~budget, exp);
+      let narrower = (utility, ~budget, exp) =>
+        ProbeUtil.narrower_budget(utility, ~budget, exp);
+      check(
+        string,
+        "one wider",
+        "0.3000000000…",
+        shown_at(steps(wider, 12, 1), f),
+      );
+      check(
+        string,
+        "whole",
+        result_text(f),
+        shown_at(steps(wider, 12, 7), f),
+      );
+      check(
+        string,
+        "one narrower",
+        "0.30000000…",
+        shown_at(steps(narrower, 12, 1), f),
+      );
+      check(
+        string,
+        "narrowest",
+        ellipsis,
+        shown_at(steps(narrower, 12, 11), f),
+      );
+    },
+  ),
+];
+
+/* ===== Stepping wider ===== */
+
+let wider_tests = [
+  test_case(
+    "stepping wider bisects a long plateau",
+    `Quick,
+    () => {
+      let renders = ref(0);
+      let counting = {
+        ...utility,
+        term_to_seg: (~inline, any) => {
+          incr(renders);
+          utility.term_to_seg(~inline, any);
+        },
+      };
+      /* 1e2000 at every budget from 6 until its 2001 digits all fit */
+      let exp =
+        IdTagged.FreshGrammar.Exp.big_int(
+          Util.Bigint.of_string("1" ++ String.make(2000, '0')),
+        );
+      check(
+        int,
+        "the next budget that shows more",
+        2001,
+        ProbeUtil.wider_budget(counting, ~budget=12, exp),
+      );
+      check(bool, "renderings", true, renders^ <= 20);
+    },
+  ),
+];
+
+/* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
+   error ===== */
+
+let rec token_sorts = (seg: Segment.t): list((string, Sort.t)) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Tile(t) => [
+          (String.concat(Tile.label(t)), Tile.mold(t).out),
+          ...List.concat_map(t.children, ~f=token_sorts),
+        ]
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
+
+let red_tokens = (seg: Segment.t): list(string) =>
+  token_sorts(seg)
+  |> List.filter_map(~f=((token, sort)) =>
+       sort == Sort.Any ? Some(token) : None
+     );
+
+let red_at = (budget: int, exp: Exp.t): list(string) =>
+  fst(ProbeUtil.abbreviated_seg_of(utility, budget, exp)) |> red_tokens;
+
+/* ===== The size of a cut number ===== */
+
+/* Of every kind: small, large, negative, powers of ten and their neighbours. */
+let gen_number: QCheck.Gen.t(Atom.t) = {
+  open QCheck.Gen;
+  let digits = string_size(~gen=char_range('0', '9'), int_range(1, 25));
+  let power = map(n => "1" ++ String.make(n, '0'), int_range(0, 25));
+  let near = (text, by) => Util.Bigint.(of_string(text) + of_int(by));
+  let natural = map2(near, oneof([digits, power]), int_range(0, 2));
+  let small_int =
+    oneof([int_range(-99, 99), int_range(-1000000000, 1000000000)]);
+  let decimal =
+    map3(
+      (m, e, by) => Float.of_string(Printf.sprintf("%de%d", m, e)) *. by,
+      oneof([int_range(-9, 9), small_int]),
+      int_range(-30, 25),
+      oneof_list([1.0, 1.0 -. 1e-15, 1.0 +. 1e-15]),
+    );
+  oneof([
+    map(n => Atom.Nat(n), natural),
+    map(n => Atom.Int(n), natural),
+    map(n => Atom.Int(Util.Bigint.neg(n)), natural),
+    map(n => Atom.SInt(n), small_int),
+    map(f => Atom.Float(f), decimal),
+  ]);
+};
+
+let show_number = (number: Atom.t, width: int): string =>
+  utility.seg_to_string(
+    fst(
+      ProbeUtil.abbreviated_seg_of(
+        utility,
+        width,
+        IdTagged.fresh(Atom(number): Exp.term),
+      ),
+    ),
+  );
+
+let columns = Util.Unicode.Width.columns_of_string;
+let is_digit = Char.is_digit;
+
+/* The digits of a decimal from its first that is not zero, and the power of
+   ten of that one: None for zero. Read off the text, `…` being no digit. */
+let size_of = (text: string): option((string, int)) => {
+  let (mantissa, power) =
+    switch (String.lsplit2(text, ~on='e')) {
+    | Some((mantissa, power)) => (mantissa, int_of_string(power))
+    | None => (text, 0)
+    };
+  let (whole, fraction) =
+    String.lsplit2(mantissa, ~on='.')
+    |> Option.value(~default=(mantissa, ""));
+  let whole = String.filter(whole, ~f=is_digit);
+  let digits = whole ++ String.filter(fraction, ~f=is_digit);
+  String.lfindi(digits, ~f=(_, c) => !Char.equal(c, '0'))
+  |> Option.map(~f=first =>
+       (
+         String.drop_prefix(digits, first),
+         String.length(whole) - 1 - first + power,
+       )
+     );
+};
+
+let number_law = (name, law) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=2000,
+      QCheck.make(
+        ~print=
+          ((a, width)) =>
+            Atom.to_literal(a) ++ " at " ++ string_of_int(width),
+        QCheck.Gen.(pair(gen_number, int_range(1, 40))),
+      ),
+      ((number, width)) =>
+      law(number, width, show_number(number, width))
+    ),
+  );
+
+let number_tests = [
+  number_law("a cut number fits its width", (_, width, shown) =>
+    columns(shown) <= width
+  ),
+  number_law(
+    "a cut number shows its sign, its size and its first digits",
+    (number, _, shown) =>
+    String.equal(shown, ellipsis)
+    || {
+      let text = Atom.to_literal(number);
+      Bool.equal(
+        String.is_prefix(shown, ~prefix="-"),
+        String.is_prefix(text, ~prefix="-"),
+      )
+      && (
+        switch (size_of(shown), size_of(text)) {
+        | (Some((digits, size)), Some((all_digits, all_size))) =>
+          size == all_size
+          && (
+            String.is_substring(shown, ~substring=ellipsis)
+              ? String.is_prefix(all_digits, ~prefix=digits)
+              : String.equal(
+                  String.rstrip(digits, ~drop=Char.equal('0')),
+                  String.rstrip(all_digits, ~drop=Char.equal('0')),
+                )
+          )
+        | (None, None) => String.equal(shown, text)
+        | (Some(_), None)
+        | (None, Some(_)) => false
+        }
+      );
+    }
+  ),
+  number_law("a number with room is whole", (number, width, shown) => {
+    let text = Atom.to_literal(number);
+    String.length(text) > width || String.equal(shown, text);
+  }),
+  number_law("more room never shows less of a number", (number, width, shown) =>
+    columns(shown) <= columns(show_number(number, width + 1))
+  ),
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="numbers ten times apart never look alike",
+      ~count=2000,
+      QCheck.make(
+        ~print=
+          ((a, zeros, width)) =>
+            Printf.sprintf(
+              "%s, %d zeros, at %d",
+              Atom.to_literal(a),
+              zeros,
+              width,
+            ),
+        QCheck.Gen.(triple(gen_number, int_range(1, 20), int_range(1, 40))),
+      ),
+      ((number, zeros, width)) => {
+        /* the same digits, so that only the size can tell them apart */
+        let larger =
+          switch (number) {
+          | Float(f) => Atom.Float(f *. 10.0 ** Float.of_int(zeros))
+          | Int(_)
+          | Nat(_)
+          | SInt(_)
+          | Bool(_)
+          | String(_) =>
+            Atom.Int(
+              Util.Bigint.of_string(
+                Atom.to_literal(number) ++ String.make(zeros, '0'),
+              ),
+            )
+          };
+        QCheck.assume(Option.is_some(size_of(Atom.to_literal(number))));
+        let shown = show_number(number, width);
+        String.equal(shown, ellipsis)
+        || !String.equal(shown, show_number(larger, width));
+      },
+    ),
+  ),
+  test_case(
+    "the short forms",
+    `Quick,
+    () => {
+      let int = text => Atom.Int(Util.Bigint.of_string(text));
+      List.iter(
+        [
+          (int("12345678901234567890"), 20, "12345678901234567890"),
+          (int("12345678901234567890"), 13, "1.2345678…e19"),
+          (int("12345678901234567890"), 12, "1.234567…e19"),
+          (int("12345678901234567890"), 7, "1.2…e19"),
+          (int("12345678901234567890"), 6, "1…e19"),
+          (int("12345678901234567890"), 5, "1…e19"),
+          (int("12345678901234567890"), 4, "…"),
+          (int("-12345678901234567890"), 12, "-1.23456…e19"),
+          (int("1000000"), 6, "1e6"),
+          (Nat(Util.Bigint.of_string("999999999")), 8, "9.999…e8"),
+          (SInt(-1234567), 7, "-1.2…e6"),
+          (Float(0.00000000000172), 12, "1.72e-12"),
+          (Float(0.00000000000172), 7, "1…e-12"),
+          /* the point, or a digit that is not zero, only just cut off */
+          (Float(12345.678), 7, "12345.…"),
+          (Float(12345.678), 6, "1.2…e4"),
+          (Float(0.0012345), 6, "0.001…"),
+          (Float(0.0012345), 5, "1…e-3"),
+          (Float(0.1 +. 0.2), 13, "0.3000000000…"),
+          (Float(-0.0), 3, "…"),
+        ],
+        ~f=((number, width, expected)) =>
+        check(
+          string,
+          Atom.to_literal(number) ++ " at " ++ string_of_int(width),
+          expected,
+          show_number(number, width),
+        )
+      );
+    },
+  ),
+  test_case(
+    "a number in a pattern is shortened too",
+    `Quick,
+    () => {
+      let (pat, _) =
+        Abbreviate.abbreviate_pat(
+          ~available=8,
+          IdTagged.FreshGrammar.Pat.float(1e20),
+        );
+      check(
+        string,
+        "1e20",
+        "1e20",
+        utility.seg_to_string(utility.term_to_seg(~inline=true, Pat(pat))),
+      );
+    },
+  ),
+  test_case(
+    "dragging a number shows its short form, then all",
+    `Quick,
+    () => {
+      let number = Atom.Float(12345678901234567890.0);
+      let exp = IdTagged.fresh(Atom(number): Exp.term);
+      List.iter(
+        [
+          (8, "1.23…e19"),
+          (12, "1.234567…e19"),
+          (30, "12345678901234567000.0"),
+        ],
+        ~f=((width, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          show_number(
+            number,
+            ProbeUtil.budget_for_width(utility, ~width, exp),
+          ),
+        )
+      );
+    },
+  ),
+];
+
+/* ===== The text of a probe, as `hazel probe` prints it ===== */
+
+let probe_text = (width: int, value: Exp.t): string =>
+  ProbeText.format_value(~max_length=width, value);
+
+let number_exp = (number: Atom.t): Exp.t =>
+  IdTagged.fresh(Atom(number): Exp.term);
+
+let probe_text_tests = [
+  test_case(
+    "probe text writes a long number by its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let large = Exp.float(1e100);
+      let small = Exp.float(5e-324);
+      List.iter(
+        [
+          (large, "1e100"),
+          (small, "5e-324"),
+          (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
+          (Exp.list_lit([large, small]), "[1e100, 5e-324]"),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "probe text cuts everything else at the end",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let ints = f => Exp.list_lit(List.init(60, ~f=i => Exp.int(f(i))));
+      List.iter(
+        [
+          (ints(i => i), "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11..."),
+          /* cut inside 6000, after "600" */
+          (ints(i => i * 1000), "[0, 1000, 2000, 3000, 4000, 5000, 6e3..."),
+          /* digits in a string are no number */
+          (
+            Exp.string("x 1" ++ String.make(60, '0')),
+            "\"x 1" ++ String.make(33, '0') ++ "...",
+          ),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "a number cut inside a projector shows its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* a function prints folded, so its whole text is in a projector */
+      let fun_of = body => Exp.fn(Pat.var("x"), body, None, None);
+      let large =
+        Exp.bin_op(
+          Int(Plus),
+          Exp.var("x"),
+          Exp.big_int(
+            Util.Bigint.of_string("123456789012345678901234567890"),
+          ),
+        );
+      let nested =
+        IdTagged.fresh(
+          Projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            large,
+          ): Language.Exp.term,
+        );
+      List.iter(
+        [
+          (
+            fun_of(
+              Exp.bin_op(Float(Plus), Exp.var("x"), Exp.float(1e100)),
+            ),
+            "^^fold(fun x -> x +. 1e100)",
+          ),
+          (fun_of(large), "^^fold(fun x -> x + 1.23456789012…e29..."),
+          (fun_of(nested), "^^fold(fun x -> ^^fold(x + 1.2345…e29..."),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "a string's own text does not move where probe text is cut",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* NUL, digits and dots */
+      let held = "\0001\000...100000\000";
+      let value =
+        Exp.list_lit([
+          Exp.float(1e100),
+          Exp.string(held),
+          Exp.int(42),
+          Exp.big_int(Util.Bigint.of_string("123456789012345678")),
+        ]);
+      check(
+        string,
+        "one number short, one cut",
+        "[1e100, \"" ++ held ++ "\", 42, 1.23…e17...",
+        probe_text(40, value),
+      );
+    },
+  ),
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="every number in probe text shows its size",
+      ~count=500,
+      QCheck.make(
+        ~print=
+          ((numbers, width)) =>
+            probe_text(
+              width,
+              IdTagged.FreshGrammar.Exp.list_lit(
+                List.map(numbers, ~f=number_exp),
+              ),
+            )
+            ++ " at "
+            ++ string_of_int(width),
+        QCheck.Gen.(
+          pair(list_size(int_range(1, 8), gen_number), int_range(10, 60))
+        ),
+      ),
+      ((numbers, width)) => {
+        let text =
+          probe_text(
+            width,
+            IdTagged.FreshGrammar.Exp.list_lit(
+              List.map(numbers, ~f=number_exp),
+            ),
+          );
+        let shown =
+          text
+          |> String.chop_suffix_if_exists(~suffix="...")
+          |> String.chop_prefix_if_exists(~prefix="[")
+          |> String.chop_suffix_if_exists(~suffix="]")
+          |> String.split(~on=',')
+          |> List.map(~f=String.strip);
+        columns(text) <= width
+        && List.for_alli(shown, ~f=(i, token) =>
+             String.is_empty(token)
+             || {
+               let number = Atom.to_literal(List.nth_exn(numbers, i));
+               switch (size_of(token), size_of(number)) {
+               | (Some((_, size)), Some((_, expected))) => size == expected
+               | (None, None) => true
+               | (Some(_), None)
+               | (None, Some(_)) => false
+               };
+             }
+           );
+      },
+    ),
+  ),
+];
+
+let colour_tests = [
+  test_case(
+    "no width makes a value look like an error",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let four = Exp.[int(1000), int(2000), int(3000), int(4000)];
+      let long_name = "averylongname";
+      List.iter(
+        Exp.[
+          /* written so that js_of_ocaml's 32-bit `int` holds them */
+          ("Int", big_int(Util.Bigint.of_string("-1234567890123456"))),
+          ("SInt", sint(1000000000)),
+          ("Nat", nat(Util.Bigint.of_int(1234567890))),
+          ("Float", float(1.0 /. 3.0)),
+          ("infinity", float(Float.infinity)),
+          ("negative infinity", float(Float.neg_infinity)),
+          ("not a number", float(Float.nan)),
+          ("Bool", bool(false)),
+          ("String", string("abcdefghijklmnop")),
+          ("constructor", constructor("AVeryLongName", None)),
+          (
+            "labeled tuple",
+            tuple_entries([
+              labeled(long_name, int(1000)),
+              labeled("b", int(2000)),
+            ]),
+          ),
+          ("list", list_lit(four)),
+          ("tuple", parens(tuple(four))),
+          ("function", fn(Pat.var("x"), var("x"), None, Some("f"))),
+          (
+            "function without a name",
+            fn(Pat.var("x"), var("x"), None, None),
+          ),
+          ("builtin function", builtin_fun("string_of_float")),
+        ],
+        ~f=((name, exp)) =>
+        List.iter(List.range(1, 45), ~f=budget =>
+          check(
+            list(string),
+            name ++ " at " ++ string_of_int(budget),
+            [],
+            red_at(budget, exp),
+          )
+        )
+      );
+    },
+  ),
+  test_case(
+    "a cut label is still a label, and has no backticks",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let labels_at = (budget, name) =>
+        fst(
+          ProbeUtil.abbreviated_seg_of(
+            utility,
+            budget,
+            Exp.tuple_entries([
+              Exp.labeled(name, Exp.int(1)),
+              Exp.labeled("b", Exp.int(2)),
+            ]),
+          ),
+        )
+        |> token_sorts
+        |> List.filter_map(~f=((token, sort)) =>
+             sort == Sort.Label ? Some(token) : None
+           );
+      check(
+        list(string),
+        "whole",
+        ["averylongname", "b"],
+        labels_at(40, "averylongname"),
+      );
+      check(
+        list(string),
+        "cut",
+        ["aver…", "b"],
+        labels_at(15, "averylongname"),
+      );
+      check(
+        list(string),
+        "a name that has an ellipsis of its own keeps its backticks",
+        ["`aver…`", "b"],
+        labels_at(40, "aver…"),
+      );
+    },
+  ),
+  test_case(
+    "a number cut in a pattern is no error either",
+    `Quick,
+    () => {
+      let (pat, _) =
+        Abbreviate.abbreviate_pat(
+          ~available=5,
+          IdTagged.FreshGrammar.Pat.float(1.0 /. 3.0),
+        );
+      check(
+        list(string),
+        "0.33…",
+        [],
+        red_tokens(utility.term_to_seg(~inline=true, Pat(pat))),
+      );
+    },
+  ),
+  test_case(
+    "an error stays one, cut or not",
+    `Quick,
+    () => {
+      let invalid = IdTagged.fresh(Invalid("1bcdefghij"): Exp.term);
+      check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
+      check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
+      let error =
+        IdTagged.fresh(
+          DynamicErrorHole(
+            IdTagged.FreshGrammar.Exp.int(1),
+            InvalidOperationError.DivideByZero,
+          ): Language.Exp.term,
+        );
+      check(int, "failed operation", 1, List.length(red_at(40, error)));
+    },
+  ),
+];
+
 let tests = (
   "Abbreviate",
-  structural_tests
+  number_tests
+  @ colour_tests
+  @ float_tests
+  @ wider_tests
+  @ probe_text_tests
+  @ structural_tests
   @ monotonicity_tests
   @ budget_tests
   @ hard_cap_tests

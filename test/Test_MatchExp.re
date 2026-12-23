@@ -277,7 +277,7 @@ let tests = [
           Some([("x", (hole_typ, Some(var("x"))))]),
         ),
       ),
-      /* Float literals match by bits (`Atom.same`), as `==` compares them.
+      /* Float literals match by bits (`Atom.equal`), as `==` compares them.
          In an expression `-0.0` is a negation, so build the literals. */
       test_case(
         "Float literals match by bits",

@@ -347,7 +347,7 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
+    | (Atom(c1), Atom(c2)) => Atom.equal(c1, c2)
     | (Atom(_), _) => false
     | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2)
     | (LabelLit(_), _) => false
@@ -575,7 +575,7 @@ let equality =
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.equal(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (LabelLit(l1), LabelLit(l2)) when String.equal(l1, l2) =>
       Some(Alphas.empty)
