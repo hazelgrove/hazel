@@ -56,33 +56,29 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Concave, Convex) => true
   };
 
-/* Tracks a grout inserted in lieu of a user-typed space.
- * When consumed, a space should be emitted in its place. */
-let suppressed_space: ref(option(Id.t)) = ref(None);
+/* The grout inserted in lieu of user-typed spaces. When one is consumed, a
+ * space should be emitted in its place. */
+let suppressed_spaces: ref(list(Id.t)) = ref([]);
 
-let mark_space_owed = (id: Id.t): unit => suppressed_space := Some(id);
+let mark_space_owed = (id: Id.t): unit =>
+  suppressed_spaces := [id, ...suppressed_spaces^];
 
-/* Check if grout ID owes a space. Clears ref on match. */
+let owes_space = (id: Id.t): bool =>
+  List.mem(suppressed_spaces^, id, ~equal=Id.equal);
+
+/* Check if grout ID owes a space. Forgets it on match. */
 let redeem_space = (id: Id.t): option(Secondary.t) =>
-  switch (suppressed_space^) {
-  | Some(owed_id) when owed_id == id =>
-    suppressed_space := None;
+  if (owes_space(id)) {
+    suppressed_spaces :=
+      List.filter(suppressed_spaces^, ~f=owed => !Id.equal(owed, id));
     Some(Secondary.mk_space(Id.mk()));
-  | _ => None
+  } else {
+    None;
   };
 
 /* Check a list of grout for any that owe a space. */
 let redeem_space_from = (gs: list(t)): option(Secondary.t) =>
-  switch (suppressed_space^) {
-  | None => None
-  | Some(owed_id) =>
-    if (List.exists(~f=(g: t) => g.id == owed_id, gs)) {
-      suppressed_space := None;
-      Some(Secondary.mk_space(Id.mk()));
-    } else {
-      None;
-    }
-  };
+  List.find_map(gs, ~f=(g: t) => redeem_space(g.id));
 
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {

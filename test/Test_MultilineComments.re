@@ -611,7 +611,7 @@ let tests = (
       check(
         string,
         "pasted lines",
-        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  yin x in f",
+        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  y in x in f",
         printed(z),
       );
     }),

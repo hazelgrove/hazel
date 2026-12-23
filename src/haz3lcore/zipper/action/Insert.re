@@ -314,17 +314,18 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) =>
 
 /* Check if regrout would insert a grout to our left.
  * Returns the grout so we can insert it ourselves and
- * track its ID for later space redemption. */
-let grout_for_suppressed_space = (z: t, ~root): option(Grout.t) =>
-  switch (
-    Siblings.neighbor(
-      Left,
-      remold_regrout(Right, z, ~root).relatives.siblings,
-    )
-  ) {
+ * track its ID for later space redemption. This regrout is
+ * only a trial, so the spaces it redeems stay owed. */
+let grout_for_suppressed_space = (z: t, ~root): option(Grout.t) => {
+  let owed = Grout.suppressed_spaces^;
+  let regrouted = remold_regrout(Right, z, ~root);
+  Grout.suppressed_spaces := owed;
+  switch (Siblings.neighbor(Left, regrouted.relatives.siblings)) {
   | Some(Grout(g)) => Some(g)
-  | _ => None
+  | Some(Tile(_) | Secondary(_) | Projector(_))
+  | None => None
   };
+};
 
 /* This is special-case logic for advancing the caret to between
  * the quotes in newly-created stringlits. This should be done
