@@ -334,10 +334,10 @@ module ChunkViews = {
     mutable cv_td: Obj.t,
     cv_top: list(Tile.t),
     mutable cv_top_sorts: array((Sort.t, option(Sort.t))),
-    /* whether the chunk held buffer pieces: only then can buffer_ids
-       change it (new buffer text is new pieces, so a new c_flat) */
+    /* whether the chunk holds buffer pieces, and the buffer_ids that was
+       read of: a chunk outside both buffers draws alike under either */
     cv_buffered: bool,
-    cv_buffer: Obj.t, /* buffer_ids identity */
+    mutable cv_buffer: Obj.t,
     cv_fm: Obj.t,
     cv_settings: Obj.t,
     cv_node: Node.t,
@@ -467,6 +467,13 @@ let view_chunked =
          )
        )
     |> Array.of_list;
+  let buffer = lazy(Id.Set.of_list(buffer_ids));
+  let buffered = (ch: Measured.chunk) =>
+    !List.is_empty(buffer_ids)
+    && List.exists(
+         ~f=id => Id.Set.mem(Lazy.force(buffer), id),
+         token_ids(ch.c_tokens),
+       );
   let render = (ch: Measured.chunk, final: bool): t =>
     span(
       ~attrs=[Attr.class_("code-chunk")],
@@ -491,7 +498,9 @@ let view_chunked =
          phys_equal(e.cv_flat, Obj.repr(ch.c_flat))
          && e.cv_final == final
          && (
-           !e.cv_buffered || phys_equal(e.cv_buffer, Obj.repr(buffer_ids))
+           phys_equal(e.cv_buffer, Obj.repr(buffer_ids))
+           || !e.cv_buffered
+           && !buffered(ch)
          )
          && phys_equal(e.cv_fm, Obj.repr(font_metrics))
          && phys_equal(e.cv_settings, Obj.repr(settings));
@@ -505,11 +514,13 @@ let view_chunked =
                || e.cv_top_sorts == sorts_of(e.cv_top)
              ) =>
          e.cv_td = Obj.repr(term_data);
+         e.cv_buffer = Obj.repr(buffer_ids);
          e.cv_node;
        | Some(e) when stable(e) && e.cv_sorts == sorts_of(e.cv_tiles) =>
          e.cv_info = statics_ident;
          e.cv_td = Obj.repr(term_data);
          e.cv_top_sorts = sorts_of(e.cv_top);
+         e.cv_buffer = Obj.repr(buffer_ids);
          e.cv_node;
        | _ =>
          let tiles = token_tiles(ch.c_tokens);
@@ -526,12 +537,7 @@ let view_chunked =
            cv_td: Obj.repr(term_data),
            cv_top: top,
            cv_top_sorts: sorts_of(top),
-           cv_buffered:
-             !List.is_empty(buffer_ids)
-             && List.exists(
-                  ~f=id => List.mem(buffer_ids, id, ~equal=Poly.equal),
-                  token_ids(ch.c_tokens),
-                ),
+           cv_buffered: buffered(ch),
            cv_buffer: Obj.repr(buffer_ids),
            cv_fm: Obj.repr(font_metrics),
            cv_settings: Obj.repr(settings),

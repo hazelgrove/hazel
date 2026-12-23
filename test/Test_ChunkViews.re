@@ -70,7 +70,7 @@ let term_data = (~root: Sort.t, seg: Segment.t): TermData.t =>
     term_data;
 
 let chunked_view =
-    (~shapes, ~rows, ~term_data, measured: M.t)
+    (~buffer_ids=[], ~shapes, ~rows, ~term_data, measured: M.t)
     : list(Virtual_dom.Vdom.Node.t) =>
   Code.view_chunked(
     ~measured,
@@ -81,11 +81,11 @@ let chunked_view =
     ~term_data,
     ~refine_sort,
     ~statics_ident,
-    ~buffer_ids=[],
+    ~buffer_ids,
   );
 
 let whole_view =
-    (~shapes, ~rows, ~term_data, seg: Segment.t)
+    (~buffer_ids=[], ~shapes, ~rows, ~term_data, seg: Segment.t)
     : list(Virtual_dom.Vdom.Node.t) =>
   Code.view(
     ~measured=M.of_segment(seg, shapes, rows),
@@ -95,7 +95,7 @@ let whole_view =
     ~font_metrics,
     ~term_data,
     ~refine_sort,
-    ~buffer_ids=[],
+    ~buffer_ids,
     seg,
   );
 
@@ -304,6 +304,31 @@ let two_editors = () => {
   check(bool, "the second editor's nodes kept", true, same(b0, b1));
 };
 
+/* a suggestion taken back item by item and given again: each chunk is drawn
+   as part of it exactly while it is */
+let buffer_shrinks_and_grows = () => {
+  let root = Sort.Exp;
+  let seg = CorpusUtil.seg_of(~root, "let a = 1 in\nlet b = 2 in\na + b");
+  let term_data = term_data(~root, seg);
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  let measured =
+    M.Incr.of_segment(~root, ~cache=M.Incr.mk_cache(), seg, shapes, rows);
+  let items = Segment.top_items(seg);
+  List.iter(
+    ~f=
+      n => {
+        let buffer_ids = Segment.ids(List.concat(List.take(items, n)));
+        check_html(
+          "first " ++ string_of_int(n) ++ " items",
+          measured,
+          whole_view(~buffer_ids, ~shapes, ~rows, ~term_data, seg),
+          chunked_view(~buffer_ids, ~shapes, ~rows, ~term_data, measured),
+        );
+      },
+    [3, 2, 1, 2, 3, 0, 3],
+  );
+};
+
 let corpus = (~root=Sort.Exp, file, ()) =>
   same_html(~root, file, CorpusUtil.mega_seg(~root, file));
 
@@ -396,6 +421,11 @@ let tests = (
     test_case("drawers and projectors in members", `Quick, drawers),
     test_case("a member edit re-renders one chunk", `Quick, rerenders),
     test_case("two editors on one program", `Quick, two_editors),
+    test_case(
+      "a suggestion shrinks and grows back",
+      `Quick,
+      buffer_shrinks_and_grows,
+    ),
     test_case("a pending eval draws its overlay", `Quick, pending_overlay),
     /* Mega 2k and 4k repeat its shapes */
     test_case("mega-1k", `Quick, corpus("mega-1k.hz")),
