@@ -107,7 +107,6 @@ let excuse =
     | (_, Some(ds)) =>
       switch (
         KnownStale.explain(
-          ~apart=true,
           ds,
           LayerCheck.statics_of(~settings=S.settings.core, ds),
         )
@@ -185,12 +184,6 @@ let known_bug = (~root: Sort.t=Exp, bug: known, title, src, edits) =>
   );
 
 let known_bugs = [
-  known_bug(
-    Stale(Moved_binder),
-    "y has no info when its pattern loses a bracket and comes apart",
-    "module M = { let (x, y = 1; let z = 2 } in M",
-    [To("module M = { let x, y = 1; let z = 2 } in M")],
-  ),
   known_bug(
     Stale(Operator),
     "`1 & 2` still evaluates to 2, as `1` over `2` did",
@@ -362,6 +355,11 @@ let dependencies = [
     "`let x : T` when parentheses are put around what T is",
     "type T = Int in let x : T = 1 in x",
     [To("type T = (Int) in let x : T = 1 in x")],
+  ),
+  agrees_after(
+    "a pattern that loses a bracket and comes apart into two items",
+    "module M = { let (x, y = 1; let z = 2 } in M",
+    [To("module M = { let x, y = 1; let z = 2 } in M")],
   ),
 ];
 
@@ -853,6 +851,53 @@ let each_rule = () =>
     )
   );
 
+/* ---- every token typed or deleted ---- */
+
+/* programs whose binders another item gets when a token comes or goes: an
+   edit of a character can divide the text into items anew, which an edit of
+   an item does not */
+let every_token = () => {
+  let put = [" = 3 in", " in", " let", ";", " in y =", ",", "(", ")", "{"];
+  let after = (~root, a, b) =>
+    switch (S.watched(() => S.check(S.write(b, S.load(~root, a))))) {
+    /* the editor left two operands side by side, which it can't read
+       whatever it keeps */
+    | exception Skel.Nonconvex_segment => ()
+    | diffs =>
+      switch (
+        List.filter(diffs, ~f=((layer, _)) => LayerCheck.is_statics(layer))
+      ) {
+      | [] => ()
+      | diffs => fail(a ++ "\n=>\n" ++ b ++ "\n" ++ LayerCheck.show(diffs))
+      }
+    };
+  List.iter(
+    [
+      (Sort.Exp, "let a = 0 in let (x, y) = 1 in x"),
+      (Exp, "module M = { let x, y = 1; let z = 2 } in M"),
+      (Mod, "let a = 0;\nlet x, y = 1;\nx"),
+      (Mod, "module M = { let x = 1 };\nlet x : Int;\np"),
+    ],
+    ~f=((root, src)) => {
+      let n = String.length(src);
+      let without = (i, k) =>
+        String.prefix(src, i) ++ String.drop_prefix(src, min(n, i + k));
+      List.iter(List.range(0, n + 1), ~f=i =>
+        List.iter(
+          List.map(put, ~f=p =>
+            String.prefix(src, i) ++ p ++ String.drop_prefix(src, i)
+          )
+          @ List.map([1, 2, 3], ~f=without(i)),
+          ~f=other => {
+            after(~root, src, other);
+            after(~root, other, src);
+          },
+        )
+      );
+    },
+  );
+};
+
 /* ---- random sessions ---- */
 
 type session = {
@@ -1094,6 +1139,7 @@ let tests = (
       `Slow,
       every_pair(~stride=long ? 4 : 20, 1),
     ),
+    test_case("every token typed or deleted", `Slow, every_token),
     test_case(
       "every edit of some programs of three items",
       `Slow,

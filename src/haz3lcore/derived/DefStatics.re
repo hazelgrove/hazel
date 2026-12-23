@@ -1036,9 +1036,8 @@ let step_chain =
   | None => (sums, map_union(union_maps(items), overlays), None)
   | Some((_, map)) =>
     let (map, claimed) = remerge(map, changes);
-    /* a replaced overlay's keys fall back to their item's own entries;
-       a dropped item's leave, unless an item that moved them in claimed
-       them */
+    /* a replaced overlay's keys fall back to their item's own entries. those
+       it has no more leave, unless the item they moved to claimed them */
     let owners =
       List.fold_left(
         ~f=(m, (it, _, _)) => Id.Map.set(m, ~key=it.d_id, ~data=it),
@@ -1055,13 +1054,13 @@ let step_chain =
                   if (Id.Map.mem(overlays, k)) {
                     (map, [k, ...ks]);
                   } else {
+                    let own =
+                      Option.bind(Id.Map.find(owners, s.s_item.d_id), ~f=it =>
+                        Id.Map.find(it.d_map, k)
+                      );
                     let map =
-                      switch (Id.Map.find(owners, s.s_item.d_id)) {
-                      | Some(it) =>
-                        switch (Id.Map.find(it.d_map, k)) {
-                        | Some(v) => Id.Map.set(map, ~key=k, ~data=v)
-                        | None => Id.Map.remove(map, k)
-                        }
+                      switch (own) {
+                      | Some(v) => Id.Map.set(map, ~key=k, ~data=v)
                       | None =>
                         Id.Map.mem(claimed, k) ? map : Id.Map.remove(map, k)
                       };
