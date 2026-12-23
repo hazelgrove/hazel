@@ -56,6 +56,11 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
+  let has_pending_cursor = (editor: CodeEditable.Model.t): bool =>
+    Option.is_some(
+      editor.editor.state.zipper.refractors.pending_probe_cursor,
+    );
+
   let update = (~settings, action, model: Model.t) => {
     switch (action) {
     | MainEditor(action) =>
@@ -80,10 +85,7 @@ module Update = {
         );
       /* If the editor has pending_probe_cursor, force recalculation so
          resolve_pending_probe_cursor can run with the new dynamics */
-      let needs_recalc =
-        Option.is_some(
-          model.editor.editor.state.zipper.refractors.pending_probe_cursor,
-        );
+      let needs_recalc = has_pending_cursor(model.editor);
       {
         ...updated,
         recalculate: updated.recalculate || needs_recalc,
@@ -96,18 +98,9 @@ module Update = {
   };
 
   /* The run that the result's dynamics come from, for the program as it now
-     is: a deferred statics refresh, which would start another, may be
-     waiting. (With the worker, the result stays pending until it answers,
-     keeping the old dynamics.) */
-  let run = (~statics_mode: StaticsMode.t, result): Language.Dynamics.run => {
-    let statics_waiting =
-      switch (statics_mode) {
-      | Defer => true
-      | Normal
-      | Force => CodeWithStatics.StaticsDebounce.pending()
-      };
-    statics_waiting ? Unsettled : EvalResult.Model.run(result);
-  };
+     is. While an edit's statics are deferred, so is the re-run with them. */
+  let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
+    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -121,7 +114,9 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale) */
+    /* First pass: calculate editor with current dynamics. These may be from
+       before an edit, or lack a probe that this very pass adds, and only the
+       result's calculation below can tell: this pass settles nothing. */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -131,19 +126,21 @@ module Update = {
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
-        /* A forced refresh recomputes statics in this pass, which may start
-           a re-run: like an edit's pass, it leaves requests to the second. */
-        ~run=
-          switch (statics_mode) {
-          | Normal => run(~statics_mode, result)
-          | Defer
-          | Force => Unsettled
-          },
+        ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
+    /* A failed result brings no new dynamics to ask for a second pass, and a
+       refresh may start no re-run. */
+    let result_arrived = Util.Calc.is_new(result.result);
+    let is_refresh =
+      switch (statics_mode) {
+      | Force => true
+      | Normal
+      | Defer => false
+      };
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -165,17 +162,24 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    let run = run(~statics_mode, result);
+    let run =
+      run({
+        editor,
+        result,
+      });
     /* Second pass: if there's a pending focus, a pending_probe_cursor that
-       this run settles, or dynamics changed since the first pass */
+       this run settles, dynamics changed since the first pass, a result has just
+       arrived, or this is a statics refresh */
     let has_pending_focus =
       Option.is_some(
         editor.editor.state.zipper.refractors.sample_focus.pending_focus,
       );
-    let request_due =
-      Haz3lcore.ProbeFocus.request_due(~run, editor.editor.state.zipper);
     let needs_second_pass =
-      has_pending_focus || request_due || dynamics_changed;
+      has_pending_focus
+      || ProbeFocus.request_due(~run, editor.editor.state.zipper)
+      || dynamics_changed
+      || result_arrived
+      || is_refresh;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */

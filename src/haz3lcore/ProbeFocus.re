@@ -45,9 +45,8 @@
  *               | first, other lines last. The | and else replaces it
  *               | user's replaces it           |
  *
- * A run counts only if it is of the program as it now is (Dynamics.run): not
- * one that is running or is yet to start, nor in the pass of an edit, whose
- * samples are from before it. One that stopped is not finished: a sample
+ * A run counts only if it is of the program as it now is (Dynamics.run), not
+ * while it is running or yet to start. One that stopped is not finished: a sample
  * missing from it says nothing.
  *
  * Undo and redo are no edits: they restore the editor's whole state, so the
@@ -368,12 +367,9 @@ let drop_dead_focus =
 };
 
 /* What only the samples of the program as it now is can decide: whether the
- * pin and the focus still stand, and focus requests. An edit's own pass runs on the
- * dynamics from before the edit, so its request waits for a later pass, as it
- * does while the run is Unsettled. */
+ * pin and the focus still stand, and focus requests. */
 let settle =
     (
-      ~is_edited: bool,
       ~run: Dynamics.run,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
@@ -383,7 +379,7 @@ let settle =
     : Zipper.t => {
   let resolve =
     resolve_pending_probe_cursor(~run, ~dynamics, ~info_map);
-  switch (is_edited ? Dynamics.Unsettled : run) {
+  switch (run) {
   | Unsettled => z
   | Stopped => resolve(z)
   | Finished(_) =>
@@ -397,7 +393,6 @@ let settle =
 
 let editor_effects =
     (
-      ~is_edited: bool,
       ~run: Dynamics.run,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
@@ -410,5 +405,5 @@ let editor_effects =
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> request_edited_line(~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> settle(~is_edited, ~run, ~dynamics, ~syntax, ~info_map)
+  |> settle(~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

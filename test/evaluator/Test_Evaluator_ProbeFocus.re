@@ -8,9 +8,8 @@ open Test_Evaluator_Prelude;
  * Automatic focus moves (ProbeFocus.editor_effects): the edited or newly
  * placed autoprobe line moves the focus only when it would otherwise show
  * ⊖, i.e. to fill a gap. An edit is simulated by putting the caret on a
- * line and running CellEditor.calculate's two passes of editor_effects:
- * the edit's (is_edited=true, on the dynamics from before the edit), then
- * the next (on the new dynamics). Both read these dynamics, which is what
+ * line and running two passes of editor_effects: the edit's, on the dynamics
+ * from before the edit, and the one on the new dynamics. Both read these dynamics, which is what
  * happens when the edited line's probe survives the edit. */
 
 type editor = {
@@ -114,10 +113,11 @@ let ap_id_of = (ed: editor, id: Id.t): option(Id.t) =>
   Statics.Map.lookup(id, ed.info_map)
   |> Option.bind(~f=Sample.Focus.cur_var_ap);
 
-/* What a row shows in One mode (as ProbeProj selects it): its aligned
- * sample's value, ⍟ when a pin hides every sample, or ⊖. */
-let shown = (ed: editor, z: Haz3lcore.Zipper.t, row: int): string => {
-  let id = probe_on_row(ed, row);
+/* The samples of a probe that the pin leaves, and the one it shows in One mode
+ * (as ProbeProj selects it). */
+let selection =
+    (ed: editor, z: Haz3lcore.Zipper.t, id: Id.t)
+    : (list(Sample.t), option(Sample.t)) => {
   let ap_id = ap_id_of(ed, id);
   let sample_focus = z.refractors.sample_focus;
   let samples =
@@ -128,7 +128,7 @@ let shown = (ed: editor, z: Haz3lcore.Zipper.t, row: int): string => {
         Haz3lcore.ProjectorInfo.pinned_interval(~sample_focus, ed.dynamics),
       samples_of(ed, id),
     );
-  switch (
+  let selected =
     Sample.Selection.most_aligned_index(
       ~ap_id,
       ~below=
@@ -140,12 +140,19 @@ let shown = (ed: editor, z: Haz3lcore.Zipper.t, row: int): string => {
       sample_focus,
       samples,
     )
-  ) {
-  | Some(i) =>
-    Test_Evaluator_Probes.format_sample_value(List.nth_exn(samples, i).value)
-  | None => List.is_empty(samples) ? "⍟" : "⊖"
-  };
+    |> Option.map(~f=List.nth_exn(samples));
+  (samples, selected);
 };
+
+/* What a row shows in One mode: its aligned sample's value, ⍟ when a pin
+ * hides every sample, or ⊖. */
+let shown = (ed: editor, z: Haz3lcore.Zipper.t, row: int): string =>
+  switch (selection(ed, z, probe_on_row(ed, row))) {
+  | (_, Some(sample)) =>
+    Test_Evaluator_Probes.format_sample_value(sample.value)
+  | ([], None) => "⍟"
+  | ([_, ..._], None) => "⊖"
+  };
 
 /* Click the k-th sample (evaluation order) of a row's probe. */
 let click =
@@ -166,11 +173,10 @@ let caret_on_row =
   };
 
 let effects =
-    (~is_edited, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t)
+    (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t)
     : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
-    ~is_edited,
-    ~run=Finished(ed.targets),
+    ~run=Option.value(run, ~default=Dynamics.Finished(ed.targets)),
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
     ~dynamics,
@@ -189,8 +195,8 @@ let edit_on_row =
     (ed: editor, z: Haz3lcore.Zipper.t, row: int): Haz3lcore.Zipper.t =>
   caret_on_row(ed, z, row)
   |> mark_edited
-  |> effects(~is_edited=true, ~dynamics=ed.dynamics, ed)
-  |> effects(~is_edited=false, ~dynamics=ed.dynamics, ed);
+  |> effects(~run=Unsettled, ~dynamics=ed.dynamics, ed)
+  |> effects(~dynamics=ed.dynamics, ed);
 
 let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
@@ -372,13 +378,6 @@ let request_waits = (msg, cell) =>
     Option.is_some(cell_zipper(cell).refractors.pending_probe_cursor),
   );
 
-/* Requests also wait for debounced statics, which an earlier test may have
-   left pending: its timer can't fire while the suite runs. */
-let settle_statics = () => {
-  Web.CodeWithStatics.StaticsDebounce.timer_id := None;
-  Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
-};
-
 /* A cell under Auto Probe, driven by the actions and results that the page
    sends it. */
 module Live = {
@@ -387,9 +386,16 @@ module Live = {
     cell: Web.CellEditor.Model.t,
   };
 
-  let calculate = (~is_edited, { queued, cell }) => {
+  let calculate = (~statics_mode=?, ~is_edited, { queued, cell }) => {
     queued,
-    cell: cell_calculate(~autoprobe_mode=All, ~is_edited, ~queued, cell),
+    cell:
+      cell_calculate(
+        ~autoprobe_mode=All,
+        ~is_edited,
+        ~statics_mode?,
+        ~queued,
+        cell,
+      ),
   };
 
   /* a pass in which nothing changes, or a result comes in */
@@ -442,7 +448,6 @@ module Live = {
     );
 
   let load = (code: string): t => {
-    settle_statics();
     let z =
       switch (Haz3lcore.Parser.to_zipper(~root=Exp, code)) {
       | Some(z) => z
@@ -549,7 +554,6 @@ module Live = {
 /* `f(1)` run once, then edited to `f(1) + f(2)` with a focus request on
    its probe, as adding or focusing one leaves it. */
 let run_then_edit = (~queued) => {
-  settle_statics();
   let z =
     switch (
       Haz3lcore.Parser.to_zipper(
@@ -869,7 +873,7 @@ let tests = (
         let z' =
           caret_on_row(ed, z, 4)
           |> mark_edited
-          |> effects(~is_edited=true, ~dynamics=stale, ed);
+          |> effects(~run=Unsettled, ~dynamics=stale, ed);
         check(
           focus_testable,
           "focus unchanged",
@@ -883,7 +887,7 @@ let tests = (
           Option.is_some(z'.refractors.pending_probe_cursor),
         );
         /* after the edit the else line shows ⊖: the focus moves to n = 2 */
-        let z' = effects(~is_edited=false, ~dynamics=ed.dynamics, ed, z');
+        let z' = effects(~dynamics=ed.dynamics, ed, z');
         shows(ed, z', 4, "\"other\"");
         shows(ed, z', 1, "2");
       },
@@ -2013,11 +2017,6 @@ let tests = (
       () => {
         let queued = ref([]);
         let (probe_id, cell) = run_then_edit(~queued);
-        let debounce = Web.CodeWithStatics.StaticsDebounce.force_on_next;
-        Exn.protect(
-          ~finally=() => debounce := false,
-          ~f=
-            () => {
               let cell =
                 cell_calculate(
                   ~is_edited=true,
@@ -2032,11 +2031,8 @@ let tests = (
                 List.is_empty(queued^),
               );
               request_waits("after the edit's passes", cell);
-              /* the debounce has fired; its refresh is still to come */
-              debounce := true;
               let cell = cell_calculate(~is_edited=false, ~queued, cell);
               request_waits("after a caret move before the refresh", cell);
-              debounce := false;
               let cell =
                 cell_calculate(
                   ~is_edited=false,
@@ -2052,8 +2048,6 @@ let tests = (
               );
               request_waits("while the re-run runs", cell);
               resolves_on_rerun(~queued, probe_id, cell);
-            },
-        );
       },
     ),
     test_case(
@@ -2089,7 +2083,7 @@ f(399)|};
         );
       let start = Stdlib.Sys.time();
       let z' =
-        effects(~is_edited=false, ~dynamics=without_f_400, ed, z);
+        effects(~dynamics=without_f_400, ed, z);
       check(
         int,
         "the focus is now the caret's line, f(399)",

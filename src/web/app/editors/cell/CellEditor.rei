@@ -22,10 +22,9 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
-  /* The run that the result's dynamics come from: Unsettled while a re-run is
-     pending or streaming, or a deferred statics refresh is waiting. */
-  let run:
-    (~statics_mode: StaticsMode.t, EvalResult.Model.t) => Language.Dynamics.run;
+  /* The run that the result's dynamics come from; Unsettled also while an
+     edit's deferred statics are waiting. */
+  let run: Model.t => Language.Dynamics.run;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

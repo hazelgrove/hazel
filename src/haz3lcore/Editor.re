@@ -236,7 +236,6 @@ module Update = {
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
         ~run,
         ~syntax,
         ~info_map=statics.info_map,
@@ -265,7 +264,6 @@ module Update = {
         /* Resolve pending_probe_cursor again since update_autoprobe
            may have set it after editor_effects already ran */
         ProbeFocus.settle(
-          ~is_edited,
           ~run,
           ~dynamics=new_dynamics,
           ~syntax,

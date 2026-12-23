@@ -214,6 +214,7 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              outdated: true,
             }
             : statics;
     PerfMetrics.record_statics_counts(
