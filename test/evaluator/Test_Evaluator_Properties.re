@@ -156,6 +156,23 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+/* The result with every cast in it run as far as it goes. A branch of an if
+   that is never decided is not evaluated, so one form may have a cast there
+   that the other has already run. */
+let with_casts_run = (result: Evaluator.limited_result) =>
+  switch (result) {
+  | LimitedCompleted((d, state)) =>
+    Evaluator.LimitedCompleted((
+      Exp.map_term(
+        ~f_exp=
+          (continue, d) => Ascriptions.transition_multiple(continue(d)),
+        d,
+      ),
+      state,
+    ))
+  | StepLimitExceeded => StepLimitExceeded
+  };
+
 type pattern_equivalence = {
   ascription: Exp.t,
   let_form: Exp.t,
@@ -210,8 +227,8 @@ let evaluate_pattern_equivalence = (e: Exp.t, typ: Typ.t): pattern_equivalence =
   {
     ascription,
     let_form,
-    ascription_result,
-    let_result,
+    ascription_result: with_casts_run(ascription_result),
+    let_result: with_casts_run(let_result),
   };
 };
 

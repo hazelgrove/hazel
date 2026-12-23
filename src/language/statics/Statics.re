@@ -68,6 +68,71 @@ let custom_statics_of_head =
   | Projector(_) => None
   };
 
+/* Whether a branch of the ifs and cases that give `e`'s value is of unknown
+   type, given the infos `e` was synthesized with. */
+let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
+  let recur = has_branch_of_unknown_type(ctx, m);
+  let is_unknown = (branch: Exp.t) =>
+    switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
+    | Some({ elab_syn_ty, ctx, _ }) =>
+      switch (Typ.tuple_type(MatchedTyp.head(ctx, elab_syn_ty))) {
+      | MayBeTuple => true
+      | Entries(_)
+      | NoTuple => false
+      }
+    | None => false
+    };
+  let any_unknown =
+    List.exists(~f=branch => is_unknown(branch) || recur(branch));
+  switch (e.term) {
+  | If(_, e1, e2) => any_unknown([e1, e2])
+  | Match(_, rules) => any_unknown(List.map(~f=snd, rules))
+  | Parens(e)
+  | Projector(_, e)
+  | Let(_, _, e)
+  | Theorem(_, _, e)
+  | TyAlias(_, _, e)
+  | Use(_, e)
+  | Seq(_, e)
+  | Filter(_, e)
+  | ModuleExp(_, _, e) => recur(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => false
+  };
+};
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -2274,27 +2339,13 @@ and uexp_to_info_map =
              ]),
              Pat.bound_vars(p),
            );
-      /* A definition whose type is not known may be the one-entry tuple the
-         pattern takes apart, or that entry's value. Only the value tells, so
-         a cast decides as the program runs. */
-      let cast_to_labeled = def_elab =>
-        switch (
-          LabeledTupleStaticsHelpers.sole_labeled_field(ctx, p_ana.ty),
-          Typ.tuple_type(MatchedTyp.head(ctx, def.elab_syn_ty)),
-        ) {
-        | (Some(_), MayBeTuple) =>
-          ascribe(ctx, def_elab, def.elab_syn_ty, Some(p_ana.ty))
-        | (Some(_), Entries(_) | NoTuple)
-        | (None, _) => def_elab
-        };
       let (elab_term, m) =
         if (!requires_fixf) {
-          let def_elab =
-            cast_to_labeled(def_elab) |> Exp.add_name(Pat.get_var(p));
+          let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
-            cast_to_labeled(def_elab)
+            def_elab
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
           /* Give the fixpoint the function's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a
@@ -2906,6 +2957,25 @@ and uexp_to_info_map =
     };
   };
 
+  /* An expression whose type is not known, cast to ana, which then is the type
+     its elaboration synthesizes. The `_` of a partial application stays bare:
+     it takes a value that has been cast. */
+  let cast_unknown = ((info: Info.exp, elab, m)) =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
+    | MayBeTuple when !Exp.is_deferral(uexp) =>
+      let ty = Typ.synswitch_to_internal(ana);
+      let elab = ascribe(ctx, elab, info.elab_syn_ty, Some(ty));
+      let info = {
+        ...info,
+        elab_syn_ty: ty,
+        elab_term: elab,
+      };
+      (info, elab, add_info(ids, InfoExp(info), m));
+    | MayBeTuple
+    | Entries(_)
+    | NoTuple => (info, elab, m)
+    };
+
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
@@ -2924,7 +2994,13 @@ and uexp_to_info_map =
                entry,
              ) =>
       default_case()
-    | MayBeTuple => default_case() // TODO I don't know if this is correct
+    /* The value may be the tuple or its entry's value. Only it tells, so a
+       cast decides as the program runs (Ascriptions). */
+    | MayBeTuple => cast_unknown(default_case())
+    /* A branch whose type is not known may be the tuple, though another is
+       known to be the entry's value: each is lifted by itself. */
+    | Entries(_)
+    | NoTuple when has_branch_of_unknown_type(ctx, m, uexp) => default_case()
     | Entries(_)
     | NoTuple => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };

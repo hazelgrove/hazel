@@ -2180,6 +2180,19 @@ let rec meet =
   };
 };
 
+let synswitch_to_internal: t => t =
+  map_term(~f_typ=(continue, ty) =>
+    switch (ty.term) {
+    | Unknown(SynSwitch) => {
+        ...ty,
+        term: Unknown(Internal),
+      }
+    /* Every other type is kept, with the same done inside it: also right for
+       a type former added later. */
+    | _ => continue(ty)
+    }
+  );
+
 let rec match_synswitch = (t1: t, t2: t) => {
   let (term1, rewrap1) = unwrap(t1);
   switch (term1, term_of(t2)) {
