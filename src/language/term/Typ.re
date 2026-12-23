@@ -3636,6 +3636,10 @@ let head_sig =
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
   Option.bind(path_type(ctx, path), ~f=as_sig(ctx));
 
+let path_signature = (ctx: Ctx.t, path: t): option(t) =>
+  Option.bind(path_type(ctx, path), ~f=head_sig(ctx))
+  |> Option.map(~f=s => Sig(s) |> temp);
+
 let path_prod = (ctx: Ctx.t, path: t): option(list(t)) =>
   Option.bind(path_type(ctx, path), ~f=ty =>
     switch (term_of(head_type(ctx, ty))) {

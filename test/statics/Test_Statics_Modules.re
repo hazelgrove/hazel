@@ -3821,6 +3821,22 @@ let test_module_path_root_messages =
         )
       | _ => Alcotest.fail("M is not described as a module")
       };
+      /* a hidden type goes by its name in what the module has */
+      switch (
+        message_at(
+          {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in let y : M.T = M.x in y|},
+          is_root("M"),
+        )
+      ) {
+      | Some(TypOk(ModulePath({ signature, _ }))) =>
+        Alcotest.check(
+          Alcotest.string,
+          "M's signature, which hides T",
+          "{ type T; let x : T }",
+          Language.Typ.pretty_print(signature),
+        )
+      | _ => Alcotest.fail("M is not described as a module")
+      };
       switch (message_at({|fun m -> let x : m.T = 1 in x|}, is_root("m"))) {
       | Some(TypOk(ModulePath({ signature: { term: Unknown(_), _ }, _ }))) =>
         ()

@@ -5161,6 +5161,7 @@ and resolved_utyp_to_info_map =
   /* What a part of the type as written is, for a message about it. */
   let shape = ty => MatchedTyp.head(ctx, judged(ty));
   let path_sig = ty => Typ.path_sig(ctx, judged(ty));
+  let path_signature = ty => Typ.path_signature(ctx, judged(ty));
   let ids = IdTagged.ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
   let names_type = name =>
@@ -5240,7 +5241,7 @@ and resolved_utyp_to_info_map =
       ) =>
       let whole_path =
         switch (expects) {
-        | ProductExpected => path_sig(ty)
+        | ProductExpected => path_signature(ty)
         | TypeExpected
         | AnyKindExpected
         | LabelExpected(_)
@@ -5262,12 +5263,12 @@ and resolved_utyp_to_info_map =
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(pty), l.term) {
-      | (Some(items), _, _) =>
+      | (Some(signature), _, _) =>
         /* A module path (`M.P`) used as the left of a further projection. */
         ok(
           Message.ModulePath({
             path: ty,
-            signature: Sig(Closed(items)) |> Typ.temp,
+            signature,
           }),
         )
       | (None, Some(items), Label(l)) =>
@@ -5381,16 +5382,16 @@ and resolved_utyp_to_info_map =
         |> Option.map(~f=({ name, _ }: Typ.path_root) =>
              (name, Ctx.newest_tvar_or_var(ctx, name))
            );
-      switch (path_sig(ty), root) {
-      | (Some(items), Some((name, Some(`TVar(_))))) =>
+      switch (path_signature(ty), root) {
+      | (Some(signature), Some((name, Some(`TVar(_))))) =>
         /* A signature alias used as the left of a type projection. */
-        ok(Message.TypeAlias(name, Sig(Closed(items)) |> Typ.temp))
-      | (Some(items), _) =>
+        ok(Message.TypeAlias(name, signature))
+      | (Some(signature), _) =>
         /* A module used as the left of a type projection. */
         ok(
           Message.ModulePath({
             path: ty,
-            signature: Sig(Closed(items)) |> Typ.temp,
+            signature,
           }),
         )
       | (None, Some((name, Some(`Var({ typ, _ }))))) =>

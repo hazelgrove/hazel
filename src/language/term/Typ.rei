@@ -463,6 +463,10 @@ let member_as_written: Grammar.member_ref => t;
    `type S = { type T = Int }`. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
+/* That signature as a type, its items as they are: a hidden type is by its name
+   in the types of the other items. */
+let path_signature: (Ctx.t, t) => option(t);
+
 /* The definition of the type member the path [ty] names (`M.T`), as its
    signature gives it, read on its own. None if it is no path to one. */
 let member_definition: (Ctx.t, t) => option(t);
