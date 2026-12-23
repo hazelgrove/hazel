@@ -728,6 +728,8 @@ let g = fun (y : T) -> y in
           "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
           "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
           "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) -> x + 1 in let v : ? = (B(true) : S1) in f(v)",
+          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x -> x + 1) | W(f) => f(v) end",
         ],
         ~f=src => {
           check(
@@ -744,6 +746,137 @@ let g = fun (y : T) -> y in
             |> String.filter(~f=c => !Char.equal(c, ' ')),
           );
         },
+      )
+    ),
+    /* By whatever name and type a constructor is called, what it holds is of the
+       type it takes. */
+    test_case("a constructor called by a name", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let mk : poly a -> ? = Some in let v : (+ None + ?) = mk@<Int>(true) in v",
+            "Some(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let mk : ? = C in let v : (+ N + ?) = mk(true) in v",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let f : ? = C in let g : Bool -> (+ N + ?) = f in g(true)",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int, Bool) + N in let mk : ? -> (+ N + ?) = C(1, _) in mk(2)",
+            "C(1, 2:Bool)",
+          ),
+          (
+            "type T = + C(Int) + N in let app = fun f -> f(true) in app(C)",
+            "C(true:Int)",
+          ),
+          /* It takes none. */
+          (
+            "type T = + N in let f : ? = N in let g : Bool -> ? = f in g(true)",
+            "(N:Bool -> ?)(true)",
+          ),
+          (
+            "type T = + C([Int]) in let f : [?] -> ? = fun (0 :: xs) -> C(xs) in f([0, true])",
+            "C([true:Int])",
+          ),
+          /* At a wrong number of types, marked. */
+          ("type T(a) = + C(Int) in C@<Int, Bool>(true)", "C(true:Int)"),
+          (
+            "type T(a) = + C(Int) in let f = C@<Int, Bool> in f(true)",
+            "C(true:Int)",
+          ),
+          (
+            "let f : poly a, b -> a -> ? = (Some : ?) in f@<Int, Bool>",
+            "(Some:(poly a, b -> a -> ?))@<Int, Bool>",
+          ),
+          /* By a pipe. */
+          (
+            "let x : Option(Int) = 1 |> Some in case x | Some(n) => n + 1 | None => 0 end",
+            "2",
+          ),
+          (
+            "type T = + C(Int) in let x : (+ C(Int) + D) = 1 |> C in case x | C(n) => n + 1 | D => 0 end",
+            "2",
+          ),
+          /* It is no value of the sum yet. */
+          (
+            "type T = + C(Int) + N in case (C : ?) | C(_) => 1 | N => 2 | _ => 3 end",
+            "3",
+          ),
+          /* Its cast to another type is shown. */
+          ("type T = + C(Int) in (C : Int -> T)", "C"),
+          ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
+          ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          (
+            "(Some : poly a -> Bool -> Option(Int))",
+            "Some:(poly a -> Bool -> (None + Some(Int)))",
+          ),
+          /* A function that is written is no constructor. */
+          (
+            "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
+            "fun (x:((Int))):(Int) -> (C(x))",
+          ),
+          /* Not applied, it is shown as it is written. */
+          ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
+          ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    /* Only a variable casts the value: a label in a pattern is a name for the
+       entry, which the value need not have. */
+    test_case("labels beside a value that has none", `Quick, () =>
+      List.iter(
+        [
+          "let r1 : ? = (a=1, b=2) in let r2 : ? = (3, 4) in case [r1, r2] | (a=1, b=2) :: (a=x, b=y) :: _ => x | _ => 0 end",
+          "let r1 : ? = [(a=1, b=2)] in let r2 : ? = [(3, 4)] in case [r1, r2] | [[(a=1, b=2)], [(a=x, b=y)]] => x | _ => 0 end",
+          "type R = (a=Int, b=[R]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R), (a=x, b=y)] => x | _ => 0 end",
+          "type R(t) = (a=t, b=[R(t)]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R(Int)), (a=x, b=y)] => x | _ => 0 end",
+        ],
+        ~f=src =>
+        check(
+          string,
+          src,
+          "3",
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
+      )
+    ),
+    /* Whether a value gets labels as the program runs is for #2782 to say. Until
+       then the cast fails on the pair, and not on its entries. */
+    test_case("a pair cast to a type with labels", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let v : ? = (0, true) in let w : (a=Int, b=Bool) = v in w",
+            "(a=0, b=true)",
+          ),
+          (
+            "type R = + Mk(a=Int, b=Bool) in let f : ? = Mk in f(1, true)",
+            "Mk(a=1, b=true)",
+          ),
+        ],
+        ~f=((src, value)) =>
+        check(
+          string,
+          src,
+          value,
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
       )
     ),
     test_case("a constructor that a hole in the sum stands for", `Quick, () =>

@@ -373,6 +373,62 @@ let differing =
   );
 };
 
+/* What a program ends in, with a mark or without: every argument that a
+   constructor holds is of the type it takes, or under a cast that failed. A constructor holds it
+   as it is, so this rests on who gives it. The first that is not, as text. */
+let rec ill_held = (v: Exp.t): option(string) => {
+  let rec is_of = (v: Exp.t, ty: Typ.t): bool =>
+    switch (v.term, head(ty)) {
+    | (_, Unknown(_))
+    | (Asc(_), _) => true
+    | (Parens(v), _) => is_of(v, ty)
+    | (Atom(a), Atom(c)) => Atom.equal_cls(Atom.cls_of_t(a), c)
+    | (ListLit(vs), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
+    | (Tuple(vs), Prod(tys)) =>
+      List.length(vs) == List.length(tys)
+      && List.for_all2_exn(vs, tys, ~f=(v, ty) =>
+           TupleEntry.(
+             may_line_up(term_claim(v), Typ.label_claim(ty))
+             && is_of(value(v), value(ty))
+           )
+         )
+    | (Constructor(_, Some(Some(own))), _)
+    | (
+        Ap(
+          _,
+          {
+            term: Constructor(_, Some(Some({ term: Arrow(_, own), _ }))),
+            _,
+          },
+          _,
+        ),
+        _,
+      ) =>
+      Typ.is_consistent(Ctx.empty, own, ty)
+    | (Atom(_) | ListLit(_) | Tuple(_), _) => false
+    /* A function, which looks at its argument itself, or no value. */
+    | _ => true
+    };
+  let all = List.find_map(~f=ill_held);
+  switch (v.term) {
+  | Ap(_, { term: Constructor(_, Some(Some(ty))), _ }, arg) =>
+    switch (head(ty)) {
+    | Arrow(ty_in, _) when is_of(arg, ty_in) => ill_held(arg)
+    | Arrow(_) => Some(text(v))
+    /* It takes none, and is no value applied to one. */
+    | _ => ill_held(arg)
+    }
+  | Asc(v, _)
+  | Parens(v) => ill_held(v)
+  | ListLit(vs) => all(vs)
+  | Tuple(entries) => all(List.map(entries, ~f=TupleEntry.value))
+  | Cons(v1, v2)
+  | BinOp(_, v1, v2)
+  | Ap(_, v1, v2) => all([v1, v2])
+  | _ => None
+  };
+};
+
 /* Programs. An expression is written for a type, but has it only more or less:
    `?` for a part, a variable of another type, a constructor of another
    definition. So types meet here that nobody wrote, wherever two can. */
@@ -495,7 +551,185 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(24, rs)) {
+    switch (below(34, rs)) {
+    /* A constructor by a name, or taken for a function of another type, or given
+       its arguments one by one. */
+    | 20
+    | 21
+    | 22 =>
+      let takes =
+        switch (unroll(scope.defs, ty)) {
+        | Sum(entries)
+        | Open(entries) =>
+          List.filter_map(entries, ~f=((c, payload)) =>
+            Option.map(payload, ~f=ty => (c, ty))
+          )
+        | _ => []
+        };
+      let k = fresh(scope);
+      let by_name = (c, arg) =>
+        switch (below(9, rs)) {
+        | 7 => sp("(%s |> %s)", arg, c)
+        | 8 => sp("(let %s : ? = %s in %s |> %s)", k, c, arg, k)
+        | 0 => sp("(let %s : ? = %s in %s(%s))", k, c, k, arg)
+        | 1 =>
+          sp(
+            "(let %s : ? -> %s = %s in %s(%s))",
+            k,
+            print(like(ty, rs)),
+            c,
+            k,
+            arg,
+          )
+        | 2 =>
+          sp(
+            "(let %s : ? = %s in let g : %s -> ? = %s in g(%s))",
+            k,
+            c,
+            print(any()),
+            k,
+            arg,
+          )
+        | 3 => sp("(fun %s -> %s(%s))(%s)", k, k, arg, c)
+        | 4 =>
+          sp("(case [%s, ?] | %s :: _ => %s(%s) | _ => ? end)", c, k, k, arg)
+        | 5 => sp("(let (%s, _) = (%s : ?, 1) in %s(%s))", k, c, k, arg)
+        | _ => sp("(%s : ?)(%s)", c, arg)
+        };
+      switch (takes) {
+      | [] => by_name("N", sub(any()))
+      | _ =>
+        let (c, takes) = pick(takes, rs);
+        switch (takes) {
+        | Tuple([t1, t2]) when below(2, rs) == 0 =>
+          below(2, rs) == 0
+            ? by_name(
+                sp("%s(%s, _)", c, sub(like(t1, rs))),
+                sub(like(t2, rs)),
+              )
+            : by_name(
+                sp("%s(_, %s)", c, sub(like(t2, rs))),
+                sub(like(t1, rs)),
+              )
+        | _ => by_name(c, sub(below(3, rs) == 0 ? any() : like(takes, rs)))
+        };
+      };
+    /* A constructor at type arguments, of which there can be too many. */
+    | 25
+    | 26 =>
+      let k = fresh(scope);
+      let c =
+        sp(
+          "%s@<%s>",
+          pick(["H", "G"], rs),
+          pick(["Int", "?", "Int, Bool", "Bool, ?"], rs),
+        );
+      let arg =
+        below(2, rs) == 0 ? sub(any()) : sp("(%s, %s)", rest(), rest());
+      switch (below(4, rs)) {
+      | 0 => sp("(let %s = %s in %s(%s))", k, c, k, arg)
+      | 1 => sp("(let %s : ? = %s in %s(%s))", k, c, k, arg)
+      | 2 => sp("(%s |> %s)", arg, c)
+      | _ => sp("%s(%s)", c, arg)
+      };
+    /* A function whose pattern says more of its argument than its type, which H
+       then holds. */
+    | 27
+    | 28
+    | 29 =>
+      let x = fresh(scope);
+      let k = x ++ "f";
+      let (pat, arg) =
+        pick(
+          [
+            (sp("[0, %s]", x), "[0, %s]"),
+            (sp("0 :: %s :: _", x), "[0, %s]"),
+            (sp("[(0, _), (%s, _)]", x), "[(0, 1), (%s, 2)]"),
+            (sp("H(%s)", x), "(type S = + H(Bool) + H(?) in H(%s))"),
+            (sp("(_, H(%s))", x), "(1, (type S = + H(Bool) in H(%s)))"),
+            (sp("(%s, 1)", x), "(%s, 1)"),
+          ],
+          rs,
+        );
+      let arg =
+        String.substr_replace_all(
+          arg,
+          ~pattern="%s",
+          ~with_=pick([sub(Int), sub(Bool), "true"], rs),
+        );
+      let ty = pick(["", " : ?", " : ? -> ?", " : ? -> Int"], rs);
+      sp(
+        "(let %s%s = fun %s -> H(%s) in %s((%s : ?)))",
+        k,
+        ty,
+        pat,
+        x,
+        k,
+        arg,
+      );
+    /* Patterns of a list whose first says what the others are: with labels that
+       the values may lack, `_`, and a type that holds itself. */
+    | 23
+    | 24 =>
+      let x = fresh(scope);
+      let scope' = {
+        ...scope,
+        vars: [
+          {
+            name: x,
+            ty: Int,
+          },
+          ...scope.vars,
+        ],
+      };
+      let value = () => {
+        let (l, m) = below(2, rs) == 0 ? ("x=", "y=") : ("", "");
+        sp(
+          "((%s%s, %s%s) : ?)",
+          l,
+          sub(Int),
+          m,
+          pick(["[]", "2", "[?]"], rs),
+        );
+      };
+      let first =
+        pick(["(x=1, y=_)", "(_ : R)", "(x=_, y=2)", "(1, _)", "_"], rs);
+      let second =
+        pick(
+          [
+            sp("(x=%s, y=_)", x),
+            sp("(x=%s, y=2)", x),
+            sp("(%s, _)", x),
+            x,
+          ],
+          rs,
+        );
+      let (v1, v2) = (value(), value());
+      let (list, pat) =
+        switch (below(4, rs)) {
+        | 0 => (sp("[%s, %s]", v1, v2), sp("[%s, %s]", first, second))
+        | 1 => (sp("[%s, %s]", v1, v2), sp("%s :: %s :: _", first, second))
+        | 2 => (
+            sp("[[%s], [%s]]", v1, v2),
+            sp("[[%s], [%s]]", first, second),
+          )
+        | _ => (
+            sp("[%s, %s]", v1, v2),
+            sp(
+              "%s :: %s",
+              first,
+              below(2, rs) == 0 ? "_" : sp("[%s]", second),
+            ),
+          )
+        };
+      sp(
+        "(case (%s : ?) | %s => %s | _ => %s end)",
+        list,
+        pat,
+        String.is_substring(pat, ~substring=x)
+          ? sub(~scope=scope', ty) : sub(ty),
+        rest(),
+      );
     | 0
     | 1 => var()
     /* An argument given now, and the other later: to a constructor that takes
@@ -827,7 +1061,7 @@ let program = (rs): string => {
       rs,
     );
   Printf.sprintf(
-    "%slet u : %s = %s in let v : %s = %s in %s",
+    "type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in %slet u : %s = %s in let v : %s = %s in %s",
     print_defs_for(defs, [left, right, Written(Applied, Int)]),
     print(left),
     value(left),
@@ -841,8 +1075,13 @@ let holds = (src: string): bool => {
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   switch (differing(info_map, elab)) {
-  | [] => true
   | [first, ..._] => QCheck.Test.fail_report(first)
+  | [] =>
+    let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+    switch (ill_held(result)) {
+    | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
+    | None => true
+    };
   };
 };
 

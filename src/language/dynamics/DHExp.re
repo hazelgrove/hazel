@@ -255,6 +255,26 @@ let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   );
 };
 
+/* The type that a constructor has by itself, at type arguments or not; None for
+   any other term. */
+let rec constructor_type = (d: t): option(Typ.t) =>
+  switch (term_of(d)) {
+  | Constructor(_, Some(Some(ty))) => Some(ty)
+  | TypAp(d, tau) =>
+    switch (constructor_type(d)) {
+    | Some({ term: Poly(tpat, body), _ }) =>
+      let (binders, args) = type_args(tpat, tau);
+      Some(Typ.subst_many(args, binders, body));
+    /* It takes no type. */
+    | Some(_)
+    | None => None
+    }
+  | Parens(d)
+  | Projector(_, d) => constructor_type(d)
+  /* Another term. */
+  | _ => None
+  };
+
 /* Atoms are comparable only within the same class. */
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));

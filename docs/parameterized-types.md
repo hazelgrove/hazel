@@ -431,11 +431,20 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
-A constructor that takes an argument is a function. Where a more precise type
-is expected of it, it keeps its own type and is ascribed the other, so that
-the argument is cast when it is applied. At runtime a constructor ascribed a
-more precise type takes that type on: `None : Option(?)` at
-`Option(Int -> Int)` holds functions from there on.
+A constructor holds its argument as it is, and evaluation does not look at it.
+So `C(e)` is elaborated with `e` cast to what `C` takes, and a constructor
+that is not applied where it stands is elaborated under a cast to its own type,
+`C : Int -> T` (`StaticsBase.ascribe_constructor`). Evaluation never drops that
+cast: other casts go on top of it, and what is left where the constructor is
+called casts the argument (`Ascriptions.cast_function`, `cast_constructor` for a
+`poly`), as for a builtin. That is no step of the program, and this one cast is
+not shown. At runtime a constructor without an argument that is ascribed a more
+precise type takes that type on: `None : Option(?)` at `Option(Int -> Int)`
+holds functions from there on.
+
+A variable in a pattern can be taken for more than is known of the value, by
+what is written beside it: in `[0, x]` against a `[?]`, `x` is an `Int`. The
+variable then casts the value. Nothing else in a pattern does.
 
 The inner `Constructor` node keeps its *polymorphic schema* as its type
 ascription, fully normalized so no alias names leak into the elab. For

@@ -725,8 +725,22 @@ module Transition = (EV: EV_MODE) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(args, binders, body);
       };
-      switch (DHExp.term_of(d')) {
-      | Constructor(name, Some(Some({ term: Poly(tpat, body), _ }))) =>
+      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some((d'', tpat, body)), _) =>
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            generated(
+              Asc(
+                TypAp(d'', tau) |> rewrap,
+                Typ.subst_many(args, binders, body),
+              ),
+            ),
+          side_effects: [],
+          kind: Ascription,
+          is_value: false,
+        });
+      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
         /* A polymorphic constructor is specialized in place, keeping the
            enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
            constructors preserve their identity through specialization. */
@@ -744,7 +758,7 @@ module Transition = (EV: EV_MODE) => {
         });
       /* Only a polymorphic constructor is specialized in place; anything else
          must be a type function, which the unboxing below checks. */
-      | _ =>
+      | (None, _) =>
         let-unbox typfun = (TypFun, d');
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
@@ -806,7 +820,8 @@ module Transition = (EV: EV_MODE) => {
         let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        | Constructor(_) => Constructor
+        /* One that takes no argument is no function. */
+        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
