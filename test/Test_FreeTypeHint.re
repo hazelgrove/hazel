@@ -108,12 +108,21 @@ let tests = (
       "Html.T has a definition to show",
       `Quick,
       () => {
-        let t = var_info("type X = Html.T in 1", "Html");
+        /* Any type's context will do: the path is read as statics reads
+           one, its root named as the binding it refers to. */
+        let t =
+          switch (typ_infos("type X = Html.T in 1")) {
+          | [t, ..._] => t
+          | [] => fail("no type in type X = Html.T in 1")
+          };
         let path =
-          Typ.temp(
-            ProdProjection(
-              Typ.temp(Var(TyVar.of_written("Html"))),
-              Typ.temp(Label("T")),
+          Typ.resolve_vars(
+            t.ctx,
+            Typ.temp(
+              ProdProjection(
+                Typ.temp(Var(TyVar.of_written("Html"))),
+                Typ.temp(Label("T")),
+              ),
             ),
           );
         check(

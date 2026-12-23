@@ -405,11 +405,18 @@ let livelit_ana_ty =
              |> Typ.temp
            : sig_
        )
-    /* typfun A -> { ... } is analyzed against forall A. <signature>. */
+    /* typfun A -> { ... } is analyzed against forall A. <signature>, whose
+       body refers to its binder by number (Typ.close_over), as every
+       polymorphic type statics holds does. */
     |> Option.map(~f=sig_ =>
          switch (tparam) {
          | Some(a) =>
-           (Poly(IdTagged.FreshGrammar.TPat.var(a), sig_): Typ.term)
+           (
+             Poly(
+               IdTagged.FreshGrammar.TPat.var(a),
+               Typ.close_over(TyVar.of_written(a), sig_),
+             ): Typ.term
+           )
            |> Typ.temp
          | None => sig_
          }

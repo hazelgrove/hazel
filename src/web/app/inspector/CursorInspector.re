@@ -750,7 +750,12 @@ type free_type_hint =
   | MovedTo(string);
 
 let free_type_hint = (ctx: Ctx.t, name: string): option(free_type_hint) =>
-  switch (Typ.path_sig(ctx, Var(TyVar.of_written(name)) |> Typ.temp)) {
+  switch (
+    Typ.path_sig(
+      ctx,
+      Typ.resolve_vars(ctx, Var(TyVar.of_written(name)) |> Typ.temp),
+    )
+  ) {
   | Some(items) =>
     Some(
       ModuleTypes(
