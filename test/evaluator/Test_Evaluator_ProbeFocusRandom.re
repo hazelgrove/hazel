@@ -20,7 +20,7 @@ type outlook = {
   lost: bool,
   /* lines that may take the focus if they are gaps: edited, or new */
   may_fill: list(Id.t),
-  /* lines the user asked for, and whether one has had the focus */
+  /* lines the user asked for, and whether one has had the focus, or none could */
   asked: list(Id.t),
   met: bool,
   /* the last line edited, with nothing since that would leave its gap */
@@ -584,11 +584,10 @@ let check_step = (s: session, step: step, before: state) => {
         ...was,
         /* a run ends a request with none of its probes left; Auto Probe may
            bring such a line back later */
-        asked:
-          has_ended(run)
-            ? List.filter(was.asked, ~f=mem(live_probes)) : was.asked,
         met:
           was.met
+          || has_ended(run)
+          && !List.exists(was.asked, ~f=mem(live_probes))
           || Option.exists(focus.probe, ~f=id =>
                mem(requested, id) && mem(was.asked, id)
              ),
