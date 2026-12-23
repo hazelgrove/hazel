@@ -558,9 +558,9 @@ let rec pat =
   | Asc(p, t) =>
     no_type_hole(t);
     pat(st, scope, lex, p, v);
+  | Atom(SInt(n)) => ([v ++ " === " ++ js_int(Bigint.of_int(n))], [], lex)
   | Atom(Int(n))
-  | Atom(Nat(n))
-  | Atom(SInt(n)) => ([v ++ " === " ++ js_int(n)], [], lex)
+  | Atom(Nat(n)) => ([v ++ " === " ++ js_int(n)], [], lex)
   | Atom(Float(f)) => ([v ++ " === " ++ js_float(f)], [], lex)
   | Atom(Bool(b)) => ([v ++ " === " ++ string_of_bool(b)], [], lex)
   | Atom(String(s)) => ([v ++ " === " ++ js_string(s)], [], lex)
@@ -703,9 +703,9 @@ and exp_inner =
     (st: state, scope: scope, lex: list((string, string)), e: Exp.t): string => {
   let go = exp(st, scope, lex);
   switch (Exp.term_of(e)) {
+  | Atom(SInt(n)) => js_int(Bigint.of_int(n))
   | Atom(Int(n))
-  | Atom(Nat(n))
-  | Atom(SInt(n)) => js_int(n)
+  | Atom(Nat(n)) => js_int(n)
   | Atom(Float(f)) => js_float(f)
   | Atom(Bool(b)) => string_of_bool(b)
   | Atom(String(s)) => js_string(s)

@@ -1,3 +1,5 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
 /* Ported from #2817 (trial/694-view-jit) in Stdlib style: polymorphic comparison throughout, as FastParse does */
 open Poly;
 
@@ -23,7 +25,7 @@ module V = HazelJitValue;
 
 /* A MouseEvent's payload and a wheel's, as HazelDOM's on_mouse and on_wheel_at make them (labeled tuples, see
    BuiltinsADT.Event.mouse) */
-let mouse_event_value = (evt: Js.t(Dom_html.mouseEvent)): DHExp.t =>
+let mouse_event_value = (evt): DHExp.t =>
   IdTagged.FreshGrammar.Exp.tuple([
     MvuShape.field("x", IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientX))),
     MvuShape.field("y", IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientY))),
@@ -35,7 +37,7 @@ let mouse_event_value = (evt: Js.t(Dom_html.mouseEvent)): DHExp.t =>
     MvuShape.field("occurred", IdTagged.FreshGrammar.Exp.float(Js.Unsafe.coerce(evt)##.timeStamp)),
     MvuShape.field("handled", IdTagged.FreshGrammar.Exp.float(Util.JsUtil.precise_timestamp())),
   ]);
-let wheel_value = (evt: Js.t(Dom_html.wheelEvent)): DHExp.t => {
+let wheel_value = (evt): DHExp.t => {
   let (x, y) = HazelDOM.relative_xy(evt);
   IdTagged.FreshGrammar.Exp.tuple([
     HazelDOM.px(x),

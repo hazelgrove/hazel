@@ -77,6 +77,8 @@ let replace_un_op_cls: (op_un, option(Atom.cls), option(Atom.cls)) => op_un;
 let replace_bin_op: (op_bin, option(mode)) => op_bin;
 let show_unop: op_un => string;
 let show_binop: op_bin => string;
+/* The builtin function an operator is, by name (int_plus, ...) */
+let op_name: op_bin => string;
 type un_semantics =
   | Defined(
       Atom.kind('a),

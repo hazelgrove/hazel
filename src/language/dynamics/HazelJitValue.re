@@ -197,9 +197,9 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Parens(v)
   | Asc(v, _) => to_js(v)
   /* (^ticket(757)) as the compiled code holds it: a number while safe, a BigInt past that */
+  | Atom(SInt(n)) => number(float_of_int(n))
   | Atom(Int(n))
-  | Atom(Nat(n))
-  | Atom(SInt(n)) =>
+  | Atom(Nat(n)) =>
     HazelJit.safe_int(n)
       ? number(Bigint.to_float(n))
       : Js.Unsafe.fun_call(
@@ -302,7 +302,7 @@ let rec of_js =
     let f = Js.float_of_number(Js.Unsafe.coerce(v));
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Atom(Float)) => G.Exp.float(f)
-    | Some(Atom(SInt)) => G.Exp.sint(whole(f))
+    | Some(Atom(SInt)) => G.Exp.sint(int_of_float(f))
     | Some(Atom(Nat)) => G.Exp.nat(whole(f))
     | Some(Atom(Int)) => G.Exp.big_int(whole(f))
     | _ => Float.is_integer(f) ? G.Exp.big_int(whole(f)) : G.Exp.float(f)
@@ -317,7 +317,7 @@ let rec of_js =
       );
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Atom(Nat)) => G.Exp.nat(n)
-    | Some(Atom(SInt)) => G.Exp.sint(n)
+    | Some(Atom(SInt)) => G.Exp.sint(Bigint.to_int_exn(n))
     | _ => G.Exp.big_int(n)
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
@@ -524,7 +524,7 @@ let rec patch =
       | (None, "number", Atom(Float(_))) =>
         G.Exp.float(Js.float_of_number(Js.Unsafe.coerce(v)))
       | (None, "number", Atom(SInt(_))) =>
-        G.Exp.sint(whole(Js.float_of_number(Js.Unsafe.coerce(v))))
+        G.Exp.sint(int_of_float(Js.float_of_number(Js.Unsafe.coerce(v))))
       | _ => of_js(ts, ty, v)
       };
     } else {
