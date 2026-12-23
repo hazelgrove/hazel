@@ -10,8 +10,8 @@ let resolve_pending_probe_cursor:
     Zipper.t
   ) =>
   Zipper.t;
-/* Drops a focus whose call has no sample in a finished run, and resolves
-   focus requests; neither in an edit's own pass, or while the run is
+/* Drops a pin and a focus whose calls have no sample in a finished run, and
+   resolves focus requests; none of it in an edit's own pass, or while the run is
    Unsettled, when the dynamics are not the current program's. */
 let settle:
   (
@@ -23,6 +23,8 @@ let settle:
     Zipper.t
   ) =>
   Zipper.t;
+/* Drops a pin whose call has no sample in these dynamics, which must be a
+   finished run's (see settle). */
 let drop_dead_pin: (~dynamics: Language.Dynamics.Map.t, Zipper.t) => Zipper.t;
 let editor_effects:
   (

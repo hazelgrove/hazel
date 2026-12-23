@@ -367,20 +367,13 @@ let sampled_depth = (~dynamics: Dynamics.Map.t, path: CallStack.t): int => {
   };
 };
 
-/* Drop a pinned call stack once no sample matches it (call site deleted/
- * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
- * auto_focus. Skipped on empty dynamics. */
+/* See THE LIFE OF A PIN, above. A dead pin would darken every probe (⍟). */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
-  SampleFocusPerform.update_pinned_call(z, p =>
-    switch (p) {
-    | Some(stack)
-        when
-          !Id.Map.is_empty(dynamics)
-          && sampled_depth(~dynamics, stack) < List.length(stack) =>
-      None
-    | Some(_)
-    | None => p
-    }
+  SampleFocusPerform.update_pinned_call(
+    z,
+    Option.filter(~f=pinned =>
+      sampled_depth(~dynamics, pinned) == List.length(pinned)
+    ),
   );
 
 /* See THE LIFE OF A FOCUS, above. A call that is gone must also leave the
@@ -440,7 +433,7 @@ let drop_dead_focus =
 };
 
 /* What only the samples of the program as it now is can decide: whether the
- * focus still stands, and focus requests. An edit's own pass runs on the
+ * pin and the focus still stand, and focus requests. An edit's own pass runs on the
  * dynamics from before the edit, so its request waits for a later pass, as it
  * does while the run is Unsettled. */
 let settle =
@@ -458,7 +451,12 @@ let settle =
   switch (is_edited ? Dynamics.Unsettled : run) {
   | Unsettled => z
   | Stopped => resolve(z)
-  | Finished(_) => z |> drop_dead_focus(~dynamics, ~syntax) |> resolve
+  | Finished(_) =>
+    z
+    /* first: under a pin, a dead focus falls back to the pinned call */
+    |> drop_dead_pin(~dynamics)
+    |> drop_dead_focus(~dynamics, ~syntax)
+    |> resolve
   };
 };
 
@@ -474,7 +472,6 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)

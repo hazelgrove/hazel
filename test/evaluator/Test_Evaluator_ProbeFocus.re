@@ -492,6 +492,16 @@ module Live = {
     );
   };
 
+  /* P on the k-th sample of a row: pin the call it was taken in */
+  let pin_enclosing_call = (row, k, t) => {
+    let ed = editor(t);
+    let sample = List.nth_exn(samples_of(ed, probe_on_row(ed, row)), k);
+    switch (Haz3lcore.ProbeProj.enclosing_call_pin(sample)) {
+    | Some(pin) => act(Project(SampleFocus(pin)), t)
+    | None => fail("no enclosing call")
+    };
+  };
+
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
 
@@ -1902,5 +1912,33 @@ f(399)|};
       /* it takes 0.03 s; with a pass for each call of the path, 4 s */
       check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 1.0));
     }),
+    test_case(
+      "A pin ends only with a finished run that has no sample of its call",
+      `Quick,
+      () => {
+        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        let pin_stays = (msg, t) => check(bool, msg, true, pinned(t));
+        /* pin clamp(92), the last call, then edit the first one */
+        let t =
+          Live.load(clamp)
+          |> Live.click(5, 0)
+          |> Live.pin_enclosing_call(5, 0)
+          |> Live.retype(~row=7, ~from=6, ~until=9, "160");
+        /* the run has not come to clamp(92) */
+        let part = Live.stream(~steps=60, t);
+        check(int, "x so far", 1, Live.n_samples(0, part));
+        pin_stays("streaming", part);
+        let t = Live.time_out(part);
+        pin_stays("timed out", t);
+        let t =
+          t |> Live.retype(~row=7, ~from=6, ~until=9, "170") |> Live.finish;
+        pin_stays("finished", t);
+        Live.shows(t, [(0, "92"), (7, "⍟")]);
+        /* clamp(92) deleted */
+        let t = Live.retype(~row=9, ~from=0, ~until=9, "7", t);
+        pin_stays("until the next result", t);
+        check(bool, "then it ends", false, pinned(Live.finish(t)));
+      },
+    ),
   ],
 );
