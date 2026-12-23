@@ -7,10 +7,11 @@
    Anything else is a leaf, printed flat by the Hazel printer, or
    pretty-printed when it is opened.
 
-   Which groups are open: a fit that opens groups breadth-first while the
-   rows stay within the drawer, with the user's toggles on top. Folds are
-   keyed by path into the value ("0.3" is item 3 of item 0) because every
-   run makes fresh ids; a probe's samples share them. */
+   Which groups are open: a fit that goes level by level, left to right,
+   opening each group if all of it still fits in the drawer and skipping
+   any that don't, with the user's toggles on top. Folds are keyed by path
+   into the value ("0.3" is item 3 of item 0) because every run makes
+   fresh ids; a probe's samples share them. */
 
 open Util;
 open Language;
@@ -673,8 +674,9 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
   (o, List.rev(folded^));
 };
 
-/* Opens groups breadth-first, each if the whole of it fits. A group longer
-   than the drawer can only open cut short, down to a count:
+/* Goes level by level, left to right, opening each group if all of it
+   still fits and skipping one that does not to try the next. A group
+   longer than the drawer can only open cut short, down to a count:
    - the root, when it doesn't fit whole: its first items say more than its
      one-line summary;
    - after that, long lists further in, on the rows still free. A record's
