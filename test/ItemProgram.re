@@ -21,6 +21,8 @@ type ty =
   | Part(ty)
   /* `proof_of x == 1 end`, a value named in a type */
   | Proof(string)
+  /* `A + B` */
+  | Ctors(list(string))
 and spec =
   | SType(string, ty)
   | SLet(string, ty)
@@ -46,6 +48,8 @@ type ex =
   | Call(string, ex)
   /* (1, 2) */
   | Two
+  /* `case x | A => 1 | B => 2 end` */
+  | Case(string)
   /* `proof_object x == 1 end` */
   | Proof_object(string)
   /* `of_prop Truth end`, and `of_prop $p end`: a derivation, and one that
@@ -137,6 +141,16 @@ let tokens = (p: t): list(token) => {
       tok(k ++ "?", "?");
       tok(k ++ ")", ")");
     | Proof(x) => proposition(k, "proof_of", x)
+    | Ctors(cs) =>
+      sep(
+        i => {
+          sp(" ");
+          tok(k ++ "+" ++ string_of_int(i), "+");
+          sp(" ");
+        },
+        (i, c) => tok(k ++ "c" ++ string_of_int(i), c),
+        cs,
+      )
     | Sg([]) => tok(k ++ "{", "{}")
     | Sg(specs) =>
       tok(k ++ "{", "{");
@@ -217,6 +231,26 @@ let tokens = (p: t): list(token) => {
       sp(" ");
       tok(k ++ "r", "2");
       tok(k ++ ")", ")");
+    | Case(x) =>
+      tok(k, "case");
+      sp(" ");
+      tok(k ++ "x", x);
+      List.iter(
+        [("A", "1"), ("B", "2")],
+        ~f=((c, value)) => {
+          let k = k ++ c;
+          sp(" ");
+          tok(k ++ "|", "|");
+          sp(" ");
+          tok(k, c);
+          sp(" ");
+          tok(k ++ "=>", "=>");
+          sp(" ");
+          tok(k ++ "e", value);
+        },
+      );
+      sp(" ");
+      tok(k ++ "end", "end");
     | Proof_object(x) => proposition(k, "proof_object", x)
     | Truth => derivation(k, "Truth")
     | Quote(x) => derivation(k, x)
@@ -509,6 +543,7 @@ let rec sig_shape = (~owner, scope: scope, t: ty): option(shape) =>
   | Path(_)
   | Lab(_)
   | Part(_)
+  | Ctors(_)
   | Proof(_) => None
   };
 
@@ -564,7 +599,8 @@ and path_uses = (scope, ms, pick): list((list(hop), int)) => {
 
 let rec ty_uses = (scope: scope, t: ty): list((list(hop), int)) =>
   switch (t) {
-  | Base(_) => []
+  | Base(_)
+  | Ctors(_) => []
   | Name(n) =>
     switch (find(scope.s_types, n)) {
     | Some(uid) => [([Direct], uid)]
@@ -625,6 +661,7 @@ let graph = (p: t): graph => {
     | Lit(_)
     | Two
     | Truth => ([], None)
+    | Case(x)
     | Proof_object(x)
     | Quote(x)
     | Var(x) =>
@@ -938,6 +975,7 @@ let is_signature = (scope: scope, t: ty) =>
   | Path(_)
   | Lab(_)
   | Part(_)
+  | Ctors(_)
   | Proof(_) => false
   };
 
@@ -1012,10 +1050,13 @@ let flip = (t: ty): ty =>
   | Lab(_, t)
   | Part(t) => t
   | Proof(_) => Base("Int")
+  | Ctors(["A", ...cs]) => Ctors(["C", ...cs])
+  | Ctors(_) => Base("Int")
   };
 let flip_lit = (e: ex): ex =>
   switch (e) {
   | Lit("1") => Lit("true")
+  | Case(_)
   | Two
   | Truth
   | Proof_object(_)
@@ -1250,6 +1291,7 @@ let edits = (p: t): list(edit) => {
           | Path(_)
           | Lab(_)
           | Part(_)
+          | Ctors(_)
           | Proof(_) => []
           }
         )
@@ -1259,6 +1301,7 @@ let edits = (p: t): list(edit) => {
       | Let(n, ann, e) =>
         (
           switch (e) {
+          | Case(_)
           | Two
           | Truth
           | Proof_object(_)
@@ -1281,6 +1324,7 @@ let edits = (p: t): list(edit) => {
         @ (
           switch (e) {
           | Body(_) => []
+          | Case(_)
           | Two
           | Truth
           | Proof_object(_)
@@ -1311,6 +1355,7 @@ let edits = (p: t): list(edit) => {
               | Path(_)
               | Lab(_)
               | Part(_)
+              | Ctors(_)
               | Proof(_) => []
               }
             )
@@ -1325,6 +1370,7 @@ let edits = (p: t): list(edit) => {
             | Plus(_)
             | Fun(_)
             | Call(_)
+            | Case(_)
             | Two
             | Truth
             | Proof_object(_)
@@ -1346,6 +1392,7 @@ let edits = (p: t): list(edit) => {
           | Body(_)
           | Fun(_)
           | Call(_)
+          | Case(_)
           | Two
           | Truth
           | Proof_object(_)
@@ -1395,7 +1442,9 @@ let edits = (p: t): list(edit) => {
                 ),
               )
             )
-          | _ => []
+          /* no module beside it, or one that isn't a literal */
+          | Some(_)
+          | None => []
           }
         );
       let out =
@@ -1584,6 +1633,7 @@ let more_choices = (scope: scope): list(node) => {
       ~f=
         fun
         | Var(x) when !String.equal(x, quoted) => Some(x)
+        /* not a name */
         | _ => None,
       vals_in(scope),
     );
@@ -1632,8 +1682,21 @@ let more_choices = (scope: scope): list(node) => {
       ),
     ]
   )
+  /* a type and a module of one name; constructors, whose uses don't name
+     their type */
+  @ [
+    Type("M", Base("Int")),
+    Type("T", Ctors(["A", "B"])),
+    Let("x", None, Lit("A")),
+    Let("x", Some(Name("T")), Lit("A")),
+    /* whether or not there is one: an edit may bring it */
+    Type("U", Name("T")),
+    Let("y", Some(Path(["M"], "T")), Lit("1")),
+    Let("y", Some(Path(["M", "N"], "T")), Lit("1")),
+  ]
   @ List.concat_map(values, ~f=x =>
       [
+        Let("y", None, Case(x)),
         Type("U", Proof(x)),
         Let("f", Some(Proof(x)), Proof_object(x)),
         Let("y", None, Proof_object(x)),
@@ -1664,6 +1727,7 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
       | Plus(_)
       | Fun(_)
       | Call(_)
+      | Case(_)
       | Two
       | Truth
       | Proof_object(_)
@@ -1691,7 +1755,8 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
           | Let(
               x,
               _,
-              Lit(_) | Var(_) | Get(_) | Plus(_) | Call(_) | Two | Quote(_) |
+              Lit(_) | Var(_) | Get(_) | Plus(_) | Call(_) | Two | Case(_) |
+              Quote(_) |
               Proof_object(_),
             ) =>
             Var(x)

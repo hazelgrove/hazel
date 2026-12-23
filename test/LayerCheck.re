@@ -99,7 +99,6 @@ let mark = (m: Mark.t): string => {
     | TypWantModule({ name, typ }) => name ++ " " ++ ty(typ)
     | BadTrivAp(t)
     | BadLivelitModel(t)
-    | BadTheorem(t)
     | TypWantProduct(t) => ty(t)
     | IsLivelitName({ name, exp_t }) => name ++ " " ++ ty(exp_t)
     | Free(x)
@@ -112,7 +111,40 @@ let mark = (m: Mark.t): string => {
     | LabelNotFound(l, ls)
     | InvalidLabel(l, ls) => names([l, ...ls])
     | UnexpectedLabelSort(l) => l
-    | _ => ""
+    | BadTheorem(t)
+    | TypWantConstructorFoundType(t)
+    | DuplicateVar(_, t)
+    | DuplicateLabel(_, t)
+    | TypDuplicateLabels(_, t) => ty(t)
+    | TypFreePathRoot(x)
+    | FreeConstructor(x)
+    | CtrPatMissingArg(x)
+    | TypDuplicateConstructor(x)
+    | TPatShadowsType(x, _) => x
+    /* shown by its kind alone, or a report of syntax the item holds */
+    | BuiltinError(_)
+    | IsBadPartialAp(_)
+    | InexhaustiveMatch(_)
+    | DotOperatorRequiresTuple
+    | TupleExtensionRequiresTuples
+    | ModuleMemberNotFound(_)
+    | SigDuplicateMember(_)
+    | SigLetNotAName
+    | BadLabel(_)
+    | ExplicitNonlabel
+    | TPatNotAVar(_)
+    | TypWantTypeFoundAp
+    | TypWantLabel
+    | ModuleTypeMemberNotFound(_)
+    | TypWantConstructorFoundAp
+    | TypParseFailure
+    | TupleLabelError(_)
+    | IsDeferral(_)
+    | CompareFun(_)
+    | NoMeet(_)
+    | Redundant
+    | ExpectedConstructor
+    | IsMulti => ""
     };
   Mark.Variants.to_name(m) ++ (detail == "" ? "" : "(" ++ detail ++ ")");
 };
@@ -170,7 +202,16 @@ let types = (~same=same_type, a: Info.t, b: Info.t): option(string) => {
       ("pattern expected type", a.ana, b.ana),
     ])
   | (InfoTyp(a), InfoTyp(b)) => first([("written type", a.ty, b.ty)])
-  | _ => None
+  /* of two sorts, reported as that, or of a sort that has no type */
+  | (
+      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoDrv(_) |
+      Secondary(_),
+      _,
+    ) =>
+    None
   };
 };
 
@@ -220,7 +261,11 @@ let rec ctx_differs =
                   ++ Typ.pretty_print(x.typ)
                   ++ " / "
                   ++ Typ.pretty_print(y.typ)
-                | _ => ""
+                | (
+                    VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) |
+                    LivelitEntry(_),
+                    _,
+                  ) => ""
                 }
               ),
             )
@@ -425,7 +470,8 @@ let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
           if (a.cls != b.cls) {
             at(Infos, "class");
           };
-        | _ => ()
+        /* the evaluator reads expressions' infos */
+        | (_, _) => ()
         };
         if (Info.sort_of(want) != Info.sort_of(got)) {
           at(Infos, "sort");

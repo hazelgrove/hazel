@@ -353,6 +353,170 @@ let known_bugs = [
   ),
 ];
 
+/* a known bug that is no difference between two states of a session */
+let still = (title, differs: unit => bool) =>
+  test_case("Known Bug: " ++ title, `Quick, () =>
+    differs() ? skip() : fail(title ++ " is fixed: make it an ordinary test")
+  );
+
+/* what the assistant's edit makes of [src] on Scratch's statics, and on
+   the whole program's; None if it is refused */
+let assistant = (~at_end, src, edit) => {
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root=Exp, src));
+  let z = at_end ? Move.to_end(z) : Move.to_start(z);
+  let on = statics =>
+    switch (
+      Perform.go(
+        ~settings=S.settings.core,
+        ~statics,
+        ~syntax=CachedSyntax.init(~root=Exp, z),
+        ~root=Exp,
+        Structural(edit),
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) =>
+      Some(Printer.of_segment(~holes="?", Zipper.unselect_and_zip(z)))
+    | Error(_) => None
+    };
+  (
+    on(
+      CachedStatics.init_compositional(
+        ~settings=S.settings.core,
+        ~stitch=Fn.id,
+        ~root=Exp,
+        z,
+      ),
+    ),
+    on(
+      CachedStatics.init(
+        ~settings=S.settings.core,
+        ~is_dynamic_term=false,
+        ~stitch=Fn.id,
+        ~root=Exp,
+        z,
+      ),
+    ),
+  );
+};
+
+let other_bugs = {
+  let abc = "let a = 1 in let b = 2 in let c = 3 in a + b + c";
+  [
+    still(
+      "#2939 4a: with the caret in a later item the assistant finds no `a` to edit",
+      () => {
+      let (by_item, whole) =
+        assistant(~at_end=true, abc, Update(Definition, "a", "10"));
+      Option.is_none(by_item) && Option.is_some(whole);
+    }),
+    still(
+      "#2939 4b: the assistant renames `a` to `c`, which a later `c` captures",
+      () => {
+      let (by_item, whole) =
+        assistant(~at_end=false, abc, Update(Pattern, "a", "c"));
+      Option.is_some(by_item) && Option.is_none(whole);
+    }),
+    still("#2937 4: a suggestion accepted and undone looks like code", () => {
+      let z = Zipper.unzip(CorpusUtil.seg_of(~root=Exp, "let x = 1 in\n"));
+      let z =
+        Zipper.set_buffer(
+          Move.to_end(z),
+          ~mode=Parsed,
+          ~content=CorpusUtil.seg_of(~root=Exp, "x + 1"),
+        );
+      S.watched(() => {
+        let s = S.of_zipper(~root=Exp, z);
+        let view = s =>
+          List.filter(S.check(s), ~f=((l, _)) => l == LayerCheck.View);
+        let before = view(s);
+        let s = S.acts([Buffer(Accept)], s);
+        let accepted = view(s);
+        before == []
+        && accepted == []
+        && Option.value_map(S.undo(s), ~default=false, ~f=s => view(s) != []);
+      });
+    }),
+    still(
+      "#2937 5: sparse normalization leaves out the hole an ancestor's empty side needs",
+      () => {
+        let z = Zipper.unzip(CorpusUtil.seg_of(~root=Exp, "let x = 1 in 2"));
+        /* the caret in `= 1 in`, and nothing after the let */
+        let z =
+          S.zipper(
+            S.acts(
+              [
+                Move(
+                  Point(
+                    {
+                      row: 0,
+                      col: 9,
+                    },
+                    None,
+                  ),
+                ),
+              ],
+              S.of_zipper(~root=Exp, z),
+            ),
+          );
+        let bare = {
+          ...z,
+          relatives: {
+            ...z.relatives,
+            ancestors:
+              List.map(z.relatives.ancestors, ~f=((a, (pre, _))) =>
+                (a, (pre, []))
+              ),
+          },
+        };
+        switch (NormalizeCheck.check(Left, bare, Exp)) {
+        | _ => false
+        | exception (Failure(_)) => true
+        };
+      },
+    ),
+    still(
+      "#2937 7: an edit in a module splits the untouched module inside it again",
+      () =>
+      S.watched(() => {
+        let program = (y, z) =>
+          "module A = {\n  module B = {\n    let x = 1\n  };\n  let y = "
+          ++ y
+          ++ "\n} in\nlet z = "
+          ++ z
+          ++ " in\nz";
+        let s =
+          S.write(
+            program("2", "34"),
+            S.load(~root=Exp, program("2", "3")),
+          );
+        let built = Measured.Partition.bodies_built^;
+        let s =
+          S.acts(
+            [
+              Move(
+                Point(
+                  {
+                    row: 4,
+                    col: 11,
+                  },
+                  None,
+                ),
+              ),
+            ],
+            s,
+          );
+        let moved = Measured.Partition.bodies_built^;
+        ignore(S.acts([Insert("5")], s));
+        moved == built && Measured.Partition.bodies_built^ - moved > 1;
+      })
+    ),
+  ];
+};
+
 /* ---- every edit of small programs ---- */
 
 let statics = (~prev=?, ~root, seg) =>
@@ -466,41 +630,54 @@ let every_pair = (~stride, size, ()) => {
 
 /* ---- every way to reach what an edit changes ---- */
 
-/* the pairs there are none of */
+/* the pairs there are none of, or hardly any (counted over 12,000
+   programs) */
 let never = (kind: string, hop: P.hop): bool => {
   let has = substring => String.is_substring(kind, ~substring);
-  /* no use of a name nothing had */
-  has("new name")
+  let is_any = List.exists(~f=has);
   /* nothing refers to a `use` */
-  || has("use")
-  /* uses have what they name above them, so one added here is no use's:
-     trying each edit backwards has deleted names come back */
-  || has("insert type top, a name from below")
-  || has("insert type between, a name from below")
+  has("use")
+  /* few uses wait for a name nothing has yet, and only at the top */
+  || is_any([
+       "insert let new name",
+       "insert type in M, new name",
+       "insert type in M.N, new name",
+     ])
   || (
     switch (hop) {
     /* a type names a module in a path, and a signature by its module */
     | Direct =>
-      has("a name from below")
-      && has("insert type")
-      || List.exists(
-           [
-             "signature",
-             "delete module",
-             "rename module",
-             "insert module",
-             "move down module",
-             "a module, module",
-             "unfinished module",
-           ],
-           ~f=has,
-         )
+      is_any([
+        "signature",
+        "change module",
+        "delete module",
+        "rename module",
+        "insert module",
+        "move down module",
+        "a module, module",
+        "unfinished module",
+        "insert type in M, a name from below",
+        "insert type in M.N, a name from below",
+      ])
+    | Alias =>
+      kind == "change module"
+      || is_any([
+           "move out of a module, let",
+           "insert let a name from below",
+           "insert module new name",
+         ])
+    | Member => has("insert type between, new name")
+    | Deep_member =>
+      is_any(["insert type between, new name", "insert type top, new name"])
     /* the lets inserted are numbers */
-    | Module_alias => has("insert let a name from above")
-    | Alias
-    | Member
-    | Deep_member
-    | Signature
+    | Module_alias =>
+      is_any([
+        "insert let a name from above",
+        "insert type between, new name",
+        "insert type top, new name",
+        "insert module new name",
+      ])
+    | Signature => has("insert module new name")
     | Value => false
     }
   );
@@ -517,23 +694,25 @@ let program = (seed: int): P.t => {
    only save the search */
 let rich = [
   11110,
-  11538,
-  7568,
-  3576,
-  3924,
-  5546,
-  6576,
-  9631,
-  1464,
-  6108,
-  9945,
-  4465,
-  8149,
-  4778,
-  2307,
-  3876,
-  6587,
-  144,
+  7813,
+  1002,
+  10701,
+  5466,
+  2311,
+  3926,
+  577,
+  4621,
+  5012,
+  5852,
+  11683,
+  7149,
+  9043,
+  8275,
+  5641,
+  3169,
+  4077,
+  3257,
+  8238,
 ];
 
 /* each pair of a kind of edit and a way for a use to reach what it changes,
@@ -792,6 +971,7 @@ let long = Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"));
 let tests = (
   "PerItemLaw",
   known_bugs
+  @ other_bugs
   @ [
     test_case(
       "every kind of edit, each way a use reaches it",

@@ -28,7 +28,7 @@ let name =
   | Value_of_member => "#2939 2: a module changed that a value's type `M.T` names; the value's users don't write it (export_delta)"
   | Expected_member => "#2939 3: a type changed that a module's signature expects of a member; the member doesn't write it (tfree_of_item, input_equal)"
   | Renamed_member => "a module's type member renamed: Typ.fast_equal takes `{ type T = Int }` for `{ type U = Int }`"
-  | Left_scope => "an item added or removed above: the type of the program from an item down names a module it has left, or loses one it has not (Typ.leave_scope, given the item below in its old ctx)"
+  | Left_scope => "the type of the program from an item down is as before an edit above it: it names a module it has left, or loses one it has not (summarize reads the ctx, sums_still doesn't compare it)"
   | Moved_binder => "a binder whose name becomes an item of its own, its keyword still an item: the name's info is dropped (merge's owners arm doesn't ask `claimed`)"
   | Operator => "an unknown operator typed between two operands: the item keeps its elaboration as a sequence (head_equal doesn't compare a multi-hole's lexeme)"
   | Proof => "#2939 5: a value changed that an expression in a type names, or in a proof_object (co_ctx)"
@@ -265,6 +265,21 @@ let expected = (holder: DefStatics.item, it: DefStatics.item): list(Typ.t) =>
   | None => []
   };
 
+/* what [from] ([causes]) says of the names [it] reads */
+let reads_of = (~from, it: DefStatics.item): list(bug) => {
+  let read = (~as_path, k) =>
+    from(
+      {
+        in_module: false,
+        in_value: false,
+        as_path,
+      },
+      key(k),
+    );
+  List.concat_map(~f=read(~as_path=false), it.d_free)
+  @ List.concat_map(~f=read(~as_path=true), it.d_tfree);
+};
+
 /* the bugs that explain every difference of [r] ([t]'s), or the first
    infos none does */
 let explain =
@@ -293,18 +308,7 @@ let explain =
         go(Some(it), it.d_members);
         let (seen, now) = (it.d_ctx_seen, ctx_now(it));
         let from = causes(~seen, ~now, ~tainted=tainted^);
-        let read = (~as_path, k) =>
-          from(
-            {
-              in_module: false,
-              in_value: false,
-              as_path,
-            },
-            key(k),
-          );
-        let reads =
-          List.concat_map(~f=read(~as_path=false), it.d_free)
-          @ List.concat_map(~f=read(~as_path=true), it.d_tfree);
+        let reads = reads_of(~from, it);
         /* a type it is checked against, changed at any depth */
         let wanted = {
           let tys =
@@ -337,6 +341,22 @@ let explain =
           )
             ? [Operator] : [];
         let members = all_items(it.d_members);
+        /* a member no info of which differs can still have given the item
+           an old type */
+        let through =
+          List.concat_map(members, ~f=(m: DefStatics.item) =>
+            DefStatics.ctx_stale(m)
+              ? reads_of(
+                  ~from=
+                    causes(
+                      ~seen=m.d_ctx_seen,
+                      ~now=ctx_now(m),
+                      ~tainted=tainted^,
+                    ),
+                  m,
+                )
+              : []
+          );
         let inner =
           List.concat_map(members, ~f=(m: DefStatics.item) =>
             Option.value(
@@ -390,6 +410,7 @@ let explain =
           @ misnamed
           @ reads
           @ wanted
+          @ through
           @ inner
           @ shapes(it.d_node);
         if (bugs != []) {
@@ -412,10 +433,10 @@ let explain =
   /* every other info is right, so the types below are too, and only
      leaving the scope of a module that one of the two names went wrong */
   let all = all_items(t.items);
-  /* its item has the info, and merging lost it */
+  /* a name that is an item, whose own info merging lost */
   let dropped = id =>
     !Id.Map.mem(t.merged, id)
-    && List.exists(all, ~f=it => Id.Map.mem(it.d_map, id));
+    && List.exists(all, ~f=it => Id.equal(it.d_id, id));
   let bugs = List.exists(left^, ~f=dropped) ? [Moved_binder, ...bugs] : bugs;
   left := List.filter(left^, ~f=id => !dropped(id));
   let left_scope = {
@@ -443,7 +464,9 @@ let explain =
     && List.for_all(r.at, ~f=((layer, id)) =>
          !List.mem(left^, id, ~equal=Id.equal) || layer == LayerCheck.Types
        )
-    && List.for_all(left^, ~f=id => is_root(id) && names_one(id));
+    && List.for_all(left^, ~f=is_root)
+    /* those above it have its type */
+    && List.exists(left^, ~f=names_one);
   };
   let bugs = left_scope ? [Left_scope, ...bugs] : bugs;
   let rest = bugs == [] ? left^ : List.filter(left^, ~f=id => !is_root(id));
