@@ -166,17 +166,14 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-/* A module's missing or extra members are its first error, and the Module
-   arm in Statics can mark the module with missing and extra members both
-   and with a member that doesn't fit its signature. The marks reported
-   after the first: the extra members after the missing ones, then the
-   mismatch. */
+/* A module's missing members are its first error, and the Module arm in
+   Statics can mark the module with missing members and with a member that
+   doesn't fit its signature. The marks reported after the first: the
+   mismatch. (Extra members are no error since part 2: a coercion site seals
+   them away.) */
 let beside_members = (marks: list(t)): list(t) =>
   Option.value_map(highest(marks), ~default=[], ~f=m =>
     if (is_modulemissingmembers(m)) {
-      List.filter(marks, ~f=is_moduleextramembers)
-      @ List.filter(marks, ~f=is_expectationmismatch);
-    } else if (is_moduleextramembers(m)) {
       List.filter(marks, ~f=is_expectationmismatch);
     } else {
       [];
