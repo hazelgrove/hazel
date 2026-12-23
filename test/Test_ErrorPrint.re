@@ -239,7 +239,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
+          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
         )
       ),
       test_case(

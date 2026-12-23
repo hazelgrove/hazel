@@ -2013,7 +2013,7 @@ let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
 /* Reuse gates on term equality, which compares floats by bits, so
  * replacing the literal `from` with `to_` (same ids) must not reuse the stale
  * result, and the incremental run must agree with a fresh one. `1e-9` and
- * `2e-9` both print as 0.000000 under "%f"; `0.0` and `-0.0` are equal under
+ * `2e-9` are close but not equal; `0.0` and `-0.0` are equal under
  * polymorphic equality, which `Statics.mk`'s memo key would otherwise use. */
 let float_literal_edit_test = (~from: float, ~to_: float) =>
   test_case(

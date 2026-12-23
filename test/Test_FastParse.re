@@ -146,6 +146,21 @@ let tests = (
     ),
     verbatim("hole", "let x = ? in x"),
     test_case(
+      "float spellings match by the float they spell",
+      `Quick,
+      () => {
+        let matches = (expected, a, b) =>
+          check(
+            bool,
+            a ++ " and " ++ b,
+            expected,
+            FastParse.float_equal_toks(a, b),
+          );
+        matches(true, "400.000", "400.0");
+        matches(false, "-0.0", "0.0");
+      },
+    ),
+    test_case(
       "? lands as explicit tile, \xc2\xbf as Grout",
       `Quick,
       () => {
@@ -265,14 +280,25 @@ let tests = (
       "at a Mod root the typing parser still splits after a member's `;`",
       `Quick,
       () => {
-        let split_after = txt =>
-          Parser.is_split_point(
-            ~root=Mod,
-            " ",
-            Option.value_exn(Parser.to_zipper(~root=Mod, txt)),
-          );
-        check(bool, "after `;`", true, split_after("let a = 1; "));
-        check(bool, "in a definition", false, split_after("let a = 1 + "));
+        let settled = txt =>
+          Parser.to_zipper(~root=Mod, txt)
+          |> Option.value_exn
+          |> Parser.split_settled(~root=Mod)
+          |> Option.map(~f=((seg, _)) =>
+               Printer.of_segment(~holes="?", ~refractors=[], seg)
+             );
+        check(
+          option(string),
+          "after `;`",
+          Some("let a = 1;"),
+          settled("let a = 1; "),
+        );
+        check(
+          option(string),
+          "in a definition",
+          None,
+          settled("let a = 1 + "),
+        );
       },
     ),
     delims_typed_in(

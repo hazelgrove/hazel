@@ -24,8 +24,8 @@ let check_label:
   list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
-/* Whether [ana] is a product that says of some entry which label it has, or with
-   `_` that it has none */
+/* Whether [ana] says of an entry of some tuple in it which label it has, or that
+   it has none: its own, one in it, or one of a list or a function */
 let asks_for_labels: (Ctx.t, Typ.t) => bool;
 /* The labels a tuple with these entries, analyzed against [ana], may have, if
    they are known; None when an open entry of [ana] may take them, or [ana] is
@@ -72,27 +72,28 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
+/* The type of a tuple's entry that is written without a label, given its value
+   and that value's type. It has none when the program runs either, so none may
+   be expected of it, unless it is a hole, which may be filled with one. */
+let type_of_unlabeled: (Exp.t, Typ.t) => TupleEntry.t(Typ.t);
+
 type partial_application = {
-  /* The arguments and deferrals, each with the field of the function it goes
-     to: in the order written if all have names, and else in the function's.
-     They have the labels they are inferred to have, but for what `left` says. */
+  /* The function's fields, each with the argument or deferral that goes there,
+     labeled as it is inferred to be. A deferral has the number of the argument it
+     takes. */
   placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
   /* The type of the rest: the deferrals in the order written, each with its
      parameter's name. f(c=_, 2, _) of (a=Int, b=Int, c=Int) takes
      (c=Int, b=Int). */
   left: Typ.t,
-  /* Whether it is a tuple of one label */
-  is_labeled_alone: bool,
-  /* Whether `left` cannot say where its entries go, so that the application is
-     wrong: f(_=_, _, _, 5) of (a=Int, b=Int, Int, c=Int) has the first of them
-     go to the third parameter. */
-  is_out_of_order: bool,
+  /* What the rest is cast to when it comes: `left`, but a single argument is put
+     into the tuple of its label also where `left` has none. */
+  takes: Typ.t,
 };
 /* The partial application of a function with these fields, where `ana` is
    expected. The rest has no labels where a function of arguments without labels
-   is expected, unless they are needed to say where the arguments go. Nor have
-   several deferrals without a label where one in the rest could move an argument
-   given before, as c would move 2 from b to a in f(_, 2, _)(c=1, 3). */
+   is expected. An argument given has its place, whatever labels the rest has:
+   in f(_, 2, _)(c=1, 3), 2 is b, c is 1 and a is 3. */
 let partial_application:
   (
     Ctx.t,
@@ -101,18 +102,10 @@ let partial_application:
     list(TupleEntry.t(Exp.t))
   ) =>
   partial_application;
-/* Its elaboration, given those of the function and of the placed arguments */
-let elab_partial_application:
-  (
-    Ctx.t,
-    ~ana: Typ.t,
-    ~annotation: IdTagged.IdTag.t,
-    ~ty_out: Typ.t,
-    partial_application,
-    Exp.t,
-    list(TupleEntry.t(Exp.t))
-  ) =>
-  Exp.t;
+/* Its elaboration, cast to its own type, so that the rest is cast to that
+   wherever it comes from. No other cast takes this one off. */
+let ascribe_partial_application:
+  (Ctx.t, ~ty_out: Typ.t, partial_application, Exp.t) => Exp.t;
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

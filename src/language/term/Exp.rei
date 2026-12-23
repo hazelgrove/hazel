@@ -74,8 +74,12 @@ let is_fun: t => bool;
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
-/* Whether it takes its argument in a tuple with its label */
-let is_labeled_deferral: t => bool;
+/* Which of the arguments left it takes; None if it is no deferral or is not
+   numbered */
+let deferral_number: t => option(int);
+/* The arguments of a partial application with a number for each deferral: in the
+   order they are in, unless they have theirs */
+let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;

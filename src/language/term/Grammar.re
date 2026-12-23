@@ -10,9 +10,8 @@ type projector_data = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type deferral_position_t =
   | InAp
-  /* Only in elaborations: the one argument left by a partial application, which
-     comes in a tuple with its label */
-  | InApLabeled
+  /* Only in elaborations: it takes this one of the arguments left */
+  | InApNth(int)
   | OutsideAp;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -59,7 +58,7 @@ and exp_term('a) =
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
      this field is None.*/
   | Constructor(string, option(option(typ_t('a))))
-  | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t field is only used to display types in results
+  | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t is the input's type, for display and for the cast of an argument that lacks its labels
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
   | Tuple(list(tuple_entry('a, exp_t('a))))
   /* A backtick label used as a value, e.g. an argument to select_labels */

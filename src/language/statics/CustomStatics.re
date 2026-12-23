@@ -636,22 +636,8 @@ let group_by_label_statics =
   );
 };
 
-/* Whether an entry of the tuple written for to_lvs has no label. It has none
-   when the program runs either, whatever its value is: a type may leave the
-   label open only of a tuple that is not written here. A hole is yet to be
-   written. */
-let lacks_a_label = (entries: list(TupleEntry.t(Exp.t))): bool =>
-  List.exists(entries, ~f=entry =>
-    switch (
-      TupleEntry.label_status(entry),
-      Exp.strip_wrappers(TupleEntry.value(entry)).term,
-    ) {
-    | (NoLabel, EmptyHole) =>
-      Option.is_none(TupleEntry.unlabeled_value(entry))
-    | (NoLabel, _) => true
-    | (Named(_) | UnknownLabel, _) => false
-    }
-  );
+/* The entries' labels, where known, and types; None if one has no label */
+let entries_with_labels = Util.OptUtil.traverse(Typ.match_tup_optional_label);
 
 let to_lvs_statics =
     (
@@ -670,13 +656,7 @@ let to_lvs_statics =
 
   switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
   | Entries(entries) =>
-    let entries =
-      switch (Exp.strip_wrappers(arg).term) {
-      | Tuple(written) when lacks_a_label(written) => None
-      /* a tuple whose entries' labels its type says */
-      | _ => Util.OptUtil.traverse(Typ.match_tup_optional_label, entries)
-      };
-    switch (entries) {
+    switch (entries_with_labels(entries)) {
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
       let joined_typ =
@@ -706,7 +686,7 @@ let to_lvs_statics =
         ~marks=[BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))],
         m,
       )
-    };
+    }
   | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
   | NoTuple =>
     add(
@@ -777,44 +757,52 @@ let custom_statics_deferred_ap =
   let args_elabs =
     List.map(~f=(info: Info.exp) => info.elab_term, args_info);
 
-  /* What is known of the function's parameters; None if that says nothing of
-     the rest */
+  let written =
+    takes_positional_arguments(kind)
+      ? List.map(args, ~f=arg => Grammar.Unlabeled(arg)) : entries;
+  /* What is known of the function's parameters */
   let fields =
-    switch (kind, args) {
-    | (GroupByLabel, [_, _]) =>
-      Some([
+    switch (kind, written) {
+    | (GroupByLabel, [_, _]) => [
         Grammar.Unlabeled(List(unknown) |> Typ.temp),
         Typ.closed_if(true, Unlabeled(unknown)),
-      ])
-    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
-      Some(List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)))
-    | (ToLvs | OmitAllLabels, [_])
+      ]
+    /* A single one with a label is the tuple */
+    | (ToLvs | OmitAllLabels, [entry]) => [
+        TupleEntry.map(_ => unknown, entry),
+      ]
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._])
     | (GroupByLabel, [] | [_] | [_, _, _, ..._])
-    | (ProjectLabels | SelectLabels | OmitLabels, _) => None
+    | (ProjectLabels | SelectLabels | OmitLabels, _) =>
+      List.map(written, ~f=_ => Grammar.Unlabeled(unknown))
     };
-  let partial =
-    Option.map(fields, ~f=fields =>
-      LabeledTupleStaticsHelpers.partial_application(
-        ctx,
-        ~ana,
-        fields,
-        entries,
-      )
+  /* The types of the entries of the whole tuple */
+  let entry_tys =
+    List.map(entries, ~f=entry =>
+      switch (entry) {
+      | Unlabeled(e) =>
+        LabeledTupleStaticsHelpers.type_of_unlabeled(e, unknown)
+      | Labeled(_) => TupleEntry.map(_ => unknown, entry)
+      }
     );
-  let ty_in = Option.value_map(partial, ~default=unknown, ~f=p => p.left);
+  let partial =
+    LabeledTupleStaticsHelpers.partial_application(
+      ctx,
+      ~ana,
+      fields,
+      written,
+    );
 
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
       let (_, m) =
         labels_to_info_map((module S), ~ctx, [label, ...labels], m);
-      (Arrow(unknown, unknown) |> Typ.temp, [], m);
+      (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      (Arrow(ty_in, unknown) |> Typ.temp, [], m);
-
-    | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
+      (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 
     // Arity error cases
     | (ProjectLabels | SelectLabels | OmitLabels, [] | [_]) => (
@@ -828,11 +816,11 @@ let custom_statics_deferred_ap =
         m,
       )
 
-    // to_lvs and omit_all_labels with the wrong arity
-    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) => (
-        Arrow(ty_in, unknown) |> Typ.temp,
-        switch (kind) {
-        | ToLvs when lacks_a_label(entries) => [
+    | (ToLvs | OmitAllLabels, _) => (
+        Arrow(partial.left, unknown) |> Typ.temp,
+        switch (kind, entries) {
+        | (ToLvs, [] | [_, _, ..._])
+            when Option.is_none(entries_with_labels(entry_tys)) => [
             Mark.BuiltinError(
               ToLvsMissingLabelsOnTuple(
                 snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
@@ -846,7 +834,7 @@ let custom_statics_deferred_ap =
     };
   let elab_entries =
     TupleEntry.with_values(
-      entries,
+      List.map(partial.placed, ~f=snd),
       takes_positional_arguments(kind)
         ? keep_malformed_labels(args, args_elabs) : args_elabs,
     );
@@ -854,22 +842,15 @@ let custom_statics_deferred_ap =
   let (info, elab, m) =
     S.add(
       ~elab_term=
-        switch (partial) {
-        | Some(partial) =>
-          LabeledTupleStaticsHelpers.elab_partial_application(
-            ctx,
-            ~ana,
-            ~annotation,
-            ~ty_out=unknown,
-            partial,
-            fn_info.elab_term,
-            elab_entries,
-          )
-        | None => {
+        LabeledTupleStaticsHelpers.ascribe_partial_application(
+          ctx,
+          ~ty_out=unknown,
+          partial,
+          {
             term: DeferredAp(fn_info.elab_term, elab_entries),
             annotation,
-          }
-        },
+          },
+        ),
       ~elab_syn_ty,
       ~marks,
       ~co_ctx=

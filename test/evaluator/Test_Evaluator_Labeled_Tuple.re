@@ -219,7 +219,7 @@ let singleton_lift_tests = [
   evaluates(
     "A single deferral makes the argument a full application would have",
     [
-      ("1", "let f = fun (_=x : Int) -> x in f(_=_)(1)"),
+      ("1", "let f = fun (_=x : Int) -> x in f(_=_)(_=1)"),
       ("1", "let f = fun (a=x : Int) -> x in f(_)(1)"),
       ("1", "let f = fun (a=x : Int) -> x in f(a=_)(1)"),
       ("2", "let f = fun (x : Int) -> x + 1 in f(_)(1)"),

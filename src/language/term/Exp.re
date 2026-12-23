@@ -586,12 +586,32 @@ let is_deferral = (e: t) => {
   };
 };
 
-let is_labeled_deferral = (e: t) => {
+let deferral_number = (e: t): option(int) =>
   switch (e.term) {
-  | Deferral(InApLabeled) => true
-  | _ => false
+  | Deferral(InApNth(n)) => Some(n)
+  /* no numbered deferral */
+  | _ => None
   };
-};
+
+let number_deferrals =
+    (args: list(TupleEntry.t(t))): list(TupleEntry.t(t)) =>
+  List.folding_map(args, ~init=0, ~f=(n, arg) =>
+    switch (TupleEntry.value(arg).term) {
+    | Deferral(InAp | OutsideAp) => (
+        n + 1,
+        TupleEntry.map(
+          (e: t) =>
+            {
+              ...e,
+              term: (Deferral(InApNth(n)): term),
+            },
+          arg,
+        ),
+      )
+    /* It has a number, or is an argument. */
+    | _ => (n, arg)
+    }
+  );
 
 let rec get_num_of_functions = (e: t) =>
   if (is_fun(e)) {

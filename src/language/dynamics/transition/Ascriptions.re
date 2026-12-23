@@ -241,8 +241,12 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | Constructor(name, _)
   | Ap(_, { term: Constructor(name, _), _ }, _) =>
     !String.is_prefix(name, ~prefix="$")
-  | Asc(_) => is_cast_callable(d)
-  /* a function's closure goes into the tuple whole */
+  /* a function goes into the tuple whole, with its closure and with its own type,
+     which a constructor and a partial application have */
+  | Asc(fn, _) =>
+    is_cast_callable(d)
+    || Option.is_some(cast_function(d))
+    && is_value_of_field(field, fn)
   | Closure(_, d) => is_value_of_field(field, d)
   | Invalid(_)
   | EmptyHole
@@ -294,6 +298,35 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   | None => false
   };
 
+let rec input_type = (fn: DHExp.t): option(Typ.t) =>
+  switch (DHExp.term_of(fn)) {
+  | Closure(_, fn) => input_type(fn)
+  | Fun(_, _, ty, _) => ty
+  /* Nothing else has its own type with it. */
+  | _ => None
+  };
+
+/* The argument `d` of a call that is stuck, cast to what `fn` takes, if that
+   has a label that d lacks: the cast puts a value into a tuple of one label, and
+   else it fails and shows the labels. Not a second cast, nor one for a tuple of
+   one entry, which only has another label. */
+let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
+  let* has =
+    switch (DHExp.term_of(d)) {
+    | Asc(_)
+    | Tuple([_]) => None
+    /* The call waits for that label. */
+    | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
+    | Tuple(es) => Some(List.filter_map(es, ~f=TupleEntry.known_label_name))
+    /* no tuple yet */
+    | _ => Some([])
+    };
+  let* ty = input_type(fn);
+  let* asked = LabeledTupleStaticsHelpers.labels_of_ana(Ctx.empty, ty);
+  List.for_all(asked, ~f=List.mem(has, ~equal=String.equal))
+    ? None : Some(Asc(d, ty) |> DHExp.fresh);
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -325,8 +358,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let* _ = unroll(t');
       /* The inner one may be stuck on a label hole, and the outer one must not
          undo that. The types meet as they are written, as two recursive ones
-         meet at a recursive one. */
-      let* met = Typ.meet(~labels_known=true, Ctx.empty, t, t');
+         meet at a recursive one. Two that are the same are one, also with a
+         label hole. */
+      let* met =
+        Typ.fast_equal(t, t')
+          ? Some(t) : Typ.meet(~labels_known=true, Ctx.empty, t, t');
       /* Nor may it undo that no value is lifted at a recursive type (below).
          At what the two meet at, one would be, so the inner one goes first:
          the outer one is for the tuple it gives, or waits as long as it is

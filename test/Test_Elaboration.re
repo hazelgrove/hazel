@@ -248,9 +248,12 @@ module PlainTests = {
     alco_check(
       "string_sub(\"hello\", 1, _)",
       Exp.(
-        deferred_ap(
-          var("string_sub"),
-          [string("hello"), int(1), deferral(InAp)],
+        asc(
+          deferred_ap(
+            var("string_sub"),
+            [string("hello"), int(1), deferral(InApNth(0))],
+          ),
+          Typ.(arrow(int(), string())),
         )
       ),
       dhexp_of_uexp(
@@ -269,9 +272,12 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            var("string_sub"),
-            [string("hello"), int(1), deferral(InAp)],
+          asc(
+            deferred_ap(
+              var("string_sub"),
+              [string("hello"), int(1), deferral(InApNth(0))],
+            ),
+            Typ.(arrow(int(), string())),
           ),
           int(2),
         )
@@ -296,9 +302,17 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InAp), deferral(InAp), int(3)],
+          asc(
+            deferred_ap(
+              empty_hole(),
+              [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
+            ),
+            Typ.(
+              arrow(
+                prod([unknown(Internal), unknown(Internal)]),
+                unknown(Internal),
+              )
+            ),
           ),
           tuple([float(1.), bool(true)]),
         )
@@ -1060,6 +1074,17 @@ in 1|},
       ~name="Elaboration does not crash on any form",
       ~count=1000,
       QCheck_Util.arb_exp_full(),
+    ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
+    test_case(
+      "A quoted label in a refutable let pattern elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
     ),
   ];
 };

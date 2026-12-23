@@ -31,7 +31,6 @@ let ordered = (): list(Mark.t) => [
   BadLabel(hole_any()),
   InvalidLabel("b", ["a"]),
   UnexpectedLabelSort("a"),
-  LateLabel("a"),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
   TypParseFailure,

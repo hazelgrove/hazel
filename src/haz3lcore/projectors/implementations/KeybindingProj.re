@@ -195,14 +195,14 @@ module M: Projector = {
      focus, so the widget never receives the keydown that stops recording nor
      the blur that ends it — recording would start on click and never clear. */
   let focus_element = (id: Id.t) =>
-    switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
+    switch (JsUtil.get_elem_in_selected_cell(Id.cls(id))) {
     | Some(el) => el##focus
     | None => ()
     };
 
   let focusable =
     Focusable.{
-      pointer: Some(focus_element),
+      pointer: Some(FocusEffect.schedule),
       keyboard: Some((id, _d: Direction.t) => focus_element(id)),
     };
 
@@ -218,7 +218,7 @@ module M: Projector = {
   let blur = info =>
     Effect.of_sync_fun(
       () =>
-        switch (JsUtil.get_elem_by_id_opt(Id.cls(info.id))) {
+        switch (JsUtil.get_elem_in_selected_cell(Id.cls(info.id))) {
         | Some(el) => el##blur
         | None => ()
         },
