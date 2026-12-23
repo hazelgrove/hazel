@@ -2053,8 +2053,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
-    | Splice(t) =>
-      weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
+    | Splice(t) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t)
     | Var(x) =>
       switch (Ctx.lookup_alias(ctx, x)) {
       | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)

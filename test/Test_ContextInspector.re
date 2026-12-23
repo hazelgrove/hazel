@@ -66,7 +66,7 @@ let contains = (hay: string, needle: string): bool => {
 let name_of = (e: Ctx.entry): string =>
   switch (e) {
   | VarEntry({ name, _ })
-  | ConstructorEntry({ name, _ }) => name
+  | ConstructorEntry({ name, _ }) => TyVar.written(name)
   | TVarEntry({ name, _ }) => TyVar.written(name)
   | LivelitEntry({ name, _ }) => "^" ++ name
   };

@@ -295,7 +295,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       ~sep=":",
       entry,
       typ,
-    )
+    );
   | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     /* an alias, with what it stands for */
     typ_entry_view(

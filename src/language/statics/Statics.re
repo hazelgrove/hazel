@@ -48,7 +48,6 @@ let exp_code_typ: Lazy.t(Typ.t) =
     )
   );
 
-
 /* `let p = def`, analyzed before the scope it binds over: see
    [uexp_to_info_map]'s `let_binding`. */
 type let_binding = {
@@ -633,33 +632,33 @@ and uexp_to_info_map =
     };
     let (def, def_elab, def_ty, m) =
       if (!is_rec) {
-      /* A livelit definition is analyzed ONCE, against the `Livelit`
-         signature with its own Model, Action and Expansion made
-         manifest (UserLivelit.livelit_ana_ty). That pass is the
-         authoritative one: analyzing rather than synthesizing puts
-         every member where the ordinary type machinery can check it,
-         which is what makes a mismatched member an ordinary
-         inconsistency at the expression rather than a livelit-specific
-         mark on the whole definition -- and what puts the `expand`
-         sum's constructors in scope, so a definition needs no type
-         member of its own to name them.
+        /* A livelit definition is analyzed ONCE, against the `Livelit`
+           signature with its own Model, Action and Expansion made
+           manifest (UserLivelit.livelit_ana_ty). That pass is the
+           authoritative one: analyzing rather than synthesizing puts
+           every member where the ordinary type machinery can check it,
+           which is what makes a mismatched member an ordinary
+           inconsistency at the expression rather than a livelit-specific
+           mark on the whole definition -- and what puts the `expand`
+           sum's constructors in scope, so a definition needs no type
+           member of its own to name them.
 
-         Realized rather than as-written because the signature declares
-         those three ABSTRACT, and analyzing against it directly would
-         seal them: a use of ^name must keep synthesizing Expansion
-         concretely for clients to reason about.
+           Realized rather than as-written because the signature declares
+           those three ABSTRACT, and analyzing against it directly would
+           seal them: a use of ^name must keep synthesizing Expansion
+           concretely for clients to reason about.
 
-         The signature is read from the definition's SYNTAX: its type
-         members are normalized in ctx (UserLivelit.module_type_members
-         never reads the statics map for them), and whether it is a
-         livelit at all is a matter of its shape and member names. So
-         it is the same before any pass as after one, and there is no
-         synthesizing first pass to learn it from. That first pass
-         used to run anyway, doubling the cost of every livelit
-         definition -- ~1.3 s of a playground slide's ~4 s (profiled,
-         2026-10-05). A definition too broken to realize still gets
-         the ordinary synthesizing pass, whose marks are then what the
-         author gets. */
+           The signature is read from the definition's SYNTAX: its type
+           members are normalized in ctx (UserLivelit.module_type_members
+           never reads the statics map for them), and whether it is a
+           livelit at all is a matter of its shape and member names. So
+           it is the same before any pass as after one, and there is no
+           synthesizing first pass to learn it from. That first pass
+           used to run anyway, doubling the cost of every livelit
+           definition -- ~1.3 s of a playground slide's ~4 s (profiled,
+           2026-10-05). A definition too broken to realize still gets
+           the ordinary synthesizing pass, whose marks are then what the
+           author gets. */
         let livelit_sig =
           switch (UserLivelit.binder_name(p)) {
           | None => None
@@ -836,10 +835,7 @@ and uexp_to_info_map =
         /* A definition with a bad member type is still bound, so its
            uses resolve and get their own check. */
         switch (ll) {
-        | Some(ll) => (
-            Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)),
-            marks,
-          )
+        | Some(ll) => (Ctx.extend(ctx_scope, Ctx.LivelitEntry(ll)), marks)
         | None => (ctx_scope, marks)
         };
       | (None, _) => (ctx_scope, [])
@@ -885,9 +881,7 @@ and uexp_to_info_map =
           declared(ll)
             ? Ctx.extend(
                 c,
-                Ctx.LivelitEntry(
-                  UserLivelit.requalify(~module_name, ll),
-                ),
+                Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
               )
             : c
         );
@@ -929,18 +923,18 @@ and uexp_to_info_map =
     let marks =
       b.livelit_marks
       @ (
-      if (Coverage.Constraint.is_irrefutable(p_constraint)) {
-        [];
-      } else {
-        let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-          Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
-        switch (exhaustiveness) {
-        | Exhaustive => []
-        | Inexhaustive(unseen_pattern) => [
-            Mark.InexhaustiveMatch([], unseen_pattern),
-          ]
-        };
-      }
+        if (Coverage.Constraint.is_irrefutable(p_constraint)) {
+          [];
+        } else {
+          let Coverage.CheckMatrix.{ exhaustiveness, _ } =
+            Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
+          switch (exhaustiveness) {
+          | Exhaustive => []
+          | Inexhaustive(unseen_pattern) => [
+              Mark.InexhaustiveMatch([], unseen_pattern),
+            ]
+          };
+        }
       );
     let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, b.p);
     let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
@@ -2364,7 +2358,10 @@ and uexp_to_info_map =
         add(
           ~cls?,
           ~elab_term=
-            Option.value(elab_term, ~default=Dot(e1_elab, elab_e2) |> rewrap),
+            Option.value(
+              elab_term,
+              ~default=Dot(e1_elab, elab_e2) |> rewrap,
+            ),
           ~elab_syn_ty,
           ~marks,
           ~message?,
@@ -2693,8 +2690,7 @@ and uexp_to_info_map =
             unquotes^,
             ~init=([], [], m),
             ~f=((infos, elabs, m), e) => {
-              let (info, elab, m) =
-                go(~ana=Lazy.force(exp_code_typ), e, m);
+              let (info, elab, m) = go(~ana=Lazy.force(exp_code_typ), e, m);
               (infos @ [info], elabs @ [elab], m);
             },
           );
@@ -2764,8 +2760,7 @@ and uexp_to_info_map =
       )
     | Unquote(e) =>
       let unquote_case = (e: Exp.t) => {
-        let (e, e_elab, m) =
-          go(~ana=Lazy.force(exp_code_typ), e, m);
+        let (e, e_elab, m) = go(~ana=Lazy.force(exp_code_typ), e, m);
         add(
           ~elab_term=Unquote(e_elab) |> rewrap,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -4487,7 +4482,7 @@ and uexp_to_info_map =
               probe_targets: SubexpProbeTargets.empty,
             },
             m,
-          )
+          );
         | [item, ...rest] =>
           let go_rest = (~ctx, m) =>
             go_items(~ctx, ~index=index + 1, rest, m);
@@ -5836,8 +5831,10 @@ and upat_to_info_map =
           ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
           Ctx.lookup_ctr(ctx, ctr),
         ) {
-        | (Some(ana_ty), _) => Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, ana_ty))
-        | (_, Some({ typ, _ })) => Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, typ))
+        | (Some(ana_ty), _) =>
+          Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, ana_ty))
+        | (_, Some({ typ, _ })) =>
+          Some(ConstructorStaticsHelpers.normalize_ctr_type(ctx, typ))
         | (None, None) => None
         };
       add(
@@ -5928,7 +5925,12 @@ and upat_to_info_map =
           ? mark_misfit_ascription(ctx, ~ann=ann_info.user_term, ~ana, m)
           : (false, m);
       add(
-        ~elab_term=Asc(p_elab, ConstructorStaticsHelpers.normalize_ctr_type(ctx, ann_ty)) |> rewrap,
+        ~elab_term=
+          Asc(
+            p_elab,
+            ConstructorStaticsHelpers.normalize_ctr_type(ctx, ann_ty),
+          )
+          |> rewrap,
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,

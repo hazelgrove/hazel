@@ -197,8 +197,7 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     };
   switch (return_type_name) {
   | _ when returns_builtin_path || returns_builtin_cmd => ty
-  | Some(name)
-      when builtin_alias_named(ctx, name) => ty
+  | Some(name) when builtin_alias_named(ctx, name) => ty
   | _ =>
     let compacted = compact_builtin_recs(ctx, ty);
     if (!phys_equal(compacted, ty)) {

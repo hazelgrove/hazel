@@ -232,7 +232,11 @@ let realized_livelit_sig =
       /* Every member stands alone now, so the items are closed as they are. */
       Some(
         Typ.temp(
-          Sig(Closed(ClosedSig.of_items(List.map(members, ~f=Sig.item_of_member)))),
+          Sig(
+            Closed(
+              ClosedSig.of_items(List.map(members, ~f=Sig.item_of_member)),
+            ),
+          ),
         ),
       );
     | _ => None
@@ -249,12 +253,12 @@ let module_type_members =
     (~ctx: Ctx.t, items: list(TermBase.Mod.t)): list((string, Typ.t)) => {
   let (ctx_end, members) =
     List.fold_left(
-      items,
-      ~init=(ctx, []),
-      ~f=((ctx, acc), item: TermBase.Mod.t) =>
+      items, ~init=(ctx, []), ~f=((ctx, acc), item: TermBase.Mod.t) =>
       switch (item.term) {
-      | ModType({ term: Var(name), _ } as tp, ty) when !Ctx.is_base_typ(name) =>
-        let (ctx_self, name, bound) = Typ.bind_tvar(ctx, ~name, tp, Abstract);
+      | ModType({ term: Var(name), _ } as tp, ty)
+          when !Ctx.is_base_typ(name) =>
+        let (ctx_self, name, bound) =
+          Typ.bind_tvar(ctx, ~name, tp, Abstract);
         let ty_def =
           Typ.alias_def(ctx, bound, Typ.resolve_vars(ctx_self, ty))
           |> Typ.unbound_to_unknown(ctx);
