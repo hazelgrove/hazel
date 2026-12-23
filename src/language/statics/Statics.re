@@ -1935,6 +1935,13 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          /* What the callee takes for of its parameter's type is of it: a function
+             casts what its pattern says, but a constructor holds its argument
+             as it is, by whatever name it is called. */
+          let arg_elab =
+            Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
+              ? arg_elab
+              : ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in));
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
