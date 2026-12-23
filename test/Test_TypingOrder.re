@@ -1008,7 +1008,6 @@ let known_exceptions: list(exception_) = [
     covers: definition_with_in_as_item,
     examples: [
       example(
-        ~entry=Pasted,
         node(
           E,
           "{%m}",
@@ -1026,8 +1025,8 @@ let known_exceptions: list(exception_) = [
             ),
           ],
         ),
-        ["", "{type t = a in 1}"],
-        [1, 2],
+        ["{", "ty", "pe t = a in 1}"],
+        [3, 1, 2],
       ),
     ],
   },
@@ -1306,7 +1305,14 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
   whole(read)
   && whole(read_whole(before))
   && List.equal(String.equal, tokens_in(seg), tokens_in(read))
-  && FastParse.reads_as_typed(seg)
+  && FastParse.reads_as_typed(
+       ~place={
+         local: Exp,
+         parent: Exp,
+         in_case: lazy(false),
+       },
+       seg,
+     )
   && !may
   && Option.is_some(difference(text, read, z));
 };
@@ -1719,6 +1725,13 @@ let in_any_order = [
   entered_case(~entry=Pasted, ["of_prop ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
+  /* 2888/F42: and one that is a type's. */
+  entered_case(~entry=Pasted, ["", "1 : proof_of"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "type t = proof_of in 1"], [1, 2]),
+  /* A sort that the fast parser gives an operator, and typing does not. */
+  entered_case(~entry=Pasted, ["", "(1 : A + B)"], [1, 2]),
+  /* 2888/F43 */
+  entered_case(~entry=Pasted, ["", "1 : { let x : Int; type t }"], [1, 2]),
 ];
 
 let typed_last_case = pieces =>

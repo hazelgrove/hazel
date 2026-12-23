@@ -3,69 +3,28 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
-/* Get the form label a token expands into, and the direction
- * that expansion should happen in. This is rightwards for leading
- * expanding delimiters, leftwards for trailing delimiters. This
- * is mostly a wrapper around Form.Expansion; the additional logic
- * here handles special cases of context-dependent expansion. */
-let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
-  let before_case_shard = (z: t): bool =>
-    List.exists(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile({ shards: [0], _ } as t) when Tile.is_case(t) => true
-          | _ => false
-          },
-      z.relatives.siblings |> fst,
-    );
-  let inside_case = (z: t): bool =>
-    switch (Ancestors.parent(z.relatives.ancestors)) {
-    | Some(a) when Form.has_label_of(a.form, Case) => true
-    | _ => false
-    };
-  switch (t) {
-  | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
-    /* Special case for constructing string/label literals. */
-    ([t ++ t], Left)
-  | "|" when before_case_shard(z) || inside_case(z) =>
-    /* SPECIAL CASE: Case rule delimiter.
-       Inside a case, always expand | to Rule form regardless of local sort.
-
-       Why this is needed: The Rule form's left nib is Exp (it expects an
-       expression). But rule bodies can have type ascriptions like `expr : Type`,
-       which means Relatives.sort returns Typ even though semantically we have
-       an expression. Sort-specific expansion would fail to find | for Typ.
-
-       This bypasses Form.Expansion.get entirely for | inside case expressions,
-       forcing the Rule form label. A more principled fix might register |
-       for multiple sorts (Exp, Typ, etc.) in Form.Expansion. */
-    (Form.label_of(Compound(Rule)), Left)
-  | "|" =>
-    /* Outside case: | has no meaning, don't expand */
-    ([t], Left)
-  | _ => Form.Expansion.get(sort, t)
-  };
-};
-
-/* Determine the effective sort for insertion: the first that expands the
-   token of the local one, the parent's, and Exp. As in remolding, what has no
-   form in its place is the expression it would be on its own: bare expressions
-   are module items, and read as expressions between the braces of a signature
-   and the brackets of a type too, closed already or not.
-   Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
-   or SigSeq over CellJoin). */
-let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
-  let local_sort = Relatives.sort(~root, z.relatives);
-  let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
-  if (String.equal(t, ";")
-      && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
-    parent_sort;
-  } else {
-    [local_sort, parent_sort, Exp]
-    |> List.find(~f=sort => Option.is_some(Form.Expansion.try_get(sort, t)))
-    |> Option.value(~default=parent_sort);
-  };
+/* What Form.Expansion.typed asks about the place of the caret. */
+let place = (z: t, ~root): Form.Expansion.place => {
+  local: Relatives.sort(~root, z.relatives),
+  parent: Ancestors.sort(root, z.relatives.ancestors),
+  in_case:
+    lazy(
+      List.exists(
+        ~f=
+          (p: Piece.t) =>
+            switch (p) {
+            | Tile({ shards: [0], _ } as t) => Tile.is_case(t)
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false
+            },
+        fst(z.relatives.siblings),
+      )
+      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
+           Form.has_label_of(a.form, Case)
+         )
+    ),
 };
 
 let insert_indentation_spaces = (~linebreak_id: Id.t, z: t, ~root): t => {
@@ -102,8 +61,7 @@ let insert_shard_core =
       z;
     };
   } else {
-    let sort = effective_sort(t, z, ~root);
-    let (label, delim_d) = expansion(sort, t, z);
+    let (sort, label, delim_d) = Form.Expansion.typed(place(z, ~root), t);
     let (form, sort) = Form.classify_label(sort, label);
     let shard =
       Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))

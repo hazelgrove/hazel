@@ -25,4 +25,4 @@ let of_text:
     string
   ) =>
   option(Segment.t);
-let reads_as_typed: Segment.t => bool;
+let reads_as_typed: (~place: Form.Expansion.place, Segment.t) => bool;

@@ -515,52 +515,93 @@ let attempt =
     }
   };
 
-/* Whether typing the text of `seg`, from left to right, gives its tokens too.
-   Typed, a character joins the token before it if the two can be one: `+-` in
-   `1+-2` is one, and two to Menhir. And a word that opens a form does so, while
-   Menhir takes one that it does not know for a variable, as it does the
-   derivations' `of_prop`. */
-let reads_as_typed = (seg: Segment.t): bool => {
+/* Whether typing the text of `seg` at `place`, from left to right, gives its
+   tokens and forms too. Typed, a character joins the token before it if the two
+   can be one: `+-` in `1+-2` is one, and two to Menhir. What a token opens is
+   asked of the function that typing asks, so a `let` in a signature opens a
+   signature's; Menhir takes a word that it does not know for a variable, as the
+   derivations' `of_prop`.
+   Last, remolding must agree with Menhir on what a symbol is where, as it does
+   not on the `+` of `(1 : A + B)`. What is not in another form is as paste will
+   remold it, with what is around it. */
+let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
+  open OptUtil.Syntax;
   let joins = (before: option(Token.t), t: Token.t) =>
     Option.exists(before, ~f=before =>
       Token.is_potential_token(
         Token.append(before, fst(Token.split_nth(t, 1))),
       )
     );
-  let opens_a_form = (t: Token.t) =>
-    switch (Form.Expansion.try_get(Exp, t)) {
-    | Some(([_, _, ..._], Left)) => true
-    | Some(_)
-    | None => false
-    };
-  /* The token that the next one would stand against */
-  let rec go = (before, seg: Segment.t): option(option(Token.t)) =>
-    List.fold(seg, ~init=Some(before), ~f=(before, p) =>
-      Option.bind(before, ~f=before =>
+  let stays = (seg, sort) =>
+    List.for_all2_exn(
+      seg, Segment.remold(seg, sort), ~f=(p: Piece.t, q: Piece.t) =>
+      switch (p, q) {
+      | (Tile(t), Tile(u)) => t.form == u.form && Sort.equal(t.sort, u.sort)
+      | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+      | (Grout(_) | Secondary(_) | Projector(_), _) => true
+      }
+    );
+  /* `before` is the token that the next one would stand against, if any; and
+     `place.local` what comes after the last tile, as in Relatives.sort */
+  let rec go =
+          ((before, place: Form.Expansion.place), seg: Segment.t)
+          : option((option(Token.t), Form.Expansion.place)) =>
+    List.fold(
+      seg,
+      ~init=Some((before, place)),
+      ~f=(state, p) => {
+        let* (before, place) = state;
         switch (p) {
         | Piece.Secondary(_)
         | Grout(_)
-        | Projector(_) => Some(None)
+        | Projector(_) => Some((None, place))
         | Tile(t) =>
+          let mold = Tile.mold(t);
+          let opens_the_same = token => {
+            let (_, label, _) = Form.Expansion.typed(place, token);
+            List.equal(String.equal, label, Tile.label(t));
+          };
           let shard = (before, i) => {
             let token = Tile.token(t, i);
             joins(before, token)
-            || Tile.arity(t) == 1
-            && opens_a_form(token)
+            || i == 0
+            && !opens_the_same(token)
               ? None : Some(Some(token));
           };
-          Aba.mk(t.shards, t.children)
-          |> Aba.fold_left(
-               i => shard(before, i),
-               (before, child, i) =>
-                 before
-                 |> Option.bind(~f=go(_, child))
-                 |> Option.bind(~f=shard(_, i)),
-             );
-        }
-      )
+          let inside = i => {
+            ...place,
+            Form.Expansion.local: Mold.child_sort(mold, i),
+            in_case: Tile.is_case(t) ? lazy(true) : place.in_case,
+          };
+          let+ (before, _) =
+            Aba.mk(t.shards, t.children)
+            |> Aba.fold_left(
+                 i => {
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+                 (state, child, i) => {
+                   let* (before, last) = state;
+                   let inside = inside(last);
+                   let* _ = stays(child, inside.local) ? Some() : None;
+                   let* (before, _) = go((before, inside), child);
+                   let+ before = shard(before, i);
+                   (before, i);
+                 },
+               );
+          (
+            before,
+            Segment.is_unmolded(t)
+              ? place
+              : {
+                ...place,
+                local: snd(Tile.nibs(t)).sort,
+              },
+          );
+        };
+      },
     );
-  Option.is_some(go(None, seg));
+  Option.is_some(go((None, place), Segment.remold(seg, place.local)));
 };
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are

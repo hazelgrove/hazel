@@ -290,7 +290,9 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({ segment, _ }) when !FastParse.reads_as_typed(segment) =>
+    | Ok({ segment, _ })
+        when
+          !FastParse.reads_as_typed(~place=Insert.place(z, ~root), segment) =>
       Error("typed, it has other tokens")
     | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
