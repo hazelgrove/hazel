@@ -1626,6 +1626,66 @@ let rec past_ctrs =
     ty,
   );
 
+/* [ty] with each `TypeMember` leaf as the variable its member's declaration
+   binds, so that printing, which may rename that binder, or one between the
+   two, treats the leaf as the mention it reads as. */
+let rec members_as_vars = (members: list((string, TyVar.t)), ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        switch (term) {
+        | TypeMember(name) =>
+          switch (List.Assoc.find(members, name, ~equal=String.equal)) {
+          | Some(x) => Var(x) |> rewrap
+          | None => ty
+          }
+        | Sig(Closed(items)) =>
+          let (_, items) =
+            List.fold_map(
+              ClosedSig.items(items),
+              ~init=members,
+              ~f=(members, item: Sig.t) => {
+                let named = Sig.map_typ(members_as_vars(members), item);
+                switch (item.term) {
+                | SigType({ term: Var(x), _ }, _) => (
+                    [(TyVar.written(x), x), ...members],
+                    named,
+                  )
+                | SigType(_)
+                | SigLet(_)
+                | SigModule(_)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_) => (members, named)
+                };
+              },
+            );
+          Sig(Closed(ClosedSig.of_items(items))) |> rewrap;
+        | Sig(Open(_))
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => continue(ty)
+        };
+      },
+    ty,
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -1645,7 +1705,7 @@ let written_apart_by =
   let x =
     map(
       ~f_exp=(continue, exp) => continue(exp),
-      ~f_typ=(_, ty) => named(ty),
+      ~f_typ=(_, ty) => members_as_vars([], named(ty)),
       ~f_tpat=(continue, tp) => continue(tp),
       x,
     );
