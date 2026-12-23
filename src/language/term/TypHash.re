@@ -102,7 +102,11 @@ let combine = (n: int, parts: list(t)): t =>
     ~f=mix,
   );
 
-/* Each object's hash. Only under js_of_ocaml: elsewhere nothing is remembered,
+/* Each object's hash. VALID for good: names are hashed as they are, by numbers
+   that are never given again ([interned]), and ids are left out. So who keeps an
+   answer by hash has to see to two things: that the names in the types mean the
+   same wherever it is asked, and that the answer is right for types with other
+   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
    and [hash] gives None, so that callers compute as if there were no cache. */
 let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
 let on_js =

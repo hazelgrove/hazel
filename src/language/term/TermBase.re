@@ -126,6 +126,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
 /* Whether anything but types and the names they bind is in [ty]: an expression,
    a signature, or terms that did not parse. Found once for each type object. */
 let holds_other_terms: typ_t => bool = {
+  /* VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let rec in_tpat = (tp: tpat_t) =>
     switch (tp.term) {

@@ -60,7 +60,8 @@ let all_ids_temp = {
       annotation: IdTagged.IdTag.temp(),
     }
     |> continue;
-  /* One object stays one object, wherever the type holds it, and whenever. */
+  /* One object stays one object, wherever the type holds it, and whenever.
+     VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let f_typ = (continue, ty) =>
     ObjectTable.find_or_add(table, ty, () => f(continue, ty));
@@ -2074,9 +2075,12 @@ let rec callee = ty =>
    start, and other types after some [steps], as most are small, and gone
    through in less than it takes to keep anything.
 
-   Under a binder with the name of an alias, as that of the alias's own
-   definition has, the alias means the variable. A type with that name in it has
-   another normal form there. */
+   VALID in one ctx, for one [expand]. A binder on the way adds an abstract
+   variable to ctx, which changes nothing for a type without its name. Where it
+   has the name of an alias, as that of the alias's own definition has, the
+   alias means the variable there, and a type with that name in it has another
+   normal form (TypWalk.under). Any other name was not bound before, and means
+   the variable outside as inside. */
 type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
@@ -2589,6 +2593,7 @@ let max_family_unfoldings = 64;
    Left as they are: what a type variable blocks, the function of a recursive
    call, and what is under a binder, which would have to be renamed. */
 let reduce_within = (ctx: Ctx.t, ty: t): t => {
+  /* VALID for this ctx, which stays the same: no binder is gone under. */
   let table = ObjectTable.create();
   let rec go = ty =>
     !may_project(ty)
@@ -2990,29 +2995,43 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
-  /* Each pair is compared once, as in [meet_within]: names can stand for types
-     that are huge written out. */
-  let known = Hashtbl.Poly.create();
-  let rec go = (~depth, ctx: Ctx.t, a: t, b: t): bool =>
+  /* [equal_to]: what each object was found to be equal to. Each pair is compared
+     once, as names can stand for types that are huge written out. An answer
+     holds where the names in the two types mean the same: under a binder, only
+     for types without its name (TypWalk.under), which can be an alias
+     outside. */
+  let rec go =
+          (
+            ~depth,
+            ~equal_to: TypWalk.visits(list(t)),
+            ctx: Ctx.t,
+            a: t,
+            b: t,
+          )
+          : bool =>
     if (depth > 256) {
       false;
     } else if (phys_equal(a, b)) {
       true;
-    } else {
-      switch (TypHash.hash(a), TypHash.hash(b)) {
-      | (Some(ha), Some(hb)) =>
-        Hashtbl.find_or_add(known, (ha, hb), ~default=() =>
-          compare(~depth, ctx, a, b)
-        )
-      | (None, _)
-      | (_, None) => compare(~depth, ctx, a, b)
+    } else if (TypWalk.is_long(equal_to)) {
+      let table = TypWalk.table_for([a, b], equal_to);
+      let equal_to_a = Option.value(ObjectTable.find(table, a), ~default=[]);
+      List.exists(equal_to_a, ~f=phys_equal(b))
+      || compare(~depth, ~equal_to, ctx, a, b)
+      && {
+        ObjectTable.set(table, a, [b, ...equal_to_a]);
+        true;
       };
+    } else {
+      compare(~depth, ~equal_to, ctx, a, b);
     }
-  and compare = (~depth, ctx, a, b) =>
+  and compare = (~depth, ~equal_to, ctx, a, b) =>
     if (fast_equal(a, b)) {
       true;
     } else {
-      let go = go(~depth=depth + 1);
+      let go_under = names =>
+        go(~depth=depth + 1, ~equal_to=TypWalk.under(names, equal_to));
+      let go = go(~depth=depth + 1, ~equal_to);
       let head = ty => {
         let ty = weak_head_normalize(ctx, ty);
         switch (term_of(ty)) {
@@ -3041,7 +3060,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         if (List.length(ns1) == List.length(ns2)
             && List.equal(TyVar.equal, ns1, ns2)) {
           switch (shared_binders(ctx, tp1, x, tp2, y)) {
-          | Some((tp, x, y)) => go(bind_apart(ctx, tp), x, y)
+          | Some((tp, x, y)) =>
+            go_under(TPat.tyvars_of(tp), bind_apart(ctx, tp), x, y)
           | None => fast_equal(a, b)
           };
         } else {
@@ -3058,7 +3078,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | _ => fast_equal(a, b)
       };
     };
-  go(~depth=0, ctx, a, b);
+  go(~depth=0, ~equal_to=TypWalk.visits(), ctx, a, b);
 };
 
 [@deriving show({ with_path: false })]
@@ -3133,7 +3153,9 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     };
   let written_entry = (tuple, label) =>
     Option.bind(written_entries(tuple), ~f=project_type(_, label));
-  /* An alias mentions no variable bound here, and is looked at once. */
+  /* An alias mentions no variable bound here, and is looked at once. VALID for
+     this ctx, which does not change on the way: what is bound on the way is in
+     [bound], and is looked for there first. */
   let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
   /* [bound]: the parameters and other variables bound on the way, innermost
      first; [calls]: the recursive functions around [ty], as far as their
@@ -3554,6 +3576,15 @@ type question =
    way, which [given_up] counts. That they do may rest on a pair
    that is still only assumed to. [resting] are the questions so answered, the
    latest first: they are gone through again when that pair is settled.
+
+   VALID while the one meet goes on. By hash, so for every copy of a pair, in
+   every scope on the way: ctx grows only by variables named apart from it and
+   from both types (the INVARIANT at [meet_within]), so one name means one thing
+   throughout. A binder that keeps the name of an alias, as [shadows] lets that
+   of the alias's own definition, would break this, and is renamed here
+   (`~apart`). The answer is given with the ids of the pair that asks where it is
+   one of the two, and with those of the first copy where it is neither. The
+   same goes for [usages], by the hash of the function.
 
    [steps]: the pairs looked at. Most meets are of small types and take a few,
    less than it costs to keep anything, or to make the tables, so this starts

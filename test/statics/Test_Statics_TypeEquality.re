@@ -998,9 +998,52 @@ let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => 
   (q, apply(h, int));
 };
 
+/* What was found where a name is an alias is not asked where it is a variable,
+   nor the other way round. Under the binder of an alias's own definition both
+   are the same type, so an answer taken from the other place could not be wrong
+   of the types. But it depended on what was compared before. */
+let names_in_two_scopes =
+  test_case(
+    "an answer about a name that is an alias here and a variable there",
+    `Quick,
+    () => {
+      let t = Typ.temp;
+      let name = TyVar.of_written("T");
+      let tp: TPat.t = Var(name) |> TPat.fresh;
+      let by_name = () => t(Var(name));
+      let recursive = body => t(Rec(tp, body));
+      let written = recursive(t(List(by_name())));
+      let ctx = Typ.extend_alias(Ctx.empty, name, TPat.rep_id(tp), written);
+      let equal = Typ.equal_up_to_aliases(ctx);
+      /* Unrolled once inside itself. */
+      let unrolled = recursive(t(List(written)));
+      /* So many pairs that those after them are kept. */
+      let filler = List.init(60, ~f=i => t(Label(Int.to_string(i))));
+      let pairs = [(by_name(), written), (written, unrolled)];
+      let apart = List.for_all(pairs, ~f=((a, b)) => equal(a, b));
+      let together = pairs => {
+        let (ls, rs) = List.unzip(pairs);
+        equal(
+          t(Prod(filler @ ls)),
+          t(Prod(List.map(filler, ~f=Typ.all_ids_temp) @ rs)),
+        );
+      };
+      check(bool, "in this order", apart, together(pairs));
+      check(bool, "and in the other", apart, together(List.rev(pairs)));
+      /* The two are one type, which the meet knows. */
+      check(
+        bool,
+        "one type",
+        true,
+        Typ.is_consistent(ctx, written, unrolled),
+      );
+    },
+  );
+
 let tests = (
   "Statics.TypeEquality",
   [
+    names_in_two_scopes,
     /* 2254/F171. */
     compared(
       "an argument that is never used",

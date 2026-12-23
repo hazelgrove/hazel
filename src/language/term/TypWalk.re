@@ -59,6 +59,7 @@ let map_parts = (f: t => t, ty: t): t => {
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object. */
 let somewhere = (holds: t => bool): (t => bool) => {
+  /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
   let rec go = ty =>
     ObjectTable.find_or_add(table, ty, () =>
@@ -71,6 +72,7 @@ let somewhere = (holds: t => bool): (t => bool) => {
    forms that can hold one twice, so what substitutes for a variable can leave alone
    the parts it is not in. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
+  /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));

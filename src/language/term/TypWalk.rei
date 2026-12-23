@@ -65,7 +65,12 @@ let somewhere: (t => bool, t) => bool;
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 /* What was found of each object, on one way through a type. Nothing is kept
-   for the first few, as most types are small. */
+   for the first few, as most types are small.
+
+   VALID on that way, in the scope of the names in the object. A name can mean
+   one thing outside a binder and another under it: an alias, and the variable
+   its own definition binds. So what is found under a binder is kept apart for
+   the types its names are in ([under]). For a pair, both types count. */
 type visits('a);
 let visits: unit => visits('a);
 

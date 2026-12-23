@@ -64,7 +64,11 @@ type refinement =
    for how a `?` in it came about, ignore an Unknown's provenance, as the hash
    does, so the answer depends only on the two hashes. The memo holds answers
    to this one question, so the question is fixed here rather than passed in.
-   Past 4096 pairs the table is dropped whole and refilled. */
+   Past 4096 pairs the table is dropped whole and refilled.
+
+   VALID for good: in the empty context a name means nothing but itself, and
+   embedded types have no aliases in them (StaticsBase.embedded_typ). The type of
+   a refinement has the ids of the first pair, which are temporary ones. */
 let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(refinement)) =
   Hashtbl.Poly.create(~size=64, ());
 let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
