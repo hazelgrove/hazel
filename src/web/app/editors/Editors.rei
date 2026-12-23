@@ -31,6 +31,7 @@ module Store: {
   let load_scratch:
     (~settings: Language.CoreSettings.t) => ScratchMode.Model.t;
   let load_documentation: (~settings: 'a) => ScratchMode.Model.t;
+  let load_default: (~settings: Language.CoreSettings.t) => Model.t;
   let load_config: (~settings: 'a) => ConfigurationMode.Model.t;
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;

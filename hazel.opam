@@ -37,6 +37,8 @@ depends: [
   "bignum"
   "csv"
   "core"
+  "gen_js_api"
+  "ojs"
   "odoc" {with-doc}
 ]
 build: [

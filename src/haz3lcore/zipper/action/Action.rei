@@ -119,6 +119,8 @@ type apply_target =
   | Next;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
+  | SyncReplace(FlatTypes.Doc.t)
+  | UpdateRemoteCarets
   | Reparse
   | Buffer(buffer)
   | Paste(paste)

@@ -88,6 +88,7 @@ module Update = {
         print_endline("Cannot undo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        PatchworkUndoSync.sync(model.current, x.model.state);
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,
@@ -114,6 +115,7 @@ module Update = {
         print_endline("Cannot redo");
         model |> Updated.raise_invalid_action;
       | [x, ...rest] =>
+        PatchworkUndoSync.sync(model.current, x.model.state);
         Haz3lcore.FocusEffect.restore(x.model.focus);
         {
           ...x,

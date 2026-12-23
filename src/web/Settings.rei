@@ -10,6 +10,7 @@ module Model: {
   type t = {
     captions: bool,
     secondary_icons: bool,
+    zen: bool,
     core: Language.CoreSettings.t,
     async_evaluation: bool,
     context_inspector: bool,
@@ -89,6 +90,7 @@ module Update: {
   type t =
     | Captions
     | SecondaryIcons
+    | Zen
     | Statics
     | Dynamics
     | ProbeAll
