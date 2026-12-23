@@ -384,6 +384,39 @@ let assistant = (~at_end, src, edit) => {
   );
 };
 
+/* the text a suggestion proposed, taken in and taken back, is drawn as a
+   suggestion again */
+let suggestion_undone =
+  test_case(
+    "a suggestion accepted and undone looks like one",
+    `Quick,
+    () => {
+      let z = Zipper.unzip(CorpusUtil.seg_of(~root=Exp, "let x = 1 in\n"));
+      let z =
+        Zipper.set_buffer(
+          Move.to_end(z),
+          ~mode=Parsed,
+          ~content=CorpusUtil.seg_of(~root=Exp, "x + 1"),
+        );
+      S.watched(() => {
+        let drawn = (when_, s) =>
+          check(
+            string,
+            when_,
+            "",
+            LayerCheck.show(
+              List.filter(S.check(s), ~f=((l, _)) => l == LayerCheck.View),
+            ),
+          );
+        let s = S.of_zipper(~root=Exp, z);
+        drawn("proposed", s);
+        let s = S.acts([Buffer(Accept)], s);
+        drawn("accepted", s);
+        drawn("undone", Option.value_exn(S.undo(s)));
+      });
+    },
+  );
+
 let other_bugs = {
   let abc = "let a = 1 in let b = 2 in let c = 3 in a + b + c";
   [
@@ -400,26 +433,6 @@ let other_bugs = {
       let (by_item, whole) =
         assistant(~at_end=false, abc, Update(Pattern, "a", "c"));
       Option.is_some(by_item) && Option.is_none(whole);
-    }),
-    still("#2937 4: a suggestion accepted and undone looks like code", () => {
-      let z = Zipper.unzip(CorpusUtil.seg_of(~root=Exp, "let x = 1 in\n"));
-      let z =
-        Zipper.set_buffer(
-          Move.to_end(z),
-          ~mode=Parsed,
-          ~content=CorpusUtil.seg_of(~root=Exp, "x + 1"),
-        );
-      S.watched(() => {
-        let s = S.of_zipper(~root=Exp, z);
-        let view = s =>
-          List.filter(S.check(s), ~f=((l, _)) => l == LayerCheck.View);
-        let before = view(s);
-        let s = S.acts([Buffer(Accept)], s);
-        let accepted = view(s);
-        before == []
-        && accepted == []
-        && Option.value_map(S.undo(s), ~default=false, ~f=s => view(s) != []);
-      });
     }),
     still(
       "#2937 5: sparse normalization leaves out the hole an ancestor's empty side needs",
@@ -1184,6 +1197,7 @@ let tests = (
   known_bugs
   @ dependencies
   @ other_bugs
+  @ [suggestion_undone]
   @ [
     test_case("an edit for each rule few programs need", `Quick, each_rule),
     test_case(
