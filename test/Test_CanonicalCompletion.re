@@ -61,7 +61,7 @@ let reassemble_tests = [
     () => {
       /* A complete tile should be unchanged */
       let seg = must_parse("let x = 1 in x");
-      let result = Segment.reassemble(seg);
+      let result = Segment.reassemble(~since=Edited([]), seg);
       let output = print_seg(result);
       check(string_testable, "unchanged", "let x = 1 in x", output);
     },
@@ -106,7 +106,7 @@ let reassemble_tests = [
         print_endline("Seg with shard: " ++ print_seg(seg_with_shard));
 
         /* Now reassemble - should combine the shards */
-        let result = Segment.reassemble(seg_with_shard);
+        let result = Segment.reassemble(~since=Edited([]), seg_with_shard);
         print_endline("Reassembled: " ++ print_seg(result));
 
         /* Should have no incomplete tiles now */
@@ -337,11 +337,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =
@@ -350,7 +346,8 @@ let regrout_tests = [
       print_endline(
         "Before reassemble: " ++ print_seg(with_shard_and_grout),
       );
-      let reassembled = Segment.reassemble(with_shard_and_grout);
+      let reassembled =
+        Segment.reassemble(~since=Edited([]), with_shard_and_grout);
       print_endline("After reassemble: " ++ print_seg(reassembled));
 
       check(Alcotest.bool, "completed", true, true);

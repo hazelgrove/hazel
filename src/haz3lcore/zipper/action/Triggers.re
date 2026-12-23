@@ -124,7 +124,16 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
 let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
   Tile.arity(nt) == 1 && is_invoke_tok(Tile.token(nt, 0));
 
-let expand_projector = (z: t): option(t) => {
+/* Put `seg` in place of the last pieces left of the caret, of which `l` is what
+ * stays. As with any edit, what is around it is molded for it. */
+let replace_left = (~l: Segment.t, seg: Segment.t, z: t, ~root): t =>
+  Zipper.insert_segment(
+    Zipper.update_siblings(((_, r)) => (l, r), z),
+    seg,
+    ~root,
+  );
+
+let expand_projector = (z: t, ~root): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
@@ -138,7 +147,7 @@ let expand_projector = (z: t): option(t) => {
         refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
         (of_refractor_trigger(Tile.token(nt, 0)), None)
       );
-    Zipper.update_siblings(((_, r)) => (List.rev(rest) @ syntax, r), z)
+    replace_left(~l=List.rev(rest), syntax, z, ~root)
     |> Zipper.add_manual(
          ~model?,
          Segment.root_id(Segment.skel(syntax), syntax),
@@ -151,10 +160,7 @@ let expand_projector = (z: t): option(t) => {
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
     let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
+    replace_left(~l=List.rev(rest), [piece], z, ~root);
   /* Special case for reparsing of projectors placed on holes */
   | [Tile(ht), Tile(nt), ...rest]
       when
@@ -162,10 +168,7 @@ let expand_projector = (z: t): option(t) => {
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
     let+ piece =
       invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
-    Zipper.update_siblings(
-      ((_, r)) => ([piece, ...rest] |> List.rev, r),
-      z,
-    );
+    replace_left(~l=List.rev(rest), [piece], z, ~root);
   | _ => None
   };
 };
@@ -215,7 +218,7 @@ let refractor_to_invoke_text =
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
   refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
-let expand_livelit = (~ctx, z: t): option(t) =>
+let expand_livelit = (~ctx, z: t, ~root): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
@@ -241,7 +244,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         seg,
         ~elaborated=CachedStatics.empty.elaborated,
       );
-    Zipper.update_siblings(((_, r)) => (l @ [pr], r), z);
+    replace_left(~l, [pr], z, ~root);
   | _ => None
   };
 
@@ -252,7 +255,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
  * functions which conditionally perform a syntax operation which may
  * (or may not) take caret position into account. Morally these should
  * be mutually exclusive; otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t): t => {
+let insert = (~ci: option(Language.Info.t), z: t, ~root): t => {
   let ctx =
     Option.value_map(
       ci,
@@ -261,14 +264,14 @@ let insert = (~ci: option(Language.Info.t), z: t): t => {
     );
   let triggers = [expand_projector, expand_livelit(~ctx)];
   List.fold_left(
-    ~f=(z, f) => Option.value(f(z), ~default=z),
+    ~f=(z, f) => Option.value(f(z, ~root), ~default=z),
     ~init=z,
     triggers,
   );
 };
 
 /* These are just alternate conditional deletion logic. */
-let destruct = (z: t): option(t) =>
+let destruct = (z: t, ~root): option(t) =>
   switch (z.relatives.siblings |> fst |> List.last) {
   | Some(Projector({ syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
@@ -292,7 +295,7 @@ let destruct = (z: t): option(t) =>
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };
-    Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));
+    Some(replace_left(~l, last, z, ~root));
   | _ => None
   };
 

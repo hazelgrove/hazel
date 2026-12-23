@@ -3,7 +3,7 @@ let segment_cache: ref(option((string, Segment.t)));
    including fragments pasted at an existing comment's inner caret. */
 let prepare_clipboard: (ZipperBase.t, string) => string;
 let set_segment_cache: (option(Segment.t), string) => unit;
-let boundary_merges: (string, Zipper.t) => bool;
+let boundary_merges: (string, Zipper.t, ~root: Sort.t) => bool;
 let try_segment_paste: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 let to_zipper:
   (~root: Sort.t, ~zipper_init: Zipper.t=?, string) => option(Zipper.t);
