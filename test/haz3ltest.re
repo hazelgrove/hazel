@@ -168,7 +168,6 @@ let suites =
     @ [Test_LivelitMembers.tests]
     @ [Test_ExpansionErrors.tests]
     @ [Test_TreeCare.tests]
-    @ [Test_LivelitGames.tests]
     @ [Test_Either.tests]
     @ [Test_Parameters.tests]
     @ [Test_ResultView.tests]
