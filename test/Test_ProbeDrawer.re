@@ -1002,6 +1002,81 @@ let tests = (
       },
     ),
     test_case(
+      "the drawer reserves the rows of what it draws",
+      `Quick,
+      () => {
+        let hand = n => G.list_lit(List.init(n, ~f=_ => card));
+        let text = {
+          ...read(model_of("drawer")),
+          rich_off: true,
+        };
+        let always = {
+          ...read(model_of("drawer")),
+          auto_rich: true,
+        };
+        let check_drawer = (name, ~views, ~texts, ~rows, model, values) => {
+          let model =
+            ProbeProj.M.model_of_sexp(ProbeProj.sexp_of_probe_model(model));
+          let info = probe(values);
+          let node = drawer(info, model);
+          check(int, name ++ ": views", views, count(node, ".value-rich"));
+          check(int, name ++ ": texts", texts, count(node, ".fold-outline"));
+          check(int, name ++ ": rows", rows, drawer_rows(info, model));
+          check(
+            option(int),
+            name ++ ": the height drawn",
+            Some(rows),
+            view(info, model).below_rows,
+          );
+        };
+        let plain = read(model_of("drawer"));
+        check_drawer("a card", ~views=1, ~texts=0, ~rows=4, plain, [card]);
+        check_drawer(
+          "a hand",
+          ~views=1,
+          ~texts=0,
+          ~rows=4,
+          plain,
+          [hand(10)],
+        );
+        check_drawer(
+          "a hand as text",
+          ~views=0,
+          ~texts=1,
+          ~rows=12,
+          text,
+          [hand(10)],
+        );
+        check_drawer(
+          "a number",
+          ~views=0,
+          ~texts=1,
+          ~rows=1,
+          plain,
+          [G.int(1)],
+        );
+        check_drawer(
+          "a card in a well",
+          ~views=1,
+          ~texts=0,
+          ~rows=4,
+          always,
+          [card],
+        );
+        check_drawer(
+          "text in a well",
+          ~views=0,
+          ~texts=1,
+          ~rows=12,
+          {
+            ...always,
+            rich_off: true,
+          },
+          [hand(10)],
+        );
+      },
+    ),
+    test_case(
       "a sample that a pin hides has no say in the drawer",
       `Quick,
       () => {

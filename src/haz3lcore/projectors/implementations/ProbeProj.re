@@ -272,12 +272,6 @@ type probe_ctx = {
      (instead of ToggleWindowMode) */
   auto_rich_ready: bool,
   /* the explicitly chosen renderer's model, for in-value rendering */
-  rich_model: option(packed_model),
-  /* auto-rich is on and not toggled off */
-  auto_rich_on: bool,
-  /* per-probe auto (canvas wells): embed regardless of size — the
-     global default only auto-embeds content that fits inline_rows_cap */
-  auto_unbounded: bool,
   /* the parent editor is the selected one (ProjectorBase.View.status) */
   editor_active: bool,
   /* the parent editor's caret is on this probe's term */
@@ -594,24 +588,74 @@ module DrawerHeight = {
       ? outline
       : ValueOutline.preview(utility, outline, ~max_rows=cap(model));
   };
-
-  /* The rows of one sample's outline: uncapped, if it is the whole one. */
-  let sample_rows =
-      (model: probe_model, utility, ~whole, sample: Sample.t): int =>
-    ValueOutline.rows(outline(model, utility, ~whole, sample));
-
-  /* Uncapped content height in rows. */
-  let content_rows = (model: probe_model, info: info): int => {
-    let { samples, focused } = shown_by(~settings=Settings.s^, info);
-    let whole = Option.map(focused, ~f=s => s.id);
-    List.fold(samples, ~init=1, ~f=(rows, sample) =>
-      max(rows, sample_rows(model, info.utility, ~whole, sample))
-    );
-  };
-
-  let compute = (model: probe_model, info: info): int =>
-    min(cap(model), content_rows(model, info));
 };
+
+/* What a sample is drawn as, and the rows that takes in the drawer. All that
+   draws it or reserves room for it asks here, so that they agree. */
+type drawn =
+  | View(packed_renderer, packed_model, int)
+  | Outline(ValueOutline.out, int);
+
+/* The renderer's view in a sample's chip, if it has one: that of the renderer
+   picked, unless it lives in the drawer; else, with auto-rich, that of the
+   first which finds evidence for itself. */
+let chip_view =
+    (
+      model: probe_model,
+      ~settings: settings,
+      ~sort,
+      ~siblings: list(Sample.t),
+      value: Exp.t,
+    )
+    : option((packed_renderer, packed_model, int)) => {
+  open OptUtil.Syntax;
+  let auto_rich =
+    (model.auto_rich || settings.auto_rich_default) && !model.rich_off;
+  switch (model.active_renderer) {
+  | Some(pm) =>
+    let* r = find(RichProbe.renderer_id_of_model(pm));
+    let* rows = r.drawer_rows(sort, value);
+    in_drawer(r, rows) ? None : Some((r, pm, rows));
+  | None when auto_rich =>
+    List.find_map(
+      renderers,
+      ~f=(r: packed_renderer) => {
+        let* rows = r.drawer_rows(sort, value);
+        /* a vacuous match (empty hand) still renders when a SIBLING sample
+           at this site is real evidence */
+        let applies =
+          r.auto_applies(sort, value)
+          || List.exists(siblings, ~f=(s: Sample.t) =>
+               r.auto_applies(sort, s.value)
+             );
+        let* pm = r.init_model(sort, value);
+        applies && (model.auto_rich || rows <= inline_rows_cap)
+          ? Some((r, pm, rows)) : None;
+      },
+    )
+  | None => None
+  };
+};
+
+/* What a sample's chip draws in the drawer. */
+let chip_in_drawer =
+    (
+      model: probe_model,
+      utility,
+      ~settings,
+      ~sort,
+      ~siblings,
+      ~focused: option(Sample.t),
+      sample: Sample.t,
+    )
+    : drawn =>
+  switch (chip_view(model, ~settings, ~sort, ~siblings, sample.value)) {
+  | Some((r, pm, rows)) => View(r, pm, rows)
+  | None =>
+    let whole = Option.map(focused, ~f=(s: Sample.t) => s.id);
+    let outline = DrawerHeight.outline(model, utility, ~whole, sample);
+    Outline(outline, ValueOutline.rows(outline));
+  };
 
 let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
   open Float;
@@ -926,6 +970,17 @@ module ResizeCursor = {
     };
 };
 
+/* A sample in the line, with its text and the length of that, or in the
+   drawer. */
+module Drawn = {
+  type t =
+    | Inline(
+        option((packed_renderer, packed_model, int)),
+        (Segment.t, int),
+      )
+    | Block(drawn);
+};
+
 let value_view =
     (
       ~display: sample_display,
@@ -997,7 +1052,8 @@ let value_view =
     };
   };
 
-  let (seg, length_class) =
+  let siblings = ctx.dynamics.samples;
+  let drawn =
     switch (display) {
     | Inline =>
       let length =
@@ -1006,26 +1062,33 @@ let value_view =
         } else {
           SampleLength.get(settings.window, sample);
         };
-      let (seg, length) = abbreviated_seg_of(utility, length, sample.value);
-      (Some(seg), [length_cls(length)]);
-    | Block => (None, [])
-    };
-  let text_view = () =>
-    switch (seg) {
-    | Some(seg) => view_seg(~text_only=false, seg)
-    | None =>
-      ValueOutlineView.mk(
-        ~tabbable=ctx.indicated,
-        ~on_fold=(key, b) => local(SetFold(key, b)),
-        ~on_show=(key, n) => local(ShowItems(key, n)),
-        ~view_seg=view_seg(~text_only=false),
-        DrawerHeight.outline(
+      Drawn.Inline(
+        chip_view(
+          ctx.model,
+          ~settings,
+          ~sort=ctx.sort,
+          ~siblings,
+          sample.value,
+        ),
+        abbreviated_seg_of(utility, length, sample.value),
+      );
+    | Block =>
+      Drawn.Block(
+        chip_in_drawer(
           ctx.model,
           utility,
-          ~whole=Option.map(ctx.focused_sample, ~f=s => s.id),
+          ~settings,
+          ~sort=ctx.sort,
+          ~siblings,
+          ~focused=ctx.focused_sample,
           sample,
         ),
       )
+    };
+  let length_class =
+    switch (drawn) {
+    | Inline(_, (_, length)) => [length_cls(length)]
+    | Block(_) => []
     };
 
   div(
@@ -1085,10 +1148,8 @@ let value_view =
       /* rich content renders INSIDE the sample chip, inert
          (pointer-events: none), so the chip keeps every sample
          interaction: right/alt-click dropdown (with Hide), click to
-         capture, dbl-click toggles. Explicit renderers embed unless
-         they live in the drawer (in_drawer); auto-rich (wells) embeds
-         unconditionally. */
-      let render_rich = (r: packed_renderer, pm: packed_model) =>
+         capture, dbl-click toggles. */
+      let rich = (r: packed_renderer, pm: packed_model) =>
         r.render_model(
           pm,
           ~scope=string_of_int(sample.id),
@@ -1101,53 +1162,24 @@ let value_view =
           ~parent=ctx.parent,
           ~sort=ctx.sort,
           (),
-        );
-      let rich_node =
-        switch (ctx.rich_model) {
-        | Some(pm) =>
-          switch (find(RichProbe.renderer_id_of_model(pm))) {
-          | Some(r)
-              when
-                r.can_handle(ctx.sort, sample.value)
-                && Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     !in_drawer(r, n)
-                   ) =>
-            render_rich(r, pm)
-          | _ => None
-          }
-        | None when ctx.auto_rich_on =>
-          switch (
-            List.find(renderers, ~f=(r: packed_renderer) =>
-              r.can_handle(ctx.sort, sample.value)
-              /* a vacuous match (empty hand) still renders when a
-                 SIBLING sample at this site is real evidence */
-              && (
-                r.auto_applies(ctx.sort, sample.value)
-                || List.exists(
-                     ~f=(s: Sample.t) => r.auto_applies(ctx.sort, s.value),
-                     ctx.dynamics.samples,
-                   )
-              )
-              && (
-                ctx.auto_unbounded
-                || Option.for_all(r.drawer_rows(ctx.sort, sample.value), ~f=n =>
-                     n <= inline_rows_cap
-                   )
-              )
-            )
-          ) {
-          | Some(r) =>
-            switch (r.init_model(ctx.sort, sample.value)) {
-            | Some(pm) => render_rich(r, pm)
-            | None => None
-            }
-          | None => None
-          }
-        | None => None
-        };
-      switch (rich_node) {
-      | Some(n) => [div(~attrs=[Attr.classes(["value-rich"])], [n])]
-      | None => [text_view()]
+        )
+        |> Option.map(~f=n =>
+             div(~attrs=[Attr.classes(["value-rich"])], [n])
+           )
+        |> Option.to_list;
+      switch (drawn) {
+      | Inline(Some((r, pm, _)), _)
+      | Block(View(r, pm, _)) => rich(r, pm)
+      | Inline(None, (seg, _)) => [view_seg(~text_only=false, seg)]
+      | Block(Outline(outline, _)) => [
+          ValueOutlineView.mk(
+            ~tabbable=ctx.indicated,
+            ~on_fold=(key, b) => local(SetFold(key, b)),
+            ~on_show=(key, n) => local(ShowItems(key, n)),
+            ~view_seg=view_seg(~text_only=false),
+            outline,
+          ),
+        ]
       };
     },
   );
@@ -2220,10 +2252,6 @@ let prepare_offside =
       sort,
       active_renderer_id,
       auto_rich_ready,
-      rich_model: model.active_renderer,
-      auto_rich_on:
-        (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
-      auto_unbounded: model.auto_rich,
       editor_active,
       indicated,
       p_info: info,
@@ -2600,75 +2628,74 @@ let probed_sort = (info: info): Sort.t =>
   | None => Sort.Exp
   };
 
-/* The rich renderer in use (picked, or the automatic pick) and the rows
- * it wants in the drawer, when it applies to the indicated value (in Many
- * mode, the tallest of the samples' views). */
-let rich_renderer_rows =
-    (model: probe_model, info: info): option((packed_renderer, int)) => {
+/* What the drawer shows, each sample with what it is drawn as. The view of the
+   renderer picked replaces them (rich) if one of them needs the drawer for it;
+   where it doesn't apply, a sample keeps its chip. */
+type drawer = {
+  rich: bool,
+  parts: list((Sample.t, drawn)),
+};
+
+let drawer_of = (model: probe_model, info: info): drawer => {
+  let settings = Settings.s^;
   let sort = probed_sort(info);
-  let rows_of = (r: packed_renderer, rows: option(int)) =>
-    rows |> Option.map(~f=n => (r, n));
-  switch (model.active_renderer) {
-  | Some(pm) =>
-    switch (
-      find(RichProbe.renderer_id_of_model(pm)),
-      many_samples(~settings=Settings.s^, info),
-      get_current(~settings=Settings.s^, info),
-    ) {
-    | (Some(r), Some(samples), _) =>
-      let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
-      switch (List.filter_map(~f=rows, samples)) {
-      | [] => None
-      | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
-      };
-    | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
-    | (None, _, _)
-    | (Some(_), None, None) => None
-    }
-  | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
-    | Some(exp) =>
-      List.find(renderers, ~f=(r: packed_renderer) =>
-        r.auto_applies(sort, exp)
-      )
-      |> Option.bind(~f=(r: packed_renderer) =>
-           rows_of(r, r.drawer_rows(sort, exp))
-         )
-    | None => None
-    }
-  | None => None
+  let { samples, focused } = shown_by(~settings, info);
+  let samples =
+    many_samples(~settings, info)
+    |> Option.value(~default=samples)
+    /* as they stand, from left to right */
+    |> Sample.Selection.collate
+    |> snd
+    |> List.concat;
+  let siblings =
+    Option.value_map(info.dynamics, ~default=[], ~f=(d: Dynamics.Info.t) =>
+      d.samples
+    );
+  let chip =
+    chip_in_drawer(
+      model,
+      info.utility,
+      ~settings,
+      ~sort,
+      ~siblings,
+      ~focused,
+    );
+  let picked = {
+    open OptUtil.Syntax;
+    let* pm = model.active_renderer;
+    let* r = find(RichProbe.renderer_id_of_model(pm));
+    let rows =
+      List.filter_map(samples, ~f=(s: Sample.t) =>
+        r.drawer_rows(sort, s.value)
+      );
+    List.exists(rows, ~f=in_drawer(r)) ? Some((r, pm)) : None;
+  };
+  let part = (sample: Sample.t): drawn =>
+    switch (picked) {
+    | Some((r, pm)) =>
+      switch (r.drawer_rows(sort, sample.value)) {
+      | Some(rows) =>
+        let whole =
+          Option.exists(focused, ~f=(s: Sample.t) => s.id == sample.id);
+        View(r, pm, whole ? rows : min(rows, DrawerHeight.cap(model)));
+      | None => chip(sample)
+      }
+    | None => chip(sample)
+    };
+  {
+    rich: Option.is_some(picked),
+    parts: List.map(samples, ~f=s => (s, part(s))),
   };
 };
 
-/* The rows of a drawer with rich views in it. Many mode also shows the
-   samples that the renderer can't draw, as text, which may be the tallest.
-   (Apart from rich_renderer_rows, since tall text doesn't make a small view
-   one that lives in the drawer.) */
-let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
-  rich_renderer_rows(model, info)
-  |> Option.map(~f=((r: packed_renderer, rows)) =>
-       switch (many_samples(~settings=Settings.s^, info)) {
-       | Some(samples) =>
-         let whole =
-           shown_by(~settings=Settings.s^, info).focused
-           |> Option.map(~f=(s: Sample.t) => s.id);
-         let rows_of = (s: Sample.t): int =>
-           switch (r.drawer_rows(probed_sort(info), s.value)) {
-           | Some(n) =>
-             whole == Some(s.id) ? n : min(n, DrawerHeight.cap(model))
-           | None => DrawerHeight.sample_rows(model, info.utility, ~whole, s)
-           };
-         List.fold(samples, ~init=1, ~f=(rows, s) => max(rows, rows_of(s)));
-       | None => rows
-       }
-     );
-
-/* Whether the probe's rich view lives in the drawer (see in_drawer) */
-let rich_in_drawer = (model: probe_model, info: info): bool =>
-  switch (rich_renderer_rows(model, info)) {
-  | Some((r, n)) => in_drawer(r, n)
-  | None => false
-  };
+/* The rows of all of it, which can be more than the drawer's. */
+let content_rows = (drawer: drawer): int =>
+  List.fold(drawer.parts, ~init=1, ~f=(rows, (_, drawn)) =>
+    switch (drawn) {
+    | View(_, _, n)
+    | Outline(_, n) => max(rows, n)
+    }
+  );
 
 /* Leaving the drawer hides a rich view that only fits there, so drop the
    renderer with it: the menu then offers `View as` again and choosing it
@@ -2684,7 +2711,7 @@ let set_drawer_mode =
     | Some(pm) =>
       find(RichProbe.renderer_id_of_model(pm))
       |> Option.exists(~f=(r: packed_renderer) => r.drawer_only)
-      || rich_in_drawer(model, info)
+      || drawer_of(model, info).rich
     };
   {
     ...model,
@@ -2694,12 +2721,8 @@ let set_drawer_mode =
   };
 };
 
-/* Rows the drawer takes: the rich view's, or the samples', within the cap. */
 let drawer_rows = (model: probe_model, info: info): int =>
-  switch (rich_drawer_rows(model, info)) {
-  | Some(n) => min(DrawerHeight.cap(model), n)
-  | None => DrawerHeight.compute(model, info)
-  };
+  min(DrawerHeight.cap(model), content_rows(drawer_of(model, info)));
 
 module DrawerEdge = {
   /* The drawer's bottom edge. Dragging it sets the probe's height cap; the
@@ -2883,13 +2906,14 @@ module M: Projector = {
          Cmd+ArrowUp toggles back) */
       let activate = () => {
         let wants_drawer =
-          rich_in_drawer(
+          drawer_of(
             {
               ...model,
               active_renderer: pm,
             },
             info,
-          );
+          ).
+            rich;
         {
           ...model,
           active_renderer: pm,
@@ -2966,14 +2990,10 @@ module M: Projector = {
       };
     /* Content taller than the drawer cap → the drawer scrolls; gates the
      * wrapper's scroll-affordance fade and the rich view's overflow clip. */
+    let contents = drawer ? Some(drawer_of(model, info)) : None;
     let drawer_overflow =
-      drawer
-      && (
-        switch (rich_drawer_rows(model, info)) {
-        | Some(n) => n > DrawerHeight.cap(model)
-        | None =>
-          DrawerHeight.content_rows(model, info) > DrawerHeight.cap(model)
-        }
+      Option.exists(contents, ~f=c =>
+        content_rows(c) > DrawerHeight.cap(model)
       );
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
@@ -2995,14 +3015,10 @@ module M: Projector = {
     /* Many mode: every sample side by side, those the renderer can't draw as
        they are without it, folds and all. The indicated sample is live; the
        others are previews, and a click focuses their sample. Also whether the
-       live one is a rich view. None when the renderer can draw none of them:
-       the drawer is then the one without a renderer.
-       A preview is no taller than the drawer, so that a drawer costs as much
+       live one is a rich view.        A preview is no taller than the drawer, so that a drawer costs as much
        to draw as its samples are many, however long they are; the live view
        is whole, for scrolling, Cmd+F and copying. */
-    let rich_samples = (data: offside_data): option((Node.t, bool)) => {
-      let samples =
-        SteadyValues.of_samples(info.id, List.concat(data.groups));
+    let rich_samples = (data: offside_data, parts): (Node.t, bool) => {
       let live_id =
         Option.map(data.ctx.focused_sample, ~f=(s: Sample.t) => s.id);
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
@@ -3064,46 +3080,46 @@ module M: Projector = {
           ],
         );
       };
-      let views = List.map(~f=s => (s, rich_view(s)), samples);
-      let rich =
-        List.filter(~f=((_, view)) => Option.is_some(view), views);
-      List.is_empty(rich)
-        ? None
-        : Some((
-            div(
-              ~attrs=[Attr.classes(["rich-samples"])],
-              List.map(~f=((s, view)) => place(s, view), views),
-            ),
-            List.exists(~f=((s, _)) => is_live(s), rich),
-          ));
+      let views =
+        List.map(parts, ~f=((sample, drawn)) =>
+          switch (drawn) {
+          | View(_) => (sample, rich_view(sample))
+          | Outline(_) => (sample, None)
+          }
+        );
+      (
+        div(
+          ~attrs=[Attr.classes(["rich-samples"])],
+          List.map(~f=((s, view)) => place(s, view), views),
+        ),
+        List.exists(views, ~f=((s, view)) =>
+          is_live(s) && Option.is_some(view)
+        ),
+      );
     };
     let rich_drawer =
-      drawer && rich_in_drawer(model, info)
-        ? (
-            switch (data_opt) {
-            | Some(data)
-                when
-                  settings.window == Many
-                  && List.length(List.concat(data.groups)) > 1 =>
-              rich_samples(data)
-            | Some(_)
-            | None => rich_of() |> Option.map(~f=view => (view, true))
-            }
-          )
-          |> Option.map(~f=((content, live)) =>
-               (
-                 rich_drawer_view(
-                   ~local,
-                   ~overflowing=drawer_overflow,
-                   /* auto-rich (no explicit renderer) has nothing to close:
-                      dismissal would just re-trigger */
-                   ~closable=Option.is_some(model.active_renderer),
-                   content,
-                 ),
-                 live,
-               )
-             )
-        : None;
+      (
+        switch (data_opt, contents) {
+        | (Some(data), Some({ rich: true, parts: [_, _, ..._] as parts })) =>
+          Some(rich_samples(data, parts))
+        | (_, Some({ rich: true, _ })) =>
+          rich_of() |> Option.map(~f=view => (view, true))
+        | (_, Some({ rich: false, _ }) | None) => None
+        }
+      )
+      |> Option.map(~f=((content, live)) =>
+           (
+             rich_drawer_view(
+               ~local,
+               ~overflowing=drawer_overflow,
+               /* auto-rich (no explicit renderer) has nothing to close:
+                  dismissal would just re-trigger */
+               ~closable=Option.is_some(model.active_renderer),
+               content,
+             ),
+             live,
+           )
+         );
     View.{
       inline: Node.div([]),
       overlay: None,

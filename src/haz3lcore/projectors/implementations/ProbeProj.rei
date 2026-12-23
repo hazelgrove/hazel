@@ -97,9 +97,6 @@ type probe_ctx = {
   sort: Language.Sort.t,
   active_renderer_id: option(string),
   auto_rich_ready: bool,
-  rich_model: option(RichProbe.packed_model),
-  auto_rich_on: bool,
-  auto_unbounded: bool,
   editor_active: bool,
   /* the parent editor's caret is on this probe's term */
   indicated: bool,
