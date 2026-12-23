@@ -942,10 +942,10 @@ let shared_binders =
   };
 };
 
-let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(ctx, tp);
-    (tp, resolve_vars(ctx, body));
+    (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
     ~f_typ=
@@ -966,7 +966,8 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
         | Rec(tp, body) =>
           let (tp, body) = under(tp, body);
           Rec(tp, body) |> rewrap;
-        | Sig(items) => Sig(resolve_vars_in_sig(ctx, items)) |> rewrap
+        | Sig(items) =>
+          Sig(resolve_vars_in_sig(~on_line, ctx, items)) |> rewrap
         | ProofOf(_) => ty
         /* Leaves: no type variables in them. */
         | Atom(_)
@@ -992,7 +993,8 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   );
 }
 and resolve_vars_in_sig =
-    (ctx: Ctx.t, items: list(TermBase.Sig.t)): list(TermBase.Sig.t) =>
+    (~on_line, ctx: Ctx.t, items: list(TermBase.Sig.t))
+    : list(TermBase.Sig.t) =>
   switch (items) {
   | [] => []
   | [item, ...items] =>
@@ -1021,7 +1023,7 @@ and resolve_vars_in_sig =
               term:
                 SigType(
                   TPat.rename_head(name, params, tp),
-                  resolve_vars(ctx_def, ty),
+                  resolve_vars(~on_line, ctx_def, ty),
                 ),
             }: TermBase.Sig.t,
           );
@@ -1029,22 +1031,31 @@ and resolve_vars_in_sig =
             ctx,
             {
               ...item,
-              term: SigType(tp, resolve_vars(ctx, ty)),
+              term: SigType(tp, resolve_vars(~on_line, ctx, ty)),
             }: TermBase.Sig.t,
           )
         }
-      | SigLet(_)
+      | SigLet(p) => (
+          ctx,
+          TermBase.Sig.map_term(
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+            {
+              ...item,
+              term: SigLet(on_line(ctx, p)),
+            },
+          ),
+        )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
           ctx,
           TermBase.Sig.map_term(
-            ~f_typ=(_, ty) => resolve_vars(ctx, ty),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
             item,
           ),
         )
       };
-    [item, ...resolve_vars_in_sig(ctx, items)];
+    [item, ...resolve_vars_in_sig(~on_line, ctx, items)];
   };
 
 type shown_var = {
@@ -1076,8 +1087,9 @@ let show_vars_in_displayed =
   /* Whether x's written name, read where ctx is in scope, means x. Of the
      names nothing binds that share a written name, the one written as is
      means itself. */
-  let reads_as_itself = (ctx: Ctx.t, x) =>
-    switch (
+  let reads_as_itself = (ctx: Ctx.t, x) => {
+    let written = TyVar.of_written(TyVar.written(x));
+    let latest = () =>
       List.find_map(
         ctx.entries,
         ~f=
@@ -1088,8 +1100,10 @@ let show_vars_in_displayed =
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => None,
-      )
-    ) {
+      );
+    /* What the name means there, or, if it means nothing, as that of an
+       implicit `typfun` nobody can name, the latest it is short for. */
+    switch (Option.first_some(Ctx.lookup_in_term(ctx, written), latest())) {
     | Some(y) => TyVar.equal(x, y)
     | None =>
       Option.is_some(TyVar.as_written(x))
@@ -1098,6 +1112,7 @@ let show_vars_in_displayed =
              !TyVar.equal(y, x) && same_written(x, y)
            )
     };
+  };
   let binders = (tp: TPat.t): list(var_occurrence) =>
     List.filter_map(TPat.binders_of(tp), ~f=b =>
       TPat.tyvar_of_utpat(b)

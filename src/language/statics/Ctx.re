@@ -570,9 +570,10 @@ let filter_shadowed = (ctx: t): t => {
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], Set.add(term_set, name), typ_set)
-             | TVarEntry({ name, _ }) =>
+             | TVarEntry({ name, in_term, _ }) =>
                let written = TyVar.written(name);
-               Set.mem(typ_set, written)
+               Option.is_none(TyVar.as_written(in_term))
+               || Set.mem(typ_set, written)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], term_set, Set.add(typ_set, written));
              | LivelitEntry({ name, _ }) =>

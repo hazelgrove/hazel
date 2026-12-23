@@ -35,12 +35,26 @@ let tests = (
         );
         parse_and_evaluate_test(
           "true",
-          {|module M : { type t = Int; let f : t -> a -> a } = { type t = Int; let f = fun x -> fun y -> y } in (M@<Bool>).f(1)(true)|},
+          {|module M : { type t = Int; let f : t -> a -> a } = { type t = Int; let f = fun x -> fun y -> y } in M.f@<Bool>(1)(true)|},
         );
-        /* a variable that only a member's definition mentions */
+      },
+    ),
+    test_case(
+      "each line of a signature is instantiated by itself (2955/F27)",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "(1, true, [])",
+          {|module M : { let id : a -> a; let l : [a] } = { let id = fun x -> x; let l = [] } in (M.id@<Int>(1), M.id@<Bool>(true), M.l@<Int>)|},
+        );
+        parse_and_evaluate_test(
+          "(1, 2)",
+          {|type S = { let k : a -> b -> a; let two : Int } in module M : S = { let k(x : c)(y : d) = x; let two = 2 } in (M.k@<Int, Bool>(1)(true), M.two)|},
+        );
+        /* one item uses another */
         parse_and_evaluate_test(
           "3",
-          {|module M : { type t = a; let f : t -> a } = { let f = fun x -> x } in (M@<Int>).f(3)|},
+          {|module M : { let id : a -> a; let ap : (a -> b) -> a -> b } = { let id = fun x -> x; let ap(f : c -> d) = fun (x : c) -> id@<d>(f(x)) } in M.ap@<Int, Int>(fun x -> x + 1)(2)|},
         );
       },
     ),
@@ -50,15 +64,15 @@ let tests = (
       () => {
         parse_and_evaluate_test(
           "[]",
-          {|module M : { let x : [a] } = { let x = [] } in (M@<Int>).x|},
+          {|module M : poly a -> { let x : [a] } = { let x = [] } in (M@<Int>).x|},
         );
         parse_and_evaluate_test(
           "1",
-          {|module M : { let x : [a]; let y : Int } = { let x = []; let y = 1 } in (M@<Bool>).y|},
+          {|module M : poly a -> { let x : [a]; let y : Int } = { let x = []; let y = 1 } in (M@<Bool>).y|},
         );
         parse_and_evaluate_test(
           "3",
-          {|module M : { let f : a -> a } = { let f = fun x -> x } in (M@<Int>).f(3)|},
+          {|module M : poly a -> { let f : a -> a } = { let f = fun x -> x } in (M@<Int>).f(3)|},
         );
       },
     ),
@@ -66,8 +80,8 @@ let tests = (
       "a quantified module literal's type alias does not escape (2955/F12)",
       `Quick,
       () => {
-        let explicit = {|module M : { let x : [a] } = typfun a -> { type T = a; let x = [] } in (true : M.T) + 1|};
-        let implicit = {|module M : { let x : [a] } = { type T = a; let x = [] } in (true : M.T) + 1|};
+        let explicit = {|module M : poly a -> { let x : [a] } = typfun a -> { type T = a; let x = [] } in (true : M.T) + 1|};
+        let implicit = {|module M : poly a -> { let x : [a] } = { type T = a; let x = [] } in (true : M.T) + 1|};
         /* Evaluates as under the explicit typfun. Both leave `M.T`
            unknown at run time; that both are rejected statically is
            pinned in Statics.ImplicitQuantification. */
@@ -78,7 +92,7 @@ let tests = (
         );
         parse_and_evaluate_test(
           "[]",
-          {|module M : { let x : [a] } = { type T = a; let x : [T] = [] } in (M@<Int>).x|},
+          {|module M : poly a -> { let x : [a] } = { type T = a; let x : [T] = [] } in (M@<Int>).x|},
         );
       },
     ),

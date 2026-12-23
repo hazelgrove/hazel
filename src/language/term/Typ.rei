@@ -201,8 +201,10 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    renamed. A binder inside ty whose name is bound is renamed by `unshadow`,
    as statics binds it, and so is a signature's type member. A name ctx does
    not bind is left as written. The expression of a ProofOf type is resolved when statics
-   checks it. */
-let resolve_vars: (Ctx.t, t) => t;
+   checks it. [on_line] is first given each `let` line of a signature, where the
+   ctx is in scope that it is read in: a type that the user wrote is resolved
+   by ImplicitQuantification.resolve_written. */
+let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {

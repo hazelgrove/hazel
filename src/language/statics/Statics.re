@@ -205,17 +205,32 @@ and uexp_to_info_map =
       ~is_ap_head=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
-      /* [uexp] is the definition of a let whose pattern may be
-         generalized (ImplicitQuantification.generalizes) */
-      ~generalize=false,
+      /* What the let that [uexp] is the definition of quantifies it over, and
+         the type binders written in the annotations of the definitions that
+         [uexp] is in (ImplicitQuantification.wrap_exp) */
+      ~own_tvars=[],
+      ~binders_in_scope=Id.Set.empty,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
-  let go = uexp_to_info_map_core(~is_in_filter, ~ancestors, ~probe_ids);
+  let go =
+    uexp_to_info_map_core(
+      ~is_in_filter,
+      ~ancestors,
+      ~probe_ids,
+      ~binders_in_scope,
+    );
   switch (
-    ImplicitQuantification.wrap_exp(~ctx, ~ana, ~generalize, ~chain, uexp)
+    ImplicitQuantification.wrap_exp(
+      ~ctx,
+      ~ana,
+      ~own=own_tvars,
+      ~in_scope=binders_in_scope,
+      ~chain,
+      uexp,
+    )
   ) {
   | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
   | Some((wrapped, chain)) =>
@@ -225,7 +240,9 @@ and uexp_to_info_map =
        elaboration) stays the body's. */
     let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
     /* A mismatch is the body's, and marked there: the wrapper, which
-       nothing shows, keeps none. */
+       nothing shows, keeps none. One that the body does not have is shown on
+       it: an item of a module that binds another number of types than its
+       signature's line. */
     let m =
       add_info(
         IdTagged.ids(wrapped),
@@ -242,6 +259,7 @@ and uexp_to_info_map =
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
+        marks: List.is_empty(inner.marks) ? info.marks : inner.marks,
         message: info.message,
       };
       let m = add_info(IdTagged.ids(uexp), InfoExp(shown), m);
@@ -266,6 +284,7 @@ and uexp_to_info_map_core =
       ~is_module_binding=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~binders_in_scope=Id.Set.empty,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -388,7 +407,8 @@ and uexp_to_info_map_core =
         ~is_in_filter=is_in_filter,
         ~is_ap_head=false,
         ~ancestors=ancestors_inclusive,
-        ~generalize=false,
+        ~own_tvars=[],
+        ~binders_in_scope=binders_in_scope,
         ~chain=ImplicitQuantification.empty_chain,
         uexp: Exp.t,
         m: Map.t,
@@ -401,7 +421,8 @@ and uexp_to_info_map_core =
       ~is_ap_head,
       ~ancestors,
       ~probe_ids,
-      ~generalize,
+      ~own_tvars,
+      ~binders_in_scope,
       ~chain,
       uexp,
       m,
@@ -541,7 +562,13 @@ and uexp_to_info_map_core =
     | Asc(e, t2) =>
       let (t, t_ty, m) =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, t2, m);
-      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
+      let binders_in_scope =
+        Id.Set.union(
+          binders_in_scope,
+          ImplicitQuantification.annotation_binders(t2),
+        );
+      let (e, e_elab, m) =
+        go(~ana=t_ty, ~ctx=t.ctx, ~binders_in_scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
@@ -2369,10 +2396,19 @@ and uexp_to_info_map_core =
         m,
       );
     | Let(p, def, body) =>
-      /* `let x : a -> a = …` quantifies `a` (ImplicitQuantification). */
-      let p = ImplicitQuantification.quantify_let_pat(~ctx, p);
-      /* `let f = fun (x : a) -> …` quantifies `a` at the function literal */
-      let generalize = ImplicitQuantification.generalizes(p);
+      /* `let x : a -> a = …` quantifies the annotation over `a`, and
+         `let f = fun (x : a) -> …` the definition. */
+      let (p, own_tvars) =
+        ImplicitQuantification.quantify_pat(~ctx, ~def, p);
+      let go_def =
+        go(
+          ~own_tvars,
+          ~binders_in_scope=
+            Id.Set.union(
+              binders_in_scope,
+              ImplicitQuantification.pat_binders(p),
+            ),
+        );
       let def_written = def;
       let (p_syn, _, _) =
         go_pat(~is_synswitch=true, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
@@ -2444,8 +2480,7 @@ and uexp_to_info_map_core =
          is_rec, and so the elaboration (requires_fixf below), is unchanged.
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
-      let probe =
-        lazy(go(~ctx=p_syn.ctx, ~ana=p_syn.ty, ~generalize, def, Map.empty));
+      let probe = lazy(go_def(~ctx=p_syn.ctx, ~ana=p_syn.ty, def, Map.empty));
       let is_rec =
         fn_shaped
         && {
@@ -2501,7 +2536,7 @@ and uexp_to_info_map_core =
           let (def, def_elab, m) =
             switch (may_reuse_probe ? reuse_probe(ctx) : None) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, ~generalize, def, m)
+            | None => go_def(~ana=p_syn.ty, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let (p_ana', _, _) =
@@ -2538,7 +2573,7 @@ and uexp_to_info_map_core =
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
             let (def_base2, _, _) =
-              go(~ctx=def_ctx, ~ana=p_syn.ty, ~generalize, def, m);
+              go_def(~ctx=def_ctx, ~ana=p_syn.ty, def, m);
             let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
               Typ.is_syn_switch(ty_p) && !Typ.equal(ty_fn1, ty_fn2)
                 ? ty_fn1 : ty_p;
@@ -2565,8 +2600,7 @@ and uexp_to_info_map_core =
                   p_syn.ty,
                 )
               };
-            let (def, def_elab, m) =
-              go(~ctx=def_ctx, ~ana, ~generalize, def, m);
+            let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
@@ -3198,6 +3232,7 @@ and uexp_to_info_map_core =
           ~is_module_binding=true,
           ~ancestors=ancestors_inclusive,
           ~probe_ids,
+          ~binders_in_scope,
           expanded,
           m,
         );
@@ -4337,7 +4372,7 @@ and upat_to_info_map =
   };
 }
 /* Info for a type written where ctx is in scope. Its names are first
-   resolved to the bindings they refer to (Typ.resolve_vars), so the info
+   resolved to the bindings they refer to (resolve_written), so the info
    and every type statics takes from it name bindings, not text. */
 and utyp_to_info_map =
     (
@@ -4352,7 +4387,7 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    Typ.resolve_vars(ctx, utyp),
+    ImplicitQuantification.resolve_written(ctx, utyp),
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type

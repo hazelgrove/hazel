@@ -16,10 +16,12 @@ let uexp_to_info_map:
     ~is_ap_head: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
-    /* For ImplicitQuantification: whether the term defines a `let` whose
-       pattern may be generalized, and the implicit `typfun`s already
-       around it. */
-    ~generalize: bool=?,
+    /* For ImplicitQuantification.wrap_exp: what the `let` that the term
+       defines quantifies it over, the binders written in the annotations of
+       the definitions it is in, and the implicit `typfun`s already around
+       it. */
+    ~own_tvars: list(TyVar.t)=?,
+    ~binders_in_scope: Id.Set.t=?,
     ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t

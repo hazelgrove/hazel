@@ -221,9 +221,10 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
    [mp]'s signature, quantified as at a let, or unknown without one. */
 let module_ana = (ctx: Ctx.t, mp: MPat.t): Typ.t =>
   switch (
-    ImplicitQuantification.quantify_let_pat(~ctx, mpat_to_pat(mp)).term
+    fst(ImplicitQuantification.quantify_pat(~ctx, mpat_to_pat(mp))).term
   ) {
-  | Asc(_, signature) => Typ.resolve_vars(ctx, signature)
+  | Asc(_, signature) =>
+    ImplicitQuantification.resolve_written(ctx, signature)
   | Var(_)
   | Invalid(_)
   | EmptyHole
@@ -406,12 +407,20 @@ and definition_type_exports =
 /* Ascribe a module `let` pattern with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
    name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
-   would be read by `FunctionSugar.detect` as a return-type annotation. */
-let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
+   would be read by `FunctionSugar.detect` as a return-type annotation. The
+   ascription has an implicit id: it is nowhere in the program, and is no
+   annotation of the item, which quantifies its own names
+   (ImplicitQuantification.bound_here). */
+let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
+  let ascribe = (p, expected_type): Pat.t =>
+    IdTagged.mk_internal(
+      [Id.derive_implicit(~salt="signature-line", Pat.rep_id(p))],
+      Asc(p, expected_type): Pat.term,
+    );
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) => ascribe(pat, expected_type)
     | None => pat
     }
   | Ap(_)
@@ -426,7 +435,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
         annotate_name(fn) |> Option.map(~f=fn => Asc(fn, ty) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+        |> Option.map(~f=ascribe(p))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -461,6 +470,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | Ap(_)
   | Asc(_) => pat
   };
+};
 
 let wrap_item =
     (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>

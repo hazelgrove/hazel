@@ -179,7 +179,9 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
 /* The free quantifiable type variables of [tys], in order of first
    occurrence, that neither [ctx] nor a binder inside the types binds. The
    type function in `f(Int)` and the module in `m.t` are not types, and are
-   left alone, as are expressions inside types. */
+   left alone, as are expressions inside types. So is a signature: each of its
+   `let` lines quantifies its own (resolve_written), and a name that nothing
+   binds in one of its `type` members is an error there. */
 let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
   let found = ref([]);
   let mem = (x, xs) => List.mem(xs, x, ~equal=String.equal);
@@ -202,8 +204,8 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | DrvQuoteTy(_)
     | Label(_)
     | ExplicitNonlabel
-    | ProofOf(_) => ()
-    | Sig(items) => go_sig(bound, items)
+    | ProofOf(_)
+    | Sig(_) => ()
     | List(t)
     | Parens(t)
     | Projector(_, t)
@@ -236,33 +238,6 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
     | TypAbs(tp, t)
     | Rec(tp, t) =>
       go(List.map(~f=TyVar.written, TPat.tyvars_of(tp)) @ bound, t)
-    }
-  /* As in Typ.resolve_vars_in_sig, a type member binds its name in its
-     definition and subsequent items, and its parameters only in the RHS. */
-  and go_sig = (bound, items: list(Sig.t)) =>
-    switch (items) {
-    | [] => ()
-    | [item, ...rest] =>
-      switch (item.term) {
-      | SigLet(p) =>
-        List.iter(~f=go(bound), pat_annotations(p));
-        go_sig(bound, rest);
-      | SigType(tp, ty) =>
-        let (bound, params) =
-          switch (TPat.head_of(tp)) {
-          | Some((name, _, params)) => (
-              [TyVar.written(name), ...bound],
-              params,
-            )
-          | None => (bound, [])
-          };
-        let locals = List.concat_map(params, ~f=TPat.tyvars_of);
-        go(List.map(locals, ~f=TyVar.written) @ bound, ty);
-        go_sig(bound, rest);
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_) => go_sig(bound, rest)
-      }
     };
   List.iter(~f=go([]), tys);
   List.rev(found^);
@@ -289,15 +264,29 @@ let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
   };
 };
 
-/* Whether a let pattern binds the whole value to one name (or `_`),
-   looking through parentheses and projectors. Only such a pattern can
-   bind a polymorphic value: other patterns can't match a `poly`. */
-let rec binds_whole = (p: Pat.t): bool =>
+/* What a binding's pattern says of the value that it names. */
+type annotated =
+  | By(Typ.t)
+  | Not
+  /* It takes the value apart, which a value of a `poly` type can't be. */
+  | No_name;
+
+/* `x`, `_`, or either annotated, looking through parentheses and projectors:
+   `let (x : t) = e` is read as `let x : t = e`. The type that the line of a
+   signature gives an item of a module is put on it with an implicit id
+   (ModuleHelpers.modlet_pat), and is no annotation of the item. */
+let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => true
+  | Wild => Not
   | Parens(p)
-  | Projector(_, p) => binds_whole(p)
+  | Projector(_, p) => annotated(p)
+  | Asc(inner, t) =>
+    switch (annotated(inner)) {
+    | Not => has_implicit_id(p.annotation.ids) ? Not : By(t)
+    | By(_)
+    | No_name => No_name
+    }
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -309,59 +298,8 @@ let rec binds_whole = (p: Pat.t): bool =>
   | Tuple(_)
   | Label(_)
   | TupLabel(_)
-  | Ap(_)
-  | Asc(_) => false
+  | Ap(_) => No_name
   };
-
-/* Rule 1, at a let: `let x : t = e` with free lowercase variables in `t`
-   becomes `let x : poly a, … -> t = e`, for a pattern that [binds_whole].
-   Parentheses and projectors around the annotated pattern are looked
-   through: `let (x : t) = e` is quantified as `let x : t = e` is. */
-let rec quantify_let_pat = (~ctx: Ctx.t, p: Pat.t): Pat.t =>
-  switch (p.term) {
-  | Asc(inner, t) when binds_whole(inner) =>
-    switch (free_tvars(~ctx, [t])) {
-    | [] => p
-    | [_, ..._] as names =>
-      let seed = Typ.rep_id(t);
-      let poly: Typ.t =
-        IdTagged.mk_internal(
-          [Id.derive_implicit(~salt="implicit-poly", seed)],
-          Poly(mk_tpat(~seed, List.map(~f=TyVar.of_written, names)), t): Typ.term,
-        );
-      {
-        ...p,
-        term: Asc(inner, poly),
-      };
-    }
-  | Parens(q) => {
-      ...p,
-      term: Parens(quantify_let_pat(~ctx, q)),
-    }
-  | Projector(pr, q) => {
-      ...p,
-      term: Projector(pr, quantify_let_pat(~ctx, q)),
-    }
-  | Asc(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | ExplicitNonlabel
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Var(_)
-  | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
-  | Ap(_) => p
-  };
-
-/* An annotated pattern does not: [quantify_let_pat] quantifies it
-   instead. */
-let generalizes = (p: Pat.t): bool => binds_whole(p);
 
 /* The function literal [e] is, looking through parentheses and
    projectors: its parameter pattern and body. */
@@ -473,6 +411,84 @@ and returned = (body: Exp.t): list(Typ.t) =>
   | ModuleExp(_) => []
   };
 
+type quantified =
+  | Nothing
+  | Annotation(list(TyVar.t))
+  | Definition(list(TyVar.t));
+
+let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
+  let free = tys => free_tvars(~ctx, tys) |> List.map(~f=TyVar.of_written);
+  switch (annotated(p)) {
+  | By(t) =>
+    switch (free([t])) {
+    | [] => Nothing
+    | [_, ..._] as names => Annotation(names)
+    }
+  | Not =>
+    switch (Option.bind(def, ~f=fun_of)) {
+    | Some((p, body)) =>
+      switch (free(fun_signature(p, body))) {
+      | [] => Nothing
+      | [_, ..._] as names => Definition(names)
+      }
+    | None => Nothing
+    }
+  | No_name => Nothing
+  };
+};
+
+/* [p] with its annotation quantified over [names]. */
+let rec quantify_annotation = (names: list(TyVar.t), p: Pat.t): Pat.t =>
+  switch (p.term) {
+  | Asc(inner, t) =>
+    let seed = Typ.rep_id(t);
+    let poly: Typ.t =
+      IdTagged.mk_internal(
+        [Id.derive_implicit(~salt="implicit-poly", seed)],
+        Poly(mk_tpat(~seed, names), t): Typ.term,
+      );
+    {
+      ...p,
+      term: Asc(inner, poly),
+    };
+  | Parens(q) => {
+      ...p,
+      term: Parens(quantify_annotation(names, q)),
+    }
+  | Projector(pr, q) => {
+      ...p,
+      term: Projector(pr, quantify_annotation(names, q)),
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | Label(_)
+  | TupLabel(_)
+  | Ap(_) => p
+  };
+
+let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(TyVar.t)) =>
+  switch (bound_here(~ctx, ~def, p)) {
+  | Nothing => (p, [])
+  | Annotation(names) => (quantify_annotation(names, p), [])
+  | Definition(names) => (p, names)
+  };
+
+let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  Typ.resolve_vars(
+    ~on_line=(ctx, p) => fst(quantify_pat(~ctx, p)),
+    ctx,
+    ty,
+  );
+
 /* A capitalized name is parsed as a constructor, but may refer to a
    bound variable (e.g. a module `module M = ...`). Only treat it as a
    constructor introduction form when no variable binding shadows it. */
@@ -572,32 +588,6 @@ let mk_typfun = (~depth: int, names: list(TyVar.t), e: Exp.t): Exp.t => {
   );
 };
 
-let is_unknown = (ctx: Ctx.t, ty: Typ.t): bool =>
-  switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
-  | Unknown(_) => true
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
-  };
-
 /* Only consecutive implicit wrappers around the same expression share a
    chain. Remember the recursive binder that exposed each poly. Unrolling
    preserves its id even when a family changes its argument on each step
@@ -664,45 +654,120 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
-/* The implicit `typfun` to wrap [e] in, checked against [ana] in [ctx]:
-   - rule 2, when [e] is an introduction form;
-   - rule 1, when [generalize] ([e] is the definition of a let whose
-     pattern [generalizes]), [ana] is unknown, and [e] is a function
-     literal whose signature has free lowercase variables.
-   Rule 1 applies only at a let: elsewhere a function literal checked
-   against `?` (say, the argument of a function whose parameter is
-   unannotated) quantifies nothing, just as an expected `?` inserts
-   nothing in rule 2. Quantifying there would hand a `poly` to code that
-   can't instantiate it: no static error, and a stuck program. */
-let wrap_exp =
-    (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, e: Exp.t)
-    : option((Exp.t, chain)) =>
-  switch (
-    introduces(~ctx, ~ana, e) ? expected_typfun(~ctx, ~ana, ~chain) : None
-  ) {
-  | Some((tp, _, extended)) =>
-    Some((mk_typfun(~depth=chain.depth, TPat.tyvars_of(tp), e), extended))
-  | None when generalize && is_unknown(ctx, ana) =>
-    switch (fun_of(e)) {
-    | Some((p, body)) =>
-      switch (free_tvars(~ctx, fun_signature(p, body))) {
-      | [] => None
-      | [_, ..._] as names =>
-        Some((
-          mk_typfun(
-            ~depth=chain.depth,
-            List.map(~f=TyVar.of_written, names),
-            e,
-          ),
-          {
-            ...chain,
-            depth: chain.depth + 1,
+let annotation_binders = (ty: Typ.t): Id.Set.t => {
+  let ids = ref(Id.Set.empty);
+  ignore(
+    Typ.map_term(
+      ~f_tpat=
+        (continue, tp) => {
+          let id = TPat.rep_id(tp);
+          if (!Id.equal(id, Id.invalid)) {
+            ids := Id.Set.add(ids^, id);
+          };
+          continue(tp);
+        },
+      ~f_typ=
+        (continue, t) =>
+          switch (t.term) {
+          /* those of a line are not in scope in the module's items */
+          | Sig(_) => t
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Parens(_)
+          | Projector(_) => continue(t)
           },
-        ))
-      }
-    | None => None
+      ty,
+    ): Typ.t,
+  );
+  ids^;
+};
+
+let pat_binders = (p: Pat.t): Id.Set.t =>
+  switch (annotated(p)) {
+  | By(t) => annotation_binders(t)
+  | Not
+  | No_name => Id.Set.empty
+  };
+
+/* What the implicit `typfun` for the binders [tp] of an expected `poly` calls
+   them. One of those in [in_scope] has its written name, unless that is
+   marked where it is written, as a base type's or one bound twice. Any other
+   is called by a renaming, which no written name refers to
+   (Ctx.lookup_in_term), and which nothing in [ctx] is called. */
+let names_in_term =
+    (~ctx: Ctx.t, ~in_scope: Id.Set.t, tp: TPat.t): list(TyVar.t) => {
+  let taken = (chosen, x) =>
+    Option.is_some(Ctx.lookup_in_term(ctx, x))
+    || Option.is_some(Ctx.lookup_tvar(ctx, x))
+    || List.mem(chosen, x, ~equal=TyVar.equal);
+  let written = x => TyVar.of_written(TyVar.written(x));
+  let names = List.map(TPat.tyvars_of(tp), ~f=written);
+  let name_of = (chosen, b, x) =>
+    Id.Set.mem(in_scope, TPat.rep_id(b))
+    && !Ctx.is_base_typ(written(x))
+    && List.count(names, ~f=TyVar.equal(written(x))) == 1
+      ? written(x) : TyVar.fresh(~taken=taken(chosen), x);
+  List.fold(TPat.binders_of(tp), ~init=[], ~f=(chosen, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(x) => [name_of(chosen, b, x), ...chosen]
+    | None => chosen
     }
-  | None => None
+  )
+  |> List.rev;
+};
+
+/* [own] comes first: what an item of a module binds itself is matched with
+   the `poly` of its signature's line as a written `typfun` would be. */
+let wrap_exp =
+    (
+      ~ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~own: list(TyVar.t),
+      ~in_scope: Id.Set.t,
+      ~chain: chain,
+      e: Exp.t,
+    )
+    : option((Exp.t, chain)) =>
+  switch (own) {
+  | [_, ..._] =>
+    Some((
+      mk_typfun(~depth=chain.depth, own, e),
+      {
+        ...chain,
+        depth: chain.depth + 1,
+      },
+    ))
+  | [] =>
+    introduces(~ctx, ~ana, e)
+      ? expected_typfun(~ctx, ~ana, ~chain)
+        |> Option.map(~f=((tp, _, extended)) =>
+             (
+               mk_typfun(
+                 ~depth=chain.depth,
+                 names_in_term(~ctx, ~in_scope, tp),
+                 e,
+               ),
+               extended,
+             )
+           )
+      : None
   };
 
 let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
@@ -710,7 +775,8 @@ let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
     wrap_exp(
       ~ctx,
       ~ana,
-      ~generalize=false,
+      ~own=[],
+      ~in_scope=Id.Set.empty,
       ~chain=empty_chain,
       Exp.strip_wrappers(def),
     ),

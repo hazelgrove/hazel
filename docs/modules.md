@@ -276,7 +276,7 @@ let m : { let x : Int } = { let x = true }
   -- Error appears on `true` (type mismatch: Bool vs Int)
 ```
 
-Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` handles stripping Parens and extracting the label-to-type mapping.
+Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` extracts the label-to-type mapping, also of a signature given by an alias. The added annotation has an implicit id, so that it does not count as one of the item: the item cannot name the type variables of its line (see *Implicit quantification* in `parameterized-types.md`).
 
 ### Sig Desugaring
 
@@ -289,10 +289,10 @@ Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
 
 ```
-{ type T = Int; let x : T; let f : T -> a }  -->  (x=Int, f=Int -> a)
+{ type T = Int; let x : T; let f : T -> T }  -->  (x=Int, f=Int -> Int)
 ```
 
-`Typ.normalize`, statics and the type printer all go through `desugar_sig`. An annotation keeps its signature until statics reads it, so that implicit quantification and the cursor inspector (`TypeDecl.bind_sig_item`) see the same scopes.
+`Typ.normalize`, statics and the type printer all go through `desugar_sig`. Before that, when statics reads a written signature (`ImplicitQuantification.resolve_written`), each `let` line quantifies the type variables that nothing binds there, so `{ let id : a -> a }` desugars to `(id=poly a -> a -> a)`. The module itself is not quantified. A free name in a `type` line is unbound.
 
 This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 

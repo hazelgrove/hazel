@@ -61,7 +61,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            },
          );
        let params = List.rev(rev_params);
-       let def = Typ.resolve_vars(ctx_def, def);
+       let def = ImplicitQuantification.resolve_written(ctx_def, def);
        let def_kind = Kinding.kind_of_typ(ctx_def, def);
        let kind =
          switch (params) {

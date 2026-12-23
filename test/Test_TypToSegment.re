@@ -759,7 +759,8 @@ let shown_var_tests = [
     "a signature's member is tagged at each of its uses",
     `Quick,
     () => {
-      /* `X` bound twice; the signature's items mean the first. */
+      /* `X` bound twice, both written `X`; the signature's items mean the
+         first. */
       let x = TyVar.of_written("X");
       let ctx =
         List.fold(
@@ -776,7 +777,7 @@ let shown_var_tests = [
             ctx,
             {
               name,
-              in_term: name,
+              in_term: x,
               id: Id.v(id),
               kind: Abstract,
               typ_kind: TypKind.Type,
@@ -795,6 +796,41 @@ let shown_var_tests = [
         "a member with a parameter",
         [("X", "X~5b7"), ("X", "X~5b7"), ("X", "X~5b7")],
         shown("{ type F(a) = (a, X); let p : F(X); let q : F(Int) }"),
+      );
+    },
+  ),
+  test_case(
+    "of two variables, the one that its written name finds has no tag (2955/F14)",
+    `Quick,
+    () => {
+      /* `x : X`, and `y` of a variable that nobody can name. */
+      let x = TyVar.of_written("X");
+      let hidden = TyVar_Util.renamed("X", 1);
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (hidden, "077c0000-0000-4000-8000-000000000000"),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              in_term: name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let var = x => Typ.temp(Var(x));
+      check(
+        list(pair(string, string)),
+        "both",
+        [("X", "X"), ("X", "X~077")],
+        printed_vars(~ctx, Typ.temp(Prod([var(x), var(hidden)]))),
       );
     },
   ),

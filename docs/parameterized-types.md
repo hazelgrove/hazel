@@ -244,41 +244,63 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 (id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
 ```
 
-- **Implicit `poly`.** A lowercase type variable in an annotation that
-  nothing binds is quantified at the nearest annotated binding. A
-  `let x : t = e` (with `x` a variable) quantifies over the free lowercase
-  variables of `t` (also when parenthesized, `let (x : t) = e`). A function
-  literal that is the definition of an unannotated `let x = …` quantifies
-  over those of its parameter annotations, of the function literals it
-  directly returns, and of its return annotation, so
-  `let f(x : a)(y : b) : c = …` has one quantifier, `poly a, b, c -> …`.
-  A function literal anywhere else quantifies nothing, even against `?`:
-  as the argument of an unannotated parameter, a `poly` could never be
-  instantiated, so `a` stays unbound there, as before. Binders come in
-  order of first occurrence, in one multi-binder `poly`. "Lowercase" is as
-  in implicit polymorphism's written type variables (#2688):
-  `^[a-z][A-Za-z0-9_']*$`, except a built-in type's name in the wrong case
-  (`int`), which stays unbound as the likely typo. Uppercase names stay
-  unbound.
-- **Lexical scoping.** A variable already bound by an enclosing `typfun`,
-  `poly`, alias or implicit quantifier is not quantified again, so in
-  `let f : a -> a = fun (x : a) -> let g : a -> a = … in …` every `a` is
-  the same one. A function literal checked against a known type (an arrow,
-  say) quantifies nothing; its unbound variables are errors, as before.
+- **Which names.** A lowercase name that nothing in scope binds is a type
+  variable, quantified by the binding whose annotation it is written in.
+  "Lowercase" is as in implicit polymorphism's written type variables
+  (#2688): `^[a-z][A-Za-z0-9_']*$`, except a built-in type's name in the
+  wrong case (`int`), which stays unbound as the likely typo. An uppercase
+  name stays unbound.
+- **Which binding** (`bound_here`). There is one `poly` or `typfun`, with the
+  names in order of first occurrence.
+  - `let x : t = e`, with `x` a variable, puts a `poly` around `t`. The
+    definition can be anything: `let f : a -> a = if b then … else …`.
+  - `module m : t = e` does the same.
+  - Each `let` line of a signature quantifies its own names, and the module
+    itself is not quantified. After
+    `module M : { let id : a -> a } = { let id = fun x -> x }`, write
+    `M.id@<Int>(1)`. A signature's `type` line quantifies nothing: in
+    `{ type t = a }`, `a` is unbound.
+  - `let x = e`, with `e` a function literal, puts a `typfun` around `e` for
+    the names of its *header*: its parameter annotations, those of the
+    function literals it directly returns, and its return annotation. So
+    `let f(x : a)(y : b) : c = …` is a `poly a, b, c -> …`. An annotation
+    deeper in the body does not count, as it would change how many type
+    arguments `f` takes.
+  - Nothing else quantifies. In a function literal that is an argument, `a`
+    is unbound, as a `poly` there could never be instantiated.
+- **Lexical scoping.** A name bound around the annotation is not quantified
+  again: in `let f : a -> a = fun (x : a) -> let g : a -> a = … in …` every
+  `a` is the same one.
 - **Implicit `typfun`.** A term checked against `poly a -> t` that is not
-  itself a `typfun` is checked against `t` with `a` in scope, and
-  elaborates to `typfun a -> …`. This applies to introduction forms
-  (function literals, list, tuple and cons literals, literals, constructors
-  and constructor applications, partial ones like `Some(_)` too) and the
-  empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would;
-  `let`, `if`, `case` and parentheses pass the expected type to their
-  parts, and a variable or application synthesizes its own type, which may
-  be a `poly`. An expected `?` inserts nothing. Completion offers what statics accepts there: where
+  itself a `typfun` is checked against `t`, and elaborates to
+  `typfun a -> …`. This applies to introduction forms (function literals,
+  list, tuple and cons literals, literals, constructors and constructor
+  applications, partial ones like `Some(_)` too) and the empty hole, so
+  `let x : a = ?` elaborates as `typfun a -> ?` would; `let`, `if`, `case`
+  and parentheses pass the expected type to their parts, and a variable or
+  application synthesizes its own type, which may be a `poly`. An expected
+  `?` inserts nothing. Completion offers what statics accepts there: where
   `poly a -> Option(a)` is expected, `Some` and `None`.
-  A module literal under an implicit `typfun` exports no type aliases, as
-  under a written one, since they may mention its binders: after
-  `module M : { let x : [a] } = { type T = a; let x = [] }`, there is no
-  `M.T`, nor `N.M.T` if `M` is in a module `N`.
+- **What the definition may name.** The variables of a `poly` in the
+  annotation, implicit or written, are in scope in the definition. Those of
+  one that is reached in another way are not, as they are not to be seen
+  there: with `type P = poly a -> a -> a`, `let f : P = fun x -> x` is fine,
+  and in `let f : P = fun (x : a) -> x` the `a` is unbound. The same holds
+  for the argument of a function with a `poly` parameter, and for an item of
+  a module, whose line is in the signature. An item that writes `a` in its
+  header has an `a` of its own. The inserted `typfun` then calls its binder by
+  a renaming (`in_term`), which no written name refers to.
+- **Items and lines.** An item that quantifies names of its own is matched
+  with its line as a written `typfun` is: with the line
+  `let k : a -> b -> a`, both `let k = fun x -> fun y -> x` and
+  `let k(x : c)(y : d) = x` fit, and `let k(x : c) = fun y -> x` does not, as
+  it takes one type argument and not two.
+- **Recursion.** In an annotated definition the name has its `poly` type:
+  `len@<a>(xs)` in `let len : [a] -> Int = …`.
+- **Type exports.** A module literal under an implicit `typfun` exports no
+  type aliases, as under a written one, since they may mention its binders:
+  after `module M : poly a -> { let x : [a] } = { type T = a; let x = [] }`,
+  there is no `M.T`, nor `N.M.T` if `M` is in a module `N`.
 - **Instantiation is unchanged**: `id@<Int>(1)`. Applying a `poly` without
   `@<…>` is an error, as before (implicit instantiation is #1271).
 

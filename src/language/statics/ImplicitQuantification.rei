@@ -1,23 +1,29 @@
 /* Implicit quantification (#1270).
 
-   1. A lowercase type variable that nothing in scope binds, written in an
-      annotation, is quantified at the nearest annotated binding:
-      - `let x : t = e`, `x` a variable: over the free lowercase variables
-        of `t`, so `let id : a -> a = …` means
+   1. A lowercase type variable that nothing in scope binds is quantified by
+      the binding whose annotation it is written in ([bound_here]):
+      - `let x : t = e`, `module x : t = e` and the line `let x : t` of a
+        signature: over those of `t`, so `let id : a -> a = …` means
         `let id : poly a -> a -> a = …`;
-      - `let x = e`, `x` a variable and `e` a function literal: over those
-        of its parameter annotations, and of the parameters and return
-        annotation of the function literals it directly returns (the
-        `let f(x : a)(y : b) : c` sugar), so `let swap = fun (p : (a, b))
-        -> …` means `let swap = typfun a, b -> fun (p : (a, b)) -> …`.
-        A function literal anywhere else quantifies nothing.
-      One multi-binder `poly`/`typfun`, binders in order of first
-      occurrence. Scoping is lexical: a name bound by an enclosing `poly`,
-      `typfun`, alias or implicit quantifier is not quantified again.
+      - `let x = e`, where `e` is a function literal: over those of its header,
+        which are its parameter annotations, those of the function literals it
+        directly returns, and the return annotation (`let f(x : a)(y : b) : c`
+        is sugar for such a literal). So `let swap = fun (p : (a, b)) -> …`
+        means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
+        deeper in the body does not count, as it would change how many types
+        `x` takes, and a function literal anywhere else quantifies nothing.
+      There is one `poly` or `typfun`, with the names in the order in which
+      they first occur. Scoping is lexical: a name that is bound around the
+      annotation is not quantified again.
    2. An introduction form checked against `poly a -> t` that is not itself a
       `typfun` is checked as `typfun a -> e`. A variable or application
       synthesizes its own `poly` type. An unknown expected type inserts
       nothing.
+      A `poly` that is written in the annotation of a definition brings its
+      names into the scope of the definition. One that is reached in another
+      way (an alias, the parameter of a function, a signature's line for an
+      item of the module) does not, as no reader of the definition sees them:
+      the binder of its `typfun` has a name that nobody can write.
 
    A lowercase name counts as a type variable, as in implicit polymorphism's
    written type variables (#2688), unless it is a built-in type's name in the
@@ -31,13 +37,30 @@
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
-/* Rule 1, at a let: [p] with its annotation quantified, if it names the whole
-   value. */
-let quantify_let_pat: (~ctx: Ctx.t, Pat.t) => Pat.t;
+/* Rule 1: what a binding with this pattern quantifies over, and where. It looks
+   only at what is written and what is in scope. [def] is the definition, which
+   a line of a signature has none of. */
+type quantified =
+  | Nothing
+  /* A `poly` around the annotation. */
+  | Annotation(list(TyVar.t))
+  /* A `typfun` around the definition. */
+  | Definition(list(TyVar.t));
+let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
 
-/* Rule 1, at a function literal: whether the definition of a let with
-   pattern [p] may be quantified. */
-let generalizes: Pat.t => bool;
+/* Rule 1, done: the pattern with its annotation quantified, and the names that
+   the definition is quantified over. */
+let quantify_pat:
+  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(TyVar.t));
+
+/* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
+   a signature quantifies its own names. */
+let resolve_written: (Ctx.t, Typ.t) => Typ.t;
+
+/* The type binders written in an annotation, by id, and those in the one that
+   a pattern gives the value it names. */
+let annotation_binders: Typ.t => Id.Set.t;
+let pat_binders: Pat.t => Id.Set.t;
 
 /* The implicit `typfun`s already around an expression, which bound how often
    a recursive `poly` type is unfolded for it. */
@@ -45,10 +68,18 @@ type chain;
 let empty_chain: chain;
 
 /* [e], checked against [ana], in the implicit `typfun` it gets by either
-   rule, and the chain for its body. [generalize]: [e] defines a let whose
-   pattern [generalizes]. */
+   rule, and the chain for its body. [own]: what the binding that [e] defines
+   quantifies it over. [in_scope]: the binders that are written in the
+   annotations of the definitions [e] is in. */
 let wrap_exp:
-  (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, Exp.t) =>
+  (
+    ~ctx: Ctx.t,
+    ~ana: Typ.t,
+    ~own: list(TyVar.t),
+    ~in_scope: Id.Set.t,
+    ~chain: chain,
+    Exp.t
+  ) =>
   option((Exp.t, chain));
 
 /* The context and expected type that an introduction form is checked in where
