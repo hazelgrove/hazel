@@ -2158,6 +2158,36 @@ let tests = (
       },
     ),
     test_case(
+      "Pinning, unpinning and stepping in are no edits",
+      `Quick,
+      () => {
+        let t =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0)
+          |> Live.caret_to(4, 7);
+        let ed = Live.editor(t);
+        let call = probe_on_row(ed, 7);
+        let sample = List.hd_exn(samples_of(ed, call));
+        let stack =
+          CallStack.extend(~callee=sample.frame, call, sample.call_stack);
+        let pin: Haz3lcore.Action.t = Probe(Pin(stack, call));
+        let step: Haz3lcore.Action.t =
+          Probe(StepInto(sample.call_stack, List.hd_exn(stack)));
+        List.iter([pin, step], ~f=a =>
+          check(bool, "no edit", false, Haz3lcore.Action.is_edit(a))
+        );
+        let unpinned = t |> Live.act(pin) |> Live.act(pin);
+        Live.same_focus("the caret's line asks for nothing", t, unpinned);
+        check(
+          bool,
+          "undo takes them back",
+          true,
+          List.for_all([pin, step], ~f=Haz3lcore.Action.is_historic),
+        );
+      },
+    ),
+    test_case(
       "Statics that an edit left behind are refreshed when nothing else will",
       `Quick,
       () => {

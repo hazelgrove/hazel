@@ -249,10 +249,20 @@ let is_edit: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
-  | Probe(_) => true;
+  | Probe(p) =>
+    switch (p) {
+    /* these change which probes there are, and so what is evaluated */
+    | ToggleManual
+    | ToggleAuto
+    | ToggleStatics
+    | RemoveAll => true
+    /* these the focus only; a probe that they add is seen to by the targets
+       (CodeWithStatics.calculate) */
+    | StepInto(_)
+    | Pin(_) => false
+    };
 
-/* An edit of the program itself. (The probe actions count as edits because
- * they need a new run.) */
+/* An edit of the program itself, which gives the line edited the focus. */
 let is_program_edit: t => bool =
   fun
   | Probe(_) => false
