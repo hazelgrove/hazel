@@ -356,8 +356,12 @@ let split =
       ? z
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+      /* The left one takes its delimiters from what follows first: with the
+       * right one put down, it can stand around the caret, and what follows
+       * is out of its reach (the `else` of `ifthen a else 1`). */
       : z
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+        |> Zipper.rescan_reassemble(Left, ~root)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
   let z =
     switch (
