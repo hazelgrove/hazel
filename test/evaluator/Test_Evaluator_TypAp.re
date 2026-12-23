@@ -842,7 +842,12 @@ let g = fun (y : T) -> y in
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
           ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
-          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+          /* Nor is one that waits for the rest of its argument, but nothing
+             else says what type it has. */
+          (
+            "type P = + Pair(Int, Int) in Pair(1, _)",
+            "Pair(1, _):Int -> (+ Pair(Int, Int))",
+          ),
         ],
         ~f=((src, value)) => {
           let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));

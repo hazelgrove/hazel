@@ -438,7 +438,8 @@ that is not applied where it stands is elaborated under a cast to its own type,
 cast: other casts go on top of it, and what is left where the constructor is
 called casts the argument (`Ascriptions.cast_function`, `cast_constructor` for a
 `poly`), as for a builtin. That is no step of the program, and this one cast is
-not shown. At runtime a constructor without an argument that is ascribed a more
+not shown. (A partial application has a cast to its own type too. That one is
+shown, as nothing else in the value says what type it has.) At runtime a constructor without an argument that is ascribed a more
 precise type takes that type on: `None : Option(?)` at `Option(Int -> Int)`
 holds functions from there on.
 
