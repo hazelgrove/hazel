@@ -91,7 +91,7 @@ let form = (any: Any.t): Any.t => {
     | Fun(p, body, Some(t), _) =>
       let p: Pat.t = {
         term: Asc(p, t),
-        annotation: without_token(p.annotation),
+        annotation: p.annotation,
       };
       continue(rewrap(Fun(p, body, None, None)));
     | Fun(p, body, None, _) => continue(rewrap(Fun(p, body, None, None)))

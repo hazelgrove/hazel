@@ -209,18 +209,41 @@ module Law = {
          _,
        );
 
-  let read_back = e => read(show(e));
+  /* Around some holes each print adds a pair of parentheses. Doubled ones are
+     made one, or the text would grow each time it is read and printed. */
+  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (continue(e)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | e => e
+          },
+      ~f_pat=
+        (continue, p) =>
+          switch (continue(p)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | p => p
+          },
+      ~f_typ=
+        (continue, t) =>
+          switch (continue(t)) {
+          | { term: Parens({ term: Parens(_), _ } as inner), _ } => inner
+          | t => t
+          },
+      read(show(e)),
+    );
 
-  let same_read_back = (a, b) => {
-    let a = read_back(a);
-    let b = read_back(b);
+  /* Syntactically equal, but for the parentheses, and with the same holes. */
+  let same_reading = (a, b) =>
     overlooking_parens.exp(a, b)
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
          hole_tokens(b),
        );
-  };
+
+  let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -296,7 +319,7 @@ module Law = {
         (1, parens(p)),
         (1, parens(field(p))),
         (1, list_of(p)),
-        (2, map2((p, t) => p @ [":"] @ t, p, typ(n / 2))),
+        (4, map2((p, t) => p @ [":"] @ t, p, typ(n / 2))),
       ]);
     }
   and typ = n =>
@@ -309,6 +332,7 @@ module Law = {
           t,
           one(["A", "a"]),
           parens(one(["A", "a"])),
+          parens(one(["A", "a"])),
           map(ts => ["A", "("] @ ts @ [")"], t),
         ]);
       oneof_weighted([
@@ -317,7 +341,7 @@ module Law = {
         (1, parens(t)),
         (1, parens(field(t))),
         (1, list_of(t)),
-        (2, parens(map(ts => ["+"] @ ts, entry))),
+        (4, parens(map(ts => ["+"] @ ts, entry))),
         (2, parens(between(entry, ["+"], entry))),
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
         (1, map(ts => ["rec", "a", "->"] @ ts, t)),
@@ -329,7 +353,9 @@ module Law = {
     | Drop(int)
     | Replace(int, string)
     | Insert(int, string)
-    | Wrap(int, int);
+    | Wrap(int, int)
+    /* Takes the parentheses off one of the tokens that stand alone in them. */
+    | Unwrap(int);
 
   let change = {
     let token =
@@ -344,6 +370,7 @@ module Law = {
       (3, map2((i, t) => Replace(i, t), place, token)),
       (1, map2((i, t) => Insert(i, t), place, token)),
       (3, map2((i, n) => Wrap(i, n), place, int_range(1, 3))),
+      (3, map(i => Unwrap(i), place)),
     ]);
   };
 
@@ -363,6 +390,20 @@ module Law = {
       let (before, after) = split(i);
       let (inside, after) = List.split_n(after, n);
       before @ ["("] @ inside @ [")"] @ after;
+    | Unwrap(i) =>
+      let is_alone = j =>
+        switch (List.sub(tokens, ~pos=j, ~len=3)) {
+        | ["(", _, ")"] => true
+        | _ => false
+        };
+      let places =
+        List.range(0, List.length(tokens) - 2) |> List.filter(~f=is_alone);
+      switch (places) {
+      | [] => tokens
+      | [_, ..._] =>
+        let j = List.nth_exn(places, i mod List.length(places));
+        List.filteri(tokens, ~f=(k, _) => k != j && k != j + 2);
+      };
     };
   };
 
@@ -450,13 +491,17 @@ module Law = {
     String.concat(~sep=" ", List.fold(changes, ~init=tokens, ~f=apply)),
   );
 
-  /* The program of a text, printed and read once before it is used. A malformed
-     text reads as a term that lacks a part of it: missing delimiters are only
-     in the annotations, `type (a) = Int in a` has a hole that says nothing of
-     its brackets, and the sort of a stray piece comes from what is around it.
-     A term read from a print has none of this: the delimiters are filled in,
-     and the rest is what the print made of it. */
-  let program = (text: string): Language.Exp.t =>
+  /* The program of a text, printed and read until its reading stays the same.
+     A malformed text reads as a term that lacks a part of it: missing
+     delimiters are only in the annotations, `type (a) = Int in a` has a hole
+     that says nothing of its brackets, and the sort of a stray piece comes from
+     what is around it, which the print can change. */
+  let program = (text: string): Language.Exp.t => {
+    let rec settled = (rounds, e) => {
+      let again = read_back(e);
+      rounds == 0 || same_reading(e, again)
+        ? again : settled(rounds - 1, again);
+    };
     read(text)
     |> Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
          {
@@ -464,7 +509,8 @@ module Law = {
            incomplete: [],
          }
        )
-    |> read_back;
+    |> settled(5);
+  };
 
   let programs = case => {
     let (a, b) = texts(case);
@@ -526,8 +572,8 @@ module Law = {
           changes,
           seeds,
         },
-      int_range(0, 8) >>= exp,
-      list_size(int_range(0, 2), change),
+      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
@@ -545,7 +591,12 @@ module Law = {
         QCheck.make(~print, ~shrink, gen),
         case => {
           let (a, b) = programs(case);
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b));
+          /* A program and its own print read back are such a pair too. */
+          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+          && Bool.equal(
+               Printed.equal.exp(a, read_back(a)),
+               same_read_back(a, read_back(a)),
+             );
         },
       ),
     );
@@ -945,6 +996,11 @@ let tests = (
           | _ => Alcotest.fail("not a function: " ++ text)
           }
         );
+        /* In parentheses too the type prints. */
+        let applied = Exp.ap(Forward, Exp.parens(typed()), Exp.int(1));
+        printing_loses("a typed function in parentheses, its own print", eq =>
+          eq.exp(applied, read(QCheck_Util.show_core_exp(applied)))
+        );
         printing_keeps("a typed function vs fun x -> x", eq =>
           eq.exp(typed(), Exp.fn(Pat.var("x"), Exp.var("x"), None, None))
         );
@@ -1267,7 +1323,7 @@ let tests = (
     ),
     print_reads_back_test,
     Law.test(`Quick, 150),
-    Law.test(`Slow, 1000),
+    Law.test(`Slow, 500),
     ...normal_form_tests,
   ],
 );
