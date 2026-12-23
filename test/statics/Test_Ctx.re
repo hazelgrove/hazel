@@ -20,7 +20,7 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
     Ctx.filter_shadowed(ctx).entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _}) => Some(TyVar.show(name))
+      | Ctx.TVarEntry({ name, _ }) => Some(TyVar.show(name))
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,

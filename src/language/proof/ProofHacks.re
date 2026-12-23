@@ -6,8 +6,14 @@ exception Found(Exp.t);
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
-// Given an expression e1 that appears in e2, count how many
-// times e1 appears with a different id before e1 in e2.
+// Given an expression e1 that appears in e2, count the occurrences
+// (up to `Equality.ignoring_ascriptions`) that precede e1 in pre-order,
+// i.e. both earlier occurrences and enclosing ones. Matches are
+// descended into, as e1 may sit inside an occurrence that is equal to
+// it only up to the wrappers equality ignores, e.g. a `pause` filter
+// directly around a redex (#2331), or the `e : t` that substitution into
+// a mismatched annotation leaves around a copy of e (#2790). `nth_exp`
+// must count the same way.
 let exp_idx = (e1: Exp.t, e2: Exp.t) => {
   let n = ref(0);
   switch (
@@ -16,10 +22,10 @@ let exp_idx = (e1: Exp.t, e2: Exp.t) => {
         (cont, exp) =>
           if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
             raise(Found(exp));
-          } else if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            n := n^ + 1;
-            exp;
           } else {
+            if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+              n := n^ + 1;
+            };
             cont(exp);
           },
       e2,
@@ -35,7 +41,7 @@ let exp_idx = (e1: Exp.t, e2: Exp.t) => {
   };
 };
 
-// Find the (n+1)th occurence of e1 in e2
+// Find the (n+1)th occurence of e1 in e2, counting as `exp_idx` does
 let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
   let count = ref(0);
   switch (
@@ -47,7 +53,7 @@ let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
               raise(Found(exp));
             } else {
               count := count^ + 1;
-              exp;
+              cont(exp);
             };
           } else {
             cont(exp);
@@ -74,11 +80,10 @@ let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
 
 let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   let term = exp |> Exp.term_of;
-  let rewrap: Pat.term => Pat.t =
-    term => {
-      term,
-      annotation: exp.annotation,
-    };
+  let rewrap: Pat.term => Pat.t = term => {
+    term,
+    annotation: exp.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -133,11 +138,10 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
 
 let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   let term = pat |> Pat.term_of;
-  let rewrap: Exp.term => Exp.t =
-    term => {
-      term,
-      annotation: pat.annotation,
-    };
+  let rewrap: Exp.term => Exp.t = term => {
+    term,
+    annotation: pat.annotation,
+  };
   switch (term) {
   | Invalid(x) => rewrap(Invalid(x))
   | EmptyHole => rewrap(EmptyHole)
@@ -198,7 +202,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           "dhpat_extend_ctx ExplicitNonlabel shouldn't show up since they should only show up in in tuplabels below",
         ),
       )
-    | TupLabel({term: ExplicitNonlabel, _}, dhpat) =>
+    | TupLabel({ term: ExplicitNonlabel, _ }, dhpat) =>
       dhpat_var_entry(dhpat, ty)
     | TupLabel(_, dp1) =>
       switch (ty'.term) {
@@ -219,7 +223,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
         );
       let* l =
         List.map2_exn(l1, ts, ~f=(dhp, typ) => {dhpat_var_entry(dhp, typ)})
-        |> OptUtil.sequence;
+        |> Option.all;
       Some(List.concat(l));
     | Cons(dhp1, dhp2) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
@@ -229,7 +233,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | ListLit(l) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
       let* l =
-        List.map(~f=dhp => {dhpat_var_entry(dhp, t)}, l) |> OptUtil.sequence;
+        List.map(~f=dhp => {dhpat_var_entry(dhp, t)}, l) |> Option.all;
       Some(List.concat(l));
     | Ap(f, dhp) =>
       let* name = Pat.ctr_name(f);
@@ -291,8 +295,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
 and get_inductive_hypotheses_inner' = (m, t, pat) => {
   let is_correct_type =
     Statics.Map.ty_of(Pat.rep_id(pat), m)
-    |> Option.map(~f=Typ.fast_equal(t))
-    |> Option.value(~default=false);
+    |> Option.exists(~f=Typ.fast_equal(t));
   (is_correct_type ? [pat] : []) @ get_inductive_hypotheses(m, t, pat);
 }
 and get_inductive_hypotheses_inner = (m, t, pat) =>
@@ -350,7 +353,7 @@ let rec replace_exp =
   let uses_blacklist_var = (exp: Exp.t, blacklist_vars) => {
     let coctx =
       switch (Statics.Map.lookup_exp(Exp.rep_id(exp), info_map)) {
-      | Some({co_ctx, _}) => co_ctx
+      | Some({ co_ctx, _ }) => co_ctx
       | None => CoCtx.empty
       };
     CoCtx.has_any(coctx, blacklist_vars);
