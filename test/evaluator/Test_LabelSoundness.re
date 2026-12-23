@@ -1895,6 +1895,10 @@ let tests = (
       "A function cast to another field stops at its own",
       "let f = fun (a=_) -> 0 in ((f : ?) : (b=?) -> Int)((b=1))",
     ),
+    waits(
+      "A field that is used is not found in it either",
+      "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in f(v)",
+    ),
     /* its cast shows why */
     waits(
       "A value of another label is not put into a parameter's field",

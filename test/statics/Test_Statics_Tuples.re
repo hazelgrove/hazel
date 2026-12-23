@@ -185,6 +185,17 @@ module LetPatternLabels = {
         "Unexpected label d; expecting label b",
       ],
     ),
+    /* 2782/F122: what is said of the programs of its review */
+    marks(
+      "A pattern has another label than its own type",
+      "let v : ? = (b=1) in let (a=x) : (b=Int) = v in x",
+      ["Unexpected label a; expecting label b"],
+    ),
+    marks(
+      "A rule after one that ascribes a label is still marked, as on dev",
+      "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
+      ["Redundant"],
+    ),
     /* 2782/F111: the builtins on tuples of any size had missed it */
     marks(
       "Also where a builtin takes any number of arguments",
