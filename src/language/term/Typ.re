@@ -3762,19 +3762,11 @@ and meet_terms =
     on: on^,
     blocked: blocked^,
   };
-  let made = Option.map(~f=whole);
   let first = Some(is_first(ty1));
   let give_up = () => {
     known.given_up = known.given_up + 1;
     None;
   };
-  /* The meet of two types that these stand for, or reduce to. */
-  let of_reducts = (~blocked as is_blocked=false, ty1', ty2') => {
-    let met = part(ty1', ty2');
-    blocked := blocked^ || is_blocked;
-    made(met);
-  };
-
   /* The answer to a question, if it was not settled before, and settled now. */
   let settle = (question, (ty1, ty2), answer) => {
     let hashed =
@@ -4182,37 +4174,108 @@ and meet_terms =
     | None => through_recursion()
     };
   };
-  /* What a name stands for. A lookup goes through the ctx, so there is one for
-     each side. */
-  let alias = ty => lazy(Option.bind(var_of(ty), ~f=Ctx.lookup_alias(ctx)));
-  let (alias1, alias2) = (alias(ty1), alias(ty2));
-  let is_alias = alias => Option.is_some(Lazy.force(alias));
   let is_call = ty => Option.is_some(recursive_head(ty));
-  /* What an application reduces to, if it does, and whether that is known for
-     good (reduce_head). */
-  let reduct = ty =>
-    if (is_call(ty)) {
+  /* A side as it is compared: the head it reduces to, and whether that rests on
+     a projection from a type variable (reduce_head). */
+  let side = (ty: t): (t, bool) =>
+    switch (term_of(ty)) {
+    | TypParamAp(_) when is_call(ty) => (ty, false)
+    | TypParamAp(_) =>
+      let (head, blocked) = reduce_head(ctx, ty);
+      /* One that is stuck, its callee a type variable, is its own head. */
+      (same(head, ty) ? ty : head, blocked);
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => reduce_head(ctx, ty)
+    | TupLabel(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    /* Its entries are gone through as they are reduced. */
+    | Prod(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypTuple(_)
+    | ProofOf(_)
+    | Sig(_) => (ty, false)
+    };
+  /* [ty] without what only wraps a type. */
+  let rec unwrapped = ty =>
+    switch (term_of(ty)) {
+    | Parens(ty)
+    | Projector(_, ty)
+    | TupLabel({ term: ExplicitNonlabel, _ }, ty) => unwrapped(ty)
+    /* Any other form says something of its own. */
+    | _ => ty
+    };
+  let is_projection = ty =>
+    switch (term_of(ty)) {
+    | ProdProjection(_)
+    | ProdExtension(_) => true
+    /* No other form takes entries from a tuple. */
+    | _ => false
+    };
+  /* SYMMETRY. Both sides are reduced before anything is asked of either, and
+     what is asked is asked of the two heads. So no answer can depend on which
+     side is written as something that reduces, or on which is reduced first.
+     Whether a head is blocked is said of the side: what is blocked is no `?`,
+     as it can turn out to be another type. A `?` that is none of these meets
+     whatever the other can turn out to be, so then it does not matter. */
+  let of_heads = () => {
+    let ((head1, blocked1), (head2, blocked2)) = (side(ty1), side(ty2));
+    let is_hole = (head, blocked) => !blocked && is_unknown(head);
+    if (phys_equal(head1, ty1) && phys_equal(head2, ty2)) {
       None;
     } else {
-      let (ty', blocked) = reduce_head(ctx, ty);
-      switch (term_of(ty')) {
-      | TypParamAp(_) when !is_call(ty') && same(ty', ty) => None
-      /* Of another form, or of a recursive function, it is another type. */
-      | _ => Some((ty', blocked))
+      switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
+      | (true, false) =>
+        Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)))
+      | (false, true) =>
+        Some(Some(with_unknown(~flipped=true, ~bound, ctx, ty1)))
+      | (true, true)
+      | (false, false) =>
+        let met = meet(ctx, head1, head2);
+        blocked := blocked1 || blocked2;
+        Some(
+          /* A projection is not kept as it was written. */
+          is_projection(ty1) || is_projection(ty2)
+            ? Option.map(met, ~f=met =>
+                {
+                  ...met,
+                  blocked: met.blocked || blocked^,
+                }
+              )
+            : Option.map(
+                met,
+                ~f=met => {
+                  note(met);
+                  whole(met.ty);
+                },
+              ),
+        );
       };
     };
-  let (reduct1, reduct2) = (lazy(reduct(ty1)), lazy(reduct(ty2)));
-  let answer = () =>
+  };
+  let rec answer = () =>
     switch (term_of(ty1), term_of(ty2)) {
     | _ when growing > 0 && work^ <= 0 => give_up()
-    | (_, Parens(ty2))
-    | (_, Projector(_, ty2)) => meet(ctx, ty1, ty2)
-    | (Parens(ty1), _)
-    | (Projector(_, ty1), _) => meet(ctx, ty1, ty2)
-    | (TupLabel({ term: ExplicitNonlabel, _ }, ty1'), _) =>
-      meet(ctx, ty1', ty2)
-    | (_, TupLabel({ term: ExplicitNonlabel, _ }, ty2')) =>
-      meet(ctx, ty1, ty2')
+    | (
+        Parens(_) | Projector(_) | TupLabel({ term: ExplicitNonlabel, _ }, _),
+        _,
+      )
+    | (
+        _,
+        Parens(_) | Projector(_) | TupLabel({ term: ExplicitNonlabel, _ }, _),
+      ) =>
+      meet(ctx, unwrapped(ty1), unwrapped(ty2))
     /* Identical types are their own meet, whatever their form. Where they have a
        `?`, how it came about is looked at one by one. */
     | _
@@ -4228,43 +4291,28 @@ and meet_terms =
     | (Unknown(_), _) =>
       Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
     | (_, Unknown(_)) => Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+    | _ =>
+      switch (of_heads()) {
+      | Some(met) => met
+      | None => of_forms()
+      }
+    }
+  /* Two types that are their own heads. */
+  and of_forms = () =>
+    switch (term_of(ty1), term_of(ty2)) {
+    | (
+        Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
+        ProdExtension(_),
+        _,
+      )
+    | (
+        _,
+        Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
+        ProdExtension(_),
+      ) =>
+      /* None of these is a head to be compared. */
+      None
     | (Var(n1), Var(n2)) when TyVar.equal(n1, n2) => first
-    | (Var(_), Var(_)) when is_alias(alias1) || is_alias(alias2) =>
-      let named = (alias, ty) =>
-        Option.value(Lazy.force(alias), ~default=ty);
-      of_reducts(named(alias1, ty1), named(alias2, ty2));
-    | (Var(_), _) when is_alias(alias1) =>
-      let* ty1' = Lazy.force(alias1);
-      of_reducts(ty1', ty2);
-    | (_, Var(_)) when is_alias(alias2) =>
-      let* ty2' = Lazy.force(alias2);
-      of_reducts(ty1, ty2');
-    /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
-    /* One that reduces is not kept as it was written. */
-    | (ProdProjection(_) | ProdExtension(_), _) =>
-      let (ty1', is_blocked) = reduce_head(ctx, ty1);
-      let+ met = meet(ctx, ty1', ty2);
-      {
-        ...met,
-        blocked: met.blocked || is_blocked,
-      };
-    | (_, ProdProjection(_) | ProdExtension(_)) =>
-      let (ty2', is_blocked) = reduce_head(ctx, ty2);
-      let+ met = meet(ctx, ty1, ty2');
-      {
-        ...met,
-        blocked: met.blocked || is_blocked,
-      };
-    /* An application that is not of a recursive function reduces by beta, a hole
-       applied to arguments to a hole, and one with deferred slots to the type
-       function of those slots. One that does not reduce is stuck, its callee a
-       type variable. */
-    | (TypParamAp(_), _) when Option.is_some(Lazy.force(reduct1)) =>
-      let* (ty1', blocked) = Lazy.force(reduct1);
-      of_reducts(~blocked, ty1', ty2);
-    | (_, TypParamAp(_)) when Option.is_some(Lazy.force(reduct2)) =>
-      let* (ty2', blocked) = Lazy.force(reduct2);
-      of_reducts(~blocked, ty1, ty2');
     | (TypParamAp(_), TypParamAp(_)) when is_call(ty1) && is_call(ty2) =>
       let* call1 = recursive_spine(ty1);
       let* call2 = recursive_spine(ty2);

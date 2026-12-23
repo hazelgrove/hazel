@@ -78,7 +78,10 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     /* Unrolled, a type is of one of the forms above. */
     | Param(_)
     | Use(_)
-    | Written(_) => None
+    | Written(_)
+    | Record(_)
+    | Get(_)
+    | Dropped(_) => None
     };
   };
 };

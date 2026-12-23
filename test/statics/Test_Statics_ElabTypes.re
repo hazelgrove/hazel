@@ -411,7 +411,10 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     /* Unrolled, a type has none of these forms. */
     | Param(_)
     | Use(_)
-    | Written(_) => "?"
+    | Written(_)
+    | Record(_)
+    | Get(_)
+    | Dropped(_) => "?"
     };
   if (fuel < (-2)) {
     "?";
