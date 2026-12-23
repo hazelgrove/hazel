@@ -27,12 +27,23 @@ let repeated_labels = (entries: list(TupleEntry.t('e))): list(Label.t) => {
   repeated;
 };
 
+/* The labels a tuple may have, in the order of its type, and as a set, as each
+   of its entries is looked up */
+type expected_labels = {
+  names: list(string),
+  set: String.Set.t,
+};
+let expected_labels = (names: list(string)): expected_labels => {
+  names,
+  set: String.Set.of_list(names),
+};
+
 /* The errors on a tuple entry's label, one at most: that the analyzed type
    lacks it, or else that it is one of the tuple's `repeated` labels. The
    tuple's own marks say what that does to its shape. */
 let check_label =
     (
-      ~expected_labels: option(list(string)),
+      ~expected_labels: option(expected_labels),
       ~repeated: list(Label.t),
       l: Label.t,
     )
@@ -40,8 +51,8 @@ let check_label =
   switch (l.term) {
   | Label(name) =>
     switch (expected_labels) {
-    | Some(expected) when !List.mem(expected, name, ~equal=String.equal) => [
-        InvalidLabel(name, expected),
+    | Some({ names, set }) when !Set.mem(set, name) => [
+        InvalidLabel(name, names),
       ]
     | Some(_)
     | None =>
@@ -166,14 +177,16 @@ let mislabels_sole_field =
    is expected. */
 let expected_labels_of_ana =
     (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
-    : option(list(string)) =>
+    : option(expected_labels) =>
   switch (product_labels(ctx, ana), entries) {
   | (Some((names, open_entries)), _) =>
+    let expected = expected_labels(names);
     let lacked =
       List.filter_map(entries, ~f=TupleEntry.known_label_name)
-      |> List.count(~f=l => !List.mem(names, l, ~equal=String.equal));
-    open_entries > 0 && lacked <= open_entries ? None : Some(names);
-  | (None, [_]) => is_no_tuple(ctx, ana) ? Some([]) : None
+      |> List.count(~f=l => !Set.mem(expected.set, l));
+    open_entries > 0 && lacked <= open_entries ? None : Some(expected);
+  | (None, [_]) =>
+    is_no_tuple(ctx, ana) ? Some(expected_labels([])) : None
   | (None, [] | [_, _, ..._]) => None
   };
 
@@ -309,7 +322,7 @@ let repeats_explain_misfit =
 let match_entries =
     (
       ctx: Ctx.t,
-      ~expected_labels: option(list(string)),
+      ~expected_labels: option(expected_labels),
       ana: Typ.t,
       entries: list(TupleEntry.t('e)),
     )
@@ -398,13 +411,13 @@ let match_entries =
             ~f=((acc, tys, rest), entry) =>
             switch (unexpected(entry), rest) {
             | (true, _) => (
-                acc @ [(None, entry)],
-                tys @ [nothing_expected],
+                [(None, entry), ...acc],
+                [nothing_expected, ...tys],
                 rest,
               )
             | (false, [(entry', ty), ...rest]) => (
-                acc @ [entry'],
-                tys @ [ty],
+                [entry', ...acc],
+                [ty, ...tys],
                 rest,
               )
             | (false, []) =>
@@ -415,7 +428,7 @@ let match_entries =
           );
         /* Each unexpected label is marked on its own, but the tuple still
            has more entries than expected, which is marked on it. */
-        (matched, Some(tys), false);
+        (List.rev(matched), Some(List.rev(tys)), false);
       | (_, None) =>
         /* Matched as written, as in (a=1, 2) against (Int, Int). If each
            unexpected entry lands where no label is expected, and the others

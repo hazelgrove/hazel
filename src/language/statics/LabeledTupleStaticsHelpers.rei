@@ -3,12 +3,17 @@ module Info = StaticsBase.Info;
 /* The written labels that repeat an earlier entry's, which are the ones marked
    as repeated */
 let repeated_labels: list(TupleEntry.t('e)) => list(Label.t);
+/* The labels a tuple may have, in the order of its type and as a set */
+type expected_labels = {
+  names: list(string),
+  set: String.Set.t,
+};
 /* The error on a tuple entry's label, if it has one that can be seen only
    from its tuple: the analyzed type lacks it, or it is among the tuple's
    `repeated` labels */
 let check_label:
   (
-    ~expected_labels: option(list(string)),
+    ~expected_labels: option(expected_labels),
     ~repeated: list(Label.t),
     Label.t
   ) =>
@@ -19,7 +24,7 @@ let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
    they are known; None when an open entry of [ana] may take them, or [ana] is
    not a product. A single entry may have none where no tuple is expected. */
 let expected_labels_of_ana:
-  (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(list(string));
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) => option(expected_labels);
 /* Whether no tuple is of the type. A type not known yet may still turn out to
    be a tuple type. */
 let is_no_tuple: (Ctx.t, Typ.t) => bool;
@@ -46,7 +51,7 @@ let repeats_explain_misfit:
 let match_entries:
   (
     Ctx.t,
-    ~expected_labels: option(list(string)),
+    ~expected_labels: option(expected_labels),
     Typ.t,
     list(TupleEntry.t('e))
   ) =>

@@ -286,51 +286,81 @@ let arrange =
     : list('e) => {
   let place_claims = List.map(places, ~f=place);
   let entry_claims = List.map(entries, ~f=entry);
-  let count = (claims, freedoms) =>
-    List.count(claims, ~f=c =>
-      List.mem(freedoms, freedom(c), ~equal=Poly.equal)
-    );
-  /* How many entries have no place whatever the order: a name fits only
-     where any label does, on either side (Hall's theorem). */
-  let unplaced = (places, entries) => {
-    let any = [AnyLabel, AnyLabelYet];
+  let freedoms = [AnyLabel, AnyLabelYet, OneName, NoName];
+  /* How many entries have no place whatever the order, given how many places
+     and entries there are of each freedom: a name fits only where any label
+     does, on either side (Hall's theorem). */
+  let unplaced = (n_places, n_entries) => {
+    let any = n => n(AnyLabel) + n(AnyLabelYet);
     Int.max(
       0,
       Int.max(
-        count(entries, [OneName]) - count(places, any),
-        count(places, [OneName]) - count(entries, any),
+        n_entries(OneName) - any(n_places),
+        n_places(OneName) - any(n_entries),
       ),
     );
   };
+  let count = (claims, f) =>
+    List.count(claims, ~f=c => Poly.equal(freedom(c), f));
+  let counts = claims => {
+    let counted = List.map(freedoms, ~f=f => (f, count(claims, f)));
+    f => List.Assoc.find_exn(counted, f, ~equal=Poly.equal);
+  };
+  let one_less = (n, f) =>
+    List.map(n, ~f=((f', k)) => (f', Poly.equal(f, f') ? k - 1 : k));
   /* Fills the places in order, each with the first entry of those that leave
-     the fewest entries unplaced */
-  let rec fill = (places, entries) =>
-    switch (places) {
-    | [] => []
-    | [place, ...places] =>
-      let without = i =>
-        List.filteri(entries, ~f=(j, _) => !Int.equal(i, j));
-      let cost = ((i, claim, _)) =>
-        (may_line_up(place, claim) ? 0 : 1)
-        + unplaced(places, List.map(without(i), ~f=fst));
-      let candidates =
-        List.mapi(entries, ~f=(i, (claim, e)) => (i, claim, e))
-        |> List.fold(~init=[], ~f=(seen, (_, claim, _) as candidate) =>
-             List.exists(seen, ~f=((_, claim', _)) =>
-               Poly.equal(freedom(claim), freedom(claim'))
-             )
-               ? seen : seen @ [candidate]
-           )
-        |> List.map(~f=candidate => (cost(candidate), candidate));
-      switch (
-        List.min_elt(candidates, ~compare=((cost1, _), (cost2, _)) =>
-          Int.compare(cost1, cost2)
-        )
-      ) {
-      | None => []
-      | Some((_, (i, _, e))) => [e, ...fill(places, without(i))]
+     the fewest entries unplaced. Entries of one freedom are alike for this,
+     so there is a queue of them, with its length, for each. */
+  let fill = (places, entries) => {
+    let of_ = (n, f) => List.Assoc.find_exn(n, f, ~equal=Poly.equal);
+    let rec go = (places, n_places, queues, acc) =>
+      switch (places) {
+      | [] => List.rev(acc)
+      | [place, ...places] =>
+        let n_places = one_less(n_places, freedom(place));
+        let n_entries = List.map(queues, ~f=((f, (n, _))) => (f, n));
+        let heads =
+          List.filter_map(queues, ~f=((f, (_, q))) =>
+            List.hd(q)
+            |> Option.map(~f=((i, claim, e)) => {
+                 let cost =
+                   (may_line_up(place, claim) ? 0 : 1)
+                   + unplaced(of_(n_places), of_(one_less(n_entries, f)));
+                 (cost, i, f, e);
+               })
+          );
+        switch (
+          List.min_elt(heads, ~compare=((cost1, i, _, _), (cost2, j, _, _)) =>
+            switch (Int.compare(cost1, cost2)) {
+            | 0 => Int.compare(i, j)
+            | c => c
+            }
+          )
+        ) {
+        | None => List.rev(acc)
+        | Some((_, _, f, e)) =>
+          let queues =
+            List.map(queues, ~f=((f', (n, q))) =>
+              (f', Poly.equal(f, f') ? (n - 1, List.drop(q, 1)) : (n, q))
+            );
+          go(places, n_places, queues, [e, ...acc]);
+        };
       };
+    let entries = List.mapi(entries, ~f=(i, (claim, e)) => (i, claim, e));
+    let queue = f => {
+      let q =
+        List.filter(entries, ~f=((_, claim, _)) =>
+          Poly.equal(freedom(claim), f)
+        );
+      (f, (List.length(q), q));
     };
+    go(
+      places,
+      List.map(freedoms, ~f=f => (f, count(places, f))),
+      List.map(freedoms, ~f=queue),
+      [],
+    );
+  };
   switch (line_up_all(place_claims, entry_claims)) {
   | Fit(_)
   | MayFit(_) => entries
@@ -379,7 +409,7 @@ let arrange =
     /* If the names left over cannot all be placed, they are what is wrong,
        and their entries go where an entry without a label would. */
     let left =
-      unplaced(places_left, List.map(left, ~f=fst)) == 0
+      unplaced(counts(places_left), counts(List.map(left, ~f=fst))) == 0
         ? left
         : List.map(left, ~f=((claim, e)) =>
             (Option.is_some(claimed_name(claim)) ? Closed : claim, e)

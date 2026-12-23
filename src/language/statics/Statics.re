@@ -1206,12 +1206,16 @@ and uexp_to_info_map =
                 );
               };
             (
-              infos @ [(value_info, entry_tys, label_co_ctx)],
-              elabs @ [elab],
+              [(value_info, entry_tys, label_co_ctx), ...infos],
+              [elab, ...elabs],
               m,
             );
           },
         );
+      let (entry_infos, es_elab) = (
+        List.rev(entry_infos),
+        List.rev(es_elab),
+      );
       let value_infos =
         List.map(~f=((value_info, _, _)) => value_info, entry_infos);
       let distinct = Typ.remove_duplicate_labels(~duplicate_labels);
@@ -1824,7 +1828,7 @@ and uexp_to_info_map =
             let marked_unexpected = arg =>
               switch (TupleEntry.known_label_name(arg), expected_labels) {
               | (Some(name), Some(expected)) =>
-                !List.mem(expected, name, ~equal=String.equal)
+                !Set.mem(expected.set, name)
               | (Some(_), None)
               | (None, _) => false
               };
@@ -3478,8 +3482,8 @@ and upat_to_info_map =
           | None => inferred
           }
         );
-      let new_duplicate_bindings =
-        Pat.get_duplicate_bindings(Pat.fresh(term));
+      let all_duplicate_bindings =
+        duplicate_bindings @ Pat.get_duplicate_bindings(Pat.fresh(term));
       let duplicate_labels =
         LabeledTuple.get_duplicate_labels(
           TupleEntry.get_label,
@@ -3500,8 +3504,7 @@ and upat_to_info_map =
               go(
                 ~ctx,
                 ~ana=TupleEntry.value(ana),
-                ~duplicate_bindings=
-                  duplicate_bindings @ new_duplicate_bindings,
+                ~duplicate_bindings=all_duplicate_bindings,
                 TupleEntry.value(entry),
                 m,
               );
@@ -3571,14 +3574,20 @@ and upat_to_info_map =
                 : info.constraint_;
             (
               info.ctx,
-              tys @ [entry_tys],
-              cons @ [constraint_],
+              [entry_tys, ...tys],
+              [constraint_, ...cons],
               m,
-              info_all @ [info],
-              elabs @ [elab],
+              [info, ...info_all],
+              [elab, ...elabs],
             );
           },
         );
+      let (tys, cons, info_pats, ps_elabs) = (
+        List.rev(tys),
+        List.rev(cons),
+        List.rev(info_pats),
+        List.rev(ps_elabs),
+      );
       let distinct = Typ.remove_duplicate_labels(~duplicate_labels);
       let rule_tys = distinct(List.map(~f=fst, tys));
       add(
