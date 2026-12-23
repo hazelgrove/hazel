@@ -78,11 +78,19 @@ let slots = (arg: Typ.t): list(Typ.t) =>
 let has_deferral = (arg: Typ.t): bool =>
   List.exists(slots(arg), ~f=is_deferral);
 
-/* Every type variable named anywhere in [tys], bound or free: a superset
-   of their free variables, so a name outside it captures nothing. */
+/* Every type variable named anywhere in [tys], bound or free, or free in the
+   arguments of the names they were written by: a superset of what a binder
+   could capture, so a name outside it captures nothing. */
 let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let names = ref([]);
-  let f_typ = (continue, ty: Typ.t) => {
+  let named = TypHash.table();
+  let rec f_typ = (continue, ty: Typ.t) => {
+    /* Each argument once, as a name's arguments have names in them too. */
+    List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>
+      List.iter(args, ~f=arg =>
+        TypHash.find_or_add(named, arg, () => go(arg))
+      )
+    );
     switch (ty.term) {
     | Var(x) => names := [x, ...names^]
     | Unknown(_)
@@ -109,8 +117,9 @@ let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
     | Sig(_) => ()
     };
     continue(ty);
-  };
-  List.iter(tys, ~f=ty => ignore(Typ.map_term(~f_typ, ty): Typ.t));
+  }
+  and go = ty => ignore(Typ.map_term(~f_typ, ty): Typ.t);
+  List.iter(tys, ~f=go);
   names^;
 };
 

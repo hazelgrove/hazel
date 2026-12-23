@@ -641,6 +641,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
   let fresh_annotation = (id, annotation: IdTagged.IdTag.t) => {
     ...IdTagged.IdTag.mk_internal([id]),
     lexeme: annotation.lexeme,
+    called: annotation.called,
   };
   let f
       :

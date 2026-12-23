@@ -64,7 +64,10 @@ let all_ids_temp = {
       (continue, exp) =>
     {
       term: exp.term,
-      annotation: IdTagged.IdTag.temp(),
+      annotation: {
+        ...IdTagged.IdTag.temp(),
+        called: IdTagged.called(exp),
+      },
     }
     |> continue;
   /* One object stays one object, wherever the type holds it. */
@@ -584,15 +587,29 @@ let declarations =
    root its paths (`m` in `m.T`). A binder is named by its site, so one name
    never means both. They are kept for each object of the forms that can hold one
    twice, so what substitutes for a variable can leave alone the parts it is not
-   in. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
+   in. With [in_names], those in the arguments of the names a type was written by
+   as well. */
+let vars_free_in =
+    (~in_names: bool): ((~bound: list(TyVar.t)=?, t) => list(TyVar.t)) => {
   let table = TypHash.table();
+  let named = TypHash.table();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
   let union = (xs, ys) => List.is_empty(ys) ? xs : xs @ without(xs, ys);
   let rec of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
+    switch (IdTagged.called(ty)) {
+    | [_, ..._] as names when in_names =>
+      TypHash.find_or_add(named, ty, () =>
+        List.concat_map(names, ~f=({ args, _ }) => args)
+        |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
+             union(xs, free(arg))
+           )
+      )
+    | _ => free_in_term(ty)
+    }
+  and free_in_term = (ty: t): list(TyVar.t) =>
     switch (term_of(ty)) {
     | Var(x) => [x]
     | Rec(tp, _)
@@ -658,6 +675,33 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
       );
     };
   (~bound=[], ty) => without(bound, free(ty));
+};
+
+let free_vars = vars_free_in(~in_names=false);
+
+/* What a substitution or a renaming has to look at: it goes into the arguments
+   of names too (subst), where a variable can be that the type itself has not,
+   as in `Tag(c)` where `type Tag(a) = Int`. */
+let mentioned_vars = vars_free_in(~in_names=true);
+
+/* [ty], called [names] first of all, and then what it was called already. */
+let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
+  switch (names) {
+  | [] => ty
+  | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
+  };
+
+/* [ty] without the names that it and its parts were written by. */
+let nameless: t => t = {
+  let table = TypHash.table();
+  let f_typ = (continue, ty) =>
+    TypHash.find_or_add(table, ty, () =>
+      continue(
+        List.is_empty(IdTagged.called(ty))
+          ? ty : IdTagged.with_called([], ty),
+      )
+    );
+  ty => map_term(~f_typ, ty);
 };
 
 /* Number of Unknown constructors in type AST */
@@ -769,9 +813,11 @@ let rec avoid_capture
 let rec subst = (s: t, x: TPat.t, ty: t): t => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
-  let free_in_s = lazy(free_vars(s));
+  let free_in_s = lazy(mentioned_vars(s));
   let avoid_capture =
-    avoid_capture(~x, ~free_in_s, ~subst, ~free_vars=body => free_vars(body));
+    avoid_capture(~x, ~free_in_s, ~subst, ~free_vars=body =>
+      mentioned_vars(body)
+    );
   /* `x` shadows the binder if it appears anywhere in the binder's
      flattened tyvars list. */
   let binder_shadows_x = (tp2: TPat.t): bool =>
@@ -781,7 +827,34 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    let rec go = (ty: t): t => {
+    /* A type with names is gone through once: an argument is in the names and
+       in the type as well, and so are the arguments in it. */
+    let named = TypHash.table();
+    let rec go = (ty: t): t =>
+      switch (IdTagged.called(ty)) {
+      | [] => go_term(ty)
+      | [_, ..._]
+          when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
+      | [_, ..._] as names =>
+        TypHash.find_or_add(
+          named,
+          ty,
+          () => {
+            let names =
+              List.map(names, ~f=({ args, _ } as called) =>
+                {
+                  ...called,
+                  args: List.map(args, ~f=go),
+                }
+              );
+            switch (term_of(ty)) {
+            | Var(y) when TyVar.equal(str, y) => also_called(names, s)
+            | _ => IdTagged.with_called(names, go_term(ty))
+            };
+          },
+        )
+      }
+    and go_term = (ty: t): t => {
       let (term, rewrap) = Annotated.unwrap(ty);
       switch (term) {
       | Prod(_)
@@ -794,7 +867,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | Poly(_)
       | TypAbs(_)
       | Sig(Closed(_))
-          when !List.mem(free_vars(ty), str, ~equal=TyVar.equal) => ty
+          when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
       | Atom(_)
       | TypeMember(_) => ty
       | Label(name) => Grammar.Label(name) |> rewrap
@@ -858,12 +931,14 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
           arg =>
             List.exists(
               ~f=x => List.mem(names, x, ~equal=TyVar.equal),
-              free_vars(arg),
+              mentioned_vars(arg),
             ),
         args,
       )) {
     let taken_base =
-      names @ List.concat_map(args, ~f=free_vars) @ free_vars(body);
+      names
+      @ List.concat_map(args, ~f=arg => mentioned_vars(arg))
+      @ mentioned_vars(body);
     let (_, rev_renamed) =
       List.fold_left(
         binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
@@ -1390,7 +1465,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
       let (tp, body) =
         switch (TPat.tyvar_of_utpat(tp)) {
         | Some(name) when shadows(ctx, tp, body) =>
-          let free = free_vars(body);
+          let free = mentioned_vars(body);
           let fresh =
             TyVar.fresh(
               ~taken=
@@ -1424,7 +1499,9 @@ let shared_binder =
     || apart
     && List.exists(TPat.tyvars_of(tp), ~f=is_bound(ctx));
   let free = (tp, body) =>
-    lazy(free_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body));
+    lazy(
+      mentioned_vars(~bound=Option.to_list(TPat.tyvar_of_utpat(tp)), body)
+    );
   let (free1, free2) = (free(tp1, body1), free(tp2, body2));
   let free_in = (x, free) =>
     List.mem(Lazy.force(free), x, ~equal=TyVar.equal);
@@ -1492,8 +1569,8 @@ let shared_binders =
        as it is free in neither body, does not shadow ctx, and is not
        already taken; otherwise a fresh renaming. */
     let names = bs => List.filter_map(~f=TPat.tyvar_of_utpat, bs);
-    let free1 = lazy(free_vars(~bound=names(bs1), body1));
-    let free2 = lazy(free_vars(~bound=names(bs2), body2));
+    let free1 = lazy(mentioned_vars(~bound=names(bs1), body1));
+    let free2 = lazy(mentioned_vars(~bound=names(bs2), body2));
     let mem = (x, xs) => List.mem(xs, x, ~equal=TyVar.equal);
     let usable = (used, x) =>
       !is_bound(ctx, x)
@@ -2652,12 +2729,55 @@ type normal_forms = {
   mutable steps: int,
   reduced: Lazy.t(TypHash.table(t)),
   kept: Lazy.t(TypHash.table(t)),
+  /* A normal form with each list of names it was given. One without them is
+     never taken for one with, nor for one with others: equal types keep the
+     names each was written by. */
+  named: Lazy.t(TypHash.table(list((list(IdTagged.IdTag.called), t)))),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (): normal_forms => {
   steps: 0,
   reduced: lazy(TypHash.table()),
   kept: lazy(TypHash.table()),
+  named: lazy(TypHash.table()),
+};
+
+/* A name or a path as written (`T`, `M.T`), for what it stands for to be called
+   by; None for any other type. */
+let rec name_of = (ty: t): option(t) =>
+  switch (term_of(ty)) {
+  | Var(x) => Some(Var(x) |> temp)
+  | Parens(ty)
+  | Projector(_, ty) => name_of(ty)
+  | ProdProjection(ty, { term: Label(label), _ }) =>
+    name_of(ty)
+    |> Option.map(~f=ty => ProdProjection(ty, Label(label) |> temp) |> temp)
+  /* A member of a type written out, or by where it is in a signature, has no
+     name that could be shown further out. */
+  | _ => None
+  };
+
+/* [normal], a normal form, called [names] too: one object, as [normal] is. */
+let normal_called =
+    (~forms, names: list(IdTagged.IdTag.called), normal: t): t => {
+  let same_names =
+    List.equal((a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+      fast_equal(a.name, b.name) && List.equal(phys_equal, a.args, b.args)
+    );
+  switch (names) {
+  | [] => normal
+  | [_, ..._] =>
+    let table = Lazy.force(forms.named);
+    let known = TypHash.find(table, normal) |> Option.value(~default=[]);
+    switch (List.Assoc.find(known, names, ~equal=same_names)) {
+    | Some(named) => named
+    | None =>
+      let named = also_called(names, normal);
+      TypHash.set(table, normal, [(names, named), ...known]);
+      TypHash.set(Lazy.force(forms.reduced), named, named);
+      named;
+    };
+  };
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2989,7 +3109,8 @@ and definition =
   let (tp, body) =
     switch (args, TPat.tyvar_of_utpat(binder)) {
     | ([_, ..._], Some(name)) =>
-      let free = List.concat_map([body, ...args], ~f=free_vars(~bound=[]));
+      let free =
+        List.concat_map([body, ...args], ~f=mentioned_vars(~bound=[]));
       let fresh =
         TyVar.fresh(
           ~taken=
@@ -3026,7 +3147,9 @@ and pick_entries = (ctx: Ctx.t, ~pick: t => option(t), named: t): option(t) => {
     let+ picked = pick_entries(ctx, ~pick, ty);
     let mentions_itself =
       TPat.tyvar_of_utpat(tp)
-      |> Option.exists(~f=List.mem(free_vars(picked), ~equal=TyVar.equal));
+      |> Option.exists(
+           ~f=List.mem(mentioned_vars(picked), ~equal=TyVar.equal),
+         );
     let picked =
       mentions_itself && may_project(picked)
         ? normalize(ctx, picked) : picked;
@@ -3102,20 +3225,34 @@ and normalize_term =
     (tp', normalize_naming(~forms, ~apply, ctx', body));
   };
   let (term, rewrap) = unwrap(ty);
+  /* What [ty] stands for, called what [ty] is, and [ty] itself if it is a
+     name. */
+  let named = (~by=[], normal) =>
+    normal_called(~forms, IdTagged.called(ty) @ by, normal);
+  let by_itself = () =>
+    name_of(ty)
+    |> Option.map(~f=(name): IdTagged.IdTag.called =>
+         {
+           name,
+           args: [],
+         }
+       )
+    |> Option.to_list;
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 => ty
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) =>
+    | Some(definition) =>
       normalize_kept(
         ~rec_counter=rec_counter + 1,
         ~expand,
         ~apply,
         ~forms,
         ctx,
-        ty,
+        definition,
       )
+      |> named(~by=by_itself())
     | None => ty
     }
   | Var(_) => ty
@@ -3139,9 +3276,20 @@ and normalize_term =
        discard or repeat would otherwise pile up in each type built on it. */
     let t1 = normalize_with(~apply=true, ctx, t1);
     let t2 = normalize_with(~apply=true, ctx, t2);
+    let applied =
+      List.map(IdTagged.called(t1), ~f=({ args, _ } as called) =>
+        {
+          ...called,
+          args: args @ [t2],
+        }
+      );
     switch (apply ? beta(t1, t2) : None) {
-    | Some(ty) => normalize(ctx, ty)
-    | None => TypParamAp(t1, t2) |> rewrap
+    | Some(reduct) => normalize(ctx, reduct) |> named(~by=applied)
+    | None =>
+      let normal = TypParamAp(t1, t2) |> rewrap;
+      /* What has names already has these among them, if it had them first. */
+      List.is_empty(IdTagged.called(ty))
+        ? normal_called(~forms, applied, normal) : normal;
     };
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
@@ -3159,7 +3307,7 @@ and normalize_term =
     let reduct = weak_head_normalize(~apply, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
-      : normalize(ctx, reduct);
+      : normalize(ctx, reduct) |> named(~by=by_itself());
   | ProdExtension(t1, t2) =>
     let reduct = weak_head_normalize(~apply, ctx, ty);
     phys_equal(reduct, ty)
@@ -4415,7 +4563,8 @@ and meet_terms =
       | Some(Some(met)) =>
         Some({
           ...met,
-          ty: met.left ? ty1 : met.right ? ty2 : met.ty,
+          /* Equal types can have other names. */
+          ty: met.left ? ty1 : met.right ? ty2 : nameless(met.ty),
         })
       | Some(None) => None
       | None =>

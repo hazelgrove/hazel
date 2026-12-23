@@ -133,6 +133,15 @@ let match_tup_label: t => option((string, t));
    nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* The variables free in [ty], or in the arguments of a name that it or a part
+   of it was written by (IdTagged.IdTag.called). A binder is chosen apart from
+   these, as a substitution goes into such arguments too. */
+let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
+/* [ty] without the names that it and its parts were written by. What is
+   remembered for a type by its hash has none, as they are not in the hash. */
+let nameless: t => t;
+
 /* Number of Unknown constructors in type AST */
 let count_unknowns: t => int;
 
