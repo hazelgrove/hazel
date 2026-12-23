@@ -683,9 +683,9 @@ let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 let reduce_paths_from: (TyVar.t => bool, ~inner: Ctx.t, t) => t;
 
 /* The rest of leave_scope, for the whole type: a hidden type goes with the last
-   name of its module. The first type member defined as it hides it from then
-   on, and the items after that refer to the member, as in
-   `{ module B = A; let x = A.start }` where `A` is gone. Anywhere else it is
+   name of its module. The first type member defined as it then hides it, and
+   the other items refer to the member, in whatever order they are, as in
+   `{ let x = A.start; module B = A }` where `A` is gone. Anywhere else it is
    `?`. */
 let own_hidden: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 

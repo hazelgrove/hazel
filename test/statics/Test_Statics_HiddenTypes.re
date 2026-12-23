@@ -1090,6 +1090,60 @@ let any_order = [
   ),
 ];
 
+/* A module goes out of scope, and its hidden type with what is left of it. */
+let leaving = [
+  once(
+    "A member before the module it is of",
+    {|module P = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in { let a = A.start; module J = A }) in P.a && true|},
+    Mismatch("P.J.T", "Bool"),
+  ),
+  once(
+    "A member before the module it is of, read by it",
+    {|module P = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in { let a = A.start; module J = A }) in P.J.read(P.a)|},
+    Value("1"),
+  ),
+  once(
+    "Two modules, each before a member of the other",
+    {|module R = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in module B : { type T; let start : T; let read : T -> Int } = { type T = Bool; let start = true; let read(b) = if b then 1 else 0 } in { module P = { let b = B.start; module K = A }; module Q = { let a = A.start; module J = B } }) in R.P.b + 1|},
+    Mismatch("R.Q.J.T", "Int"),
+  ),
+  once(
+    "Two modules, each read by the other",
+    {|module R = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in module B : { type T; let start : T; let read : T -> Int } = { type T = Bool; let start = true; let read(b) = if b then 1 else 0 } in { module P = { let b = B.start; module K = A }; module Q = { let a = A.start; module J = B } }) in (R.P.K.read(R.Q.a), R.Q.J.read(R.P.b))|},
+    Value("(1, 1)"),
+  ),
+  once(
+    "In an option, another value",
+    {|let opt = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in let o : Option({ module I1 : { type T = A.T; let start : T; let read : T -> Int }; module I2 : { type T = A.T; let start : T; let read : T -> Int } }) = Some({ module I1 = A; module I2 = A }) in o) in case opt | None => 0 | Some(m) => m.I1.read(true) end|},
+    Mismatch("Bool", "m.I1.T"),
+  ),
+  once(
+    "In an option, its own value",
+    {|let opt = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in let o : Option({ module I1 : { type T = A.T; let start : T; let read : T -> Int }; module I2 : { type T = A.T; let start : T; let read : T -> Int } }) = Some({ module I1 = A; module I2 = A }) in o) in case opt | None => 0 | Some(m) => m.I1.read(m.I2.start) end|},
+    Value("1"),
+  ),
+  once(
+    "In a type function, another value",
+    {|let g = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in typfun a -> { module I1 = A; module I2 = A }) in let m = g@<Int> in m.I1.read(true)|},
+    Mismatch("Bool", "m.I1.T"),
+  ),
+  once(
+    "In a type function, its own value",
+    {|let g = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in typfun a -> { module I1 = A; module I2 = A }) in let m = g@<Int> in m.I1.read(m.I2.start)|},
+    Value("1"),
+  ),
+  once(
+    "In a sum",
+    {|let s = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in type R = + C({ module I1 : { type T = A.T; let start : T; let read : T -> Int }; module I2 : { type T = A.T; let start : T; let read : T -> Int } }) + D in let c : R = C({ module I1 = A; module I2 = A }) in c) in case s | C(m) => m.I1.read(true) | D => 0 end|},
+    Mismatch("Bool", "m.I1.T"),
+  ),
+  once(
+    "In a recursive sum",
+    {|let s = (module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in type R = + C({ module I1 : { type T = A.T; let start : T; let read : T -> Int }; module I2 : { type T = A.T; let start : T; let read : T -> Int } }, R) + D in let c : R = C({ module I1 = A; module I2 = A }, D) in c) in case s | C(m, _) => m.I1.read(true) | D => 0 end|},
+    Mismatch("Bool", "m.I1.T"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1102,5 +1156,6 @@ let tests = (
     reviews,
     one_way,
     any_order,
+    leaving,
   ]),
 );

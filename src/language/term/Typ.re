@@ -4238,10 +4238,21 @@ let hidden_type_params = (ctx: Ctx.t, ty: t): option(list(TPat.t)) =>
   | None => None
   };
 
+/* Whether a function type is anywhere in the type. */
+let has_arrow: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Arrow(_) => true
+    /* Whether another form has one is a question for its parts. */
+    | _ => false
+    }
+  );
+
 /* [ty] with each hidden type of a module that has gone out of scope given a
    place of its own: the first type member defined as it, where [ty] provides
-   it (not where a function takes it), hides it, and is what the items after it
-   in the same signature mean by it. Anywhere else it is unknown.
+   it (not where a function takes it), hides it, and is what the other items of
+   the signatures around it mean by it, before it or after. Anywhere else it is
+   unknown.
 
    [inner] binds the modules; those [outer] does not bind are gone. */
 let own_hidden = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
@@ -4251,104 +4262,113 @@ let own_hidden = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
     map_projections(~f=path =>
       gone(path) ? Some(Unknown(Internal) |> temp) : None
     );
-  /* The types given a place in [ty], each by the labels that lead to it. */
-  let rec provide = (ty: t): (t, list((t, list(string)))) => {
-    let (term, rewrap) = unwrap(ty);
-    let nowhere = ((ty, _)) => (ty, []);
-    let within = (ty, wrap) => {
-      let (ty, places) = provide(ty);
-      (wrap(ty) |> rewrap, places);
+  /* The parameters of the hidden type gone that [def] is; None if it is none. */
+  let gone_hidden = def => gone(def) ? hidden_type_params(inner, def) : None;
+  /* The type members of [ty], also in its modules, that are such types, each by
+     the labels that lead to it. */
+  let rec places = (ty: t): list((t, list(string))) =>
+    switch (term_of(strip_wrappers(ty))) {
+    | Sig(Closed(items)) =>
+      List.concat_map(ClosedSig.items(items), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(TypeManifest(label, def)) =>
+          let def = strip_wrappers(def);
+          Option.is_some(gone_hidden(def)) ? [(def, [label])] : [];
+        | Some(Val(label, ty)) =>
+          List.map(places(ty), ~f=((path, labels)) =>
+            (path, [label, ...labels])
+          )
+        | Some(TypeAbstract(_))
+        | None => []
+        }
+      )
+    /* No path leads into any other type. */
+    | _ => []
     };
+  let is_in = (item: Sig.t, labels) =>
+    switch (Sig.member_of_item(item), labels) {
+    | (Some(TypeManifest(label, _)), [name])
+    | (Some(Val(label, _)), [name, _, ..._]) => String.equal(label, name)
+    | (Some(TypeManifest(_) | TypeAbstract(_) | Val(_)) | None, _) => false
+    };
+  let rec provide = (ty: t): t => {
+    let (term, rewrap) = unwrap(ty);
     switch (term) {
     | Sig(Closed(items)) =>
-      let (places, items) =
-        List.fold_map(
-          ClosedSig.items(items),
-          ~init=[],
-          ~f=(places, item) => {
-            let item =
-              List.is_empty(places)
-                ? item
-                : Sig.map_typ(
-                    to_member_refs_from(~up=0, ~place=(x, labels) =>
-                      List.Assoc.find(
-                        places,
-                        project(Var(x) |> temp, labels),
-                        ~equal,
-                      )
-                    ),
-                    item,
-                  );
-            provide_item(places, item);
-          },
+      let places = places(ty);
+      let item = (item: Sig.t): Sig.t =>
+        provide_item(
+          List.is_empty(places)
+            ? item
+            : Sig.map_typ(
+                to_member_refs_from(~up=0, ~place=(x, labels) =>
+                  List.Assoc.find(
+                    places,
+                    project(Var(x) |> temp, labels),
+                    ~equal,
+                  )
+                  |> Option.filter(~f=labels => !is_in(item, labels))
+                ),
+                item,
+              ),
         );
-      (Sig(Closed(ClosedSig.of_items(items))) |> rewrap, places);
-    | Parens(ty) => within(ty, ty => Parens(ty))
-    | Projector(data, ty) => within(ty, ty => Projector(data, ty))
-    /* No path leads into these. */
-    | TupLabel(label, ty) => nowhere(within(ty, ty => TupLabel(label, ty)))
-    | List(ty) => nowhere(within(ty, ty => List(ty)))
+      let items = ClosedSig.items(items) |> List.map(~f=item) |> in_order;
+      Sig(Closed(ClosedSig.of_items(items))) |> rewrap;
+    | Parens(ty) => Parens(provide(ty)) |> rewrap
+    | Projector(data, ty) => Projector(data, provide(ty)) |> rewrap
+    | TupLabel(label, ty) => TupLabel(label, provide(ty)) |> rewrap
+    | List(ty) => List(provide(ty)) |> rewrap
     | Arrow(ty_in, ty_out) =>
-      nowhere(within(ty_out, ty_out => Arrow(forget(ty_in), ty_out)))
-    | Prod(tys) => (
-        Prod(List.map(tys, ~f=ty => fst(provide(ty)))) |> rewrap,
-        [],
-      )
+      Arrow(forget(ty_in), provide(ty_out)) |> rewrap
+    | Prod(tys) => Prod(List.map(tys, ~f=provide)) |> rewrap
+    | ProdExtension(ty1, ty2) =>
+      ProdExtension(provide(ty1), provide(ty2)) |> rewrap
+    | Sum(sm) =>
+      Sum(ConstructorMap.map(Option.map(~f=provide), sm)) |> rewrap
+    | Rec(tp, body) => Rec(tp, provide(body)) |> rewrap
+    | Poly(tp, body) => Poly(tp, provide(body)) |> rewrap
+    /* What a type function does with its argument is known if it is written out,
+       and that it provides it if there is no function in it. */
+    | TypParamAp(fn, arg) =>
+      let provides_arg = {
+        let def = normalize(inner, fn);
+        switch (term_of(def)) {
+        | TypAbs(_)
+        | Rec(_) => !has_arrow(def)
+        /* Nothing is known of it. */
+        | _ => false
+        };
+      };
+      provides_arg
+        ? TypParamAp(forget(fn), provide(arg)) |> rewrap : forget(ty);
+    | TypTuple(tys) => TypTuple(List.map(tys, ~f=provide)) |> rewrap
     | Sig(Open(_))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | Var(_)
     | TypeMember(_)
-    | Sum(_)
     | ExplicitNonlabel
     | Label(_)
-    | Rec(_)
-    | Poly(_)
     | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
     | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_) => (forget(ty), [])
+    | ProdProjection(_) => forget(ty)
     };
   }
-  and provide_item = (places, item: Sig.t) => {
-    let named = (label, found) =>
-      List.map(found, ~f=((path, labels)) => (path, [label, ...labels]))
-      @ places;
+  and provide_item = (item: Sig.t): Sig.t =>
     switch (item.term, Sig.member_of_item(item)) {
-    | (SigType(tp, def), Some(TypeManifest(label, _))) =>
-      let def = strip_wrappers(def);
-      switch (hidden_type_params(inner, def)) {
-      | Some(params) when gone(def) => (
-          [(def, [label]), ...places],
-          {
-            ...item,
-            term: Sig.abstract_item(tp, params).term,
-          },
-        )
-      | Some(_)
-      | None => (places, Sig.map_typ(forget, item))
-      };
-    | (_, Some(Val(label, _))) =>
-      let found = ref([]);
-      let item =
-        Sig.map_typ(
-          ty => {
-            let (ty, places) = provide(ty);
-            found := places;
-            ty;
-          },
-          item,
-        );
-      (named(label, found^), item);
-    | (_, Some(TypeManifest(_) | TypeAbstract(_)) | None) => (
-        places,
-        Sig.map_typ(forget, item),
-      )
+    | (SigType(tp, def), Some(TypeManifest(_))) =>
+      switch (gone_hidden(strip_wrappers(def))) {
+      | Some(params) => {
+          ...item,
+          term: Sig.abstract_item(tp, params).term,
+        }
+      | None => Sig.map_typ(forget, item)
+      }
+    | (_, Some(Val(_))) => Sig.map_typ(provide, item)
+    | (_, Some(TypeManifest(_) | TypeAbstract(_)) | None) =>
+      Sig.map_typ(forget, item)
     };
-  };
   let has_gone =
     somewhere(ty =>
       switch (term_of(ty)) {
@@ -4357,7 +4377,7 @@ let own_hidden = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
       | _ => false
       }
     );
-  has_projection(ty) && has_gone(ty) ? fst(provide(ty)) : ty;
+  has_projection(ty) && has_gone(ty) ? provide(ty) : ty;
 };
 
 let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
