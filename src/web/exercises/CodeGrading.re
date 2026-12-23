@@ -55,6 +55,13 @@ let read_int_input = (id: string): option(int) =>
     ),
   );
 
+let read_text_input = (id: string): option(string) =>
+  JsUtil.get_elem_by_id_opt(id)
+  |> Option.bind(~f=el =>
+       Js_of_ocaml.Js.Opt.to_option(Js_of_ocaml.Dom_html.CoerceTo.input(el))
+     )
+  |> Option.map(~f=el => Js_of_ocaml.Js.to_string(el##.value));
+
 module TestValidationReport = {
   /* Its own, as other panels' point editors can be open at the same time. */
   let points_input_id = "test-val-point-max-input";
@@ -1107,17 +1114,14 @@ module ImplGradingReport = {
                                   switch (read_int_input(points_input_id)) {
                                   | Some(dist) =>
                                     let new_hints =
-                                      List.init(
-                                        List.length(report.hinted_results),
-                                        ~f=i =>
-                                        Obj.magic(
-                                          Js_of_ocaml.Js.some(
-                                            JsUtil.get_elem_by_id(
-                                              "impl-hint-input-"
-                                              ++ string_of_int(i),
-                                            ),
-                                          ),
-                                        )##.value
+                                      List.mapi(
+                                        report.hinted_results,
+                                        ~f=(i, (_, stored)) =>
+                                        read_text_input(
+                                          "impl-hint-input-"
+                                          ++ string_of_int(i),
+                                        )
+                                        |> Option.value(~default=stored)
                                       );
                                     Virtual_dom.Vdom.Effect.Many([
                                       inject_set_editing_impl_grd_rep,

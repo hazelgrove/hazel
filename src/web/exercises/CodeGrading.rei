@@ -187,7 +187,7 @@ module ImplGradingReport: {
       ~signal_jump: Util.Id.t => Virtual_dom__.Effect.t(unit),
       ~inject_set_editing_impl_grd_rep: Virtual_dom.Vdom.Effect.t(unit),
       ~inject_update_impl_grd_rep:
-        (int, list('a)) => Virtual_dom.Vdom.Effect.t(unit),
+        (int, list(CodeExercise.hint)) => Virtual_dom.Vdom.Effect.t(unit),
       ~select_textbox: Virtual_dom__.Effect.t(unit),
       ~eval_pending: bool,
       ~report: t,
