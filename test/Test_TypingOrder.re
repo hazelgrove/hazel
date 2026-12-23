@@ -1365,13 +1365,15 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
   whole(read)
   && whole(read_whole(before))
   && List.equal(String.equal, tokens_in(seg), tokens_in(read))
-  && FastParse.reads_as_typed(
-       ~place={
-         local: Exp,
-         parent: Exp,
-         in_case: lazy(false),
-       },
-       seg,
+  && Option.is_some(
+       FastParse.as_typed(
+         ~place={
+           local: Exp,
+           parent: Exp,
+           in_case: lazy(false),
+         },
+         seg,
+       ),
      )
   && !may
   && Option.is_some(difference(text, read, z));

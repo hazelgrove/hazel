@@ -52,22 +52,19 @@ let left_neighbor_is_whitespace = (z: t): bool =>
   Zipper.generalized_neighbor(Left, z)
   |> Option.exists(~f=Piece.is_whitespace);
 
-let delete = (d: Direction.t, z: t, ~root): option(t) => {
+let delete = (d: Direction.t, z: t): option(t) => {
   let+ z = select(d, z);
   let z = capture(z);
-  destroy_selection(z, ~root);
+  destroy_selection(z);
 };
-
-/* Insert the characters `cs` one by one, as if the user had typed them. */
-let type_chars = (cs: list(Token.t), z: t, ~root): option(t) =>
-  OptUtil.fold_left_opt((z, c) => Insert.go(c, z, ~root), cs, z);
 
 /* Unwrap a string/comment/label: delete the token and retype its content.
  * This is the inverse of selection wrapping for quote delimiters. */
 let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
-  let* z = delete(d, z, ~root);
-  type_chars(Token.to_list(content), z, ~root);
+  let was = z;
+  let* z = delete(d, z);
+  Settle.type_text(~was, Token.to_list(content), z, ~root);
 };
 
 /* Replace the `d`-neighbor token with `t`, a shortened form of it. Operator
@@ -82,12 +79,18 @@ let replace_token =
   if (Token.is_potential_operator(t) && !Token.is_potential_token(t)) {
     let left_len = (z: t) => List.length(fst(z.relatives.siblings));
     let chars = Token.to_list(t);
-    let* z = delete(d, z, ~root);
+    let was = z;
+    let* z = delete(d, z);
     /* Typing the characters left of the caret shows where the caret
      * belongs; typing the rest (which may add grout) overshoots it. */
     let* z_caret =
-      type_chars(fst(ListUtil.split_n(caret_at, chars)), z, ~root);
-    let* z = type_chars(chars, z, ~root);
+      Settle.type_text(
+        ~was,
+        fst(ListUtil.split_n(caret_at, chars)),
+        z,
+        ~root,
+      );
+    let* z = Settle.type_text(~was, chars, z, ~root);
     let rec back_to = (z: t) =>
       left_len(z) <= left_len(z_caret)
         ? Some(z) : Option.bind(Zipper.move(Left, z), ~f=back_to);
@@ -98,7 +101,7 @@ let replace_token =
 
 let outer = (d: Direction.t, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(d, z)) {
-  | None => delete(d, z, ~root)
+  | None => delete(d, z)
   | Some(t) when Token.is_string_or_comment(t) =>
     unwrap_quote(d, t, z, ~root)
   | Some(t) when Token.length(t) > 1 =>
@@ -110,7 +113,7 @@ let outer = (d: Direction.t, z: t, ~root): option(t) =>
       z,
       ~root,
     );
-  | Some(_) => delete(d, z, ~root)
+  | Some(_) => delete(d, z)
   };
 
 /* Remove the nth character of the right-neighbor token, caret at the
@@ -124,10 +127,8 @@ let inner_left = (idx: int, z: t, ~root): option(t) =>
     unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
   | Some(t) =>
     let z = Caret.set(idx == 0 ? Outer : Inner(idx - 1), z);
-    let+ z_init = rm_nth_right(idx, t, z, ~root);
-    let z_final = Zipper.remold_regrout(Left, z_init, ~root);
-    Insert.adjust_caret_pos(~z_final, ~z_init);
-  | None => z |> Caret.set(Outer) |> delete(Right, ~root)
+    rm_nth_right(idx, t, z, ~root);
+  | None => z |> Caret.set(Outer) |> delete(Right)
   };
 
 let is_last_inner_pos = (t, idx) => Token.length(t) - 2 == idx;
@@ -140,14 +141,14 @@ let inner_right = (idx: int, z: t, ~root): option(t) =>
     let* z = rm_nth_right(idx + 1, t, z, ~root);
     is_last_inner_pos(t, idx)
       ? z |> Caret.set(Outer) |> Zipper.move(Right) : Some(z);
-  | None => z |> Caret.set(Outer) |> delete(Left, ~root)
+  | None => z |> Caret.set(Outer) |> delete(Left)
   };
 
 let destruct = (d: Direction.t, z: t, ~root): option(t) =>
   switch (z.caret) {
   | _ when !List.is_empty(z.selection.content) =>
-    let z = Zipper.normalize_char_selection(z, ~root);
-    Some(z |> capture |> destroy_selection(~root));
+    let z = Zipper.normalize_char_selection(z);
+    Some(z |> capture |> destroy_selection);
   | Outer => outer(d, z, ~root)
   | Inner(idx) =>
     switch (d) {
@@ -157,52 +158,39 @@ let destruct = (d: Direction.t, z: t, ~root): option(t) =>
   };
 
 /* Delete multiple spaces (for indent-level backspace) */
-let rec delete_spaces = (n: int, z: t, ~root): option(t) =>
+let rec delete_spaces = (n: int, z: t): option(t) =>
   if (n <= 0) {
     Some(z);
   } else {
-    switch (delete(Left, z, ~root)) {
+    switch (delete(Left, z)) {
     | None => Some(z)
-    | Some(z) => delete_spaces(n - 1, z, ~root)
+    | Some(z) => delete_spaces(n - 1, z)
     };
   };
 
 /* Hungry delete: delete all contiguous whitespace to the left,
    including at most one linebreak. Stops at non-whitespace or
    after consuming one linebreak. */
-let rec hungry_delete = (z: t, seen_linebreak: bool, ~root): option(t) =>
+let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   switch (Zipper.generalized_neighbor(Left, z)) {
   | Some(p) when Piece.is_space(p) =>
-    let* z = delete(Left, z, ~root);
-    hungry_delete(z, seen_linebreak, ~root);
+    let* z = delete(Left, z);
+    hungry_delete(z, seen_linebreak);
   | Some(p) when Piece.is_linebreak(p) && !seen_linebreak =>
-    let* z = delete(Left, z, ~root);
-    hungry_delete(z, true, ~root);
+    let* z = delete(Left, z);
+    hungry_delete(z, true);
   | _ => Some(z)
   };
 
 /* ByToken delete: escape any Inner caret, then delete the whole
    neighboring token/piece. */
-let delete_token = (d: Direction.t, z: t, ~root): option(t) => {
+let delete_token = (d: Direction.t, z: t): option(t) => {
   let z =
     switch (z.caret) {
     | Inner(_) => Caret.set(Outer, z)
     | Outer => z
     };
-  delete(d, z, ~root);
-};
-
-/* Destruct plus cleanup: merge, remold_regrout, merge again (grout
- * removed by remold_regrout can expose a second merge), then
- * rescan_reassemble. */
-let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
-  let+ z = destruct(d, z, ~root);
-  let z =
-    z
-    |> Insert.merge_or_noop(~root)
-    |> remold_regrout(d, ~root)
-    |> Insert.merge_or_noop(~root);
-  Zipper.rescan_reassemble(d, z, ~root);
+  delete(d, z);
 };
 
 let is_multiline_comment: option(Piece.t) => bool =
@@ -215,20 +203,8 @@ let is_multiline_comment: option(Piece.t) => bool =
   | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
   | None => false;
 
-let destroy_line_selection = (z: t, ~root): t =>
-  if (Selection.is_empty(z.selection)) {
-    z;
-  } else {
-    let z = Zipper.normalize_char_selection(z, ~root);
-    let z = capture(z);
-    let z = destroy_selection(z, ~root);
-    let z =
-      z
-      |> Insert.merge_or_noop(~root)
-      |> remold_regrout(Left, ~root)
-      |> Insert.merge_or_noop(~root);
-    Zipper.rescan_reassemble(Left, z, ~root);
-  };
+let destroy_line_selection = (z: t): t =>
+  z |> Zipper.normalize_char_selection |> capture |> destroy_selection;
 
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
  * comment, Select.to_linebreak steps by character and stops at the
@@ -237,7 +213,7 @@ let destroy_line_selection = (z: t, ~root): t =>
  * just after it, continue as from before the comment. Elsewhere select
  * by token, stopping at a multiline comment that ends on this row, then
  * delete that comment's part of the row, keeping its closing delimiter. */
-let delete_to_line_start = (z: t, ~root): option(t) => {
+let delete_to_line_start = (z: t): option(t) => {
   let z =
     Selection.is_empty(z.selection) ? z : Move.pre_unselect(Line(Left), z);
   let in_multiline_comment =
@@ -265,25 +241,25 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
       row_start(Zipper.generalized_neighbors(z))
         ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
     };
-  let z = destroy_line_selection(z, ~root);
+  let z = destroy_line_selection(z);
   switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
   | (Outer, left) when is_multiline_comment(left) =>
     let* z = Move.by_char(Left, z);
     let* z = Select.to_linebreak(Left, z);
-    Some(destroy_line_selection(z, ~root));
+    Some(destroy_line_selection(z));
   | (Outer | Inner(_), _) => Some(z)
   };
 };
 
 let go_local =
-    (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
-  switch (Triggers.destruct(z, ~root)) {
-  | Some(z) => Some(z)
-  | None =>
-    switch (chunk) {
-    /* BySmart is only meaningful for selection; destruct treats it as ByChar */
-    | Action.ByChar
-    | Action.BySmart =>
+    (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) =>
+  switch (chunk) {
+  /* BySmart is only meaningful for selection; destruct treats it as ByChar */
+  | Action.ByChar
+  | Action.BySmart =>
+    switch (Triggers.destruct(d, z)) {
+    | Some(z) => Some(z)
+    | None =>
       /* Indent-level backspace: within the line's AUTO-INDENT width,
          delete an indent unit (2 spaces) per press; spaces the user
          typed beyond the indent are real material, one per press */
@@ -291,41 +267,19 @@ let go_local =
       | (Left, Some((n, lb_id))) when n > 0 =>
         let level =
           Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
-        let to_delete = n > level ? 1 : min(2, n);
-        let+ z = delete_spaces(to_delete, z, ~root);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      | _ => destruct_with_cleanup(d, z, ~root)
-      }
-    | Action.ByToken =>
-      if (d == Left && left_neighbor_is_whitespace(z)) {
-        let+ z = hungry_delete(z, false, ~root);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      } else {
-        let+ z = delete_token(d, z, ~root);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
+        delete_spaces(n > level ? 1 : min(2, n), z);
+      | _ => destruct(d, z, ~root)
       }
     }
+  | Action.ByToken =>
+    d == Left && left_neighbor_is_whitespace(z)
+      ? hungry_delete(z, false) : delete_token(d, z)
   };
-};
 
+/* What it leaves is not settled: see Settle. */
 let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
   switch (destruct) {
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
-  | Line(Left) => delete_to_line_start(z, ~root)
+  | Line(Left) => delete_to_line_start(z)
   | Line(Right) => None /* Not yet implemented */
   };

@@ -545,33 +545,24 @@ let attempt =
     };
   };
 
-/* Whether typing the text of `seg` at `place`, from left to right, gives its
-   tokens and forms too. Typed, a character joins the token before it if the two
-   can be one: `+-` in `1+-2` is one, and two to Menhir. What a token opens is
-   asked of the function that typing asks, so a `let` in a signature opens a
-   signature's; Menhir takes a word that it does not know for a variable, as the
-   derivations' `of_prop`.
+/* `seg` as typing its text at `place`, from left to right, would give it, or
+   None if that has other tokens or forms. Typed, a character joins the token
+   before it if the two can be one: `+-` in `1+-2` is one, and two to Menhir.
+   What a token opens is asked of the function that typing asks, so a `let` in a
+   signature opens a signature's; Menhir takes a word that it does not know for a
+   variable, as the derivations' `of_prop`.
    Menhir's lexer also has tokens that typing never makes, as a string with an
    escaped quote.
-   Last, remolding must agree with Menhir on what a symbol is where, as it does
-   not on the `+` of `(1 : A + B)`. What is not in another form is as paste will
-   remold it, with what is around it. */
-let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
+   What a symbol is where, remolding says: Menhir has another `+` in
+   `(1 : A + B)`. */
+let as_typed =
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
   open OptUtil.Syntax;
   let joins = (before: option(Token.t), t: Token.t) =>
     Option.exists(before, ~f=before =>
       Token.is_potential_token(
         Token.append(before, fst(Token.split_nth(t, 1))),
       )
-    );
-  let stays = (seg, sort) =>
-    List.for_all2_exn(
-      seg, Segment.remold(seg, sort), ~f=(p: Piece.t, q: Piece.t) =>
-      switch (p, q) {
-      | (Tile(t), Tile(u)) => t.form == u.form && Sort.equal(t.sort, u.sort)
-      | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
-      | (Grout(_) | Secondary(_) | Projector(_), _) => true
-      }
     );
   /* `before` is the token that the next one would stand against, if any; and
      `place.local` what comes after the last tile, as in Relatives.sort */
@@ -618,7 +609,6 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
                  (state, child, i) => {
                    let* (before, last) = state;
                    let inside = inside(last);
-                   let* _ = stays(child, inside.local) ? Some() : None;
                    let* (before, _) = go((before, inside), child);
                    let+ before = shard(before, i);
                    (before, i);
@@ -636,7 +626,13 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
         };
       },
     );
-  Option.is_some(go((None, place), Segment.remold(seg, place.local)));
+  let seg = Segment.settle(~was=[], seg, place.local);
+  switch (go((None, place), seg)) {
+  | Some(_) => Some(seg)
+  | None =>
+    note("typed, it has other tokens");
+    None;
+  };
 };
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
@@ -664,6 +660,7 @@ let parsed_of_text =
     )
     : result(parsed, string) => {
   bail_note := None;
+  let text = StringUtil.unix_linebreaks(text);
   let attempt = attempt(~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));

@@ -227,7 +227,7 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 /* `t` with another form or sort, and those of its children whose sort that
    changes remolded. The others are molded for the form already: whoever puts
-   one together sees to that (see settle_children). */
+   one together sees to that (see settle). */
 and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
   let remolded = {
     ...t,
@@ -1016,75 +1016,9 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
-/* What the code was before its parts are put together, which tells what is
-   newly enclosed. The callers say. */
-type since =
-  /* The same code: the caret moved, or a selection grew. */
-  | Same_code
-  /* Code edited since it was this segment. */
-  | Edited(t);
-
-/* Mold the children of a form just put together for their places in it. Only
-   what is newly enclosed, or whose sort changes, needs that: each child comes
-   with the sort it is molded at already, if it stood between the same two
-   delimiters before, and with None if it did not. A new one was molded as what
-   followed the piece before it, or as what stood somewhere else altogether:
-   the `f(1)` of `let x = f(1) in x` was a pattern's while `l` was missing.
-   Nothing is new in code that is the same. `shards` are the form's shards that
-   have the children between them. */
-let settle_children =
-    (
-      ~since: since,
-      mold: Mold.t,
-      shards: list(int),
-      children: list((t, option(Sort.t))),
-    )
-    : list(t) =>
-  children
-  |> List.mapi(~f=(i, (child, known)) =>
-       switch (since, known) {
-       | (Same_code, _) => child
-       | (Edited(_), known) =>
-         let expected = Mold.child_sort(mold, List.nth_exn(shards, i));
-         Option.equal(Sort.equal, known, Some(expected))
-           ? child : remold(child, expected);
-       }
-     )
-  |> inner_regrout;
-
-/* The children of `t`, with the sorts they are molded at. */
-let with_known_sorts = (t: Tile.t): list((t, option(Sort.t))) =>
-  List.mapi(t.children, ~f=(i, child) =>
-    (
-      child,
-      Some(Mold.child_sort(Tile.mold(t), List.nth_exn(t.shards, i))),
-    )
-  );
-
-/* The sort that `child`, found after the shard `shard` of the form `id`, had
-   there before already. Rescanning takes unfinished forms apart, and most of
-   them are put together again as they were. */
-let known_since =
-    (since: since, ~id: Id.t, ~shard: int, child: t): option(Sort.t) =>
-  switch (since) {
-  | Same_code => None
-  | Edited(was) =>
-    List.find_map(was, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) when Id.equal(t.id, id) =>
-        List.zip_exn(List.drop_last_exn(t.shards), with_known_sorts(t))
-        |> List.find_map(~f=((s, (before, sort))) =>
-             s == shard && List.equal(phys_equal, before, child) ? sort : None
-           )
-      | Tile(_)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => None
-      }
-    )
-  };
-
-let rec reassemble = (~since: since, seg: t): t =>
+/* Put the parts of each form together. What is newly inside one keeps the molds
+   that it had outside, until `settle`. */
+let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {
   | [] => seg
   | [t, ..._] =>
@@ -1092,37 +1026,122 @@ let rec reassemble = (~since: since, seg: t): t =>
     | None => seg
     | Some((seg_l, match, seg_r)) =>
       let t = Tile.reassemble(match);
-      let children =
-        Aba.fold_right(
-          (t: Tile.t, child, children) =>
-            with_known_sorts(t)
-            @ [
-              (
-                child,
-                known_since(since, ~id=t.id, ~shard=Tile.r_shard(t), child),
-              ),
-              ...children,
-            ],
-          with_known_sorts,
-          match,
-        )
-        |> List.map(~f=((child, known)) => {
-             let reassembled = reassemble(~since, child);
-             /* A form put together in it changes what is beside that. */
-             (
-               reassembled,
-               List.equal(phys_equal, child, reassembled) ? known : None,
-             );
-           });
+      let children = List.map(~f=reassemble, t.children) |> inner_regrout;
       let p =
         Tile.to_piece({
           ...t,
-          children:
-            settle_children(~since, Tile.mold(t), t.shards, children),
+          children,
         });
-      seg_l @ [p, ...reassemble(~since, seg_r)];
+      seg_l @ [p, ...reassemble(seg_r)];
     }
   };
+
+/* `seg` with the molds of its place, where `was` is the code before it was
+   edited, which had them. Tiles are molded from left to right, each by the form
+   and sort of those before it. So at each level the first that is not as it was
+   is found, and what follows is remolded; and so is each child, of which
+   nothing before is known if it stood elsewhere, or had another sort. */
+let settle = (~was: t, seg: t, s: Sort.t): t => {
+  let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
+    List.map2_exn(
+      List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
+      ((t.id, shard), (child, Mold.child_sort(Tile.mold(t), shard)))
+    );
+  /* The children there were, by what delimiter they followed */
+  let known =
+    lazy({
+      let table = Hashtbl.Poly.create();
+      let rec add = (seg: t) =>
+        List.iter(
+          seg,
+          ~f=
+            fun
+            | Piece.Tile(t) =>
+              List.iter(
+                children(t),
+                ~f=((key, (child, _) as data)) => {
+                  Hashtbl.set(table, ~key, ~data);
+                  add(child);
+                },
+              )
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => (),
+        );
+      add(was);
+      table;
+    });
+  /* What has no part in the molding of others */
+  let is_gap = (p: Piece.t) =>
+    switch (p) {
+    | Grout(_)
+    | Secondary(_) => true
+    | Tile(_)
+    | Projector(_) => false
+    };
+  let molds_alike = (p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) =>
+      Id.equal(t.id, u.id)
+      && Poly.equal(t.shards, u.shards)
+      && Poly.equal(t.form, u.form)
+      && Sort.equal(t.sort, u.sort)
+    | (Projector(_), Projector(_)) => true
+    | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+    };
+  let rec go = (~was: option((t, Sort.t)), seg: t, s: Sort.t): t =>
+    switch (was) {
+    | Some((before, sort))
+        when phys_equal(before, seg) && Sort.equal(sort, s) => seg
+    | Some((before, sort)) when Sort.equal(sort, s) =>
+      settle_from([], List.filter(before, ~f=p => !is_gap(p)), seg, s)
+    | Some(_)
+    | None => settle_from([], [], seg, s)
+    }
+  /* `pre` is what stands before, reversed, molded as it was */
+  and settle_from = (pre: t, before: t, seg: t, s: Sort.t): t =>
+    switch (seg, before) {
+    | ([], _) => List.rev(pre)
+    | ([p, ...tl], _) when is_gap(p) =>
+      settle_from([p, ...pre], before, tl, s)
+    | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
+      let p =
+        switch (p, q) {
+        | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
+          let children =
+            List.map2_exn(
+              children(t), children(u), ~f=((_, (child, s)), (_, was)) =>
+              go(~was=Some(was), child, s)
+            );
+          Piece.Tile({
+            ...t,
+            children,
+          });
+        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
+        };
+      settle_from([p, ...pre], before, tl, s);
+    | ([_, ..._], _) =>
+      let inside = (p: Piece.t) =>
+        switch (p) {
+        | Tile({ children: [_, ..._], _ } as t) =>
+          let children =
+            List.map(children(t), ~f=((key, (child, s))) =>
+              go(~was=Hashtbl.find(Lazy.force(known), key), child, s)
+            );
+          Piece.Tile({
+            ...t,
+            children,
+          });
+        | Tile(_)
+        | Projector(_)
+        | Grout(_)
+        | Secondary(_) => p
+        };
+      let pre = List.rev(pre);
+      pre @ remold_after(pre, List.map(seg, ~f=inside), s);
+    };
+  go(~was=Some((was, s)), seg, s);
+};
 
 /* Label-based rescan: walk a segment left-to-right, and for each
  * standalone monotile whose token matches a missing shard of an
