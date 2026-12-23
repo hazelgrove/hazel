@@ -7,8 +7,7 @@ type call = {
   uid: int, /* a caller's is less than its callees' */
   caller: option(call),
   depth: int, /* the top level's is 0 */
-  /* which function it is of can be missing in some samples' frames */
-  mutable frame: CallStack.frame,
+  frame: CallStack.frame,
   /* the first step that anything in or beneath it ran */
   mutable entered: int,
   /* the lines with a sample taken in it */
@@ -62,11 +61,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
   let callee = (caller: call, frame: CallStack.frame): call => {
     let key = (caller.uid, frame.id);
     switch (Hashtbl.find(callees, key)) {
-    | Some(c) =>
-      if (Option.is_none(c.frame.fn_def_id)) {
-        c.frame = frame;
-      };
-      c;
+    | Some(c) => c
     | None =>
       let c = mk(~uid=n^, ~caller=Some(caller), frame);
       incr(n);

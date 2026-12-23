@@ -181,6 +181,8 @@ module Law = {
     );
 
   type line = {
+    /* how many samples the pin leaves */
+    n_left: int,
     /* the sample that a line shows */
     shown: option(raw),
     /* the one that a click or an arrow on it goes to */
@@ -374,6 +376,7 @@ module Law = {
         List.find(samples, ~f=s => shared(s) == most);
       };
       {
+        n_left: List.length(samples),
         shown,
         goes_to: Option.is_some(shown) ? shown : nearest(),
         has_focus: Option.is_some(chosen_sample),
@@ -406,6 +409,12 @@ module Law = {
             "where a click on it goes",
             law(expected.goes_to),
             page(actual.goes_to),
+          );
+          check(
+            int,
+            "how many samples the pin leaves it",
+            expected.n_left,
+            List.length(actual.samples),
           );
           check(
             bool,
