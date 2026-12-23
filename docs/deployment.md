@@ -150,7 +150,7 @@ spend crosses its threshold.
 ## Checking a preview
 
 ```sh
-curl -sI https://build.hazel.org/<branch>/ | grep -iE '^HTTP|cf-cache-status|cache-control|content-type'
+curl -s -o /dev/null -D - https://build.hazel.org/<branch>/ | grep -iE '^HTTP|cf-cache-status|cache-control|content-type'
 ```
 
 `cf-cache-status: HIT` means it came from Cloudflare's cache; `MISS` or
