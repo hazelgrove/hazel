@@ -741,6 +741,15 @@ let check_step = (s: session, step: step, before: state) => {
   | Unsettled => ()
   };
 
+  let { autoprobe_target, multis, _ }: Haz3lcore.Refractors.t =
+    ed.z.refractors;
+  promise(
+    "turned off, Auto Probe leaves no line of its own",
+    !Haz3lcore.AutoProbe.equal(s.mode, Off)
+    || List.is_empty(autoprobe_target)
+    && (!Id.Map.is_empty(multis.ids) || Id.Map.is_empty(multis.ephemerals)),
+  );
+
   /* THE LIFE OF A PIN */
   switch (cell_zipper(before.cell).refractors.sample_focus.pinned, step) {
   | (
