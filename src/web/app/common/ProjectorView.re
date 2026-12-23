@@ -265,12 +265,17 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      { kind, sort, indication, selected, error, warning, _ }: Model.status,
+      ~id: Id.t,
+      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
+  @ (
+    editor_active && Option.is_some(OpenMenu.of_probe(id))
+      ? ["has-open-menu"] : []
+  )
   @ (
     switch (indication) {
     | Some(d) => ["indicated", Direction.show(d)]
@@ -297,7 +302,7 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~id, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the

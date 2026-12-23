@@ -30,6 +30,11 @@
   z-index: 11;
 }
 
+/* What a menu hangs from: above the line numbers, which it may open over. */
+.refractors .projector.probe.has-open-menu {
+  z-index: var(--context-menu-z);
+}
+
 .projector > svg {
   z-index: var(--projector-underlay-z);
 }
