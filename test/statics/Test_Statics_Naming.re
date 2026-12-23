@@ -477,17 +477,17 @@ let result_tests = [
   results(
     "A function of a module, whose types are gone",
     "let m = { type T = Int; let f = fun (x : T) -> x } in m.f",
-    "fun (x:((Int))):(Int) -> x",
+    "fun (x:(Int)) -> x",
   ),
   results(
     "A builtin type",
     "type T = Int in fun (x : Option(T)) -> x",
-    "fun (x:((Option(Int)))):(Option(Int)) -> x",
+    "fun (x:(Option(Int))) -> x",
   ),
   results(
     "A builtin type inside a type function that binds its name",
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
-    "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
+    "typfun Option -> fun (x:((Option, (None + Some(Int))))) -> x",
   ),
 ];
 
