@@ -1245,9 +1245,24 @@ and uexp_to_info_map =
         distinct(
           List.map(~f=((_, (_, syn_ty), _)) => syn_ty, entry_infos),
         );
+      let elab_syn_ty = Prod(elab_tys) |> Typ.temp;
+      let elab_term = Tuple(es_elab) |> rewrap;
+      /* The labels that are only in its type are for a cast to give, or to wait
+         for what the holes are filled with. */
+      let elab_term =
+        labels_known
+          ? elab_term
+          : {
+            let values =
+              List.map(value_infos, ~f=(e: Info.exp) => e.elab_syn_ty);
+            let own_ty =
+              Prod(TupleEntry.with_values(es_elab, values) |> distinct)
+              |> Typ.temp;
+            ascribe(ctx, elab_term, own_ty, Some(elab_syn_ty));
+          };
       add(
-        ~elab_term=Tuple(es_elab) |> rewrap,
-        ~elab_syn_ty=Prod(elab_tys) |> Typ.temp,
+        ~elab_term,
+        ~elab_syn_ty,
         ~syn_ty=Prod(syn_tys) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
         ~mark_mismatch=
