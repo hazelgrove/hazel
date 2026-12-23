@@ -1065,6 +1065,31 @@ let one_way = [
   ),
 ];
 
+/* The order of the members of a signature says nothing. */
+let any_order = [
+  once(
+    "A type found after a member that is of it",
+    {|module A : { type T; let y : T; let z : Int } = { type T = Int; let y = 1; let z = 2 } in let b = if true then (A : { type T; let y : T; let z : ? }) else (A : { let y : ?; let z : Int; type T }) in let c : { type T; let y : Bool; let z : Int } = b in c.y && true|},
+    Mismatch(
+      "{ type T = b.T; let y : T; let z : Int }",
+      "{ type T; let y : Bool; let z : Int }",
+    ),
+  ),
+  once(
+    "A type found before a member that is of it",
+    {|module A : { type T; let y : T; let z : Int } = { type T = Int; let y = 1; let z = 2 } in let b = if true then (A : { let y : ?; let z : Int; type T }) else (A : { type T; let y : T; let z : ? }) in let c : { type T; let y : Bool; let z : Int } = b in c.y && true|},
+    Mismatch(
+      "{ type T = b.T; let y : T; let z : Int }",
+      "{ type T; let y : Bool; let z : Int }",
+    ),
+  ),
+  once(
+    "A member read whose type comes after it",
+    {|module A : { type T; let y : T; let z : Int } = { type T = Int; let y = 1; let z = 2 } in let b = if true then (A : { type T; let y : T; let z : ? }) else (A : { let y : ?; let z : Int; type T }) in (b.y : b.T)|},
+    Value("1"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1076,5 +1101,6 @@ let tests = (
     together,
     reviews,
     one_way,
+    any_order,
   ]),
 );

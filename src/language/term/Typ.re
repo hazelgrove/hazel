@@ -1065,10 +1065,31 @@ type hidden_member = {
   params: list(TPat.t),
 };
 
+/* A signature around the item being read. Its members are looked up by name, each
+   read once and when it is asked for: they can refer to each other in any order,
+   and two modules each to a type of the other. */
+type scope = {
+  items: list(Sig.t),
+  self: option(t),
+  hidden: hidden_member => t,
+  /* The definitions read, None while one is being read. */
+  definitions: Hashtbl.t(string, option(t)),
+  modules: Hashtbl.t(string, scope),
+};
+
+let scope_of = (~self=?, ~hidden, s: Grammar.signature(IdTagged.IdTag.t)) => {
+  items: ClosedSig.items(Sig.closed(s)),
+  self,
+  hidden,
+  definitions: Hashtbl.create((module String)),
+  modules: Hashtbl.create((module String)),
+};
+
 /* A closed signature's items, each read on its own: a reference to a sibling
    (`this.T`, `this.I.T`) is replaced by what it refers to, the member's
    definition or, given the module path [self] the signature is read through, the
-   member of that path (`self.T`, `self.I.T`).
+   member of that path (`self.T`, `self.I.T`). The order of the items does not
+   matter.
 
    A type the signature hides has no definition: [hidden] says what a reference
    to one is read as, by default unknown. [signature] is the one a type stands
@@ -1082,88 +1103,161 @@ let read_items =
       s: Grammar.signature(IdTagged.IdTag.t),
     )
     : list(Sig.t) => {
-  let rec go = (~self: option(t), ~hidden, s): list(Sig.t) => {
-    let (_, rev) =
-      List.fold_left(
-        ~f=
-          ((members, acc), item: Sig.t) => {
-            let item =
-              Sig.map_typ(
-                map_member_refs(~f=(path, _) =>
-                  switch (self) {
-                  | Some(self) => project(self, path)
-                  /* A path to nothing is unknown, as any is. */
-                  | None =>
-                    member_of(~hidden, members, path)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
-                  }
-                ),
-                item,
-              );
-            let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
-              };
-            (members, [item, ...acc]);
+  /* [scopes]: the signatures around [ty], the innermost first. */
+  let rec read = (scopes: list(scope), ty: t): t =>
+    map_refs_out(
+      ~f=
+        (~out, path, ty) =>
+          switch (List.drop(scopes, out)) {
+          /* It is to a signature further out than those read. */
+          | [] => ty
+          | [{ self: Some(self), _ }, ..._] => project(self, path)
+          /* A path to nothing is unknown, as any is. */
+          | [here, ...around] =>
+            member_of(here, around, path)
+            |> Option.value(~default=Unknown(Internal) |> temp)
           },
-        ~init=([], []),
-        ClosedSig.items(Sig.closed(s)),
-      );
-    List.rev(rev);
-  }
-  /* What [path] leads to among [members], each already read on its own. */
-  and member_of = (~hidden, members: list(Sig.member), path): option(t) =>
+      ty,
+    )
+  and definition_of = (here: scope, around, name, def: t): option(t) =>
+    switch (Hashtbl.find(here.definitions, name)) {
+    | Some(found) => found
+    | None =>
+      Hashtbl.set(here.definitions, ~key=name, ~data=None);
+      let def = Some(read([here, ...around], def));
+      Hashtbl.set(here.definitions, ~key=name, ~data=def);
+      def;
+    }
+  /* What [path] leads to from the signature [here]. */
+  and member_of = (here: scope, around, path): option(t) => {
+    let members = Sig.members(here.items);
     switch (path) {
     | [] => None
     | [name] =>
       switch (Sig.find_type_def(members, name)) {
-      | Some(ty) => Some(ty)
+      | Some(def) => definition_of(here, around, name, def)
       | None =>
         Sig.find_hidden_type(members, name)
         |> Option.map(~f=params =>
-             hidden({
+             here.hidden({
                path,
                params,
              })
            )
       }
     | [name, ...rest] =>
-      let through = (~hidden, ty) => {
-        let within = (~hidden, s) =>
-          member_of(~hidden, Sig.members(go(~self=None, ~hidden, s)), rest);
-        let found =
-          switch (term_of(strip_wrappers(ty))) {
-          | Sig(Closed(_) as s) => within(~hidden, s)
-          /* The signature goes by a name, `module I : S`, and is read by it
-             where it hides nothing, or the path is into a tuple type. */
-          | _ =>
-            let hides = ref(false);
-            let hidden = member => {
-              hides := true;
-              hidden(member);
-            };
-            signature(ty)
-            |> Option.bind(~f=within(~hidden))
-            |> Option.filter(~f=_ => hides^);
-          };
-        Option.value(found, ~default=project(ty, rest));
-      };
       switch (Sig.find_value(members, name)) {
       | Some(ty) =>
         let hidden = ({ path, params }) =>
-          hidden({
+          here.hidden({
             path: [name, ...path],
             params,
           });
-        Some(through(~hidden, ty));
+        switch (term_of(strip_wrappers(ty))) {
+        /* As it is written: only the member asked for is read. */
+        | Sig(Closed(_) as s) =>
+          let module_ =
+            Hashtbl.find_or_add(here.modules, name, ~default=() =>
+              scope_of(~hidden, s)
+            );
+          switch (member_of(module_, [here, ...around], rest)) {
+          | Some(ty) => Some(ty)
+          | None => Some(project(read([here, ...around], ty), rest))
+          };
+        | _ => Some(through(~hidden, read([here, ...around], ty), rest))
+        };
       /* A signature alone is no module, so what it hides has no path. */
       | None =>
         Sig.find_type_def(members, name)
-        |> Option.map(~f=through(~hidden=_ => Unknown(Internal) |> temp))
-      };
+        |> Option.bind(~f=definition_of(here, around, name))
+        |> Option.map(~f=ty =>
+             through(~hidden=_ => Unknown(Internal) |> temp, ty, rest)
+           )
+      }
     };
-  go(~self, ~hidden, s);
+  }
+  /* What [path] leads to from [ty], read already. */
+  and through = (~hidden, ty: t, path): t => {
+    let found =
+      switch (term_of(strip_wrappers(ty))) {
+      | Sig(Closed(_) as s) => member_of(scope_of(~hidden, s), [], path)
+      /* The signature goes by a name, `module I : S`, and is read by it
+         where it hides nothing, or the path is into a tuple type. */
+      | _ =>
+        let hides = ref(false);
+        let hidden = member => {
+          hides := true;
+          hidden(member);
+        };
+        signature(ty)
+        |> Option.bind(~f=s => member_of(scope_of(~hidden, s), [], path))
+        |> Option.filter(~f=_ => hides^);
+      };
+    Option.value(found, ~default=project(ty, path));
+  };
+  let here = scope_of(~self?, ~hidden, s);
+  List.map(here.items, ~f=item =>
+    switch (Sig.member_of_item(item)) {
+    /* The object that references to it are read as. */
+    | Some(TypeManifest(name, def)) when Option.is_none(self) =>
+      Sig.map_typ(
+        ty =>
+          phys_equal(ty, def)
+            ? definition_of(here, [], name, def) |> Option.value(~default=ty)
+            : read([here], ty),
+        item,
+      )
+    | Some(TypeManifest(_) | TypeAbstract(_) | Val(_))
+    | None => Sig.map_typ(read([here]), item)
+    }
+  );
+};
+
+/* The items of a closed signature, each after those it refers to, and else as
+   they were, so that it reads the same when it is printed. Of two modules that
+   refer to each other, one has to come first. */
+let in_order = (items: list(Sig.t)): list(Sig.t) => {
+  let find = declares =>
+    List.findi(items, ~f=(_, item) =>
+      Option.exists(Sig.member_of_item(item), ~f=declares)
+    );
+  let find_type = name =>
+    find(
+      fun
+      | TypeManifest(label, _)
+      | TypeAbstract(label, _) => String.equal(label, name)
+      | Val(_) => false,
+    );
+  let find_value = name =>
+    find(
+      fun
+      | Val(label, _) => String.equal(label, name)
+      | TypeManifest(_)
+      | TypeAbstract(_) => false,
+    );
+  let referred =
+    fun
+    | [] => None
+    | [name] => find_type(name)
+    | [name, _, ..._] =>
+      Option.first_some(find_value(name), find_type(name));
+  let visited = Hash_set.create((module Int));
+  let ordered = ref([]);
+  let rec add = (i, item) =>
+    if (!Hash_set.mem(visited, i)) {
+      Hash_set.add(visited, i);
+      let _: Sig.t =
+        Sig.map_typ(
+          map_member_refs(~f=(path, ty) => {
+            Option.iter(referred(path), ~f=((i, item)) => add(i, item));
+            ty;
+          }),
+          item,
+        );
+      ordered := [item, ...ordered^];
+    };
+  List.iteri(items, ~f=add);
+  List.rev(ordered^);
 };
 
 let resolved_items = (~self=?, s): list(Sig.t) => read_items(~self?, s);
@@ -6292,7 +6386,7 @@ and meet_terms =
      name and type members by name, but for those that a hole among the items of
      the other stands for; and each two of one name meet. The meet has the items
      of the first, then the members only the second has, then a hole if both
-     have one.
+     have one, but for an item that now refers to a later one (in_order).
 
      The types that either hides are paired by their paths before any two members
      are compared (open_together), and each member is read on its own, with a
@@ -6394,11 +6488,13 @@ and meet_terms =
         Sig(
           Closed(
             ClosedSig.of_items(
-              items
-              @ List.map(only2, ~f=member =>
-                  Sig.map_typ(as_members, Sig.item_of_member(member))
-                )
-              @ hole,
+              in_order(
+                items
+                @ List.map(only2, ~f=member =>
+                    Sig.map_typ(as_members, Sig.item_of_member(member))
+                  )
+                @ hole,
+              ),
             ),
           ),
         )

@@ -197,14 +197,16 @@ holes and malformed items.
   earlier module member (`module P : S; let x : P.T`). The parser and
   `MakeTerm` produce only open signatures.
 - **Closed** is the reading statics works with. Each item's type is written
-  in terms of the context outside the signature, except that it refers to an
-  earlier member by where it is, a `TypeMember` leaf (`Grammar.member_ref`):
+  in terms of the context outside the signature, except that it refers to
+  another member by where it is, a `TypeMember` leaf (`Grammar.member_ref`):
   how many signatures out the member's signature is, 0 for the item's own,
   and the path to the member in it (`T`, or `I.T` through a sub-module). A
   leaf is not a variable: no `Var` in a closed signature means a sibling, so
   no substitution can capture one. `Typ.sig_members` reads the members
   independently, each leaf replaced by its member's definition, or, with
-  `~self`, by the path to the member from the module `self` names.
+  `~self`, by the path to the member from the module `self` names. The order
+  of the items says nothing: each is found by its name, so two modules can
+  each refer to a type of the other.
   `ClosedSig.t` is abstract: building one asserts that of its items.
 
 `TypeDecl.close` closes a type where statics reads it from the syntax (an
