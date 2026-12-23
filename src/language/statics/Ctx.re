@@ -24,6 +24,12 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path (`module B = A`
+     and `let b = P.Inner` are); None for a module of its own, and for a
+     value that is no module. A hidden type of the one is that of the other,
+     so a path rooted here is read as one rooted there
+     (Typ.canonical_path). The module is bound where this name is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -566,6 +572,7 @@ let add_ctrs_with_params =
                   id: ctr_id,
                   typ: quantify_params(List.concat(param_groups), typ),
                   custom_statics: None,
+                  stands_for: None,
                 }),
               );
             }
@@ -573,6 +580,42 @@ let add_ctrs_with_params =
         ctrs,
       )
       @ ctx.entries,
+  };
+};
+
+let note_modules = (~notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
+  let rec go = (~notes, entries) =>
+    switch (notes, entries) {
+    | ([], _)
+    | (_, []) => entries
+    | (_, [VarEntry(entry), ...rest]) =>
+      let (noted, notes) =
+        List.partition_tf(notes, ~f=((name, _)) =>
+          TyVar.equal(name, entry.name)
+        );
+      let entry =
+        switch (noted) {
+        | [(_, module_), ..._] => {
+            ...entry,
+            stands_for: Some(module_),
+          }
+        | [] => entry
+        };
+      [VarEntry(entry), ...go(~notes, rest)];
+    | (
+        _,
+        [
+          (ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_)) as entry,
+          ...rest,
+        ],
+      ) => [
+        entry,
+        ...go(~notes, rest),
+      ]
+    };
+  {
+    ...ctx,
+    entries: go(~notes, ctx.entries),
   };
 };
 

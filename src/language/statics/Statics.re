@@ -451,6 +451,7 @@ and uexp_to_info_map =
       | None => p_syn.ty
       | Some(expected) => Typ.match_synswitch(p_syn.ty, expected)
       };
+    let written_def = def;
     let (def_term, def_rewrap) = Exp.unwrap(def);
     let def =
       switch (def_term, Typ.term_of(Typ.weak_head_normalize(ctx, def_ana))) {
@@ -624,7 +625,8 @@ and uexp_to_info_map =
         def_elab,
         def_ana,
         ty_p,
-        ctx_scope: p_scope.ctx,
+        ctx_scope:
+          ModuleNames.note(m, ~ctx, ~scope=p_scope.ctx, p, written_def),
         is_rec,
       },
       m,

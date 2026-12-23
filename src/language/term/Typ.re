@@ -1293,6 +1293,7 @@ let bind_var =
         id,
         typ,
         custom_statics,
+        stands_for: None,
       }),
     ),
     name,
@@ -3406,6 +3407,29 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | Sig(_)
   | TypeMember(_) => None
   };
+
+/* [path], a module path, by the module it leads to: where its root is another
+   name for a module (Ctx.var_entry's stands_for), by that module's own path.
+   A note is written in this form, so one step brings any path to it. */
+let rec canonical_path = (ctx: Ctx.t, path: t): t => {
+  let (term, rewrap) = unwrap(path);
+  switch (term) {
+  | Parens(path)
+  | Projector(_, path) => canonical_path(ctx, path)
+  | Var(x) =>
+    switch (Ctx.lookup_var_named(ctx, x)) {
+    | Some({ stands_for: Some(module_), _ }) => module_
+    | Some({ stands_for: None, _ })
+    | None => path
+    }
+  | ProdProjection(left, label) =>
+    let canonical = canonical_path(ctx, left);
+    phys_equal(canonical, left)
+      ? path : ProdProjection(canonical, label) |> rewrap;
+  /* No other form is a path. */
+  | _ => path
+  };
+};
 
 /* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the

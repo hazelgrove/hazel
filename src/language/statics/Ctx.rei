@@ -22,6 +22,12 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path (`module B = A`
+     and `let b = P.Inner` are); None for a module of its own, and for a
+     value that is no module. A hidden type of the one is that of the other,
+     so a path rooted here is read as one rooted there
+     (Typ.canonical_path). The module is bound where this name is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 type tvar_entry = {
@@ -67,6 +73,9 @@ let extend_alias:
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
+/* ctx with the module each of these variables stands for noted on the newest
+   entry of its name (var_entry's stands_for). */
+let note_modules: (~notes: list((TyVar.t, TermBase.typ_t)), t) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 
 /* Index the builtin entries, the tail every statics ctx ends in, so a

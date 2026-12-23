@@ -258,6 +258,17 @@ After checking:
   from both parsers): the expression's info is the item's, and its parent is
   the module.
 
+Another name for a module is the same module. A binding notes on the context
+entry of each variable it binds which module, by its path, the variable stands
+for (`Ctx.var_entry`'s `stands_for`, set by `ModuleNames.note`): `A` after
+`module B = A` or `let b = A`, `P.Inner` after `module I = P.Inner`, also in
+parentheses, at the end of a block and in the parts of a tuple. An annotation
+makes a module of its own, and so does what computes one: a call, an `if`, a
+`case`, an element of a list. The first name bound to a module that has gone
+out of scope (`let (b, c) = (module A = e in (A, A))`) is a module of its own,
+and the others stand for it. `Typ.canonical_path` brings a path through any of
+the names to the one path of the module.
+
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
 elaborates to that `Let`. Where a value binder's scope ends (a `let` body, a
 function's domain and codomain, a `case` arm), `Typ.leave_scope` reads a
@@ -358,6 +369,7 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
 | `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
+| `src/language/statics/ModuleNames.re`   | Which module a name stands for                                     |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
 | `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |

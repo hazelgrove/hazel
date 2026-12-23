@@ -1128,6 +1128,7 @@ let unshadow_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
+                stands_for: None,
               }),
             );
           let root = Id.mk();

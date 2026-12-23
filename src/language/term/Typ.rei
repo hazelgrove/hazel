@@ -492,6 +492,21 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 /* The signature [ty] is, if it is one, its items as they are. */
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
+/* The member at the end of the labels, projected from [ty] one by one:
+   `ty.I.T`. */
+let project: (t, list(string)) => t;
+
+/* The variable a path (`m`, `m.P.T`) starts from; None if [ty] is no path. */
+let long_path_root: t => option(TyVar.t);
+
+/* Whether a value of type [ty] is a module: whether its type is a signature. */
+let is_module: (Ctx.t, t) => bool;
+
+/* [path], the path of a module (`B.I`), as the module it leads to is named
+   where it is a module of its own: `A.I` after `module B = A`. Two paths lead
+   to one module if they are equal in this form. */
+let canonical_path: (Ctx.t, t) => t;
+
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
    being [outer] with some values bound: each type path rooted at one of
    those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
