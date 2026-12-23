@@ -1771,24 +1771,34 @@ and uexp_to_info_map =
                 }
               );
             let marks =
-              misplaced
-                ? [
+              switch (misfit_alone) {
+              | Some(syn) => [
                   Mark.ExpectationMismatch({
                     ana: ty_in,
-                    syn:
-                      Prod(
-                        TupleEntry.with_values(
-                          args,
-                          List.map(args_infos, ~f=(info: Info.exp) =>
-                            info.syn_ty
-                          ),
-                        ),
-                      )
-                      |> Typ.temp,
+                    syn,
                     written_size: None,
                   }),
                 ]
-                : [];
+              | None =>
+                misplaced
+                  ? [
+                    Mark.ExpectationMismatch({
+                      ana: ty_in,
+                      syn:
+                        Prod(
+                          TupleEntry.with_values(
+                            args,
+                            List.map(args_infos, ~f=(info: Info.exp) =>
+                              info.syn_ty
+                            ),
+                          ),
+                        )
+                        |> Typ.temp,
+                      written_size: None,
+                    }),
+                  ]
+                  : []
+              };
             add(
               ~elab_term=
                 DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
@@ -1835,6 +1845,26 @@ and uexp_to_info_map =
                 ]),
               m,
             );
+            /* A single argument is a tuple if it is labeled, if only with `_`,
+               or has got its field's name, and otherwise a value by itself.
+               It misfits as the argument of a full application would. */
+            let misfit_alone =
+              switch (fields, args) {
+              | ([field], [arg]) =>
+                switch (arg, Typ.tuple_type(MatchedTyp.head(ctx, ty_in))) {
+                | (Labeled(eq, l, _), NoTuple) when !marked_unexpected(arg) =>
+                  Some(
+                    Prod([Labeled(eq, l, TupleEntry.value(field))])
+                    |> Typ.temp,
+                  )
+                | (Unlabeled(_), Entries(_)) =>
+                  Some(TupleEntry.value(field))
+                | (Labeled(_), NoTuple | Entries(_) | MayBeTuple)
+                | (Unlabeled(_), NoTuple | MayBeTuple) => None
+                }
+              | ([] | [_, _, ..._], _)
+              | ([_], [] | [_, _, ..._]) => None
+              };
           };
         };
       (info, elab, m);

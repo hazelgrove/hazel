@@ -146,6 +146,22 @@ module LetPatternLabels = {
     marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
+    /* A partial application's single argument misfits as a full one's does. */
+    marks(
+      "A _ alone is no tuple",
+      "let f = fun (_=x : Int) -> x in f(_)(1)",
+      ["Expecting type (_=Int) but got inconsistent type Int"],
+    ),
+    marks(
+      "A _ with a _ for its label is a tuple",
+      "let f = fun (x : Int) -> x in f(_=_)(1)",
+      ["Expecting type Int but got inconsistent type (_=Int)"],
+    ),
+    marks(
+      "A _ with a hole for its label is a tuple",
+      "let f = fun (x : Int) -> x in f(?=_)(1)",
+      ["Expecting type Int but got inconsistent type (?=Int)"],
+    ),
       "A dot on a recursive record",
       "type T = (a=Int, b=[T]) in fun (r : T) -> r.a",
     ),
