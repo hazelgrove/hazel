@@ -390,6 +390,12 @@ let abbreviate_string_token = (~min_len: int, s: string): string => {
 let abbreviate_str = (min_len: int, s: string): string =>
   abbreviate_string_token(~min_len, s);
 
+/* Whether the first characters of a decimal show its size: a point is among
+   them, and not only zeros. */
+let shows_size = (head: string): bool =>
+  String.contains(head, '.')
+  && String.exists(head, ~f=c => Char.between(c, ~low='1', ~high='9'));
+
 /* The text of a number, cut to `width` columns. Digits are cut off its end
    (`0.333…`) unless that hides its size: when no point is left, so that any
    number of digits could follow, or nothing but zeros. Then it is a mantissa
@@ -400,7 +406,7 @@ let shorten_number = (~width: int, text: string): string => {
   let cut = String.prefix(text, width - ellipsis_cost);
   if (String.length(text) <= width) {
     text;
-  } else if (String.contains(cut, '.') && String.exists(cut, ~f=is_nonzero)) {
+  } else if (shows_size(cut)) {
     cut ++ flat_ellipses;
   } else {
     let (sign, unsigned) =
@@ -429,14 +435,15 @@ let shorten_number = (~width: int, text: string): string => {
       if (String.length(exact) <= width) {
         exact;
       } else {
-        /* The columns left for the digits that stay, and for the point that
-           comes with a second one. Counted, not tried out: a number can have
-           many thousand digits, and is cut again at each move of a drag. */
+        /* The columns left for a mantissa: one digit takes one, and `n` of
+           them take `n + 1`, for the point. */
         let room =
-          width - String.length(sign) - ellipsis_cost - String.length(power);
-        let kept =
-          Int.min(count - 1, room >= 3 ? room - 1 : Int.min(room, 1));
-        kept < 1 ? flat_ellipses : mantissa(kept) ++ flat_ellipses ++ power;
+          width - ellipsis_cost - String.length(power) - String.length(sign);
+        room >= 1 && count >= 2
+          ? mantissa(min(count - 1, max(1, room - 1)))
+            ++ flat_ellipses
+            ++ power
+          : flat_ellipses;
       };
     };
   };

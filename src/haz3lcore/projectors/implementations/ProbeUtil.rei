@@ -2,7 +2,14 @@
    on a line. The view keeps the budget; the functions below give the budget
    for a drag to a width, or for one step wider or narrower. */
 
-/** The segment and the columns it takes. */
+/** The value printed whole, and the columns it takes. */
+let seg_of_exp: (ProjectorBase.utility, Language.Exp.t) => (Segment.t, int);
+
+/** The abbreviated value, and its length as the abbreviation counts it. Printed
+    it may be longer (see TableCore.column_widths). */
+let abbreviate: (int, Language.Exp.t) => (Language.Exp.t, int);
+
+/** The abbreviated value printed, and the columns it takes. */
 let abbreviated_seg_of:
   (ProjectorBase.utility, int, Language.Exp.t) => (Segment.t, int);
 

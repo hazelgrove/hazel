@@ -827,6 +827,37 @@ let float_tests = [
   ),
 ];
 
+/* ===== Stepping wider ===== */
+
+let wider_tests = [
+  test_case(
+    "stepping wider bisects a long plateau",
+    `Quick,
+    () => {
+      let renders = ref(0);
+      let counting = {
+        ...utility,
+        term_to_seg: (~inline, any) => {
+          incr(renders);
+          utility.term_to_seg(~inline, any);
+        },
+      };
+      /* 1e2000 at every budget from 6 until its 2001 digits all fit */
+      let exp =
+        IdTagged.FreshGrammar.Exp.big_int(
+          Util.Bigint.of_string("1" ++ String.make(2000, '0')),
+        );
+      check(
+        int,
+        "the next budget that shows more",
+        2001,
+        ProbeUtil.wider_budget(counting, ~budget=12, exp),
+      );
+      check(bool, "renderings", true, renders^ <= 20);
+    },
+  ),
+];
+
 /* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
    error ===== */
 
@@ -1110,6 +1141,171 @@ let number_tests = [
   ),
 ];
 
+/* ===== The text of a probe, as `hazel probe` prints it ===== */
+
+let probe_text = (width: int, value: Exp.t): string =>
+  ProbeText.format_value(~max_length=width, value);
+
+let number_exp = (number: Atom.t): Exp.t =>
+  IdTagged.fresh(Atom(number): Exp.term);
+
+let probe_text_tests = [
+  test_case(
+    "probe text writes a long number by its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let large = Exp.float(1e100);
+      let small = Exp.float(5e-324);
+      List.iter(
+        [
+          (large, "1e100"),
+          (small, "5e-324"),
+          (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
+          (Exp.list_lit([large, small]), "[1e100, 5e-324]"),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "probe text cuts everything else at the end",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let ints = f => Exp.list_lit(List.init(60, ~f=i => Exp.int(f(i))));
+      List.iter(
+        [
+          (ints(i => i), "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11..."),
+          /* cut inside 6000, after "600" */
+          (ints(i => i * 1000), "[0, 1000, 2000, 3000, 4000, 5000, 6e3..."),
+          /* digits in a string are no number */
+          (
+            Exp.string("x 1" ++ String.make(60, '0')),
+            "\"x 1" ++ String.make(33, '0') ++ "...",
+          ),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "a number cut inside a projector shows its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* a function prints folded, so its whole text is in a projector */
+      let fun_of = body => Exp.fn(Pat.var("x"), body, None, None);
+      let large =
+        Exp.bin_op(
+          Int(Plus),
+          Exp.var("x"),
+          Exp.big_int(
+            Util.Bigint.of_string("123456789012345678901234567890"),
+          ),
+        );
+      let nested =
+        IdTagged.fresh(
+          Projector(
+            {
+              kind: ProjectorKind.Fold,
+              model: "",
+            },
+            large,
+          ): Language.Exp.term,
+        );
+      List.iter(
+        [
+          (
+            fun_of(
+              Exp.bin_op(Float(Plus), Exp.var("x"), Exp.float(1e100)),
+            ),
+            "^^fold(fun x -> x +. 1e100)",
+          ),
+          (fun_of(large), "^^fold(fun x -> x + 1.23456789012…e29..."),
+          (fun_of(nested), "^^fold(fun x -> ^^fold(x + 1.2345…e29..."),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "a string's own text does not move where probe text is cut",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* NUL, digits and dots */
+      let held = "\0001\000...100000\000";
+      let value =
+        Exp.list_lit([
+          Exp.float(1e100),
+          Exp.string(held),
+          Exp.int(42),
+          Exp.big_int(Util.Bigint.of_string("123456789012345678")),
+        ]);
+      check(
+        string,
+        "one number short, one cut",
+        "[1e100, \"" ++ held ++ "\", 42, 1.23…e17...",
+        probe_text(40, value),
+      );
+    },
+  ),
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="every number in probe text shows its size",
+      ~count=500,
+      QCheck.make(
+        ~print=
+          ((numbers, width)) =>
+            probe_text(
+              width,
+              IdTagged.FreshGrammar.Exp.list_lit(
+                List.map(numbers, ~f=number_exp),
+              ),
+            )
+            ++ " at "
+            ++ string_of_int(width),
+        QCheck.Gen.(
+          pair(list_size(int_range(1, 8), gen_number), int_range(10, 60))
+        ),
+      ),
+      ((numbers, width)) => {
+        let text =
+          probe_text(
+            width,
+            IdTagged.FreshGrammar.Exp.list_lit(
+              List.map(numbers, ~f=number_exp),
+            ),
+          );
+        let shown =
+          text
+          |> String.chop_suffix_if_exists(~suffix="...")
+          |> String.chop_prefix_if_exists(~prefix="[")
+          |> String.chop_suffix_if_exists(~suffix="]")
+          |> String.split(~on=',')
+          |> List.map(~f=String.strip);
+        columns(text) <= width
+        && List.for_alli(shown, ~f=(i, token) =>
+             String.is_empty(token)
+             || {
+               let number = Atom.to_literal(List.nth_exn(numbers, i));
+               switch (size_of(token), size_of(number)) {
+               | (Some((_, size)), Some((_, expected))) => size == expected
+               | (None, None) => true
+               | (Some(_), None)
+               | (None, Some(_)) => false
+               };
+             }
+           );
+      },
+    ),
+  ),
+];
+
 let colour_tests = [
   test_case(
     "no width makes a value look like an error",
@@ -1120,16 +1316,14 @@ let colour_tests = [
       let long_name = "averylongname";
       List.iter(
         Exp.[
-          /* In JavaScript an int has 32 bits, so this one is read. */
-          (
-            "Int",
-            IdTagged.fresh(
-              Atom(Int(Util.Bigint.of_string("-1234567890123456"))): Language.Exp.term,
-            ),
-          ),
-          ("SInt", sint(1234567890)),
+          /* written so that js_of_ocaml's 32-bit `int` holds them */
+          ("Int", big_int(Util.Bigint.of_string("-1234567890123456"))),
+          ("SInt", sint(1000000000)),
           ("Nat", nat(Util.Bigint.of_int(1234567890))),
           ("Float", float(1.0 /. 3.0)),
+          ("infinity", float(Float.infinity)),
+          ("negative infinity", float(Float.neg_infinity)),
+          ("not a number", float(Float.nan)),
           ("Bool", bool(false)),
           ("String", string("abcdefghijklmnop")),
           ("constructor", constructor("AVeryLongName", None)),
@@ -1190,7 +1384,7 @@ let colour_tests = [
           DynamicErrorHole(
             IdTagged.FreshGrammar.Exp.int(1),
             InvalidOperationError.DivideByZero,
-          ): Exp.term,
+          ): Language.Exp.term,
         );
       check(int, "failed operation", 1, List.length(red_at(40, error)));
     },
@@ -1202,6 +1396,8 @@ let tests = (
   number_tests
   @ colour_tests
   @ float_tests
+  @ wider_tests
+  @ probe_text_tests
   @ structural_tests
   @ monotonicity_tests
   @ budget_tests
