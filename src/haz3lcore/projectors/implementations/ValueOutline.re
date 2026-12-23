@@ -60,21 +60,19 @@ let delims =
   | Tuple => ("(", ")")
   | Ctor(name) => (name ++ "(", ")");
 
-let rec strip_parens = (e: Exp.t): Exp.t =>
-  switch (Exp.term_of(e)) {
-  | Parens(e') => strip_parens(e')
-  | _ => e
-  };
-
-let label_name = (l: Exp.t): option(string) =>
-  switch (Exp.term_of(strip_parens(l))) {
-  | Label(s) => Some(s)
+/* A tuple item's label, as printed: a word that isn't a name is quoted. */
+let label_text = (l: Exp.t): option(string) =>
+  switch (Exp.term_of(l)) {
+  | Label(s) => Some(Token.quote_label_when_necessary(s))
+  | ExplicitNonlabel => Some("_")
+  /* Any other form, now or later, is code: the item is then a leaf, printed
+     and shortened as a whole. */
   | _ => None
   };
 
 /* A callee that a group's opening delimiter can name. */
 let callee_name = (e: Exp.t): option(string) =>
-  switch (Exp.term_of(strip_parens(e))) {
+  switch (Exp.term_of(e)) {
   | Constructor(name, _)
   | BuiltinFun(name) => Some(name)
   /* Any other form, now or later, is code that can be wider than the drawer,
@@ -82,8 +80,10 @@ let callee_name = (e: Exp.t): option(string) =>
   | _ => None
   };
 
-let rec build = (e: Exp.t): node => {
-  let e = strip_parens(e);
+/* [e] is a part of the term that the printer prints (printed_term), so that the outline
+   shows what the printer prints, by its rules for parentheses: a tuple
+   comes in a Parens, unless it is the whole argument of an application. */
+let rec build_printed = (e: Exp.t): node => {
   let mk = shape => {
     exp: e,
     shape,
@@ -92,25 +92,42 @@ let rec build = (e: Exp.t): node => {
     wider_than: (-1),
     pretty: None,
   };
-  let item = (e: Exp.t): item =>
-    switch (Exp.term_of(strip_parens(e))) {
-    | TupLabel(l, v) when label_name(l) != None => {
-        label: label_name(l),
-        node: build(v),
-      }
-    | _ => {
-        label: None,
-        node: build(e),
-      }
+  let item = (e: Exp.t): item => {
+    let unlabeled = () => {
+      label: None,
+      node: build_printed(e),
     };
+    switch (Exp.term_of(e)) {
+    | TupLabel(l, v) =>
+      switch (label_text(l)) {
+      | Some(_) as label => {
+          label,
+          node: build_printed(v),
+        }
+      | None => unlabeled()
+      }
+    /* airtight: only a TupLabel has a label */
+    | _ => unlabeled()
+    };
+  };
   let group = (kind, es) =>
     mk(Group(kind, Array.of_list(List.map(~f=item, es))));
   switch (Exp.term_of(e)) {
   | ListLit([_, ..._] as es) => group(List, es)
-  | Tuple([_, ..._] as es) => group(Tuple, es)
+  | Parens(inner) =>
+    switch (Exp.term_of(inner)) {
+    | Tuple([_, ..._] as es) => group(Tuple, es)
+    /* a tuple of one item */
+    | TupLabel(_) => group(Tuple, [inner])
+    /* Around any other form, now or later, they are not a tuple's. */
+    | _ => mk(Leaf)
+    }
   | Ap(Forward, callee, arg) =>
-    switch (callee_name(callee), Exp.term_of(strip_parens(arg))) {
+    switch (callee_name(callee), Exp.term_of(arg)) {
     | (Some(name), Tuple([_, ..._] as es)) => group(Ctor(name), es)
+    /* `Foo()`, which has no item, unlike `Foo(())` */
+    | (Some(_), Tuple([])) when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
+      mk(Leaf)
     | (Some(name), _) => group(Ctor(name), [arg])
     | (None, _) => mk(Leaf)
     }
@@ -127,9 +144,9 @@ let rec build = (e: Exp.t): node => {
   /* no value has these: a module is elaborated to a labeled tuple */
   | Module(_)
   | ModuleExp(_)
-  /* the rest have no items */
+  /* the rest have no items; a tuple is handled with what is around it */
   | ListLit([])
-  | Tuple([])
+  | Tuple(_)
   | Ap(Reverse, _, _)
   | Invalid(_)
   | EmptyHole
@@ -162,7 +179,6 @@ let rec build = (e: Exp.t): node => {
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
-  | Parens(_)
   | Projector(_)
   | UnOp(_)
   | BinOp(_)
@@ -172,15 +188,43 @@ let rec build = (e: Exp.t): node => {
   };
 };
 
-let one_line = (s: string): string =>
-  String.map(s, ~f=c => Char.equal(c, '\n') ? ' ' : c);
+let build = (u: ProjectorBase.utility, value: Exp.t): node =>
+  value
+  |> DHExp.strip_ascriptions
+  |> Exp.strip_projectors
+  |> u.printed_term
+  |> build_printed;
+
+/* Code printed over several lines, on one: a break is a space, but for one
+   just inside brackets. */
+let one_line = (s: string): string => {
+  let tight = (before, after) =>
+    List.exists(["(", "[", "{"], ~f=b => String.is_suffix(before, ~suffix=b))
+    || List.exists([")", "]", "}"], ~f=b =>
+         String.is_prefix(after, ~prefix=b)
+       );
+  switch (String.split_lines(s) |> List.map(~f=String.strip)) {
+  | [] => ""
+  | [first, ...rest] =>
+    List.fold(rest, ~init=(first, [first]), ~f=((before, acc), line) =>
+      (line, [line, tight(before, line) ? "" : " ", ...acc])
+    )
+    |> snd
+    |> List.rev
+    |> String.concat
+  };
+};
 
 let leaf_text = (u: ProjectorBase.utility, n: node): string =>
   switch (n.text) {
   | Some(t) => t
   | None =>
-    let t = u.term_to_seg(~inline=true, Exp(n.exp)) |> u.seg_to_string;
-    let t = one_line(t);
+    /* by the pretty-printer, whose spacing an opened group has too */
+    let t =
+      u.term_to_seg(~inline=false, Exp(n.exp))
+      |> PrettySegment.prettify(~width=Int.max_value)
+      |> u.seg_to_string
+      |> one_line;
     n.text = Some(t);
     t;
   };
@@ -847,7 +891,7 @@ let fingerprint = (exp: Exp.t): int => {
 
 /* An edit re-runs the program and makes every value afresh, most of them
    the same as before: those keep what is known about them. */
-let seen = (exp: Exp.t): seen =>
+let seen = (u, exp: Exp.t): seen =>
   switch (List.find(values^, ~f=((e, _)) => phys_equal(e, exp))) {
   | Some((_, s)) => s
   | None =>
@@ -862,7 +906,7 @@ let seen = (exp: Exp.t): seen =>
       | Some((_, s)) => s
       | None => {
           fingerprint,
-          root: build(exp |> DHExp.strip_ascriptions |> Exp.strip_projectors),
+          root: build(u, exp),
           fits: [],
           layouts: [],
         }
@@ -871,7 +915,7 @@ let seen = (exp: Exp.t): seen =>
     s;
   };
 
-let tree = (exp: Exp.t): node => seen(exp).root;
+let tree = (u, exp: Exp.t): node => seen(u, exp).root;
 
 let base_for = (u, s: seen, ~width, ~rows): base =>
   switch (List.find(s.fits, ~f=((k, _)) => k == (width, rows))) {
@@ -891,7 +935,7 @@ let layout =
       ~folds: folds,
     )
     : out => {
-  let s = seen(exp);
+  let s = seen(u, exp);
   switch (List.find(s.layouts, ~f=((k, _)) => k == (width, rows, folds))) {
   | Some((_, o)) => o
   | None =>

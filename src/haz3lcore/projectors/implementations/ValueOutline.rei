@@ -3,17 +3,17 @@
    fits the rows, and where a long list is cut. ValueOutlineView draws the
    result. */
 
-/* A value, with the measurements of it taken so far. */
+/* A value as the drawer shows it, with the measurements of it taken so far:
+   printed as anywhere else, without ascriptions and projectors. */
 type node;
-let build: Language.Exp.t => node;
-/* The value as the drawer shows it, without ascriptions and projectors.
-   Memoized. */
-let tree: Language.Exp.t => node;
+let build: (ProjectorBase.utility, Language.Exp.t) => node;
+/* The same, memoized. */
+let tree: (ProjectorBase.utility, Language.Exp.t) => node;
 
 let ellipsis: string;
 /* The `…+N` standing for N hidden items. */
 let count_note: int => string;
-/* A label as printed before its item: `name = `, or nothing. */
+/* What is printed before an item with this label: `name = `, or nothing. */
 let prefix: option(string) => string;
 
 /* The node on one line of at most this many columns. */

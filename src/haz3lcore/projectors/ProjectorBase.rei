@@ -13,6 +13,9 @@ type external_action =
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
+  /* The expression whose forms term_to_seg prints one for one: see
+     ExpToSegment.printed_term */
+  printed_term: Language.Exp.t => Language.Exp.t,
   typ_to_seg_with_diff_ids:
     (
       ~inline: bool,

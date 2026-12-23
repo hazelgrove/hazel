@@ -51,6 +51,8 @@ let utility: ProjectorBase.utility = {
   let seg_to_string = Printer.of_segment(~holes="?");
   {
     term_to_seg: (~inline, any) => term_to_seg(inline, any),
+    printed_term:
+      ExpToSegment.printed_term(~settings=seg_settings(~inline=true)),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
       typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,

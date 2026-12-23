@@ -208,7 +208,7 @@ let test_refolded_list_shows_whole = () => {
 
 /* chunk: about six packed rows of a long list, everything of a short one */
 let test_chunk = () => {
-  let node = code => ValueOutline.tree(value(code));
+  let node = code => ValueOutline.tree(u, value(code));
   check(
     int,
     "a list of 14 or fewer shows whole",
@@ -628,13 +628,13 @@ let test_code_leaf_summaries = () => {
       bool,
       name ++ " shortens",
       true,
-      !String.equal(summary(u, build(value(code)), 12), ellipsis),
+      !String.equal(summary(u, build(u, value(code)), 12), ellipsis),
     )
   );
   List.iter(
     [type_function, ...List.map(code_leaves, ~f=snd)],
     ~f=code => {
-      let n = build(value(code));
+      let n = build(u, value(code));
       List.iter([1, 4, 8, 12, 16, 20, 30], ~f=b =>
         if (Util.Unicode.length(summary(u, n, b)) > b) {
           failf("summary over budget %d: %s", b, summary(u, n, b));
@@ -647,7 +647,7 @@ let test_code_leaf_summaries = () => {
 /* A labeled field cut to a few columns shows a plain … */
 let test_labeled_scraps = () => {
   let record = value({|^^probe((tags = ["vine", "summer", "red"], n = 1))|});
-  let at = b => summary(u, ValueOutline.tree(record), b);
+  let at = b => summary(u, ValueOutline.tree(u, record), b);
   List.iter(
     [
       (18, {|(tags = …, …+1)|}),
@@ -662,13 +662,52 @@ let test_labeled_scraps = () => {
     string,
     "a string",
     {|(name = …, …+1)|},
-    summary(u, ValueOutline.tree(name), 19),
+    summary(u, ValueOutline.tree(u, name), 19),
   );
   check(
     string,
     "a string with enough to read",
     {|(name = "toma…", …+1)|},
-    summary(u, ValueOutline.tree(name), 21),
+    summary(u, ValueOutline.tree(u, name), 21),
+  );
+};
+
+/* Each part as the printer writes it, by examples of what the laws over any
+   value (below) are for. */
+let test_printed_parts = () => {
+  let ten = "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]";
+  let foo = "type T = + Foo(()) + Bar((Int, Int)) in ";
+  List.iter(
+    [
+      ("no argument", foo ++ "^^probe(Foo())", ["Foo()"]),
+      (
+        "the empty tuple as argument",
+        foo ++ "^^probe(Foo(()))",
+        ["Foo(())"],
+      ),
+      (
+        "a tuple's item marked as unlabeled opens",
+        sprintf("^^probe((_ = %s, b = 1))", ten),
+        [
+          "(",
+          "  _ = [",
+          "    1, 2, 3, 4, 5,",
+          "    6, 7, 8, 9, 10,",
+          "    11, 12, 13, 14,",
+          "    15",
+          "  ],",
+          "  b = 1",
+          ")",
+        ],
+      ),
+      (
+        "a label that is no name",
+        "^^probe((`two words` = 1, b = 2))",
+        ["(", "  `two words` = 1,", "  b = 2", ")"],
+      ),
+    ],
+    ~f=((name, code, expected)) =>
+    check_lines(name, expected, show(~width=20, value(code)))
   );
 };
 
@@ -1273,6 +1312,136 @@ let test_focus_indicates_probe = () => {
   );
 };
 
+/* ===== Laws over any value, by the full generator ===== */
+
+module E = Language.IdTagged.FreshGrammar.Exp;
+
+/* Any expression, in the forms whose parts fold: the generator alone would
+   seldom put one inside another. */
+let gen_any: QCheck.Gen.t(Language.Exp.t) = {
+  open QCheck.Gen;
+  let any = QCheck.gen(QCheck_Util.arb_exp_full(~size=6, ()));
+  let name = oneof_list(["a", "crop", "two words", "let", "Upper", "2nd"]);
+  let labeled = part =>
+    oneof([
+      part,
+      map2((l, v) => E.tup_label(E.label(l), v), name, part),
+      map(v => E.tup_label(E.explicit_non_label(), v), part),
+    ]);
+  let callee =
+    oneof_list([E.constructor("Node", None), E.builtin_fun("string_sub")]);
+  let no_argument =
+    Language.IdTagged.mk_internal(
+      [Util.Id.nullary_ap_flag],
+      Language.Exp.term_of(E.tuple([])),
+    );
+  let rec form = depth => {
+    let part = depth == 1 ? any : oneof([any, form(depth - 1)]);
+    let parts = (least, part) => list_size(least -- 5, part);
+    let apply = (f, arg) => E.ap(Forward, f, arg);
+    oneof([
+      map(E.list_lit, parts(0, part)),
+      map(E.tuple, parts(0, labeled(part))),
+      map2(apply, callee, part),
+      map2(apply, callee, map(E.tuple, parts(0, labeled(part)))),
+      map(f => apply(f, no_argument), callee),
+      map2(E.deferred_ap, callee, parts(1, part)),
+      map(E.parens, part),
+    ]);
+  };
+  oneof([any, 1 -- 3 >>= form]);
+};
+
+let drawn = (v: Language.Exp.t) =>
+  v |> Language.DHExp.strip_ascriptions |> Language.Exp.strip_projectors;
+
+let pretty_text = (~width, v): string =>
+  u.term_to_seg(~inline=false, Exp(drawn(v)))
+  |> PrettySegment.prettify(~width)
+  |> u.seg_to_string;
+
+let any_value = (name, ~count, gen, print, holds) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(
+        ~print=
+          ((v, rest)) =>
+            sprintf("%s\n%s", pretty_text(~width=100, v), print(rest)),
+        QCheck.Gen.pair(gen_any, gen),
+      ),
+      holds,
+    ),
+  );
+
+let squash = String.filter(~f=c => !Char.is_whitespace(c));
+
+let whole_line_is_printed =
+  any_value(
+    "in a wide enough drawer, a value is one line, the printer's",
+    ~count=1000,
+    QCheck.Gen.return(),
+    () => "",
+    ((v, ())) => {
+      let expected = pretty_text(~width=1_000_000, v);
+      let actual =
+        layout(u, v, ~width=1_000_000, ~rows=15, ~folds=no_folds)
+        |> lines
+        |> String.concat(~sep="\n");
+      /* Some code, such as a `let`, breaks its lines at any width, and the
+         space before a semicolon depends on what is around it. */
+      String.mem(expected, '\n') || String.mem(expected, ';')
+        ? !String.mem(actual, '\n')
+          && String.equal(squash(expected), squash(actual))
+        : String.equal(expected, actual)
+          || QCheck.Test.fail_reportf(
+               "printer: %s\noutline: %s",
+               expected,
+               actual,
+             );
+    },
+  );
+
+/* Opens every part there is, and those that this shows. */
+let rec open_all = (at: folds => out, folds: folds): out => {
+  let o = at(folds);
+  switch (List.filter(heads(o), ~f=((_, is_open)) => !is_open)) {
+  | [] => o
+  | shut =>
+    open_all(
+      at,
+      {
+        ...folds,
+        opened: List.map(shut, ~f=((key, _)) => (key, true)) @ folds.opened,
+      },
+    )
+  };
+};
+
+let opened_is_printed =
+  any_value(
+    "with everything open, a value's text is the printer's",
+    ~count=500,
+    QCheck.Gen.(min_width -- 100),
+    sprintf("in %d columns"),
+    ((v, width)) => {
+      let o =
+        open_all(
+          folds => layout(u, v, ~width, ~rows=1000, ~folds),
+          no_folds,
+        );
+      let expected = squash(pretty_text(~width, v));
+      let actual = squash(String.concat(lines(o)));
+      String.equal(expected, actual)
+      || QCheck.Test.fail_reportf(
+           "printer: %s\noutline: %s",
+           expected,
+           actual,
+         );
+    },
+  );
+
 let tests = (
   "ValueOutline",
   [
@@ -1300,6 +1469,7 @@ let tests = (
     test_case("chunk", `Quick, test_chunk),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
+    test_case("printed parts", `Quick, test_printed_parts),
     test_case("memo", `Quick, test_memo),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
@@ -1349,5 +1519,7 @@ let tests = (
     fold_keeps_head,
     fold_and_back,
     tab_stops,
+    whole_line_is_printed,
+    opened_is_printed,
   ],
 );
