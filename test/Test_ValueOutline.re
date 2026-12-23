@@ -1721,9 +1721,10 @@ let bodies_text = o =>
   bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
 
 /* Where prettify's spaces depend on more than the pieces beside them: before
-   a semicolon, and in brackets that a dot follows. */
+   a semicolon, in brackets that a dot follows, and in the pattern of a
+   rule. */
 let odd_spaces = (text): bool =>
-  List.exists([";", ").", "].", "}."], ~f=substring =>
+  List.exists([";", ").", "].", "}.", "=>"], ~f=substring =>
     String.is_substring(text, ~substring)
   );
 
