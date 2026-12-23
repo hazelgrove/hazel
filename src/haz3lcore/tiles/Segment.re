@@ -1017,7 +1017,7 @@ let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
-   that it had outside, until `settle`. */
+   and holes that it had outside, until `settle` and `regrout`. */
 let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {
   | [] => seg
@@ -1026,7 +1026,7 @@ let rec reassemble = (seg: t): t =>
     | None => seg
     | Some((seg_l, match, seg_r)) =>
       let t = Tile.reassemble(match);
-      let children = List.map(~f=reassemble, t.children) |> inner_regrout;
+      let children = List.map(~f=reassemble, t.children);
       let p =
         Tile.to_piece({
           ...t,

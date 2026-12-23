@@ -33,36 +33,49 @@ let selected_code = (z: Zipper.t): Segment.t =>
 let program = (z: Zipper.t): Segment.t =>
   Relatives.zip(~sel=selected_code(z), z.relatives);
 
+/* A hole between the caret and the token that it is inside goes before it. */
+let keep_inside = (z: Zipper.t): Zipper.t =>
+  switch (z.caret, z.relatives.siblings) {
+  | (Inner(_), (l, [Grout(_) as hole, ...r])) =>
+    Zipper.update_siblings(_ => (l @ [hole], r), z)
+  | (Inner(_) | Outer, _) => z
+  };
+
 /* Put together, molded and grouted around the caret. New holes go to the `d`
- * side of it, but never between it and the token that it is inside. */
+ * side of it. */
 let around_caret =
     (~was: Segment.t, ~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
-  let put = (~d, z: Zipper.t) =>
-    {
-      ...z,
-      relatives: Relatives.settle(~was, ~root, z.relatives),
-    }
-    |> Zipper.regrout(d);
-  switch (z.caret) {
-  /* Only a delimiter there can have a form to join: any other token may have
-     just broken one (`=` typed into `==`), and its form would then take a later
-     token instead, which deleting the character again does not undo. */
-  | Inner(_) =>
-    (at_form_delimiter(z) ? Zipper.rescan(z) : z) |> put(~d=Right)
-  | Outer => Zipper.rescan(z) |> put(~d=Direction.toggle(d))
-  };
+  let z =
+    switch (z.caret) {
+    /* Only a delimiter there can have a form to join: any other token may have
+       just broken one (`=` typed into `==`), and its form would then take a
+       later token instead, which deleting the character again does not undo. */
+    | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
+    | Outer => Zipper.rescan(z)
+    };
+  {
+    ...z,
+    relatives: Relatives.settle(~was, ~root, z.relatives),
+  }
+  |> Zipper.regrout(Direction.toggle(d))
+  |> keep_inside;
 };
 
 /* As around_caret, where the tokens on both sides of the caret may be one now,
  * also once a hole between them is gone. */
 let merging = (~was: Segment.t, ~d, z: Zipper.t, ~root): Zipper.t => {
-  let z = z |> Insert.merge_or_noop(~root) |> around_caret(~was, ~d, ~root);
-  switch (Insert.will_merge(z)) {
-  | None => z
-  | Some(_) =>
-    z
-    |> Insert.merge_or_noop(~root)
-    |> around_caret(~was=program(z), ~d, ~root)
+  let merge = (~was, z: Zipper.t): option(Zipper.t) =>
+    Insert.will_merge(z)
+    |> Option.map(~f=_ =>
+         z
+         |> Insert.merge_or_noop(~root)
+         |> around_caret(~was, ~d=Left, ~root)
+       );
+  switch (merge(~was, z)) {
+  | Some(z) => z
+  | None =>
+    let z = around_caret(~was, ~d, z, ~root);
+    merge(~was=program(z), z) |> Option.value(~default=z);
   };
 };
 

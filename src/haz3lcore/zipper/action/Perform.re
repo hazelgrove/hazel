@@ -366,7 +366,9 @@ let resolve =
   /* What the assistant suggests is text for the place of the caret, as text
      pasted there: it can go on with a word, or be a form's next delimiter. */
   | Buffer(Accept) when z.selection.mode == Buffer(Parsed) => (
-      Paste(Printer.of_segment(~holes="", z.selection.content)),
+      Paste(
+        Printer.of_segment(~holes="", ~concave_holes="", z.selection.content),
+      ),
       Buffer.buffer_clear(z),
     )
   | Paste(clipboard) => (Paste(StringUtil.unix_linebreaks(clipboard)), z)
@@ -818,8 +820,8 @@ let act =
 let reformat =
     (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
-  let snapshot_pieces =
-    LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent);
+  let pieces_before = () =>
+    LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
   /* Any edit can complete a form, a deletion too: removing junk between split
      shards lets them come together. */
   let completed = () =>
@@ -838,13 +840,16 @@ let reformat =
      re-indents the pasted lines themselves) */
   | Paste(clipboard) =>
     let completed = completed();
-    let before_pieces = snapshot_pieces(z);
+    let before_pieces = pieces_before();
     let caret = Zipper.normalize_char_selection(z).caret;
     let comment_pieces =
-      String.contains(clipboard, '#')
-      && String.contains(clipboard, '\n')
-      && Zipper.equal_caret(caret, Outer)
-        ? before_pieces : None;
+      LocalReformat.snapshot_pieces(
+        ~enabled=
+          String.contains(clipboard, '#')
+          && String.contains(clipboard, '\n')
+          && Zipper.equal_caret(caret, Outer),
+        z,
+      );
     (
       z =>
         z
@@ -858,7 +863,7 @@ let reformat =
      stripped; re-indent new lines like user Paste */
   | Structural(_) =>
     let completed = completed();
-    let before_pieces = snapshot_pieces(z);
+    let before_pieces = pieces_before();
     (z => z |> completed |> LocalReformat.go_region(~before_pieces));
   | Introduce
   | Reparse
@@ -886,9 +891,15 @@ let settle = (~was: Zipper.t, ~root, a: Action.t, z: Zipper.t): Zipper.t =>
        reassociation guard rather than the cheap caret-local one. */
     Settle.go(~was, ~reassociate=Reassociate.go_thorough(~root), z, ~root)
   | _ =>
+    /* New holes go where text will come next. That is after the caret, but
+       not where the edit works from left to right through what is there:
+       deletes forward, or splits or encloses it. */
     let d: Direction.t =
-      switch (a) {
-      | Destruct(Local(Right, _)) => Left
+      switch (a, was.caret, was.selection.content) {
+      | (Destruct(Local(Right, _)) | ToggleLineComment, _, _)
+      | (Insert(_), Inner(_), []) => Left
+      | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
+        Left
       | _ => Right
       };
     Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);

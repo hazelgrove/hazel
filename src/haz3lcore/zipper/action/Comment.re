@@ -33,7 +33,7 @@ let classify = (seg: Segment.t): line_class => {
 };
 
 /* Extract text from a comment-classified selection, stripping comment
- * delimiters. insert_text auto-indents each linebreak it inserts, so row
+ * delimiters. Settle.type_text auto-indents each linebreak it inserts, so row
  * indentation after a linebreak is dropped: both the space pieces and the
  * leading spaces of a multiline comment's continuation rows. Spaces just
  * inside a delimiter are content and stay. */

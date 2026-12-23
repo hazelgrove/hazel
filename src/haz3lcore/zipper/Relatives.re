@@ -172,11 +172,6 @@ let settle = (~was: Segment.t, ~root: Sort.t, rs: t): t => {
   };
 };
 
-let regrout_children = (a: Ancestor.t): Ancestor.t => {
-  ...a,
-  children: Tuple2.map(~f=Segment.inner_regrout, a.children),
-};
-
 /* Move the shards of `a` that stand among the text inside it, and what is
  * beyond them, into `a`. None if there are none. */
 let absorb =
@@ -210,11 +205,11 @@ let absorb =
   | (Some(_), _)
   | (_, Some(_)) =>
     Some((
-      regrout_children({
+      {
         ...a,
         shards: (shards_l, shards_r),
         children: (kids_l, kids_r),
-      }),
+      },
       (l, r),
     ))
   };
@@ -233,9 +228,9 @@ let reassemble_parent = (rs: t): t =>
     }
   };
 
-/* Put together what belongs together around the caret. No molds change: after a
- * move none has to, and what an edit changes is settled as the action ends
- * (Settle). */
+/* Put together what belongs together around the caret. No molds or holes change:
+ * after a move none has to, and what an edit changes is settled as the action
+ * ends (Settle). */
 let reassemble = (rs: t): t => {
   let rec go = (rs: t): t =>
     switch (Segment.incomplete_tiles(snd(rs.siblings))) {
@@ -268,7 +263,7 @@ let reassemble = (rs: t): t => {
             ...rs,
             siblings: (outer_l, outer_r),
           });
-        let a = regrout_children(Ancestor.reassemble(match_l, match_r));
+        let a = Ancestor.reassemble(match_l, match_r);
         {
           ancestors: [(a, rs.siblings), ...rs.ancestors],
           siblings: (inner_l, inner_r),

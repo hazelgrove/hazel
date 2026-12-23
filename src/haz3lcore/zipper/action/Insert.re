@@ -282,22 +282,6 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   };
 };
 
-/* Check if regrout would insert a grout to our left.
- * Returns the grout so we can insert it ourselves, in the
- * place of the space typed. */
-let grout_for_suppressed_space = (z: t, ~root): option(Grout.t) => {
-  let regrouted = remold_regrout(Right, z, ~root);
-  switch (Siblings.neighbor(Left, regrouted.relatives.siblings)) {
-  | Some(Grout(g)) =>
-    Some({
-      ...g,
-      spaces: 1,
-    })
-  | Some(Tile(_) | Secondary(_) | Projector(_))
-  | None => None
-  };
-};
-
 /* This is special-case logic for advancing the caret to between
  * the quotes in newly-created stringlits. This should be done
  * before regrouting to avoid annoying edge cases. */
@@ -350,15 +334,21 @@ let split =
         )
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
       };
-  /* The mold of the left half tells which form the character opens
-   * (Relatives.sort). */
-  let z = Zipper.remold(z, ~root);
-  switch (
-    String.equal(Token.space, char)
-      ? grout_for_suppressed_space(z, ~root) : None
-  ) {
-  | Some(g) => Zipper.put_down_seg(Left, [Grout(g)], z)
-  | None =>
+  /* The character reads what the halves make: which form it opens
+   * (Relatives.sort), and a new line's indentation. */
+  let halves = z;
+  let z = Zipper.remold_regrout(Right, z, ~root);
+  switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+  /* A hole takes the place of the space typed. */
+  | Some(Grout(g)) when String.equal(Token.space, char) =>
+    let hole =
+      Piece.Grout({
+        ...g,
+        spaces: 1,
+      });
+    Zipper.put_down_seg(Left, [hole], halves);
+  | None
+  | Some(Grout(_) | Tile(_) | Secondary(_) | Projector(_)) =>
     z
     |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
     |> move_into_string_or_comment(char)
@@ -441,8 +431,14 @@ let insert_or_append =
     let+ z =
       switch (appendability) {
       | None =>
-        let (id, z) = preserve_grout_id(char, z);
-        Some(insert_shard(~auto_indent, ~id, ~d=Left, char, z, ~root));
+        let (id, z') = preserve_grout_id(char, z);
+        let z' = insert_shard(~auto_indent, ~id, ~d=Left, char, z', ~root);
+        /* What the bracket is to hold keeps it apart from the one there */
+        let hole = [Piece.mk_grout(Convex)];
+        Some(
+          parens_edge_case(char, z)
+            ? Zipper.update_siblings(((l, r)) => (l, hole @ r), z') : z',
+        );
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };
     z |> move_into_string_or_comment(char) |> merge_or_noop(~root);
