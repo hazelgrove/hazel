@@ -5,7 +5,9 @@
    delimiter on the label line, one item per line, closing delimiter on its
    own line. A folded group prints a summary on the rest of its line.
    Anything else is a leaf, printed flat by the Hazel printer, or
-   pretty-printed when it is opened.
+   pretty-printed when it is opened. A string with line breaks of its own
+   is never flat: it shows them when open, and is cut at the first in a
+   summary.
 
    Which groups are open: a fit that goes level by level, left to right,
    opening each group if all of it still fits in the drawer and skipping
@@ -26,6 +28,15 @@ type kind =
   /* the arguments of a constructor or a builtin function */
   | Ctor(string);
 
+/* A leaf pretty-printed to a width. */
+type pretty = {
+  width: int,
+  seg: Segment.t,
+  rows: int,
+  /* the columns of its widest line, which can be more than `width` */
+  widest: int,
+};
+
 type node = {
   exp: Exp.t,
   shape,
@@ -34,8 +45,7 @@ type node = {
   mutable width: int,
   /* a flat width this node is known to exceed */
   mutable wider_than: int,
-  /* pretty-printed form at a width: (width, segment, rows) */
-  mutable pretty: option((int, Segment.t, int)),
+  mutable pretty: option(pretty),
 }
 and shape =
   | Leaf
@@ -200,39 +210,25 @@ let build = (u: ProjectorBase.utility, value: Exp.t): node =>
   |> u.printed_term
   |> build_printed;
 
-/* Code printed over several lines, on one: a break is a space, but for one
-   just inside brackets. */
-let one_line = (s: string): string => {
-  let tight = (before, after) =>
-    List.exists(["(", "[", "{"], ~f=b => String.is_suffix(before, ~suffix=b))
-    || List.exists([")", "]", "}"], ~f=b =>
-         String.is_prefix(after, ~prefix=b)
-       );
-  switch (String.split_lines(s) |> List.map(~f=String.strip)) {
-  | [] => ""
-  | [first, ...rest] =>
-    List.fold(rest, ~init=(first, [first]), ~f=((before, acc), line) =>
-      (line, [line, tight(before, line) ? "" : " ", ...acc])
-    )
-    |> snd
-    |> List.rev
-    |> String.concat
-  };
-};
-
+/* Without a line break, but for those inside a token: a string's. */
 let leaf_text = (u: ProjectorBase.utility, n: node): string =>
   switch (n.text) {
   | Some(t) => t
   | None =>
     /* by the pretty-printer, whose spacing an opened group has too */
     let t =
-      u.term_to_seg(~inline=false, Exp(n.exp))
-      |> PrettySegment.prettify(~width=Int.max_value)
-      |> u.seg_to_string
-      |> one_line;
+      u.term_to_seg(~inline=true, Exp(n.exp))
+      |> PrettySegment.on_one_line
+      |> u.seg_to_string;
     n.text = Some(t);
     t;
   };
+
+let has_line_break = String.mem(_, '\n');
+
+/* The width of what no line can hold, however wide: text with line breaks of
+   its own. So whatever has such a part is not flat. */
+let no_line = 1_000_000_000;
 
 /* The flat width if it is at most `cap`, else some number above `cap`.
    Stops early, so a huge list costs only what fits. */
@@ -240,7 +236,8 @@ let rec flat_width = (u, n: node, cap: int): int =>
   switch (n.shape) {
   | Leaf =>
     if (n.width < 0) {
-      n.width = cols(leaf_text(u, n));
+      let text = leaf_text(u, n);
+      n.width = has_line_break(text) ? no_line : cols(text);
     };
     n.width;
   | Group(_) when n.width >= 0 => n.width
@@ -319,6 +316,38 @@ let is_scrap = (n: node, s: string): bool =>
     cols(said) < min_said;
   };
 
+/* A string with line breaks is cut at its first: "ab…". */
+let cut_strings: Exp.t => Exp.t = {
+  let cut = (s: string): string =>
+    switch (String.lsplit2(s, ~on='\n')) {
+    | Some((first, _)) => first ++ ellipsis
+    | None => s
+    };
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (Exp.term_of(e)) {
+        | Atom(String(s)) => {
+            ...e,
+            term: Atom(String(cut(s))),
+          }
+        /* airtight: only a String atom is a string */
+        | _ => continue(e)
+        },
+    ~f_pat=
+      (continue, p) =>
+        switch (Pat.term_of(p)) {
+        | Atom(String(s)) => {
+            ...p,
+            term: Atom(String(cut(s))),
+          }
+        /* as above */
+        | _ => continue(p)
+        },
+    _,
+  );
+};
+
 let rec summary = (u, n: node, b: int): string =>
   if (fits(u, n, b)) {
     flat_text(u, n);
@@ -364,9 +393,11 @@ let rec summary = (u, n: node, b: int): string =>
       | DrvQuote(_)
       | MultiHole(_)
       | DynamicErrorHole(_) =>
-        let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, n.exp);
-        let s = one_line(u.seg_to_string(seg));
-        cols(s) <= b ? s : ellipsis;
+        let exp =
+          has_line_break(leaf_text(u, n)) ? cut_strings(n.exp) : n.exp;
+        let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, exp);
+        let s = u.seg_to_string(seg);
+        cols(s) <= b && !has_line_break(s) ? s : ellipsis;
       /* names, numbers and holes don't */
       | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_))
       | Var(_)
@@ -548,27 +579,40 @@ type cfg = {
   limit: (string, node) => int,
   /* items `…+N` adds when clicked */
   step: (string, node) => int,
-  /* folded groups, in document order (reversed) */
+  /* folded groups, and leaves that open as they do, in document order
+     (reversed) */
   folded: ref(list((string, node))),
 };
 
-/* Row count via Measured (a naive top-level linebreak scan undercounts
-   because reassemble re-nests the formatter's flat output). */
-let row_count = (seg: Segment.t): int =>
-  Measured.of_segment(seg, ProjectorCore.Shape.Map.empty, Id.Map.empty)
-  |> Measured.total_rows;
-
-let pretty = (u: ProjectorBase.utility, n: node, width: int) =>
+let pretty = (u: ProjectorBase.utility, n: node, width: int): pretty =>
   switch (n.pretty) {
-  | Some((w, seg, r)) when w == width => (seg, r)
+  | Some(p) when p.width == width => p
   | _ =>
     let seg =
       u.term_to_seg(~inline=false, Exp(n.exp))
       |> PrettySegment.prettify(~width);
-    let r = row_count(seg);
-    n.pretty = Some((width, seg, r));
-    (seg, r);
+    /* counted in the text, as Measured gives a string one row */
+    let lines = String.split(u.seg_to_string(seg), ~on='\n');
+    let p = {
+      width,
+      seg,
+      rows: List.length(lines),
+      widest:
+        List.fold(lines, ~init=0, ~f=(widest, line) =>
+          max(widest, cols(line))
+        ),
+    };
+    n.pretty = Some(p);
+    p;
   };
+
+/* Whether the fit may open the leaf, as it does a group: it has line breaks
+   of its own, and its lines fit. A leaf that is only too wide says enough in
+   its summary. */
+let opens_as_group = (u, n: node, avail: int): bool =>
+  has_line_break(leaf_text(u, n))
+  && avail >= min_width
+  && pretty(u, n, avail).widest <= avail;
 
 /* Whether an item can share a row this wide with others. */
 let packs = (u, line_w: int, it: item): bool =>
@@ -652,14 +696,19 @@ let rec emit =
     | Leaf =>
       cfg.is_open(key, n)
         ? {
-          let (seg, r) = pretty(u, n, max(min_width, avail));
-          Row(label, Pretty(key, with_suffix(seg, suffix), r), "");
+          let { seg, rows, _ } = pretty(u, n, max(min_width, avail));
+          Row(label, Pretty(key, with_suffix(seg, suffix), rows), "");
         }
-        : Row(
+        : {
+          if (opens_as_group(u, n, avail)) {
+            cfg.folded := [(key, n), ...cfg.folded^];
+          };
+          Row(
             label,
             Summary(key, lazy(summary(u, n, max(1, avail)))),
             suffix,
-          )
+          );
+        }
     | Group(kind, items) =>
       if (!cfg.is_open(key, n)) {
         cfg.folded := [(key, n), ...cfg.folded^];
@@ -733,8 +782,9 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
   (o, List.rev(folded^));
 };
 
-/* Goes level by level, left to right, opening each group if all of it
-   still fits and skipping one that does not to try the next. A group
+/* Goes level by level, left to right, opening each group (or string with line
+   breaks) if all of it still fits and skipping one that does not to try the
+   next. A group
    longer than the drawer can only open cut short, down to a count:
    - the root, when it doesn't fit whole: its first items say more than its
      one-line summary;

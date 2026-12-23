@@ -19,18 +19,19 @@ let value = (code: string): Language.Exp.t =>
   | ([], _) => failf("no samples in: %s", code)
   };
 
+let body_text = (body: body): string =>
+  switch (body) {
+  | Text(t)
+  | Summary(_, t) => Lazy.force(t)
+  | Pretty(_, seg, _) => u.seg_to_string(seg)
+  | More(_, hidden, _) => count_note(hidden)
+  };
+
 let rec lines = (~indent="", o: out): list(string) =>
   switch (o) {
   | Row(label, body, suffix) =>
-    let text =
-      switch (body) {
-      | Text(t)
-      | Summary(_, t) => Lazy.force(t)
-      | Pretty(_, seg, _) => u.seg_to_string(seg)
-      | More(_, hidden, _) => count_note(hidden)
-      };
-    String.split_lines(prefix(label) ++ text ++ suffix)
-    |> List.map(~f=l => indent ++ l);
+    String.split(prefix(label) ++ body_text(body) ++ suffix, ~on='\n')
+    |> List.map(~f=l => indent ++ l)
   | Block(b) =>
     [indent ++ prefix(b.label) ++ b.opener]
     @ List.concat_map(b.kids, ~f=lines(~indent=indent ++ "  "))
@@ -819,6 +820,35 @@ let test_printed_parts = () => {
   );
 };
 
+/* A string with line breaks opens over its lines where they fit, and is cut at
+   the first where it is folded. */
+let test_strings_over_lines = () => {
+  let v = code => value(sprintf("^^probe(%s)", code));
+  let check_v = (name, expected, ~rows=15, ~folds=no_folds, code) =>
+    check_lines(name, expected, show(~rows, ~folds, v(code)));
+  let ab = {|string_unescaped("a\n  b")|};
+  check_v("alone", ["\"a", "  b\""], ab);
+  check_v("only a break", ["\"", "\""], {|string_unescaped("\n")|});
+  check_v("bracketed", ["\"(", ")\""], {|string_unescaped("(\n)")|});
+  let pair = sprintf("[%s, 1]", ab);
+  let opened = ["[", "  \"a", "    b\",", "  1", "]"];
+  check_v("in a list", opened, pair);
+  let folded = ["[", "  \"a…\",", "  1", "]"];
+  check_v("folded", folded, ~folds=set("0", false), pair);
+  check_v("where its lines don't fit", folded, ~rows=4, pair);
+  check_v(
+    "the list folded",
+    ["[\"a…\", …+1]"],
+    ~folds=set("", false),
+    pair,
+  );
+  check_v(
+    "in a function",
+    ["[fun x -> \"a(\t)  b\"]"],
+    "[fun x -> \"a(\t)  b\"]",
+  );
+};
+
 /* A layout is kept for the same value made afresh by another run, and for as
    many values as a page of Many-mode drawers shows. */
 let test_memo = () => {
@@ -1489,7 +1519,33 @@ module E = Language.IdTagged.FreshGrammar.Exp;
    seldom put one inside another. */
 let gen_any: QCheck.Gen.t(Language.Exp.t) = {
   open QCheck.Gen;
-  let any = QCheck.gen(QCheck_Util.arb_exp_full(~size=6, ()));
+  /* what an evaluated string can have in it, in code as well */
+  let text =
+    string_size(
+      ~gen=
+        oneof([oneof_list(String.to_list("\n\t ()[]{}\"#,;…")), printable]),
+      0 -- 12,
+    )
+    |> map(E.string);
+  let any =
+    oneof_weighted([
+      (4, QCheck.gen(QCheck_Util.arb_exp_full(~size=6, ()))),
+      (1, text),
+      (
+        1,
+        map2(
+          (a, b) =>
+            E.fn(
+              Language.IdTagged.FreshGrammar.Pat.var("x"),
+              E.let_(Language.IdTagged.FreshGrammar.Pat.var("y"), a, b),
+              None,
+              None,
+            ),
+          text,
+          text,
+        ),
+      ),
+    ]);
   let name = oneof_list(["a", "crop", "two words", "let", "Upper", "2nd"]);
   let labeled = part =>
     oneof([
@@ -1546,9 +1602,52 @@ let any_value = (name, ~count, gen, print, holds) =>
 
 let squash = String.filter(~f=c => !Char.is_whitespace(c));
 
+/* The strings in a value, as printed. squash is blind to a change in them. */
+let strings = (v: Language.Exp.t): list(string) => {
+  let found = ref([]);
+  let _: Language.Exp.t =
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (Language.Exp.term_of(e)) {
+          | Atom(String(s)) => found := ["\"" ++ s ++ "\"", ...found^]
+          | _ => ()
+          };
+          continue(e);
+        },
+      drawn(v),
+    );
+  found^;
+};
+
+/* The outline has the strings that the printer shows, unchanged. */
+let has_strings = (v, ~printed: string, outline: string): bool =>
+  List.for_all(strings(v), ~f=s =>
+    !String.is_substring(printed, ~substring=s)
+    || String.is_substring(outline, ~substring=s)
+    || QCheck.Test.fail_reportf("lost: %s\nin: %s", s, outline)
+  );
+
+/* The bodies of the rows, without the indentation around them. */
+let rec bodies = (o: out): list(body) =>
+  switch (o) {
+  | Row(_, body, _) => [body]
+  | Block(b) => List.concat_map(b.kids, ~f=bodies)
+  | Packed(rows) =>
+    List.concat_map(
+      List.concat(rows),
+      ~f=
+        fun
+        | Item(s) => [Text(lazy(s))]
+        | PackedMore(key, hidden, next) => [More(key, hidden, next)],
+    )
+  };
+let bodies_text = o =>
+  bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
+
 let whole_line_is_printed =
   any_value(
-    "in a wide enough drawer, a value is one line, the printer's",
+    "in a wide enough drawer, a value without line breaks is one line, the printer's",
     ~count=1000,
     QCheck.Gen.return(),
     () => "",
@@ -1560,15 +1659,19 @@ let whole_line_is_printed =
         |> String.concat(~sep="\n");
       /* Some code, such as a `let`, breaks its lines at any width, and the
          space before a semicolon depends on what is around it. */
-      String.mem(expected, '\n') || String.mem(expected, ';')
-        ? !String.mem(actual, '\n')
-          && String.equal(squash(expected), squash(actual))
-        : String.equal(expected, actual)
-          || QCheck.Test.fail_reportf(
-               "printer: %s\noutline: %s",
-               expected,
-               actual,
-             );
+      List.exists(strings(v), ~f=String.mem(_, '\n'))
+      || (
+        String.mem(expected, '\n') || String.mem(expected, ';')
+          ? !String.mem(actual, '\n')
+            && has_strings(v, ~printed=expected, actual)
+            && String.equal(squash(expected), squash(actual))
+          : String.equal(expected, actual)
+            || QCheck.Test.fail_reportf(
+                 "printer: %s\noutline: %s",
+                 expected,
+                 actual,
+               )
+      );
     },
   );
 
@@ -1600,14 +1703,18 @@ let opened_is_printed =
           folds => layout(u, v, ~width, ~rows=1000, ~folds),
           no_folds,
         );
-      let expected = squash(pretty_text(~width, v));
+      let printed = pretty_text(~width, v);
+      let expected = squash(printed);
       let actual = squash(String.concat(lines(o)));
-      String.equal(expected, actual)
-      || QCheck.Test.fail_reportf(
-           "printer: %s\noutline: %s",
-           expected,
-           actual,
-         );
+      has_strings(v, ~printed, bodies_text(o))
+      && (
+        String.equal(expected, actual)
+        || QCheck.Test.fail_reportf(
+             "printer: %s\noutline: %s",
+             expected,
+             actual,
+           )
+      );
     },
   );
 
@@ -1631,7 +1738,7 @@ let gen_folds: QCheck.Gen.t(folds) = {
 
 let layout_is_total =
   any_value(
-    "any value has a layout, at any width, rows and folds",
+    "any value has a layout, of as many rows as it says, at any width, rows and folds",
     ~count=1000,
     QCheck.Gen.(triple(0 -- 120, 0 -- 30, gen_folds)),
     ((width, rows, folds)) =>
@@ -1647,7 +1754,22 @@ let layout_is_total =
       ),
     ((v, (width, rows, folds))) => {
       let o = layout(u, v, ~width, ~rows, ~folds);
-      List.length(lines(o)) >= 1 && ValueOutline.rows(o) >= 1;
+      let one_row =
+        fun
+        | Text(_) as body
+        | Summary(_) as body
+        | More(_) as body => !String.mem(body_text(body), '\n')
+        | Pretty(_) => true;
+      ValueOutline.rows(o) >= 1
+      && List.for_all(bodies(o), ~f=one_row)
+      && (
+        List.length(lines(o)) == ValueOutline.rows(o)
+        || QCheck.Test.fail_reportf(
+             "%d rows: %s",
+             ValueOutline.rows(o),
+             String.concat(~sep="\n", lines(o)),
+           )
+      );
     },
   );
 
@@ -1680,6 +1802,7 @@ let tests = (
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),
+    test_case("strings over several lines", `Quick, test_strings_over_lines),
     test_case("memo", `Quick, test_memo),
     test_case("fingerprints", `Quick, test_fingerprints),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),

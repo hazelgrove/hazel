@@ -26,8 +26,11 @@ type output =
   | OPiece(Piece.t)
   | OSpace
   | ONewline;
-let layout: (int, int, list((int, mode, doc))) => list(output);
+let layout:
+  (~one_line: bool=?, int, int, list((int, mode, doc))) => list(output);
 let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
+/* The segment on one line, but for line breaks inside its tokens. */
+let on_one_line: Segment.t => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;
 let (let+): ('a, 'a => 'b) => 'b;

@@ -121,7 +121,9 @@ type mode =
 
 /* Check if the remaining doc fits on this line (first-line check only).
  * Indent is irrelevant to first-line fitting, so cmds carry only (mode, doc). */
-let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
+let rec fits =
+        (~one_line=false, remaining: int, cmds: list((mode, doc))): bool => {
+  let fits = fits(~one_line);
   if (remaining < 0) {
     false;
   } else {
@@ -136,12 +138,15 @@ let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
     | [(Breaking, Break), ..._] => true
     | [(Flat, SoftBreak), ...rest] => fits(remaining, rest) /* 0 cost */
     | [(Breaking, SoftBreak), ..._] => true
+    | [(Flat, HardBreak), ...rest] when one_line =>
+      fits(remaining - 1, rest)
     | [(Flat, HardBreak), ..._] => false /* Group can't go flat with HardBreak */
     | [(Breaking, HardBreak), ..._] => true
     | [(m, Nest(_, x)), ...rest] => fits(remaining, [(m, x), ...rest])
     | [(_, Group(x)), ...rest] => fits(remaining, [(Flat, x), ...rest])
     };
   };
+};
 
 /* Layout output commands */
 type output =
@@ -153,9 +158,12 @@ type output =
  * Cmds carry (indent, mode, doc); indent is the current nesting level
  * in characters, used to indent newlines emitted inside Breaking groups.
  * Tail-recursive (reversed accumulator) so output length doesn't
- * grow the call stack under js_of_ocaml. */
+ * grow the call stack under js_of_ocaml.
+ * With `one_line`, a hard break is a space too: given width enough, the
+ * output has no newlines. */
 let layout =
-    (width: int, col: int, cmds: list((int, mode, doc))): list(output) => {
+    (~one_line=false, width: int, col: int, cmds: list((int, mode, doc)))
+    : list(output) => {
   /* Push ONewline then N OSpaces of indent onto the reversed acc. */
   let break_with_indent = (indent: int, acc: list(output)): list(output) =>
     List.init(indent, ~f=_ => OSpace) @ [ONewline, ...acc];
@@ -179,6 +187,8 @@ let layout =
     | [(_, Flat, SoftBreak), ...rest] => go(acc, col, rest) /* emit nothing */
     | [(i, Breaking, SoftBreak), ...rest] =>
       go(break_with_indent(i, acc), 0, rest)
+    | [(_, _, HardBreak), ...rest] when one_line =>
+      go([OSpace, ...acc], col + 1, rest)
     | [(i, _, HardBreak), ...rest] =>
       go(break_with_indent(i, acc), 0, rest)
     | [(i, m, Nest(n, x)), ...rest] =>
@@ -191,7 +201,7 @@ let layout =
             [(i, Flat, x), ...rest],
           ),
         );
-      if (fits(width - col, fit_cmds)) {
+      if (fits(~one_line, width - col, fit_cmds)) {
         go(acc, col, [(i, Flat, x), ...rest]);
       } else {
         go(acc, col, [(i, Breaking, x), ...rest]);
@@ -1418,7 +1428,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 /* === Main formatting === */
 
-let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
+let format_segment =
+    (~one_line=false, ~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
   let blank_lines = classify_blank_lines(seg);
   absorbable_comments := classify_trailing_comments(seg);
@@ -1430,7 +1441,8 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   | _ =>
     let doc = Group(segment_to_doc(settings, content));
     /* Step 3: Layout */
-    let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
+    let outputs =
+      layout(~one_line, settings.width, 0, [(0, Breaking, doc)]);
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
@@ -1465,6 +1477,18 @@ let prettify =
   Indentation.fix_indentation_in_segment(indent_map, out)
   |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
+
+/* The line that a segment is in a wide enough space, where it breaks nowhere.
+   Only a token that has line breaks of its own, such as a string, keeps them. */
+let on_one_line = (seg: Segment.t): Segment.t =>
+  format_segment(
+    ~one_line=true,
+    ~settings={
+      ...default_settings,
+      width: Int.max_value,
+    },
+    seg,
+  );
 
 /* === Legacy API (used by ExpToSegment.re) === */
 
