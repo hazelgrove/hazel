@@ -110,7 +110,20 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
+let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
+  let bind = (tpat: TPat.t) =>
+    switch (TPat.tyvar_of_utpat(tpat)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          id: TPat.rep_id(tpat),
+          kind: Abstract,
+        },
+      )
+    | None => ctx
+    };
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Prod(entries) =>
     List.exists(entries, ~f=entry =>
@@ -120,8 +133,17 @@ let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
   | List(ty) => asks_for_labels(ctx, ty)
   | Arrow(ty_in, ty_out) =>
     asks_for_labels(ctx, ty_in) || asks_for_labels(ctx, ty_out)
-  /* What is in a constructor has been cast to its type. */
-  | Sum(_)
+  | Rec(tpat, body)
+  | Poly(tpat, body) => asks_for_labels(bind(tpat), body)
+  | Sum(m) =>
+    List.exists(
+      m,
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, Some(ty)) => asks_for_labels(ctx, ty)
+        | Variant(_, _, None)
+        | BadEntry(_) => false,
+    )
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -129,13 +151,12 @@ let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
   | Label(_)
   | Parens(_)
   | Projector(_)
-  | Rec(_)
-  | Poly(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
   };
+};
 
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */

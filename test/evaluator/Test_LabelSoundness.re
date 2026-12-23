@@ -3024,5 +3024,24 @@ let tests = (
         }
       )
     ),
+    test_case(
+      "Values of unknown type are cast for Rec, Poly, and Sum types with labels",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = (a=Int, b=[T]) in type U = + Box(T) in let v : ? = (1, []) in Box(v)",
+          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : ? = typfun a -> (1, 2) in case Box(v) | Box(f) => f@<Int> end",
+          "type U = + Box(+ Some((a=Int, b=Int))) in let v : ? = Some((1, 2)) in Box(v)",
+          "let v : ? = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) -> p in f(v)",
+        ],
+        ~f=src =>
+        switch (result(src)) {
+        | None => failf("`%s` has errors", src)
+        | Some(v) =>
+          check(bool, src ++ " gives " ++ show(v), true, shows_why(v))
+        }
+      )
+    ),
   ],
 );

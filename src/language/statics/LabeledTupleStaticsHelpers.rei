@@ -25,7 +25,8 @@ let check_label:
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
 /* Whether [ana] says of an entry of some tuple in it which label it has, or that
-   it has none: its own, one in it, or one of a list or a function */
+   it has none: its own, one in it, or one of a list, function, sum, recursive
+   or polymorphic type */
 let asks_for_labels: (Ctx.t, Typ.t) => bool;
 /* The labels a tuple with these entries, analyzed against [ana], may have, if
    they are known; None when an open entry of [ana] may take them, or [ana] is
