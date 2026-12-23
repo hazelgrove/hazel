@@ -10,6 +10,10 @@ let build: (ProjectorBase.utility, Language.Exp.t) => node;
 /* The same, memoized. */
 let tree: (ProjectorBase.utility, Language.Exp.t) => node;
 
+/* Tells values apart for the memo: equal ones share it, others hardly ever.
+   Copies nothing. */
+let fingerprint: Language.Exp.t => int;
+
 let ellipsis: string;
 /* The `…+N` standing for N hidden items. */
 let count_note: int => string;

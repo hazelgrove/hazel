@@ -275,6 +275,26 @@ type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
 
+/* Whether the entries of two nodes are equal. Hardly any node has a lexeme or
+   a mask, so this makes no entry for the others. */
+let same_annotation_entry =
+    ({ annotation: a, _ }: t(_), { annotation: b, _ }: t(_)): bool =>
+  switch (a, b) {
+  | (
+      { lexeme: None, incomplete: [], _ },
+      { lexeme: None, incomplete: [], _ },
+    ) =>
+    Bool.equal(Id.is_nullary_ap_flag(a.ids), Id.is_nullary_ap_flag(b.ids))
+  | (
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+    ) =>
+    IdTag.equal_annotation_entry(
+      IdTag.annotation_entry_of(a),
+      IdTag.annotation_entry_of(b),
+    )
+  };
+
 /* Pair a structural equality with an in-order annotation trace check so
    lexeme-only and tile-completion-only edits invalidate caches/reuse. */
 let with_annotation_trace =

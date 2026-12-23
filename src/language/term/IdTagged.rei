@@ -70,6 +70,7 @@ let replace_temp: t('a) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
 let annotation_entry_of: t('a) => annotation_entry;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
   (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
   bool;

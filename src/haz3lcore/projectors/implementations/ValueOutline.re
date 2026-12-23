@@ -875,23 +875,95 @@ let max_layouts = 8;
 
 let values: ref(list((Exp.t, seen))) = ref([]);
 
-/* A number that equal values share. A probe's samples are often alike for
-   most of their length (a loop's state, step after step), so comparing a new
-   value in full with each one kept would cost more than laying it out. */
+/* A number that equal values share, and others hardly ever: it depends on
+   every form, name, literal and length in the value. A probe's samples are
+   often alike for most of their length (a loop's state, step after step), so
+   comparing a new value in full with each one kept would cost more than laying
+   it out, and so would copying it, as map_term does.
+
+   Patterns, types and what derivations quote are left out, which is safe:
+   values that share a fingerprint are still compared in full. */
 let fingerprint = (exp: Exp.t): int => {
   let acc = ref(0);
-  let add = (s: string) => acc := Hashtbl.hash((acc^, s));
-  let f_exp = (continue, e: Exp.t) => {
-    switch (Exp.term_of(e)) {
-    | Atom(a) => add(Atom.to_literal(a))
-    | Constructor(name, _) => add(name)
-    /* Any form may be left out, now or later: values that share a
-       fingerprint are still compared in full. */
-    | _ => ()
+  let add = (n: int) => acc := (acc^ * 31 + n) land 0x3fffffff;
+  let name = (s: string) => add(String.hash(s));
+  let rec go = (e: Exp.t): unit => {
+    /* a form's number, then its parts */
+    let form = (n: int, es: list(Exp.t)) => {
+      add(n);
+      List.iter(es, ~f=go);
     };
-    continue(e);
+    /* as many parts as it has, so the number goes with them */
+    let sequence = (n: int, es: list(Exp.t)) => {
+      add(List.length(es));
+      form(n, es);
+    };
+    switch (Exp.term_of(e)) {
+    | Atom(Int(n) | Nat(n)) =>
+      switch (Bigint.to_int(n)) {
+      | Some(n) => add(n)
+      | None => name(Bigint.to_string(n))
+      }
+    | Atom(SInt(n)) => add(n)
+    | Atom(Float(x)) => add(Hashtbl.hash(x))
+    | Atom(Bool(b)) => add(b ? 1 : 2)
+    | Atom(String(s)) => name(s)
+    | Constructor(s, _)
+    | BuiltinFun(s)
+    | Label(s)
+    | LivelitName(s)
+    | Var(s)
+    | Invalid(s) => name(s)
+    | ListLit(es) => sequence(3, es)
+    | Tuple(es) => sequence(4, es)
+    | DeferredAp(f, es) => sequence(5, [f, ...es])
+    | TupLabel(l, v) => form(6, [l, v])
+    | Ap(Forward, f, arg) => form(7, [f, arg])
+    | Ap(Reverse, f, arg) => form(8, [f, arg])
+    | Fun(_, body, _, fn_name)
+    | TypFun(_, body, fn_name) =>
+      Option.iter(fn_name, ~f=name);
+      form(9, [body]);
+    | EmptyHole => add(10)
+    | Undefined => add(11)
+    | Deferral(_) => add(12)
+    | ExplicitNonlabel => add(13)
+    | MultiHole(_) => add(14)
+    | DrvQuote(_) => add(15)
+    | Module(_) => add(16)
+    | Cons(a, b) => form(17, [a, b])
+    | ListConcat(a, b) => form(18, [a, b])
+    | TupleExtension(a, b) => form(19, [a, b])
+    | BinOp(op, a, b) =>
+      add(Hashtbl.hash(op));
+      form(20, [a, b]);
+    | UnOp(op, a) =>
+      add(Hashtbl.hash(op));
+      form(21, [a]);
+    | Dot(a, b) => form(22, [a, b])
+    | Seq(a, b) => form(23, [a, b])
+    | If(a, b, c) => form(24, [a, b, c])
+    | Let(_, a, b) => form(25, [a, b])
+    | Theorem(_, a, b) => form(26, [a, b])
+    | ModuleExp(_, a, b) => form(27, [a, b])
+    | Match(a, rules) => sequence(28, [a, ...List.map(rules, ~f=snd)])
+    | HintedTest(a, b) => form(29, [a, b])
+    | Test(a) => form(30, [a])
+    | Forall(_, a) => form(31, [a])
+    | FixF(_, a, _) => form(32, [a])
+    | TyAlias(_, _, a) => form(33, [a])
+    | Use(_, a) => form(34, [a])
+    | TypAp(a, _) => form(35, [a])
+    | ProofObject(a) => form(36, [a])
+    | DynamicErrorHole(a, _) => form(37, [a])
+    | Filter(_, a) => form(38, [a])
+    | Closure(_, a) => form(39, [a])
+    | Parens(a) => form(40, [a])
+    | Projector(_, a) => form(41, [a])
+    | Asc(a, _) => form(42, [a])
+    };
   };
-  let _: Exp.t = Exp.map_term(~f_exp, exp);
+  go(exp);
   acc^;
 };
 

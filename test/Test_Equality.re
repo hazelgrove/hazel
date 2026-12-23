@@ -859,6 +859,52 @@ let tests = (
         );
       },
     ),
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="the syntactic equality sees a lexeme on any one node",
+        ~count=300,
+        QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.nat_small),
+        ((e, n)) => {
+          /* [e] afresh, with a lexeme on the node that is n-th, or the last */
+          let copy = (~marked) => {
+            let count = ref(0);
+            let f = (continue, t: IdTagged.t(_)) => {
+              let here = Option.equal(Int.equal, marked, Some(count^));
+              incr(count);
+              let t: IdTagged.t(_) = continue(t);
+              here
+                ? {
+                  ...t,
+                  annotation: {
+                    ...t.annotation,
+                    lexeme: Some("marked"),
+                  },
+                }
+                : t;
+            };
+            let e =
+              Language.Exp.map_term(
+                ~f_exp=f,
+                ~f_pat=f,
+                ~f_typ=f,
+                ~f_tpat=f,
+                ~f_rul=f,
+                ~f_mod=f,
+                ~f_sig=f,
+                ~f_mpat=f,
+                e,
+              );
+            (e, count^);
+          };
+          let (plain, count) = copy(~marked=None);
+          let (marked, _) = copy(~marked=Some(min(n, count - 1)));
+          let eq = Equality.syntactic_with_annotations.exp;
+          eq(e, plain)
+          && !eq(e, marked)
+          && Equality.syntactic.exp(e, marked);
+        },
+      ),
+    ),
     test_case(
       "f() and f(()) differ in their annotations",
       `Quick,

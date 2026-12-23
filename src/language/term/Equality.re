@@ -86,6 +86,10 @@ type settings = {
                            compares closures by their IDs to save time
                            traversing through massive closures */
   ignore_filters: bool,
+  /* Terms of a different look are not equal: one with another lexeme, say
+     (IdTagged.same_annotation_entry). Only for a comparison that ignores no
+     wrapper: `with_annotations` serves the others, by copying both terms. */
+  compare_annotations: bool,
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
@@ -112,6 +116,7 @@ let equality =
         ignore_explicit_unlabelling,
         closures_by_id,
         ignore_filters,
+        compare_annotations,
         ignore_unknown_provenance,
         use_expr_wildcards,
         ignore_fixpoints,
@@ -127,6 +132,9 @@ let equality =
     ();
   };
 
+  let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
+    compare_annotations && !IdTagged.same_annotation_entry(x, y);
+
   let rec exp =
           (
             alphas_exp: Alphas.t(string),
@@ -141,6 +149,7 @@ let equality =
     let any' = any(alphas_exp, alphas_typ);
     let mod' = mod_(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
+    | _ when differs(e1, e2) => false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -475,6 +484,7 @@ let equality =
     let mpat' = (mp1, mp2) =>
       Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    | _ when differs(m1, m2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -521,6 +531,7 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+    | _ when differs(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -641,6 +652,7 @@ let equality =
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    | _ when differs(t1, t2) => false
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => typ'(x, t2)
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
@@ -750,6 +762,7 @@ let equality =
     let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
+    | _ when differs(s1, s2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -777,6 +790,7 @@ let equality =
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | _ when differs(mp1, mp2) => None
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -803,6 +817,7 @@ let equality =
   }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when TyVar.equal(x, y) =>
@@ -840,6 +855,7 @@ let equality =
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | _ when differs(r1, r2) => false
     | (Rules(e1, rls1), Rules(e2, rls2))
         when List.length(rls1) == List.length(rls2) =>
       exp'(e1, e2)
@@ -947,6 +963,7 @@ let syntactic_settings = {
   ignore_explicit_unlabelling: false,
   closures_by_id: true,
   ignore_filters: false,
+  compare_annotations: false,
   ignore_unknown_provenance: false,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -970,6 +987,7 @@ let semantic_settings = {
   ignore_explicit_unlabelling: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
   ignore_filters: true,
+  compare_annotations: false,
   ignore_unknown_provenance: true,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -1057,5 +1075,9 @@ let with_annotations = (eq: equality): equality => {
   };
 };
 
-let syntactic_with_annotations = with_annotations(syntactic);
+let syntactic_with_annotations =
+  equality({
+    ...syntactic_settings,
+    compare_annotations: true,
+  });
 let semantic_with_annotations = with_annotations(semantic);

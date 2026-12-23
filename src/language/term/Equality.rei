@@ -39,6 +39,7 @@ type settings = {
   ignore_explicit_unlabelling: bool,
   closures_by_id: bool,
   ignore_filters: bool,
+  compare_annotations: bool,
   ignore_unknown_provenance: bool,
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool),
   ignore_fixpoints: bool,

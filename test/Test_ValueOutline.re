@@ -771,6 +771,72 @@ let test_memo = () => {
   );
 };
 
+/* Values that a drawer's samples could be, no two of them equal: were many of
+   them to share a fingerprint, each new one would be compared in full with
+   all the others. */
+let test_fingerprints = () => {
+  module E = Language.IdTagged.FreshGrammar.Exp;
+  module P = Language.IdTagged.FreshGrammar.Pat;
+  let fn = n =>
+    E.fn(
+      P.var("x"),
+      E.bin_op(Int(Plus), E.var("x"), E.int(n)),
+      None,
+      None,
+    );
+  let many = f => List.init(300, ~f);
+  let families = () => [
+    (
+      "lists of units",
+      many(n => E.list_lit(List.init(n, ~f=_ => E.tuple([])))),
+    ),
+    (
+      "lists of holes",
+      many(n => E.list_lit(List.init(n, ~f=_ => E.empty_hole()))),
+    ),
+    (
+      "lists of functions",
+      many(n => E.list_lit(List.init(9, ~f=i => fn(i == 8 ? n : i)))),
+    ),
+    (
+      "records",
+      many(n =>
+        E.tuple([
+          E.tup_label(E.label("a"), E.int(1)),
+          E.tup_label(E.label(sprintf("b%d", n)), E.string("same")),
+        ])
+      ),
+    ),
+    (
+      "nested lists",
+      many(n =>
+        E.list_lit([
+          E.list_lit(List.init(n, ~f=E.int)),
+          E.list_lit(List.init(300 - n, ~f=E.int)),
+        ])
+      ),
+    ),
+  ];
+  let prints = () =>
+    List.map(families(), ~f=((name, values)) =>
+      (name, List.map(values, ~f=fingerprint))
+    );
+  List.iter(prints(), ~f=((name, prints)) =>
+    check(
+      int,
+      name,
+      300,
+      List.length(List.dedup_and_sort(prints, ~compare=Int.compare)),
+    )
+  );
+  check(
+    list(pair(string, list(int))),
+    "values made afresh share theirs",
+    prints(),
+    prints(),
+  );
+};
+
 /* Every row fits the width, at any width, for every value. */
 let test_rows_fit_width = () =>
   List.iter(
@@ -1542,6 +1608,7 @@ let tests = (
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("memo", `Quick, test_memo),
+    test_case("fingerprints", `Quick, test_fingerprints),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
