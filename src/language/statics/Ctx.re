@@ -647,10 +647,13 @@ let ask_newest = (ctx: t, among: among, by: by): option(entry) =>
     ),
   );
 
-/* A read of everything in CTX. */
+/* A read of everything in CTX, so also that nothing else is bound: of a ctx
+   that is the base with bindings added, it is a read of the base even where the
+   base has nothing but the builtins, as a program's first item has. */
 let read_whole = (ctx: t): unit =>
   switch (active^) {
-  | Some(tr) when has_outer(tr, ctx.entries) => tr.repeatable = false
+  | Some(tr) when extends(tr, ctx) || has_outer(tr, ctx.entries) =>
+    tr.repeatable = false
   | Some(_)
   | None => ()
   };
@@ -730,9 +733,10 @@ let same_answers = (ctx: t, reads: reads): bool =>
      );
 
 let answered_by = (reads: reads, entries: list(entry)): bool =>
-  List.exists(reads.asked, ~f=((_, answer)) =>
-    List.exists(answer, ~f=e => List.exists(entries, ~f=phys_equal(e)))
-  );
+  !reads.again
+  || List.exists(reads.asked, ~f=((_, answer)) =>
+       List.exists(answer, ~f=e => List.exists(entries, ~f=phys_equal(e)))
+     );
 
 let questions = (reads: reads): list(question) =>
   List.map(~f=fst, reads.asked);
@@ -1169,7 +1173,8 @@ let note_modules =
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it. */
-let filter_shadowed = (ctx: t): t =>
+let filter_shadowed = (ctx: t): t => {
+  read_whole(ctx);
   of_entries(
     ~use_mode=ctx.use_mode,
     ctx.entries
@@ -1198,8 +1203,10 @@ let filter_shadowed = (ctx: t): t =>
        )
     |> (((ctx, _, _)) => List.rev(ctx)),
   );
+};
 
-let filter_stepper_filter_variables = (ctx: t): t =>
+let filter_stepper_filter_variables = (ctx: t): t => {
+  read_whole(ctx);
   of_entries(
     ~use_mode=ctx.use_mode,
     ctx.entries
@@ -1219,6 +1226,7 @@ let filter_stepper_filter_variables = (ctx: t): t =>
        )
     |> List.rev,
   );
+};
 
 /* Whether a type variable is written as a base type's name. */
 let is_base_typ = (x: TyVar.t): bool =>

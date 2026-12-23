@@ -1018,6 +1018,67 @@ let entries_differ = () => {
   );
 };
 
+/* a read of a whole ctx is one of every entry, and of there being no other:
+   also where nothing is in scope but the builtins, as for a program's first
+   item */
+let whole_reads = () => {
+  let (ctx, _) =
+    Typ.bind_var(
+      DefStatics.ctx0,
+      ~name="x",
+      ~id=Id.mk(),
+      ~typ=Typ.temp(Atom(Int)),
+      (),
+    );
+  List.iter(
+    [("the builtins", DefStatics.ctx0), ("a ctx with a binding", ctx)],
+    ~f=((what, ctx)) => {
+      let (above, _) =
+        Typ.bind_var(
+          ctx,
+          ~name="y",
+          ~id=Id.mk(),
+          ~typ=Typ.temp(Atom(Int)),
+          (),
+        );
+      let read = f => Ctx.recording(ctx, () => ignore(f(ctx))) |> snd;
+      let one = read(ctx => Ctx.lookup_var(ctx, "x"));
+      check(
+        bool,
+        what ++ ", a name read",
+        true,
+        Ctx.same_answers(above, one),
+      );
+      check(
+        bool,
+        what ++ ", another's entry is no answer",
+        false,
+        Ctx.answered_by(one, Ctx.added(above, ctx)),
+      );
+      List.iter(
+        [
+          ("every entry", ctx => List.length(Ctx.entries(ctx))),
+          (
+            "every one not shadowed",
+            ctx => List.length(Ctx.entries(Ctx.filter_shadowed(ctx))),
+          ),
+        ],
+        ~f=((how, f)) => {
+          let all = read(f);
+          let what = what ++ ", " ++ how ++ " read";
+          check(bool, what, false, Ctx.same_answers(above, all));
+          check(
+            bool,
+            what ++ ": any entry can be an answer",
+            true,
+            Ctx.answered_by(all, Ctx.added(above, ctx)),
+          );
+        },
+      );
+    },
+  );
+};
+
 /* === random sessions of edits === */
 
 exception Differs(string);
@@ -1119,6 +1180,7 @@ let tests = [
       test_case("a definition in its own proof type", `Quick, probes),
       test_case("an unrecorded read is found", `Quick, poison_is_found),
       test_case("what an answer tells", `Quick, entries_differ),
+      test_case("everything in scope read", `Quick, whole_reads),
       test_case("slides, 1 of 4", `Slow, poisoned_corpus(0)),
       test_case("slides, 2 of 4", `Slow, poisoned_corpus(1)),
       test_case("slides, 3 of 4", `Slow, poisoned_corpus(2)),

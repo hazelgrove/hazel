@@ -119,7 +119,8 @@ let same_answers: (t, reads) => bool;
    item) has its reads, as asked in the ctx it is reused in. */
 let replay: (t, reads) => unit;
 
-/* Whether any of the answers is one of these very entries. */
+/* Whether any of the answers is one of these very entries, or may be, as
+   they are not all known where a whole ctx was read. */
 let answered_by: (reads, list(entry)) => bool;
 
 /* [f()] with nothing recorded. Only for what decides nothing about a
