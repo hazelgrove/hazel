@@ -108,7 +108,7 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
-  | Sum(ConstructorMap.t(typ_t('a)))
+  | Sum(ConstructorMap.ordered(typ_t('a)))
   | Prod(list(tuple_entry('a, typ_t('a))))
   /* the type of a backtick label value */
   | Label(string)

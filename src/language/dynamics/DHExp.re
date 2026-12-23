@@ -334,9 +334,9 @@ let rec poly_equal = (d1, d2): option(bool) => {
 
   // Comparable forms
   | (Atom(t1), Atom(t2)) =>
-    // Same-class literals compare via `Atom.same` (Leibniz float equality);
+    // Same-class literals compare via `Atom.equal` (Leibniz float equality);
     // atoms of different classes are incomparable, not unequal.
-    same_atom_class(t1, t2) ? Some(Atom.same(t1, t2)) : None
+    same_atom_class(t1, t2) ? Some(Atom.equal(t1, t2)) : None
   | (Atom(_), _) => None
   | (DrvQuote(d1, _), DrvQuote(d2, _)) =>
     Drv.Any.eq(d1, d2, ~skip_hole=false) |> Option.some

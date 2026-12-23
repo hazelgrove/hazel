@@ -184,13 +184,9 @@ module M: Projector = {
     | _ => print_endline("Warning - LivelitProj.update: No action")
     };
 
-  let focus_pointer = (id: Id.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
-  };
-
   let focusable =
     Focusable.{
-      pointer: Some(focus_pointer),
+      pointer: Some(FocusEffect.schedule),
       keyboard: None,
     };
 

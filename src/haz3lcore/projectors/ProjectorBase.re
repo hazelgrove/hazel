@@ -135,6 +135,9 @@ module View = {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Sort.t, /* What sort does the parent editor attribute to the projector? */
+    /* Is the parent editor the selected one? Exercises may draw a program,
+     * and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Direction.t), /* Is the parent editor caret adjacent? */
     selected: bool, /* Is the projector contained within a selection? */
     error: bool, /* Is there an error mark on the projector? */
@@ -147,6 +150,9 @@ module View = {
       ~background: bool=?,
       ~classes: Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Sort.t,
       list(syntax)
     ) =>

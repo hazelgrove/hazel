@@ -16,10 +16,77 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* A column is numeric when every cell is printed as a number: a literal,
+ * possibly negated, whatever value_view leaves out around it. Renderers
+ * tag such columns (header included) with `numeric` so the stylesheet can
+ * right-align them and their digits line up. */
+let rec is_number = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Asc(e, _) => is_number(e)
+  | Atom(a) =>
+    switch (Atom.cls_of_t(a)) {
+    | Int
+    | SInt
+    | Nat
+    | Float => true
+    | Bool
+    | String => false
+    }
+  /* `-5` parses as a negation applied to the literal 5 */
+  | UnOp(op, arg) =>
+    switch (op) {
+    | Int(Minus)
+    | SInt(Minus)
+    | Nat(Minus)
+    | Float(Minus) => is_number(arg)
+    | Bool(Not) => false
+    }
+  /* Beside those, every literal is an Atom and every prefix operator a UnOp, both listed
+     in full above, so no other form, now or later, is a number literal */
+  | _ => false
+  };
+
+let numeric_columns = (rows: list(list(Exp.t))): list(bool) =>
+  switch (rows) {
+  | [] => []
+  | [first, ..._] =>
+    List.mapi(
+      ~f=
+        (i, _) =>
+          List.for_all(
+            ~f=
+              row =>
+                switch (List.nth(row, i)) {
+                | Some(e) => is_number(e)
+                | None => false
+                },
+            rows,
+          ),
+      first,
+    )
+  };
+
+let numeric_attrs = (numeric: list(bool), i: int): list(Attr.t) =>
+  switch (List.nth(numeric, i)) {
+  | Some(true) => [Attr.classes(["numeric"])]
+  | Some(false)
+  | None => []
+  };
+
 /* --- Table Assembly --- */
 
-let row_cells = (utility: utility, view_seg, row: list(Exp.t)): list(Node.t) =>
-  List.map(~f=e => Node.td([value_view(utility, view_seg, e)]), row);
+let row_cells =
+    (~numeric: list(bool)=[], utility: utility, view_seg, row: list(Exp.t))
+    : list(Node.t) =>
+  List.mapi(
+    ~f=
+      (i, e) =>
+        Node.td(
+          ~attrs=numeric_attrs(numeric, i),
+          [value_view(utility, view_seg, e)],
+        ),
+    row,
+  );
 
 let table_view =
     (~header_cells: list(Node.t), ~rows: list(list(Node.t))): Node.t =>
@@ -30,6 +97,109 @@ let table_view =
       Node.tbody(List.map(~f=r => Node.tr(r), rows)),
     ],
   );
+
+/* What a printed value has beyond the length its abbreviation counted: the
+ * parentheses around a tuple. None if that length says nothing of it, as what
+ * stands for a value that can't be shown (`<function>`) isn't counted. */
+let rec uncounted = (abbreviated: Exp.t): option(int) => {
+  let all = (es: list(Exp.t)): option(int) =>
+    List.fold(es, ~init=Some(0), ~f=(sum, e) =>
+      Option.map2(sum, uncounted(e), ~f=(+))
+    );
+  switch (abbreviated.term) {
+  | Atom(_)
+  | LabelLit(_) => Some(0)
+  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
+    Some(0)
+  | Parens(e) => uncounted(e)
+  | ListLit(es) => all(es)
+  | Tuple(es) =>
+    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
+  | _ => None
+  };
+};
+
+/* Printing every cell to measure it would cost as much as drawing them all, so
+ * only those are that may be wider than the ones before them. */
+let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
+  let widest = (width: int, e: Exp.t): int => {
+    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    switch (uncounted(abbreviated)) {
+    | Some(more) when counted + more <= width => width
+    | Some(_)
+    | None => max(width, snd(ProbeUtil.seg_of_exp(utility, abbreviated)))
+    };
+  };
+  switch (rows) {
+  | [] => []
+  | [first, ..._] =>
+    List.fold(
+      rows,
+      ~init=List.map(~f=_ => 0, first),
+      ~f=List.map2_exn(~f=widest),
+    )
+  };
+};
+
+let table_preview =
+    (
+      ~max_rows: int,
+      ~widths: list(int),
+      ~header_cells: list(Node.t),
+      ~row: list(Exp.t) => list(Node.t),
+      rows: list(list(Exp.t)),
+    )
+    : Node.t => {
+  /* Besides the header and the line that says what is left out */
+  let (shown, left_out) = List.split_n(rows, max(0, max_rows - 2));
+  let left_out = List.length(left_out);
+  /* As a cell (value_view), but with room in place of code */
+  let hold_open = (width: int): Node.t =>
+    Node.td([
+      Node.div(
+        ~attrs=[Attr.classes(["value"])],
+        [
+          Node.div(
+            ~attrs=[
+              Attr.classes(["code"]),
+              Attr.create("style", Printf.sprintf("width: %dch", width)),
+            ],
+            [],
+          ),
+        ],
+      ),
+    ]);
+  Node.table(
+    ~attrs=[Attr.classes(["table"])],
+    [
+      Node.thead([Node.tr(header_cells)]),
+      Node.tbody(List.map(~f=r => Node.tr(row(r)), shown)),
+      Node.create(
+        "tfoot",
+        [
+          Node.tr(List.map(~f=hold_open, widths)),
+          Node.tr(
+            ~attrs=[Attr.classes(["rows-left-out"])],
+            [
+              Node.td(
+                ~attrs=[Attr.colspan(List.length(header_cells))],
+                [
+                  Node.text(
+                    Printf.sprintf(
+                      "+%d %s",
+                      left_out,
+                      left_out == 1 ? "row" : "rows",
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+};
 
 /* --- Table Parsing --- */
 
