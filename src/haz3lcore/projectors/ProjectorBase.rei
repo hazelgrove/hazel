@@ -63,6 +63,7 @@ module View: {
     indication: option(Util.Direction.t),
     selected: bool,
     error: bool,
+    shape: ProjectorCore.Shape.t,
     warning: bool,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]

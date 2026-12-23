@@ -3,14 +3,21 @@ type t =
   | Fold
   | Probe
   | Statics
+  | Player
   | Checkbox
   | Slider
   | SliderF
+  | Knob
   | Card
   | Livelit
   | TextArea
   | Table
   | Csv
+  | NotePicker
+  | RhythmGrid
+  | XYPad
+  | SamplePicker
+  | ScalePicker
   | Keybinding
   | Color;
 let livelit_projectors: list(t);

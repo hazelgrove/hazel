@@ -4,6 +4,7 @@ let target_subterm_ids:
 type probe_status =
   | Manual(list(Language.Id.t))
   | Statics(list(Language.Id.t))
+  | Player(list(Language.Id.t))
   | Multi
   | Ephemeral(list(Language.Id.t))
   | Suppressed(list(Language.Id.t))

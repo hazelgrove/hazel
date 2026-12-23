@@ -45,6 +45,8 @@ let can_statics: (Language.Id.t, Language.Statics.Map.t) => bool;
 let toggle_statics:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
   Zipper.t;
+/* Whether a player can go on this term: its type must be Sound. */
+let can_player: (Language.Id.t, Language.Statics.Map.t) => bool;
 let place_statics_at:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
   Zipper.t;
