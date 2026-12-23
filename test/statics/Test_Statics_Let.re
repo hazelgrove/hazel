@@ -187,6 +187,47 @@ let recursive_use_is_checked = (what, use) =>
     },
   );
 
+/* An ascribed definition's own type says whether its let is recursive: only
+   then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
+   and WRITE puts wrappers around that. */
+let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
+  let def = write(Printf.sprintf("((fun x -> f(x)) : %s)", ty));
+  Alcotest.test_case(
+    Printf.sprintf(
+      "%s is %s",
+      def,
+      recursive ? "recursive" : "not recursive",
+    ),
+    `Quick,
+    () => {
+      let has_free_f = code =>
+        List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
+          List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
+        );
+      let code =
+        Printf.sprintf(
+          "type F = Int -> Int in type N = Int in let f = %s in 1",
+          def,
+        );
+      Alcotest.check(
+        Alcotest.bool,
+        "f is free",
+        !recursive,
+        has_free_f(code),
+      );
+      /* A let in a definition is also analyzed for its type alone. */
+      Alcotest.check(
+        Alcotest.bool,
+        "f is free, in another function",
+        !recursive,
+        has_free_f(
+          Printf.sprintf("let g = fun y -> (%s) + g(y) in 1", code),
+        ),
+      );
+    },
+  );
+};
+
 /* A derivation quotes the function around it, `$f`, which has a function's
    type and not an ALFA expression's: an error, and one the co_ctx knows
    nothing of. The early passes over an unannotated `$f` have it at `?`, where
@@ -546,6 +587,49 @@ let tests = (
         i,
         i,
       )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      ~depth=20,
+      "functions ascribed a type that is not a function's",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = ((fun x -> (%s) + f%d(x)) : Int) in f%d + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    ascription_decides("Int", ~recursive=false),
+    ascription_decides("N", ~recursive=false),
+    ascription_decides("(F, F)", ~recursive=false),
+    ascription_decides("[?]", ~recursive=false),
+    ascription_decides("Int -> Int", ~recursive=true),
+    ascription_decides("Bool -> Int", ~recursive=true),
+    ascription_decides("F", ~recursive=true),
+    ascription_decides("?", ~recursive=true),
+    ascription_decides("? -> ?", ~recursive=true),
+    ascription_decides("Unbound", ~recursive=true),
+    ascription_decides(
+      ~write=Printf.sprintf("(^^fold(%s))"),
+      "Int",
+      ~recursive=false,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(^^fold(%s))"),
+      "F",
+      ~recursive=true,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(%s : Int)"),
+      "F",
+      ~recursive=false,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(%s : F)"),
+      "Int",
+      ~recursive=true,
     ),
     nested_recursive_lets_are_fast(
       ~well_typed=false,

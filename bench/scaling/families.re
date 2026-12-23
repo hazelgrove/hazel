@@ -77,15 +77,17 @@ let nested_lets = (n: int): string =>
      );
 
 /* let f0 = fun x : Int -> BODY in f0(1), where BODY(0, inner) holds the same
-   for f1 as INNER, and so on. */
-let nested_called = (~body: (int, string) => string, n: int): string => {
+   for f1 as INNER, and so on. DEF is given each function's text. */
+let nested_called =
+    (~def: string => string=Fun.id, ~body: (int, string) => string, n: int)
+    : string => {
   let rec go = i =>
     i == n
       ? "x"
       : Printf.sprintf(
-          "let f%d = fun x : Int -> %s in f%d(1)",
+          "let f%d = %s in f%d(1)",
           i,
-          body(i, go(i + 1)),
+          def("fun x : Int -> " ++ body(i, go(i + 1))),
           i,
         );
   go(0);
@@ -117,9 +119,25 @@ let nested_derivations =
     Printf.sprintf("let d = of_alfa_exp %s end in (%s)", lit(i), inner)
   );
 
-/* let r = NESTED in [0, 1, ...], where each function of NESTED holds the next
-   in a type, in what BINDING(inner) binds. Evaluation does not go into types,
-   so the list is there to give that stage work that grows with n. */
+/* let r = NESTED in [0, 1, ...], for a NESTED that evaluation does not go into:
+   the list is there to give that stage work that grows with n. */
+let beside_items = (nested: string, n: int): string =>
+  Printf.sprintf(
+    "let r = %s in %s",
+    nested,
+    EditorWork.items("[", "]", 4 * n),
+  );
+
+/* As nested recursive, but each function is ascribed a type that is not a
+   function's, so its let is not recursive, and calling it is stuck. */
+let nested_ascribed = (n: int): string =>
+  beside_items(
+    nested_called(~def=Printf.sprintf("((%s) : Int)"), ~body=call_inner, n),
+    n,
+  );
+
+/* Each function holds the next in a type, in what BINDING(inner) binds, and
+   evaluation does not go into types. */
 let nested_in_type = (binding: string => string, n: int): string => {
   let body = (i, inner) =>
     Printf.sprintf(
@@ -128,11 +146,7 @@ let nested_in_type = (binding: string => string, n: int): string => {
       lit(i),
       i,
     );
-  Printf.sprintf(
-    "let r = %s in %s",
-    nested_called(~body, n),
-    EditorWork.items("[", "]", 4 * n),
-  );
+  beside_items(nested_called(~body, n), n);
 };
 
 /* In a pattern's annotation, as a let looks at its pattern more often than at
@@ -223,6 +237,12 @@ let all: list(t) = [
   {
     name: "nested shadowed",
     text: nested_shadowed,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested ascribed",
+    text: nested_ascribed,
     edit_after: middle_lit,
     largest: 16,
   },

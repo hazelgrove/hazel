@@ -2261,8 +2261,9 @@ and uexp_to_info_map =
         };
       /* Passes MULTIPLY with let nesting, since each re-analyzes the whole
          definition. A definition that is not function-shaped cannot be
-         recursive, and gets one pass, in ctx. A function-shaped one may need
-         three:
+         recursive, nor can one that the pattern's annotation or its own
+         ascription gives a type that is not a function's: it gets one pass,
+         in ctx. Any other may need three:
 
          1. the probe, with its binders at the pattern's type (? when
             unannotated), whose type is the one the binders get;
@@ -2358,8 +2359,23 @@ and uexp_to_info_map =
         && {
           let rec_check_ty =
             if (Typ.is_syn_switch(Typ.weak_head_normalize(ctx, p_syn.ty))) {
-              let (def_probe, _, _) = Lazy.force(probe);
-              def_probe.elab_syn_ty;
+              switch (Exp.strip_wrappers(def).term) {
+              /* The type the probe would find, as the Asc rule gives it. */
+              | Asc(_, ty) =>
+                let (_, ty, _) =
+                  utyp_to_ty_and_info_map(
+                    ~only_type=true,
+                    ~ctx=p_syn.ctx,
+                    ~ancestors=ancestors_inclusive,
+                    ty,
+                    Map.empty,
+                  );
+                ty;
+              /* The probe is right for every form, and only costs time. */
+              | _ =>
+                let (def_probe, _, _) = Lazy.force(probe);
+                def_probe.elab_syn_ty;
+              };
             } else {
               p_syn.ty;
             };
@@ -2407,8 +2423,9 @@ and uexp_to_info_map =
       };
       let (def, def_elab, p_ana_ctx, m, ty_p_ana) =
         if (!is_rec) {
-          /* The probe only if is_rec has run it: where the annotation says
-             that the let is not recursive, one pass in ctx is all it takes. */
+          /* The probe only if is_rec has run it: where an annotation, or an
+             ascription of the definition, says that the let is not recursive,
+             one pass in ctx is all it takes. */
           let probed = Lazy.is_val(probe) ? reuse_probe(ctx) : None;
           let (def, def_elab, m) =
             switch (probed) {
