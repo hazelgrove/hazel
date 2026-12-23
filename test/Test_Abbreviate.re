@@ -99,7 +99,7 @@ let collect_labels = (elements: list(Exp.t)): list(string) =>
        | TupLabel(label_exp, _value_exp) =>
          switch (label_exp.term) {
          | Label(name) => Some(name)
-         | Invalid(name) => Some(name) /* abbreviated labels use Invalid */
+         | Var(name) => Some(name) /* abbreviated labels use Var */
          | _ => None
          }
        | _ => None
@@ -196,7 +196,7 @@ let structural_tests = [
           switch (label_exp.term) {
           | Label(name) =>
             check(Alcotest.string, "first label name", "alpha", name)
-          | Invalid(name) =>
+          | Var(name) =>
             check(
               Alcotest.bool,
               "label has content",
@@ -237,7 +237,7 @@ let structural_tests = [
         let label_text: string =
           switch (label_exp.term) {
           | Label(text)
-          | Invalid(text) => text /* abbreviated labels use Invalid */
+          | Var(text) => text /* abbreviated labels use Var */
           | _ => fail("expected label expression")
           };
         check(
@@ -554,7 +554,6 @@ let module_abbreviation_tests = [
           switch (label_exp.term) {
           | Label(text) => text
           | Var(text) => text
-          | Invalid(text) => text
           | _ => fail("expected label expression")
           };
         check(
@@ -843,9 +842,117 @@ let float_tests = [
   ),
 ];
 
+/* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
+   error ===== */
+
+let rec token_sorts = (seg: Segment.t): list((string, Sort.t)) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Tile(t) => [
+          (String.concat(Tile.label(t)), Tile.mold(t).out),
+          ...List.concat_map(t.children, ~f=token_sorts),
+        ]
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
+
+let red_tokens = (seg: Segment.t): list(string) =>
+  token_sorts(seg)
+  |> List.filter_map(~f=((token, sort)) =>
+       sort == Sort.Any ? Some(token) : None
+     );
+
+let red_at = (budget: int, exp: Exp.t): list(string) =>
+  fst(ProbeUtil.abbreviated_seg_of(utility, budget, exp)) |> red_tokens;
+
+let colour_tests = [
+  test_case(
+    "no width makes a value look like an error",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let four = Exp.[int(1000), int(2000), int(3000), int(4000)];
+      let long_name = "averylongname";
+      List.iter(
+        Exp.[
+          ("Int", int(-1234567890123456)),
+          ("SInt", sint(1234567890123456)),
+          ("Nat", nat(Util.Bigint.of_int(1234567890))),
+          ("Float", float(1.0 /. 3.0)),
+          ("Bool", bool(false)),
+          ("String", string("abcdefghijklmnop")),
+          ("constructor", constructor("AVeryLongName", None)),
+          (
+            "labeled tuple",
+            tuple([
+              tup_label(label(long_name), int(1000)),
+              tup_label(label("b"), int(2000)),
+            ]),
+          ),
+          ("list", list_lit(four)),
+          ("tuple", parens(tuple(four))),
+          ("function", fn(Pat.var("x"), var("x"), None, Some("f"))),
+          (
+            "function without a name",
+            fn(Pat.var("x"), var("x"), None, None),
+          ),
+          ("builtin function", builtin_fun("string_of_float")),
+        ],
+        ~f=((name, exp)) =>
+        List.iter(List.range(1, 45), ~f=budget =>
+          check(
+            list(string),
+            name ++ " at " ++ string_of_int(budget),
+            [],
+            red_at(budget, exp),
+          )
+        )
+      );
+    },
+  ),
+  test_case(
+    "a number cut in a pattern is no error either",
+    `Quick,
+    () => {
+      let (pat, _) =
+        Abbreviate.abbreviate_pat(
+          ~available=5,
+          IdTagged.FreshGrammar.Pat.float(1.0 /. 3.0),
+        );
+      check(
+        list(string),
+        "0.33…",
+        [],
+        red_tokens(utility.term_to_seg(~inline=true, Pat(pat))),
+      );
+    },
+  ),
+  test_case(
+    "an error stays one, cut or not",
+    `Quick,
+    () => {
+      let invalid = IdTagged.fresh(Invalid("1bcdefghij"): Exp.term);
+      check(list(string), "whole", ["1bcdefghij"], red_at(12, invalid));
+      check(list(string), "cut", ["1bcd…"], red_at(5, invalid));
+      let error =
+        IdTagged.fresh(
+          DynamicErrorHole(
+            IdTagged.FreshGrammar.Exp.int(1),
+            InvalidOperationError.DivideByZero,
+          ): Exp.term,
+        );
+      check(int, "failed operation", 1, List.length(red_at(40, error)));
+    },
+  ),
+];
+
 let tests = (
   "Abbreviate",
-  float_tests
+  colour_tests
+  @ float_tests
   @ structural_tests
   @ monotonicity_tests
   @ budget_tests

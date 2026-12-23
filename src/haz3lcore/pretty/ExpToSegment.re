@@ -1272,6 +1272,20 @@ let text_to_pretty = (id, sort, str): pretty => {
   ]);
 };
 
+/* A variable keeps its sort even if its name is no token of the language:
+   Abbreviate writes cut values as such variables (`0.33…`), and at Sort.Any,
+   where classify_label puts them, they would look like errors. */
+let var_to_pretty = (id, sort, name): pretty =>
+  p_just([
+    Tile({
+      id,
+      form: Form.Tok(name),
+      sort,
+      shards: [0],
+      children: [],
+    }),
+  ]);
+
 /* Invalid tokens reprint with the (form, sort) the editor leaves on
    them: sort-matched if defined, else the token's first base candidate
    (a wrong-sort literal keeps it), else the undefined-token fallback. */
@@ -2081,7 +2095,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       p_just(form(x, xs) |> project_table_if(settings.project_tables)),
     );
   // TODO: Add optional newlines
-  | Var(v) => wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, v))
+  | Var(v) => wrap(exp, var_to_pretty(exp |> Exp.rep_id, Sort.Exp, v))
   | BinOp(op, l, r) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -2739,7 +2753,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
   | ExplicitNonlabel =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, Token.wild))
-  | Var(v) => wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
+  | Var(v) => wrap(pat, var_to_pretty(pat |> Pat.rep_id, Sort.Pat, v))
   | Atom(c) =>
     wrap(
       pat,
