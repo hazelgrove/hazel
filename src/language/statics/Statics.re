@@ -2514,12 +2514,12 @@ and uexp_to_info_map =
              ]),
              Pat.bound_vars(p),
            );
-      let (elab_term, m) =
+      let elab_term =
         if (!requires_fixf) {
           let def_elab =
             LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
             |> Exp.add_name(Pat.get_var(p));
-          (Let(p_elab, def_elab, body_elab) |> rewrap, m);
+          Let(p_elab, def_elab, body_elab) |> rewrap;
         } else {
           let def_elab =
             LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
@@ -2539,48 +2539,7 @@ and uexp_to_info_map =
               [fun_id],
               FixF(p_elab, def_elab, None): Exp.term,
             );
-          /* The InfoExp at fun_id was written when `go` traversed the
-           * surface Fun above; its co_ctx contains the Fun's free vars,
-           * which for a recursive binding includes the recursive name (e.g.
-           * `fib` in `let fib = fun n -> ... fib ...`). The elab now places
-           * a FixF at this id, and FixF binds the let pattern. So the
-           * effective co_ctx at fun_id is the Fun's co_ctx with pat-bound
-           * vars removed; otherwise reuse_check at fun_id permanently fails
-           * because the recursive name has no provenance in any reuse_map,
-           * and every transitive cache hit downstream dies with it.
-           *
-           * With a pattern of several names, its elaboration is the FixF
-           * too, not the Fun: every recursive read of a name matches that
-           * pattern again, annotations and all, so the closures depend on
-           * it, which reuse_check must see. A single variable is bound
-           * without its annotation (Transition). */
-          let m =
-            switch (Id.Map.find(m, fun_id)) {
-            | Some(Info.InfoExp(info)) =>
-              add_info(
-                [fun_id],
-                Info.InfoExp({
-                  ...info,
-                  elab_term:
-                    Option.is_some(Pat.is_var(p_elab))
-                      ? info.elab_term : fixf,
-                  co_ctx: CoCtx.mk(ctx, p_ana.ctx, info.co_ctx),
-                }),
-                m,
-              )
-            /* go always writes an InfoExp at a definition's id, so this
-               arm is unreachable; if it ever ran, reuse at fun_id would
-               quietly fail, as without this patch, rather than go wrong. */
-            | Some(
-                Info.InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-                InfoMod(_) |
-                InfoSig(_) |
-                InfoMPat(_) |
-                Secondary(_),
-              )
-            | None => m
-            };
-          (Let(p_elab, fixf, body_elab) |> rewrap, m);
+          Let(p_elab, fixf, body_elab) |> rewrap;
         };
       add(
         ~elab_term,
@@ -2588,15 +2547,7 @@ and uexp_to_info_map =
         ~syn_ty=body.syn_ty,
         ~marks=marks_let,
         /* A fixpoint binds the pattern in its definition too, so the names
-           the definition uses recursively are not free in the let, as they
-           are not at fun_id above. Leaving them in made every expression
-           around a recursive let -- a module of recursive helpers, a
-           function with one inside -- read a name that has no provenance
-           in any reuse map, so none of it was ever reused, nor anything
-           that reads it. When an outer binding has the same name, the name
-           did have provenance, but the wrong one: the let depended on that
-           outer binding, which it never reads, and editing it redid the
-           let. */
+           the definition uses recursively are not free in the let. */
         ~co_ctx=
           CoCtx.union([
             requires_fixf ? CoCtx.mk(ctx, p_ana.ctx, def.co_ctx) : def.co_ctx,

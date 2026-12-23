@@ -12,15 +12,16 @@ let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
     exp,
   );
 
-let eval_info = (info_map: Statics.Map.t): EvalInfo.t =>
+let eval_info = (info_map: Statics.Map.t, elab: Exp.t): EvalInfo.t =>
   EvalInfo.of_info_map(
     ~probe_all=CoreSettings.on.probe_all,
     ~targets=Id.Map.empty,
+    ~program=elab,
     info_map,
   );
 
 /* The elaborated program and its eval info. */
 let prepare = (exp: Exp.t): (Exp.t, EvalInfo.t) => {
   let (info_map, elab) = statics_and_elab(exp);
-  (elab, eval_info(info_map));
+  (elab, eval_info(info_map, elab));
 };

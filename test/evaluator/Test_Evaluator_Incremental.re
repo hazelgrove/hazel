@@ -116,7 +116,7 @@ let reuse_plan =
     (~prev: EvaluatorState.incr_eval=IncrEval.empty, exp: Exp.t)
     : EvaluatorState.incr_eval => {
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
+  let eval_info = eval_info_of_statics(info_map, elab);
   ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
@@ -173,7 +173,7 @@ let test_streaming_plan_reuses_root_without_descending = () => {
   let exp = parse_exp(src);
   let (_, _, prev) = eval_incr(exp);
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
+  let eval_info = eval_info_of_statics(info_map, elab);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let root_id = Exp.rep_id(elab);
@@ -197,7 +197,7 @@ let test_streaming_plan_omits_misses_and_keeps_children = () => {
   let exp2 = replace_int_lit(~from=100, ~to_=200, exp1);
   let (_, _, prev) = eval_incr(exp1);
   let (info_map, elab) = statics_and_elab(exp2);
-  let eval_info = eval_info_of_statics(info_map);
+  let eval_info = eval_info_of_statics(info_map, elab);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let root_id = Exp.rep_id(elab);
@@ -220,7 +220,7 @@ let test_materialize_stream_state_marks_reused_entries = () => {
   let exp = parse_exp(src);
   let (_, _, prev) = eval_incr(exp);
   let (info_map, elab) = statics_and_elab(exp);
-  let eval_info = eval_info_of_statics(info_map);
+  let eval_info = eval_info_of_statics(info_map, elab);
   let stream =
     ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
   let state =
@@ -250,6 +250,7 @@ let eval_with_targets =
     EvalInfo.of_info_map(
       ~probe_all=CoreSettings.on.probe_all,
       ~targets,
+      ~program=elab,
       info_map,
     );
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
@@ -843,6 +844,7 @@ let test_probe_replay_on_reuse = () => {
     EvalInfo.of_info_map(
       ~probe_all=CoreSettings.on.probe_all,
       ~targets=Id.Map.empty,
+      ~program=elab,
       info_map,
     );
   /* First run: no probes targeted. */
@@ -1726,10 +1728,10 @@ let test_toplevel_cast_edit = () => {
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
- * builtin's name in its co_ctx. The builtin is bound in `Builtins.env_init`,
+ * builtin's name among those it reads. The builtin is bound in `Builtins.env_init`,
  * never via a let/pattern, so its name has no provenance entry unless the
  * reuse_map is seeded from the environment. Before that seeding,
- * `reuse_map_for_co_ctx` returned None for any co_ctx containing a builtin,
+ * `reuse_map_for_vars` returned None for any expression that reads a builtin,
  * so the subexpression could NEVER be reused — and neither could anything
  * downstream of it.
  *
@@ -1780,7 +1782,7 @@ n|};
   );
   check(dhexp_typ, "Run 2: result unchanged = 5", parse_exp("5"), r2);
   /* The bug we're pinning: without seeding the reuse_map from env, the
-   * builtin name in the Ap's co_ctx forces a permanent cache miss here. */
+   * builtin name that the Ap reads forces a permanent cache miss here. */
   check(
     bool,
     "string_length(\"hello\") Ap is reused on run 2",
@@ -2383,6 +2385,78 @@ let nan_edit_test =
     },
   );
 
+/* A let relabels its definition to the labels of its pattern, and a function
+ * its argument to those of its parameter, under the id it had. So the
+ * labels depend on an annotation that the expression at that id, as its own
+ * rule elaborates it, says nothing of. */
+let label_edits = [
+  (
+    "a definition loses its label",
+    "let d : ? = 1 in let r : (a=Int) = (if true then d else 1) in r",
+    ("(a=Int)", "Int"),
+    "1",
+  ),
+  (
+    "a definition gets a label",
+    "let d : ? = 1 in let r : Int = (if true then d else 1) in r",
+    ("Int", "(a=Int)"),
+    "(a=1)",
+  ),
+  (
+    "a definition gets another label",
+    "let r : (a=Int) = 1 in r",
+    ("(a=Int)", "(b=Int)"),
+    "(b=1)",
+  ),
+  (
+    "an argument loses its label",
+    "let d : ? = 1 in let f : (a=Int) -> ? = fun x -> x in f(if true then d else 1)",
+    ("(a=Int)", "Int"),
+    "1",
+  ),
+  (
+    "an element of a definition gets a label",
+    "let d : ? = 1 in let (r : Int, s) = (d, 5) in (r, s)",
+    ("Int", "(a=Int)"),
+    "((a=1), 5)",
+  ),
+];
+
+/* A module's id is on the tuple of its members, whose names are bound inside
+ * the module, so what is at that id reads names that the module does not. */
+let test_module_member_edit = () => {
+  let exp =
+    parse_exp("module M = { let a = 1; let b = a + 2 } in (M.a, M.b)");
+  check_edit(~expected="(5, 7)", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* The meta-variables of a filter's pattern are not in the environment. */
+let test_filter_reuses = () => {
+  let exp = parse_exp("eval $e in let x = 1 + 2 in x");
+  let (_, _, prev) = eval_incr(exp);
+  check(
+    bool,
+    "the whole program is reused",
+    true,
+    directly_reused(Exp.rep_id(exp), reuse_plan(~prev, exp)),
+  );
+};
+
+/* Where a change of the labels decides whether an expression runs again, its
+ * probe has the sample that a run from scratch has. */
+let test_label_edit_keeps_probe_sample = () =>
+  check_probe_samples_survive_edit(
+    ~src=
+      {|let r : (p=[Int], q=Int) = (^^probe(p=[8]), q=3) in
+let h = fun z -> [(p=z)] in
+(r.p, h(r.p).p, r.q)|},
+    ~parse_fail="could not parse the labeled probe program",
+    ~edit=replace_annotation(~from="(p=[Int], q=Int)", ~to_="(?, q=Int)"),
+    ~count_msg="as many sampled probes as from scratch",
+    ~targets_msg="each probe has a sample",
+    (),
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -2675,5 +2749,30 @@ let tests = (
       `Quick,
       test_reuse_keeps_type_function_env,
     ),
-  ],
+    test_case(
+      "an edited member of a module changes the module",
+      `Quick,
+      test_module_member_edit,
+    ),
+    test_case(
+      "a program with a filter is reused",
+      `Quick,
+      test_filter_reuses,
+    ),
+    test_case(
+      "an edit of labels keeps a probe's sample",
+      `Quick,
+      test_label_edit_keeps_probe_sample,
+    ),
+  ]
+  @ List.map(label_edits, ~f=((name, src, (from, to_), expected)) =>
+      test_case(
+        "edited annotation: " ++ name,
+        `Quick,
+        () => {
+          let exp = parse_exp(src);
+          check_edit(~expected, exp, replace_annotation(~from, ~to_, exp));
+        },
+      )
+    ),
 );

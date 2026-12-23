@@ -472,8 +472,8 @@ let rec evaluate =
         switch (EvalInfo.find_opt(expr_id, eval_info)) {
         | None => Trampoline.return(final_value)
         | Some({
-            elab_term: prev_elab,
-            co_ctx,
+            program_term: prev_elab,
+            free_vars,
             probe_targets: prev_probe_targets,
             _,
           }) =>
@@ -482,7 +482,7 @@ let rec evaluate =
             prev_ascribed: ascribed,
             prev_reuse_map:
               IncrEval.make_clean(
-                IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
+                IncrEval.restrict_to_vars(reuse_map, free_vars),
               ),
             prev_probe_targets,
             value:

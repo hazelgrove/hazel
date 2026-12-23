@@ -72,7 +72,7 @@ let make_clean: reuse_map => reuse_map;
    of the second that are equal to the entry's are replaced by those, so that
    comparing them again costs nothing. */
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
-let restrict_to_co_ctx: (reuse_map, CoCtx.t) => reuse_map;
+let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
 let pat_provenance: (~source_id: Util.Id.t, ~flag: flag, Pat.t) => reuse_map;
 let update_maps_after_binding:
@@ -84,7 +84,9 @@ let update_maps_after_binding:
    what is checked is the program there, so an entry must not depend on
    anything else, such as an argument. Evaluator (`in_place`) and ReusePass
    keep to that: elsewhere no entry is recorded or reused, and the reuse map
-   is not kept up. */
+   is not kept up. And the term that is checked at an id is the one evaluated
+   there, with the names that one reads: EvalInfo takes both from the
+   elaborated program. */
 let reuse_check:
   (
     ~prev: t('state),

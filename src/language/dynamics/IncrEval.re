@@ -223,47 +223,30 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
 let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
   Maps.StringMap.equal(equal_provenance, a, b);
 
-/* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
- * a runtime dependency, so it should not participate in reuse provenance. */
+/* `$e` and `$v` in the pattern of a filter stand for any expression and any
+ * value. They are not read from the environment, so they have no provenance. */
 let is_runtime_dependency = (name: string): bool =>
-  !String.equal(name, "$hole");
+  !String.equal(name, "$e") && !String.equal(name, "$v");
 
-let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
+let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
   List.fold_left(
     ~f=
-      (projected, (name, _)) =>
-        if (!is_runtime_dependency(name)) {
-          projected;
-        } else {
-          switch (Maps.StringMap.find(reuse_map, name)) {
-          | Some(prov) =>
-            Maps.StringMap.set(projected, ~key=name, ~data=prov)
-          | None => projected
-          };
+      (projected, name) =>
+        switch (Maps.StringMap.find(reuse_map, name)) {
+        | Some(prov) => Maps.StringMap.set(projected, ~key=name, ~data=prov)
+        | None => projected
         },
     ~init=empty_reuse_map,
-    VarMap.to_list(co_ctx),
+    vars,
   );
 
-let reuse_map_for_co_ctx =
-    (reuse_map: reuse_map, co_ctx: CoCtx.t): option(reuse_map) =>
-  List.fold_left(
-    ~f=
-      (acc, (name, _)) =>
-        if (!is_runtime_dependency(name)) {
-          acc;
-        } else {
-          OptUtil.Syntax.(
-            {
-              let* projected = acc;
-              let+ prov = Maps.StringMap.find(reuse_map, name);
-              Maps.StringMap.set(projected, ~key=name, ~data=prov);
-            }
-          );
-        },
-    ~init=Some(empty_reuse_map),
-    VarMap.to_list(co_ctx),
-  );
+/* The same, if the map has every name that is read. */
+let reuse_map_for_vars =
+    (reuse_map: reuse_map, vars: list(Var.t)): option(reuse_map) =>
+  List.for_all(vars, ~f=name =>
+    !is_runtime_dependency(name) || Maps.StringMap.mem(reuse_map, name)
+  )
+    ? Some(restrict_to_vars(reuse_map, vars)) : None;
 
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
@@ -378,7 +361,7 @@ let reuse_check =
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
-  let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
+  let* current_reuse_map = reuse_map_for_vars(reuse_map, info.free_vars);
   let* () =
     Option.some_if(
       equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
@@ -386,7 +369,7 @@ let reuse_check =
     );
 
   let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
+    Exp.fast_equal_with_annotations(entry.prev_elab, info.program_term);
   let* () = Option.some_if(elab_same, ());
 
   let* () =

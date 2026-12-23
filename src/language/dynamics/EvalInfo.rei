@@ -5,8 +5,10 @@ type probe_targets =
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
-  co_ctx: CoCtx.t,
+  /* the expression the elaborated program has at the id, so the one evaluated
+     there, and the names it reads */
+  program_term: Exp.t,
+  free_vars: list(Var.t),
   probe_targets,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -19,5 +21,15 @@ let find_opt: (Util.Id.t, t) => option(entry);
 let is_program_node: (Util.Id.t, t) => bool;
 let has_statics: t => bool;
 let of_targets: Sample.targets => t;
+/* The eval info of `program`, the program to evaluate, from the info map of
+   the statics that elaborated it. The one place that says which term each id
+   stands for. An id that is not in `program`, or that two different
+   expressions of it share, has no entry. */
 let of_info_map:
-  (~probe_all: bool, ~targets: Sample.targets, StaticsBase.Map.t) => t;
+  (
+    ~probe_all: bool,
+    ~targets: Sample.targets,
+    ~program: Exp.t,
+    StaticsBase.Map.t
+  ) =>
+  t;
