@@ -313,6 +313,7 @@ let core_mark_string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -579,6 +580,7 @@ let sig_mark_string: Mark.t => string =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure

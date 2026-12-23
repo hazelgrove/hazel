@@ -233,6 +233,7 @@ let syntax_mark: t => option(syntax_mark) =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TupleLabelError(_)

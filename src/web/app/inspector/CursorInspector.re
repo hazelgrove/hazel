@@ -905,6 +905,7 @@ let exp_mark_err_view =
           ModuleTypeMemberNotFound(_) |
           TypWantModule(_) |
           TypFreePathRoot(_) |
+          TypAbstractMemberOfSignature(_) |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
@@ -1425,6 +1426,7 @@ let mod_view =
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -1605,6 +1607,7 @@ let sig_view =
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |

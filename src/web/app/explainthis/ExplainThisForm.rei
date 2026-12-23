@@ -147,7 +147,8 @@ type example_id =
   | ModuleKeywordDecl1
   | ModuleDotTyp1
   | ModuleDotExp1
-  | SigModule1;
+  | SigModule1
+  | SigTypeAbstract1;
 type example = {
   sub_id: example_id,
   term: Core.Lazy.t(Haz3lcore.Segment.t),
@@ -293,7 +294,8 @@ type form_id =
   | ModuleDotTyp
   | ModuleMember
   | ModuleDotExp
-  | SigModuleDecl;
+  | SigModuleDecl
+  | SigTypeAbstractDecl;
 type form = {
   id: form_id,
   syntactic_form: Haz3lcore.Segment.t,

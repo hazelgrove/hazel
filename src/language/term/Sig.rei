@@ -5,6 +5,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigType
+  | SigTypeAbstract
   | SigModule;
 include (module type of TermBase.Sig);
 let fast_equal: (t, t) => bool;
@@ -17,7 +18,8 @@ let temp: term => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
+  | TypeManifest(Var.t, TermBase.Typ.t)
+  | TypeAbstract(Var.t);
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
 type reading =
@@ -57,4 +59,7 @@ let type_names: list(member) => list(string);
    modules share a namespace, type members have their own. */
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
+/* The first type member named [name], manifest or abstract. */
+let find_type: (list(member), string) => option(member);
+/* The definition of the last MANIFEST type member named [name]. */
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);

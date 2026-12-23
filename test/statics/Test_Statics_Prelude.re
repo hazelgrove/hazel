@@ -202,6 +202,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
