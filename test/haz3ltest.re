@@ -102,6 +102,8 @@ let suites =
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
+      Test_ParserPieces.tests,
+      Test_LongSegments.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
