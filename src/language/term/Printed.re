@@ -46,14 +46,23 @@ let form = (any: Any.t): Any.t => {
     | Poly(_) => op
     };
 
+  /* The token kept with a term is a part of the program only in a hole: the
+     `??` that it is, or the operator that joins its pieces. Any other term
+     goes without, as do the terms written here in its place: an ascription
+     made from a pattern `x + y` has no `+`. */
+  let without_token = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    lexeme: None,
+  };
+
   /* A labeled field `a=e` is a field of the tuple, or an argument of the
      partial application, that it stands directly in (`~field`). Anywhere
      else, in parentheses too, it is a tuple of that one field:
      `((a=1), 2)` holds a tuple and `(a=1, 2)` doesn't. */
   let rec exp = (~field=false, continue, e: Exp.t): Exp.t => {
     let rewrap = (term: Exp.term): Exp.t => {
-      ...e,
       term,
+      annotation: without_token(e.annotation),
     };
     let fields = List.map(~f=exp(~field=true, continue));
     switch (e.term) {
@@ -62,7 +71,10 @@ let form = (any: Any.t): Any.t => {
     | DynamicErrorHole(x, _)
     | Closure(_, x)
     | Filter(Residue(_), x) => exp(~field, continue, x)
-    | TupLabel(_) => field ? continue(e) : rewrap(Tuple([continue(e)]))
+    | TupLabel(_) =>
+      field
+        ? continue(rewrap(e.term))
+        : rewrap(Tuple([continue(rewrap(e.term))]))
     | Tuple([x]) =>
       switch (exp(~field=true, continue, x)) {
       | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
@@ -79,7 +91,7 @@ let form = (any: Any.t): Any.t => {
     | Fun(p, body, Some(t), _) =>
       let p: Pat.t = {
         term: Asc(p, t),
-        annotation: p.annotation,
+        annotation: without_token(p.annotation),
       };
       continue(rewrap(Fun(p, body, None, None)));
     | Fun(p, body, None, _) => continue(rewrap(Fun(p, body, None, None)))
@@ -92,9 +104,9 @@ let form = (any: Any.t): Any.t => {
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
-    | Invalid(_)
     | EmptyHole
-    | MultiHole(_)
+    | MultiHole(_) => continue(e)
+    | Invalid(_)
     | Undefined
     | DrvQuote(_)
     | ListLit(_)
@@ -121,19 +133,22 @@ let form = (any: Any.t): Any.t => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
-    | ModuleExp(_) => continue(e)
+    | ModuleExp(_) => continue(rewrap(e.term))
     };
   };
 
   let rec pat = (~field=false, continue, p: Pat.t): Pat.t => {
     let rewrap = (term: Pat.term): Pat.t => {
-      ...p,
       term,
+      annotation: without_token(p.annotation),
     };
     switch (p.term) {
     | Parens(x)
     | Projector(_, x) => pat(continue, x)
-    | TupLabel(_) => field ? continue(p) : rewrap(Tuple([continue(p)]))
+    | TupLabel(_) =>
+      field
+        ? continue(rewrap(p.term))
+        : rewrap(Tuple([continue(rewrap(p.term))]))
     | Tuple([x]) =>
       switch (pat(~field=true, continue, x)) {
       | { term: TupLabel(_), _ } as x => rewrap(Tuple([x]))
@@ -145,45 +160,47 @@ let form = (any: Any.t): Any.t => {
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | ExplicitNonlabel => rewrap(Wild)
     | Atom(a) => rewrap(Atom(atom(a)))
-    | Invalid(_)
     | EmptyHole
-    | MultiHole(_)
+    | MultiHole(_) => continue(p)
+    | Invalid(_)
     | Wild
     | ListLit(_)
     | Cons(_)
     | Var(_)
     | Label(_)
     | Ap(_)
-    | Asc(_) => continue(p)
+    | Asc(_) => continue(rewrap(p.term))
     };
   };
 
   let rec typ = (~field=false, continue, t: Typ.t): Typ.t => {
     let rewrap = (term: Typ.term): Typ.t => {
-      ...t,
       term,
+      annotation: without_token(t.annotation),
     };
     let variant = (v: ConstructorMap.variant(Typ.t)) =>
       switch (v) {
       | Variant(c, ann, t) =>
         ConstructorMap.Variant(c, ann, Option.map(~f=typ(continue), t))
+      /* A sum's entry reads as a constructor if it is a name, alone or
+         applied, and as a bad entry whatever else it is. */
+      | BadEntry({ term: Var(name), _ }) =>
+        Variant(TyVar.written(name), ConstructorMap.empty_variant_ann, None)
       | BadEntry(t) =>
         switch (typ(continue, t)) {
-        | { term: Var(name), _ } =>
-          Variant(
-            TyVar.written(name),
-            ConstructorMap.empty_variant_ann,
-            None,
-          )
-        /* A sum's entry reads as a constructor if it is a name, alone or
-           applied, and as a bad entry whatever else it is. */
+        /* A name in parentheses is something else, so these stay. */
+        | { term: Var(_), _ } as name => BadEntry(rewrap(Parens(name)))
+        /* Whatever else it is, its parentheses tell nothing. */
         | t => BadEntry(t)
         }
       };
     switch (t.term) {
     | Parens(x)
     | Projector(_, x) => typ(continue, x)
-    | TupLabel(_) => field ? continue(t) : rewrap(Prod([continue(t)]))
+    | TupLabel(_) =>
+      field
+        ? continue(rewrap(t.term))
+        : rewrap(Prod([continue(rewrap(t.term))]))
     | Prod([x]) =>
       switch (typ(~field=true, continue, x)) {
       | { term: TupLabel(_), _ } as x => rewrap(Prod([x]))
@@ -192,9 +209,12 @@ let form = (any: Any.t): Any.t => {
       }
     | Prod(xs) => rewrap(Prod(List.map(~f=typ(~field=true, continue), xs)))
     | Sum(variants) => rewrap(Sum(List.map(~f=variant, variants)))
-    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) =>
-      rewrap(Unknown(Hole(EmptyHole)))
-    | Unknown(Hole(Invalid(_) | MultiHole(_)))
+    | Unknown(Internal | SynSwitch | Hole(EmptyHole)) => {
+        ...t,
+        term: Unknown(Hole(EmptyHole)),
+      }
+    | Unknown(Hole(MultiHole(_))) => continue(t)
+    | Unknown(Hole(Invalid(_)))
     | Atom(_)
     | DrvQuoteTy(_)
     | Var(_)
@@ -207,7 +227,7 @@ let form = (any: Any.t): Any.t => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
-    | Sig(_) => continue(t)
+    | Sig(_) => continue(rewrap(t.term))
     };
   };
 
@@ -222,19 +242,20 @@ let form = (any: Any.t): Any.t => {
 
 /* The same `form`, compared exactly but for annotations: floats too, as a
    correct print has all the digits it takes to read the same one back. Of the
-   annotations, what joins a hole's pieces counts, as part of what the hole
-   holds: an operator (`1 !!! 2`), or a keyword or the start of one
-   (`1 then 2`, `1 th 2`). The other lexemes spell a literal, a label or a
-   `?`. */
+   annotations, a hole's token counts, as part of what the hole is: `??` and
+   `?a`, which are not `?`, and what joins its pieces, an operator
+   (`1 !!! 2`), or a keyword or the start of one (`1 then 2`, `1 th 2`). A
+   plain `?` has a token or none. */
 let equal: Equality.equality = {
-  let operator = (ann: IdTagged.IdTag.t) =>
+  let hole_token = (ann: IdTagged.IdTag.t) =>
     Option.filter(ann.lexeme, ~f=lexeme =>
       Token.is_potential_operator(lexeme)
       || Token.is_keyword(lexeme)
       || Token.is_var(lexeme)
+      || Token.is_llm_hole(lexeme)
     );
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, operator(a), operator(b));
+    Option.equal(String.equal, hole_token(a), hole_token(b));
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {
