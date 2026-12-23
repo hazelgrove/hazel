@@ -896,6 +896,33 @@ let test_long_chain = () => {
   check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 2.));
 };
 
+/* A deeply nested value opened in full: fitting took ~3 s at depth 250 when
+   paths were appended at the tail and compared from the root with
+   Stdlib.compare, and takes ~0.15 s. */
+let test_deep_nesting_in_time = () => {
+  module E = Language.IdTagged.FreshGrammar.Exp;
+  let nest =
+    List.fold(
+      List.range(0, 250),
+      ~init=E.string("the quick brown fox jumps over the lazy dog"),
+      ~f=(acc, i) =>
+      E.tuple([
+        E.tup_label(E.label("level"), E.int(i)),
+        E.tup_label(E.label("next"), acc),
+      ])
+    );
+  let start = Stdlib.Sys.time();
+  let o = layout(u, nest, ~width=80, ~rows=800, ~folds=no_folds);
+  let elapsed = Stdlib.Sys.time() -. start;
+  check(int, "all 250 levels open", 751, ValueOutline.rows(o));
+  check(
+    bool,
+    sprintf("in time (%.3f s)", elapsed),
+    true,
+    Float.(elapsed < 2.),
+  );
+};
+
 /* Code as someone wrote it can have blank lines and comments. */
 let test_one_line_of_source = () =>
   List.iter(
@@ -2412,6 +2439,7 @@ let tests = (
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
     test_case("a long chain of lets", `Quick, test_long_chain),
+    test_case("deep nesting in time", `Quick, test_deep_nesting_in_time),
     test_case(
       "source with blank lines on one line",
       `Quick,

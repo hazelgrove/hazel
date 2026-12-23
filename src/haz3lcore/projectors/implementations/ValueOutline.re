@@ -39,12 +39,75 @@ type path = {
   part: option(kind),
 };
 
-module PathOrd = {
-  type t = path;
-  let compare = Stdlib.compare;
+/* Internal key used during layout and fit: steps are held in reverse so
+   descending prepends in O(1), and depth is stored so comparisons split by
+   depth and leaf-end step first instead of walking shared prefixes from the
+   root. */
+type key = {
+  depth: int,
+  rev_steps: list(step),
+  part: option(kind),
 };
-module PMap = Stdlib.Map.Make(PathOrd);
-module PSet = Stdlib.Set.Make(PathOrd);
+
+let compare_kind = (a: kind, b: kind): int =>
+  switch (a, b) {
+  | (List, List)
+  | (Tuple, Tuple) => 0
+  | (Ctor(x), Ctor(y)) => String.compare(x, y)
+  | (List, Tuple | Ctor(_)) => (-1)
+  | (Tuple, List) => 1
+  | (Tuple, Ctor(_)) => (-1)
+  | (Ctor(_), List | Tuple) => 1
+  };
+
+let compare_step = (a: step, b: step): int =>
+  if (phys_equal(a, b)) {
+    0;
+  } else {
+    switch (Int.compare(a.nth, b.nth)) {
+    | 0 =>
+      switch (Option.compare(String.compare, a.name, b.name)) {
+      | 0 => compare_kind(a.through, b.through)
+      | c => c
+      }
+    | c => c
+    };
+  };
+
+module KeyOrd = {
+  type t = key;
+  let compare = (a: key, b: key): int =>
+    if (phys_equal(a, b)) {
+      0;
+    } else {
+      switch (Int.compare(a.depth, b.depth)) {
+      | 0 =>
+        switch (Option.compare(compare_kind, a.part, b.part)) {
+        | 0 => List.compare(compare_step, a.rev_steps, b.rev_steps)
+        | c => c
+        }
+      | c => c
+      };
+    };
+};
+module PMap = Stdlib.Map.Make(KeyOrd);
+module PSet = Stdlib.Set.Make(KeyOrd);
+
+let key_of_path = ({ steps, part }: path): key => {
+  depth: List.length(steps),
+  rev_steps: List.rev(steps),
+  part,
+};
+
+let path_of_key = ({ rev_steps, part, _ }: key): path => {
+  steps: List.rev(rev_steps),
+  part,
+};
+
+let empty_path: path = {
+  steps: [],
+  part: None,
+};
 
 /* A leaf pretty-printed to a width. */
 type pretty = {
@@ -58,6 +121,8 @@ type pretty = {
 type node = {
   exp: Exp.t,
   shape,
+  /* cached on first visit: each node is built once at one place in the tree */
+  mutable key: option(key),
   mutable text: option(string),
   /* exact flat width once known, else -1 */
   mutable width: int,
@@ -77,9 +142,10 @@ and item = {
   node,
 };
 
-/* The path to a node that these steps lead to. */
-let path_to = (steps: list(step), n: node): path => {
-  steps,
+/* The internal key to a node that these reversed steps lead to. */
+let key_to = (depth: int, rev_steps: list(step), n: node): key => {
+  depth,
+  rev_steps,
   part:
     switch (n.shape) {
     | Leaf => None
@@ -120,6 +186,7 @@ let rec build_printed = (e: Exp.t): node => {
   let mk = shape => {
     exp: e,
     shape,
+    key: None,
     text: None,
     width: (-1),
     wider_than: (-1),
@@ -658,11 +725,9 @@ let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): drawn => {
 let drawn_rows = ({ outline, left_out }: drawn): int =>
   rows(outline) + (left_out > 0 ? 1 : 0);
 
-let depth = (key: path): int => List.length(key.steps);
-
 /* An opened leaf folds back, except the root: a root leaf prints as the
    drawer did before folds, always open. */
-let can_fold_leaf = (key: path): bool => depth(key) > 0;
+let can_fold_leaf = (key: path): bool => !List.is_empty(key.steps);
 
 /* The narrowest drawer: opened leaves pretty-print at least this wide, and
    the probe's width doesn't go below it. */
@@ -670,14 +735,17 @@ let min_width = 20;
 
 type cfg = {
   width: int,
-  is_open: (path, node) => bool,
+  is_open: (key, node) => bool,
   /* items a sequence shows */
-  limit: (path, node) => int,
+  limit: (key, node) => int,
   /* items `…+N` adds when clicked */
-  step: (path, node) => int,
+  step: (key, node) => int,
+  /* fit's trial runs only count rows and never read paths from `out`, so they
+     skip reversing `rev_steps` on every emitted node. */
+  export_key: key => path,
   /* folded groups, and leaves that open as they do, in document order
      (reversed) */
-  folded: ref(list((path, node))),
+  folded: ref(list((key, node))),
 };
 
 let pretty = (u: ProjectorBase.utility, n: node, width: int): pretty =>
@@ -777,13 +845,21 @@ let rec emit =
           u,
           cfg: cfg,
           n: node,
-          ~steps: list(step),
+          ~depth: int,
+          ~rev_steps: list(step),
           ~indent: int,
           ~label: option(string),
           ~suffix: string,
         )
         : out => {
-  let key = path_to(steps, n);
+  let key =
+    switch (n.key) {
+    | Some(k) => k
+    | None =>
+      let k = key_to(depth, rev_steps, n);
+      n.key = Some(k);
+      k;
+    };
   let pre = prefix(label);
   let avail = cfg.width - indent - cols(pre) - cols(suffix);
   if (fits(u, n, avail)) {
@@ -794,7 +870,11 @@ let rec emit =
       cfg.is_open(key, n)
         ? {
           let { seg, rows, _ } = pretty(u, n, max(min_width, avail));
-          Row(label, Pretty(key, with_suffix(seg, suffix), rows), "");
+          Row(
+            label,
+            Pretty(cfg.export_key(key), with_suffix(seg, suffix), rows),
+            "",
+          );
         }
         : {
           if (opens_as_group(u, n, avail)) {
@@ -802,7 +882,10 @@ let rec emit =
           };
           Row(
             label,
-            Summary(key, lazy(summary(u, n, max(1, avail)))),
+            Summary(
+              cfg.export_key(key),
+              lazy(summary(u, n, max(1, avail))),
+            ),
             suffix,
           );
         }
@@ -811,10 +894,11 @@ let rec emit =
         cfg.folded := [(key, n), ...cfg.folded^];
         Row(
           label,
-          Summary(key, lazy(summary(u, n, max(3, avail)))),
+          Summary(cfg.export_key(key), lazy(summary(u, n, max(3, avail)))),
           suffix,
         );
       } else {
+        let out_key = cfg.export_key(key);
         let (opener, closer) = delims(kind);
         let count = Array.length(items);
         let shown = max(1, min(count, cfg.limit(key, n)));
@@ -823,10 +907,15 @@ let rec emit =
         let line_w = cfg.width - indent - 2;
         let kids =
           if (kind == List && packable(u, items, shown, line_w)) {
-            [Packed(pack(u, items, ~shown, ~hidden, ~key, ~next, line_w))];
+            [
+              Packed(
+                pack(u, items, ~shown, ~hidden, ~key=out_key, ~next, line_w),
+              ),
+            ];
           } else {
             let more =
-              hidden > 0 ? [Row(None, More(key, hidden, next), "")] : [];
+              hidden > 0
+                ? [Row(None, More(out_key, hidden, next), "")] : [];
             /* left to right: emit records folds in document order */
             List.rev(
               List.fold(List.range(0, shown), ~init=[], ~f=(acc, i) =>
@@ -835,7 +924,8 @@ let rec emit =
                     u,
                     cfg,
                     items[i].node,
-                    ~steps=steps @ [items[i].at],
+                    ~depth=depth + 1,
+                    ~rev_steps=[items[i].at, ...rev_steps],
                     ~indent=indent + 2,
                     ~label=items[i].label,
                     ~suffix=i == count - 1 ? "" : ",",
@@ -847,7 +937,7 @@ let rec emit =
             @ more;
           };
         Block({
-          key,
+          key: out_key,
           label,
           opener,
           kids,
@@ -866,16 +956,27 @@ type base = {
   limits: PMap.t(int),
 };
 
-let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
+let run = (u, root, ~width, ~is_open, ~limit, ~step, ~export_key) => {
   let folded = ref([]);
   let cfg = {
     width,
     is_open,
     limit,
     step,
+    export_key,
     folded,
   };
-  let o = emit(u, cfg, root, ~steps=[], ~indent=0, ~label=None, ~suffix="");
+  let o =
+    emit(
+      u,
+      cfg,
+      root,
+      ~depth=0,
+      ~rev_steps=[],
+      ~indent=0,
+      ~label=None,
+      ~suffix="",
+    );
   (o, List.rev(folded^));
 };
 
@@ -889,7 +990,7 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
      fields differ, so one that doesn't fit stays folded: its summary names
      more of them than a cut would. */
 let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
-  let top = path_to([], root);
+  let top = key_to(0, [], root);
   let opened = ref(PSet.empty);
   let limits = ref(PMap.empty);
   /* A packed row holds at most width / 3 items ("1, "), and any other row one,
@@ -904,10 +1005,11 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       ~limit=
         (k, _) => PMap.find_opt(k, limits^) |> Option.value(~default=most),
       ~step=(_, _) => 0,
+      ~export_key=_ => empty_path,
     );
   let height = () => rows(fst(go()));
   let folded = ref([(top, root)]);
-  let open_whole = (key: path): bool => {
+  let open_whole = (key: key): bool => {
     opened := PSet.add(key, opened^);
     let (o, f) = go();
     let whole = rows(o) <= h;
@@ -918,7 +1020,7 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
     };
     whole;
   };
-  let open_cut = (key: path, items: array(item)): unit => {
+  let open_cut = (key: key, items: array(item)): unit => {
     opened := PSet.add(key, opened^);
     let fits_at = n => {
       limits := PMap.add(key, n, limits^);
@@ -934,8 +1036,8 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
     };
   };
   let rec open_from = (level: int): unit =>
-    if (List.exists(folded^, ~f=((k, _)) => depth(k) >= level)) {
-      List.filter(folded^, ~f=((k, _)) => depth(k) == level)
+    if (List.exists(folded^, ~f=((k, _)) => k.depth >= level)) {
+      List.filter(folded^, ~f=((k, _)) => k.depth == level)
       |> List.iter(~f=((k, _)) => ignore(open_whole(k): bool));
       open_from(level + 1);
     };
@@ -948,7 +1050,7 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
     if (PSet.mem(top, opened^)) {
       open_from(1);
       List.stable_sort(folded^, ~compare=((k, _), (k', _)) =>
-        Int.compare(depth(k), depth(k'))
+        Int.compare(k.depth, k'.depth)
       )
       |> List.iter(~f=((k, n: node)) =>
            switch (n.shape) {
@@ -1194,9 +1296,13 @@ let layout =
   | Some((_, o)) => o
   | None =>
     let base = base_for(u, s, ~width, ~rows);
-    let opened = PMap.of_seq(Stdlib.List.to_seq(folds.opened));
-    let shown = PMap.of_seq(Stdlib.List.to_seq(folds.shown));
-    let line_w = key => width - 2 * (depth(key) + 1);
+    let of_pairs = xs =>
+      List.fold(xs, ~init=PMap.empty, ~f=(m, (p, v)) =>
+        PMap.add(key_of_path(p), v, m)
+      );
+    let opened = of_pairs(folds.opened);
+    let shown = of_pairs(folds.shown);
+    let line_w = (k: key) => width - 2 * (k.depth + 1);
     let is_open = (k, _) =>
       switch (PMap.find_opt(k, opened)) {
       | Some(b) => b
@@ -1226,7 +1332,16 @@ let layout =
         let c = chunk(u, n, ~line_w=line_w(k));
         c == Int.max_value ? 10 : c;
       };
-    let (o, _) = run(u, s.root, ~width, ~is_open, ~limit, ~step);
+    let (o, _) =
+      run(
+        u,
+        s.root,
+        ~width,
+        ~is_open,
+        ~limit,
+        ~step,
+        ~export_key=path_of_key,
+      );
     s.layouts = [
       ((width, rows, folds), o),
       ...List.take(s.layouts, max_layouts - 1),
