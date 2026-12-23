@@ -406,7 +406,8 @@ module UnseenPatternList: UnseenPatternList = {
           | [hd, ...tl] =>
             cons_pat_t(tup_label(label(pat_label), hd), { pat: tl })
           }
-        // No label (e.g. label_pos is EmptyHole) — skip this column.
+        // Only `Label` names a label. Without a name to show, whatever the
+        // type there is, the entry's value alone stands for the column.
         | _ => unseen_pattern
         }
       | List(_) =>
@@ -423,7 +424,9 @@ module UnseenPatternList: UnseenPatternList = {
             let cons =
               switch (term) {
               | Tuple([fst, snd]) => cons(fst, snd)
-              | _ => cons(wild(), hd)
+              // Only a pair names a head and a tail. Whatever else stands for
+              // the two, `_ :: _` is the list it is an example of.
+              | _ => cons(wild(), wild())
               };
 
             cons_pat_t(cons, { pat: tl });
