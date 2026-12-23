@@ -463,6 +463,11 @@ let shown_tests = [
     "{ module A:{ type T; let start:T }; let s:A.T; let m:{ module A:{ type T = Bool }; let x:A~.T } }",
   ),
   shows(
+    "By a type's path before a module of its name",
+    "let it : { type M = { type T = Int }; let a : { let b : M.T }; module M : { type T = Bool } } = ? in it",
+    "{ type M = { type T = Int }; let a:{ let b:M.T }; module M:{ type T = Bool } }",
+  ),
+  shows(
     "A builtin type below an alias of its name",
     "let it : Ord = ? in type Ord = Int in it",
     "+ Lt + Eq+ Gt",

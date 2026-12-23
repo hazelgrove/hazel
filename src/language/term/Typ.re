@@ -1984,23 +1984,30 @@ let rename_type_item = (x: TyVar.t, item: Sig.t): Sig.t => {
 };
 
 let find_declared =
-    (items: list(item_scope), ~label: string, ~root: bool)
+    (ctx: Ctx.t, items: list(item_scope), ~label: string, ~root: bool)
     : option(item_scope) => {
-  let find = (~value) =>
+  let value = () =>
     List.find(items, ~f=({ item, member, _ }) =>
-      Option.is_some(member)
-      && (
+      switch (Sig.member_of_item(item), member) {
+      | (Some(Val(x, _)), Some(name)) =>
+        String.equal(x, label)
+        && Option.is_some(Ctx.lookup_var_named(ctx, name))
+      | (Some(Val(_) | TypeManifest(_) | TypeAbstract(_)) | None, _) =>
+        false
+      }
+    );
+  let type_ = () =>
+      List.find(items, ~f=({ item, member, _ }) =>
         switch (Sig.member_of_item(item)) {
-        | Some(Val(x, _)) => value && String.equal(x, label)
         | Some(TypeManifest(x, _) | TypeAbstract(x, _)) =>
-          !value && String.equal(x, label)
+          Option.is_some(member) && String.equal(x, label)
+        | Some(Val(_))
         | None => false
         }
-      )
-    );
-  switch (root ? find(~value=true) : None) {
+      );
+  switch (root ? value() : None) {
   | Some(item) => Some(item)
-  | None => find(~value=false)
+  | None => type_()
   };
 };
 
@@ -2041,7 +2048,7 @@ let rec members_as_vars =
             let mention =
               switch (path, List.nth(scopes, up)) {
               | ([label, ...labels], Some(items)) =>
-                find_declared(items, ~label, ~root=!List.is_empty(labels))
+                find_declared(ctx, items, ~label, ~root=!List.is_empty(labels))
                 |> Option.bind(~f=({ member, _ }) => member)
                 |> Option.map(~f=x => project(Var(x) |> temp, labels))
               | ([], _)

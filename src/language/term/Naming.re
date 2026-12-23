@@ -276,7 +276,7 @@ and called_anew =
     switch (path, List.nth(scopes, up)) {
     | ([label, ...labels], Some({ items, _ })) =>
       let root = !List.is_empty(labels);
-      switch (Typ.find_declared(items, ~label, ~root)) {
+      switch (Typ.find_declared(ctx, items, ~label, ~root)) {
       | Some({ member: Some(x), item, _ })
           when !Typ.reads_as_itself(ctx, ~root, x) =>
         let definition =

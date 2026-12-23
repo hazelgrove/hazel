@@ -348,10 +348,12 @@ let item_scopes:
   (~depth: int, Ctx.t, Grammar.signature(IdTagged.IdTag.t)) =>
   list(item_scope);
 
-/* The item that declares what a reference with this label means: as the root of a
-   path a value, if one has the label, and else a type. */
+/* The item that declares what a reference with this label means where [ctx] is in
+   scope, inside one of these items: as the root of a path a value declared before
+   that item, if one has the label, and else a type. */
 let find_declared:
-  (list(item_scope), ~label: string, ~root: bool) => option(item_scope);
+  (Ctx.t, list(item_scope), ~label: string, ~root: bool) =>
+  option(item_scope);
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
