@@ -499,6 +499,16 @@ let edits = [
     ),
   ),
   edit_case(
+    "a type with no name to read gets one",
+    same_as_fresh(
+      ~at=`First,
+      "type T = + A + B in type U = Bool in let x : T = A in type T = Bool in let y = x in (y, y)",
+      "Bool",
+      "T",
+      (0, 0),
+    ),
+  ),
+  edit_case(
     "the module of a hidden type, shadowed",
     same_as_fresh(
       ~at=`Last,
@@ -712,9 +722,7 @@ let poisoning = (f: unit => unit): (int, list(string)) => {
               let at = d => note(d ++ " at " ++ Cls.show(Info.cls_of(a)));
               Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=at);
               Option.iter(
-                Ctx.untraced(() =>
-                  DefStaticsCheck.shown_differs(b, a)
-                ),
+                Ctx.untraced(() => DefStaticsCheck.shown_differs(b, a)),
                 ~f=at,
               );
             };
