@@ -3588,6 +3588,14 @@ let label_sort_tests = {
         mk("x =¦ 1") @ [Destruct(Local(Left, ByChar))],
       )
     ),
+    /* 2782/F120: a derivation has no form for these texts */
+    test_case("A label taken into a derivation is one no more", `Quick, () =>
+      List.iter(["¦e.`a` end", "¦e.? end", "¦e.a end"], ~f=text =>
+        string_to_ltr_actions("of_alfa_exp ")
+        |> perform(parse_with_caret(text))
+        |> check_label_tiles_parse_as_labels
+      )
+    ),
     test_case(
       "A label opening a module item",
       `Quick,

@@ -409,7 +409,9 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
     | Projector(_) => [hd, ...remold(shape, tl)]
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
-      | None => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
+      | None =>
+        let t = without_form(sort, t);
+        [Tile(t), ...remold(snd(Tile.shapes(t)), tl)];
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort })
