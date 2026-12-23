@@ -24,20 +24,39 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`)? Shared by the segment-cache
-   paste, the FastParse paste gate and the splice-paste gate. A whole-piece
+   (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
+   segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
    spliced over at all — replacing its pieces would drop their unselected
    characters — so it counts as a merge; Perform's Paste splits such a
    selection off (normalize_char_selection) before any path runs. */
-let boundary_merges = (text: string, z: Zipper.t): bool => {
+let boundary_merges = (text: string, z: Zipper.t, ~root): bool => {
   switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
   | [] => false
   | [first_char, ..._] as chars =>
-    let z = Zipper.destroy_selection(z);
+    let z = Zipper.destroy_selection(z, ~root);
     let last_char = List.last_exn(chars);
+    /* Typed, it would join what is on the other side of a hole too, where that
+       is all there is between them. */
+    let is_gap = (p: Piece.t) =>
+      switch (p) {
+      | Grout({ spaces: 0, _ }) => true
+      | Grout(_)
+      | Tile(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    let z =
+      Zipper.update_siblings(
+        ((l, r)) =>
+          (
+            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
+            List.drop_while(r, ~f=is_gap),
+          ),
+        z,
+      );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
         Token.is_potential_token(Token.append(t, first_char))
@@ -61,7 +80,7 @@ let try_segment_paste =
     if (z.caret != Outer) {
       None;
     } else if (!String.equal(trim(clipboard), "")
-               && !boundary_merges(trim(clipboard), z)) {
+               && !boundary_merges(trim(clipboard), z, ~root)) {
       let seg = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg, ~root));
     } else {
@@ -243,7 +262,7 @@ let fast_paste_blocker =
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
-  } else if (boundary_merges(clipboard, z)) {
+  } else if (boundary_merges(clipboard, z, ~root)) {
     Some("clipboard would merge with a token at the caret boundary");
   } else {
     None;
@@ -271,20 +290,16 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
+    | Ok({ segment, _ })
+        when
+          !FastParse.reads_as_typed(~place=Insert.place(z, ~root), segment) =>
+      Error("typed, it has other tokens")
     | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
          lands BEFORE any grout a body-less fragment opens (matching the
          typing path), not after it. */
       Ok(
-        Zipper.rescan_reassemble(
-          ~with_parent=true,
-          Left,
-          z
-          |> Zipper.replace_selection(Right, segment)
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(Left, ~root),
-          ~root,
-        )
+        Zipper.paste_segment(z, segment, ~root)
         |> Triggers.apply_refractors(refractors),
       )
     }
@@ -305,7 +320,7 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   && List.is_empty(Zipper.local_missing_shards(z))
   && Relatives.sort(~root, z.relatives) == Sort.Exp
   && has_balanced_delimiters(clipboard)
-  && !boundary_merges(clipboard, z);
+  && !boundary_merges(clipboard, z, ~root);
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {

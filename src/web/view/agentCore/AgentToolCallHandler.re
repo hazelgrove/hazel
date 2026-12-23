@@ -386,6 +386,7 @@ let update =
                 id,
                 kind,
                 z,
+                ~root=Exp,
               )
             | ToggleSyntaxProjector(kind, _) =>
               ProjectorPerform.try_toggle_syntax_projector(
@@ -394,12 +395,14 @@ let update =
                 id,
                 kind,
                 z,
+                ~root=Exp,
               )
             | RemoveSyntaxProjector(_) =>
               ProjectorPerform.try_remove_syntax_projector(
                 ~term_data=syntax.term_data,
                 id,
                 z,
+                ~root=Exp,
               )
             };
           z_opt |> Option.map(~f=z' => (z', true));
