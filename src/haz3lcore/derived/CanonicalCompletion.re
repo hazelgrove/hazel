@@ -483,7 +483,9 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          | Some((m, _, right, _)) when slot_lo == m => right
+          /* It was molded for the slot that it is taken out of. */
+          | Some((m, _, right, _)) when slot_lo == m =>
+            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
