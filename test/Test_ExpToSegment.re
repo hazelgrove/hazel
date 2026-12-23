@@ -3212,6 +3212,78 @@ let operator_hole_operand_tests = {
           Exp.fresh(Dot(Exp.fresh(Var("a")), hole_ap));
         },
       ),
+      /* Adjacent operators and negative literals (or operator-ending tuple
+         labels before `=`) must be separated by a space so they do not merge
+         into a single operator token */
+      prints_with_hole_as(
+        "stranded minus before negative literal",
+        "- -2",
+        hole([Exp(int(-2))]) |> with_op_lexeme("-"),
+      ),
+      prints_with_hole_as(
+        "ascription colon before negative literal in type hole",
+        "1: -2",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(Unknown(Hole(MultiHole([Exp(int(-2))])))),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "pattern labeled tuple whose label ends in an operator",
+        "fun (a ⧖!: =x) -> ()",
+        Exp.fresh(
+          Fun(
+            Pat.fresh(
+              Parens(
+                Pat.fresh(
+                  TupLabel(
+                    Pat.fresh(
+                      MultiHole([
+                        Pat(var("a")),
+                        Pat(Pat.fresh(Invalid("!:"))),
+                      ]),
+                    ),
+                    var("x"),
+                  ),
+                ),
+              ),
+            ),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "type labeled tuple whose label ends in an operator",
+        "1:(a ⧖!: =Int)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Parens(
+                Typ.fresh(
+                  TupLabel(
+                    Typ.fresh(
+                      Unknown(
+                        Hole(
+                          MultiHole([
+                            Typ(Typ.fresh(Var(TyVar.of_written("a")))),
+                            Typ(Typ.fresh(Unknown(Hole(Invalid("!:"))))),
+                          ]),
+                        ),
+                      ),
+                    ),
+                    Typ.fresh(Atom(Int)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     ],
   );
 };

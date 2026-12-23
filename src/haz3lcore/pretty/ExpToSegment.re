@@ -2112,8 +2112,11 @@ let should_add_space = (s1, s2) =>
   | _ when String.is_prefix(s2, ~prefix="]") => false
   | _ when String.is_prefix(s2, ~prefix=",") => false
   | _ when String.is_prefix(s2, ~prefix=";") => false
-  /* side by side they would read as one operator (`1 !: -2`) */
-  | _ when Token.is_potential_operator(s1) && Token.is_potential_operator(s2) =>
+  /* side by side they would read as one operator (`1 !: -2`, `1: -2`) */
+  | _
+      when
+        Token.is_potential_operator(s1)
+        && Token.begins_with_potential_operator(s2) =>
     true
   | _ when String.is_prefix(s2, ~prefix=":") => false
   | _ when String.equal(s1, ":") =>
@@ -2321,7 +2324,7 @@ let concat_tight =
     )
     : Segment.t =>
   Token.is_potential_operator(Segment.last_string(seg1))
-  && Token.is_potential_operator(Segment.first_string(seg2))
+  && Token.begins_with_potential_operator(Segment.first_string(seg2))
     ? concat_segment(~secondary, seg1, seg2) : list_append(seg1, seg2);
 
 /* Default @ uses AutoFormat for backward compatibility */
@@ -3942,29 +3945,32 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     and* p = go(p);
     wrap(
       pat,
-      List.concat([
+      concat_tight(
+        ~secondary=settings.secondary,
         l,
-        [
-          Tile({
-            id: pat |> Pat.rep_id,
-            form: Form.Compound(TupleLabeled),
-            sort: Sort.Pat,
-            shards: [0],
-            children: [],
-          }),
-        ],
-        switch (settings.secondary) {
-        | AutoFormat =>
-          let first = Segment.first_string(p);
-          if (Token.begins_with_potential_operator(first)
-              && !String.is_prefix(first, ~prefix="…")) {
-            [Secondary(mk_space(Id.mk())), ...p];
-          } else {
-            p;
-          };
-        | PreserveExact => p
-        },
-      ]),
+        List.concat([
+          [
+            Tile({
+              id: pat |> Pat.rep_id,
+              form: Form.Compound(TupleLabeled),
+              sort: Sort.Pat,
+              shards: [0],
+              children: [],
+            }),
+          ],
+          switch (settings.secondary) {
+          | AutoFormat =>
+            let first = Segment.first_string(p);
+            if (Token.begins_with_potential_operator(first)
+                && !String.is_prefix(first, ~prefix="…")) {
+              [Secondary(mk_space(Id.mk())), ...p];
+            } else {
+              p;
+            };
+          | PreserveExact => p
+          },
+        ]),
+      ),
     );
   | Label(l) =>
     wrap(
@@ -4166,29 +4172,32 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
 
     wrap(
       typ,
-      List.concat([
+      concat_tight(
+        ~secondary=settings.secondary,
         l,
-        [
-          Tile({
-            id: typ |> Typ.rep_id,
-            form: Form.Compound(TupleLabeled),
-            sort: Sort.Typ,
-            shards: [0],
-            children: [],
-          }),
-        ],
-        switch (settings.secondary) {
-        | AutoFormat =>
-          let first = Segment.first_string(t);
-          if (Token.begins_with_potential_operator(first)
-              && !String.is_prefix(first, ~prefix="…")) {
-            [Secondary(mk_space(Id.mk())), ...t];
-          } else {
-            t;
-          };
-        | PreserveExact => t
-        },
-      ]),
+        List.concat([
+          [
+            Tile({
+              id: typ |> Typ.rep_id,
+              form: Form.Compound(TupleLabeled),
+              sort: Sort.Typ,
+              shards: [0],
+              children: [],
+            }),
+          ],
+          switch (settings.secondary) {
+          | AutoFormat =>
+            let first = Segment.first_string(t);
+            if (Token.begins_with_potential_operator(first)
+                && !String.is_prefix(first, ~prefix="…")) {
+              [Secondary(mk_space(Id.mk())), ...t];
+            } else {
+              t;
+            };
+          | PreserveExact => t
+          },
+        ]),
+      ),
     );
   | ProdProjection(t1, t2) =>
     let* t1 = go(t1)
