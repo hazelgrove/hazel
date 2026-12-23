@@ -114,32 +114,42 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
-/* What the argument of [d] is cast to where [d], cast to a function of [t], is
-   applied. A constructor holds its argument as it is, so it is also of the type
-   the constructor takes. */
-let argument_type = (d: DHExp.t, t: Typ.t): Typ.t =>
+/* Whether [d] is a constructor that takes no argument. */
+let is_nullary = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Constructor(_, Some(Some(ty_con))) =>
-    switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-    | Some(Arrow(ty_in, _)) =>
-      Typ.meet(Ctx.empty, t, ty_in)
-      |> Option.value_map(~default=t, ~f=Typ.as_hidden_as(~from=t))
-    /* It takes none. */
-    | _ => t
+  | Constructor(_, Some(Some(ty))) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(_) | Poly(_)) => false
+    /* Its own type is that of the value. */
+    | _ => true
     }
-  /* Anything else looks at its argument itself. */
-  | _ => t
+  /* A free one is not known to take none. */
+  | _ => false
   };
 
 /* A function under a cast that stays on it, with the argument and result type it
-   is cast to: a builtin, a partial application or a constructor, which have no
-   body to put the cast in. The type can be a recursive one that unrolls to a
-   function type, as `F` is in `type F = Int -> F`. */
-let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
+   is cast to: a builtin or a partial application, which have no body to put the
+   cast in, or something that is no value. The type can be a recursive one that
+   unrolls to a function type, as `F` is in `type F = Int -> F`. None for a value
+   that is no function: its cast has failed, and stays. A constructor is only
+   there where it is applied, and is a function if it takes an argument
+   (StaticsBase.constructor_as_function). */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) => {
+  let is_no_function = (d: DHExp.t): bool =>
+    switch (DHExp.term_of(d)) {
+    | Constructor(_) => is_nullary(d)
+    | Ap(_, { term: Constructor(_), _ }, _)
+    | Atom(_)
+    | ListLit(_)
+    | Tuple(_)
+    | TypFun(_) => true
+    /* A function, or not a value yet. */
+    | _ => false
+    };
   switch (DHExp.term_of(d)) {
-  | Asc(d, ty) =>
+  | Asc(d, ty) when !is_no_function(d) =>
     switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(t1, t2)) => Some((d, argument_type(d, t1), t2))
+    | Some(Arrow(t1, t2)) => Some((d, t1, t2))
     /* A cast to a type of any other form is no function's. */
     | Some(_)
     | None => None
@@ -147,6 +157,7 @@ let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   /* Nothing else is a cast. */
   | _ => None
   };
+};
 
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
@@ -605,56 +616,13 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
       let* refinement = refinement(ty_con, t);
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of), refinement) {
-      /* One that takes an argument is a function that does not look at it, so its
-         own type is no cast: whoever calls it by the type [t] may give it what
-         [t] lets through (cast_function). Only if [t] says of the argument all
-         that its own type does, is there nothing to keep. */
-      | (Some(Arrow(ty_in, _)), _) =>
-        let looks_at_argument =
-          switch (Typ.term_of(t_unrolled)) {
-          | Arrow(t_in, _) => Typ.is_more_precise(Ctx.empty, t_in, ty_in)
-          /* The two are consistent, so it is a function type or `?`, above. */
-          | _ => false
-          };
-        switch (refinement) {
-        | Same when looks_at_argument => Some(e)
-        | Same
-        | To(_) => None
-        };
-      /* The same under type arguments, which the cast has to wait for. They are
-         the constructor's, as the cast may not say how many. */
-      | (Some(Poly(tp, _)), _) =>
-        switch (refinement, Typ.term_of(t_unrolled)) {
-        | (Same, _) when Typ.is_more_precise(Ctx.empty, t, ty_con) =>
-          Some(e)
-        | (_, Poly(tp', body_ty)) =>
-          let+ (tp, body_ty) = binders_for_cast(tp, tp', body_ty);
-          let arg =
-            switch (
-              List.map(TPat.binders_of(tp), ~f=b =>
-                switch (TPat.tyvar_of_utpat(b)) {
-                | Some(x) => Var(x) |> Typ.temp
-                | None => Unknown(Internal) |> Typ.temp
-                }
-              )
-            ) {
-            | [arg] => arg
-            | args => TypTuple(args) |> Typ.temp
-            };
-          let body =
-            Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
-          IdTagged.fast_copy(
-            DHExp.rep_id(e),
-            TypFun(tp, body, None) |> DHExp.fresh,
-          );
-        /* As above, it is no other form. */
-        | (Same | To(_), _) => None
-        }
+      switch (refinement, Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+      | (Same, _) => Some(e)
+      /* About to be applied (cast_function). */
+      | (To(_), Some(Arrow(_) | Poly(_))) => None
       /* A constructor without an argument is a value of the sum: it has what the
          two types say from here on. */
-      | (_, Same) => Some(e)
-      | (_, To(ty)) =>
+      | (To(ty), _) =>
         let (_, rewrap) = DHExp.unwrap(e);
         Some(Constructor(c, Some(Some(ty))) |> rewrap);
       };

@@ -280,6 +280,9 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
+      /* Whether this is what is applied: a constructor there is one, and
+         anywhere else a function (constructor_as_function). */
+      ~is_ap_head=false,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~segment: option(mod_segment)=None,
@@ -473,6 +476,7 @@ and uexp_to_info_map =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~is_ap_head=false,
         ~ancestors=ancestors_inclusive,
         ~fit=Agree,
         uexp: Exp.t,
@@ -483,6 +487,7 @@ and uexp_to_info_map =
       ~ctx,
       ~ana,
       ~is_in_filter,
+      ~is_ap_head,
       ~ancestors,
       ~probe_ids,
       ~fit,
@@ -1347,7 +1352,7 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~fit, ~ana, e, m);
+      let (e, e_elab, m) = go(~fit, ~ana, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -1358,7 +1363,7 @@ and uexp_to_info_map =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~fit, ~ana, e, m);
+      let (e, e_elab, m) = go(~fit, ~ana, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2544,6 +2549,9 @@ and uexp_to_info_map =
            for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let elab_term =
+          is_ap_head
+            ? elab_term : constructor_as_function(ctx, elab_term, syn_ty);
         add(
           ~elab_term,
           ~elab_syn_ty=syn_ty,
@@ -2628,7 +2636,8 @@ and uexp_to_info_map =
           | _ => None
           };
 
-        let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
+        let (fn, fn_elab, m) =
+          go(~ana=fn_ana(ctx, ana, fn), ~is_ap_head=true, fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -2651,8 +2660,13 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          /* A constructor holds its argument as it is. A function casts it by its
+             pattern. */
           let arg_elab =
-            ascribe_argument(ctx, arg_elab, arg.elab_syn_ty, ty_in);
+            Option.is_some(constructor_name(fn_elab))
+            && !Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
+              ? ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in))
+              : arg_elab;
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2682,7 +2696,7 @@ and uexp_to_info_map =
       }
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
-      let (fn, fn_elab, m) = go(~ana=typfn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=typfn_ana, ~is_ap_head=true, fn, m);
       let (_, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~ctx,
@@ -2737,6 +2751,9 @@ and uexp_to_info_map =
             );
           };
         };
+      let elab_term =
+        is_ap_head
+          ? elab_term : constructor_as_function(ctx, elab_term, elab_syn_ty);
       add(
         ~elab_term,
         ~elab_syn_ty,
@@ -2781,12 +2798,6 @@ and uexp_to_info_map =
         switch (MatchedTyp.args(ctx, ty_in, num_args)) {
         | Ok(ty_ins) =>
           let ((args_infos, args_elabs), m) = map_m_go(m, ty_ins, args);
-          let args_elabs =
-            List.map3_exn(
-              args_elabs, args_infos, ty_ins, ~f=(elab, arg: Info.exp, ty_in) =>
-              Exp.is_deferral(arg.user_term)
-                ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
-            );
           let arg_co_ctx =
             CoCtx.union(List.map(~f=Info.exp_co_ctx, args_infos));
           let arg_probe_targets =
@@ -4127,6 +4138,10 @@ and upat_to_info_map =
       /* Whether this pattern is the head of a constructor application
          pattern, i.e. the `C` of `C(p)`, possibly in parens. */
       ~is_ap_head: bool=false,
+      /* Whether ana says more than is known of the value, by what is written
+         beside this pattern. Only a variable takes the value for what ana says,
+         so it casts it, whatever stands around it. */
+      ~cast_variables: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       upat: Pat.t,
@@ -4242,6 +4257,7 @@ and upat_to_info_map =
         ~ana=ana,
         ~under_ascription=false,
         ~is_ap_head=false,
+        ~cast_variables=cast_variables,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -4254,6 +4270,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_ap_head,
+      ~cast_variables,
       ~probe_ids,
       ~warn_unused,
       upat,
@@ -4424,11 +4441,11 @@ and upat_to_info_map =
         );
       let ids = List.map(~f=Pat.rep_id, ps);
       let mode = MatchedTyp.list_tolerant(ctx, ana);
-      let analyze_at = mode =>
+      let analyze_at = (~cast_variables=cast_variables, mode) =>
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(~ctx, ~ana, ~duplicate_bindings, p, m),
+              go(~ctx, ~ana, ~duplicate_bindings, ~cast_variables, p, m),
           ~ctx,
           ps,
           List.map(ps, ~f=_ => mode),
@@ -4449,12 +4466,8 @@ and upat_to_info_map =
         Typ.meet_all(~empty=unknown, ctx, tys_first)
         |> Option.value(~default=mode);
       let (ctx, tys, cons, m, infos, ps_elabs) =
-        Typ.equal(refined_mode, mode) ? first : analyze_at(refined_mode);
-      /* What an element says of the others is not known of the values. */
-      let ps_elabs =
-        List.map(ps_elabs, ~f=p =>
-          ascribe_pat(ctx, p, ~of_=mode, refined_mode)
-        );
+        Typ.is_more_precise(ctx, mode, refined_mode)
+          ? first : analyze_at(~cast_variables=true, refined_mode);
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -4509,16 +4522,19 @@ and upat_to_info_map =
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. As in a
          list literal, the first pass is the answer where it refines nothing. */
+      let refines = !Typ.is_more_precise(ctx, inner_ty, refined_inner);
+      let cast_variables = cast_variables || refines;
       let (hd, hd_elab, m) =
-        Typ.equal(refined_inner, inner_ty)
-          ? first : go(~ctx, ~ana=refined_inner, hd, m);
+        refines
+          ? go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m) : first;
       let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
-      /* As in a list literal. */
-      let list = ty => List(ty) |> Typ.temp;
-      let hd_elab = ascribe_pat(ctx, hd_elab, ~of_=inner_ty, refined_inner);
-      let tl_elab =
-        ascribe_pat(ctx, tl_elab, ~of_=list(inner_ty), list(refined_inner));
+        go(
+          ~ctx=hd.ctx,
+          ~ana=List(refined_inner) |> Typ.fresh,
+          ~cast_variables,
+          tl,
+          m,
+        );
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
@@ -4565,6 +4581,9 @@ and upat_to_info_map =
           );
         }
         : add(
+            ~elab_term=
+              cast_variables && !Typ.is_unknown(ctx_typ)
+                ? ascribe_pat(ctx, upat, ctx_typ) : upat,
             ~rule_ty=unknown,
             ~marks=[],
             ~ctx=ctx_bound,
@@ -4604,7 +4623,8 @@ and upat_to_info_map =
     | TupLabel(label, p) =>
       let (labmode, val_mode) =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
-      let (p, _, m) = go(~ctx, ~ana=val_mode, ~duplicate_bindings, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana=val_mode, ~duplicate_bindings, p, m);
       let (lab_name, m) =
         switch (LabeledTupleStaticsHelpers.pat_label_position(label)) {
         | LabelName(name) =>
@@ -4676,6 +4696,7 @@ and upat_to_info_map =
           ~malformed_source=Pat(label),
         );
       add(
+        ~elab_term=TupLabel(label, p_elab) |> rewrap,
         ~rule_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,
@@ -5085,19 +5106,16 @@ and upat_to_info_map =
       };
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
-      let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
       /* Where ana does not say what the constructor holds, the value matched
-         need not hold what is said of it here, and it is cast. */
-      let arg_elab =
-        switch (
-          Option.bind(
-            ctr,
-            ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
-          )
-        ) {
-        | Some(_) => arg_elab
-        | None => ascribe_pat(ctx, arg_elab, ~of_=unknown, ty_in)
-        };
+         need not hold what is said of it here. */
+      let cast_variables =
+        cast_variables
+        || Option.bind(
+             ctr,
+             ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
+           )
+        |> Option.is_none;
+      let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, ~cast_variables, arg, m);
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =
@@ -5136,7 +5154,15 @@ and upat_to_info_map =
       let (ann_info, ann_ty, m) =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
-        go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
+        go(
+          ~ctx,
+          ~under_ascription=true,
+          /* The value is cast here. */
+          ~cast_variables=false,
+          ~ana=ann_ty,
+          p,
+          m,
+        );
       /* As for an ascribed expression: the mark goes on the part of the
          written type that does not fit what is expected. */
       let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
