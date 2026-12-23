@@ -5516,7 +5516,9 @@ and utyp_to_ty_and_info_map =
   /* Read as the type it stands for, folds looked through, as dev does
      (#2177); a signature stays one (see Typ.desugar_sig). */
   let ty =
-    Typ.desugar_sig(ctx, info.user_term) |> Typ.unbound_to_unknown(ctx);
+    Typ.desugar_sig(ctx, info.user_term)
+    |> Typ.unbound_to_unknown(ctx)
+    |> Typ.resolve_manifest_paths(ctx);
   (info, ty, m);
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name

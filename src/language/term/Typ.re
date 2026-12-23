@@ -1873,7 +1873,8 @@ and path_sig =
             | Ctx.TVarEntry({ name, _ })
                 when String.equal(TyVar.written(name), TyVar.written(n)) =>
               Some(false)
-            | VarEntry({ name, _ }) when String.equal(name, TyVar.written(n)) =>
+            | VarEntry({ name, _ })
+                when String.equal(name, TyVar.written(n)) =>
               Some(true)
             | TVarEntry(_)
             | VarEntry(_)
@@ -1886,19 +1887,23 @@ and path_sig =
         | Some({ typ, _ }) =>
           as_sig(~rec_counter, ctx, typ)
           |> Option.map(~f=items =>
-               (items, Some(Var(TyVar.of_written(TyVar.written(n))) |> temp))
+               (
+                 items,
+                 Some(Var(TyVar.of_written(TyVar.written(n))) |> temp),
+               )
              )
         | None => None
         };
       switch (Ctx.lookup_tvar(ctx, n)) {
-      | Some(_) when Option.is_some(Lazy.force(as_module)) && module_is_latest() =>
+      | Some(_)
+          when Option.is_some(Lazy.force(as_module)) && module_is_latest() =>
         module_root()
       | Some(Singleton(alias)) =>
         as_sig(~rec_counter, ctx, alias)
         |> Option.map(~f=items => (items, None))
       | Some(Abstract) => None
       | None => module_root()
-      }
+      };
     | ProdProjection(p, { term: Label(l), _ } as label) =>
       switch (path_sig(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some((items, Some(self))) =>
@@ -2068,6 +2073,27 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     Sig(List.rev(rev)) |> rewrap;
   };
 };
+
+/* A written type with each path to a manifest type member (`N.U` where N
+   has `type U = Int`) replaced by what it names where it is written, so a
+   module bound later under the same name does not capture it. Paths to
+   abstract members, and paths that do not resolve, stay as written. */
+let resolve_manifest_paths = (ctx: Ctx.t, ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty: t) =>
+        switch (ty.term) {
+        | ProdProjection(_) =>
+          let w = weak_head_normalize(ctx, ty);
+          switch (w.term) {
+          | ProdProjection(_)
+          | Unknown(_) => ty
+          | _ => w
+          };
+        | _ => continue(ty)
+        },
+    ty,
+  );
 
 /* A written type read as the type it stands for: projectors (folds and the
    like) are looked through. modules II: a signature stays a signature, so

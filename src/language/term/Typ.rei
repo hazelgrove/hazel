@@ -299,6 +299,7 @@ let normalize:
    preserving Parens and everything else. Use this instead of normalize when
    you need to desugar Sig types without stripping Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
+let resolve_manifest_paths: (Ctx.t, t) => t;
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
