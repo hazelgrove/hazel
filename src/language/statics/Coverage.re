@@ -280,8 +280,11 @@ module type UnseenPatternList = {
   let is_empty: t => bool;
 
   /* prepend the constructor to the unseen pattern list. Based on the constructor
-     amd the column type, the list will be modified in different ways.*/
-  let cons_ctr: (Ctr.t, Typ.t, t) => t;
+     amd the column type, the list will be modified in different ways.
+     Here and below, the `Ctr.all_ctrs` are those of the column type: the
+     caller has them, and listing them for each constructor of a large sum
+     is slow. */
+  let cons_ctr: (Ctr.t, Typ.t, Ctr.all_ctrs, t) => t;
 
   /* Adds a wildcard with the given status to the beginning of the list*/
   let cons_wild: t => t;
@@ -292,13 +295,13 @@ module type UnseenPatternList = {
   /*
    Generate and prepend the new item to the list based on the type of the column.
    */
-  let cons_from_type: (Seen.t, Typ.t, Ctr.t, t) => t;
+  let cons_from_type: (Seen.t, Typ.t, Ctr.all_ctrs, Ctr.t, t) => t;
 
   /*
    Generate's a type's "default" constructor and adds it to the beginning of thhe
    unseen pattern list.
    */
-  let cons_type_default: (Typ.t, Ctr.t, t) => t;
+  let cons_type_default: (Typ.t, Ctr.all_ctrs, Ctr.t, t) => t;
 
   /*The unseen list as a grammatical pattern*/
   let to_pat: t => Grammar.any_t(IdTagged.IdTag.t);
@@ -335,7 +338,8 @@ module UnseenPatternList: UnseenPatternList = {
   };
 
   /* Appends any Ctr to the beginning of the unseen pattern list*/
-  let cons_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) => {
+  let cons_ctr =
+      (ctr: Ctr.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs, unseen_pattern: t) => {
     let pat_list = unseen_pattern.pat;
 
     /* The column as `_`, in place of the constructor and its arguments. */
@@ -345,7 +349,7 @@ module UnseenPatternList: UnseenPatternList = {
     /* A pattern ascribed `?` can put any constructor in any column, so [ctr]
        may not be one of the column type's. */
     let may_belong =
-      switch (Ctr.all_ctrs_of_typ(col_type)) {
+      switch (all_ctrs) {
       | Finite(ctrs) => Ctr.Map.mem(ctrs, ctr)
       | Unknown => false
       // the literal types' cases below check the rest
@@ -498,10 +502,12 @@ module UnseenPatternList: UnseenPatternList = {
 
   /* Adds a constructor of [col_type] that the list was not found under, with
      wildcards for its arguments */
-  let cons_new_ctr = (ctr: Ctr.t, col_type: Typ.t, unseen_pattern: t) =>
+  let cons_new_ctr =
+      (ctr: Ctr.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs, unseen_pattern: t) =>
     cons_ctr(
       ctr,
       col_type,
+      all_ctrs,
       Fn.apply_n_times(~n=Ctr.num_args_of(ctr), cons_wild, unseen_pattern),
     );
 
@@ -512,6 +518,7 @@ module UnseenPatternList: UnseenPatternList = {
       (
         seen_in_col: Seen.t,
         col_type: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
         col_ctr: Ctr.t,
         unseen_pattern: t,
       )
@@ -522,19 +529,20 @@ module UnseenPatternList: UnseenPatternList = {
     | Sum(_)
     | Atom(Bool)
     | List(_) =>
-      switch (Ctr.all_ctrs_of_typ(col_type)) {
+      switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(rest)
-      | Finite(all_ctrs) =>
+      | Finite(ctrs) =>
         cons_new_ctr(
-          find_first_unseen_ctr(seen_in_col, all_ctrs),
+          find_first_unseen_ctr(seen_in_col, ctrs),
           col_type,
+          all_ctrs,
           rest,
         )
       }
     // these have one constructor, whose arguments hold what is unseen
     | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
+    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | Atom(Int)
     | Atom(Nat) =>
       let rec first_unused_bigint = n => {
@@ -543,28 +551,28 @@ module UnseenPatternList: UnseenPatternList = {
           ? first_unused_bigint(n + 1) : Ctr.of_int(Bigint.of_int(n));
       };
 
-      cons_ctr(first_unused_bigint(0), col_type, rest);
+      cons_ctr(first_unused_bigint(0), col_type, all_ctrs, rest);
     | Atom(SInt) =>
       let rec first_unused_sint = n => {
         Set.mem(seen_in_col.seen_sints, n)
           ? first_unused_sint(n + 1) : Ctr.of_sint(n);
       };
 
-      cons_ctr(first_unused_sint(0), col_type, rest);
+      cons_ctr(first_unused_sint(0), col_type, all_ctrs, rest);
     | Atom(Float) =>
       let rec first_unused_float = n => {
         Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
-      cons_ctr(first_unused_float(0.), col_type, rest);
+      cons_ctr(first_unused_float(0.), col_type, all_ctrs, rest);
     | Atom(String) =>
       let rec first_unused_str = n => {
         Set.mem(seen_in_col.seen_strings, n)
           ? first_unused_str(n ++ "*") : Ctr.of_string(n);
       };
 
-      cons_ctr(first_unused_str(""), col_type, rest);
+      cons_ctr(first_unused_str(""), col_type, all_ctrs, rest);
     | Unknown(_)
     | Rec(_)
     | Arrow(_)
@@ -586,20 +594,31 @@ module UnseenPatternList: UnseenPatternList = {
     };
   };
 
-  let cons_type_default = (col_type: Typ.t, col_ctr: Ctr.t, unseen_pattern: t) => {
+  let cons_type_default =
+      (
+        col_type: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
+        col_ctr: Ctr.t,
+        unseen_pattern: t,
+      ) => {
     let rest = drop_args(col_ctr, unseen_pattern);
 
     switch (col_type.term) {
     | Sum(_) =>
-      switch (Ctr.all_ctrs_of_typ(col_type)) {
+      switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(rest)
-      | Finite(all_ctrs) =>
-        cons_new_ctr(Ctr.Map.min_elt_exn(all_ctrs) |> fst, col_type, rest)
+      | Finite(ctrs) =>
+        cons_new_ctr(
+          Ctr.Map.min_elt_exn(ctrs) |> fst,
+          col_type,
+          all_ctrs,
+          rest,
+        )
       }
-    | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, rest)
+    | Atom(Bool) => cons_new_ctr(Ctr.false_ctr, col_type, all_ctrs, rest)
     | Prod(_)
-    | TupLabel(_) => cons_ctr(col_ctr, col_type, unseen_pattern)
+    | TupLabel(_) => cons_ctr(col_ctr, col_type, all_ctrs, unseen_pattern)
     | List(_)
     | Unknown(_)
     | Atom(Int | Nat | SInt | Float | String)
@@ -997,11 +1016,13 @@ module CheckMatrix: CheckMatrix = {
         ctr: Ctr.t,
         first_col_exhaustive: bool,
         first_col_ty: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
         seen_data: Seen.t,
       ) =>
     if (first_col_exhaustive) {
       UnseenPatternList.cons_type_default(
         first_col_ty,
+        all_ctrs,
         ctr,
         UnseenPatternList.empty,
       );
@@ -1009,6 +1030,7 @@ module CheckMatrix: CheckMatrix = {
       UnseenPatternList.cons_from_type(
         seen_data,
         first_col_ty,
+        all_ctrs,
         ctr,
         UnseenPatternList.empty,
       );
@@ -1018,6 +1040,7 @@ module CheckMatrix: CheckMatrix = {
       (
         ctr: Ctr.t,
         first_col_ty: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
         seen_data: Seen.t,
         is_still_exhaustive: bool,
         first_col_exhaustive: bool,
@@ -1034,6 +1057,7 @@ module CheckMatrix: CheckMatrix = {
       UnseenPatternList.cons_from_type(
         seen_data,
         first_col_ty,
+        all_ctrs,
         ctr,
         submatrix_unseen_pattern,
       );
@@ -1043,6 +1067,7 @@ module CheckMatrix: CheckMatrix = {
       // for the type
       UnseenPatternList.cons_type_default(
         first_col_ty,
+        all_ctrs,
         ctr,
         submatrix_unseen_pattern,
       );
@@ -1054,6 +1079,7 @@ module CheckMatrix: CheckMatrix = {
       UnseenPatternList.cons_ctr(
         ctr,
         first_col_ty,
+        all_ctrs,
         submatrix_unseen_pattern,
       );
     } else {
@@ -1112,6 +1138,7 @@ module CheckMatrix: CheckMatrix = {
                     ctr,
                     first_col_exhaustive,
                     first_col_ty,
+                    all_ctrs,
                     seen_data,
                   );
                 (is_exhaustive, unseen_pattern', redundant_rows);
@@ -1130,6 +1157,7 @@ module CheckMatrix: CheckMatrix = {
                   extend_unseen_pat(
                     ctr,
                     first_col_ty,
+                    all_ctrs,
                     seen_data,
                     is_still_exhaustive,
                     first_col_exhaustive,
