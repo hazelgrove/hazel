@@ -16,6 +16,15 @@ let edited = (~keep_id=true, ~at=`First, needle, repl, seg) =>
   | (_, false) => fail("no token " ++ needle)
   };
 
+/* the aliases a program's elaboration names: none, as elaboration writes its
+   types out. A name bound nowhere has no site */
+let named_aliases = (t: DefStatics.t): list(string) =>
+  Option.value_map(t.program_elab, ~default=[], ~f=elab =>
+    EmbeddedTypes.unresolved(elab)
+    |> List.filter(~f=x => Option.is_some(TyVar.site(x)))
+    |> List.map(~f=x => "the elaboration names " ++ TyVar.written(x))
+  );
+
 /* [term]: from the program's, for syntax that has no concrete form */
 let same_as_fresh =
     (~at=?, ~term=Fn.id, ~analyzed=?, src, needle, repl, errors, ()) => {
@@ -36,7 +45,8 @@ let same_as_fresh =
     "as from nothing",
     [],
     DefStaticsCheck.delta_diffs(~settings, ~prev=before, after)
-    @ DefStaticsCheck.divergences(~settings, after),
+    @ DefStaticsCheck.divergences(~settings, after)
+    @ named_aliases(after),
   );
 };
 
@@ -322,6 +332,15 @@ let edits = [
       (1, 1),
     ),
   ),
+  edit_case(
+    "a hidden type without the argument it takes",
+    same_as_fresh(
+      "fun (m : { type T(a); let x : T(Int) }) -> (m.x : m.T)",
+      "Int",
+      "Bool",
+      (1, 1),
+    ),
+  ),
   /* the answer "nothing" */
   edit_case(
     "a name bound where there was none",
@@ -540,15 +559,6 @@ let entries_differ = () => {
 /* === random sessions of edits === */
 
 exception Differs(string);
-
-/* the aliases a program's elaboration names: none, as elaboration writes its
-   types out. A name bound nowhere has no site */
-let named_aliases = (t: DefStatics.t): list(string) =>
-  Option.value_map(t.program_elab, ~default=[], ~f=elab =>
-    EmbeddedTypes.unresolved(elab)
-    |> List.filter(~f=x => Option.is_some(TyVar.site(x)))
-    |> List.map(~f=x => "the elaboration names " ++ TyVar.written(x))
-  );
 
 let session = (~edits, ~poison, seed): unit => {
   let r = Random.State.make([|seed|]);

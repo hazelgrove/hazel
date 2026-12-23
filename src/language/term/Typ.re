@@ -4016,8 +4016,9 @@ let rec forget_hidden = (ctx: Ctx.t, ty: t): t => {
               Sig.map_typ(forget_hidden(ctx), item)
             };
           Sig(Closed(ClosedSig.map(define, items))) |> rewrap;
-        | Unknown(_)
         | ProofOf(_) => ty
+        /* A hole keeps the type written there, so that is looked into. */
+        | Unknown(_)
         | Sig(Open(_))
         | Atom(_)
         | DrvQuoteTy(_)
