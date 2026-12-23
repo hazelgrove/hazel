@@ -156,28 +156,31 @@ module LetPatternLabels = {
       "A long chain of dots on an unknown",
       "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
-    /* 2782/F105: what a partial application leaves is given by position. */
-    marks(
-      "A label on an argument left by a partial application",
-      "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
-      ["Unexpected label a; no labels were expected"],
-    ),
-    marks(
-      "Also where the parameter has it",
-      "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
-      [
-        "Unexpected label a; no labels were expected",
-        "Unexpected label b; no labels were expected",
-      ],
-    ),
-    marks(
-      "Also where only one parameter is of unknown type",
-      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
-      ["Unexpected label b; no labels were expected"],
+    /* 2782/F80: what a partial application leaves keeps its labels. */
+    no_marks(
+      "The arguments left can be given by name",
+      "let f = fun (a=x : Int, b=y : Int) -> x - y in f(_, _)(b=3, a=10)",
     ),
     no_marks(
-      "And without labels there is none",
+      "And by place, in the function's order",
       "let f = fun (a=x, b=y) -> x - y in f(b=_, a=_)(10, 3)",
+    ),
+    no_marks(
+      "A parameter of unknown type takes any label, as in a full application",
+      "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
+    ),
+    marks(
+      "A deferral's label names what is left of a function without labels",
+      "let f = fun (x, y) -> x in f(a=_, b=_)(_=1, b=2)",
+      ["Missing label a; expecting labels a, b"],
+    ),
+    marks(
+      "A name that was given already is not left",
+      "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> x in f(_, b=1, _)(a=1, b=2)",
+      [
+        "Missing label c; expecting labels a, c",
+        "Unexpected label b; expecting labels a, c",
+      ],
     ),
     /* A partial application's single argument misfits as a full one's does. */
     marks(

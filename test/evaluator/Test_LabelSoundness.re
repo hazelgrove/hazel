@@ -159,8 +159,8 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
 /* Whether a value of type `?` turned out not to have what is asked of it: a
    projection is left, whose label it has not, a builtin's call on what is no
    pair or no tuple, or a partial application's on what is not the arguments
-   left. Labels on those are an error where the type is known, so they count
-   only `if_unknown`. */
+   left. A label on those that does not fit, if only a `_`, is an error where the
+   type is known, so it counts only `if_unknown`. */
 let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
   let entries = (d: Exp.t) =>
     switch (Exp.strip_wrappers(d).term) {
@@ -194,7 +194,10 @@ let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
             | Tuple(es) when List.length(es) == left =>
               if (if_unknown
                   && List.exists(es, ~f=e =>
-                       Option.is_none(TupleEntry.unlabeled_value(e))
+                       switch (e) {
+                       | Grammar.Labeled(_) => true
+                       | Unlabeled(_) => false
+                       }
                      )) {
                 found := true;
               }

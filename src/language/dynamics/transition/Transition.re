@@ -897,15 +897,29 @@ module Transition = (EV: EV_MODE) => {
               [filled, ...fill(deferred, args)];
             | ([entry, ...deferred], _) => [entry, ...fill(deferred, args)]
             };
-          /* A deferral's arguments are unlabeled, as statics types them; a
-             labeled argument fills no deferral */
-          let unlabeled = arg =>
-            switch (TupleEntry.label_status(arg)) {
-            | NoLabel => true
-            | Named(_)
-            | UnknownLabel => false
+          /* The arguments go to the deferrals as a cast puts entries at a type:
+             in place if their labels fit, or else in the order of the names,
+             where those alone decide it. */
+          let deferrals = List.filter(~f=is_deferral, d4s);
+          let args_in_order =
+            switch (
+              TupleEntry.line_up_all(
+                List.map(deferrals, ~f=TupleEntry.term_claim),
+                List.map(args, ~f=TupleEntry.term_claim),
+              )
+            ) {
+            | Fit(_) => Some(args)
+            | MayFit(_) => None
+            | Misfit =>
+              TupleEntry.in_order_of_names(
+                ~place=TupleEntry.term_claim,
+                ~entry=TupleEntry.term_claim,
+                deferrals,
+                args,
+              )
             };
-          if (List.for_all(~f=unlabeled, args)) {
+          switch (args_in_order) {
+          | Some(args) =>
             let new_args = fill(d4s, args);
             Step({
               expr:
@@ -929,8 +943,7 @@ module Transition = (EV: EV_MODE) => {
               kind: DeferredAp,
               is_value: false,
             });
-          } else {
-            Indet;
+          | None => Indet
           };
         };
       };

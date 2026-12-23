@@ -1806,21 +1806,36 @@ and uexp_to_info_map =
               SubexpProbeTargets.union_all(
                 List.map(~f=Info.exp_probe_targets, args_infos),
               );
+            /* The arguments left are the function's entries for them, labels
+               and all, so they can be given by name, or by place in the
+               function's order. Where the function's type leaves a label
+               open, a deferral's own is the name. A single argument left is a
+               value by itself. */
+            let left =
+              List.zip_exn(fields, args)
+              |> List.filter(~f=((_, arg)) =>
+                   Exp.is_deferral(TupleEntry.value(arg))
+                 )
+              |> List.map(~f=((field, arg)) =>
+                   switch (
+                     TupleEntry.line_up(
+                       Typ.label_claim(field),
+                       TupleEntry.term_claim(arg),
+                     )
+                   ) {
+                   | Agree(slot)
+                   | NotKnownYet(slot) =>
+                     TupleEntry.with_slot(slot, TupleEntry.value(field))
+                   /* marked below */
+                   | Differ => field
+                   }
+                 );
             let ty_in' =
-              List.zip_exn(ty_ins, arg_values)
-              |> List.filter(~f=((_, e)) => Exp.is_deferral(e))
-              |> List.map(~f=fst)
-              /* The evaluator takes the arguments left by position, so none
-                 of them takes a label, also where its type is `?`. */
-              |> (
-                fun
-                | [x] => x
-                | xs =>
-                  Prod(
-                    List.map(xs, ~f=x => Typ.closed_if(true, Unlabeled(x))),
-                  )
-                  |> Typ.temp
-              );
+              switch (left) {
+              | [field] => TupleEntry.value(field)
+              | []
+              | [_, _, ..._] => Prod(left) |> Typ.temp
+              };
             /* An argument whose label cannot be its field's, such as an
                explicit _ at a labeled field, misfits the input type as it
                would in a tuple. A label already marked unexpected is not
