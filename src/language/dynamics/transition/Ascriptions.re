@@ -25,7 +25,7 @@ open Util.OptUtil.Syntax;
    anything downstream that keeps values by identity. Only a recursive
    push (transition_multiple) can give a part back unchanged; a stepwise
    one wraps each part in a new ascription. */
-let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
+let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
 /* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
@@ -72,6 +72,108 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
+   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
+   whose type it did not know is lifted here, by the same rule
+   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
+   may yet be, the field itself, or that only has the wrong label for it. A
+   term that is no value yet, such as a call or a hole, may still turn out to
+   be the tuple, so it waits. */
+let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple([entry]) =>
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.value_claim(entry),
+      )
+    && !
+         LabeledTupleStaticsHelpers.is_no_tuple(
+           Ctx.empty,
+           TupleEntry.value(field),
+         )
+  | Tuple([] | [_, _, ..._])
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  | LabelLit(_)
+  | DrvQuote(_)
+  | ProofObject(_)
+  | DeferredAp(_) => true
+  /* A meta constructor stands for any term (Equality) */
+  | Constructor(name, _)
+  | Ap(_, { term: Constructor(name, _), _ }, _) =>
+    !String.is_prefix(name, ~prefix="$")
+  /* a function's closure goes into the tuple whole */
+  | Closure(_, d)
+  /* so does one that has its own type, as a partial application has */
+  | Asc(d, { term: Arrow(_), _ }) => is_value_of_field(field, d)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
+let rec input_type = (fn: DHExp.t): option(Typ.t) =>
+  switch (DHExp.term_of(fn)) {
+  | Closure(_, fn) => input_type(fn)
+  | Fun(_, _, ty, _) => ty
+  /* Nothing else has its own type with it. */
+  | _ => None
+  };
+
+/* The argument `d` of a call that is stuck, cast to what `fn` takes, if that
+   has a label that d lacks: the cast puts a value into a tuple of one label, and
+   else it fails and shows the labels. Not a second cast, nor one for a tuple of
+   one entry, which only has another label. */
+let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
+  let* has =
+    switch (DHExp.term_of(d)) {
+    | Asc(_)
+    | Tuple([_]) => None
+    /* The call waits for that label. */
+    | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
+    | Tuple(es) => Some(List.filter_map(es, ~f=TupleEntry.known_label_name))
+    /* no tuple yet */
+    | _ => Some([])
+    };
+  let* ty = input_type(fn);
+  let* asked = LabeledTupleStaticsHelpers.labels_of_ana(Ctx.empty, ty);
+  List.for_all(asked, ~f=List.mem(has, ~equal=String.equal))
+    ? None : Some(Asc(d, ty) |> DHExp.fresh);
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -84,21 +186,57 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = Typ.unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    /* At the type as written, as in statics: a recursive type that unrolls to
+       such a tuple would lift without end. The tuple is new, and the value
+       keeps its id as the entry's. */
+    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
+        when
+          Option.is_some(
+            LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, t),
+          )
+          && is_value_of_field(field, e) =>
+      Some(
+        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
+        |> DHExp.fresh,
+      )
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
-      let* t' = Typ.unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+      let* t'_unrolled = Typ.unroll(t');
+      /* The inner one may be stuck on a label hole, and the outer one must not
+         undo that. The types meet as they are written, as two recursive ones
+         meet at a recursive one. Two that are the same are one, also with a
+         label hole. */
+      let* met =
+        Typ.fast_equal(t, t')
+          ? Some(t) : Typ.meet(~labels_known=true, Ctx.empty, t, t');
+      /* Nor may it undo that no value is lifted at a recursive type (below).
+         At what the two meet at, one would be, so the inner one goes first:
+         the outer one is for the tuple it gives, or waits as long as it is
+         stuck. */
+      let is_lifted_at = ty =>
+        Option.is_some(
+          LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
+        );
+      !phys_equal(t'_unrolled, t') && is_lifted_at(met)
+        ? transition(~recursive, e)
+          |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+        : Some(
+            recur(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Asc(e', met) |> DHExp.fresh,
+              ),
+            ),
+          );
     | (_, Parens(t)) =>
-      /* An impossible case: types are normalized before they come to
-         transitions. e as it is, not a fresh copy: its id is kept, as
-         everywhere here, and an e that already has the type comes back
-         as itself. */
+      /* Of a normalized type only an entry's `(?)` has parentheses. e as it
+         is, not a fresh copy: its id is kept, as everywhere here, and an e
+         that already has the type comes back as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
-    | (Closure(ce, d), t) =>
-      transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
+    /* At the type as written too: unrolled, the function would be put into a
+       tuple here, inside the closure, where nothing finds the tuple. */
+    | (Closure(ce, d), _) =>
+      transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
@@ -109,29 +247,47 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
-      Some(recur(Asc(inner, t) |> DHExp.fresh))
-    | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
-      // TODO Figure out what to do if the labels don't match
-      let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
-      phys_equal(inner', inner)
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              TupLabel(l, inner') |> DHExp.fresh,
-            ),
-          );
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
+      /* Labels that do not fit leave the ascription stuck, as a size mismatch
+         does. So does a label not known yet: filling it in could make them
+         differ, and a cast that goes through must still go through once its
+         holes are filled. An entry without a label gets none here: the type
+         gives its labels only to a tuple that is written out, in statics.
+         Entries whose names are those of the type in another order are put
+         in its order. */
+      let* arranged =
+        switch (
+          TupleEntry.line_up_all(
+            List.map(es, ~f=TupleEntry.value_claim),
+            List.map(tys, ~f=Typ.label_claim),
+          )
+        ) {
+        | Fit(_) => Some(es)
+        | MayFit(_) => None
+        | Misfit =>
+          TupleEntry.in_order_of_names(
+            ~place=Typ.label_claim,
+            ~entry=TupleEntry.value_claim,
+            tys,
+            es,
+          )
+        };
       let es' =
-        List.map2_exn(es, tys, ~f=(e, ty) =>
-          recur(Asc(e, ty) |> DHExp.fresh)
+        List.map2_exn(arranged, tys, ~f=(entry, ty) =>
+          TupleEntry.map(
+            v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
+            entry,
+          )
         );
-      unchanged(es, es')
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
-          );
+      Some(
+        unchanged(arranged, es)
+        && unchanged(
+             List.map(~f=TupleEntry.value, es),
+             List.map(~f=TupleEntry.value, es'),
+           )
+          ? e
+          : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+      );
     | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
       switch (value, typ) {
@@ -148,6 +304,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (SInt(_), _)
       | (Bool(_), _) => None
       }
+    | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     | (ListLit(ds), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
@@ -333,8 +490,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Undefined, _)
     | (Invalid(_), _)
     | (MultiHole(_), _)
-    | (Label(_), _)
-    | (ExplicitNonlabel, _)
     | (Var(_), _)
     | (Ap(_), _)
     | (DeferredAp(_), _)
@@ -344,9 +499,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ListConcat(_), _) => None
     // These are handled above and must have the wrong type
     | (Atom(_), _)
+    | (LabelLit(_), _)
     | (DrvQuote(_), _)
     | (ListLit(_), _)
-    | (TupLabel(_), _)
     | (Tuple(_), _)
     | (Fun(_), _)
     | (TypFun(_), _)

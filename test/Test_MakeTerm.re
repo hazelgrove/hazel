@@ -39,6 +39,76 @@ let tests =
     "MakeTerm",
     Exp.[
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
+      /* Text over 100 characters is parsed in pieces split at whitespace; a
+         split must not separate a type's `...` from its operand. */
+      test_case("A long ascription parses as a short one does", `Quick, () =>
+        List.iter(
+          ~f=
+            n => {
+              let text = String.make(n, 'y') ++ " : (a=Int) ... B";
+              exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
+            },
+          List.range(80, 101),
+        )
+      ),
+      /* Test_ParserPieces finds wrong splits, but not that text is split too
+         late or not at all, which is only slow. The bar is the split. */
+      test_case("Where long text is split", `Quick, () =>
+        List.iter(
+          ~f=
+            text => {
+              let print =
+                Haz3lcore.Printer.of_segment(
+                  ~holes="",
+                  ~concave_holes="",
+                  ~refractors=[],
+                );
+              let typed =
+                String.substr_replace_all(text, ~pattern="|", ~with_="");
+              let z =
+                Option.value_exn(
+                  Haz3lcore.Parser.to_zipper(~root=Exp, typed),
+                );
+              check(
+                Alcotest.string,
+                text,
+                text,
+                switch (Haz3lcore.Parser.split_settled(~root=Exp, z)) {
+                | None => print(Haz3lcore.Zipper.unselect_and_zip(z))
+                | Some((settled, z)) =>
+                  print(settled)
+                  ++ "|"
+                  ++ print(Haz3lcore.Zipper.unselect_and_zip(z))
+                },
+              );
+            },
+          [
+            /* after a tile that expects an operand */
+            "let a = 1 in| ",
+            "let a = 1 in # comment #| ",
+            "a + |^^fold(b) ",
+            "^^fold(a) |^^fold(b) ",
+            "a : ^^fold(b) ^^fold(c) ",
+            /* before the last operand */
+            "f (1) |f (1) ",
+            "a; |1 ",
+            "a; |b c ",
+            /* but not before a name that an `=` can still follow, if only at
+               the start of a text would that make it a label */
+            "a; ",
+            "a; b ",
+            "a |b c ",
+            "a; |b + c ",
+            "a, |b ",
+            /* not inside what is not complete, */
+            "a;| (b; c; ",
+            "a;| let b = c; ",
+            /* nor where a type can follow */
+            "a : b c ",
+            "a; |b : (c) ... d ",
+          ],
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
@@ -125,7 +195,7 @@ let tests =
           let_(
             Pat.asc(
               Pat.var("x"),
-              Typ.(parens(prod([tup_label(label("l"), string())]))),
+              Typ.(parens(prod_entries([labeled("l", string())]))),
             ),
             parens(string("a")),
             var("x"),
@@ -137,12 +207,12 @@ let tests =
         exp_check(
           let_(
             Pat.var("x"),
-            parens(tuple([tup_label(label("l"), int(32))])),
+            parens(tuple_entries([labeled("l", int(32))])),
             let_(
               Pat.(
                 asc(
                   var("y"),
-                  Typ.(parens(prod([tup_label(label("l"), int())]))),
+                  Typ.(parens(prod_entries([labeled("l", int())]))),
                 )
               ),
               var("x"),
@@ -156,9 +226,9 @@ let tests =
       test_case("Multiple labels tuple", `Quick, () =>
         exp_check(
           parens(
-            tuple([
-              tup_label(label("l"), int(32)),
-              tup_label(label("l2"), string("")),
+            tuple_entries([
+              labeled("l", int(32)),
+              labeled("l2", string("")),
             ]),
           ),
           {|(l=32, l2="")|},
@@ -172,18 +242,18 @@ let tests =
                 var("x"),
                 Typ.(
                   parens(
-                    prod([
-                      tup_label(label("l"), int()),
-                      tup_label(label("l2"), string()),
+                    prod_entries([
+                      labeled("l", int()),
+                      labeled("l2", string()),
                     ]),
                   )
                 ),
               )
             ),
             parens(
-              tuple([
-                tup_label(label("l"), int(32)),
-                tup_label(label("l2"), string("")),
+              tuple_entries([
+                labeled("l", int(32)),
+                labeled("l2", string("")),
               ]),
             ),
             var("x"),
@@ -193,36 +263,33 @@ let tests =
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple([tup_label(label("l"), int(32))]), int(1)]),
+          list_lit([tuple_entries([labeled("l", int(32))]), int(1)]),
           {|[l=32, 1]|},
         )
       }),
       test_case("Malformed label in singleton tuple", `Quick, () =>
         exp_check(
-          parens(tuple([tup_label(multi_hole([Exp(int(1))]), int(3))])),
+          parens(tuple_entries([labeled'(Label.invalid("1"), int(3))])),
           "(1=3)",
         )
       ),
       test_case("Quoted label in tuple", `Quick, () =>
-        exp_check(tuple([tup_label(label("a"), int(3))]), "(`a`=3)")
+        exp_check(tuple_entries([labeled("a", int(3))]), "(`a`=3)")
       ),
       test_case("Quoted label in projection", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "?.`a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "?.`a`")
       ),
       test_case(
         "Quoted label with non-alpha characters",
         `Quick,
         () => {
-          exp_check(dot(empty_hole(), label("a-b_c")), "?.`a-b_c`");
+          exp_check(dot(empty_hole(), Label.label("a-b_c")), "?.`a-b_c`");
           exp_check(
-            tuple([
-              tup_label(label(" "), int(1)),
-              tup_label(label(""), int(2)),
-            ]),
+            tuple_entries([labeled(" ", int(1)), labeled("", int(2))]),
             "(` `=1, ``=2)",
           );
           exp_check(
-            tuple([tup_label(label("multi word label"), int(1))]),
+            tuple_entries([labeled("multi word label", int(1))]),
             "(`multi word label`=1)",
           );
         },
@@ -240,7 +307,7 @@ let tests =
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
           fn(
-            Pat.(tuple([tup_label(label("a"), empty_hole())])),
+            Pat.(tuple_entries([labeled("a", empty_hole())])),
             empty_hole(),
             None,
             None,
@@ -252,14 +319,14 @@ let tests =
         exp_check(
           ty_alias(
             TPat.var("t"),
-            Typ.(prod([tup_label(label("a"), Typ.int())])),
+            Typ.(prod_entries([labeled("a", Typ.int())])),
             empty_hole(),
           ),
           {|type t = (`a`=Int) in ?|},
         )
       ),
       test_case("Dot projection with Quoted label", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "? . `a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "? . `a`")
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
@@ -269,7 +336,7 @@ let tests =
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label("l"), list_lit([])]),
+            tuple([label_lit("l"), list_lit([])]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -289,11 +356,8 @@ let tests =
             empty_hole(),
             Typ.(
               prod_extension(
-                prod([tup_label(label("a"), int()), string()]),
-                prod([
-                  tup_label(label("b"), int()),
-                  tup_label(label("c"), float()),
-                ]),
+                prod_entries([labeled("a", int()), Unlabeled(string())]),
+                prod_entries([labeled("b", int()), labeled("c", float())]),
               )
             ),
           ),
@@ -302,16 +366,16 @@ let tests =
       ),
       test_case("Singleton unlabeled tuple", `Quick, () =>
         exp_check(
-          tuple([tup_label(explicit_non_label(), int(1))]),
+          tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
           "(_ = 1)",
         )
       ),
       test_case("Multiple unlabeled tuple entries", `Quick, () =>
         exp_check(
-          tuple([
-            tup_label(explicit_non_label(), int(1)),
-            tup_label(explicit_non_label(), int(2)),
-            tup_label(explicit_non_label(), int(3)),
+          tuple_entries([
+            labeled'(Label.explicit_non_label(), int(1)),
+            labeled'(Label.explicit_non_label(), int(2)),
+            labeled'(Label.explicit_non_label(), int(3)),
           ]),
           "(_ = 1, _ = 2, _ = 3)",
         )
@@ -320,7 +384,9 @@ let tests =
         exp_check(
           asc(
             empty_hole(),
-            Typ.(prod([tup_label(explicit_non_label(), int())])),
+            Typ.(
+              prod_entries([labeled'(Label.explicit_non_label(), int())])
+            ),
           ),
           "? : (_=Int)",
         )
@@ -328,8 +394,12 @@ let tests =
       test_case("Explicit unlabeled in pattern", `Quick, () =>
         exp_check(
           let_(
-            Pat.(tuple([tup_label(explicit_non_label(), var("x"))])),
-            tuple([tup_label(explicit_non_label(), int(1))]),
+            Pat.(
+              tuple_entries([
+                labeled'(Label.explicit_non_label(), var("x")),
+              ])
+            ),
+            tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
             var("x"),
           ),
           {|let (_=x) = (_=1) in x|},
@@ -365,7 +435,10 @@ let tests =
       ),
       test_case("Module dot access", `Quick, () =>
         exp_check(
-          dot(module_([Mod.mod_let(Pat.var("x"), int(1))]), label("x")),
+          dot(
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            Label.label("x"),
+          ),
           {|{ let x = 1 }.x|},
         )
       ),
@@ -388,7 +461,7 @@ let tests =
           module_exp(
             MPat.var("M"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(constructor("M", None), label("x")),
+            dot(constructor("M", None), Label.label("x")),
           ),
           {|module M = { let x = 1 } in M.x|},
         )
@@ -398,7 +471,7 @@ let tests =
           module_exp(
             MPat.var("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(var("m"), label("x")),
+            dot(var("m"), Label.label("x")),
           ),
           {|module m = { let x = 1 } in m.x|},
         )

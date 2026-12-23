@@ -239,7 +239,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
+          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
         )
       ),
       test_case(
@@ -278,6 +278,47 @@ let tests = [
       ),
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint label errors",
+    [
+      test_case("a projected label missing from the tuple", `Quick, () =>
+        check_has("(a=1, b=2).c", "Label not found")
+      ),
+      test_case("a label used twice in one tuple", `Quick, () =>
+        check_has("(a=1, a=2)", "Duplicate label")
+      ),
+      test_case("a type where a type label belongs", `Quick, () =>
+        check_has("let t : (Int -> Bool = Int) = ? in t", "Invalid label")
+      ),
+      /* MakeTerm gives a label one term at most, which owns the label's
+         tiles, so the label's own message is checked on its info */
+      test_case(
+        "several terms where a label belongs",
+        `Quick,
+        () => {
+          let l =
+            IdTagged.FreshGrammar.(
+              Label.multi_hole([Exp(Exp.var("a")), Exp(Exp.var("b"))])
+            );
+          let info =
+            Info.InfoLabel({
+              user_term: l,
+              cls: Label(Label.cls_of_term(l.term)),
+              ctx: Builtins.ctx_init(Some(Operators.default_mode)),
+              ancestors: [],
+              marks: [IsMulti],
+              dot_labels: [],
+            });
+          check(
+            string,
+            "message",
+            "Expected a single label",
+            ErrorPrint.string_of_marks(info, [IsMulti]),
+          );
+        },
       ),
     ],
   ),

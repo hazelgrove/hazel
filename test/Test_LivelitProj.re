@@ -61,6 +61,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoMod(_))
   | Some(InfoSig(_))
   | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
   | Some(Secondary(_))
   | None => failwith("no expression statics at the projector")
   };
@@ -94,6 +95,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | Sig(_)
   | MPat(_)
   | Drv(_)
+  | Label(_)
   | Any () => None
   };
 
