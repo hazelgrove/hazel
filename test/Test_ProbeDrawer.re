@@ -183,25 +183,29 @@ let shift_key =
     Ui_effect.Ignore;
   };
   let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
-  view(~local, ~parent, info, model).below
-  |> Option.value_exn
-  |> H.unsafe_convert_exn
-  |> H.select_first_exn(~selector=".live-offside")
-  |> H.trigger(
-       ~event_name="onkeydown",
-       ~extra_fields=[
-         ("key", js(Js_of_ocaml.Js.string(key))),
-         ("code", js(Js_of_ocaml.Js.string(""))),
-         ("preventDefault", ignore),
-         ("stopPropagation", ignore),
-         ...List.Assoc.add(
-              no_modifiers,
-              ~equal=String.equal,
-              "shiftKey",
-              js(Js_of_ocaml.Js._true),
-            ),
-       ],
-     );
+  let probe =
+    view(~local, ~parent, info, model).below
+    |> Option.value_exn
+    |> H.unsafe_convert_exn
+    |> H.select_first_exn(~selector=".live-offside");
+  /* the view has made the effect of a focus */
+  others := [];
+  H.trigger(
+    probe,
+    ~event_name="onkeydown",
+    ~extra_fields=[
+      ("key", js(Js_of_ocaml.Js.string(key))),
+      ("code", js(Js_of_ocaml.Js.string(""))),
+      ("preventDefault", ignore),
+      ("stopPropagation", ignore),
+      ...List.Assoc.add(
+           no_modifiers,
+           ~equal=String.equal,
+           "shiftKey",
+           js(Js_of_ocaml.Js._true),
+         ),
+    ],
+  );
   (actions^, others^);
 };
 
@@ -1244,6 +1248,30 @@ let tests = (
             rich_off: true,
           },
           [hand(10)],
+        );
+      },
+    ),
+    test_case(
+      "Shift+Esc resets the probe and the focus at once",
+      `Quick,
+      () => {
+        let info = probe([table(1)]);
+        let model = model_of("drawer") |> update(info, SetFold("0", true));
+        let (actions, others) = shift_key("Escape", info, model);
+        check(int, "nothing by itself", 0, List.length(actions));
+        check(
+          list(string),
+          "one change",
+          [
+            model_of("drawer") |> ProbeProj.M.sexp_of_model |> Sexp.to_string,
+          ],
+          List.map(
+            others,
+            ~f=
+              fun
+              | ResetModel(model) => model
+              | _ => "another action",
+          ),
         );
       },
     ),

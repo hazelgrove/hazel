@@ -287,6 +287,42 @@ let go =
         }
       : Some((z.selection.focus, z));
 
+  let set_model =
+      (idx: int, kind: ProjectorCore.Kind.t, new_model: string)
+      : result(Zipper.t, Action.Failure.t) =>
+    switch (idx_to_id(kind, idx)) {
+    | None => Error(Cant_project)
+    | Some(id) =>
+      Ok(
+        if (ProjectorCore.Kind.is_refractor(kind)) {
+          /* Refractor model lives in either `manuals` (user-placed) or
+           * `multis.ephemerals` (auto-rebuilt from `multis.ids`).
+           * Zipper.update_refractor handles both stores. */
+          Zipper.update_refractor(
+            id,
+            fun
+            | Some(entry: Refractors.entry) =>
+              Some({
+                ...entry,
+                model: new_model,
+              })
+            | None => None,
+            z,
+          );
+        } else {
+          update(
+            pr =>
+              {
+                ...pr,
+                model: new_model,
+              },
+            id,
+            z,
+          );
+        },
+      )
+    };
+
   let set_indicated =
       (z: Zipper.t, kind: ProjectorCore.Kind.t): option(Zipper.t) => {
     /* If not projected, project. If already same kind, remove. If other kind, change.
@@ -453,39 +489,7 @@ let go =
         );
       };
     }
-  | SetModel(idx, kind, new_model, _) =>
-    switch (idx_to_id(kind, idx)) {
-    | None => Error(Cant_project)
-    | Some(id) =>
-      Ok(
-        if (ProjectorCore.Kind.is_refractor(kind)) {
-          /* Refractor model lives in either `manuals` (user-placed) or
-           * `multis.ephemerals` (auto-rebuilt from `multis.ids`).
-           * Zipper.update_refractor handles both stores. */
-          Zipper.update_refractor(
-            id,
-            fun
-            | Some(entry: Refractors.entry) =>
-              Some({
-                ...entry,
-                model: new_model,
-              })
-            | None => None,
-            z,
-          );
-        } else {
-          update(
-            pr =>
-              {
-                ...pr,
-                model: new_model,
-              },
-            id,
-            z,
-          );
-        },
-      )
-    }
+  | SetModel(idx, kind, new_model, _) => set_model(idx, kind, new_model)
   | Focus(idx, kind, d) =>
     switch (idx_to_id(kind, idx)) {
     | None => Error(Cant_project)
@@ -543,6 +547,9 @@ let go =
     | None => Error(Cant_project)
     }
   | SampleFocus(a) => Ok(SampleFocusPerform.go(z, a))
+  | ResetModel(idx, kind, new_model) =>
+    set_model(idx, kind, new_model)
+    |> Result.map(~f=SampleFocusPerform.go(_, Action.Reset))
   };
 };
 

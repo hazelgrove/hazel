@@ -180,8 +180,10 @@ let drag = (m, size, sizes) =>
 
 /* What Shift+Esc on a probe does. */
 let shift_escape = (m: History.Model.t): History.Model.t => {
-  let m = apply(m, probe_local(m, ResetSettings));
-  apply(m, focus_action(Reset));
+  let model =
+    Haz3lcore.ProbeProj.(sexp_of_probe_model(reset(probe(m))))
+    |> Sexplib.Sexp.to_string;
+  apply(m, Globals(ActiveEditor(Project(ResetModel(0, Probe, model)))));
 };
 
 /* What a key or a click does to a probe. */
@@ -248,6 +250,7 @@ let gen_step: QCheck.Gen.t(step) = {
       (1, map2((k, n) => Do(ShowItems(k, n)), key, 1 -- 3)),
       (1, return(Do(ToggleAutoRich))),
       (2, return(Pin)),
+      (2, return(ShiftEscape)),
     ]);
   let held = size =>
     oneof_weighted([
@@ -887,7 +890,7 @@ let tests = (
         let n = undo_len(m1);
         let m2 = apply(m1, probe_local(m1, ChangeLength(0, 40)));
         let m3 = apply(m2, probe_local(m2, ToggleWindowMode));
-        let m4 = apply(m3, probe_local(m3, ResetSettings));
+        let m4 = shift_escape(m3);
         check(int, "pushed nothing", n, undo_len(m4));
       },
     ),
@@ -897,9 +900,7 @@ let tests = (
       () => {
         let m1 = with_probe();
         let m2 = apply(m1, pin);
-        /* the Shift+Esc handler's two dispatches */
-        let m3 = apply(m2, probe_local(m2, ResetSettings));
-        let m4 = apply(m3, focus_action(Reset));
+        let m4 = shift_escape(m2);
         check(bool, "unpinned", false, pinned(m4));
         check(int, "one step", undo_len(m2) + 1, undo_len(m4));
         check(bool, "one undo re-pins", true, pinned(apply(m4, undo)));
@@ -1136,7 +1137,7 @@ let tests = (
           (Some(12), 0),
           (probe(u).drawer_rows, List.length(probe(u).folds)),
         );
-        let reset = apply(m3, probe_local(m3, ResetSettings));
+        let reset = shift_escape(m3);
         check_sizes("Shift+Escape", (None, None, []), sizes(reset));
         check_sizes("undone", sizes(m3), sizes(apply(reset, undo)));
       },

@@ -79,6 +79,8 @@ type project =
   /* Set serialized model (projector or refractor), as part of a drag
      (DragStep) or by itself */
   | SetModel(int, ProjectorCore.Kind.t, string, option(Id.t))
+  /* The same, and resets the sample focus with it: one change, for undo */
+  | ResetModel(int, ProjectorCore.Kind.t, string)
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
@@ -243,6 +245,7 @@ let is_edit: t => bool =
     | JoinTextLines(_)
     | RemoveIndicated => true
     | SetModel(_)
+    | ResetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
      * changes via map reference equality, keeping the statics recompute
      * out of continuous actions like slider drags. */
@@ -279,6 +282,7 @@ let is_historic: t => bool =
     switch (p) {
     | SetSyntax(_)
     | SetModel(_)
+    | ResetModel(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
@@ -324,6 +328,7 @@ let should_animate: t => bool =
     switch (p) {
     | SetSyntax(_)
     | SetModel(_)
+    | ResetModel(_)
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)

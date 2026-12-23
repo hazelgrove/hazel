@@ -105,8 +105,7 @@ type action =
      the default, and for a sample the drawer's */
   | SetDrawerRows(option(int))
   | SetDrawerWidth(option(int))
-  | SetSampleWidth(int, option(int))
-  | ResetSettings;
+  | SetSampleWidth(int, option(int));
 
 type sample_display =
   | Inline
@@ -1925,6 +1924,20 @@ let num_samples_view = (~count: int) => {
 let count_badge_nodes = (~count: int) =>
   count > 1 ? [num_samples_view(~count)] : [];
 
+/* What Shift+Esc leaves of a probe's model; also the settings of all probes. */
+let reset = (model: probe_model): probe_model => {
+  Settings.reset_mode();
+  SampleLength.reset();
+  {
+    ...model,
+    folds: init_probe_model.folds,
+    shown: init_probe_model.shown,
+    drawer_rows: init_probe_model.drawer_rows,
+    drawer_width: init_probe_model.drawer_width,
+    sample_widths: init_probe_model.sample_widths,
+  };
+};
+
 let round_up = (ctx: probe_ctx, sample): int => {
   let (_, cur) =
     abbreviated_seg_of(
@@ -1992,7 +2005,8 @@ let key_handler =
     parent(Remove);
   | D("Escape") when key.shift == Down =>
     blur_to_editor();
-    Many([local(ResetSettings), parent(SampleFocus(Reset))]);
+    let model = sexp_of_probe_model(reset(ctx.model));
+    parent(ResetModel(Sexplib.Sexp.to_string(model)));
   | D("Escape") when drawer_mode_active =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("Escape") =>
@@ -2873,17 +2887,6 @@ module M: Projector = {
           )
           |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b)),
       }
-    | ResetSettings =>
-      Settings.reset_mode();
-      SampleLength.reset();
-      {
-        ...model,
-        folds: init_model.folds,
-        shown: init_model.shown,
-        drawer_rows: init_model.drawer_rows,
-        drawer_width: init_model.drawer_width,
-        sample_widths: init_model.sample_widths,
-      };
     | ToggleRenderer(pm) =>
       /* activation: a view that lives in the drawer opens it (chevron /
          Cmd+ArrowUp toggles back) */

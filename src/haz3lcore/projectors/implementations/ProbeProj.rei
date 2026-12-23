@@ -17,6 +17,9 @@ type probe_model = {
   sample_widths: list((int, int)),
 };
 let init_probe_model: probe_model;
+/* What Shift+Esc leaves of a probe's model. Also resets the settings of all
+   probes. */
+let reset: probe_model => probe_model;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -34,8 +37,7 @@ type action =
      the default, and for a sample the drawer's */
   | SetDrawerRows(option(int))
   | SetDrawerWidth(option(int))
-  | SetSampleWidth(int, option(int))
-  | ResetSettings;
+  | SetSampleWidth(int, option(int));
 type sample_display =
   | Inline
   | Block;

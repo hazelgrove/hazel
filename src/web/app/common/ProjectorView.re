@@ -333,6 +333,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | ResetModel(model) => Project(ResetModel(idx, kind, model))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };

@@ -451,9 +451,7 @@ let test_count_click_keeps_taller_fit = () => {
   );
 };
 
-/* Through the cooked projector, as the editor calls it. */
 let test_reset_restores_drawer = () => {
-  let (module P) = ProjectorInit.to_module(Probe);
   let str = sexp => Sexplib.Sexp.to_string(sexp);
   let changed: ProbeProj.probe_model = {
     ...ProbeProj.init_probe_model,
@@ -468,19 +466,7 @@ let test_reset_restores_drawer = () => {
   let reset =
     Fun.protect(
       ~finally=() => ProbeProj.Settings.s := saved,
-      () =>
-        P.update(
-          str(ProbeProj.sexp_of_probe_model(changed)),
-          {
-            id: Id.invalid,
-            syntax: [],
-            statics: None,
-            dynamics: None,
-            elaborated: None,
-            utility: u,
-          },
-          str(ProbeProj.sexp_of_action(ResetSettings)),
-        ),
+      () => str(ProbeProj.sexp_of_probe_model(ProbeProj.reset(changed))),
     );
   check(
     string,
@@ -590,7 +576,7 @@ let test_drawer_widths = () =>
     Fun.protect(
       ~finally=
         () => {
-          ignore(act(model, ResetSettings): ProbeProj.probe_model);
+          ignore(ProbeProj.reset(model): ProbeProj.probe_model);
           ProbeProj.Settings.s := saved;
         },
       () => {
@@ -611,7 +597,7 @@ let test_drawer_widths = () =>
         check_widths("the others keep the probe's", (50, 40), m);
         let m = step(m, b, -40);
         check_widths("no width is below the floor", (50, min_width), m);
-        let m = act(m, ResetSettings);
+        let m = ProbeProj.reset(m);
         check(
           bool,
           "a reset leaves it none of its own",

@@ -2,6 +2,7 @@
 type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
+  | ResetModel(string) /* Set this projector's serialized model, and reset the sample focus */
   | Probe(Action.probe)
   | Remove
   | Escape(Util.Direction.t)

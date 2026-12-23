@@ -19,6 +19,7 @@ type syntax = Base.piece;
 /* Global actions available to handlers in all projectors */
 type external_action =
   | SampleFocus(Action.sample_focus)
+  | ResetModel(string) /* Set this projector's serialized model, and reset the sample focus */
   | Probe(Action.probe) /* Probe actions like StepInto */
   | Remove /* Remove projector entirely */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
