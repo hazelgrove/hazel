@@ -848,7 +848,11 @@ and remold_mpat = (shape, seg: t): t =>
    was molded as one of `s`'s own run and not of another sort's within it, so
    remolding can start at the last such tile. The exceptions are where the
    run of another sort does not end again, or has tiles of sort `s` in it
-   too: after an unfinished form, a rule, or a derivation. */
+   too: after an unfinished form, a rule, or a derivation's keyword.
+   In a module or a rule the expressions are another sort's run, so there all of
+   `pre` is remolded: 645 tiles for a `(` typed after 320 terms in
+   `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
+   that run would need its place in it, which only remolding knows. */
 let remold_after = (pre: t, seg: t, s: Sort.t): t => {
   let rec restart = (i, found, ps: t) =>
     switch (ps) {
@@ -859,9 +863,10 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
       let found = Sort.equal(t.sort, s) ? i : found;
       let after = snd(Tile.nibs(t)).sort;
       switch (after) {
-      | Rul
-      | Drv(_) => found
+      | Rul => found
+      | Drv(_) when !Sort.equal(after, s) => found
       | _ when !Tile.has_end(Right, t) && !Sort.equal(after, s) => found
+      | Drv(_)
       | Exp
       | Pat
       | Typ

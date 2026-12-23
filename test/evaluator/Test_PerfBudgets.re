@@ -439,6 +439,17 @@ let closing_test = () => {
     ~budget=1,
     more_than_a_letter,
   );
+  /* 3 on 2026-12-23. A derivation's expressions are one run (2888/F40). */
+  in_budget(
+    "parens in a derivation, opened last",
+    ~budget=3,
+    remolded(
+      ~before=
+        n => "of_alfa_exp " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " + ",
+      ~after="1) end",
+      "(",
+    ),
+  );
 };
 
 let tests = (
