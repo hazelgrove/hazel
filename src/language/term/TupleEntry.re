@@ -443,6 +443,7 @@ let with_slot = (slot: slot, v: 'e): t('e) =>
 
 let take_label = (slot: slot, entry: t('e)): t('e) =>
   switch (entry, slot) {
+  | (Unlabeled(_), Some((_, { term: ExplicitNonlabel, _ }))) => entry
   | (Unlabeled(v), Some((_, l))) =>
     let fresh: Label.t =
       switch (l.term) {

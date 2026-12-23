@@ -102,6 +102,8 @@ let labels_agree: (t('e1), t('e2)) => option(bool);
 let with_slot: (slot, 'e) => t('e);
 
 /* The entry with the label it lined up to have, unless one is written on it.
+   A `_` is no label to take: only a program writes one, and (Int, Int) and
+   (_=Int, Int) are the same type, so a cast to either gives the same.
    Its ids are fresh, so a label of several broken parts becomes a hole. */
 let take_label: (slot, t('e)) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */

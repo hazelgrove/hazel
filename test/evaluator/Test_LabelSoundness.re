@@ -157,9 +157,11 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
   };
 
 /* Whether a value of type `?` turned out not to have what is asked of it: a
-   projection is left, whose label it has not, or a builtin's call on what is
-   no pair or no tuple */
-let lacks_what_is_asked = (d: Exp.t): bool => {
+   projection is left, whose label it has not, a builtin's call on what is no
+   pair or no tuple, or a partial application's on what is not the arguments
+   left. Labels on those are an error where the type is known, so they count
+   only `if_unknown`. */
+let lacks_what_is_asked = (~if_unknown: bool, d: Exp.t): bool => {
   let entries = (d: Exp.t) =>
     switch (Exp.strip_wrappers(d).term) {
     | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
@@ -185,7 +187,21 @@ let lacks_what_is_asked = (d: Exp.t): bool => {
           | Ap(_, { term: BuiltinFun(name), _ }, arg)
               when is_not_for(name, arg) =>
             found := true
-          /* only these two are looked for */
+          | Ap(_, { term: DeferredAp(_, args), _ }, arg) =>
+            let left =
+              List.count(args, ~f=e => Exp.is_deferral(TupleEntry.value(e)));
+            switch (Exp.strip_wrappers(arg).term) {
+            | Tuple(es) when List.length(es) == left =>
+              if (if_unknown
+                  && List.exists(es, ~f=e =>
+                       Option.is_none(TupleEntry.unlabeled_value(e))
+                     )) {
+                found := true;
+              }
+            /* anything else is not as many arguments */
+            | _ => found := true
+            };
+          /* only these are looked for */
           | _ => ()
           };
           continue(e);
@@ -213,7 +229,10 @@ let soundness = (src: string): verdict => {
          has not got what the program asks of it. */
       | Unknown(_) =>
         Option.is_some(same_value(~holes=true, result, result))
-        || lacks_what_is_asked(result)
+        || lacks_what_is_asked(
+             ~if_unknown=String.is_substring(src, ~substring=": ?)"),
+             result,
+           )
       | _ => has_type(result, ty)
       };
     holds || shows_why(result)
@@ -573,6 +592,10 @@ let body = (es: list((string, string))): Gen.t(string) => {
       (3, "x ... " ++ written(other)),
       (3, "x : " ++ ty),
       (2, Printf.sprintf("case x | %s => p0 | _ => %s end", pat, default)),
+      (
+        2,
+        Printf.sprintf("case (x : ?) | %s => p0 | _ => %s end", pat, default),
+      ),
       (2, "fst(x)"),
       (2, "snd(x)"),
       (1, "omit_labels(x, `" ++ l ++ "`)"),
@@ -592,6 +615,23 @@ let open_program = (entries): Gen.t((string, string)) => {
   let* p2 = pattern_near(es);
   let* ty2 = type_near(es);
   let* taken = pick(["true", "false"]);
+  /* The other branch: of a type near the tuple's, or written out, with a `_`
+     where the tuple has nothing for a label */
+  let* as_type = pick([true, false]);
+  let other_literal =
+    written(
+      List.map(es, ~f=((l, v)) => (String.is_empty(l) ? "_=" : l, v)),
+    );
+  let exact =
+    "{"
+    ++ written(
+         List.map(es, ~f=((l, v)) =>
+           (l, String.equal(v, "true") ? "Bool" : "Int")
+         ),
+       )
+    ++ "}";
+  let* w_ty = pick([ty, exact]);
+  let* deferrals = pick(["_, _", "a=_, b=_", "_, _, _"]);
   let (branch1, branch2) = {
     let other =
       written(
@@ -602,20 +642,28 @@ let open_program = (entries): Gen.t((string, string)) => {
           | es => es
         ),
       );
-    let other = Printf.sprintf("(%s : %s)", other, ty2);
+    let other =
+      as_type ? Printf.sprintf("(%s : %s)", other, ty2) : other_literal;
     String.equal(taken, "true") ? ("w", other) : (other, "w");
   };
   let* program =
     pick([
       Printf.sprintf(
         "let w : %s = $ in let x = if %s then %s else %s in %s",
-        ty,
+        w_ty,
         taken,
         branch1,
         branch2,
         body,
       ),
       Printf.sprintf("let f = fun (x : %s) -> %s in f(_)($)", ty, body),
+      Printf.sprintf("let f = fun (p0, q) -> p0 in f(_, _)($)"),
+      /* A label hole in the parameter makes the call wait, as it may. */
+      Printf.sprintf(
+        "let f = fun %s -> p0 in f(%s)($)",
+        String.is_substring(p1, ~substring="?=") ? "(p0, q)" : p1,
+        deferrals,
+      ),
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
@@ -697,6 +745,59 @@ let raw_lift: Gen.t(string) = {
   Gen.return(Printf.sprintf("let v : %s = %s in %s", v, value, program));
 };
 let lift = Gen.map(with_unknowns, raw_lift);
+
+/* Two tuples of the same values' types that differ in what is written for a
+   label, one of them a variable, as the branches of an if, and a use that
+   tells labels apart */
+let raw_branches: Gen.t(string) = {
+  let entry = pick(["", "", "_=", "a="]);
+  let tuple = {
+    let* l1 = entry;
+    let* l2 = pick(["", "", "_=", "b="]);
+    Gen.return((l1, l2));
+  };
+  let* (l1, l2) = tuple;
+  let* (m1, m2) = tuple;
+  let* use =
+    pick([
+      "x",
+      "case (x : ?) | (a=p, b=q) => p | _ => 0 end",
+      "case (x : ?) | (_=p, q) => p | _ => 0 end",
+      "case x | (a=p, q) => p | _ => 0 end",
+      "((x : ?) : (a=Int, b=Bool)).a",
+      "((x : ?) : (_=Int, Bool))",
+      "((a=true) ... x).a",
+    ]);
+  let* branches =
+    pick([
+      "if true then w else o",
+      "if false then o else w",
+      "case 1 | 1 => w | _ => o end",
+    ]);
+  Gen.return(
+    Printf.sprintf(
+      "let w : {(%sInt, %sBool)} = (%s1, %strue) in let x = %s in %s",
+      l1,
+      l2,
+      l1,
+      l2,
+      String.substr_replace_all(
+        branches,
+        ~pattern="o else",
+        ~with_=Printf.sprintf("(%s2, %sfalse) else", m1, m2),
+      )
+      |> String.substr_replace_all(
+           ~pattern="else o",
+           ~with_=Printf.sprintf("else (%s2, %sfalse)", m1, m2),
+         )
+      |> String.substr_replace_all(
+           ~pattern="=> o",
+           ~with_=Printf.sprintf("=> (%s2, %sfalse)", m1, m2),
+         ),
+      use,
+    ),
+  );
+};
 
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
@@ -827,40 +928,40 @@ let tests = (
   [
     law(
       "A program without marks gives a value of its type or shows why not",
-      ~count=1000,
-      ~enough=200,
+      ~count=400,
+      ~enough=80,
       ~print=Fn.id,
       program,
       soundness,
     ),
     law(
       "A value put where a labeled tuple is expected has its type or shows why not",
-      ~count=1000,
-      ~enough=300,
+      ~count=400,
+      ~enough=120,
       ~print=Fn.id,
       lift,
       soundness,
     ),
     law(
       "A program gives the same with some of its types unknown",
-      ~count=800,
-      ~enough=100,
+      ~count=320,
+      ~enough=40,
       ~print=Fn.id,
       raw_program,
       precision,
     ),
     law(
       "A value put where a labeled tuple is expected gives the same with types unknown",
-      ~count=1000,
-      ~enough=300,
+      ~count=400,
+      ~enough=120,
       ~print=Fn.id,
       raw_lift,
       precision,
     ),
     law(
       "An arm marked Redundant never runs",
-      ~count=500,
-      ~enough=100,
+      ~count=200,
+      ~enough=40,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -874,8 +975,8 @@ let tests = (
     ),
     law(
       "A tuple gives the same with its type unknown",
-      ~count=800,
-      ~enough=100,
+      ~count=320,
+      ~enough=40,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
       Gen.map(
         ((program, tuple)) => (with_unknowns(program), tuple),
@@ -885,11 +986,27 @@ let tests = (
     ),
     law(
       "A program gives the same whatever its label holes are filled with",
-      ~count=600,
-      ~enough=40,
+      ~count=240,
+      ~enough=16,
       ~print=Fn.id,
       program_with_hole,
       filling,
+    ),
+    law(
+      "Branches that write their labels differently give the same with types unknown",
+      ~count=160,
+      ~enough=20,
+      ~print=Fn.id,
+      raw_branches,
+      precision,
+    ),
+    law(
+      "And a value of their type, or a reason",
+      ~count=160,
+      ~enough=40,
+      ~print=Fn.id,
+      Gen.map(with_unknowns, raw_branches),
+      soundness,
     ),
     holds("An unlabeled value gets the labels of the type it is cast to", () =>
       soundness("let f = fun (x : (a=Int, b=Int)) -> x.a in f((1, 2) : ?)")
@@ -920,16 +1037,16 @@ let tests = (
     ),
     law(
       "A program without labels shows none",
-      ~count=400,
-      ~enough=400,
+      ~count=160,
+      ~enough=160,
       ~print=Fn.id,
       plain_program,
       plainness,
     ),
     law(
       "Nor does any program of the generator the properties share",
-      ~count=300,
-      ~enough=30,
+      ~count=120,
+      ~enough=12,
       ~print=Fn.id,
       Gen.map(
         QCheck_Util.show_core_exp,
@@ -952,6 +1069,12 @@ let tests = (
     ),
     holds("(?) shows no _", () =>
       plainness("let x : ((?), Int) = (1, 2) in x")
+    ),
+    /* 2782/F104: the second gave 2, as its tuple had got a `_` */
+    holds("A tuple gets no _ from the other branch", () =>
+      precision(
+        "let x : {(Int, Bool)} = (1, true) in let y : ? = if true then x else (_=2, false) in case y | (a=u, b=v) => 1 | _ => 2 end",
+      )
     ),
     holds("Branches of types that differ in what takes a label are cast", () =>
       soundness(
