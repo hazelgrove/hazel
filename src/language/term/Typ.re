@@ -2449,56 +2449,95 @@ let to_type_members = (ctx: Ctx.t, labels: list(string), ty: t): t => {
   };
 };
 
-let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
-  let escaping =
-    Ctx.added_bindings(inner, outer).entries
-    |> List.filter_map(
-         ~f=
-           fun
-           | Ctx.VarEntry({ name, _ }) => Some(name)
-           | TVarEntry(_)
-           | ConstructorEntry(_)
-           | LivelitEntry(_) => None,
-       );
-  let escapes = path =>
-    Option.exists(path_root(path), ~f=root =>
-      List.mem(escaping, root, ~equal=TyVar.equal)
-    );
-  let rec go = ty =>
-    map_term(
-      ~f_typ=
-        (continue, ty) =>
-          switch (term_of(ty)) {
-          | ProdProjection(_) when escapes(ty) =>
-            go(path_definition(inner, ty))
-          | ProdProjection(_)
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Var(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | ExplicitNonlabel
-          | Label(_)
-          | TupLabel(_)
-          | Parens(_)
-          | Projector(_)
-          | Rec(_)
-          | Poly(_)
-          | ProofOf(_)
-          | ProdExtension(_)
-          | Sig(_)
-          | TypeMember(_) => continue(ty)
-          },
-      ty,
-    );
-  switch (escaping) {
-  | [] => ty
-  | [_, ..._] => go(ty)
+/* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
+   every scope: for a type that has none, as most do, this saves comparing the
+   contexts, which showed in the scaling check. */
+let rec has_projection = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | ProdProjection(_) => true
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TypeMember(_) => false
+  | Parens(ty)
+  | Projector(_, ty)
+  | List(ty)
+  | TupLabel(_, ty)
+  | Rec(_, ty)
+  | Poly(_, ty) => has_projection(ty)
+  | Arrow(ty1, ty2)
+  | ProdExtension(ty1, ty2) => has_projection(ty1) || has_projection(ty2)
+  | Prod(tys) => List.exists(~f=has_projection, tys)
+  | Sum(sm) =>
+    List.exists(sm, ~f=variant =>
+      switch (variant) {
+      | ConstructorMap.Variant(_, _, Some(ty)) => has_projection(ty)
+      | Variant(_, _, None) => false
+      /* may hold any type */
+      | BadEntry(_) => true
+      }
+    )
+  | Sig(s) =>
+    List.exists(Sig.items(s), ~f=item =>
+      Option.exists(Sig.typ_of_item(item), ~f=has_projection)
+    )
+  /* holds an expression, whose types may be anything */
+  | ProofOf(_) => true
   };
-};
+
+let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
+  if (!has_projection(ty)) {
+    ty;
+  } else {
+    let escaping =
+      Ctx.added_bindings(inner, outer).entries
+      |> List.filter_map(
+           ~f=
+             fun
+             | Ctx.VarEntry({ name, _ }) => Some(name)
+             | TVarEntry(_)
+             | ConstructorEntry(_)
+             | LivelitEntry(_) => None,
+         );
+    let escapes = path =>
+      Option.exists(path_root(path), ~f=root =>
+        List.mem(escaping, root, ~equal=TyVar.equal)
+      );
+    let rec go = ty =>
+      map_term(
+        ~f_typ=
+          (continue, ty) =>
+            switch (term_of(ty)) {
+            | ProdProjection(_) when escapes(ty) =>
+              go(path_definition(inner, ty))
+            | ProdProjection(_)
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | ExplicitNonlabel
+            | Label(_)
+            | TupLabel(_)
+            | Parens(_)
+            | Projector(_)
+            | Rec(_)
+            | Poly(_)
+            | ProofOf(_)
+            | ProdExtension(_)
+            | Sig(_)
+            | TypeMember(_) => continue(ty)
+            },
+        ty,
+      );
+    go(ty);
+  };
 
 /* Bind the member declared by a closed signature item, if any, under the
    name of its binding site, which is what resolve_vars names each mention
