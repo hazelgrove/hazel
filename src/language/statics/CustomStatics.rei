@@ -12,9 +12,8 @@
    arguments by position. */
 let custom_statics_deferred_ap:
   (
-    ~elab_term: Exp.t,
+    ~annotation: IdTagged.IdTag.t,
     ~ctx: Ctx.t,
-    ~ancestors: list(Id.t),
     ~fn_info: Info.exp,
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
@@ -29,7 +28,6 @@ let custom_statics_ap:
     (module StaticsBase.ExpressionStatics),
     ~annotation: IdTagged.IdTag.t,
     ~fn_info: Info.exp,
-    ~ancestors: list(Id.t),
     ~ctx: Ctx.t,
     StaticsBase.Map.t,
     Exp.t

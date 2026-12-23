@@ -1589,6 +1589,85 @@ module PositionalArguments = {
       ),
     ];
 };
+/* The builtins unroll the type of a record that refers to itself. */
+module RecursiveRecords = {
+  open Test_Evaluator_Prelude;
+  let tests =
+    List.map(
+      [
+        ("omit_all_labels(r)", {|("k", [])|}),
+        ("to_lvs(select_labels(r, `a`))", {|[(label="a", value="k")]|}),
+        ("to_lvs(r)", {|[(label="a", value="k"), (label="b", value=[])]|}),
+        ("omit_labels(r, `a`)", "(b=[])"),
+        ("select_labels(r, `a`)", {|(a="k")|}),
+        ("project_labels(r, `a`)", {|(_="k")|}),
+        ("group_by_label([r], `a`)", "(k=[(b=[])])"),
+      ],
+      ~f=((call, expected)) =>
+      test_case(
+        call ++ " on a recursive record",
+        `Quick,
+        () => {
+          let program =
+            {|type T = (a=String, b=[T]) in let r : T = (a="k", b=[]) in |}
+            ++ call;
+          check(
+            Alcotest.list(Alcotest.string),
+            program,
+            [],
+            messages(statics(parse_exp(program))),
+          );
+          parse_and_evaluate_test(expected, program);
+        },
+      )
+    );
+};
+
+/* A label that statics marks as a bad one is not used when the call runs: it
+   stays stuck, whether applied in full or in part. */
+module MalformedLabels = {
+  open Test_Evaluator_Prelude;
+  let is_stuck = program =>
+    switch (parse_and_evaluate(program).term) {
+    | Ap(_) => true
+    | _ => false
+    };
+  let tests =
+    List.map(
+      [
+        ("project_labels", {|(a="x", b=2)|}, {|(_="x")|}),
+        ("select_labels", {|(a="x", b=2)|}, {|(a="x")|}),
+        ("omit_labels", {|(a="x", b=2, c=3)|}, "(b=2, c=3)"),
+        ("group_by_label", {|[(a="x", b=2, c=3)]|}, "(x=[(b=2, c=3)])"),
+      ],
+      ~f=((name, data, result)) =>
+      test_case(
+        name ++ " does not use a malformed label",
+        `Quick,
+        () => {
+          let full = label => name ++ "(" ++ data ++ ", " ++ label ++ ")";
+          let partial = label =>
+            name ++ "(_, " ++ label ++ ")(" ++ data ++ ")";
+          List.iter(
+            [full, partial],
+            ~f=call => {
+              parse_and_evaluate_test(result, call("`a`"));
+              List.iter(["(`a`)", "((`a`))", "(`a` : ?)"], ~f=label =>
+                check(
+                  Alcotest.bool,
+                  call(label) ++ " is stuck",
+                  true,
+                  is_stuck(call(label)),
+                )
+              );
+            },
+          );
+          /* A `_` in a label's place is filled by a later argument. */
+          parse_and_evaluate_test(result, full("_") ++ "(`a`)");
+        },
+      )
+    );
+};
 let tests = [
   ("Statics.Builtins.positional_arguments", PositionalArguments.tests),
   ("Statics.Builtins.to_lvs", ToLvsOperation.tests),
@@ -1599,4 +1678,6 @@ let tests = [
   ("Statics.Builtins.omit_all_labels", OmitAllLabels.tests),
   ("Statics.Builtins.from_lvs", FromLvs.tests),
   ("Statics.Builtins.custom_statics_head", CustomStaticsHead.tests),
+  ("Statics.Builtins.recursive_records", RecursiveRecords.tests),
+  ("Statics.Builtins.malformed_labels", MalformedLabels.tests),
 ];

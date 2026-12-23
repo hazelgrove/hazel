@@ -556,6 +556,41 @@ let has_redundant_arm = (name, src, expected) =>
     )
   );
 
+/* The witness that the match in `src` misses, if one is marked */
+let has_witness = (name, src, expected: Pat.t) =>
+  test_case(name, `Quick, () =>
+    check(
+      list(testable(Fmt.using(Any.show, Fmt.string), Any.fast_equal)),
+      src,
+      [Grammar.Pat(expected)],
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.data
+      |> List.concat
+      |> List.filter_map(~f=mark =>
+           switch (mark) {
+           | InexhaustiveMatch(_, _, witness) => Some(witness)
+           | _ => None
+           }
+         )
+      |> List.fold(~init=[], ~f=(seen, witness) =>
+           List.mem(seen, witness, ~equal=Any.fast_equal)
+             ? seen : [witness, ...seen]
+         ),
+    )
+  );
+
+/* A label's type is no sum: only a wildcard covers it, as it does Int. */
+let label_type_tests =
+  IdTagged.FreshGrammar.Pat.[
+    has_witness("Label types: no arms", "case (1 : `a`) end", wild()),
+    has_witness(
+      "Label types: in a later column",
+      "case (true, (1 : `a`)) | (true, _) => () end",
+      tuple([bool(false), wild()]),
+    ),
+  ];
+
 let floats_signed_zeros =
   has_redundant_arm(
     "Floats: -0.0 is a different arm from 0.0",
@@ -1595,5 +1630,6 @@ let tests = (
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
   ]
-  @ float_ctr_decoding_tests,
+  @ float_ctr_decoding_tests
+  @ label_type_tests,
 );

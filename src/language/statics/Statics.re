@@ -391,7 +391,7 @@ and uexp_to_info_map =
   let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
     let (term, rewrap) = Exp.unwrap(uexp);
     let original_expression = Exp.fresh(term);
-    let (inner_info, _, m) =
+    let (inner_info, inner_elab, m) =
       uexp_to_info_map(
         ~ctx,
         ~ana=inner_ty,
@@ -407,11 +407,22 @@ and uexp_to_info_map =
       user_term: uexp,
     };
 
-    let lifted =
-      rewrap(Tuple([TupleEntry.labeled(l, original_expression)]));
-
+    /* What the tuple rule makes of a single entry with the expected label.
+       Going through that rule would analyze the value once more, which doubles
+       the work at each level of nested lifts. */
+    let lifted_to = value => rewrap(Tuple([TupleEntry.labeled(l, value)]));
+    let lifted = lifted_to(original_expression);
     let (info, elab, m) =
-      uexp_to_info_map(~ctx, ~ana, ~ancestors=ancestors_inclusive, lifted, m);
+      add(
+        ~user_term=lifted,
+        ~elab_term=lifted_to(inner_elab),
+        ~elab_syn_ty=
+          Prod([Typ.labeled_entry(l, inner_info.elab_syn_ty)]) |> Typ.temp,
+        ~syn_ty=Prod([Typ.labeled_entry(l, inner_info.syn_ty)]) |> Typ.temp,
+        ~co_ctx=inner_info.co_ctx,
+        ~probe_targets=inner_info.probe_targets,
+        m,
+      );
     let info = {
       ...info,
       message: inner_info.message,
@@ -978,14 +989,14 @@ and uexp_to_info_map =
     | TupleExtension(e1, e2) =>
       let (t1, e1_elab, m) = go(e1, m);
       let m =
-        switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, t1.elab_syn_ty))) {
+        switch (Typ.tuple_type(MatchedTyp.head(ctx, t1.elab_syn_ty))) {
         | Entries(_)
         | MayBeTuple => m
         | NoTuple => append_mark_exp(m, e1, [TupleExtensionRequiresTuples])
         };
       let (t2, e2_elab, m) = go(e2, m);
       let m =
-        switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, t2.elab_syn_ty))) {
+        switch (Typ.tuple_type(MatchedTyp.head(ctx, t2.elab_syn_ty))) {
         | Entries(_)
         | MayBeTuple => m
         | NoTuple => append_mark_exp(m, e2, [TupleExtensionRequiresTuples])
@@ -997,8 +1008,8 @@ and uexp_to_info_map =
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
 
       switch (
-        Typ.tuple_type(Typ.weak_head_normalize(ctx, t1.elab_syn_ty)),
-        Typ.tuple_type(Typ.weak_head_normalize(ctx, t2.elab_syn_ty)),
+        Typ.tuple_type(MatchedTyp.head(ctx, t1.elab_syn_ty)),
+        Typ.tuple_type(MatchedTyp.head(ctx, t2.elab_syn_ty)),
       ) {
       | (Entries(ts1), Entries(ts2)) =>
         let ty =
@@ -1201,10 +1212,10 @@ and uexp_to_info_map =
       /* Dot looks through one List level (column projection over a list
          of labeled tuples), so the element head must be resolved too. */
       let whnf_dot = ty => {
-        let ty = Typ.weak_head_normalize(ctx, ty);
+        let ty = MatchedTyp.head(ctx, ty);
         switch (Typ.term_of(ty)) {
         | List(inner) =>
-          let inner' = Typ.weak_head_normalize(ctx, inner);
+          let inner' = MatchedTyp.head(ctx, inner);
           phys_equal(inner', inner)
             ? ty
             : {
@@ -1551,7 +1562,6 @@ and uexp_to_info_map =
           CustomStatics.custom_statics_ap(
             ~annotation=uexp.annotation,
             ~ctx,
-            ~ancestors=ancestors_inclusive,
             ~fn_info=fn,
             kind,
             (module
@@ -1684,9 +1694,8 @@ and uexp_to_info_map =
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_deferred_ap(
-            ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
+            ~annotation=uexp.annotation,
             ~ctx,
-            ~ancestors=ancestors_inclusive,
             ~fn_info={
               ...fn,
               co_ctx: fn_co_ctx,
@@ -2125,7 +2134,12 @@ and uexp_to_info_map =
                 ),
                 p_syn.ty |> Typ.term_of,
               ) {
-              | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps)) =>
+              /* A type that repeats a label has more entries as written than
+                 the definition, which is given it once. */
+              | ((Prod(ty_fns1), Prod(ty_fns2)), Prod(ty_ps))
+                  when
+                    List.length(ty_fns1) == List.length(ty_ps)
+                    && List.length(ty_fns2) == List.length(ty_ps) =>
                 let tys =
                   List.map2_exn(
                     List.zip_exn(ty_fns1, ty_fns2),
@@ -2219,15 +2233,27 @@ and uexp_to_info_map =
              ]),
              Pat.bound_vars(p),
            );
+      /* A definition whose type is not known may be the one-entry tuple the
+         pattern takes apart, or that entry's value. Only the value tells, so
+         a cast decides as the program runs. */
+      let cast_to_labeled = def_elab =>
+        switch (
+          LabeledTupleStaticsHelpers.sole_labeled_field(ctx, p_ana.ty),
+          Typ.tuple_type(MatchedTyp.head(ctx, def.elab_syn_ty)),
+        ) {
+        | (Some(_), MayBeTuple) =>
+          ascribe(ctx, def_elab, def.elab_syn_ty, Some(p_ana.ty))
+        | (Some(_), Entries(_) | NoTuple)
+        | (None, _) => def_elab
+        };
       let (elab_term, m) =
         if (!requires_fixf) {
           let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
-            |> Exp.add_name(Pat.get_var(p));
+            cast_to_labeled(def_elab) |> Exp.add_name(Pat.get_var(p));
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
+            cast_to_labeled(def_elab)
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
           /* Give the fixpoint the function's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a
@@ -2847,7 +2873,7 @@ and uexp_to_info_map =
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
 
-    switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, e.elab_syn_ty))) {
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
     | Entries([entry])
         when
           Typ.may_line_up(ana_entry, entry)
@@ -3625,7 +3651,7 @@ and upat_to_info_map =
       // So for performance reasons we'll just do it here.
       let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
-      switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, e.ty))) {
+      switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
       | Entries([entry])
           when
             Typ.may_line_up(ana_entry, entry)

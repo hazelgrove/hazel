@@ -461,6 +461,19 @@ module PlainTests = {
     );
   };
 
+  let does_not_crash = (~name: string, ~count, exps: QCheck.arbitrary(Exp.t)) =>
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name,
+        ~count,
+        exps,
+        exp => {
+          let _ = dhexp_of_uexp(exp);
+          true;
+        },
+      ),
+    );
+
   let skip_known_bug = (message: string, expression: string) =>
     test_case("Known Bug: " ++ message, `Quick, () => {
       [@warning "-21"]
@@ -626,40 +639,61 @@ module PlainTests = {
         )
       )
     }),
+    /* The definition has one entry, and the type as written two. */
     test_case(
-      "Implicit outer tuple wrapping survives an inner recursive cycle",
-      `Quick,
-      () =>
-      switch (
-        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
-          term
-      ) {
-      | Let(_, def, _) =>
-        alco_check(
-          "the definition keeps its outer label around the hole",
-          Exp.(tuple_entries([labeled("a", empty_hole())])),
-          def,
-        )
-      | _ => fail("expected an elaborated let")
-      }
+      "A recursive definition at a type that repeats a label", `Quick, () =>
+      List.iter(
+        [
+          "let x : (y=?, y=?) = typfun ? -> ^x in x",
+          "let f : (y=Int -> Int, y=Int) = fun n -> f(n) in f",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, { term: FixF(_), _ }, _) => ()
+        | _ => fail("expected a let of a fixpoint: " ++ source)
+        }
+      )
+    ),
+    /* A hole may be filled with anything, also with the labeled tuple. */
+    test_case(
+      "A hole where a labeled tuple is expected gets no label", `Quick, () =>
+      List.iter(
+        [
+          "let m : (a = Int) = ? in m",
+          "let m : (a = rec T -> (x = T)) = ? in m.a",
+          "let m : rec T -> (x = (y = T)) = ? in m",
+          "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+        ],
+        ~f=source =>
+        switch (dhexp_of_uexp(parse_exp(source)).term) {
+        | Let(_, def, _) =>
+          alco_check(source, Exp.empty_hole(), DHExp.strip_ascriptions(def))
+        | _ => fail("expected an elaborated let: " ++ source)
+        }
+      )
     ),
     test_case(
-      "Only wrappers inside a multi-step recursive cycle are discarded",
+      "A value is lifted up to a recursive label, not into it",
       `Quick,
       () => {
         let cases =
           Exp.[
-            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
             (
-              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              "let m : (a = rec T -> (x = T)) = 1 in m.a",
+              tuple_entries([labeled("a", int(1))]),
+            ),
+            ("let m : rec T -> (x = (y = T)) = 1 in m", int(1)),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = 1 in m.a.b",
               tuple_entries([
-                labeled("a", tuple_entries([labeled("b", empty_hole())])),
+                labeled("a", tuple_entries([labeled("b", int(1))])),
               ]),
             ),
           ];
         List.iter(cases, ~f=((source, expected)) =>
           switch (dhexp_of_uexp(parse_exp(source)).term) {
-          | Let(_, def, _) => alco_check(source, expected, def)
+          | Let(_, def, _) =>
+            alco_check(source, expected, DHExp.strip_ascriptions(def))
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );
@@ -972,22 +1006,17 @@ in 1|},
       "Type meet of ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-        exp => {
-        switch (dhexp_of_uexp(exp)) {
-        | _ => true
-        /* normalize no longer throws at its cap (#1627), so no failure is
-           known: let any through. */
-        | exception (Failure(_) as e) => raise(e)
-        | exception e =>
-          print_endline("Skipping statics: " ++ Exn.to_string(e));
-          true;
-        }
-      }),
+    /* Both generators: the full one has every form, and arb_exp makes much
+       larger terms, with labels that meet the variables and one another. */
+    does_not_crash(
+      ~name="Elaboration does not crash",
+      ~count=10000,
+      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    ),
+    does_not_crash(
+      ~name="Elaboration does not crash on any form",
+      ~count=1000,
+      QCheck_Util.arb_exp_full(),
     ),
   ];
 };

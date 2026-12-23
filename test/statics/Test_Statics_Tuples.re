@@ -89,6 +89,72 @@ module LetPatternLabels = {
   let no_marks = (name, src) => marks(name, src, []);
 
   let tests = [
+    /* Each level analyzes the value twice, to see whether it has the label
+       and as the entry's value, so the work may double with the depth but not
+       more. It is counted in nodes built. */
+    test_case(
+      "Nested lifts at most double the work at each level",
+      `Quick,
+      () => {
+        let work = depth => {
+          let program =
+            List.fold(List.range(1, depth + 1), ~init="1", ~f=(value, _) =>
+              "(let x : (a=Int) = if true then " ++ value ++ " else 2 in x.a)"
+            )
+            |> parse_exp;
+          let before = IdTagged.built^;
+          let _ = statics(program);
+          Float.of_int(IdTagged.built^ - before);
+        };
+        check(
+          Alcotest.bool,
+          "work at depth 7 is under 2.3 times that at 6",
+          true,
+          Float.(work(7) < 2.3 * work(6)),
+        );
+      },
+    ),
+    /* Doubling at each dot, this would not finish. */
+    no_marks(
+      "A long chain of dots on an unknown",
+      "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
+    ),
+    /* What a dot marks, by what is known about its left side */
+    no_marks("A dot without a label on a tuple", "(a=1).?"),
+    no_marks("Dots without labels on an unknown", "fun r -> r.?.?"),
+    no_marks("A dot on an alias of ?", "type T = ? in fun (r : T) -> r.a"),
+    no_marks(
+      "A dot without a label on an alias of ?",
+      "type T = ? in fun (r : T) -> r.?",
+    ),
+    no_marks("A dot on rows of unknown type", "fun (r : [?]) -> r.a"),
+    marks(
+      "A bad label after a dot is the only error on an unknown",
+      "fun r -> (r.1).a",
+      [{|"1" isn't a valid token|}],
+    ),
+    marks(
+      "A bad label after a dot is the only error on rows",
+      "[(a=2)].1",
+      [{|"1" isn't a valid token|}],
+    ),
+    /* A recursive type is unrolled wherever a tuple type is taken apart. */
+    no_marks(
+      "A dot on a recursive record",
+      "type T = (a=Int, b=[T]) in fun (r : T) -> r.a",
+    ),
+    no_marks(
+      "A dot on rows of a recursive record",
+      "type T = (a=Int, b=[T]) in fun (r : T) -> r.b.a",
+    ),
+    no_marks(
+      "Extending a recursive record",
+      "type T = (a=Int, b=[T]) in fun (r : T) -> ((r ... (c=2)).a, ((c=2) ... r).a)",
+    ),
+    no_marks(
+      "A pattern annotated with a recursive record is that record",
+      "let p : (rec t -> (x=Int)) = (x=1) in p.x + 1",
+    ),
     no_marks(
       "A tuple pattern takes a literal definition's labels",
       "let (a, b) = (a=1, b=2) in a",

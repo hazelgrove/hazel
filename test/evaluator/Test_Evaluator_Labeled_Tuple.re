@@ -45,6 +45,178 @@ let finality_tests = [
   ),
 ];
 
+/* Programs and their results. A value goes into a tuple type of one labeled
+   entry as that entry, by its type; one whose type is not known, when a cast
+   meets it. */
+let evaluates = (name, programs) =>
+  test_case(name, `Quick, () =>
+    List.iter(programs, ~f=((expected, program)) =>
+      parse_and_evaluate_test(expected, program)
+    )
+  );
+
+let singleton_lift_tests = [
+  evaluates(
+    "A value that already is the labeled tuple is not lifted again",
+    [
+      ("(a=1)", "let r = (a=1) in r : (a=Int)"),
+      ("(a=1)", "let r = (a=1) in let x : (a=Int) = r in x"),
+      ("1", "let r = (a=1) in let (a=x) = r in x"),
+      ("1", "let (a=x) = (let y = (a=1) in y) in x"),
+      ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
+      ("(b=(a=1))", "let r = (a=1) in let x : (b=(a=Int)) = r in x"),
+      (
+        "(b=(a=1), c=1)",
+        "let r = (a=1) in let x : (b=(a=Int), c=Int) = (r, 1) in x",
+      ),
+      ("(a=1)", "let f = fun _ -> (a=1) in f(()) : (a=Int)"),
+      ("2", "let x : (a=Int) = if true then 2 else (a=1) in x.a"),
+    ],
+  ),
+  evaluates(
+    "One of unknown type is not either",
+    [
+      ("(a=1)", "let r : ? = (a=1) in r : (a=Int)"),
+      ("(a=1)", "let r : ? = (a=1) in let x : (a=Int) = r in x"),
+      ("(a=1)", "let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)"),
+      ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f((a=1))"),
+    ],
+  ),
+  evaluates(
+    "A value of unknown type that is not the labeled tuple is lifted",
+    [
+      ("(a=1)", "(1 : ?) : (a=Int)"),
+      ("1", "let v : ? = 1 in let r : (a=Int) = v in r.a"),
+      ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f(1)"),
+      ("(a=(1, 2))", "let v : ? = (1, 2) in v : (a=(Int, Int))"),
+      ("(a=(b=1))", "let v : ? = (b=1) in v : (a=(b=Int))"),
+      ("(b=1)", "let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))"),
+      ("(a=[1])", "let v : ? = [1] in v : (a=[Int])"),
+      ("(x=())", "() : (x=?)"),
+    ],
+  ),
+  evaluates(
+    "A function of unknown type is lifted whole",
+    [
+      (
+        "2",
+        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in r.a(1)",
+      ),
+      (
+        "2",
+        "let v : ? = fun z -> z + 1 in let r : (a=Int -> Int) = v in case r | (a=g) => g(1) end",
+      ),
+      (
+        "3",
+        "let add = fun (x, y) -> x + y in let v : ? = add(_, 1) in let r : (a=Int -> Int) = v in r.a(2)",
+      ),
+      (
+        "3",
+        "let add = fun (x, y) -> x + y in let r : (a=Int -> Int) = add(_, 1) in r.a(2)",
+      ),
+    ],
+  ),
+  /* Another name on a value that is no tuple's is an error, and a recursive
+     type that unrolls to the tuple would lift without end. */
+  evaluates(
+    "A cast does not lift past a wrong label or into a recursive type",
+    [
+      ("(b=1) : (a=Int)", "let v : ? = (b=1) in v : (a=Int)"),
+      ("1 : rec t -> (a=t)", "let v : ? = 1 in v : rec t -> (a=t)"),
+      (
+        "[] : rec t -> (x=())",
+        "let x : (rec t -> (x=())) = if true then [] else () in x",
+      ),
+    ],
+  ),
+  evaluates(
+    "A tuple of several entries is lifted into a labeled entry",
+    [
+      ("(a=(1, 2))", "(1, 2) : (a=(Int, Int))"),
+      ("1", "let f : (a=(Int, Int)) -> Int = fun (x, y) -> x in f((1, 2))"),
+    ],
+  ),
+  evaluates(
+    "A parameter is lifted into a labeled entry, however deep",
+    [
+      (
+        {|"x!"|},
+        {|let f : (name=String) -> String = fun name -> name ++ "!" in f("x")|},
+      ),
+      ("2", "let f : (a=Int) -> Int = fun (a : Int) -> a + 1 in f(1)"),
+      ("2", "let f : (a=Int) -> Int = fun (b : Int) -> b + 1 in f(1)"),
+      ("2", "let f : (a=(b=Int)) -> Int = fun (b : Int) -> b + 1 in f(1)"),
+      ("1", "case (b=(a=1)) | (a=x) => x end"),
+      ("1", "case (b=(c=(a=1))) | (a=x) => x end"),
+    ],
+  ),
+  evaluates(
+    "A recursive type is unrolled to see whether it has the label",
+    [
+      ("(x=1)", "let p : (rec t -> ?) = (x=1) in p"),
+      ("(x=1)", "case (x=1) | (p : (rec t -> ?)) => p end"),
+      ("1", "let p : (rec t -> ?) = (x=1) in p.x"),
+      ("1", "let p : (rec t -> (x=Int)) = (x=1) in p.x"),
+    ],
+  ),
+  /* Which branch runs is not known, but that the value is the tuple is. */
+  evaluates(
+    "An undecided if or case is lifted whole",
+    [
+      ("5", "let x : (a=Int) = if ? then 1 else 2 in let (a=y) = x in 5"),
+      (
+        "5",
+        "let x : (a=Int) = case ? | 1 => 1 | _ => 2 end in let (a=y) = x in 5",
+      ),
+      (
+        "5",
+        "let x : (a=(b=Int)) = if ? then 1 else 2 in let (a=(b=y)) = x in 5",
+      ),
+    ],
+  ),
+  evaluates(
+    "A case rule for another label is passed over",
+    [
+      (
+        {|"b"|},
+        {|let t : ? = (b=1) in case t | (a=x) => "a" | (b=y) => "b" end|},
+      ),
+      ({|"b"|}, {|case (b=1) | (a=x) => "a" | (b=y) => "b" end|}),
+      ({|"b"|}, {|case (b=1) | a=x => "a" | b=y => "b" end|}),
+      (
+        "2",
+        "case (c=(b=1), d=2) | (c=(a=x), d=y) => 0 | (c=(b=x), d=y) => x + 1 end",
+      ),
+      ("2", "case [(b=1)] | [(a=x)] => 0 | [(b=x)] => x + 1 | _ => 9 end"),
+      (
+        "2",
+        "type T = L((b=Int)) + M in case L((b=1)) | L((a=x)) => 0 | L((b=x)) => x + 1 | _ => 9 end",
+      ),
+    ],
+  ),
+  evaluates(
+    "A pattern without a label binds the value of an entry written with _",
+    [
+      ("2", "let (_=x) = (_=1) in x + 1"),
+      ("3", "let (x, y) = (_=1, 2) in x + y"),
+      ("3", "(fun (x, y) -> x + y)(_=1, 2)"),
+      ("3", "let (a=x, y) = (a=1, _=2) in x + y"),
+    ],
+  ),
+  evaluates(
+    "A pair of unknown type goes into a type of two labels",
+    [
+      ("(a=1, b=2)", "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r"),
+      ("2", "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b"),
+      (
+        "1",
+        "let f = fun p -> let r : (a=Int, b=Int) = p in r.a in f((1, 2))",
+      ),
+      ("3", "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))"),
+    ],
+  ),
+];
+
 let tests = (
   "Evaluator.LabeledTuples",
   finality_tests
@@ -319,5 +491,6 @@ in fn("hello")|},
     test_case("Explicitly unlabeled tuple entry", `Quick, () =>
       parse_and_evaluate_test("1", {|let (_=x) = (_=1) in x|})
     ),
-  ],
+  ]
+  @ singleton_lift_tests,
 );

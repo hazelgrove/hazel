@@ -547,10 +547,7 @@ let tests = (
       ~count=800,
       ~enough=100,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
-      /* A definition of unknown type is put in a one-entry tuple where one is
-         expected, though it may be one already: let x : (a=Int) = ((a=1) : ?)
-         leaves (a=1):Int as x.a. That has nothing to do with what fits. */
-      open_program(entries_of(weighted([(5, 2), (1, 3)]))),
+      open_program(entries),
       ascription,
     ),
     law(

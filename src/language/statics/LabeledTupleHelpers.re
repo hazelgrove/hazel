@@ -1,117 +1,5 @@
-/* Labeled tuple alignment helpers for elaboration.
-   These depend on Ctx and Typ.normalize so they live in the statics layer
-   rather than in the generic LabeledTuple term utility. */
-
-/* Align an elaborated expression with an expected labeled tuple type.
-   Recursively rearranges and wraps tuple elements to match the expected labels. */
-let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
-  let rec align = (ty, exp) =>
-    switch (go([], ty, exp)) {
-    | Ok(aligned) => aligned
-    | Error(_) => exp
-    }
-  and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) => {
-    let normalized = Typ.weak_head_normalize(ctx, expected_ty);
-    switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
-    | Prod(tys) =>
-      let align_entry = (expected_entry, entry: TupleEntry.t(Exp.t)) =>
-        TupleEntry.map(align(TupleEntry.value(expected_entry)), entry);
-      switch (exp.term) {
-      | Parens(inner) => Ok(align(expected_ty, inner))
-      | Tuple(ds) =>
-        let arranged = Typ.align_entries(tys, ds);
-        let arranged =
-          List.length(tys) == List.length(arranged)
-            ? List.map2_exn(tys, arranged, ~f=align_entry) : arranged;
-        Ok({
-          /* Preserve the input Tuple's id on the rearranged outer. This puts
-           * the rearranged result under a user-source id that's in info_map,
-           * so the incremental evaluator can cache it and `newly_dirty_vars`
-           * can detect value changes by comparing at this id directly (without
-           * having to walk every descendant). */
-          ...exp,
-          term: Tuple(arranged),
-        });
-      | _ =>
-        switch (tys) {
-        | [ty] =>
-          switch (Typ.match_tup_label(ty)) {
-          | Some((label, inner_ty)) =>
-            /* Implicit wrapping keeps the same expression. Unwind to the
-               first visit to the repeated type so wrappers outside the
-               cycle can still be added. */
-            let wrap = inner =>
-              Tuple([TupleEntry.labeled(label, inner)]) |> Exp.fresh;
-            switch (Typ.term_of(normalized)) {
-            | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
-              Error(normalized)
-            | Rec(_) =>
-              switch (go([normalized, ...seen], inner_ty, exp)) {
-              | Ok(inner) => Ok(wrap(inner))
-              | Error(cycled) when Typ.equal(cycled, normalized) => Ok(exp)
-              | Error(_) as error => error
-              }
-            | Unknown(_)
-            | Atom(_)
-            | DrvQuoteTy(_)
-            | Var(_)
-            | List(_)
-            | Arrow(_)
-            | Sum(_)
-            | Prod(_)
-            | Label(_)
-            | Parens(_)
-            | Projector(_)
-            | Poly(_)
-            | ProofOf(_)
-            | ProdProjection(_)
-            | ProdExtension(_)
-            | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
-            };
-          | None => Ok(exp)
-          }
-        | _ => Ok(exp)
-        }
-      };
-    | _ => Ok(exp)
-    };
-  };
-  align(expected_ty, exp);
-};
-
-/* Check if an elaborated expression already matches the expected labeled tuple shape. */
-let rec is_aligned_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): bool =>
-  switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
-  | Prod(tys) =>
-    switch (exp.term) {
-    | Parens(_) => false
-    | Tuple(ds) =>
-      List.length(tys) == List.length(ds)
-      && List.for_all2_exn(tys, ds, ~f=(expected_entry, entry) =>
-           switch (Typ.match_tup_label(expected_entry)) {
-           | Some((label, inner_ty)) =>
-             switch (TupleEntry.known_label_name(entry)) {
-             | Some(label') when String.equal(label, label') =>
-               is_aligned_exp(ctx, inner_ty, TupleEntry.value(entry))
-             | _ => false
-             }
-           | None =>
-             is_aligned_exp(
-               ctx,
-               TupleEntry.value(expected_entry),
-               TupleEntry.value(entry),
-             )
-           }
-         )
-    | _ => false
-    }
-  | _ => true
-  };
-
-/* Align only when the expression is not already in the expected shape. */
-let align_exp_if_needed = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t =>
-  is_aligned_exp(ctx, expected_ty, exp)
-    ? exp : align_exp(ctx, expected_ty, exp);
+/* What statics records where it infers labels, and the lift of a pattern into
+   a one-entry tuple. */
 
 let derive_label_inference_info = (original_labels, new_labels) => {
   let introduced_labels =
@@ -163,9 +51,8 @@ let autolabel_singleton_pat =
   let original_pattern = Pat.fresh(term);
   let (original_info: Info.pat, _, m) =
     analyze_original(~ana=inner_ty, original_pattern, m);
-  let elaborated_pat =
-    rewrap(Tuple([TupleEntry.labeled(label, original_pattern)]));
-  let (info: Info.pat, _, m) = analyze_elaborated(~ana, elaborated_pat, m);
+  let lifted = rewrap(Tuple([TupleEntry.labeled(label, original_pattern)]));
+  let (info: Info.pat, elab, m) = analyze_elaborated(~ana, lifted, m);
   let info = {
     ...info,
     message: original_info.message,
@@ -177,5 +64,5 @@ let autolabel_singleton_pat =
         }),
       ),
   };
-  (info, elaborated_pat, store_info(elaborated_pat, info, m));
+  (info, elab, store_info(lifted, info, m));
 };

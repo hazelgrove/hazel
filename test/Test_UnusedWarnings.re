@@ -417,5 +417,25 @@ let tests = (
       "let x = 1 in let f = fun (a=y, b=z) -> y + z in f(x + 1 = 2, _)",
       [],
     ),
+    check_unused(
+      "select_labels: variable in label position",
+      {|let k = 1 in select_labels((x=2), k)|},
+      [],
+    ),
+    check_unused(
+      "group_by_label: variable in pivot position",
+      {|let k = 1 in group_by_label([(x="a")], k)|},
+      [],
+    ),
+    check_unused(
+      "partial select_labels: variable in label position",
+      {|let k = 1 in select_labels(_, k)|},
+      [],
+    ),
+    check_unused(
+      "select_labels: hole in label position",
+      {|let y = 1 in select_labels((x=2), ?)|},
+      [],
+    ),
   ],
 );

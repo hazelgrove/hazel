@@ -333,6 +333,21 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         )
       )
     ),
+    test_case(
+      "Partial application evaluates its argument's elaboration",
+      `Quick,
+      () => {
+        /* `g(2)` stands for `g(x=2)`, which only the elaboration says. */
+        let program = {|let g = fun (x=v) -> v + 1 in
+let f = select_labels((a=g(2), b=1), _) in f(`a`)|};
+        check(
+          dhexp_typ,
+          program,
+          parse_and_evaluate({|(a=3)|}),
+          parse_and_evaluate(program),
+        );
+      },
+    ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
   ],
 );
