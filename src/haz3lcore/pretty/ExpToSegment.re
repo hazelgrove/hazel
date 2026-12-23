@@ -800,13 +800,16 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* A list molded at type sort keeps its body as a single type
        inside an expression hole (MakeTerm.exp_term). */
     | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
+    /* A literal is no type, so it reads the same after one (`x:Int  2`). */
+    | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
+      external_precedence(e) == Precedence.max
     | MultiHole([])
     | ListLit(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
     | Undefined
-    | Atom(_)
+    | Atom(Bool(_))
     | DrvQuote(_)
     | Constructor(_)
     | Label(_)
@@ -905,6 +908,13 @@ let paren_juxtaposed =
     && (i == last || reads_bare(Left, right))
       ? piece : enclose(piece);
   };
+  /* Where the operator is an expression's also between types, it ends the type
+     before it (`x:a == y`). */
+  let type_goes_on =
+    switch (op_lexeme(ann)) {
+    | None => true
+    | Some(op) => !Sort.equal(snd(infix_op_form(Sort.Typ, op)), Sort.Exp)
+    };
   let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
@@ -921,7 +931,9 @@ let paren_juxtaposed =
     };
   switch (parenthesization) {
   | Structural => pieces
-  | Defensive => close_types(List.mapi(pieces, ~f=operand))
+  | Defensive =>
+    let pieces = List.mapi(pieces, ~f=operand);
+    type_goes_on ? close_types(pieces) : pieces;
   };
 };
 let rec parenthesize =

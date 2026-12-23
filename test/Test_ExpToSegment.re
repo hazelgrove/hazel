@@ -2546,6 +2546,9 @@ let hole_operator_tests = (
     reads_back_test("1 !: -2", "1 !: - 2"),
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "(f @< a > =x)"),
+    /* An operator of expressions ends the type before it. A literal is none. */
+    reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
+    reads_back_test("1 2 : a 1", "1  2:a  1"),
     reads_back_test("fun - - x -> 1", "fun - -x -> 1"),
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
