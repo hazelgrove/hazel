@@ -250,7 +250,7 @@ let singleton_lift_tests = [
       ("2", "let t : ? = (b=1) in case t | (a=x) => 0 | _ => 2 end"),
       (
         "0",
-        "let t : (a=(b=Int)) = (b=1) in case t | (a=x) => 0 | _ => 2 end",
+        "let v = (b=1) in let t : (a=(b=Int)) = v in case t | (a=x) => 0 | _ => 2 end",
       ),
     ],
   ),
@@ -280,7 +280,7 @@ let singleton_lift_tests = [
     [
       (
         "1",
-        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in f((b=1))",
+        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
       ),
       ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],

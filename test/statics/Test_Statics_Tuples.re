@@ -1248,7 +1248,7 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "nested different singleton labeled arguments",
-      {|let x : (a=b=c=?) = b=? in x|},
+      {|let v = (b=?) in let x : (a=b=c=?) = v in x|},
       Some(
         prod_entries([
           labeled(

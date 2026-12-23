@@ -526,8 +526,8 @@ let tests = [
         "let (x, x=y) : (x=Int, y=Int) = (x=1, y=2) in x + y",
       ),
       unmarked(
-        "a single label left out around another tuple",
-        "let p : (b=(a=Int)) = (a=1) in p",
+        "a single label left out around a variable's tuple",
+        "let t = (a=1) in let p : (b=(a=Int)) = t in p",
       ),
       unmarked(
         "a label where an unknown entry may take it",

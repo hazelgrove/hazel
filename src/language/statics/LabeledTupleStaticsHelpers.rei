@@ -41,6 +41,24 @@ let sole_labeled_field:
    a tuple type whose only field is of type `field`, rather than being that
    field's value with its label left out */
 let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
+/* The entries of a tuple literal; None for any other expression, also for one in
+   parentheses */
+let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
+/* The branches of an if or a case, the end of a let, and any other part of an
+   expression that gives its value and is of its type */
+let value_positions: Exp.t => list(Exp.t);
+/* The entries of a tuple literal with labels of its own, also in parentheses.
+   Where a tuple of one label is expected, it is not put into one, as any other
+   expression may be. */
+let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
+/* Whether an expression is such a literal, or has one in a value position */
+let gives_labeled_literal: Exp.t => bool;
+/* The labels that are missing around such a literal for it to be of a type,
+   outermost first, and the type expected within them. None if its own labels are
+   wrong instead. */
+let labels_missing_around:
+  (Ctx.t, Typ.t, list(TupleEntry.t(Exp.t))) =>
+  option((list(LabeledTuple.label), Typ.t));
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 /* Whether the labels a tuple repeats, marked themselves, already say why it
