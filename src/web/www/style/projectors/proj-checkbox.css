@@ -6,7 +6,7 @@
   cursor: pointer;
   outline: none;
 }
-/* A cell one cannot edit drops the edit, so the box must not flip either */
+/* In a cell one cannot edit, the pointer passes through to the cell */
 .code-editor.read-only .projector.check input,
 .code-editor.drops-edits .projector.check input {
   pointer-events: none;

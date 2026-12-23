@@ -4,7 +4,7 @@ open Language;
 open Js_of_ocaml;
 module Node = Virtual_dom.Vdom.Node;
 
-/* Clicking a checkbox changes the element and not the virtual DOM, so
+/* The element can differ from the last view without the virtual DOM knowing, so
    `checked` has to be compared with the element at every patch. That takes a
    hook (a plain property is written only when it differs between two views),
    and a new one each time (the differ skips a property that is the same
@@ -31,7 +31,7 @@ let status: ProjectorBase.View.status = {
   warning: false,
 };
 
-let checkbox_view = (b: bool): Node.t => {
+let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
   let model =
     switch (CheckboxProj.M.init(Exp(literal(b)))) {
     | Some(m) => m
@@ -41,7 +41,7 @@ let checkbox_view = (b: bool): Node.t => {
     model,
     info: info(b),
     local: _ => Ui_effect.Ignore,
-    parent: _ => Ui_effect.Ignore,
+    parent,
     view_seg:
       (
         ~background as _=?,
@@ -147,6 +147,41 @@ let resets_element = (b: bool, ()) => {
   );
 };
 
+/* The browser toggles the box before it calls `onclick` (for the mouse and for
+   Space alike), and toggles it back if the handler prevents the default */
+let click_is_cancelled = () => {
+  let sent = ref(0);
+  let node =
+    checkbox_view(
+      ~parent=
+        _ => {
+          incr(sent);
+          Ui_effect.Ignore;
+        },
+      false,
+    );
+  let onclick: Js.Unsafe.any =
+    Js.Unsafe.get(
+      Js.Unsafe.get(
+        Js.Unsafe.inject(Node.to_raw(node)),
+        Js.string("properties"),
+      ),
+      Js.string("onclick"),
+    );
+  let prevented = ref(false);
+  let event =
+    Js.Unsafe.obj([|
+      (
+        "preventDefault",
+        Js.Unsafe.inject(Js.wrap_callback(() => prevented := true)),
+      ),
+    |]);
+  let () =
+    Js.Unsafe.fun_call(onclick, [|Js.Unsafe.inject(event)|]) |> ignore;
+  check(bool, "the box does not toggle itself", true, prevented^);
+  check(int, "the edit is sent to the cell", 1, sent^);
+};
+
 let new_each_render = () => {
   let render = editor_view();
   let first = checked(render());
@@ -163,15 +198,16 @@ let tests = (
   "CheckboxProj",
   [
     test_case(
-      "a flipped box is unchecked again",
+      "the hook unchecks a box that differs",
       `Quick,
       resets_element(false),
     ),
     test_case(
-      "a flipped box is checked again",
+      "the hook checks a box that differs",
       `Quick,
       resets_element(true),
     ),
     test_case("each render compares anew", `Quick, new_each_render),
+    test_case("a click leaves the box as it was", `Quick, click_is_cancelled),
   ],
 );

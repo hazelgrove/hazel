@@ -42,10 +42,11 @@ module M: Projector = {
     | None => failwith("Checkbox: Toggle: lift failed")
     };
 
-  /* A click flips the element without changing the virtual DOM, so a plain
-   * `checked` property, written only when it differs between two views, can
-   * leave the box wrong. As `Attr.string_property("value", _)` does for text
-   * inputs, use virtual_dom's SoftSetHook, which compares with the element. */
+  /* The element can differ from the last view without the virtual DOM knowing,
+   * so a plain `checked` property, written only when it differs between two
+   * views, can leave the box wrong. As `Attr.string_property("value", _)` does
+   * for text inputs, use virtual_dom's SoftSetHook, which compares with the
+   * element. */
   let checked = (b: bool): Attr.t =>
     Attr.property(
       "checked",
@@ -70,9 +71,13 @@ module M: Projector = {
         ~attrs=[
           Attr.create("type", "checkbox"),
           checked(get(info)),
-          Attr.on_input_js_of_ocaml((_, _) =>
-            parent(SetSyntax(toggle(info)))
-          ),
+          /* The box never toggles itself: it shows what the program says, also
+           * in a cell that drops the edit, which the projector is not told.
+           * The browser sends `click` for the mouse and for Space. */
+          Attr.on_click(evt => {
+            evt##preventDefault;
+            parent(SetSyntax(toggle(info)));
+          }),
         ],
         (),
       ),
