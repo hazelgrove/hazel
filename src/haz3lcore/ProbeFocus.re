@@ -1,6 +1,24 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
  * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics. */
+ * sample-focus resolution/alignment against the latest dynamics.
+ *
+ * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
+ *
+ * Made by
+ *   - an edit, for the caret's line. Statics may have to catch up with the
+ *     edit before its new lines are known; until then the request names no
+ *     live probe, and it takes them on when they appear.
+ *   - Auto Probe, for the lines it adds
+ *   - the user, who adds or clicks a probe, or steps into a call
+ * Met by the first samples of the program as it now is, once no more of them
+ * are coming: the focus moves to the one that aligns best with it.
+ * Also ends when
+ *   - the run is over and none of its probes has samples: their code never ran
+ *   - none of its probes is left
+ *   - another request replaces it
+ *   - the user sets the focus by hand: picks a sample, pins, chooses a level,
+ *     clears the focus or steps into a call. An edit from before that asks
+ *     no more, not even for lines that statics find later. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -105,14 +123,6 @@ let caret_nearest_ephemeral =
   };
 };
 
-let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
-  Zipper.update_refractors(z, r =>
-    {
-      ...r,
-      pending_probe_cursor: None,
-    }
-  );
-
 /* Case 1: a pending cursor → first pending id with samples. Case 2: no pending
  * but the cursor went stale (structural edit) → caret-nearest probe. A pin skips
  * case 2 (preserve pinned context) but still resolves case 1. */
@@ -129,7 +139,7 @@ let resolve_pending_probe_cursor =
     switch (z.refractors.pending_probe_cursor) {
     | Some(ids)
         when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
-      clear_pending_probe_cursor(z)
+      SampleFocusPerform.end_request(z)
     | _ => z
     };
   let target_ids =
@@ -195,8 +205,8 @@ let resolve_pending_probe_cursor =
             Sample.capture_of_sample(sample),
             ap_id,
           );
-        clear_pending_probe_cursor(z);
-      | None => clear_pending_probe_cursor(z)
+        SampleFocusPerform.end_request(z);
+      | None => SampleFocusPerform.end_request(z)
       };
     | None => z
     };
@@ -217,7 +227,7 @@ let drop_unsampled_request =
     };
   switch (z.refractors.pending_probe_cursor) {
   | Some(ids) when !List.exists(~f=has_samples, ids) =>
-    clear_pending_probe_cursor(z)
+    SampleFocusPerform.end_request(z)
   | Some(_)
   | None => z
   };
@@ -231,14 +241,44 @@ let align_to_indicated_probe =
     (~is_edited: bool, ~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   if (!is_edited
       || Option.is_some(z.refractors.pending_probe_cursor)
-      || !ProbePerform.auto_focus(z)) {
+      || !ProbePerform.auto_focus(z)
+      || Id.Map.is_empty(z.refractors.multis.ids)) {
     z;
   } else {
-    switch (caret_nearest_ephemeral(~syntax, z)) {
-    | Some(id) => ProbePerform.set_pending_probe([id], z)
-    | None => z
-    };
+    /* no line there yet: the request takes on the lines found later */
+    ProbePerform.set_pending_probe(
+      Option.to_list(caret_nearest_ephemeral(~syntax, z)),
+      z,
+    );
   };
+
+/* Lines new in an edit's own pass are a new request. Lines that turn up later
+ * are ones that statics have only now found, so they belong to the request of
+ * the edit before, if that still stands and has no probe left. */
+let add_auto_lines =
+    (
+      ~is_edited: bool,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let request = z.refractors.pending_probe_cursor;
+  let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
+  let takes_new_lines =
+    is_edited
+    || Option.exists(request, ~f=ids =>
+         !List.exists(ids, ~f=id => ProbePerform.has_probe(id, z))
+       );
+  takes_new_lines
+    ? z
+    : Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          pending_probe_cursor: request,
+        }
+      );
+};
 
 /* Drop a pinned call stack once no sample matches it (call site deleted/
  * unreached) — a dead pin darkens every probe (⍟), since recovery is gated on
@@ -304,7 +344,7 @@ let editor_effects =
   |> only_if(settle_focus, drop_unsampled_request(~dynamics))
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> only_if(judge_pin, drop_dead_pin(~dynamics))
-  |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+  |> add_auto_lines(~is_edited, ~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
   |> only_if(

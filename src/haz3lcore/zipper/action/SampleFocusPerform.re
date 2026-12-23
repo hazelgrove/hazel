@@ -177,10 +177,22 @@ let set_index = (z: Zipper.t, i: int): Zipper.t =>
     },
   );
 
-let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
+/* See THE LIFE OF A REQUEST in ProbeFocus. */
+let end_request = (z: Zipper.t): Zipper.t =>
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      pending_probe_cursor: None,
+    }
+  );
+
+/* These are the user's own, so they end a request that is still waiting. */
+let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t => {
+  let z = end_request(z);
   switch (a) {
   | Capture(sample, id) => capture(z, sample, id)
   | TogglePin(call_stack, capture) => toggle_pin_call(z, call_stack, capture)
   | SetIndex(i) => set_index(z, i)
   | Reset => reset(z)
   };
+};

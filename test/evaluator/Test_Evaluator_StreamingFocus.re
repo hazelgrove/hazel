@@ -342,6 +342,226 @@ let with_debounce = (f: unit => unit) => {
   Exn.protect(~f, ~finally=settle);
 };
 
+/* What a page does with a key or a click, then its recalculation, in the mode
+   that the page's debounce gives it. */
+let perform = (~autoprobe_mode=?, ~queued, action: Haz3lcore.Action.t, cell) => {
+  let is_edited = Haz3lcore.Action.is_edit(action);
+  Web.CellEditor.Update.update(
+    ~settings=Web.Settings.Model.init,
+    MainEditor(Perform(action)),
+    cell,
+  ).
+    model
+  |> cell_calculate(
+       ~autoprobe_mode?,
+       ~is_edited,
+       ~statics_mode=consume(~is_edited),
+       ~queued,
+     );
+};
+
+/* The page's recalculation when the debounce fires. */
+let refresh = (~autoprobe_mode=?, ~queued, cell) => {
+  Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
+  cell_calculate(
+    ~autoprobe_mode?,
+    ~is_edited=false,
+    ~statics_mode=consume(~is_edited=false),
+    ~queued,
+    cell,
+  );
+};
+
+/* The worker's answer, and the page's recalculation on it. */
+let finish = (~autoprobe_mode=?, ~queued, cell) =>
+  cell
+  |> deliver(~queued)
+  |> cell_calculate(
+       ~autoprobe_mode?,
+       ~is_edited=false,
+       ~statics_mode=consume(~is_edited=false),
+       ~queued,
+     );
+
+/* A program that has run. */
+let cell_of = (~autoprobe_mode=?, ~queued, code: string) =>
+  Web.CellEditor.Model.mk(
+    Haz3lcore.Editor.Model.mk(~root=Exp, zipper_of(code)),
+  )
+  |> cell_calculate(~autoprobe_mode?, ~is_edited=true, ~queued)
+  |> finish(~autoprobe_mode?, ~queued);
+
+let focus_of = (cell: Web.CellEditor.Model.t): Sample.Focus.t =>
+  cell_zipper(cell).refractors.sample_focus;
+
+let values = (cell, id: Id.t): list(string) =>
+  List.map(cell_samples(cell, id), ~f=s => value_of(Some(s)));
+
+/* The probe whose samples have these values. */
+let probe_with_values = (cell, expected: list(string)): Id.t =>
+  switch (
+    Id.Map.keys(Web.EvalResult.Model.dynamics(cell.result))
+    |> List.filter(~f=id =>
+         List.equal(String.equal, values(cell, id), expected)
+       )
+  ) {
+  | [id] => id
+  | ids => failf("expected one such probe, found %d", List.length(ids))
+  };
+
+/* The samples of the probe that the focus is on. */
+let focused_values = (cell): list(string) =>
+  switch (focus_of(cell).anchor) {
+  | Some({ probe_id, _ }) => values(cell, probe_id)
+  | None => []
+  };
+
+/* Clicks on the sample of `n * 2` with this value. */
+let click_body = (value: string, cell): Haz3lcore.Action.t => {
+  let samples = cell_samples(cell, probe_with_values(cell, ["200", "90"]));
+  switch (
+    List.find(samples, ~f=s => String.equal(value_of(Some(s)), value))
+  ) {
+  | Some(sample) =>
+    Project(SampleFocus(Capture(Sample.capture_of_sample(sample), None)))
+  | None => fail("no sample " ++ value)
+  };
+};
+
+/* The user acts while an edit's request waits for its run. */
+let by_hand_wins =
+    (
+      name,
+      ~edit: (string, Util.Point.t, string),
+      actions: list(Web.CellEditor.Model.t => Haz3lcore.Action.t),
+    ) => {
+  let (edit_name, at, typed) = edit;
+  test_case(
+    sprintf("%s ends the focus request of %s", name, edit_name), `Quick, () =>
+    with_debounce(() => {
+      let queued = ref([]);
+      let perform = perform(~autoprobe_mode=All, ~queued);
+      let cell =
+        cell_of(
+          ~autoprobe_mode=All,
+          ~queued,
+          {|let double = fun n -> n * 2 in
+let last = double(100) in
+let first = double(45) in
+first|},
+        );
+      let cell =
+        cell
+        |> perform(click_body("200", cell))
+        |> perform(Move(Point(at, None)));
+      let cell =
+        String.to_list(typed)
+        |> List.fold(~init=cell, ~f=(cell, c) =>
+             perform(Insert(String.make(1, c)), cell)
+           );
+      check(bool, "the edit makes a request", true, has_request(cell));
+      let cell =
+        List.fold(actions, ~init=cell, ~f=(cell, action) =>
+          perform(action(cell), cell)
+        );
+      let by_hand = focus_of(cell);
+      let cell = refresh(~autoprobe_mode=All, ~queued, cell);
+      check(bool, "the edit is run", false, List.is_empty(queued^));
+      let cell = finish(~autoprobe_mode=All, ~queued, cell);
+      /* the sample's clock time and place in the order are the new run's */
+      let place = (f: Sample.Focus.t) => (
+        CallStack.ids_of_stack(f.call_stack),
+        f.index,
+        Option.map(f.pinned_stack, ~f=CallStack.ids_of_stack),
+        Option.map(f.anchor, ~f=a => a.probe_id),
+      );
+      check(
+        bool,
+        "the focus is as the user left it",
+        true,
+        Poly.equal(place(by_hand), place(focus_of(cell))),
+      );
+      check(bool, "no request is left", false, has_request(cell));
+    })
+  );
+};
+
+/* Focus the probe of `n * 2`, as a click on one of its samples also does. */
+let focus_body = (cell: Web.CellEditor.Model.t): Haz3lcore.Action.t => {
+  let id = probe_with_values(cell, ["200", "90"]);
+  switch (
+    List.findi(
+      Haz3lcore.ProjectorPerform.refractor_list(cell_zipper(cell)),
+      ~f=(_, x) =>
+      Id.equal(x, id)
+    )
+  ) {
+  | Some((idx, _)) => Project(Focus(idx, Probe, None))
+  | None => fail("no such probe")
+  };
+};
+
+/* The probed call `double(100)`, as a frame. */
+let last_call = cell => {
+  let id = probe_with_values(cell, ["200"]);
+  frame_of(id, List.hd_exn(cell_samples(cell, id)));
+};
+
+let by_hand_cases = () => {
+  let cases = [
+    ("Picking a sample", [click_body("90")]),
+    ("Clicking a sample", [click_body("90"), focus_body]),
+    (
+      "Pinning the focused call",
+      [
+        cell =>
+          Project(SampleFocus(TogglePin(focus_of(cell).call_stack, None))),
+      ],
+    ),
+    (
+      "Pinning a call",
+      [
+        cell => {
+          let frame = last_call(cell);
+          Probe(Pin([frame], frame.id));
+        },
+      ],
+    ),
+    (
+      "Stepping into a call",
+      [cell => Probe(StepInto([], last_call(cell)))],
+    ),
+    (
+      "Choosing a level in the focus bar",
+      [_ => Project(SampleFocus(SetIndex(-1)))],
+    ),
+    ("Clearing the focus", [_ => Project(SampleFocus(Reset))]),
+  ];
+  let edits: list((string, Util.Point.t, string)) = [
+    (
+      "an edit",
+      {
+        row: 2,
+        col: 22,
+      },
+      "1",
+    ),
+    (
+      "an edit that makes a new line",
+      {
+        row: 3,
+        col: 5,
+      },
+      " +",
+    ),
+  ];
+  List.concat_map(edits, ~f=edit =>
+    List.map(cases, ~f=((name, actions)) =>
+      by_hand_wins(name, ~edit, actions)
+    )
+  );
+};
+
 let tests = (
   "Evaluator.StreamingFocus",
   [
@@ -1023,7 +1243,35 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
         check(bool, "it resolves on the result", false, has_request(cell));
       })
     ),
+    /* Statics find the new line only in the refresh, after the edit's pass. */
+    test_case("An edit that makes a new line focuses it", `Quick, () =>
+      with_debounce(() => {
+        let queued = ref([]);
+        let perform = perform(~autoprobe_mode=All, ~queued);
+        let cell =
+          cell_of(
+            ~autoprobe_mode=All,
+            ~queued,
+            {|let double = fun n -> n * 2 in
+let last = double(100) in
+let first = double(45) in
+first|},
+          );
+        let cell =
+          cell
+          |> perform(click_body("200", cell))
+          |> perform(Move(End))
+          |> perform(Insert(" "))
+          |> perform(Insert("+"))
+          |> perform(Insert("1"))
+          |> refresh(~autoprobe_mode=All, ~queued)
+          |> finish(~autoprobe_mode=All, ~queued);
+        check(list(string), "the focus", ["91"], focused_values(cell));
+        check(bool, "no request is left", false, has_request(cell));
+      })
+    ),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
+    ...by_hand_cases(),
   ],
 );

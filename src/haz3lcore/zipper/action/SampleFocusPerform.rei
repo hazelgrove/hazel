@@ -11,4 +11,7 @@ let toggle_pin_call:
 let reset: Zipper.t => Zipper.t;
 let resolve_pending_focus:
   (Zipper.t, list(Language.Sample.t), Language.CallStack.t) => Zipper.t;
+/* Give up the pending request to move the focus. */
+let end_request: Zipper.t => Zipper.t;
+/* The user's own changes to the focus; they end a pending request. */
 let go: (Zipper.t, Action.sample_focus) => Zipper.t;

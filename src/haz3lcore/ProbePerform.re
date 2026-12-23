@@ -543,6 +543,9 @@ let step_into_call_stack =
     };
   let* ci_body = Statics.Map.lookup(body_id, info_map);
 
+  /* The step sets the focus itself; only the probes it adds may move it. */
+  let z = SampleFocusPerform.end_request(z);
+
   /* Promote any multi probe on ap_id to manual so it persists across the jump. */
   let z =
     switch (probe_status(ap_id, info_map, z.refractors)) {
@@ -740,7 +743,7 @@ let go =
       };
     /* Pin actions carry no sample (the pinned CALL may not itself be
      * probed); the span ref comes from stack decomposition, opened=None. */
-    SampleFocusPerform.toggle_pin_call(z, call_stack, None);
+    SampleFocusPerform.go(z, TogglePin(call_stack, None));
   | RemoveAll =>
     z
     |> Zipper.update_manuals(_ => [])
@@ -754,7 +757,7 @@ let go =
            },
          }
        )
-    |> SampleFocusPerform.reset
+    |> SampleFocusPerform.go(_, Reset)
   };
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
