@@ -7,7 +7,6 @@ type tuple_type = list(TupleEntry.t(Typ.t));
 // Constants and helper functions
 let unknown = Unknown(Internal) |> Typ.temp;
 let syn = Unknown(SynSwitch) |> Typ.temp;
-let append_marks_for_term = append_mark_exp;
 
 /* A tuple's labels, if they are all known: an open entry may have any */
 let extract_labels = (entries: tuple_type): option(list(string)) =>
@@ -676,7 +675,7 @@ let group_by_label_statics =
       let m =
         switch (pivot_type) {
         | Some(ty) when !Typ.is_consistent(ctx, ty, Typ.temp(Atom(String))) =>
-          append_marks_for_term(
+          append_mark_exp(
             m,
             pivot_label,
             [BuiltinError(PivotLabelIsNotString(ty))],
@@ -800,18 +799,6 @@ let omit_all_labels_statics =
   );
 };
 
-let validate_label_arguments =
-    (
-      module S: ExpressionStatics,
-      ~ctx: Ctx.t,
-      ~expected_labels: option(list(string))=?,
-      args: list(Exp.t),
-      m: Map.t,
-    )
-    : (list(option(string)), Map.t) => {
-  labels_to_info_map((module S), ~ctx, ~expected_labels?, args, m);
-};
-
 let analyze_args_syn =
     (module S: ExpressionStatics, ~ctx: Ctx.t, args, m: Map.t) =>
   map_m(
@@ -841,12 +828,11 @@ let custom_statics_deferred_ap =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
       let (_, m) =
-        validate_label_arguments((module S), ~ctx, [label, ...labels], m);
+        labels_to_info_map((module S), ~ctx, [label, ...labels], m);
       (Arrow(unknown, unknown) |> Typ.temp, [], m);
 
     | (GroupByLabel, [_, pivot_label]) =>
-      let (_, m) =
-        validate_label_arguments((module S), ~ctx, [pivot_label], m);
+      let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
       (unknown, [], m);
 
     | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
