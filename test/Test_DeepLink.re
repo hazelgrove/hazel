@@ -384,13 +384,28 @@ let applying = [
         true,
         Poly.equal(sidebar(None), stored.sidebar),
       );
-      check(bool, "closed", false, sidebar(Some(Closed)).show);
-      check(bool, "open", true, sidebar(Some(Open(Probes))).show);
+      /* every mode's sidebar: the link opens it whichever mode it lands in */
+      let all = (s: SidebarModel.Settings.t) =>
+        SidebarModel.Settings.[
+          s.by_mode.tutorial,
+          s.by_mode.scratch,
+          s.by_mode.documentation,
+          s.by_mode.exercises,
+          s.by_mode.config,
+        ];
+      check(
+        bool,
+        "closed",
+        true,
+        List.for_all(all(sidebar(Some(Closed))), ~f=st => !st.show),
+      );
       check(
         bool,
         "open: that panel",
         true,
-        Poly.equal(sidebar(Some(Open(Probes))).panel, Probes),
+        List.for_all(all(sidebar(Some(Open(Probes)))), ~f=st =>
+          st.show && Poly.equal(st.panel, Probes)
+        ),
       );
     },
   ),

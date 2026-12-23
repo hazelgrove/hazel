@@ -187,22 +187,36 @@ let slide_index = (~slide: string, names: list(string)): option(int) =>
   )
   |> Option.map(~f=fst);
 
-/* The settings with the request's panel over them. */
+/* The settings with the request's panel over them. Each editor mode keeps
+   its own sidebar, and settings are read before the mode is known, so the
+   panel is set in every mode's: the link opens it whichever mode it lands
+   in. */
 let settings =
     (request: request, settings: Settings.Model.t): Settings.Model.t => {
-  let sidebar = settings.sidebar;
-  let (show, panel) =
+  let over = (state: SidebarModel.Settings.panel_state) =>
     switch (request.panel) {
-    | None => (sidebar.show, sidebar.panel)
-    | Some(Closed) => (false, sidebar.panel)
-    | Some(Open(p)) => (true, p)
+    | None => state
+    | Some(Closed) => {
+        ...state,
+        show: false,
+      }
+    | Some(Open(panel)) => {
+        panel,
+        show: true,
+      }
     };
+  let m = settings.sidebar.by_mode;
   {
     ...settings,
     sidebar: {
-      ...sidebar,
-      show,
-      panel,
+      ...settings.sidebar,
+      by_mode: {
+        tutorial: over(m.tutorial),
+        scratch: over(m.scratch),
+        documentation: over(m.documentation),
+        exercises: over(m.exercises),
+        config: over(m.config),
+      },
     },
   };
 };

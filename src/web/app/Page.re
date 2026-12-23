@@ -391,8 +391,14 @@ module Update = {
             }),
           panel:
             Some(
-              model.globals.settings.sidebar.show
-                ? Open(model.globals.settings.sidebar.panel) : Closed,
+              {
+                let state =
+                  SidebarModel.Settings.current(
+                    ~mode=Editors.Model.mode_of(model.editors),
+                    model.globals.settings.sidebar,
+                  );
+                state.show ? Open(state.panel) : Closed;
+              },
             ),
         });
       JsUtil.copy_text(url);

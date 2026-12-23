@@ -123,7 +123,7 @@ let init_per_mode_defaults = () =>
 
 let fresh_visit_by_mode = () =>
   with_clean_tutorial_state(() => {
-    let fresh = Page.Store.load();
+    let fresh = Page.Store.load(~link=None);
     check_page(
       "fresh Page.Store.load",
       ~mode=Tutorial,
@@ -151,7 +151,7 @@ let fresh_visit_by_mode = () =>
           "fresh visit starting in " ++ EditorMode.show(mode),
           ~mode,
           ~expected=default_for(mode),
-          Page.Store.load(),
+          Page.Store.load(~link=None),
         );
       },
     );
@@ -161,7 +161,7 @@ let fresh_visit_by_mode = () =>
 
 let scratch_panel_survives_tutorial = () =>
   with_clean_tutorial_state(() => {
-    let scratch = Page.Store.load() |> switch_mode(Scratch);
+    let scratch = Page.Store.load(~link=None) |> switch_mode(Scratch);
     check_page(
       "Scratch starts closed",
       ~mode=Scratch,
@@ -192,7 +192,7 @@ let scratch_panel_survives_tutorial = () =>
 
 let tutorial_closed_survives_scratch = () =>
   with_clean_tutorial_state(() => {
-    let fresh = Page.Store.load();
+    let fresh = Page.Store.load(~link=None);
     /* Clicking the open TaskReference tab closes the sidebar whether or not
        this slide has a reference panel. */
     let tutorial_closed = fresh |> sidebar(SwitchPanel(TaskReference));
@@ -223,7 +223,7 @@ let tutorial_closed_survives_scratch = () =>
 let config_round_trip_keeps_both_sidebars = () =>
   with_clean_tutorial_state(() => {
     let tutorial_settings =
-      Page.Store.load() |> sidebar(SwitchPanel(Settings));
+      Page.Store.load(~link=None) |> sidebar(SwitchPanel(Settings));
     check_page(
       "Tutorial opens Settings",
       ~mode=Tutorial,
@@ -257,7 +257,7 @@ let config_round_trip_keeps_both_sidebars = () =>
 let scratch_documentation_round_trip = () =>
   with_clean_tutorial_state(() => {
     let scratch_probes =
-      Page.Store.load()
+      Page.Store.load(~link=None)
       |> switch_mode(Scratch)
       |> sidebar(SwitchPanel(Probes));
     let documentation = scratch_probes |> switch_mode(Documentation);
@@ -691,7 +691,7 @@ let leaked_task_reference_normalized_on_load = () =>
       Settings.Store.load(),
     );
     Editors.StoreMode.save(Scratch);
-    let scratch = Page.Store.load();
+    let scratch = Page.Store.load(~link=None);
     check_page(
       "Page.Store.load in Scratch",
       ~mode=Scratch,
@@ -747,7 +747,7 @@ let disabled_panel_stays_hidden_across_modes = () =>
           active_panel_of(page),
         );
       let opened =
-        Page.Store.load()
+        Page.Store.load(~link=None)
         |> with_settings(set_enabled(true))
         |> switch_mode(Scratch)
         |> sidebar(SwitchPanel(panel));
@@ -796,7 +796,7 @@ let import_log_from =
     )
     : Page.Model.t => {
   let page =
-    Page.Store.load()
+    Page.Store.load(~link=None)
     |> with_settings(s =>
          {
            ...s,
@@ -970,7 +970,7 @@ let highlighting_follows_each_modes_sidebar = () =>
           highlighted(page),
         );
       let scratch =
-        Page.Store.load()
+        Page.Store.load(~link=None)
         |> with_settings(s =>
              {
                ...s,
@@ -1025,7 +1025,7 @@ let unavailable_panel_suppresses_highlighting = () =>
         let check_highlighted = (msg, expected, page) =>
           check(bool, name ++ msg, expected, highlighted(focus(page)));
         let opened =
-          Page.Store.load()
+          Page.Store.load(~link=None)
           |> with_settings(s =>
                set_enabled(
                  true,
