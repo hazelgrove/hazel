@@ -585,6 +585,11 @@ let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
 let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
   List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
     is_bound(ctx, name)
+    /* The root of a path (`N` in `N.T`) is a module variable, bound in the
+       value namespace, as in modules II part 3. */
+    || Option.is_some(
+         Option.bind(TyVar.as_written(name), ~f=Ctx.lookup_var(ctx)),
+       )
       ? ty
       : subst(
           Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
