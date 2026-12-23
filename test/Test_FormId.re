@@ -77,7 +77,7 @@ let check_family_grouping = (): unit => {
       ((_, d): (Form.family, Form.def))
       : (Label.t, (Grout.shape, Grout.shape)) => (
     d.label,
-    Util.TupleUtil.map2(shape_role, d.mold.nibs),
+    Tuple2.map(d.mold.nibs, ~f=shape_role),
   );
   /* Fails listing each value of [by] whose rows disagree on [other] */
   let check_determines =
@@ -800,6 +800,37 @@ let tests = (
             List.iter(~f=sort => check_remold(sort, label), all_sorts),
         all_labels @ corpus_labels,
       )
+    ),
+    test_case(
+      "is_infix_delimiter_op_prefix matches exactly the prefix tokens",
+      `Quick,
+      () => {
+        let all_prefixes =
+          Form.infix_delimiter_ops_prefixes @ Form.symbolic_delim_prefixes;
+        let expected_set = String.Set.of_list(all_prefixes);
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "prefix token is a member: " ++ t,
+                true,
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          all_prefixes,
+        );
+        List.iter(
+          ~f=
+            t =>
+              check(
+                bool,
+                "token membership agrees with prefix set: " ++ t,
+                Set.mem(expected_set, t),
+                Form.is_infix_delimiter_op_prefix(t),
+              ),
+          ["", "->", "=>", "let", "foo", ...token_corpus],
+        );
+      },
     ),
   ],
 );

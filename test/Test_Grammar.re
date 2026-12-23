@@ -4,7 +4,7 @@ let qcheck_map_annotation_test =
   QCheck.Test.make(
     ~name="Map annotation to something and back",
     ~count=100,
-    MenhirParser.AST.arb_exp(7),
+    MenhirParser.AST.arb_exp_full(),
     exp => {
       let indicated_exp = MenhirParser.Conversion.Exp.of_menhir_ast(exp);
       let core_exp =
@@ -20,6 +20,240 @@ let qcheck_map_annotation_test =
       );
     },
   );
+
+/* The Menhir AST's constructors, by the sort they belong to, for checking
+   which ones a generator reaches: those with a payload, and those without.
+   In a sexp a constructor with a payload heads a list, and one without is an
+   atom on its own. A generated name is also an atom on its own, and can spell
+   `If` or `Let`, so only the head of a list counts as a constructor with a
+   payload. (Names have at most five ASCII letters, fewer than any constructor
+   without a payload.)
+
+   Operators, filter actions and type provenances share names with each other
+   and with expressions, so they are listed with the constructor they are in,
+   as `IntOp(Plus)`. */
+type constructors = {
+  applied: list(string),
+  nullary: list(string),
+};
+
+let words = String.split(~on=' ');
+
+let typ_constructors = {
+  applied:
+    words(
+      "ParenTyp SumTyp UnknownType UnknownType(Internal) "
+      ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
+      ++ "InvalidTyp PolyType RecType LabelType TupLabelType IndicationTyp "
+      ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "VarTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
+      ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
+      ++ "TupLabelPat LabelPat IndicationPat",
+    ),
+  nullary:
+    words(
+      "IntType SIntType StringType FloatType BoolType NatType VoidType "
+      ++ "ExplicitNonlabelType EmptyHoleTPat EmptyHolePat WildPat "
+      ++ "ExplicitNonlabelPat",
+    ),
+};
+
+let exp_constructors = {
+  applied:
+    words(
+      "ParenExp Atom Var LivelitName Constructor ListExp TupleExp BinExp UnOp "
+      ++ "Let Theorem Fun ForallExp CaseExp Label TupLabel Dot ApExp "
+      ++ "PipelineExp FixF Asc Filter BuiltinFun Seq Test HintedTest TypFun "
+      ++ "Cons ListConcat If InvalidExp TypAp DynamicErrorHole TyAlias Use "
+      ++ "IndicationExp TupleExtension Module ModuleExp ModItemLet "
+      ++ "ModItemType ModItemExp ModItemModule Filter(Pause) Filter(Debug) "
+      ++ "Filter(Hide) Filter(Eval) IntOp IntOp(Plus) IntOp(Minus) "
+      ++ "IntOp(Times) IntOp(Power) IntOp(Divide) IntOp(LessThan) "
+      ++ "IntOp(LessThanOrEqual) IntOp(GreaterThan) "
+      ++ "IntOp(GreaterThanOrEqual) FloatOp FloatOp(Plus) FloatOp(Minus) "
+      ++ "FloatOp(Times) FloatOp(Power) FloatOp(Divide) FloatOp(LessThan) "
+      ++ "FloatOp(LessThanOrEqual) FloatOp(GreaterThan) "
+      ++ "FloatOp(GreaterThanOrEqual) FloatOp(Equals) FloatOp(NotEquals) "
+      ++ "StringOp StringOp(Concat) BoolOp BoolOp(And) BoolOp(Or) PolyOp "
+      ++ "PolyOp(Equals) PolyOp(NotEquals) Int Int(Minus) Bool Bool(Not)",
+    ),
+  nullary: words("ExplicitNonlabel EmptyHole Undefined Deferral"),
+};
+
+let switched_off = {
+  applied:
+    words(
+      "ProofObject ProofOfType BinHole BinHolePat BinHoleTyp BinHoleTPat",
+    ),
+  nullary: [],
+};
+
+/* Whether an atom is a constructor without a payload, of any sort, rather
+   than a generated name. The types' own readers know, also for a constructor
+   that is not listed above. They ignore the case of the first letter. */
+let is_nullary_constructor = (atom: string): bool => {
+  let reads = of_sexp =>
+    Option.is_some(Option.try_with(() => of_sexp(Sexplib.Sexp.Atom(atom))));
+  MenhirParser.AST.(
+    String.length(atom) > 0
+    && Char.is_uppercase(atom.[0])
+    && (
+      reads(typ_of_sexp)
+      || reads(sumterm_of_sexp)
+      || reads(pat_of_sexp)
+      || reads(exp_of_sexp)
+      || reads(mod_item_of_sexp)
+      || reads(sig_item_of_sexp)
+      || reads(tpat_of_sexp)
+    )
+  );
+};
+
+/* [gen] reaches every constructor of [reached], none of [unreached], none of
+   those switched off with [@weight 0], and none that is in no list; it fills
+   in no constructor's type and no `fun`'s name; and each draw leaves the
+   shared list budget as it found it. */
+let check_generator_coverage =
+    (~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
+  let applied = Hash_set.create((module String));
+  let atoms = Hash_set.create((module String));
+  let filled_in = Hash_set.create((module String));
+  let rec walk: Sexplib.Sexp.t => unit =
+    fun
+    | Atom(a) => Hash_set.add(atoms, a)
+    /* The payload is a `Language.Atom.t`, which AST.rei does not define. */
+    | List([Atom(("Atom" | "AtomPat") as c), _]) => Hash_set.add(applied, c)
+    /* What no user types. None is the empty list, and Some is not. */
+    | List([
+        Atom(("Constructor" | "ConstructorPat") as c),
+        _,
+        List([_, ..._]),
+      ])
+    | List([Atom("Fun" as c), _, _, List([_, ..._])]) =>
+      Hash_set.add(filled_in, c)
+    /* The constructors around operators, filter actions and provenances. One
+       around a new type of that kind belongs here too. */
+    | List([
+        Atom(
+          (
+            "UnknownType" | "Filter" | "IntOp" | "FloatOp" | "StringOp" |
+            "BoolOp" |
+            "PolyOp" |
+            "Int" |
+            "Bool"
+          ) as c,
+        ),
+        Atom(payload),
+        ...args,
+      ]) => {
+        Hash_set.add(applied, c);
+        Hash_set.add(applied, c ++ "(" ++ payload ++ ")");
+        List.iter(~f=walk, args);
+      }
+    /* A list of one atom is not an application: it is a list or an option
+       around a constructor without a payload. */
+    | List([Atom(c), arg, ...args]) => {
+        Hash_set.add(applied, c);
+        /* such as the first of a list of constructors without payloads */
+        Hash_set.add(atoms, c);
+        List.iter(~f=walk, [arg, ...args]);
+      }
+    | List(l) => List.iter(~f=walk, l);
+  let rand = Stdlib.Random.State.make([|42|]);
+  let budget = MenhirParser.AST.ppx_size_budget^;
+  for (_ in 1 to 3000) {
+    QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
+  };
+  check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
+  check(
+    list(string),
+    "generated with a type or a name filled in",
+    [],
+    Hash_set.to_list(filled_in),
+  );
+  let listed =
+    List.concat_map(
+      ~f=({ applied, nullary }) => applied @ nullary,
+      [switched_off, ...reached @ unreached],
+    )
+    |> Hash_set.of_list((module String));
+  check(
+    list(string),
+    "generated, but in no list: add it to typ_constructors or "
+    ++ "exp_constructors in Test_Grammar.re",
+    [],
+    Hash_set.to_list(Hash_set.diff(applied, listed))
+    @ List.filter(
+        ~f=is_nullary_constructor,
+        Hash_set.to_list(Hash_set.diff(atoms, listed)),
+      )
+    |> List.dedup_and_sort(~compare=String.compare),
+  );
+  let split = ({ applied: a, nullary: n }) => {
+    let (seen_a, unseen_a) = List.partition_tf(~f=Hash_set.mem(applied), a);
+    let (seen_n, unseen_n) = List.partition_tf(~f=Hash_set.mem(atoms), n);
+    (seen_a @ seen_n, unseen_a @ unseen_n);
+  };
+  check(
+    list(string),
+    "never generated",
+    [],
+    List.concat_map(~f=cs => snd(split(cs)), reached),
+  );
+  check(
+    list(string),
+    "generated, but should not be",
+    [],
+    List.concat_map(~f=cs => fst(split(cs)), [switched_off, ...unreached]),
+  );
+};
+
+let full_exp_coverage = () =>
+  check_generator_coverage(
+    ~reached=[exp_constructors, typ_constructors],
+    ~unreached=[],
+    MenhirParser.AST.sexp_of_exp,
+    MenhirParser.AST.gen_exp_full(),
+  );
+
+/* A type holds expressions only in `ProofOfType`, which is switched off. */
+let full_typ_coverage = () =>
+  check_generator_coverage(
+    ~reached=[typ_constructors],
+    ~unreached=[exp_constructors],
+    MenhirParser.AST.sexp_of_typ,
+    MenhirParser.AST.gen_typ_full(),
+  );
+
+/* A draw builds only what it can use. The ppx builds a generator for every
+   payload, even of a constructor at [@weight 0], and for type patterns it
+   does so on every draw: with a recursive payload left in place there, a
+   type took about 1.2 MB to draw, and the quick suite 3 GB. It takes under
+   0.1 MB without. Adds up the growth of the JS heap from draw to draw;
+   collections in between only make the sum smaller. */
+let full_typ_allocation = () => {
+  let heap_used = (): float =>
+    Js_of_ocaml.Js.Unsafe.eval_string("process.memoryUsage().heapUsed");
+  let rand = Stdlib.Random.State.make([|42|]);
+  let draw = () =>
+    ignore(
+      QCheck.Gen.generate1(~rand, MenhirParser.AST.gen_typ_full()): MenhirParser.AST.typ,
+    );
+  /* The first draw builds the generator, which is then kept. */
+  draw();
+  let draws = 500;
+  let allocated = ref(0.);
+  for (_ in 1 to draws) {
+    let before = heap_used();
+    draw();
+    allocated := allocated^ +. Float.max(0., heap_used() -. before);
+  };
+  let mb_per_draw = allocated^ /. Float.of_int(draws) /. 1e6;
+  Printf.printf("%.3f MB per draw\n", mb_per_draw);
+  if (Float.(mb_per_draw > 0.4)) {
+    failf("Drawing a type allocates %.2f MB, over 0.4 MB", mb_per_draw);
+  };
+};
 
 /*
  * Constructs a sample expression from a given class expression.
@@ -215,6 +449,21 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
 let tests = (
   "Grammar",
   [
+    test_case(
+      "The full expression generator reaches every constructor",
+      `Quick,
+      full_exp_coverage,
+    ),
+    test_case(
+      "The full type generator reaches every constructor of types",
+      `Quick,
+      full_typ_coverage,
+    ),
+    test_case(
+      "Drawing a type builds no dead generators",
+      `Quick,
+      full_typ_allocation,
+    ),
     test_case(
       "Expression classes are correct",
       `Quick,

@@ -286,17 +286,23 @@ item's definition is evaluated (evaluation contexts `EvalCtx.ModuleItem` and
 `EvalCtx.ModuleVal`), its pattern is matched, the bindings extend the
 environment for the remaining items, and each bound name becomes a
 `ModVal(x, v)` item (replacing an earlier binding of the same name). A bare
-expression item is discarded once evaluated; a `type` item is dropped, and a
-`module` item elaborated to a `let` item, before either reaches dynamics. A
-module whose items are all `ModVal` is a value.
+expression item is discarded once evaluated, and a `module` item is
+elaborated to a `let` item before it reaches dynamics. A `type` item stays,
+inert, with its definition closed at elaboration. A module whose items are
+all `ModVal` or `type` items is a value.
 
 `Dot` on a module value returns the named binding. Ascribing a module value
-to a signature (`Ascriptions.re`) keeps the signature's value members in
-signature order, ascribes each to its declared type, and drops the rest,
-unless a hole item in the signature could declare them, when they stay as
-they are;
-type members have no runtime content. `ModVal` items compare equal to the
-literal binding `let x = v` (`Equality.re`), and display as `let x = v`.
+to a signature (`Ascriptions.re`) seals it: the signature's type members
+come first, then the module's other type items a hole item in the signature
+lets it keep, then the signature's value members in signature order, each
+ascribed to its declared type, then, when a hole item could declare them,
+the module's other value members as they are. A type item sealing drops, one
+a later item of its name shadows or one the signature doesn't let it keep,
+is replaced by its definition in the items after it, so the sealed module
+mentions no type it doesn't bind. A module still evaluating leaves the
+ascription stuck. `ModVal` items compare equal to the literal binding they
+display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized
+name.
 Two module values compare under `==` and `!=` member by name
 (`Mod.paired_bindings`, in `DHExp.ty_comparable` and `DHExp.poly_equal`).
 
