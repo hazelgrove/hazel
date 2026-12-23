@@ -3284,6 +3284,32 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* Deeply nested operator holes must not trigger exponential
+         re-evaluation of hole_sides through external_precedence */
+      prints_with_hole_as(
+        "deeply nested right-associative operator holes",
+        String.concat(List.init(35, ~f=_ => "a -> ")) ++ "x",
+        {
+          let rec chain = n =>
+            n == 0
+              ? Exp.fresh(Var("x"))
+              : hole([Exp(Exp.fresh(Var("a"))), Exp(chain(n - 1))])
+                |> with_op_lexeme("->");
+          chain(35);
+        },
+      ),
+      prints_with_hole_as(
+        "deeply nested stranded prefix operator holes",
+        "fun " ++ String.concat(List.init(34, ~f=_ => "- ")) ++ "-x -> ()",
+        {
+          let rec chain = n =>
+            n == 0
+              ? var("x")
+              : Pat.fresh(MultiHole([Pat(chain(n - 1))]))
+                |> with_op_lexeme("-");
+          Exp.fresh(Fun(chain(35), unit, None, None));
+        },
+      ),
     ],
   );
 };

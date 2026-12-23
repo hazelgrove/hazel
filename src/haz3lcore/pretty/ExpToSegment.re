@@ -474,12 +474,11 @@ and sides = (piece: Any.t): sides => {
   let atom = p => p == Precedence.max ? closed : prefix(p);
   switch (piece) {
   | Exp(e) =>
-    let p = external_precedence(e);
     switch (e.term) {
     | Closure(_, e)
     | DynamicErrorHole(e, _) => sides(Exp(e))
     | MultiHole(pieces) => hole_sides(Sort.Exp, e.annotation, pieces)
-    | Atom(_) => atom(p)
+    | Atom(_) => atom(external_precedence(e))
     | BinOp(_)
     | Cons(_)
     | ListConcat(_)
@@ -489,10 +488,10 @@ and sides = (piece: Any.t): sides => {
     | Seq(_)
     | Tuple([_, ..._])
     | TupLabel(_)
-    | Ap(Reverse, _, _) => infix(p)
+    | Ap(Reverse, _, _) => infix(external_precedence(e))
     | Ap(Forward, _, _)
     | TypAp(_)
-    | DeferredAp(_) => postfix(p)
+    | DeferredAp(_) => postfix(external_precedence(e))
     | UnOp(_)
     | If(_)
     | Fun(_)
@@ -504,7 +503,7 @@ and sides = (piece: Any.t): sides => {
     | Use(_)
     | Let(_)
     | Theorem(_)
-    | ModuleExp(_) => prefix(p)
+    | ModuleExp(_) => prefix(external_precedence(e))
     | Var(_)
     | Invalid(_)
     | DrvQuote(_)
@@ -525,17 +524,16 @@ and sides = (piece: Any.t): sides => {
     | ProofObject(_)
     | Module(_)
     | Match(_) => closed
-    };
+    }
   | Pat(p) =>
-    let prec = external_precedence_pat(p);
     switch (p.term) {
     | MultiHole(pieces) => hole_sides(Sort.Pat, p.annotation, pieces)
-    | Atom(_) => atom(prec)
+    | Atom(_) => atom(external_precedence_pat(p))
     | Cons(_)
     | Asc(_)
     | Tuple([_, ..._])
-    | TupLabel(_) => infix(prec)
-    | Ap(_) => postfix(prec)
+    | TupLabel(_) => infix(external_precedence_pat(p))
+    | Ap(_) => postfix(external_precedence_pat(p))
     | EmptyHole
     | Wild
     | ExplicitNonlabel
@@ -547,9 +545,8 @@ and sides = (piece: Any.t): sides => {
     | Parens(_)
     | Projector(_)
     | Tuple([]) => closed
-    };
+    }
   | Typ(t) =>
-    let p = external_precedence_typ(t);
     switch (t.term) {
     | Unknown(Hole(MultiHole(pieces))) =>
       hole_sides(Sort.Typ, t.annotation, pieces)
@@ -558,9 +555,9 @@ and sides = (piece: Any.t): sides => {
     | ProdExtension(_)
     | Prod([_, ..._])
     | Arrow(_)
-    | Sum([_, ..._]) => infix(p)
+    | Sum([_, ..._]) => infix(external_precedence_typ(t))
     | Rec(_)
-    | Poly(_) => prefix(p)
+    | Poly(_) => prefix(external_precedence_typ(t))
     | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
     | Var(_)
     | Atom(_)
@@ -574,7 +571,7 @@ and sides = (piece: Any.t): sides => {
     | Sig(_)
     | Prod([])
     | Sum([]) => closed
-    };
+    }
   /* Sorts this pass keeps no precedence table for, so their operands are left
      as is */
   | TPat(_)
@@ -592,23 +589,32 @@ and sides = (piece: Any.t): sides => {
    may be a prefix form open on the right. */
 and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
   let sort = operator_sort(sort, pieces);
-  let left = Option.bind(List.hd(pieces), ~f=piece => sides(piece).left);
-  let right = Option.bind(List.last(pieces), ~f=piece => sides(piece).right);
   let infix = p => {
-    left: looser(Some(p), left),
-    right: looser(Some(p), right),
+    let left = Option.bind(List.hd(pieces), ~f=piece => sides(piece).left);
+    let right =
+      Option.bind(List.last(pieces), ~f=piece => sides(piece).right);
+    {
+      left: looser(Some(p), left),
+      right: looser(Some(p), right),
+    };
   };
   switch (hole_application_precedence(ann, pieces), op_lexeme(ann), pieces) {
-  | (Some(p), _, _) => {
+  | (Some(p), _, _) =>
+    let left = Option.bind(List.hd(pieces), ~f=piece => sides(piece).left);
+    {
       left: looser(Some(p), left),
       right: None,
-    }
+    };
   | (None, None, []) => closed
   | (None, None, [piece]) => sides(piece)
   | (None, None, [_, _, ..._]) => infix(Precedence.concave_grout)
-  | (None, Some(op), [_]) => {
+  | (None, Some(op), [piece]) => {
       left: None,
-      right: looser(Some(prefix_operator_precedence(sort, op)), right),
+      right:
+        looser(
+          Some(prefix_operator_precedence(sort, op)),
+          sides(piece).right,
+        ),
     }
   | (None, Some(op), _) => infix(operator_precedence(sort, op))
   };
