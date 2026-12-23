@@ -4795,52 +4795,75 @@ and meet_terms =
   };
   /* Two signatures. They have the same members, in any order, value members by
      name and type members by name, but for those that a hole among the items of
-     the other stands for; and each two of one name meet, each read on its own.
-     The meet has the items of the first, then the members only the second has,
-     then a hole if both have one. */
+     the other stands for; and each two of one name meet. The meet has the items
+     of the first, then the members only the second has, then a hole if both
+     have one.
+
+     Every member is paired by its name before any two are compared, and then
+     each is read on its own, with a sibling's definition for the sibling. So
+     what a member's type says of a sibling does not depend on the order of the
+     items, or on which pairs were compared before. */
   let of_signatures = (xs, ys): option(met) => {
-    let items1 = resolved_items(Closed(xs));
-    let members1 = Sig.members(items1);
-    let members2 = Sig.members(resolved_items(Closed(ys)));
-    let hole1 = Sig.has_hole_item(ClosedSig.items(xs));
-    let hole2 = Sig.has_hole_item(ClosedSig.items(ys));
-    let beyond = (members, others) =>
-      List.filter(members, ~f=m =>
-        !List.exists(others, ~f=Sig.same_kind(m))
+    let items1 = ClosedSig.items(xs);
+    let items2 = ClosedSig.items(ys);
+    let hole1 = Sig.has_hole_item(items1);
+    let hole2 = Sig.has_hole_item(items2);
+    let read1 = resolved_items(Closed(xs));
+    let members2 = sig_members(Closed(ys));
+    let paired: list((Sig.t, Sig.t, option((t, option(t))))) =
+      List.map2_exn(items1, read1, ~f=(written, item) =>
+        (
+          written,
+          item,
+          Sig.member_of_item(item)
+          |> Option.map(~f=(member: Sig.member) =>
+               switch (member) {
+               | Val(x, ty) => (ty, Sig.find_value(members2, x))
+               | TypeManifest(x, ty) => (ty, Sig.find_type_def(members2, x))
+               }
+             ),
+        )
       );
-    let only1 = beyond(members1, members2);
-    let only2 = beyond(members2, members1);
-    if (!List.is_empty(only1) && !hole2 || !List.is_empty(only2) && !hole1) {
+    let some_only1 =
+      List.exists(
+        paired,
+        ~f=
+          fun
+          | (_, _, Some((_, None))) => true
+          | (_, _, Some((_, Some(_))) | None) => false,
+      );
+    let only2 = {
+      let members1 = Sig.members(read1);
+      List.filter(members2, ~f=m =>
+        !List.exists(members1, ~f=Sig.same_kind(m))
+      );
+    };
+    if (some_only1 && !hole2 || !List.is_empty(only2) && !hole1) {
       None;
     } else {
       left := List.is_empty(only2) && (hole2 || !hole1);
-      right := List.is_empty(only1) && (hole1 || !hole2);
+      right := !some_only1 && (hole1 || !hole2);
       is1 := left^;
       is2 := right^;
-      /* None for an item that declares no member. */
-      let member_met = (item: Sig.t): option(option(met)) =>
-        switch (Sig.member_of_item(item)) {
-        | None => Some(None)
-        | Some(member) =>
-          let (ty, other) =
-            switch (member) {
-            | Val(x, ty) => (ty, Sig.find_value(members2, x))
-            | TypeManifest(x, ty) => (ty, Sig.find_type_def(members2, x))
-            };
+      let compare_pair = ((written, item, pair)) =>
+        switch (pair) {
+        /* An item that declares no member. */
+        | None => Some((written, item, None))
+        | Some((ty, other)) =>
           let+ met =
             switch (other) {
             | None => Some(is_first(ty))
             | Some(other) => meet(ctx, ty, other)
             };
           note(met);
-          Some(met);
+          (written, item, Some(met));
         };
-      let+ mets = Option.all(List.map(items1, ~f=member_met));
+      let+ compared = Option.all(List.map(paired, ~f=compare_pair));
       /* An item keeps its form, and its type as written where the meet is that.
          If a type member's definition is another now, a reference to it no
          longer says what it did, so the type is given as read on its own. */
       let same_types =
-        List.for_all2_exn(items1, mets, ~f=(item, met) =>
+        List.for_all(compared, ~f=((_, item, met)) =>
           switch (item.term, met) {
           | (SigType(_), Some({ left, _ })) => left
           | (SigType(_), None)
@@ -4852,14 +4875,13 @@ and meet_terms =
           }
         );
       let items =
-        List.zip_exn(ClosedSig.items(xs), List.zip_exn(items1, mets))
-        |> List.filter_map(~f=((written, (item, met))) =>
-             switch (met) {
-             | None => None
-             | Some({ left: true, _ }) when same_types => Some(written)
-             | Some({ ty, _ }) => Some(Sig.map_typ(_ => ty, item))
-             }
-           );
+        List.filter_map(compared, ~f=((written, item, met)) =>
+          switch (met) {
+          | None => None
+          | Some({ left: true, _ }) when same_types => Some(written)
+          | Some({ ty, _ }) => Some(Sig.map_typ(_ => ty, item))
+          }
+        );
       let hole = hole1 && hole2 ? [TempGrammar.Sig.empty_hole()] : [];
       whole(
         Sig(
