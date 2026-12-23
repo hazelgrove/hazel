@@ -115,8 +115,8 @@ so what has no path has none:
   them.
 
 The definition is shown nowhere outside the module. Where the path can be read
-the type shows by it, and else by a name for the hidden type: `A'.T` below
-another `A`, `T` in a result. Values show as they are:
+the type shows by it, and else by a name for the hidden type: `A~077.T`
+below another `A`, `T` in a result. Values show as they are:
 `A.start` is `0`.
 
 ### Member Access and `module`

@@ -696,36 +696,37 @@ let test_member_annotation_is_checked =
   test_case("A member's annotation is checked at run time", `Quick, () =>
     List.iter(
       ~f=
-        code => {
+        ((code, cast)) => {
+          let result = "true:" ++ cast ++ " + 1";
           check(
             string,
             code,
-            "true:Int + 1",
+            result,
             printed_with_ascriptions(parse_and_evaluate(code)),
           );
           switch (full_small_step_reduction(elaborate(parse_exp(code)))) {
-          | LimitedCompleted((result, _)) =>
+          | LimitedCompleted((stepped, _)) =>
             check(
               string,
               "step by step, " ++ code,
-              "true:Int + 1",
-              printed_with_ascriptions(result),
+              result,
+              printed_with_ascriptions(stepped),
             )
           | StepLimitExceeded => Alcotest.fail("step limit exceeded")
           };
         },
       [
-        {|module M = { let x : Int = (true : ?) } in M.x + 1|},
-        {|let m = { let x : Int = (true : ?) } in m.x + 1|},
-        {|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|},
-        {|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|},
-        {|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
-        {|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
-        {|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
-        {|module M : { type T; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|},
-        {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
-        {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
-        {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
+        ({|module M = { let x : Int = (true : ?) } in M.x + 1|}, "Int"),
+        ({|let m = { let x : Int = (true : ?) } in m.x + 1|}, "Int"),
+        ({|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|}, "Int"),
+        ({|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|}, "Int"),
+        ({|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|}, "Int"),
+        ({|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|}, "Int"),
+        ({|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|}, "Int"),
+        ({|module M : { type T; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|}, "T"),
+        ({|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|}, "Int"),
+        ({|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|}, "Int"),
+        ({|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|}, "Int"),
       ],
     )
   );

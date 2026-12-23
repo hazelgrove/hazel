@@ -595,6 +595,10 @@ let canonical_path: (Ctx.t, t) => t;
    normal form that equals only itself. */
 let hidden_path: (Ctx.t, t) => option(t);
 
+/* The parameters of the type function [ty] is as written, a recursive one too;
+   none for any other type. */
+let written_params: t => list(TPat.t);
+
 /* The parameters of the hidden type [ty] is; None if it is none. */
 let hidden_type_params: (Ctx.t, t) => option(list(TPat.t));
 

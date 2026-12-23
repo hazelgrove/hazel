@@ -6257,23 +6257,26 @@ let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
+let rec written_params = (def: t): list(TPat.t) =>
+  switch (term_of(strip_wrappers(def))) {
+  | TypAbs(tp, _) => TPat.binders_of(tp)
+  /* A recursive family, `rec T -> abs a -> ...`. */
+  | Rec(_, body) => written_params(body)
+  /* No other form takes arguments. */
+  | _ => []
+  };
+
 /* How many parameters a type member takes, its definition being [def]; None if
    that is unknown. */
 let member_arity = (ctx: Ctx.t, def: t): option(int) => {
   let def = weak_head_normalize(ctx, def);
-  let head =
-    switch (term_of(def)) {
-    /* A recursive family, `rec T -> abs a -> ...`. */
-    | Rec(_, body) => term_of(strip_wrappers(body))
-    | head => head
-    };
-  switch (hidden_type_params(ctx, def), head) {
-  | (Some(params), _) => Some(List.length(params))
-  | (None, TypAbs(tp, _)) => Some(List.length(TPat.binders_of(tp)))
-  | (None, Unknown(_)) => None
-  /* No other head takes arguments. */
-  | (None, _) => Some(0)
-  };
+  is_unknown(def)
+    ? None
+    : Some(
+        hidden_type_params(ctx, def)
+        |> Option.value(~default=written_params(def))
+        |> List.length,
+      );
 };
 
 type awaited = {
