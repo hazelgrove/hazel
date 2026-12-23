@@ -308,6 +308,23 @@ let programs = [
     ++ nested("a")
     ++ " in let x : Q(Int) = ? in let y : Q(Int) = x in 1",
   ),
+  /* An entry of a recursive tuple type is normalized where it is taken. */
+  program(
+    "a program with entries of entries",
+    "type Box(t) = (x = (t, Box(t))) in let y : "
+    ++ String.concat(List.init(18, ~f=_ => "Box("))
+    ++ "Int"
+    ++ String.concat(List.init(18, ~f=_ => ").x"))
+    ++ " = ? in 1",
+  ),
+  program(
+    "a program with entries that drop entries",
+    "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t))) in let y : "
+    ++ String.concat(List.init(18, ~f=_ => "Box("))
+    ++ "Int"
+    ++ String.concat(List.init(18, ~f=_ => ").x"))
+    ++ " = ? in 1",
+  ),
   program(
     "a program that compares",
     pairs ++ "let x : R30 = ? in let y = x == x in 1",

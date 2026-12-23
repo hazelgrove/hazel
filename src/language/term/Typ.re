@@ -2356,23 +2356,34 @@ and pick_entries =
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
     let+ picked = pick_entries(~on_variable, ctx, ~pick, ty);
-    let free = free_vars(picked);
-    let mentions_itself =
-      TPat.tyvar_of_utpat(tp)
-      |> Option.exists(~f=List.mem(free, ~equal=TyVar.equal));
+    let own = TPat.tyvars_of(tp);
+    let mentions_itself = picked =>
+      List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
+    let to_normalize = picked =>
+      mentions_itself(picked) && may_project(picked);
     let picked =
-      if (mentions_itself && may_project(picked)) {
-        let own = TPat.tyvars_of(tp);
-        if (List.exists(free, ~f=x =>
-              !List.mem(own, x, ~equal=TyVar.equal) && !Ctx.is_alias(ctx, x)
-            )) {
-          on_variable();
+      if (to_normalize(picked)) {
+        /* Its head first, which can leave little to go through: `?`, for
+           `type T(a) = (x = Drop(a, T(a)))`. */
+        let picked = weak_head_normalize(~on_variable, ctx, picked);
+        if (to_normalize(picked)) {
+          if (List.exists(free_vars(picked), ~f=x =>
+                !List.mem(own, x, ~equal=TyVar.equal)
+                && !Ctx.is_alias(ctx, x)
+              )) {
+            on_variable();
+          };
+          /* Kept from the start: entries within entries come here each time. */
+          let forms = new_normal_forms();
+          forms.steps := steps_to_keep;
+          normalize(~forms, ctx, picked);
+        } else {
+          picked;
         };
-        normalize(ctx, picked);
       } else {
         picked;
       };
-    mentions_itself ? subst(callee(named), tp, picked) : picked;
+    mentions_itself(picked) ? subst(callee(named), tp, picked) : picked;
   };
 }
 and normalize =
@@ -2391,6 +2402,7 @@ and normalize =
   | Arrow(_)
   | TypParamAp(_)
   | TypTuple(_)
+  | ProdProjection(_)
   | ProdExtension(_)
   | Rec(_)
   | Poly(_)
@@ -2409,7 +2421,6 @@ and normalize =
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
-  | ProdProjection(_)
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
