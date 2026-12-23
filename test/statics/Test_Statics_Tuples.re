@@ -225,6 +225,34 @@ module LetPatternLabels = {
         "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
       ],
     ),
+    /* 2782/F126: nor did these, as x may be anything */
+    marks(
+      "An entry written without a label has none, whatever its value is",
+      "let x : ? = 1 in to_lvs(x, b=2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "Also in a tuple in parentheses, and if its value is a tuple that has one",
+      "let x : ? = (a=1) in to_lvs(((x, b=2)))",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "Also beside an argument left",
+      "let x : ? = 1 in to_lvs(x, b=_)(2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    no_marks(
+      "But an entry of a tuple that is not written there may have one",
+      "let t : (?, b=Int) = (a=1, b=2) in to_lvs(t)",
+    ),
+    no_marks("And a hole may be filled with one", "to_lvs(?, b=2)"),
+    no_marks("There too", "to_lvs(?, b=_)(2)"),
     no_marks("With labels it has them", "to_lvs(a=_, b=0, c=_)(1, 2)"),
     marks(
       "The table left to group_by_label has to be a list",

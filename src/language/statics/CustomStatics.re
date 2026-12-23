@@ -681,6 +681,23 @@ let group_by_label_statics =
   );
 };
 
+/* Whether an entry of the tuple written for to_lvs has no label. It has none
+   when the program runs either, whatever its value is: a type may leave the
+   label open only of a tuple that is not written here. A hole is yet to be
+   written. */
+let lacks_a_label = (entries: list(TupleEntry.t(Exp.t))): bool =>
+  List.exists(entries, ~f=entry =>
+    switch (
+      TupleEntry.label_status(entry),
+      Exp.strip_wrappers(TupleEntry.value(entry)).term,
+    ) {
+    | (NoLabel, EmptyHole) =>
+      Option.is_none(TupleEntry.unlabeled_value(entry))
+    | (NoLabel, _) => true
+    | (Named(_) | UnknownLabel, _) => false
+    }
+  );
+
 let to_lvs_statics =
     (
       module S: ExpressionStatics,
@@ -699,7 +716,11 @@ let to_lvs_statics =
   switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
   | Entries(entries) =>
     let entries =
-      Util.OptUtil.traverse(Typ.match_tup_optional_label, entries);
+      switch (Exp.strip_wrappers(arg).term) {
+      | Tuple(written) when lacks_a_label(written) => None
+      /* a tuple whose entries' labels its type says */
+      | _ => Util.OptUtil.traverse(Typ.match_tup_optional_label, entries)
+      };
     switch (entries) {
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
@@ -785,18 +806,6 @@ let analyze_args_syn =
     m,
   );
 
-/* Whether to_lvs has an argument here that has no label: an argument left (`_`)
-   is given without one, and any other may have one as its type says */
-let lacks_a_label =
-    (entries: list(TupleEntry.t(Exp.t)), args_info: list(Info.exp)): bool =>
-  List.map2_exn(positional_arguments(entries), args_info, ~f=(arg, info) =>
-    Exp.is_deferral(arg) ? Parens(unknown) |> Typ.temp : info.elab_syn_ty
-  )
-  |> TupleEntry.with_values(entries)
-  |> List.exists(~f=entry =>
-       Option.is_none(Typ.match_tup_optional_label(entry))
-     );
-
 let custom_statics_deferred_ap =
     (
       ~annotation: IdTagged.IdTag.t,
@@ -852,7 +861,7 @@ let custom_statics_deferred_ap =
       (
         Arrow(ty_in', unknown) |> Typ.temp,
         switch (kind) {
-        | ToLvs when lacks_a_label(entries, args_info) => [
+        | ToLvs when lacks_a_label(entries) => [
             Mark.BuiltinError(
               ToLvsMissingLabelsOnTuple(
                 snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
