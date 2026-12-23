@@ -389,7 +389,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
     }
   | E_Eq_T => {
       concl: eval(BinOp(Eq, e1, e2), True),
-      prems: [eval(e1, n), eval(e2, n)],
+      prems: [eval(e1, n1), eval(e2, n2)],
       tests: T.[Eq(UnboxNumLit(n1), UnboxNumLit(n2))],
     }
   | E_Eq_F => {
@@ -681,7 +681,7 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
         ],
     }
   | S_LetPair_GT => {
-      concl: syn(gamma, Let(Pair(x, y), e_def, e_body), t'),
+      concl: syn(gamma, Let(Pair(x, y), e_def, e_body), t),
       prems: [
         syn(gamma, e_def, t_def),
         MatchedProd(t_def, Prod(t1, t2)),
@@ -696,7 +696,6 @@ let of_spec: Rule.t => Spec.t(M_Id.exp_t, RuleFormula.M_Id.t(bool, unit)) = {
               Cons(HasType(ExpVar(UnboxPatVar(x)), t1), UnboxCtx(gamma)),
             ),
           ),
-          EqTyp(t', Glb(t1', t2')),
         ],
     }
   | A_LetPair => {
