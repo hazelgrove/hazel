@@ -175,6 +175,16 @@ module LetPatternLabels = {
       "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
       ["Unexpected label b; no labels were expected"],
     ),
+    /* 2782/F125: true was put at b, and said to be no Int */
+    marks(
+      "Labels without a place do not keep the others from theirs",
+      "let t : (?, Bool, b=Int) = (c=1, d=2, _=true) in t",
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label c; expecting label b",
+        "Unexpected label d; expecting label b",
+      ],
+    ),
     /* 2782/F111: the builtins on tuples of any size had missed it */
     marks(
       "Also where a builtin takes any number of arguments",

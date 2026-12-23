@@ -309,8 +309,19 @@ let arrange =
     List.map(n, ~f=((f', k)) => (f', Poly.equal(f, f') ? k - 1 : k));
   /* Fills the places in order, each with the first entry of those that leave
      the fewest entries unplaced. Entries of one freedom are alike for this,
-     so there is a queue of them, with its length, for each. */
+     so there is a queue of them, with its length, for each. If the names cannot
+     all be placed, they are what is wrong: of two orders as good, their entries
+     go where an entry without a label would. */
   let fill = (places, entries) => {
+    let names_fit =
+      unplaced(counts(places), counts(List.map(entries, ~f=fst))) == 0;
+    let without_name = claim =>
+      Option.is_some(claimed_name(claim)) ? Closed : claim;
+    let without_names = n =>
+      fun
+      | OneName => 0
+      | NoName => n(NoName) + n(OneName)
+      | (AnyLabel | AnyLabelYet) as f => n(f);
     let of_ = (n, f) => List.Assoc.find_exn(n, f, ~equal=Poly.equal);
     let rec go = (places, n_places, queues, acc) =>
       switch (places) {
@@ -322,22 +333,23 @@ let arrange =
           List.filter_map(queues, ~f=((f, (_, q))) =>
             List.hd(q)
             |> Option.map(~f=((i, claim, e)) => {
-                 let cost =
+                 let left = of_(one_less(n_entries, f));
+                 let cost = (claim, left) =>
                    (may_line_up(place, claim) ? 0 : 1)
-                   + unplaced(of_(n_places), of_(one_less(n_entries, f)));
-                 (cost, i, f, e);
+                   + unplaced(of_(n_places), left);
+                 let tie =
+                   names_fit
+                     ? 0 : cost(without_name(claim), without_names(left));
+                 ([cost(claim, left), tie, i], f, e);
                })
           );
         switch (
-          List.min_elt(heads, ~compare=((cost1, i, _, _), (cost2, j, _, _)) =>
-            switch (Int.compare(cost1, cost2)) {
-            | 0 => Int.compare(i, j)
-            | c => c
-            }
+          List.min_elt(heads, ~compare=((key1, _, _), (key2, _, _)) =>
+            List.compare(Int.compare, key1, key2)
           )
         ) {
         | None => List.rev(acc)
-        | Some((_, _, f, e)) =>
+        | Some((_, f, e)) =>
           let queues =
             List.map(queues, ~f=((f', (n, q))) =>
               (f', Poly.equal(f, f') ? (n - 1, List.drop(q, 1)) : (n, q))
@@ -418,14 +430,6 @@ let arrange =
       |> List.filter_map(~f=((claim, found)) =>
            Option.is_none(found) ? Some(claim) : None
          );
-    /* If the names left over cannot all be placed, they are what is wrong,
-       and their entries go where an entry without a label would. */
-    let left =
-      unplaced(counts(places_left), counts(List.map(left, ~f=fst))) == 0
-        ? left
-        : List.map(left, ~f=((claim, e)) =>
-            (Option.is_some(claimed_name(claim)) ? Closed : claim, e)
-          );
     let (_, arranged) =
       List.fold_map(named, ~init=fill(places_left, left), ~f=(rest, found) =>
         switch (found, rest) {

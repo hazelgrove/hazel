@@ -117,6 +117,54 @@ let arrange_finds_what_fits = () => {
   );
 };
 
+/* Where nothing fits as a whole, as many entries have a place that fits as in
+   any order: what is wrong with one label is not said of the others too. */
+let arrange_fits_as_many_as_can = () => {
+  let fitting = (places, entries) =>
+    List.count(List.zip_exn(places, entries), ~f=((p, e)) =>
+      TupleEntry.may_line_up(place(p), entry(e))
+    );
+  let rec orders = xs =>
+    switch (xs) {
+    | [] => [[]]
+    | _ =>
+      List.concat_mapi(xs, ~f=(i, x) =>
+        orders(List.filteri(xs, ~f=(j, _) => i != j))
+        |> List.map(~f=rest => [x, ...rest])
+      )
+    };
+  /* a name of the places that no entry has */
+  let other_name = List.map(~f=l => String.equal(l, "a") ? "c" : l);
+  List.iter([1, 2, 3], ~f=n =>
+    List.iter(tuples(n), ~f=places =>
+      List.iter(
+        tuples(n),
+        ~f=entries => {
+          let check = places => {
+            let arranged =
+              arrange(places, List.map(entries, ~f=l => (l, l)));
+            let most =
+              List.map(orders(entries), ~f=fitting(places))
+              |> List.fold(~init=0, ~f=Int.max);
+            if (fitting(places, arranged) < most) {
+              failf(
+                "(%s) at (%s) goes to (%s), where %d fit, not %d",
+                written(entries),
+                written(places),
+                written(arranged),
+                fitting(places, arranged),
+                most,
+              );
+            };
+          };
+          check(places);
+          check(other_name(places));
+        },
+      )
+    )
+  );
+};
+
 /* What is arranged stays as it is when it is arranged again, whatever is wrong
    with it: a label twice, more entries than places, a label with no place. So
    it does once the entries without a label have those of their places, as
@@ -394,6 +442,11 @@ let tests = (
       "Entries fit as arranged if they do in any order",
       `Quick,
       arrange_finds_what_fits,
+    ),
+    test_case(
+      "Arranging gives a place that fits to as many entries as any order",
+      `Quick,
+      arrange_fits_as_many_as_can,
     ),
     /* 2782/F114 */
     test_arrange(
