@@ -2273,7 +2273,7 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
 
 /* The active rich renderer's rendering of `exp` (by default the indicated
  * sample's value), if that renderer still applies to it. A preview gets the
- * renderer's empty model, so it shows none of the live view's open menus. */
+ * renderer's empty model, and draws no menu, as in a cell that isn't active. */
 let rich_content =
     (
       ~settings,
@@ -2301,7 +2301,7 @@ let rich_content =
         preview ? renderer.empty_model : pm,
         ~scope,
         ~max_rows,
-        ~editor_active,
+        ~editor_active=editor_active && !preview,
         ~info,
         ~exp,
         ~view_seg,

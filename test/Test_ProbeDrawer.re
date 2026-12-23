@@ -521,6 +521,19 @@ let tests = (
           1,
           count(many, ".rich-sample.live .column-menu"),
         );
+        /* the focus moves while the menu of the first is open */
+        let moved = probe(~focus=1, [table(1), table(5), table(3)]);
+        check(
+          int,
+          "no menu in a preview",
+          0,
+          count(
+            with_menu(column_menu(~scope="0", moved), () =>
+              in_window(Many, () => drawer(moved, model))
+            ),
+            ".column-menu",
+          ),
+        );
         /* what SampleAnchor scrolls to when the focus moves to a sample */
         check(
           list(string),
