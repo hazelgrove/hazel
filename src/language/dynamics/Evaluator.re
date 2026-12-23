@@ -478,12 +478,17 @@ let rec evaluate =
 
   /* [PERF] Where the incremental cache works, each expression collects
      its own state, which eval_4_reuse records in its entry and a reuse
-     replays; inside a call the caller's state is shared. */
+     replays; inside a call the caller's state is shared. The open spans are
+     not its own, but it can tell of the one that it continues: the call that
+     a delegating step rebuilt is entered here. */
   let eval_5_state_merge =
       (~call_stack: CallStack.t, ~delegations, ~state, ~expr_id, env, exp) =>
     if (IncrEval.caches_here(call_stack)) {
       let inner_state =
-        ref(EvaluatorState.empty_at(parent_state^.step_count));
+        ref({
+          ...EvaluatorState.empty_at(parent_state^.step_count),
+          obs_opens: parent_state^.obs_opens,
+        });
       let.trampoline final_value =
         eval_4_reuse(
           ~call_stack,
@@ -497,6 +502,7 @@ let rec evaluate =
       state :=
         {
           ...new_state,
+          obs_opens: inner_state^.obs_opens,
           incr_eval:
             IncrEval.add_stream(inner_state^.incr_eval, new_state.incr_eval),
         };

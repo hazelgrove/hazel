@@ -482,6 +482,26 @@ in apply(add(_, 10), 5)|},
     },
   ),
   test_case(
+    "A call at the top level names its function and argument, through a type",
+    `Quick,
+    () => {
+      let call =
+        get_all_samples(
+          {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let p = mk(1) in
+^^probe(p(5))|},
+        )
+        |> List.hd_exn;
+      check(
+        pair(option(string), bool),
+        "add, with its argument",
+        (Some("add"), true),
+        (Option.bind(call.frame, ~f=f => f.name), Option.is_some(call.args)),
+      );
+    },
+  ),
+  test_case(
     "A partial application's call is one frame, with the argument given there",
     `Quick,
     () => {
