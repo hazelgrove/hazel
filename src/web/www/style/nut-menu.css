@@ -364,8 +364,13 @@
 }
 
 #top-bar #editor-mode select {
-  text-transform: lowercase;
   border-radius: 1em;
+}
+
+/* The mode names only: the other menus here list slides, which the user
+ * names. */
+#top-bar #editor-mode .mode-name select {
+  text-transform: lowercase;
 }
 
 #top-bar #editor-mode select:hover {

@@ -107,8 +107,9 @@ table.table {
   text-align: left;
 }
 
-/* Header: small-caps labels in the UI font, a size down from the cells,
- * over a light rule. The size is set on the <th> so its padding and line
+/* Header: labels in the UI font, a size down from the cells, over a light
+ * rule. They are the user's names, so no change of case: `total` and `Total`
+ * are different columns. The size is set on the <th> so its padding and line
  * box follow the labels; the rest of the type sits on the label (weight
  * and color above), not on the <th>, so it does not leak into a column
  * menu nested there. */
@@ -122,8 +123,6 @@ table.table {
 
 :is(.projector.table, .rich-drawer) .table th .column-label {
   font-family: var(--ui-font), sans-serif;
-  font-variant-caps: all-small-caps;
-  letter-spacing: 0.06em;
 }
 
 /* Cells padded in code-font units; none vertically (rows stay one line). */
