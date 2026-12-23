@@ -23,6 +23,13 @@ let repeat = (mk: unit => Segment.t): Segment.t =>
 let words = repeat(() => [tile(["a"]), space()]);
 let lines = repeat(() => [linebreak(), space()]);
 let definition = [opening(["let", "=", "in"]), ...words];
+/* Definitions with neither `=` nor `in`, one on each line */
+let unfinished =
+  List.concat(
+    List.init(n, ~f=_ =>
+      [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
+    ),
+  );
 
 let safe = (name, f) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -89,6 +96,18 @@ let tests = (
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
         )
+      ),
+    ),
+    safe(
+      "partition unfinished lines, with and without blank lines between",
+      on_each(
+        [
+          unfinished,
+          List.concat_map(unfinished, ~f=p =>
+            Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+          ),
+        ],
+        CanonicalCompletion.partition_segment(_),
       ),
     ),
     safe("triples of a long chain", () =>

@@ -1141,8 +1141,11 @@ let line_has_content = (rest: Segment.t): bool => {
 let partition_segment =
     (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
     : list((Segment.t, list(Tile.t))) => {
+  /* [parts], the partitions before, last one first, keeps the recursion a tail
+     call: each line of a paste can be a partition. */
   let rec go =
           (
+            parts: list((Segment.t, list(Tile.t))),
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
@@ -1153,7 +1156,7 @@ let partition_segment =
           ) /* indent of first incomplete tile */
           : list((Segment.t, list(Tile.t))) => {
     switch (seg) {
-    | [] => [(List.rev(acc), List.rev(incomplete_acc))]
+    | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     /* Heuristic 1: blank line (two consecutive linebreaks) */
     | [Secondary(w1), Secondary(w2), ...rest]
@@ -1161,11 +1164,19 @@ let partition_segment =
       if (incomplete_before) {
         let current = List.rev([Piece.Secondary(w1), ...acc]);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining =
-          go(rest, [Secondary(w2)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w2)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       } else {
         go(
+          parts,
           rest,
           [Secondary(w2), Secondary(w1), ...acc],
           incomplete_acc,
@@ -1189,10 +1200,19 @@ let partition_segment =
             && !continuation_line(incomplete_acc, rest) =>
         let current = List.rev(acc);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining = go(rest, [Secondary(w)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       | _ =>
         go(
+          parts,
           rest,
           [Secondary(w), ...acc],
           incomplete_acc,
@@ -1205,6 +1225,7 @@ let partition_segment =
 
     | [Secondary(s) as p, ...rest] when Secondary.is_space(s) && !past_indent =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1216,6 +1237,7 @@ let partition_segment =
 
     | [Secondary(_) as p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1232,6 +1254,7 @@ let partition_segment =
         | some => some
         };
       go(
+        parts,
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
@@ -1243,6 +1266,7 @@ let partition_segment =
 
     | [p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1253,7 +1277,7 @@ let partition_segment =
       )
     };
   };
-  go(seg, [], [], false, 0, false, None);
+  go([], seg, [], [], false, 0, false, None);
 };
 
 /* === Orphaned rule chains ===
