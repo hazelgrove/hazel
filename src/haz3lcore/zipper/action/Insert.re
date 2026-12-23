@@ -48,42 +48,23 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
   };
 };
 
-/* Determine the effective sort for insertion, considering both local and parent sorts.
-   Default: local-first (try local sort, fall back to parent).
-   Special cases:
-   - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
-   - Mod or Sig context (local, or the parent's when it can't expand the
-     token) falls back to Exp: bare expressions are module items, and read as
-     expressions between the braces of a signature too */
+/* Determine the effective sort for insertion: the first that expands the
+   token of the local one, the parent's, and Exp. As in remolding, what has no
+   form in its place is the expression it would be on its own: bare expressions
+   are module items, and read as expressions between the braces of a signature
+   and the brackets of a type too, closed already or not.
+   Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
+   or SigSeq over CellJoin). */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
-
-  /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
   if (String.equal(t, ";")
       && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
     parent_sort;
   } else {
-    /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
-    | None =>
-      /* In Mod or Sig context, here or the parent's, try Exp. This mirrors
-         remold_mod and remold_sig, which also fall back to Exp. With such a
-         parent, its own expansions (`let`, `type`, `module`) still win over
-         Exp's. */
-      let has_items = (sort: Sort.t) => sort == Mod || sort == Sig;
-      let parent_no_expansion =
-        has_items(parent_sort)
-        && Option.is_none(Form.Expansion.try_get(parent_sort, t));
-      switch (
-        has_items(local_sort) || parent_no_expansion
-          ? Form.Expansion.try_get(Exp, t) : None
-      ) {
-      | Some(_) => Exp
-      | None => parent_sort
-      };
-    };
+    [local_sort, parent_sort, Exp]
+    |> List.find(~f=sort => Option.is_some(Form.Expansion.try_get(sort, t)))
+    |> Option.value(~default=parent_sort);
   };
 };
 
