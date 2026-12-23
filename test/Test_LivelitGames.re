@@ -59,6 +59,32 @@ let parts = (text: string, ~name: string, ~use: string) => {
   );
 };
 
+/* Each mark's message, with a glimpse of the term it is on. */
+let errors = (m: Statics.Map.t): list(string) => {
+  let glimpse = (s: string) =>
+    String.length(s) > 300 ? String.sub(s, ~pos=0, ~len=300) : s;
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | marks =>
+      let at =
+        switch ((info: Info.t)) {
+        | InfoExp({ user_term, _ }) => Exp.show(user_term)
+        | InfoPat({ user_term, _ }) => Pat.show(user_term)
+        | InfoTyp({ user_term, _ }) => Typ.show(user_term)
+        | _ => ""
+        };
+      [
+        Haz3lcore.ErrorPrint.string_of_marks(info, marks)
+        ++ " AT "
+        ++ glimpse(at),
+        ...acc,
+      ];
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+};
+
 let now = () => Stdlib.Sys.time();
 
 let ms = (t0: float): string =>
@@ -97,7 +123,7 @@ let play =
     list(string),
     "the program checks",
     [],
-    Test_ExpansionErrors.messages(m),
+    errors(m),
   );
   Printf.eprintf("[%s] check: %s\n%!", name, ms(t0));
   let t1 = now();
@@ -154,7 +180,7 @@ let play =
 let slide_checks = (file, ()) => {
   let t0 = now();
   let (m, _) = check_text(file, read(file));
-  check(list(string), "no errors", [], Test_ExpansionErrors.messages(m));
+  check(list(string), "no errors", [], errors(m));
   Printf.eprintf("[%s] slide check: %s\n%!", file, ms(t0));
 };
 
