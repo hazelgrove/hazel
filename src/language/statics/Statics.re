@@ -1976,8 +1976,7 @@ and uexp_to_info_map =
                 DeferredAp(
                   as_typed && List.is_empty(marks)
                     ? fn_elab
-                    : Asc(fn_elab, Arrow(ty_in, ty_out) |> Typ.temp)
-                      |> Exp.fresh,
+                    : cast(ctx, fn_elab, Arrow(ty_in, ty_out) |> Typ.temp),
                   TupleEntry.with_values(args, args_elabs),
                 )
                 |> rewrap,

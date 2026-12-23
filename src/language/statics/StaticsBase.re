@@ -838,9 +838,19 @@ let prepend_pat_mark =
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
+/* `d` cast to `ty`. The cast's id derives from `d`'s, so that results are reused
+   after an edit, and its type is canonical, like every type embedded in an
+   elaboration (see Typ.canonicalize). */
+let cast = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
+  let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+  IdTagged.derived(
+    ~salt=elab_ascription_salt,
+    Exp.rep_id(d),
+    Asc(d, ty): Exp.term,
+  );
+};
+
+/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases */
 let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   /* Settle the common case before resolving anything: equal types need no
      ascription, and comparing normalized forms expands every alias on both
@@ -848,12 +858,7 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
     d;
   } else {
-    let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    );
+    cast(ctx, d, ty);
   };
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */

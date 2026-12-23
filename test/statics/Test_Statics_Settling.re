@@ -422,6 +422,8 @@ let programs = [
   "module M : {let x : Int} = {let x = true} in M.x",
   "module M : {let x : Int; let y : Bool} = {let x = 1; let y = 2} in M.y",
   "let tm : (x=Int) = {let x = true} in tm",
+  /* The function is cast to the order the arguments are written in. */
+  "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=_, a=_)(10, 3)",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
