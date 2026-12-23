@@ -161,17 +161,26 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* The inner one may be stuck on a label hole, and the outer one must not
          undo that. The types meet as they are written, as two recursive ones
          meet at a recursive one. */
-      let+ met = Typ.meet(~labels_known=true, Ctx.empty, t, t');
-      /* Nor may it undo that no value is lifted at a recursive type (below):
-         the value is stuck at that, whatever else is known of its type. */
+      let* met = Typ.meet(~labels_known=true, Ctx.empty, t, t');
+      /* Nor may it undo that no value is lifted at a recursive type (below).
+         At what the two meet at, one would be, so the inner one goes first:
+         the outer one is for the tuple it gives, or waits as long as it is
+         stuck. */
       let is_lifted_at = ty =>
         Option.is_some(
           LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
         );
-      let t = !phys_equal(t'_unrolled, t') && is_lifted_at(met) ? t' : met;
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+      !phys_equal(t'_unrolled, t') && is_lifted_at(met)
+        ? transition(~recursive, e)
+          |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+        : Some(
+            recur(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Asc(e', met) |> DHExp.fresh,
+              ),
+            ),
+          );
     | (_, Parens(t)) =>
       /* Of a normalized type only an entry's `(?)` has parentheses. e as it
          is, not a fresh copy: its id is kept, as everywhere here, and an e

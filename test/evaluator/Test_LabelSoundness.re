@@ -1225,6 +1225,113 @@ let label_operation_type = ({ bind, call, _ }): verdict => {
   };
 };
 
+/* A value cast from type to type, of which some are recursive, and what is taken
+   out of it */
+let cast_chain: Gen.t(string) = {
+  let ty =
+    pick([
+      "?",
+      "R",
+      "S",
+      "W",
+      "(a=?)",
+      "(a=(Bool, ?))",
+      "(a=(Int, ?))",
+      "(a=(?, R))",
+      "(a=(Int, W))",
+      "(a=(?, (a=(Bool, ?))))",
+    ]);
+  let* v =
+    pick([
+      "1",
+      "true",
+      "(1, ?)",
+      "(a=1)",
+      "(a=(1, ?))",
+      "(a=(true, ?))",
+      "(b=(1, ?))",
+      "(a=(1, (a=(true, ?))))",
+      "(a=(true, (a=(1, ?))))",
+    ]);
+  let* first = ty;
+  /* a call is no value yet when it is cast */
+  let* start =
+    pick([
+      Printf.sprintf("(%s : %s)", v, first),
+      Printf.sprintf("((%s : ?) : %s)", v, first),
+      Printf.sprintf("(f(0) : %s)", first),
+      Printf.sprintf("(w : %s)", first),
+    ]);
+  let* n = Gen.int_range(1, 3);
+  let* casts =
+    Gen.list_size(Gen.return(n), Gen.pair(ty, pick([" : ?) : ", " : "])));
+  let e =
+    List.fold(casts, ~init=start, ~f=(e, (ty, between)) =>
+      (String.is_substring(between, ~substring="?") ? "((" : "(")
+      ++ e
+      ++ between
+      ++ ty
+      ++ ")"
+    );
+  let* use =
+    pick([
+      e,
+      e ++ ".a",
+      Printf.sprintf("let (b, _) = %s.a in b", e),
+      Printf.sprintf("let (_, r) = %s.a in r", e),
+      Printf.sprintf("let (_, r) = %s.a in let (b, _) = r.a in b", e),
+      Printf.sprintf("case %s | (a=(b, _)) => b end", e),
+    ]);
+  Gen.return(
+    Printf.sprintf(
+      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
+      v,
+      v,
+      use,
+    ),
+  );
+};
+
+/* Whether a part of a result is a value of another type than it says: one with
+   a cast on it is not, as that shows. */
+let rec is_of_another_type = (v: Exp.t, ty: Typ.t): bool =>
+  switch (
+    Exp.strip_wrappers(v).term,
+    Option.map(Typ.unroll(ty), ~f=Typ.term_of),
+  ) {
+  | (_, Some(Parens(ty))) => is_of_another_type(v, ty)
+  | (Atom(_), Some(Atom(_))) => !has_type(v, ty)
+  | (Atom(_), Some(Prod(_)))
+  | (Tuple(_), Some(Atom(_))) => true
+  | (Tuple(es), Some(Prod(tys))) =>
+    List.length(es) != List.length(tys)
+    || List.exists2_exn(es, tys, ~f=(e, ty) =>
+         is_of_another_type(TupleEntry.value(e), TupleEntry.value(ty))
+       )
+  /* no value, or nothing is known of it */
+  | _ => false
+  };
+
+let cast_keeps_type = (src: string): verdict => {
+  let exp = parse_exp(src);
+  let (map, elab) = statics(exp);
+  switch (synthesized_type(~normalize=true, map, exp)) {
+  | Some(ty) when !has_errors(map) =>
+    let v = evaluate(elab);
+    is_of_another_type(v, ty)
+      ? Fails(
+          Printf.sprintf(
+            "`%s` has type %s and gives %s",
+            src,
+            Typ.pretty_print(ty),
+            show(v),
+          ),
+        )
+      : Holds;
+  | _ => SaysNothing
+  };
+};
+
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
 let plain_program: Gen.t(string) = {
@@ -1489,6 +1596,14 @@ let tests = (
       grouped_as_omitted,
     ),
     law(
+      "A cast after another gives no value of another type",
+      ~count=400,
+      ~enough=100,
+      ~print=Fn.id,
+      cast_chain,
+      cast_keeps_type,
+    ),
+    law(
       "An arm marked Redundant never runs",
       ~count=200,
       ~enough=20,
@@ -1705,6 +1820,34 @@ let tests = (
           )
         );
       },
+    ),
+    /* 2782/F123: the second cast was dropped, and b was 1 */
+    test_case(
+      "A cast after one to a recursive type is not dropped", `Quick, () =>
+      List.iter(
+        ["f(0)", "(a=(1, ?))"],
+        ~f=e => {
+          let src =
+            Printf.sprintf(
+              "type R = (a=(?, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((%s : R) : (a=(Bool, ?))).a) in b",
+              e,
+            );
+          switch (result(src)) {
+          | None => failf("`%s` has errors", src)
+          | Some(v) =>
+            switch (v.term) {
+            | Asc(_, { term: Atom(Bool), _ }) => ()
+            | _ => failf("`%s` gives %s", src, show(v))
+            }
+          };
+        },
+      )
+    ),
+    holds("Nor does it change what fits", () =>
+      gives_the_same(
+        "1",
+        "type R = (a=(?, R)) in let f = fun (_ : Int) -> ((a=(1, ?)) : R) in let (b, _) = (((f(0) : R) : (a=(Int, ?))).a) in b",
+      )
     ),
     /* 2782/F110: these were stuck, and the last gave 0 */
     holds("A `_` on an argument left does not keep it from a label", () =>
