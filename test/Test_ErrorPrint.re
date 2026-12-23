@@ -429,6 +429,15 @@ let tests = [
           "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
         )
       ),
+      test_case(
+        "a mismatched type member shows both definitions in one form",
+        `Quick,
+        () =>
+        check_has(
+          "module M : { type T(a) = (a, a) } = { type T(a) = [a] } in M",
+          "abs a -> [a]",
+        )
+      ),
     ],
   ),
 ];
