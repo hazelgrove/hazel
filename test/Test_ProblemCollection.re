@@ -372,6 +372,39 @@ let tuple_mark_drawn_over_parens = () => {
   );
 };
 
+/* the parentheses around a tuple that is an item of its own, whose recorded
+   ancestors end at it (per-item statics), and inside one */
+let parens_of_an_item = () => {
+  let editor =
+    editor_of_src(
+      "let a = (1, 2) in\nmodule M = {\n  let b = (3, 4)\n} in\n(a, M.b)",
+    );
+  let info_map =
+    Haz3lcore.CachedStatics.init_compositional(
+      ~settings=Language.CoreSettings.on,
+      ~stitch=Fn.id,
+      ~root=Exp,
+      editor.state.zipper,
+    ).
+      info_map;
+  let parent = id =>
+    List.hd(Language.Statics.Map.ancestors_of(id, info_map));
+  let found =
+    List.filter_map(Haz3lcore.Id.Map.keys(info_map), ~f=id =>
+      Option.map(
+        Haz3lcore.ErrorSites.enclosing_parens(~info_map, id), ~f=parens =>
+        (id, parens)
+      )
+    );
+  check(int, "tuples in parentheses", 3, List.length(found));
+  check(
+    bool,
+    "each its nearest ancestor",
+    true,
+    List.for_all(found, ~f=((id, parens)) => parent(id) == Some(parens)),
+  );
+};
+
 /* An error inside a fold, directly or inside a fold it folds, is shown at
    a projector the editor draws: the one ProjectorView marks with it. */
 let error_inside_fold_located_at_projector = (src: string, ()) => {
@@ -955,6 +988,11 @@ let nearest_measured_id_cases = [
     "An error inside a fold is shown at the projector",
     `Quick,
     error_inside_fold_located_at_projector({|let a = ^^fold(1 + "s") in a|}),
+  ),
+  test_case(
+    "the parentheses of a tuple under per-item statics",
+    `Quick,
+    parens_of_an_item,
   ),
   test_case(
     "An error inside a nested fold is shown at the outer projector",
