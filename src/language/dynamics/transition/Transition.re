@@ -697,7 +697,7 @@ module Transition = (EV: EV_MODE) => {
           expr:
             generated(
               Asc(
-                TypAp(d'', tau) |> rewrap,
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
                 Typ.subst_many(args, binders, body),
               ),
             ),
@@ -763,11 +763,17 @@ module Transition = (EV: EV_MODE) => {
       | Some((d1'', t1, t2)) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
