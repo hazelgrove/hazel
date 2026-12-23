@@ -596,11 +596,216 @@ let test_stitch_term_memo_bounded = () => {
   );
 };
 
+/* ----------------------- number literals ----------------------- */
+
+let print_drv = (d: Drv.Exp.t): string =>
+  Grammar.DrvQuote(Exp(d), Jdmt)
+  |> IdTagged.fresh
+  |> ExpToSegment.exp_to_segment(
+       ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+     )
+  |> Printer.of_segment;
+
+/* The browser's machine integers are 32 bits wide, so the first is already
+   too big for one there, and the second is too big for 64 bits. */
+let test_parse_large_numbers = () =>
+  List.iter(
+    ~f=
+      n =>
+        check(
+          string,
+          n,
+          "of_jdmt " ++ n ++ " end",
+          print_drv(parse_prop(n)),
+        ),
+    ["12345678901", "123456789012345678901234567890"],
+  );
+
+let check_evaluates =
+    (
+      check_rule,
+      ~msg,
+      rule,
+      op: DrvGrammar.op_bin,
+      e1: string,
+      e2: string,
+      value: string,
+    ) => {
+  let eval = (e, v) => Drv.Exp.fresh(Eval(e, v));
+  let (n1, n2) = (parse_prop(e1), parse_prop(e2));
+  check_rule(
+    ~msg,
+    rule,
+    eval(Drv.Exp.fresh(BinOp(op, n1, n2)), parse_prop(value)),
+    [eval(n1, n1), eval(n2, n2)],
+  );
+};
+
+/* 1410065408 is what 100000 * 100000 wraps to in 32 bits. */
+let test_times_is_exact = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="exact product",
+    E_Times,
+    Times,
+    "100000",
+    "100000",
+    "10000000000",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="wrapped product",
+    E_Times,
+    Times,
+    "100000",
+    "100000",
+    "1410065408",
+  );
+};
+
+let test_compare_large_numbers = () =>
+  check_evaluates(
+    check_correct,
+    ~msg="numbers past 64 bits that differ by one",
+    E_Lt_T,
+    Lt,
+    "99999999999999999999",
+    "100000000000000000000",
+    "True",
+  );
+
+/* Its premises once bound one name for both numbers while its side condition
+   read two others, so checking a correct step raised. */
+let test_equal_numbers = () => {
+  check_evaluates(
+    check_correct,
+    ~msg="equal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "2",
+    "True",
+  );
+  check_evaluates(
+    check_incorrect,
+    ~msg="unequal numbers",
+    E_Eq_T,
+    Eq,
+    "2",
+    "3",
+    "True",
+  );
+};
+
+/* Every other rule that reads a number, on a step that holds and on one that
+   does not. */
+let test_number_rules = () => {
+  List.iter(
+    ~f=
+      ((rule, op, e1, e2, value, holds)) =>
+        check_evaluates(
+          holds ? check_correct : check_incorrect,
+          ~msg=Rule.show(rule) ++ " on " ++ e1 ++ ", " ++ e2 ++ ": " ++ value,
+          rule,
+          op,
+          e1,
+          e2,
+          value,
+        ),
+    [
+      (Rule.E_Plus, DrvGrammar.Plus, "2", "3", "5", true),
+      (E_Plus, Plus, "2", "3", "6", false),
+      (E_Minus, Minus, "2", "3", "-1", true),
+      (E_Minus, Minus, "2", "3", "1", false),
+      (E_Lt_F, Lt, "2", "2", "False", true),
+      (E_Lt_F, Lt, "2", "3", "False", false),
+      (E_Gt_T, Gt, "3", "2", "True", true),
+      (E_Gt_T, Gt, "2", "2", "True", false),
+      (E_Gt_F, Gt, "2", "2", "False", true),
+      (E_Gt_F, Gt, "3", "2", "False", false),
+      (E_Eq_F, Eq, "2", "3", "False", true),
+      (E_Eq_F, Eq, "2", "2", "False", false),
+    ],
+  );
+  let five = parse_prop("5");
+  let negated = value =>
+    Drv.Exp.fresh(Eval(Drv.Exp.fresh(Neg(five)), parse_prop(value)));
+  let prems = [Drv.Exp.fresh(Eval(five, five))];
+  check_correct(~msg="E_Neg", E_Neg, negated("-5"), prems);
+  check_incorrect(~msg="E_Neg, wrong sign", E_Neg, negated("5"), prems);
+};
+
+/* A side condition can only read what matching the conclusion and premises
+   bound. Matching each against itself binds exactly those names. */
+let test_side_conditions_are_bound = () => {
+  let unbound = rule => {
+    let { concl, prems, tests }: RuleSpec.t = RuleSpec.of_spec(rule);
+    let (bound, _) =
+      List.fold(
+        [concl, ...prems], ~init=(String.Map.empty, []), ~f=(acc, e) =>
+        RuleVerify.go_spec(acc, (Exp(e), Exp(e)))
+      );
+    List.concat_map(tests, ~f=RuleFormula.get_symbols)
+    |> List.filter(~f=name => !Map.mem(bound, name))
+    |> List.map(~f=name => Rule.show(rule) ++ ": " ++ name);
+  };
+  check(
+    list(string),
+    "side-condition variables that nothing binds",
+    [],
+    List.concat_map(Rule.all, ~f=unbound),
+  );
+};
+
+/* Synthesis for a pair let under gradual typing gives the body's type. */
+let test_gradual_let_pair = () => {
+  let typ = Drv.Typ.fresh;
+  let pat = x => Drv.Pat.fresh(Var(x));
+  let syn = (ctx, e, t) => d_entail(ctx, Drv.Exp.fresh(Syn(e, t)));
+  let num = typ(Num);
+  let bool = typ(Bool);
+  let has = (x, t) => Drv.Exp.fresh(HasType(d_var(x), t));
+  let gamma = d_ctx([]);
+  let inner = d_ctx(Drv.Exp.cons_ctx([has("x", num)], has("y", bool)));
+  let let_pair =
+    Drv.Exp.fresh(
+      Let(
+        Drv.Pat.fresh(Pair(pat("x"), pat("y"))),
+        d_var("p"),
+        d_var("x"),
+      ),
+    );
+  let pair = typ(Prod(num, bool));
+  let prems = [
+    syn(gamma, d_var("p"), pair),
+    Drv.Exp.fresh(MatchedProd(pair, pair)),
+    syn(inner, d_var("x"), num),
+  ];
+  check_correct(
+    ~msg="the body's type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, num),
+    prems,
+  );
+  check_incorrect(
+    ~msg="another type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, bool),
+    prems,
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
   "Derivation",
   [
+    test_case(
+      "side conditions read only bound variables",
+      `Quick,
+      test_side_conditions_are_bound,
+    ),
+    test_case("S_LetPair_GT", `Quick, test_gradual_let_pair),
     /* syntax */
     test_case("parse Truth", `Quick, test_parse_truth),
     test_case("parse Falsity", `Quick, test_parse_falsity),
@@ -622,6 +827,7 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
@@ -669,6 +875,10 @@ let tests = (
     ),
     test_case("Implies_E (modus ponens)", `Quick, test_implies_e_correct),
     test_case("Falsity_E correct", `Quick, test_falsity_e_correct),
+    test_case("E_Times is exact", `Quick, test_times_is_exact),
+    test_case("E_Lt_T on large numbers", `Quick, test_compare_large_numbers),
+    test_case("E_Eq_T checks its numbers", `Quick, test_equal_numbers),
+    test_case("the other number rules", `Quick, test_number_rules),
     /* rule_set membership */
     test_case(
       "PropositionalLogic rule_set membership",
