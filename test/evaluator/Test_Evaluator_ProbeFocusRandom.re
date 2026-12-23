@@ -108,10 +108,12 @@ let ids = CallStack.ids_of_stack;
 let mem = List.mem(~equal=Id.equal);
 
 /* Slow and plain: a call ran if a sample was taken in or beneath it, or is
-   its result. */
+   its result. The top level always did, also when a run stopped before its
+   first sample. */
 let ran = (ed: editor, call: CallStack.t): bool => {
   let call = ids(call);
-  Id.Map.exists(
+  List.is_empty(call)
+  || Id.Map.exists(
     ed.dynamics,
     ~f=
       List.exists(~f=(s: Sample.t) => {
@@ -254,6 +256,8 @@ let check_step = (s: session, step: step, before: state) => {
             Option.to_list(focus.anchor)
             |> List.filter_map(~f=(a: Sample.span_ref) =>
                  shown_since(before.cell, s.now.cell, a.probe_id)
+                 /* asked for before, and met by this step's refresh */
+                 || mem(was.asked, a.probe_id)
                    ? Some(a.probe_id) : None
                )
           },
