@@ -1528,20 +1528,19 @@ let sig_view =
     | None => div_ok([text(cls |> Cls.show)])
     }
   | Some(SigDuplicateMember(member)) =>
-    let (kind, name) =
-      switch (member) {
-      | Val(name, _) => ("Member ", name)
-      | TypeManifest(name, _) => ("Type member ", name)
-      };
-    div_err([
-      text(kind),
-      code(name),
-      text(" is declared more than once in this signature"),
-    ]);
+    div_err(
+      parts_view(
+        ~view_type=view_type(~globals, ~ctx),
+        Haz3lcore.ErrorPrint.sig_duplicate_member_parts(member),
+      ),
+    )
   | Some(SigLetNotAName) =>
-    div_err([
-      text("Not a member name: a signature declares members one at a time"),
-    ])
+    div_err(
+      parts_view(
+        ~view_type=view_type(~globals, ~ctx),
+        Haz3lcore.ErrorPrint.sig_let_not_a_name_parts,
+      ),
+    )
   | Some(
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |

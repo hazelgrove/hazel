@@ -170,6 +170,23 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
+let sig_duplicate_member_parts = (member: Sig.member): list(part) => {
+  let (kind, name) =
+    switch (member) {
+    | Val(name, _) => ("Member ", name)
+    | TypeManifest(name, _) => ("Type member ", name)
+    };
+  [
+    Text(kind),
+    Code(name),
+    Text(" is declared more than once in this signature"),
+  ];
+};
+
+let sig_let_not_a_name_parts: list(part) = [
+  Text("Not a member name: a signature declares members one at a time"),
+];
+
 let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
   [Text("Values of type "), Type(ty), Text(" cannot be compared: ")]
   @ (
@@ -526,15 +543,9 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
 
 let sig_mark_string: Mark.t => string =
   fun
-  | SigDuplicateMember(member) => {
-      let (kind, name) =
-        switch (member) {
-        | Val(name, _) => ("Member", name)
-        | TypeManifest(name, _) => ("Type member", name)
-        };
-      prn("%s %s is declared more than once in this signature", kind, name);
-    }
-  | SigLetNotAName => "Not a member name: a signature declares members one at a time"
+  | SigDuplicateMember(member) =>
+    string_of_parts(sig_duplicate_member_parts(member))
+  | SigLetNotAName => string_of_parts(sig_let_not_a_name_parts)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
