@@ -20,7 +20,6 @@ let maybe_reset_cursor: Zipper.t => Zipper.t;
 let rm_multi:
   (
     ~drill: bool=?,
-    ~reset: bool=?,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Language.Id.t,

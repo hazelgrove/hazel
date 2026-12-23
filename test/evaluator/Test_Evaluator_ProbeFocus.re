@@ -388,11 +388,17 @@ module Live = {
     cell: Web.CellEditor.Model.t,
   };
 
-  let calculate = (~statics_mode=?, ~is_edited, { queued, cell }) => {
+  let calculate =
+      (
+        ~autoprobe_mode=Haz3lcore.AutoProbe.All,
+        ~statics_mode=?,
+        ~is_edited,
+        { queued, cell },
+      ) => {
     queued,
     cell:
       cell_calculate(
-        ~autoprobe_mode=All,
+        ~autoprobe_mode,
         ~is_edited,
         ~statics_mode?,
         ~queued,
@@ -403,14 +409,14 @@ module Live = {
   /* a pass in which nothing changes, or a result comes in */
   let pass = calculate(~is_edited=false);
 
-  let finish = ({ queued, cell }) =>
-    pass({
+  let finish = (~autoprobe_mode=?, { queued, cell }) =>
+    calculate(~autoprobe_mode?, ~is_edited=false, {
       queued,
       cell: deliver(~queued, cell),
     });
 
   /* the worker's first `steps` steps, streamed */
-  let stream = (~steps, { queued, cell }) => {
+  let stream = (~autoprobe_mode=?, ~steps, { queued, cell }) => {
     let request = last_request(~queued);
     let evaluation =
       Evaluator.start_yielding_evaluation(
@@ -420,22 +426,29 @@ module Live = {
       );
     ignore(Evaluator.run_yielding_slice(~step_budget=steps, evaluation));
     let update = Evaluator.drain_streaming_outbox(evaluation);
-    pass({
+    calculate(~autoprobe_mode?, ~is_edited=false, {
       queued,
       cell: on_result(UpdateStreamingEval(update), cell),
     });
   };
 
-  let time_out = ({ queued, cell }) => {
+  let time_out = (~autoprobe_mode=?, { queued, cell }) => {
     queued := [];
-    pass({
+    calculate(~autoprobe_mode?, ~is_edited=false, {
       queued,
       cell: on_result(UpdateResult(ResultFail(Timeout)), cell),
     });
   };
 
-  let act = (~statics_mode=?, action: Haz3lcore.Action.t, { queued, cell }) =>
+  let act =
+      (
+        ~autoprobe_mode=?,
+        ~statics_mode=?,
+        action: Haz3lcore.Action.t,
+        { queued, cell },
+      ) =>
     calculate(
+      ~autoprobe_mode?,
       ~statics_mode?,
       ~is_edited=Haz3lcore.Action.is_edit(action),
       {
@@ -2029,6 +2042,66 @@ let tests = (
         let t = Live.finish(t);
         Live.same_focus("the focus stays", before, t);
         check(bool, "shown again", true, has_line(toggle(t)));
+      },
+    ),
+    test_case(
+      "Turning Auto Probe off ends the pin of a call it probed, and only that",
+      `Quick,
+      () => {
+        /* the user's probe on part of a line takes that line */
+        let probe = (row, col, t) =>
+          t
+          |> Live.caret_to(row, col)
+          |> Live.act(Probe(ToggleManual))
+          |> Live.finish;
+        let pinned_after_off = t => {
+          let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+          Option.is_some(Live.focus(off(off(t))).pinned_stack);
+        };
+        /* x on row 1 keeps a probe when Auto Probe is off */
+        let t = Live.load(clamp) |> probe(1, 5);
+        let pin = Live.pin_enclosing_call(0, 0);
+        check(bool, "a probed call", false, pinned_after_off(pin(t)));
+        /* the 150 of clamp(150) */
+        check(
+          bool,
+          "a call without a probe",
+          true,
+          pinned_after_off(t |> probe(7, 7) |> pin),
+        );
+      },
+    ),
+    test_case(
+      "Replacing the only probe on a line keeps the focus",
+      `Quick,
+      () => {
+        let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        let act = Live.act(~autoprobe_mode=Off);
+        let toggle = (row, col, t) =>
+          t
+          |> act(Move(Point(Live.point(row, col), None)))
+          |> act(Probe(ToggleManual));
+        /* x on row 1, then 100 on the same row */
+        let before =
+          Live.load(clamp)
+          |> Live.click(0, 0)
+          |> Live.act(Move(Point(Live.point(1, 5), None)))
+          |> Live.act(Probe(ToggleManual))
+          |> Live.finish
+          |> off
+          |> off;
+        let t = toggle(1, 10, before);
+        check(
+          bool,
+          "another probe",
+          false,
+          List.equal(
+            Id.equal,
+            List.map(cell_zipper(before.cell).refractors.manuals, ~f=fst),
+            List.map(cell_zipper(t.cell).refractors.manuals, ~f=fst),
+          ),
+        );
+        Live.same_focus("the focus stays", before, t);
       },
     ),
     test_case(

@@ -18,8 +18,8 @@
  * THE LIFE OF A PIN (sample_focus.pinned_stack)
  *
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
- * focus or removes the probe of the pinned call, or when a finished run has no
- * sample of the pinned call. While it lasts, only its samples are shown, and
+ * focus or removes the probe of the pinned call, when no probes are left, or
+ * when a finished run has no sample of the pinned call. While it lasts, only its samples are shown, and
  * "where you are" is never above the pinned call (Sample.Focus.shown_stack).
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)

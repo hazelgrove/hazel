@@ -105,15 +105,13 @@ let clear_autoprobe =
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
-    /* Skip the cursor reset: this isn't an edit, so the stale probes render one
-     * more frame; resetting now would flash them a reset color. editor_effects
-     * resets once they're gone from the syntax cache. */
+    /* The stale probes render one more frame, with the focus they have:
+     * editor_effects resets it once they're gone. */
     List.fold_left(
       ~f=
         (z, old_id) =>
           ProbePerform.rm_multi(
             ~drill=false,
-            ~reset=false,
             ~syntax,
             ~info_map,
             old_id,

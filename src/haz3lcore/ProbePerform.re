@@ -96,28 +96,31 @@ let promote_to_manual = (id: Id.t, z: Zipper.t): Zipper.t => {
   Zipper.add_manual(~model?, id, Probe, z);
 };
 
-let maybe_rm_pin = (ids: list(Id.t)): (Zipper.t => Zipper.t) =>
-  z =>
-    SampleFocusPerform.update_pinned_call(z, p =>
-      switch (p) {
-      | Some([{ id: hd_id, _ }, ..._] as call_stack) =>
-        List.mem(ids, hd_id, ~equal=Id.equal) && !has_probe(hd_id, z)
-          ? None : Some(call_stack)
-      | x => x
+/* Drop the pin if the pinned call is one of these, which have lost their
+ * probe. */
+let rm_pin = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
+  SampleFocusPerform.update_pinned_call(
+    z,
+    Option.filter(~f=(pinned: CallStack.t) =>
+      switch (pinned) {
+      | [{ id, _ }, ..._] => !List.mem(ids, id, ~equal=Id.equal)
+      | [] => true
       }
-    );
+    ),
+  );
 
 let has_no_probes = (z: Zipper.t): bool =>
   List.is_empty(z.refractors.manuals)
   && Id.Map.is_empty(z.refractors.multis.ids);
 
+/* Only at the end of a pass (ProbeFocus.editor_effects): an action that
+ * replaces a probe has none for a moment. */
 let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
   has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
     (
       ~drill: bool=true,
-      ~reset: bool=true,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       id: Id.t,
@@ -126,6 +129,10 @@ let rm_multi =
     : Zipper.t => {
   /* drill=false removes the id directly (must match how it was added). */
   let target_ids = drill ? target_subterm_ids(id, info_map) : [id];
+  let lines = List.concat_map(~f=ids_from_term(~syntax, ~info_map));
+  /* the lines that had a probe; without this probe, some may keep one because
+     another multi probe has them too */
+  let had_probe = Id.Map.mem(z.refractors.multis.ephemerals);
   let z =
     Zipper.update_refractors(z, refractors =>
       {
@@ -149,11 +156,13 @@ let rm_multi =
         },
       }
     )
-    |> maybe_rm_pin(
-         List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids),
-       );
-  /* skip reset when reset=false (clear_autoprobe), to avoid a style flash */
-  reset ? maybe_reset_cursor(z) : z;
+;
+  let still = lines(Id.Map.keys(z.refractors.multis.ids));
+  let lost = id =>
+    had_probe(id)
+    && !List.mem(still, id, ~equal=Id.equal)
+    && !List.Assoc.mem(z.refractors.manuals, id, ~equal=Id.equal);
+  rm_pin(List.filter(~f=lost, lines(target_ids)), z);
 };
 
 let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
@@ -165,8 +174,7 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
       ),
     z,
   )
-  |> maybe_rm_pin(ids)
-  |> maybe_reset_cursor;
+  |> (z => rm_pin(List.filter(~f=id => !has_probe(id, z), ids), z));
 
 /* After edits, probes can reflow onto the same line; keep the rightmost, drop the rest. */
 let remove_colliding_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
