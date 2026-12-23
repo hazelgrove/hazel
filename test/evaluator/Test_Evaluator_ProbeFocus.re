@@ -316,6 +316,31 @@ in
 f(3);
 f(5)|};
 
+/* rows: 0 x, 1 x < 0, 2 "neg", 3 x == 0, 4 "zero", 5 "pos", 7 and 8 the maps */
+let classify_twice = {|let classify(x) =
+  if x < 0
+  then "neg"
+  else if x == 0
+  then "zero"
+  else "pos"
+in
+let a = map([-1, 0], classify) in
+let b = map([5], classify) in
+(a, b)|};
+
+/* rows: 0 x, 1 x < 0, 2 "neg", 3 "pos", 5 first's line, 6 second's, 7 first(-1),
+ * 8 second(5) */
+let two_callers = {|let helper(x) =
+  if x < 0
+  then "neg"
+  else "pos"
+in
+let first(a) = helper(a) in
+let second(b) = helper(b) in
+let r1 = first(-1) in
+let r2 = second(5) in
+(r1, r2)|};
+
 /* The stack focus bar's click on its i-th entry from the outer end. */
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
@@ -2565,6 +2590,37 @@ f(399)|};
         let t = Live.retype(~row=9, ~from=0, ~until=9, "7", t);
         pin_stays("until the next result", t);
         check(bool, "then it ends", false, pinned(Live.finish(t)));
+      },
+    ),
+    test_case(
+      "A clicked call shows its own callees, and nothing beside it",
+      `Quick,
+      () => {
+        let all_show = (ed, z, l) =>
+          List.iter(l, ~f=((row, expected)) => shows(ed, z, row, expected));
+        /* map's calls have no line: classify is just beneath the clicked map */
+        let ed = load(classify_twice);
+        let z = click(ed, ed.z, 8, 0);
+        all_show(
+          ed,
+          z,
+          [
+            (0, "5"),
+            (1, "false"),
+            (2, "⊖"),
+            (3, "false"),
+            (4, "⊖"),
+            (5, "\"pos\""),
+          ],
+        );
+        let ed = load(two_callers);
+        let z = click(ed, ed.z, 8, 0);
+        let helper = [(0, "5"), (1, "false"), (2, "⊖"), (3, "\"pos\"")];
+        all_show(ed, z, helper @ [(5, "⊖"), (6, "\"pos\"")]);
+        /* Clicked inside second, then up to the top level: first is below it
+           now, but helper is first of all what second called. */
+        let z = bar(click(ed, ed.z, 6, 0), -1);
+        all_show(ed, z, helper @ [(5, "\"neg\""), (6, "\"pos\"")]);
       },
     ),
   ],

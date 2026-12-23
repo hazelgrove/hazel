@@ -2,6 +2,33 @@
  * collision cleanup, dead-pin drop, ephemeral regeneration, and
  * sample-focus resolution/alignment against the latest dynamics.
  *
+ * WHAT A LINE SHOWS (Sample.Selection)
+ *
+ * A line shows its sample from one call of its function, the same call for all
+ * lines of that function, or ⊖ if that call did not come to it.
+ *
+ *   on the path   | The path is the calls that lead to where you are, and
+ *                 | those below it that you clicked or visited, as far as no
+ *                 | function comes again. They are shown; of a function
+ *                 | called twice on the way to where you are, the inner call.
+ *   below it      | Beneath the root: the first call to run of each function
+ *                 | that is not shown yet, and only inside calls that are
+ *                 | shown. Those beneath the end of the path come first, then
+ *                 | those beneath the call before it, up to the root.
+ *   beside it     | Not beneath the root: none, so ⊖.
+ *
+ * The root is
+ *   no focus      | the top level: every call is below it
+ *   a focus       | the call where you are
+ *   a call        | that call, although where you are, and its line, is where
+ *     clicked     | it is called; but not a recursive call of a function that
+ *     where it is | is shown where you are
+ *     called      |
+ *   under a pin   | the pinned call, or the call inside it where you are. Only
+ *                 | the samples of the pinned call and of calls beneath it are
+ *                 | shown at all; the other lines show ⍟, except those of the
+ *                 | calls that lead to it, and its own, which shows them all.
+ *
  * THE LIFE OF A FOCUS (Refractors.sample_focus)
  *
  * Set by

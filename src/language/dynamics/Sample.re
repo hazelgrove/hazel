@@ -732,15 +732,14 @@ module Selection = {
    * call of the same function remembered from before.
    *
    * "Where you are" is Focus.shown_stack: under a pin, at least the pinned
-   * call. */
+   * call. Returned first, with the clicked call if that counts. */
   let alignment_path =
-      (~has_lines: Id.t => bool=_ => true, cursor: Focus.t): CallStack.t => {
+      (~has_lines: Id.t => bool=_ => true, cursor: Focus.t)
+      : (CallStack.t, CallStack.t) => {
     let eff = Focus.shown_stack(cursor);
+    let sightline = cursor.call_stack;
     let below =
-      List.take(
-        cursor.call_stack,
-        List.length(cursor.call_stack) - List.length(eff),
-      );
+      List.take(sightline, List.length(sightline) - List.length(eff));
     let fns_of = (stack: CallStack.t) =>
       List.filter_map(stack, ~f=(f: CallStack.frame) => f.fn_def_id)
       |> List.filter(~f=has_lines);
@@ -771,8 +770,9 @@ module Selection = {
          call of a function already where you are (the call line inside
          the recursion) is cut as before: its lines show the call where
          you are, the clicked sample's own. */
-      keep(~fns=fns_of([f]) @ fns, [f, ...eff], rest)
-    | (_, below_outer_first) => keep(~fns, eff, below_outer_first)
+      let clicked = [f, ...eff];
+      (clicked, keep(~fns=fns_of([f]) @ fns, clicked, rest));
+    | (_, below_outer_first) => (eff, keep(~fns, eff, below_outer_first))
     };
   };
 
@@ -800,6 +800,8 @@ module Selection = {
     uid: int,
     caller: option(call),
     depth: int,
+    /* the depth of the nearest call on the path, itself or above it */
+    mutable path_depth: int,
     /* its samples, latest first */
     mutable samples: list(t),
     /* the first step anything in or beneath it ran */
@@ -827,13 +829,18 @@ module Selection = {
    * once, a recursive helper's arguments from its first call beside its
    * result from its last).
    *
-   * The coordinated choice, made once from every probe's samples: below
-   * the sightline, show the first call of each function in execution
-   * order (for recursion, the outermost), and only inside calls that are
-   * themselves shown. A call of
-   * a function already shown, on the sightline or by an earlier call,
-   * shows nothing, nor does anything beneath it. Frames with no probed
-   * samples (library functions like map, unprobed helpers) pass through.
+   * The coordinated choice, made once from every probe's samples, by the
+   * table WHAT A LINE SHOWS in ProbeFocus.re: beneath the root, show the
+   * first call of each function in execution order (for recursion, the
+   * outermost), and only inside calls that are themselves shown. The calls
+   * beneath the end of the path come first, then those beneath the call that
+   * leads to it, and so on up to the root: a call on the path is shown, so
+   * its callees go before those of the calls beside it. A call of a function
+   * already shown, on the sightline or by an earlier call, shows nothing, nor
+   * does anything beneath it. Frames with no probed samples (library
+   * functions like map, unprobed helpers) pass through.
+   *
+   * `root` is on `path`: a suffix of it.
    *
    * Returns the chosen sample of each probe the choice covers. */
   let coordinated_below =
@@ -847,6 +854,7 @@ module Selection = {
         uid: count^,
         caller,
         depth,
+        path_depth: Option.value_map(caller, ~default=0, ~f=c => c.path_depth),
         samples: [],
         entered: Int.max_value,
         status: None,
@@ -897,25 +905,14 @@ module Selection = {
       spine_depth := shared + List.length(above);
       c;
     };
-    let rec callers = (c: call): list(call) =>
-      switch (c.caller) {
-      | None => [c]
-      | Some(caller) => [c, ...callers(caller)]
-      };
-    /* a call is on the path when its stack is a suffix of the path's */
-    let on_path = Hash_set.create((module Int));
-    List.iter(callers(call_of(path)), ~f=c => Hash_set.add(on_path, c.uid));
-    let root_call = call_of(root);
-    /* strictly beneath the root: the ancestor at the root's depth is it */
-    let rec beneath_root = (c: call): bool =>
-      c.depth > n_root
-      && (
-        switch (c.caller) {
-        | Some(caller) =>
-          phys_equal(caller, root_call) || beneath_root(caller)
-        | None => false
-        }
-      );
+    /* First, so that the calls beneath them know the path. */
+    let rec mark_path = (c: call) => {
+      c.path_depth = c.depth;
+      Option.iter(c.caller, ~f=mark_path);
+    };
+    mark_path(call_of(path));
+    let on_path = (c: call) => c.path_depth == c.depth;
+    let beneath_root = (c: call) => c.path_depth >= n_root && c.depth > n_root;
     let shown = Hash_set.create((module Id.Key));
     /* The functions shown: those on the path, then each shown call's. A
        later call of one shows nothing, even when its lines are disjoint
@@ -936,7 +933,7 @@ module Selection = {
       List.iter(samples, ~f=(s: t) =>
         if (is_probe_origin(s.origin)) {
           let c = call_of(s.call_stack);
-          if (Hash_set.mem(on_path, c.uid)) {
+          if (on_path(c)) {
             Hash_set.add(shown, s.syntax_id);
           };
           if (!List.is_empty(c.samples)) {
@@ -972,15 +969,19 @@ module Selection = {
       },
     );
     let ordered =
-      List.sort(instances^, ~compare=(a, b) =>
-        a.entered != b.entered
-          ? Int.compare(a.entered, b.entered)
-          : a.depth != b.depth
-              ? Int.compare(a.depth, b.depth) : Int.compare(a.uid, b.uid)
+      List.sort(
+        instances^,
+        ~compare=
+          Comparable.lexicographic([
+            (a, b) => Int.compare(b.path_depth, a.path_depth),
+            (a, b) => Int.compare(a.entered, b.entered),
+            (a, b) => Int.compare(a.depth, b.depth),
+            (a, b) => Int.compare(a.uid, b.uid),
+          ]),
       );
     /* Calls on the remembered part of the path are shown already. */
     List.iter(ordered, ~f=c =>
-      if (Hash_set.mem(on_path, c.uid)) {
+      if (on_path(c)) {
         c.status = Some(true);
       }
     );
@@ -1043,8 +1044,7 @@ module Selection = {
   let coordinated =
       (~cursor: Focus.t, all: Id.Map.t(list(t)))
       : (CallStack.t, Id.Map.t(span_ref)) => {
-    let root = Focus.shown_stack(cursor);
-    let path = alignment_path(~has_lines=has_lines(all), cursor);
+    let (root, path) = alignment_path(~has_lines=has_lines(all), cursor);
     switch (coordinated_memo^) {
     | Some((a, r, p, chosen))
         when

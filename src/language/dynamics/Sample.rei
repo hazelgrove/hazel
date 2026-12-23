@@ -166,8 +166,9 @@ module Selection: {
     list(t);
   /* The samples shown below the sightline, chosen once for all probes: the
      first call of each function in execution order, and only inside calls
-     that are themselves shown. `root` is the stack where you are and `path`
-     the sightline alignment reads. */
+     that are themselves shown. `path` is the sightline alignment reads, and
+     `root`, a suffix of it, where you are or the clicked call: nothing beside
+     it is shown. */
   let coordinated_below:
     (~root: CallStack.t, ~path: CallStack.t, Util.Id.Map.t(list(t))) =>
     Util.Id.Map.t(span_ref);
