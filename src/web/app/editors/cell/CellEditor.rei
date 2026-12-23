@@ -22,9 +22,12 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
+  type mode =
+    | Editable
+    | ReadOnly
+    | ProveOnly;
   let update:
-    (~settings: Settings.t, ~read_only: bool=?, t, Model.t) =>
-    Updated.t(Model.t);
+    (~settings: Settings.t, ~mode: mode=?, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

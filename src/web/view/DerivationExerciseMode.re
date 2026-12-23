@@ -295,8 +295,9 @@ module Update = {
         let* new_cell =
           CellEditor.Update.update(
             ~settings,
-            ~read_only=
-              !Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model),
+            ~mode=
+              Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
+                ? Editable : ReadOnly,
             MainEditor(action),
             CellEditor.Model.with_editor(editor, cell),
           );

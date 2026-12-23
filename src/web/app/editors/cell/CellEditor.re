@@ -68,17 +68,43 @@ module Update = {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
 
-  /* A [read_only] cell takes only selection actions (see CodeSelectable)
-     on its main editor and quietly ignores edits. Either way the action runs
-     against the cell's calculated statics, so statics-driven moves (go to
-     definition, next problem) work. */
+  /* What a cell takes from the user. */
+  type mode =
+    | Editable
+    | ReadOnly
+    | ProveOnly; /* ReadOnly, except that its theorems can be proved */
+
+  let takes_result_action = (mode, action: EvalResult.Update.t): bool =>
+    switch (mode) {
+    | Editable => true
+    | ReadOnly => EvalResult.Update.applies_to_read_only(action)
+    | ProveOnly =>
+      switch (action) {
+      | TheoremsAction(_) => true
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | UpdateResult(_)
+      | UpdateStreamingEval(_)
+      | MergeStreamingEval(_) =>
+        EvalResult.Update.applies_to_read_only(action)
+      }
+    };
+
+  /* A cell that is not [Editable] takes only selection actions (see
+     CodeSelectable) on its main editor. What a cell does not take is quietly
+     ignored. An action on the main editor runs against the cell's calculated
+     statics, so statics-driven moves (go to definition, next problem) work. */
   let update =
-      (~settings, ~read_only=false, action, model: Model.t)
-      : Updated.t(Model.t) => {
+      (~settings, ~mode=Editable, action, model: Model.t): Updated.t(Model.t) => {
     switch (action) {
     | MainEditor(action) =>
       let* editor =
-        if (read_only) {
+        switch (mode) {
+        | Editable =>
+          CodeEditable.Update.update(~settings, action, model.editor)
+        | ReadOnly
+        | ProveOnly =>
           /* Tab has nothing to accept or put down here, which leaves its move
              to the next problem. Mapped here and not in CodeSelectable, whose
              other users (results, steppers) are not cells. */
@@ -95,13 +121,13 @@ module Update = {
             CodeSelectable.Update.update(~settings, action, model.editor)
           | None => Updated.return_quiet(model.editor)
           };
-        } else {
-          CodeEditable.Update.update(~settings, action, model.editor);
         };
       {
         ...model,
         editor,
       };
+    | ResultAction(action) when !takes_result_action(mode, action) =>
+      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(

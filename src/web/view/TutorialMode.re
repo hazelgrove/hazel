@@ -92,6 +92,9 @@ module Update = {
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
+    let mode_of = pos =>
+      Tutorial.is_editable(pos, ~instructor_mode)
+        ? CellEditor.Update.Editable : ReadOnly;
     switch (action) {
     // This MoveToNextExercise is only here so that Tutorial(TutorialMode.Update.MoveToNextExercise)
     // is called in TutorialsMode. This is a dummy update because this function requires Updated(Model.t)
@@ -118,7 +121,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~read_only=!Tutorial.is_editable(pos, ~instructor_mode),
+          ~mode=mode_of(pos),
           MainEditor(action),
           CellEditor.Model.with_editor(editor, cell),
         );
@@ -132,17 +135,19 @@ module Update = {
           ),
         cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, ResultAction(result_action) as action)
-        when
-          Tutorial.is_editable(pos, ~instructor_mode)
-          || EvalResult.Update.applies_to_read_only(result_action) =>
+    | Editor(pos, ResultAction(_) as action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=mode_of(pos),
+          action,
+          cell,
+        );
       {
         ...model,
         cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(_, ResultAction(_)) => Updated.raise_invalid_action(model) // TODO: I think this case should never happen
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);

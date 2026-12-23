@@ -196,17 +196,11 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(ResultAction(result_action))
-        when
-          !settings.instructor_mode
-          && !EvalResult.Update.applies_to_read_only(result_action) =>
-      print_endline("Instructor-only action");
-      Updated.return_quiet(model);
     | Prelude(action) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~read_only=!settings.instructor_mode,
+          ~mode=settings.instructor_mode ? Editable : ReadOnly,
           action,
           model.cells.prelude,
         );
@@ -231,7 +225,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~read_only=!settings.instructor_mode,
+          ~mode=settings.instructor_mode ? Editable : ProveOnly,
           action,
           model.cells.theorem,
         );

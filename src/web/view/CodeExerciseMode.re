@@ -329,6 +329,9 @@ module Update = {
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
+    let mode_of = pos =>
+      CodeExercise.is_editable(pos, ~instructor_mode)
+        ? CellEditor.Update.Editable : ReadOnly;
     switch (action) {
     | Editor(pos, MainEditor(action)) =>
       let editor =
@@ -337,7 +340,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~read_only=!CodeExercise.is_editable(pos, ~instructor_mode),
+          ~mode=mode_of(pos),
           MainEditor(action),
           CellEditor.Model.with_editor(editor, cell),
         );
@@ -351,17 +354,19 @@ module Update = {
           ),
         cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, ResultAction(result_action) as action)
-        when
-          CodeExercise.is_editable(pos, ~instructor_mode)
-          || EvalResult.Update.applies_to_read_only(result_action) =>
+    | Editor(pos, ResultAction(_) as action) =>
       let cell = CodeExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=mode_of(pos),
+          action,
+          cell,
+        );
       {
         ...model,
         cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(_, ResultAction(_)) => Updated.raise_invalid_action(model) // TODO: I think this case should never happen
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);

@@ -168,6 +168,17 @@ let theorem_exercise_cells = (action: TheoremExerciseMode.Update.t) => {
   TheoremExerciseMode.Update.update(~settings, action, model).model.cells;
 };
 
+let check_evaluation_display = (cell: CellEditor.Model.t) =>
+  check(
+    bool,
+    "display remained Evaluation",
+    true,
+    switch (cell.result.display) {
+    | Evaluation(_) => true
+    | Stepper(_) => false
+    },
+  );
+
 let tests = (
   "ReadOnlyCells",
   [
@@ -264,16 +275,40 @@ let tests = (
       () => {
         let cells =
           theorem_exercise_cells(Prelude(ResultAction(ToggleStepper)));
-        check(
-          bool,
-          "prelude display remained Evaluation",
-          true,
-          switch (cells.prelude.result.display) {
-          | Evaluation(_) => true
-          | Stepper(_) => false
-          },
-        );
+        check_evaluation_display(cells.prelude);
       },
+    ),
+    test_case(
+      "non-readonly result action in a student's theorem exercise theorem is ignored",
+      `Quick,
+      () =>
+      check_evaluation_display(
+        theorem_exercise_cells(Theorem(ResultAction(ToggleStepper))).
+          theorem,
+      )
+    ),
+    /* The blank theorem has nothing to prove, so a proof action that gets as
+       far as the theorems is rejected there. */
+    test_case(
+      "proof action reaches a student's theorem exercise theorem", `Quick, () =>
+      check_raises("reached the theorems", Updated.InvalidAction, () =>
+        ignore(
+          theorem_exercise_cells(
+            Theorem(
+              ResultAction(TheoremsAction(TheoremUpdate(0, RemoveStep))),
+            ),
+          ),
+        )
+      )
+    ),
+    test_case(
+      "non-readonly result action in a student's code exercise prelude is ignored",
+      `Quick,
+      () =>
+      check_evaluation_display(
+        update_code_exercise(Prelude, ResultAction(ToggleStepper)).cells.
+          prelude,
+      )
     ),
   ],
 );
