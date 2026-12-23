@@ -493,6 +493,48 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      "recursive functions that return a labeled tuple", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> (a=if x < 1 then 1 else (%s) + f%d(x - 1).a) in f%d(1).a",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions with a labeled parameter", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun (a=x : Int) -> if x < 1 then 1 else (%s) + f%d(a=x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions in a label builtin's tuple", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      "recursive functions in the type of a list pattern's element",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let [p : proof_of (%s) == 1 end] = [?] in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
       "pairs of mutually recursive functions", (i, inner) =>
       Printf.sprintf(
         "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
