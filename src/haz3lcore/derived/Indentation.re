@@ -66,12 +66,22 @@ let compute_context =
  * swallowing subsequent content as body makes sense, case rules are
  * fundamentally sibling-oriented - they don't nest into each other.
  * Completing an incomplete `|` by swallowing everything after it as
- * body content produces wrong indentation for what should be siblings. */
+ * body content produces wrong indentation for what should be siblings.
+ *
+ * Only tiles that still have their opening shard (first shard 0) are
+ * completed. A tile whose first shard is not its opener (a leftover `)` after
+ * its `(` was deleted, or a leftover middle shard such as `then`, `else` or
+ * `in` after its opener was deleted) is backwards-incomplete: it does not open
+ * a block, so what follows it must not become its child. */
 let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
   let rec go = (acc, seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => List.rev(acc)
-    | [Tile(t), ...rest] when !Tile.is_complete(t) && !Tile.is_case_rule(t) =>
+    | [Tile(t), ...rest]
+        when
+          !Tile.is_complete(t)
+          && !Tile.is_case_rule(t)
+          && Tile.l_shard(t) == 0 =>
       List.rev([
         Piece.Tile({
           ...t,
@@ -81,7 +91,8 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
         }),
         ...acc,
       ])
-    | [p, ...rest] => go([p, ...acc], rest)
+    | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+      go([p, ...acc], rest)
     };
   go([], seg);
 };
@@ -366,10 +377,6 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
 
 /* === Helper functions for user-managed indentation === */
 
-/* Drop leading space pieces from a segment */
-let drop_leading_spaces = (seg: Segment.t): Segment.t =>
-  snd(Segment.split_space_run(seg));
-
 /* Drop trailing space pieces from a segment (spaces at the end, before linebreak) */
 let drop_trailing_spaces = (seg: Segment.t): Segment.t => {
   let rec drop_trailing = (rev_seg: Segment.t): Segment.t =>
@@ -399,25 +406,21 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
   Segment.map_deep(level, seg);
 };
 
+/* Create space pieces for a given indent level */
+let make_indent_spaces = (indent_level: int): Segment.t =>
+  List.init(indent_level, ~f=_ =>
+    Piece.Secondary(Secondary.mk_space(Id.mk()))
+  );
+
 /* For each linebreak (recursively), remove following spaces and insert
    the count the indent map assigns. */
 let fix_leading_indentation =
-    (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let indent = Id.Map.find(indent_map, w.id) |> Option.value(~default=0);
-      let rest_without_leading_spaces = drop_leading_spaces(rest);
-      let spaces =
-        List.init(indent, ~f=_ =>
-          Piece.Secondary(Secondary.mk_space(Id.mk()))
-        );
-      [Piece.Secondary(w), ...spaces] @ level(rest_without_leading_spaces);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
-  Segment.map_deep(level, seg);
-};
+    (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(w, _) =>
+    make_indent_spaces(
+      Id.Map.find(indent_map, w.id) |> Option.value(~default=0),
+    )
+  );
 
 /* === Multiline comments follow their first row ===
    A multiline comment stores its continuation rows at absolute columns,
@@ -542,12 +545,6 @@ let follow_comments = (~before: Id.Map.t(int), seg: Segment.t): Segment.t =>
 let fix_indentation_in_segment =
     (indent_map: Id.Map.t(int), seg: Segment.t): Segment.t =>
   seg |> strip_trailing_whitespace |> fix_leading_indentation(indent_map);
-
-/* Create space pieces for a given indent level */
-let make_indent_spaces = (indent_level: int): Segment.t =>
-  List.init(indent_level, ~f=_ =>
-    Piece.Secondary(Secondary.mk_space(Id.mk()))
-  );
 
 /* Whole-buffer re-indentation (the Format(Indent) action; also runs
  * before spacing normalization in Format(Spacing)). Rewrites only the

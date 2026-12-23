@@ -42,6 +42,8 @@ module Action: {
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
     | ToggleContextUnfold(string)
+    /* Render again, for UI state held outside the model (OpenMenu) */
+    | Redraw
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
