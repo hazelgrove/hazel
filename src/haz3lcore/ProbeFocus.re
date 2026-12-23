@@ -10,10 +10,12 @@
  *     live probe, and it takes them on when they appear.
  *   - Auto Probe, for the lines it adds
  *   - the user, who adds or clicks a probe, or steps into a call
- * Met by the first samples of the program as it now is, once no more of them
- * are coming: the focus moves to the one that aligns best with it.
+ * Met by the first run (Dynamics.run) of the program as it now is that had its
+ * probes, once that has Finished or Stopped: of their samples, the focus moves
+ * to the one that aligns best with it. An Unsettled run meets none: it has yet
+ * to finish, or its samples are from before an edit or a new probe.
  * Also ends when
- *   - the run is over and none of its probes has samples: their code never ran
+ *   - that run has no samples of its probes: their code never ran
  *   - none of its probes is left
  *   - another request replaces it
  *   - the user sets the focus by hand: picks a sample, pins, chooses a level,
@@ -123,11 +125,43 @@ let caret_nearest_ephemeral =
   };
 };
 
+/* Whether this run settles the pending request; see THE LIFE OF A REQUEST. A
+ * probe that a finished run did not have was just added: the next one has it. */
+let request_due = (~run: Dynamics.run, z: Zipper.t): bool =>
+  switch (z.refractors.pending_probe_cursor, run) {
+  | (None, _)
+  | (Some(_), Unsettled) => false
+  | (Some(_), Stopped) => true
+  | (Some(ids), Finished(targets)) =>
+    List.for_all(ids, ~f=id =>
+      Id.Map.mem(targets, id) || !ProbePerform.has_probe(id, z)
+    )
+  };
+
+/* Give up a due request none of whose probes has samples: while it stands, the
+ * focus aligns to nothing else. */
+let drop_unsampled_request =
+    (~run: Dynamics.run, ~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
+  let has_samples = id =>
+    switch (Dynamics.Map.lookup(id, dynamics)) {
+    | Some([_, ..._]) => true
+    | Some([])
+    | None => false
+    };
+  switch (z.refractors.pending_probe_cursor) {
+  | Some(ids) when request_due(~run, z) && !List.exists(~f=has_samples, ids) =>
+    SampleFocusPerform.end_request(z)
+  | Some(_)
+  | None => z
+  };
+};
+
 /* Case 1: a pending cursor → first pending id with samples. Case 2: no pending
  * but the cursor went stale (structural edit) → caret-nearest probe. A pin skips
  * case 2 (preserve pinned context) but still resolves case 1. */
 let resolve_pending_probe_cursor =
     (
+      ~run: Dynamics.run,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
@@ -144,7 +178,7 @@ let resolve_pending_probe_cursor =
     };
   let target_ids =
     switch (z.refractors.pending_probe_cursor) {
-    | Some(ids) => Some(ids)
+    | Some(ids) => request_due(~run, z) ? Some(ids) : None
     | None =>
       if (cursor_is_aligned(~dynamics, z) || !ProbePerform.auto_focus(z)) {
         None;
@@ -210,26 +244,6 @@ let resolve_pending_probe_cursor =
       };
     | None => z
     };
-  };
-};
-
-/* Give up a request none of whose probes has samples once a run is over: their
- * code never ran, and while the request stands the focus aligns to nothing else.
- * Only for a request that stood before this upkeep: one made during it can be
- * for new probes, which the next run is the first to sample. */
-let drop_unsampled_request =
-    (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
-  let has_samples = id =>
-    switch (Dynamics.Map.lookup(id, dynamics)) {
-    | Some([_, ..._]) => true
-    | Some([])
-    | None => false
-    };
-  switch (z.refractors.pending_probe_cursor) {
-  | Some(ids) when !List.exists(~f=has_samples, ids) =>
-    SampleFocusPerform.end_request(z)
-  | Some(_)
-  | None => z
   };
 };
 
@@ -307,49 +321,53 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
     }
   );
 
-/* How much of an evaluation the dynamics cover. While one streams, each
- * probe's samples stop wherever the evaluator has got to, so a pinned call or
- * the best-aligned sample may just not have arrived yet. */
-[@deriving show({ with_path: false })]
-type progress =
-  /* streaming, not yet run, or evaluation is off: more may come */
-  | Partial
-  /* failed part-way (in practice, timed out): nothing more is coming */
+/* What only the samples of the program as it now is can decide: requests to
+ * move the focus, and whether it is still aligned. */
+let settle =
+    (
+      ~run: Dynamics.run,
+      ~dynamics: Dynamics.Map.t,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  switch (run) {
+  | Unsettled => z
   | Stopped
-  | Complete;
+  | Finished(_) =>
+    z
+    |> drop_unsampled_request(~run, ~dynamics)
+    |> resolve_pending_probe_cursor(~run, ~dynamics, ~syntax, ~info_map)
+  };
 
-/* A pin is dropped only on a finished run's samples. A focus request waits
- * until no more samples are coming, so Step into or a new probe still lands
- * after a timeout; if by then its probes have none, it is over. */
+/* A pin is dropped only on a finished run's samples: until then the pinned
+ * call may just not have run yet. */
+let judge_pin =
+    (~run: Dynamics.run, ~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
+  switch (run) {
+  | Unsettled
+  | Stopped => z
+  | Finished(_) => drop_dead_pin(~dynamics, z)
+  };
+
+/* resolve_pending_focus is not left to settle: it needs an exact call-stack
+ * match, so partial samples cannot mislead it. */
 let editor_effects =
     (
       ~is_edited: bool,
-      ~progress: progress,
+      ~run: Dynamics.run,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
       z: Zipper.t,
     )
-    : Zipper.t => {
-  /* resolve_pending_focus is not gated: it needs an exact call-stack match,
-     so partial samples cannot mislead it. */
-  let (judge_pin, settle_focus) =
-    switch (progress) {
-    | Partial => (false, false)
-    | Stopped => (false, true)
-    | Complete => (true, true)
-    };
-  let only_if = (ok, f) => ok ? f : Fn.id;
+    : Zipper.t =>
   z
-  |> only_if(settle_focus, drop_unsampled_request(~dynamics))
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> only_if(judge_pin, drop_dead_pin(~dynamics))
+  |> judge_pin(~run, ~dynamics)
   |> add_auto_lines(~is_edited, ~syntax, ~info_map)
   |> align_to_indicated_probe(~is_edited, ~syntax)
   |> resolve_pending_focus(~dynamics)
-  |> only_if(
-       settle_focus,
-       resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map),
-     )
+  |> settle(~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;
-};

@@ -21,3 +21,14 @@ type t = {
   test_results: TestResults.t,
   theorems: list((Util.Id.t, string, Environment.t(Exp.t), Exp.t)),
 };
+/* The run that samples come from. That a sample is missing means something
+   only once a run of the program as it now is has finished. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type run =
+  /* no result of this program: it is still to run or running (the samples are
+     the last program's, or streamed so far), or it is never run */
+  | Unsettled
+  /* it timed out or failed: samples are missing that a longer run would have */
+  | Stopped
+  /* with these probes */
+  | Finished(Sample.targets);

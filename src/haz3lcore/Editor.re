@@ -189,8 +189,8 @@ module Update = {
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
         ~is_edited,
-        /* how much of an evaluation new_dynamics cover; see ProbeFocus */
-        ~dynamics_progress: ProbeFocus.progress,
+        /* the run that new_dynamics come from */
+        ~run: Dynamics.run,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
         { syntax, state, root }: Model.t,
@@ -231,7 +231,7 @@ module Update = {
     let zipper =
       ProbeFocus.editor_effects(
         ~is_edited,
-        ~progress=dynamics_progress,
+        ~run,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
@@ -258,17 +258,13 @@ module Update = {
           );
         /* Resolve pending_probe_cursor again since update_autoprobe
            may have set it after editor_effects already ran */
-        switch (dynamics_progress) {
-        | ProbeFocus.Partial => z
-        | Stopped
-        | Complete =>
-          ProbeFocus.resolve_pending_probe_cursor(
-            ~dynamics=new_dynamics,
-            ~syntax,
-            ~info_map=statics.info_map,
-            z,
-          )
-        };
+        ProbeFocus.settle(
+          ~run,
+          ~dynamics=new_dynamics,
+          ~syntax,
+          ~info_map=statics.info_map,
+          z,
+        );
       };
 
     Model.{

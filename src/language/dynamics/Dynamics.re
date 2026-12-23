@@ -55,3 +55,10 @@ type t = {
   test_results: TestResults.t,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
 };
+
+/* See Dynamics.rei. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type run =
+  | Unsettled
+  | Stopped
+  | Finished(Sample.targets);

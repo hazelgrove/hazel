@@ -512,8 +512,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~dynamics_progress=
-            CellEditor.Update.dynamics_progress(~statics_mode, cell.result),
+          ~run=CellEditor.Update.run(~statics_mode, cell.result),
           cell.editor.statics,
           cell.editor.dynamics,
           ed,

@@ -97,21 +97,15 @@ module Update = {
     };
   };
 
-  /* How much of the current program's evaluation the result's dynamics cover.
-     While an edit's statics are deferred, so is the re-run with them: until
-     the refresh starts it, a finished result is still the previous program's,
-     so more is to come. So it is when a result has just arrived:
-     EvalResult.Update.calculate is what brings the dynamics up to it, and
-     until then they are the last streamed ones. */
-  let dynamics_progress =
+  /* The run that the result's dynamics come from, for the program as it now
+     is. While an edit's statics are deferred, so is the re-run with them. */
+  let run =
       (~statics_mode: StaticsMode.t, result: EvalResult.Model.t)
-      : ProbeFocus.progress =>
+      : Language.Dynamics.run =>
     switch (statics_mode) {
-    | Defer => Partial
+    | Defer => Unsettled
     | Normal
-    | Force =>
-      Util.Calc.is_new(result.result)
-        ? Partial : EvalResult.Model.dynamics_progress(result)
+    | Force => EvalResult.Model.run(result)
     };
 
   let calculate =
@@ -126,11 +120,9 @@ module Update = {
         { editor, result }: Model.t,
       )
       : Model.t => {
-    /* First pass: calculate editor with current dynamics (may be stale).
-       After an edit, or in the statics refresh that follows one, they are the
-       previous program's, so they settle nothing: the second pass does, once
-       the result is known to be current. So it is with a pending cursor: it
-       may be for a probe just added, which the last run knew nothing of. */
+    /* First pass: calculate editor with current dynamics. These may be from
+       before an edit, or lack a probe that this very pass adds, and only the
+       result's calculation below can tell: this pass settles nothing. */
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -140,22 +132,14 @@ module Update = {
         ~stitch,
         ~ana?,
         ~dynamics=EvalResult.Model.dynamics(result),
-        ~dynamics_progress=
-          switch (statics_mode) {
-          | Normal when !is_edited && !has_pending_cursor(editor) =>
-            dynamics_progress(~statics_mode, result)
-          | Normal
-          | Defer
-          | Force => Partial
-          },
+        ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
-    /* The first pass judged nothing on a result that has just arrived, nor in
-       a statics refresh. A failed result brings no new dynamics to ask for a
-       second pass, and a refresh may start no re-run. */
+    /* A failed result brings no new dynamics to ask for a second pass, and a
+       refresh may start no re-run. */
     let result_arrived = Util.Calc.is_new(result.result);
     let is_refresh =
       switch (statics_mode) {
@@ -184,8 +168,9 @@ module Update = {
       | (Some(a), Some(b)) => !phys_equal(a, b)
       | _ => true
       };
-    /* Second pass: if there's a pending focus, pending_probe_cursor waiting
-       for dynamics, dynamics changed since the first pass, a result has just
+    let run = run(~statics_mode, result);
+    /* Second pass: if there's a pending focus, a pending_probe_cursor that
+       this run settles, dynamics changed since the first pass, a result has just
        arrived, or this is a statics refresh */
     let has_pending_focus =
       Option.is_some(
@@ -193,7 +178,7 @@ module Update = {
       );
     let needs_second_pass =
       has_pending_focus
-      || has_pending_cursor(editor)
+      || ProbeFocus.request_due(~run, editor.editor.state.zipper)
       || dynamics_changed
       || result_arrived
       || is_refresh;
@@ -207,7 +192,7 @@ module Update = {
           ~stitch,
           ~ana?,
           ~dynamics=EvalResult.Model.dynamics(result),
-          ~dynamics_progress=dynamics_progress(~statics_mode, result),
+          ~run,
           ~is_dynamic_term=false,
           editor,
         );

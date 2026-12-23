@@ -22,11 +22,10 @@ module Update: {
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
-  /* How much of the current program's evaluation the result's dynamics
-     cover; Partial also while an edit's deferred statics are waiting. */
-  let dynamics_progress:
-    (~statics_mode: StaticsMode.t, EvalResult.Model.t) =>
-    Haz3lcore.ProbeFocus.progress;
+  /* The run that the result's dynamics come from; Unsettled also while an
+     edit's deferred statics are waiting. */
+  let run:
+    (~statics_mode: StaticsMode.t, EvalResult.Model.t) => Language.Dynamics.run;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,

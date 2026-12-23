@@ -37,7 +37,8 @@ module Model: {
   let dynamics: t => Language.Dynamics.Map.t;
   let predicted_reuse: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
-  let dynamics_progress: t => Haz3lcore.ProbeFocus.progress;
+  /* The run that `dynamics` come from. */
+  let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => list(Language.Id.t);
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);

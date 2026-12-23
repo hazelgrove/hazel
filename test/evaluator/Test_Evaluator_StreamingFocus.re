@@ -6,13 +6,14 @@ open Test_Evaluator_Prelude;
  * and until the last one each probe's samples stop wherever the evaluator
  * has got to. Pins are judged on the finished result only, and the sample
  * focus on a finished or stopped one (a timeout or failure;
- * ProbeFocus.editor_effects ~progress). These replay a real yielding
+ * ProbeFocus.editor_effects ~run). These replay a real yielding
  * evaluation slice by slice, materialized as EvalResult does. */
 
 type streamed = {
   z: Haz3lcore.Zipper.t,
   syntax: Haz3lcore.CachedSyntax.t,
   info_map: Statics.Map.t,
+  targets: Sample.targets,
   /* what the editor is given after each slice */
   partials: list(Dynamics.Map.t),
   final: Dynamics.Map.t,
@@ -31,12 +32,8 @@ let stream = (~step_budget=200, code: string): streamed => {
   let (info_map, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax = Haz3lcore.CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
-  let eval_info =
-    EvalInfo.of_info_map(
-      ~probe_all=false,
-      ~targets=targets_of_zipper(z, info_map),
-      info_map,
-    );
+  let targets = targets_of_zipper(z, info_map);
+  let eval_info = EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
   let rec go = (evaluation, outbox, partials) =>
     switch (Evaluator.run_yielding_slice(~step_budget, evaluation)) {
     | EvaluationCompleted((_, state)) => (
@@ -67,6 +64,7 @@ let stream = (~step_budget=200, code: string): streamed => {
     z,
     syntax,
     info_map,
+    targets,
     partials,
     final,
   };
@@ -86,10 +84,10 @@ let probes_by_depth = (s: streamed): list(Id.t) => {
   |> List.sort(~compare=(a, b) => Int.compare(depth(a), depth(b)));
 };
 
-let upkeep = (~progress, ~dynamics, s: streamed, z: Haz3lcore.Zipper.t) =>
+let upkeep = (~run, ~dynamics, s: streamed, z: Haz3lcore.Zipper.t) =>
   Haz3lcore.ProbeFocus.editor_effects(
     ~is_edited=false,
-    ~progress,
+    ~run,
     ~syntax=s.syntax,
     ~info_map=s.info_map,
     ~dynamics,
@@ -562,6 +560,47 @@ let by_hand_cases = () => {
   );
 };
 
+/* Auto Probe gives new lines probes, which the last run did not have. */
+let request_for_auto_probes = (name, ~last_run) =>
+  test_case(
+    "Turning Auto Probe on focuses the caret's line after " ++ name, `Quick, () =>
+    with_debounce(() => {
+      let queued = ref([]);
+      let cell =
+        cell_of(
+          ~queued,
+          {|let double = fun n -> ^^probe(n * 2) in
+let first = double(45) in
+let last = double(100) in
+(first, last)|},
+        )
+        |> last_run(~queued)
+        |> perform(
+             ~queued,
+             Move(
+               Point(
+                 {
+                   row: 2,
+                   col: 13,
+                 },
+                 None,
+               ),
+             ),
+           )
+        |> cell_calculate(~autoprobe_mode=All, ~is_edited=false, ~queued);
+      check(bool, "a run for the probes", false, List.is_empty(queued^));
+      check(bool, "the request waits for it", true, has_request(cell));
+      let cell = finish(~autoprobe_mode=All, ~queued, cell);
+      check(bool, "on the result it resolves", false, has_request(cell));
+      check(
+        list(string),
+        "to the caret's line",
+        ["200"],
+        focused_values(cell),
+      );
+    })
+  );
+
 let tests = (
   "Evaluator.StreamingFocus",
   [
@@ -594,10 +633,12 @@ late|},
           "a partial result judged as finished drops the pin",
           true,
           Option.is_none(
-            pinned(upkeep(~progress=Complete, ~dynamics=partial, s, z)),
+            pinned(
+              upkeep(~run=Finished(s.targets), ~dynamics=partial, s, z),
+            ),
           ),
         );
-        let z = upkeep(~progress=Partial, ~dynamics=partial, s, z);
+        let z = upkeep(~run=Unsettled, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the pin stays",
@@ -609,11 +650,11 @@ late|},
           "after a timeout the pin stays",
           true,
           Poly.equal(
-            pinned(upkeep(~progress=Stopped, ~dynamics=partial, s, z)),
+            pinned(upkeep(~run=Stopped, ~dynamics=partial, s, z)),
             Some(pin_stack),
           ),
         );
-        let z = upkeep(~progress=Complete, ~dynamics=s.final, s, z);
+        let z = upkeep(~run=Finished(s.targets), ~dynamics=s.final, s, z);
         check(
           bool,
           "on the result the pin stays",
@@ -655,17 +696,19 @@ run(early, [30, 40, 50])|},
           "a partial result judged as finished drops the step",
           true,
           Option.is_none(
-            pinned(upkeep(~progress=Complete, ~dynamics=partial, s, z)),
+            pinned(
+              upkeep(~run=Finished(s.targets), ~dynamics=partial, s, z),
+            ),
           ),
         );
-        let z = upkeep(~progress=Partial, ~dynamics=partial, s, z);
+        let z = upkeep(~run=Unsettled, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the step stays",
           true,
           Poly.equal(pinned(z), stepped),
         );
-        let z = upkeep(~progress=Complete, ~dynamics=s.final, s, z);
+        let z = upkeep(~run=Finished(s.targets), ~dynamics=s.final, s, z);
         check(
           bool,
           "on the result the step stays",
@@ -716,7 +759,7 @@ let early = run(0, [1, 2]) in
           | Some(d) => d
           | None => fail("no partial result with only early calls")
           };
-        let z' = upkeep(~progress=Partial, ~dynamics=partial, s, z);
+        let z' = upkeep(~run=Unsettled, ~dynamics=partial, s, z);
         check(
           bool,
           "while streaming the request waits",
@@ -728,11 +771,11 @@ let early = run(0, [1, 2]) in
           "after a timeout the request resolves on what streamed",
           true,
           Option.is_none(
-            upkeep(~progress=Stopped, ~dynamics=partial, s, z').refractors.
+            upkeep(~run=Stopped, ~dynamics=partial, s, z').refractors.
               pending_probe_cursor,
           ),
         );
-        let z' = upkeep(~progress=Complete, ~dynamics=s.final, s, z');
+        let z' = upkeep(~run=Finished(s.targets), ~dynamics=s.final, s, z');
         check(
           bool,
           "on the result the request resolves",
@@ -750,52 +793,39 @@ let early = run(0, [1, 2]) in
     /* Pins are judged only on a successfully finished run; the focus also
        after a failure (a timeout), since nothing more is coming. */
     test_case(
-      "How much of a run the dynamics cover",
+      "The run that a result's dynamics come from",
       `Quick,
       () => {
-        let after = (r: ProgramResult.t(ProgramResult.inner)) =>
-          Web.EvalResult.Model.dynamics_progress(
-            Web.EvalResult.Update.update(
-              ~settings=Web.Settings.Model.init,
-              UpdateResult(r),
-              Web.EvalResult.Model.init,
-            ).
-              model,
-          );
-        let show = Haz3lcore.ProbeFocus.show_progress;
-        check(
-          string,
-          "awaiting the worker",
-          "Partial",
-          show(
-            Web.EvalResult.Model.dynamics_progress(Web.EvalResult.Model.init),
-          ),
-        );
-        check(
-          string,
-          "evaluating",
-          "Partial",
-          show(after(ProgramResult.evaluating)),
-        );
-        check(
-          string,
-          "failed",
-          "Stopped",
-          show(after(ResultFail(ProgramResult.Timeout))),
-        );
-        check(
-          string,
-          "ok",
-          "Complete",
-          show(
-            after(
-              ResultOk({
-                result: Exp.fresh(EmptyHole),
-                state: EvaluatorState.empty,
-              }),
+        let check = (name, expected, result) =>
+          check(
+            string,
+            name,
+            Dynamics.show_run(expected),
+            Dynamics.show_run(
+              Web.EvalResult.Model.(
+                run({
+                  ...init,
+                  result,
+                })
+              ),
             ),
-          ),
+          );
+        let ok =
+          ProgramResult.ResultOk(
+            ProgramResult.{
+              result: Exp.fresh(EmptyHole),
+              state: EvaluatorState.empty,
+            },
+          );
+        check(
+          "awaiting the worker",
+          Unsettled,
+          OldValue(ProgramResult.awaiting_worker_ack),
         );
+        check("evaluating", Unsettled, OldValue(ProgramResult.evaluating));
+        check("failed", Stopped, OldValue(ResultFail(Timeout)));
+        check("ok", Finished(Sample.no_targets), OldValue(ok));
+        check("ok, but just arrived", Unsettled, NewValue(ok));
       },
     ),
     /* A result arrives before the dynamics are brought up to it, which leaves
@@ -1270,6 +1300,25 @@ first|},
         check(bool, "no request is left", false, has_request(cell));
       })
     ),
+    request_for_auto_probes("a finished run", ~last_run=(~queued as _) =>
+      Fn.id
+    ),
+    request_for_auto_probes("a timeout", ~last_run=(~queued, cell) => {
+      let cell =
+        cell
+        |> perform(~queued, Insert(" "))
+        |> perform(~queued, Insert("+"));
+      let cell = refresh(~queued, cell);
+      check(bool, "the edit is run", false, List.is_empty(queued^));
+      queued := [];
+      Web.CellEditor.Update.update(
+        ~settings=Web.Settings.Model.init,
+        ResultAction(UpdateResult(ResultFail(Timeout))),
+        cell,
+      ).
+        model
+      |> cell_calculate(~is_edited=false, ~queued);
+    }),
     request_after_edit("", Off),
     request_after_edit(", with Auto Probe", All),
     ...by_hand_cases(),
