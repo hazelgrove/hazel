@@ -321,20 +321,8 @@ and judge_within = (~judged, ctx, ty) => {
   | Rec(tp, body) =>
     let kind = kind_of_typ(ctx, ty);
     let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
-    (
-      rewrap(
-        Rec(
-          tp,
-          erase(
-            ~any_kind=true,
-            ~judged=under(~own=TPat.tyvars_of(tp), tp),
-            ctx,
-            body,
-          ),
-        ),
-      ),
-      kind,
-    );
+    let judged = under(~own=TPat.tyvars_of(tp), tp);
+    (rewrap(Rec(tp, erase(~any_kind=true, ~judged, ctx, body))), kind);
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
   | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
   | ProdProjection(t, label) =>
