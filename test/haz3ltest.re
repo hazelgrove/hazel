@@ -121,6 +121,7 @@ let suites =
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_ProjectorView.tests,
+      Test_CompletionLaw.tests,
       Test_UnchangedPieces.tests,
       Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,

@@ -3020,6 +3020,70 @@ let spilled_closer = (seg: Segment.t): bool =>
     seg,
   );
 
+/* A closer that lost its opener, elsewhere: opener_schedule puts the opener
+   as far left as the level reads, over a `;` or an `in` too, but not above a
+   member's head, nor above a line that starts with a finished `let ... in`
+   or the like. How many of the units [above] (nearest first) the opener of
+   [seg]'s first such closer can reach. Erring high only completes more at
+   once */
+let opener_reach = (above: list(unit_), seg: Segment.t): int => {
+  let closer =
+    fun
+    | Piece.Tile(t) => !Tile.has_end(Left, t)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  /* does the piece after [rev] start its line? */
+  let rec starts_line = (rev: Segment.t, above: list(unit_)) =>
+    switch (rev, above) {
+    | ([], []) => true
+    | ([], [(unit, _), ...above]) => starts_line(List.rev(unit), above)
+    | ([Secondary(_) as p, ...rev], _) =>
+      Piece.is_linebreak(p) || starts_line(rev, above)
+    | ([Grout(_) | Projector(_), ...rev], _) => starts_line(rev, above)
+    | ([Tile(_) as p, ..._], _) => is_member_head(p)
+    };
+  let opens_statement = (t: Tile.t) =>
+    Tile.arity(t) > 1
+    && Tile.is_complete(t)
+    && (
+      switch (Tile.shapes(t)) {
+      | (Convex, Concave(_)) => true
+      | (Convex | Concave(_), _) => false
+      }
+    );
+  /* backward from the closer: [n] units up. [below]: a linebreak lies
+     between; [semi]: a `;` does; [gap]: one lies before the next content.
+     [cut]: [rev] ends its unit, and the next starts on a new line: one
+     that starts mid-line would be read, alone, as starting it */
+  let rec go = (n, ~below, ~semi, ~gap, ~cut, rev: Segment.t, above) =>
+    switch (rev, above) {
+    | ([], []) => n
+    | ([], [(unit, _), ...above]) =>
+      go(n + 1, ~below, ~semi, ~gap, ~cut=gap, List.rev(unit), above)
+    | ([Secondary(_) as p, ...rest], _) =>
+      let lb = Piece.is_linebreak(p);
+      go(n, ~below=below || lb, ~semi, ~gap=gap || lb, ~cut, rest, above);
+    | ([Grout(_) | Projector(_), ...rest], _) =>
+      go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
+    | ([Tile(t) as p, ...rest], _) =>
+      let walled = below && opens_statement(t) && starts_line(rest, above);
+      let headed = !semi && is_member_head(p) && Tile.is_complete(t);
+      if (walled || headed) {
+        cut ? n - 1 : n;
+      } else {
+        let semi = semi || Piece.is_semi(p);
+        go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above);
+      };
+    };
+  switch (List.split_while(seg, ~f=p => !closer(p))) {
+  | (_, []) => 0
+  | (before, _) =>
+    let rev = List.rev(before);
+    go(0, ~below=false, ~semi=false, ~gap=false, ~cut=false, rev, above);
+  };
+};
+
 /* a member part's completion ends its member: its last content is a `;` */
 let closes_member = (seg: Segment.t): bool => {
   let rec go = (rev: Segment.t) =>
@@ -3157,14 +3221,23 @@ and complete_slices =
         |> fst
         |> List.rev
       : List.map(~f=item => (item, None), items);
-  /* a spilled closer completes with the level up to it */
+  /* a closer without its opener completes with the units the opener can
+     go before: a spilled one's with the level up to it */
   let units =
     List.fold_left(
       ~f=
         (acc, (seg, f) as u) =>
-          spilled_closer(seg)
-            ? [(List.concat_map(~f=fst, List.rev(acc)) @ seg, f)]
-            : [u, ...acc],
+          switch (
+            spilled_closer(seg) ? List.length(acc) : opener_reach(acc, seg)
+          ) {
+          | 0 => [u, ...acc]
+          | n =>
+            let (reached, acc) = List.split_n(acc, n);
+            [
+              (List.concat_map(~f=fst, List.rev(reached)) @ seg, f),
+              ...acc,
+            ];
+          },
       ~init=[],
       units,
     )
