@@ -572,6 +572,67 @@ let large = (name, left, right, expected) =>
     },
   );
 
+/* `Q` with an Int in it, or with a Bool, and a type function `H` that holds it.
+   `H`'s argument does not matter. Meeting the two `H` by their definitions
+   first, statics meets `Q` while it assumes that `U` does, and rejects `U` after
+   that. The answer about `Q` reaches the assumption about `U` only through that
+   about `W`, and is asked for again when the `H` are unrolled. The types are
+   made here, as those of a program have other names in the two places. */
+let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => {
+  let name = TyVar.of_written;
+  let binder = (x): TPat.t => Var(name(x)) |> TPat.temp;
+  let var = (x): Typ.t => Var(name(x)) |> Typ.temp;
+  let recursive = (x, body): Typ.t => Rec(binder(x), body) |> Typ.temp;
+  let abs = (body): Typ.t => TypAbs(binder("a"), body) |> Typ.temp;
+  let apply = (fn, arg): Typ.t => TypParamAp(fn, arg) |> Typ.temp;
+  let int: Typ.t = Atom(Int) |> Typ.temp;
+  let sum = (entries): Typ.t =>
+    Sum(
+      List.map(entries, ~f=((c, ty)) =>
+        ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, ty)
+      ),
+    )
+    |> Typ.temp;
+  let put = (ty, x, body) => Typ.subst(ty, binder(x), body);
+  let q =
+    recursive(
+      "Q",
+      sum([("Qa", Some(var("Z"))), ("Qb", Some(var("W")))]),
+    );
+  let w =
+    recursive("W", sum([("Wa", Some(q)), ("Wb", Some(var("U")))]));
+  let g =
+    recursive(
+      "G",
+      abs(
+        sum([
+          ("G0", None),
+          ("Ga", Some(apply(var("G"), w))),
+          ("Gb", Some(apply(var("G"), leaf))),
+        ]),
+      ),
+    );
+  let z = recursive("Z", sum([("Za", Some(apply(g, int)))]));
+  let u = recursive("U", sum([("Ua", Some(z)), ("Ub", Some(leaf))]));
+  let z = put(u, "U", z);
+  let w = put(u, "U", put(z, "Z", w));
+  let q = put(w, "W", put(z, "Z", q));
+  /* So many entries that the pairs after them are kept. */
+  let many: Typ.t = Prod(List.init(200, ~f=_ => filler)) |> Typ.temp;
+  let h =
+    recursive(
+      "H",
+      abs(
+        sum([
+          ("H0", Some(many)),
+          ("Ha", Some(apply(var("H"), u))),
+          ("Hb", Some(q)),
+        ]),
+      ),
+    );
+  (q, apply(h, int));
+};
+
 let tests = (
   "Statics.TypeEquality",
   [
@@ -721,6 +782,26 @@ let tests = (
       "P(Int)",
       "Q(Int)",
       false,
+    ),
+    test_case(
+      "an answer that rests on a pair found to differ later",
+      `Quick,
+      () => {
+        let (q1, h1) =
+          resting_on_a_failed_pair(
+            ~filler=Atom(Int) |> Typ.temp,
+            Atom(Int) |> Typ.temp,
+          );
+        let (q2, h2) =
+          resting_on_a_failed_pair(
+            ~filler=Unknown(Internal) |> Typ.temp,
+            Atom(Bool) |> Typ.temp,
+          );
+        let meet = Typ.is_consistent(Ctx.empty);
+        check(bool, "Q", false, meet(q1, q2));
+        check(bool, "H, which holds Q", false, meet(h1, h2));
+        check(bool, "swapped", false, meet(h2, h1));
+      },
     ),
     agrees("one type written twice", two_definitions(~changes=false)),
     agrees(
