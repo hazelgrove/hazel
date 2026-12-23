@@ -29,6 +29,8 @@ jobs:
         run: |
           eval $(opam env)
           for seed in 42 1 2 3 7; do echo "== seed $seed"; QCHECK_SEED=$seed HAZEL_TEST_SHARD= ./run_tests test '^CanonicalCompletion: junction$' 0 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -a -E 'FAIL|OK|Expected|Received' | head -6; done > $RUNNER_TEMP/scaling.txt 2>&1 || true
+          echo "== junction-debug" >> $RUNNER_TEMP/scaling.txt
+          HAZEL_TEST_SHARD= ./run_tests test '^CanonicalCompletion: junction-debug$' --show-errors 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -a -v '^\s*$' | grep -a -A12 -E 'FAIL|Received' >> $RUNNER_TEMP/scaling.txt || true
           cat $RUNNER_TEMP/scaling.txt
       - name: Reason 3.18 format patch
         if: always()
