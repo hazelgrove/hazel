@@ -72,8 +72,7 @@ type request_kind =
 /* A request to move the sample focus to one of these probes (in lexical
    order; the caret's is tried first) once evaluation results give them
    samples: set when a probe is added or focused, after an edit, and when
-   Auto Probe adds lines. Resolved by
-   ProbeFocus.resolve_pending_probe_cursor. */
+   Auto Probe adds lines. ProbeFocus.re says what ends it. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pending_probe_cursor = {
   ids: list(Id.t),

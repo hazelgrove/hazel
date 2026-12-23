@@ -14,10 +14,27 @@
  *   - no probes are left, or the probes are cleared
  * Calls remembered deeper on its path end the same way, one by one.
  *
- * Only a finished run of the program as it now is (Dynamics.run) ends a
- * focus: not one that stopped, is running or is yet to start, nor the pass of
- * an edit, whose samples are from before it. Undo restores the editor's whole
- * state, so the focus comes back with the text. */
+ * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
+ *
+ *               | automatic (Fill_gap)         | the user's (Explicit)
+ *   ------------+------------------------------+--------------------------
+ *   set by      | an edit, for the caret's     | adding or focusing a
+ *               | line; Auto Probe, for the    | probe, showing a hidden
+ *               | lines it adds; a focus that  | one again, Step into
+ *               | ended                        |
+ *   ends by     | the first finished run that  | the first samples of one
+ *               | had its probes: that moves   | of its probes, finished
+ *               | the focus into a gap, or     | run or not: they take the
+ *               | finds none, or no samples    | focus
+ *   also ends   | under a pin; when none of    | when none of its probes is
+ *               | its probes is left; when     | left; when another
+ *               | another request replaces it  | explicit one replaces it
+ *
+ * A run counts only if it is of the program as it now is (Dynamics.run): not
+ * one that is running or is yet to start, nor in the pass of an edit, whose
+ * samples are from before it. One that stopped is not finished: a sample
+ * missing from it says nothing. Undo restores the editor's whole state, so
+ * the focus comes back with the text. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -103,7 +120,22 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
     }
   );
 
-/* A pending request → its first probe with samples, caret-nearest
+/* Whether this run settles the pending request; see THE LIFE OF A REQUEST. A
+ * probe that the run did not have, because it was just added, is in the next
+ * one. */
+let request_due = (~run: Dynamics.run, z: Zipper.t): bool =>
+  switch (z.refractors.pending_probe_cursor, run) {
+  | (None, _)
+  | (Some(_), Unsettled) => false
+  | (Some({ kind: Explicit, _ }), Stopped | Finished(_)) => true
+  | (Some({ kind: Fill_gap, _ }), Stopped) => false
+  | (Some({ kind: Fill_gap, ids }), Finished(targets)) =>
+    List.for_all(ids, ~f=id =>
+      Id.Map.mem(targets, id) || !ProbePerform.has_probe(id, z)
+    )
+  };
+
+/* A pending request that is due → its first probe with samples, caret-nearest
  * first. Automatic requests (Refractors.pending_probe_cursor) move the focus
  * only to fill a gap: when that probe already shows an aligned sample, nothing
  * moves, unless there is no focus at all, which they then set. The
@@ -112,6 +144,7 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
  * requests, but still resolves explicit ones. */
 let resolve_pending_probe_cursor =
     (
+      ~run: Dynamics.run,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
@@ -130,6 +163,7 @@ let resolve_pending_probe_cursor =
     };
   switch (z.refractors.pending_probe_cursor) {
   | None => z
+  | Some(_) when !request_due(~run, z) => z
   | Some({ ids, kind }) =>
     /* Prioritize caret-nearest probe; each candidate carries its own
      * kind (the caret's, injected, fills a gap only). */
@@ -149,7 +183,12 @@ let resolve_pending_probe_cursor =
 
     let rec resolve = candidates =>
       switch (candidates) {
-      | [] => z /* nothing has samples yet; stay pending */
+      | [] =>
+        /* no line has samples */
+        switch (kind) {
+        | Fill_gap => clear_pending_probe_cursor(z)
+        | Explicit => z
+        }
       | [(probe_id, candidate_kind: Refractors.request_kind), ...rest] =>
         switch (Dynamics.Map.lookup(probe_id, dynamics)) {
         | None
@@ -381,11 +420,12 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
-  let resolve = resolve_pending_probe_cursor(~dynamics, ~syntax, ~info_map);
+  let resolve =
+    resolve_pending_probe_cursor(~run, ~dynamics, ~syntax, ~info_map);
   switch (is_edited ? Dynamics.Unsettled : run) {
   | Unsettled => z
   | Stopped => resolve(z)
-  | Finished => z |> drop_dead_focus(~dynamics, ~syntax) |> resolve
+  | Finished(_) => z |> drop_dead_focus(~dynamics, ~syntax) |> resolve
   };
 };
 

@@ -166,24 +166,16 @@ module Update = {
       | _ => true
       };
     let run = run(~statics_mode, result);
-    let settled =
-      switch (run) {
-      | Unsettled => false
-      | Stopped
-      | Finished => true
-      };
-    /* Second pass: if there's a pending focus, a pending_probe_cursor the
-       current dynamics can resolve, or dynamics changed since the first pass */
+    /* Second pass: if there's a pending focus, a pending_probe_cursor that
+       this run settles, or dynamics changed since the first pass */
     let has_pending_focus =
       Option.is_some(
         editor.editor.state.zipper.refractors.sample_focus.pending_focus,
       );
-    let has_pending_cursor =
-      Option.is_some(
-        editor.editor.state.zipper.refractors.pending_probe_cursor,
-      );
+    let request_due =
+      Haz3lcore.ProbeFocus.request_due(~run, editor.editor.state.zipper);
     let needs_second_pass =
-      has_pending_focus || has_pending_cursor && settled || dynamics_changed;
+      has_pending_focus || request_due || dynamics_changed;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */

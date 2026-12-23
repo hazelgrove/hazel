@@ -121,7 +121,8 @@ module Model = {
     | NewValue(_)
     | OldValue(ProgramResult.ResultPending(_)) => Unsettled
     | OldValue(ProgramResult.ResultFail(_)) => Stopped
-    | OldValue(ProgramResult.ResultOk(_)) => Finished
+    | OldValue(ProgramResult.ResultOk(_)) =>
+      Finished(Calc.get_saved(Sample.no_targets, model.cached_targets))
     };
 
   let pending_eval_ids = (model: t): list(Id.t) =>

@@ -32,4 +32,5 @@ type run =
   | Unsettled
   /* it timed out or failed: samples are missing that a longer run would have */
   | Stopped
-  | Finished;
+  /* with these probes */
+  | Finished(Sample.targets);

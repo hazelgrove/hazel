@@ -18,6 +18,8 @@ type editor = {
   syntax: Haz3lcore.CachedSyntax.t,
   info_map: Statics.Map.t,
   dynamics: Dynamics.Map.t,
+  /* the probes of the run that the dynamics come from */
+  targets: Sample.targets,
 };
 
 /* The autoprobe line on a (0-based) row. */
@@ -81,9 +83,10 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
     /* start from a settled editor: no request in flight */
     |> Haz3lcore.ProbeFocus.clear_pending_probe_cursor;
+  let targets = targets_of_zipper(z, info_map);
   let (_, state) =
     Evaluator.evaluate(
-      ~eval_info=EvalInfo.of_targets(targets_of_zipper(z, info_map)),
+      ~eval_info=EvalInfo.of_targets(targets),
       ~env=Builtins.env_init,
       elaborated,
     );
@@ -92,6 +95,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     syntax,
     info_map,
     dynamics: Sample.Map.finalize(EvaluatorState.get_probes(state)),
+    targets,
   };
 };
 
@@ -166,7 +170,7 @@ let effects =
     : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     ~is_edited,
-    ~run=Finished,
+    ~run=Finished(ed.targets),
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
     ~dynamics,
@@ -181,6 +185,7 @@ let edit_on_row =
 
 let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
+    ~run=Finished(ed.targets),
     ~dynamics=ed.dynamics,
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
@@ -227,6 +232,17 @@ let clamp = {|let clamp(x: Int): Int =
 in
 clamp(150);
 clamp(-45);
+clamp(92)|};
+
+/* clamp's lines on rows 0 to 5, as above; no call reaches row 4 */
+let clamp_no_negative = {|let clamp(x: Int): Int =
+  if x > 100
+  then 100
+  else if x < 0
+  then 0
+  else x
+in
+clamp(150);
 clamp(92)|};
 
 /* A nested map, n * 10. rows: 0 row, 1 n, 2 n * 10, 3 inner map, 4 outer
@@ -457,6 +473,7 @@ module Live = {
     syntax: cell.editor.editor.syntax,
     info_map: cell.editor.statics.info_map,
     dynamics: Web.EvalResult.Model.dynamics(cell.result),
+    targets: cell.editor.statics.targets,
   };
 
   let click = (row, k, t) => {
@@ -477,6 +494,9 @@ module Live = {
 
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
+
+  let request = (t): option(Haz3lcore.Refractors.pending_probe_cursor) =>
+    cell_zipper(t.cell).refractors.pending_probe_cursor;
 
   let n_samples = (row, t) => {
     let ed = editor(t);
@@ -1589,6 +1609,166 @@ let tests = (
           |> Live.finish;
         /* g's lines show its first call in f(5) again */
         Live.shows(t, [(0, "5"), (1, "10"), (3, "5"), (5, "24")]);
+      },
+    ),
+    test_case(
+      "An edit on a line that never ran leaves nothing behind that moves the focus",
+      `Quick,
+      () => {
+        let run = pin => {
+          let before =
+            Live.load(clamp_no_negative)
+            |> Live.click(7, 0)
+            |> pin
+            |> Live.click(0, 0);
+          let t =
+            before
+            |> Live.retype(~row=4, ~from=7, ~until=8, "7")
+            |> Live.finish;
+          check(int, "the line never ran", 0, Live.n_samples(4, t));
+          check(bool, "no request", true, Option.is_none(Live.request(t)));
+          /* row 5 shows no sample of clamp(150) */
+          let t = Live.caret_to(5, 7, t);
+          Live.same_focus("the caret moves, the focus does not", before, t);
+          Live.shows(t, [(0, "150"), (2, "100")]);
+          t;
+        };
+        Live.shows(run(Fn.id), [(5, "⊖")]);
+        let pin_first_call = t => {
+          let ed = Live.editor(t);
+          let call = probe_on_row(ed, 7);
+          let sample = List.hd_exn(samples_of(ed, call));
+          Live.act(
+            Project(
+              SampleFocus(
+                TogglePin(
+                  CallStack.extend(
+                    ~callee=sample.frame,
+                    call,
+                    sample.call_stack,
+                  ),
+                ),
+              ),
+            ),
+            t,
+          );
+        };
+        Live.shows(run(pin_first_call), [(5, "⍟")]);
+      },
+    ),
+    test_case(
+      "An automatic request waits for its line to run, through streamed results",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp_no_negative)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0);
+        let edited = Live.retype(~row=5, ~from=7, ~until=8, "x + 1", before);
+        let t = Live.stream(~steps=120, edited);
+        check(
+          bool,
+          "clamp(150) has run, the edited line not yet",
+          true,
+          Live.n_samples(0, t) == 1 && Live.n_samples(5, t) == 0,
+        );
+        check(bool, "still pending", true, Option.is_some(Live.request(t)));
+        Live.same_focus("focus unchanged", before, t);
+        let t = Live.finish(t);
+        Live.shows(t, [(0, "92"), (5, "93"), (2, "⊖")]);
+      },
+    ),
+    test_case(
+      "A run that times out neither meets nor ends an automatic request",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp_no_negative)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0);
+        let t =
+          before
+          |> Live.retype(~row=4, ~from=7, ~until=8, "7")
+          |> Live.stream(~steps=1000)
+          |> Live.time_out;
+        check(bool, "still pending", true, Option.is_some(Live.request(t)));
+        /* a gap, and it has a streamed sample */
+        let t = Live.caret_to(5, 7, t);
+        check(bool, "the gap has a sample", true, Live.n_samples(5, t) > 0);
+        Live.same_focus("the caret moves, the focus does not", before, t);
+        let t =
+          t |> Live.caret_to(4, 8) |> Live.act(Insert("1")) |> Live.finish;
+        check(
+          bool,
+          "the next finished run ends it",
+          true,
+          Option.is_none(Live.request(t)),
+        );
+        Live.same_focus("focus unchanged", before, t);
+      },
+    ),
+    test_case(
+      "Undoing an edit on a line that never ran brings no request back",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp_no_negative)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0);
+        /* undo recalculates as an edit, with the caret where it was */
+        let undone =
+          before
+          |> Live.caret_to(4, 7)
+          |> Live.calculate(~is_edited=true)
+          |> Live.pass
+          |> Live.caret_to(5, 7);
+        check(
+          bool,
+          "no request",
+          true,
+          Option.is_none(Live.request(undone)),
+        );
+        Live.same_focus("focus unchanged", before, undone);
+      },
+    ),
+    test_case(
+      "A request ends only with a run that had its probe; an explicit one stays until its line runs",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let id = probe_on_row(ed, 4);
+        /* clamp(150) focused, a request for the clamp(-45) line, where the
+           caret is */
+        let z = caret_on_row(ed, click(ed, ed.z, 0, 0), 4);
+        let pend = kind =>
+          Haz3lcore.ProbePerform.set_pending_probe(~kind, [id], z);
+        let pending = (z: Haz3lcore.Zipper.t) =>
+          Option.is_some(z.refractors.pending_probe_cursor);
+        let never_ran = {
+          ...ed,
+          dynamics: Id.Map.remove(ed.dynamics, id),
+        };
+        let not_probed = {
+          ...never_ran,
+          targets: Id.Map.remove(ed.targets, id),
+        };
+        let waiting = resolve(not_probed, pend(Fill_gap));
+        check(
+          bool,
+          "automatic, probe not in the run",
+          true,
+          pending(waiting),
+        );
+        check(
+          bool,
+          "automatic, line never ran",
+          false,
+          pending(resolve(never_ran, waiting)),
+        );
+        shows(ed, resolve(ed, waiting), 0, "-45");
+        let waiting = resolve(never_ran, pend(Explicit));
+        check(bool, "explicit, line never ran", true, pending(waiting));
+        shows(ed, resolve(ed, waiting), 0, "-45");
       },
     ),
     /* With the worker, the edit's result stays pending (with the old

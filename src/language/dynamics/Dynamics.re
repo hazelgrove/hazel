@@ -66,4 +66,4 @@ type t = {
 type run =
   | Unsettled
   | Stopped
-  | Finished;
+  | Finished(Sample.targets);
