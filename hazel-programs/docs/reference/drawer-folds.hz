@@ -12,7 +12,8 @@
 # - Click a summary to open it. Click its label or #
 #   opening bracket, or its closing one, to fold it. #
 # - With the probe focused, press Tab to go from fold to #
-#   fold, and Enter or Space to open or fold one. #
+#   fold. Enter or Space does what a click does: it opens #
+#   or folds one, and selects the sample it is in. #
 # - Drag the drawer's bottom edge to change the height. #
 #   The drawer refits to the new rows; your clicks stay put. #
 # - Shift-drag inside the sample, or shift-left/right with #

@@ -12,7 +12,9 @@ open ValueOutline;
    only while that head is hovered or has keyboard focus (proj-probe.css).
 
    Tab goes from the probe through its heads, and Enter or Space does what a
-   click does. A closing delimiter repeats its opening one, so it is no stop. */
+   click does. The sample around the outline handles the press of a click:
+   `on_key` does the same for a key. A closing delimiter repeats its opening
+   one, so it is no stop. */
 
 let closest = (el: Js.t(Dom_html.element), sel: string) =>
   Js.Opt.to_option(
@@ -94,9 +96,10 @@ type stop = {
   key: string,
   tabbable: bool,
   expanded: option(bool),
+  on_key: unit => Effect.t(unit),
 };
 
-let stop_attrs = ({ key, tabbable, expanded }: stop): list(Attr.t) =>
+let stop_attrs = ({ key, tabbable, expanded, _ }: stop): list(Attr.t) =>
   [
     Attr.create("data-fold-head", key),
     Attr.create("role", "button"),
@@ -119,13 +122,14 @@ let head =
       ~act: option(Js.t(Dom_html.element)) => Effect.t(unit),
       parts: list(Node.t),
     ) => {
-  let on_keydown = ({ key, _ }: stop) =>
+  let on_keydown = ({ key, on_key, _ }: stop) =>
     Attr.on_keydown_js_of_ocaml(evt =>
       switch (Util.Key.mk(KeyDown, evt)) {
       | { key: D("Enter" | " "), shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
         let head = Js.Opt.to_option(evt##.currentTarget);
         Option.iter(head, ~f=h => refocus(h, ~kind, key));
         Effect.Many([
+          on_key(),
           act(head),
           Effect.Stop_propagation,
           Effect.Prevent_default,
@@ -183,13 +187,14 @@ let line = (l: string): Node.t =>
 let rec view =
         (
           ~tabbable: bool,
+          ~on_key: unit => Effect.t(unit),
           ~on_fold: (string, bool) => Effect.t(unit),
           ~on_show: (string, int) => Effect.t(unit),
           ~view_seg: Segment.t => Node.t,
           o: out,
         )
         : Node.t => {
-  let recur = view(~tabbable, ~on_fold, ~on_show, ~view_seg);
+  let recur = view(~tabbable, ~on_key, ~on_fold, ~on_show, ~view_seg);
   let label_tok = l =>
     Option.to_list(Option.map(l, ~f=l => tok(prefix(Some(l)))));
   let suffix_tok = s => String.is_empty(s) ? [] : [tok(s)];
@@ -198,6 +203,7 @@ let rec view =
       key,
       tabbable,
       expanded,
+      on_key,
     });
   let more = (key, hidden, next) =>
     head(
@@ -322,7 +328,14 @@ let rec view =
 /* The root has class `code` so ProbeProj.pos_rel_to_target measures
    shift-drags from it, as it does for printed samples. */
 let mk =
-    (~tabbable, ~on_fold, ~on_show, ~view_seg, { outline, left_out }: drawn)
+    (
+      ~tabbable,
+      ~on_key,
+      ~on_fold,
+      ~on_show,
+      ~view_seg,
+      { outline, left_out }: drawn,
+    )
     : Node.t =>
   div(
     ~attrs=[Attr.classes(["code", "fold-outline"])],
@@ -332,7 +345,7 @@ let mk =
          and the click needs the element that was pressed. */
       div(
         ~attrs=[Attr.classes(["code-text"])],
-        [view(~tabbable, ~on_fold, ~on_show, ~view_seg, outline)]
+        [view(~tabbable, ~on_key, ~on_fold, ~on_show, ~view_seg, outline)]
         @ (
           left_out == 0
             ? []

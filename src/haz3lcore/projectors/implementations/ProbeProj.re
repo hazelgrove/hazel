@@ -948,6 +948,11 @@ let value_view =
       sample: Sample.t,
     ) => {
   let { settings, ap_id, utility, _ } = ctx;
+  /* what a press on the sample selects, and a key on one of its folds */
+  let select = () =>
+    ctx.parent(
+      SampleFocus(Capture(Sample.capture_of_sample(sample), ap_id)),
+    );
   let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
     if (Js.to_bool(e##.shiftKey)) {
       let target =
@@ -958,9 +963,7 @@ let value_view =
       ValueState.drag := Some((Id.mk(), owner));
       ResizeCursor.dragging(true);
     };
-    ctx.parent(
-      SampleFocus(Capture(Sample.capture_of_sample(sample), ap_id)),
-    );
+    select();
   };
 
   let val_pointerup = (e: Js.t(Dom_html.pointerEvent)) => {
@@ -1123,6 +1126,7 @@ let value_view =
       | Block(Outline(outline, _)) => [
           ValueOutlineView.mk(
             ~tabbable=ctx.indicated,
+            ~on_key=select,
             ~on_fold=(key, b) => local(SetFold(key, b)),
             ~on_show=(key, n) => local(ShowItems(key, n)),
             ~view_seg=view_seg(~text_only=false),

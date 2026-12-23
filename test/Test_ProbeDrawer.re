@@ -1243,6 +1243,186 @@ let tests = (
       },
     ),
     test_case(
+      "Enter and Space on a fold do what a click on it does",
+      `Quick,
+      () => {
+        let values = [tall_text(20), tall_text(20)];
+        let info = probe(~focus=0, values);
+        let model =
+          model_of("drawer")
+          |> update(info, ShowItems("", 20))
+          |> update(info, SetFold("", false));
+        let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+        /* the head that a query finds in the sample, once drawn anew */
+        let successor = js(Js_of_ocaml.Js.Unsafe.obj([||]));
+        let asked = ref("");
+        let chip =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              (
+                "querySelector",
+                js(
+                  Js_of_ocaml.Js.wrap_callback(sel => {
+                    asked := Js_of_ocaml.Js.to_string(sel);
+                    successor;
+                  }),
+                ),
+              ),
+            |]),
+          );
+        /* only the sample around the head is on the page */
+        let element =
+          js(
+            Js_of_ocaml.Js.Unsafe.obj([|
+              (
+                "closest",
+                js(
+                  Js_of_ocaml.Js.wrap_callback(sel =>
+                    String.equal(Js_of_ocaml.Js.to_string(sel), ".value")
+                      ? chip : js(Js_of_ocaml.Js.null)
+                  ),
+                ),
+              ),
+            |]),
+          );
+        /* what these events on the second sample's fold do, in order */
+        let does = events => {
+          let done_ = ref([]);
+          let add = a => Ui_effect.of_thunk(() => done_ := [a, ...done_^]);
+          let local = a =>
+            add(
+              `Local(
+                ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(a)),
+              ),
+            );
+          let parent = (a: ProjectorBase.external_action) =>
+            switch (a) {
+            | SampleFocus(a) => add(`Focus(a))
+            | _ => Ui_effect.Ignore /* the view's own, as it is drawn */
+            };
+          let sample =
+            view(
+              ~local,
+              ~parent,
+              ~indication=Some(Util.Direction.Left),
+              info,
+              model,
+            ).
+              below
+            |> Option.value_exn
+            |> H.unsafe_convert_exn
+            |> H.select_first_exn(~selector=".sample[data-sample-id=\"1\"]");
+          List.iter(events, ~f=((selector, event_name, key)) =>
+            H.trigger(
+              H.select_first_exn(sample, ~selector),
+              ~event_name,
+              ~extra_fields=
+                no_modifiers
+                @ [
+                  ("key", js(Js_of_ocaml.Js.string(key))),
+                  ("code", js(Js_of_ocaml.Js.string(""))),
+                  ("button", js(0)),
+                  ("currentTarget", element),
+                  ("preventDefault", nothing),
+                  ("stopPropagation", nothing),
+                ],
+            )
+          );
+          List.rev(done_^);
+        };
+        let fold = ".fold-head[tabindex=\"0\"]";
+        in_window(
+          Many,
+          () => {
+            let click =
+              does([
+                (".value", "onpointerdown", ""),
+                (fold, "onclick", ""),
+              ]);
+            /* the sample is selected, then the fold opens */
+            switch (click) {
+            | [
+                `Focus(Capture(_, _) as capture),
+                `Local(SetFold("", true) as open_),
+              ] =>
+              let z =
+                SampleFocusPerform.go(
+                  program(
+                    ~focus=dynamics_of(info).sample_focus,
+                    read(model),
+                  ),
+                  capture,
+                );
+              let after = {
+                ...info,
+                dynamics:
+                  Some({
+                    ...dynamics_of(info),
+                    sample_focus: z.refractors.sample_focus,
+                  }),
+              };
+              let drawn = drawer(after, update(info, open_, model));
+              check(
+                list(string),
+                "the other is the preview",
+                ["0"],
+                sample_ids(drawn, ".sample")
+                |> List.filter(~f=id =>
+                     count(
+                       drawn,
+                       sprintf(
+                         ".sample[data-sample-id=\"%s\"] .rows-left-out",
+                         id,
+                       ),
+                     )
+                     > 0
+                   ),
+              );
+            | _ => fail("expected a selection, then an open fold")
+            };
+            List.iter(
+              ["Enter", " "],
+              ~f=key => {
+                FocusEffect.scheduled := None;
+                check(
+                  bool,
+                  "the same as a click: " ++ key,
+                  true,
+                  Poly.equal(does([(fold, "onkeydown", key)]), click),
+                );
+                /* and the focus goes to the fold as it is drawn next */
+                switch (FocusEffect.scheduled^) {
+                | Some(Found(find)) =>
+                  check(
+                    bool,
+                    "the focus stays",
+                    true,
+                    Option.exists(find(), ~f=el =>
+                      phys_equal(js(el), successor)
+                    ),
+                  );
+                  check(
+                    string,
+                    "on this fold",
+                    ".fold-head:not(.more)[data-fold-head=\"\"]",
+                    asked^,
+                  );
+                | _ => fail("expected the focus to stay on the fold")
+                };
+                FocusEffect.scheduled := None;
+              },
+            );
+            check(
+              int,
+              "Tab does nothing",
+              0,
+              List.length(does([(fold, "onkeydown", "Tab")])),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "an empty line of a string has its row in a preview",
       `Quick,
       () => {

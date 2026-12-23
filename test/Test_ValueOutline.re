@@ -1382,6 +1382,7 @@ let test_heads_by_keyboard = () => {
   let drawer = (~tabbable, code, ~rows) =>
     ValueOutlineView.mk(
       ~tabbable,
+      ~on_key=() => call("select"),
       ~on_fold=(key, b) => call(sprintf("fold %s %b", key, b)),
       ~on_show=(key, n) => call(sprintf("show %s %d", key, n)),
       ~view_seg=_ => Virtual_dom.Vdom.Node.none,
@@ -1422,7 +1423,7 @@ let test_heads_by_keyboard = () => {
         ("stopPropagation", ignore),
       ],
     );
-    calls^;
+    List.rev(calls^);
   };
   let press = (node, key) => fire(node, key);
   let stops = H.select(_, ~selector="[tabindex=\"0\"]");
@@ -1448,8 +1449,8 @@ let test_heads_by_keyboard = () => {
       ),
     );
   let acts = (s): (list(string), list(string), list(string)) => (
-    [s],
-    [s],
+    ["select", s],
+    ["select", s],
     [],
   );
   let folded = {|^^probe([(a=1, b="long enough to need its own row"), (a=2, b="long enough to need its own row")])|};
@@ -1503,6 +1504,7 @@ let tab_stops =
       let stops =
         ValueOutlineView.mk(
           ~tabbable=true,
+          ~on_key=() => Ui_effect.Ignore,
           ~on_fold=(_, _) => Ui_effect.Ignore,
           ~on_show=(_, _) => Ui_effect.Ignore,
           ~view_seg=_ => Virtual_dom.Vdom.Node.none,
