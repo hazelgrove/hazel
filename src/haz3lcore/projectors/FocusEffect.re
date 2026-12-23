@@ -85,11 +85,22 @@ let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
 };
 
-let has_focus = (probe_id: Id.t): bool =>
-  Js.Opt.to_option(Dom_html.document##.activeElement)
-  |> Option.exists(~f=el =>
-       Js.Opt.test(el##closest(Js.string("#" ++ Id.cls(probe_id))))
-     );
+let in_same_projector = (el: Js.t(Dom_html.element)): bool =>
+  switch (
+    Js.Opt.to_option(el##closest(Js.string(".projector"))),
+    Js.Opt.to_option(Dom_html.document##.activeElement),
+  ) {
+  | (Some(projector), Some(active)) =>
+    Js.to_bool(
+      Js.Unsafe.meth_call(
+        projector,
+        "contains",
+        [|Js.Unsafe.inject(active)|],
+      ),
+    )
+  | (Some(_), None)
+  | (None, _) => false
+  };
 
 let schedule_stay = (): unit =>
   scheduled :=
@@ -134,7 +145,7 @@ let execute = (): bool =>
   | Some(Probe(probe_id)) =>
     scheduled := None;
     let elem_id = Id.cls(probe_id);
-    switch (JsUtil.get_elem_by_id_opt(elem_id)) {
+    switch (JsUtil.get_elem_in_selected_cell(elem_id)) {
     | Some(elem) =>
       elem##focus;
       true;
@@ -142,7 +153,7 @@ let execute = (): bool =>
     };
   | Some(EditorIfMissing(id)) =>
     scheduled := None;
-    if (Option.is_none(JsUtil.get_elem_by_id_opt(Id.cls(id)))) {
+    if (Option.is_none(JsUtil.get_elem_in_selected_cell(Id.cls(id)))) {
       JsUtil.focus_active_editor();
       true;
     } else {
@@ -150,7 +161,7 @@ let execute = (): bool =>
     };
   | Some(TextArea(id, start, finish, direction)) =>
     scheduled := None;
-    switch (JsUtil.get_elem_by_id_opt(id)) {
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
     | Some(elem) =>
       switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
       | Some(textarea) =>
@@ -196,7 +207,7 @@ let textarea_pressed_elsewhere: ref(bool) = ref(false);
 let expect_blur = (): unit => blur_expected := true;
 
 let pressed_outside = (id: string, target): bool =>
-  switch (JsUtil.get_elem_by_id_opt(id)) {
+  switch (JsUtil.get_elem_in_selected_cell(id)) {
   | Some(el) =>
     !
       Js.to_bool(
@@ -269,7 +280,7 @@ let keep_textarea_focus = (): unit => {
         when
           fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
       switch (
-        JsUtil.get_elem_by_id_opt(id)
+        JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
              Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
            )
@@ -314,7 +325,7 @@ let keep_focus = (): unit => {
         if (fell_to_nothing && pressed_elsewhere^) {
           kept := None;
         } else if (fell_to_nothing) {
-          switch (JsUtil.get_elem_by_id_opt(id)) {
+          switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */
           };

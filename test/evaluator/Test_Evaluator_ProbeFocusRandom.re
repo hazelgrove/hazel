@@ -3,11 +3,12 @@ open Language;
 open Test_Evaluator_ProbeFocus;
 
 /* Random sessions in a live cell, against the tables in ProbeFocus.re: the
- * user types, undoes, moves the caret, adds and removes probes, clicks
- * samples, pins and steps into calls, while statics are deferred and runs
- * stream, time out and finish at random moments, or are overtaken by the next
- * edit's. After each step the promises of the tables are checked, by this
- * file's own reading of them.
+ * user types, undoes, moves the caret, adds, hides and removes probes, changes
+ * Auto Probe's mode, folds code, clicks samples, pins and steps into calls,
+ * while statics are deferred and runs stream, time out and finish at random
+ * moments, or are overtaken by the next edit's or abandoned by an undo. After
+ * each step the promises of the tables are checked, by this file's own reading
+ * of them, and what every line shows is computed from the raw samples (Law).
  *
  * There is one worker, as on the page: requests go through WorkerClient, and
  * this file runs the evaluation and calls back with what the worker would
@@ -52,9 +53,13 @@ type session = {
   mutable undo: list((state, bool)),
   mutable redo: list((state, bool)),
   mutable steps: list(string),
+  /* the probes that a request of the user's waits for, before the pass */
+  mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
   mutable worker: option(running),
+  /* how many requests there have been */
+  mutable sent: int,
   /* the worker's answers that the page has yet to apply */
   answers: Queue.t(Web.EvalResult.Update.t),
   rng: Random.State.t,
@@ -80,29 +85,16 @@ let live = (s: session): Live.t => {
 let zipper = (s: session) => cell_zipper(s.now.cell);
 
 let manuals = (cell): list(Id.t) =>
-  List.map(cell_zipper(cell).refractors.manuals, ~f=fst);
+  List.filter_map(
+    cell_zipper(cell).refractors.manuals,
+    ~f=((id, entry: Haz3lcore.Refractors.entry))
+    /* not a type in the margin */
+    =>
+      Haz3lcore.ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
+    );
 let probes = (cell): list(Id.t) =>
   manuals(cell)
   @ Id.Map.keys(cell_zipper(cell).refractors.multis.ephemerals);
-
-/* The user's probe added, or this line changed or asked for with its whole
-   definition, between these. */
-let shown_since = (before, now, id): bool => {
-  let line = cell =>
-    Id.Map.find(cell_zipper(cell).refractors.multis.ephemerals, id);
-  let is_manual = cell => List.mem(manuals(cell), id, ~equal=Id.equal);
-  let definitions = cell =>
-    Id.Map.keys(cell_zipper(cell).refractors.multis.ids);
-  is_manual(now)
-  && !is_manual(before)
-  || !List.equal(Id.equal, definitions(before), definitions(now))
-  || !
-       Option.equal(
-         Haz3lcore.Refractors.equal_entry,
-         line(before),
-         line(now),
-       );
-};
 
 let ids = CallStack.ids_of_stack;
 let mem = List.mem(~equal=Id.equal);
@@ -164,6 +156,297 @@ let value_of_program = (cell: Web.CellEditor.Model.t): option(Exp.t) => {
   };
 };
 
+/* WHAT A LINE SHOWS, by brute force: from the raw samples and the fields of
+ * the focus alone, with none of the code that the page uses. A call is its
+ * list of frame ids, innermost first; the functions of its frames come from
+ * the samples. */
+module Law = {
+  type call = list(Id.t);
+  type raw = {
+    line: Id.t,
+    call,
+    /* of the innermost frame */
+    fn: option(Id.t),
+    first: int,
+    last: int,
+  };
+
+  let in_or_beneath = (call: call, outer: call) =>
+    List.is_suffix(call, ~suffix=outer, ~equal=Id.equal);
+  let same = List.equal(Id.equal);
+  let outer_part = (n, call) => List.drop(call, List.length(call) - n);
+  let rec outer_calls = (call: call): list(call) =>
+    switch (call) {
+    | [] => [[]]
+    | [_, ...caller] => [call, ...outer_calls(caller)]
+    };
+
+  let raw = (ed: editor): list(raw) =>
+    Id.Map.to_alist(ed.dynamics)
+    |> List.concat_map(~f=((_, samples)) =>
+         List.filter_map(samples, ~f=(s: Sample.t) =>
+           switch (s.origin) {
+           | Print => None
+           | Probe =>
+             Some({
+               line: s.syntax_id,
+               call: ids(s.call_stack),
+               fn: Option.bind(List.hd(s.call_stack), ~f=f => f.fn_def_id),
+               first: s.step_start,
+               last: s.step_end,
+             })
+           }
+         )
+       );
+
+  /* Beyond this the law takes too long: a run that an edit made endless. */
+  let is_small = (raws: list(raw)) =>
+    List.length(raws) <= 250
+    && List.for_all(raws, ~f=s => List.length(s.call) <= 30);
+
+  /* The sample that each line shows. */
+  let shown =
+      (ed: editor, focus: Sample.Focus.t, all: list(raw))
+      : (Id.t => option(raw)) => {
+    let pinned = Option.map(focus.pinned_stack, ~f=ids);
+    let sightline_frames =
+      switch (focus.pinned_stack) {
+      | Some(p) when !in_or_beneath(ids(focus.call_stack), ids(p)) => p
+      | Some(_)
+      | None => focus.call_stack
+      };
+    let sightline = ids(sightline_frames);
+    let fn_of_call = (call: call): option(Id.t) => {
+      let n = List.length(sightline) - List.length(call);
+      n >= 0 && in_or_beneath(sightline, call)
+        ? Option.bind(List.nth(sightline_frames, n), ~f=f => f.fn_def_id)
+        : List.find_map(all, ~f=s => same(s.call, call) ? s.fn : None);
+    };
+    let has_lines = fn =>
+      List.exists(all, ~f=s => Option.equal(Id.equal, s.fn, Some(fn)));
+    let fns = call =>
+      List.filter_map(outer_calls(call), ~f=c =>
+        List.is_empty(c) ? None : fn_of_call(c)
+      )
+      |> List.filter(~f=has_lines);
+
+    /* the root, and the path below it */
+    let here = {
+      let n_bar = focus.index + 1;
+      let n =
+        switch (pinned) {
+        | None => n_bar
+        | Some(p) when in_or_beneath(ids(focus.call_stack), p) =>
+          max(n_bar, List.length(p))
+        | Some(p) => List.length(p)
+        };
+      outer_part(n, sightline);
+    };
+    let next_on_sightline = call =>
+      List.length(call) < List.length(sightline)
+        ? Some(outer_part(List.length(call) + 1, sightline)) : None;
+    let is_clicked = call =>
+      switch (focus.anchor, call) {
+      | (Some(anchor), [frame, ...caller]) =>
+        Id.equal(anchor.probe_id, frame)
+        && same(ids(anchor.stack), here)
+        && same(caller, here)
+      | (_, []) => false
+      | (None, _) => false
+      };
+    let comes_again = (call, ~in_) =>
+      Option.exists(fn_of_call(call), ~f=mem(fns(in_)));
+    let root =
+      switch (next_on_sightline(here)) {
+      | Some(call) when is_clicked(call) && !comes_again(call, ~in_=here) => call
+      | Some(_)
+      | None => here
+      };
+    let rec extend = call =>
+      switch (next_on_sightline(call)) {
+      | Some(next) when !comes_again(next, ~in_=root) => extend(next)
+      | Some(_)
+      | None => call
+      };
+    let path = extend(root);
+    let on_path = in_or_beneath(path);
+    /* the inner call of a function twice on the path is the one shown */
+    let is_shown_on_path = call =>
+      on_path(call)
+      && !
+           List.exists(outer_calls(path), ~f=inner =>
+             List.length(inner) > List.length(call)
+             && Option.is_some(fn_of_call(call))
+             && Option.equal(Id.equal, fn_of_call(inner), fn_of_call(call))
+           );
+
+    /* the calls below the path, in the order they are tried */
+    let calls =
+      List.map(all, ~f=s => s.call)
+      |> List.dedup_and_sort(~compare=List.compare(Id.compare));
+    let below = {
+      let entered = call =>
+        List.filter(all, ~f=s => in_or_beneath(s.call, call))
+        |> List.map(~f=s => s.first)
+        |> List.fold(~init=Int.max_value, ~f=min);
+      let depth_on_path = call =>
+        List.find_exn(outer_calls(call), ~f=on_path) |> List.length;
+      List.filter(calls, ~f=call =>
+        in_or_beneath(call, root) && !on_path(call)
+      )
+      |> List.map(~f=call =>
+           (
+             (- depth_on_path(call), entered(call), List.length(call)),
+             call,
+           )
+         )
+      |> List.stable_sort(~compare=((a, _), (b, _)) => Poly.compare(a, b))
+      |> List.map(~f=snd);
+    };
+    let lines_of = call =>
+      List.filter(all, ~f=s => same(s.call, call)) |> List.map(~f=s => s.line);
+    let chosen =
+      List.fold(
+        below,
+        ~init=[],
+        ~f=(chosen, call) => {
+          let is_shown = c => on_path(c) || List.mem(chosen, c, ~equal=same);
+          let caller =
+            List.find(List.tl_exn(outer_calls(call)), ~f=c =>
+              !in_or_beneath(c, root)
+              || same(c, root)
+              || List.mem(calls, c, ~equal=same)
+            );
+          let shown_calls = outer_calls(path) @ chosen;
+          let is_new =
+            switch (fn_of_call(call)) {
+            | Some(fn)
+                when
+                  List.exists(shown_calls, ~f=c =>
+                    Option.equal(Id.equal, fn_of_call(c), Some(fn))
+                  ) =>
+              false
+            | Some(_)
+            | None =>
+              !
+                List.exists(
+                  List.concat_map(shown_calls, ~f=lines_of),
+                  ~f=mem(lines_of(call)),
+                )
+            };
+          Option.for_all(caller, ~f=is_shown) && is_new
+            ? [call, ...chosen] : chosen;
+        },
+      );
+
+    line => {
+      let is_call =
+        Option.is_some(
+          Option.bind(
+            Statics.Map.lookup(line, ed.info_map),
+            ~f=Sample.Focus.cur_var_ap,
+          ),
+        );
+      let samples = List.filter(all, ~f=s => Id.equal(s.line, line));
+      /* the evaluation of the pinned call */
+      let pinned_sample =
+        switch (pinned) {
+        | Some([frame, ...caller]) =>
+          List.find(all, ~f=s =>
+            Id.equal(s.line, frame) && same(s.call, caller)
+          )
+        | Some([])
+        | None => None
+        };
+      let samples =
+        switch (pinned) {
+        | None => samples
+        | Some(p)
+            when is_call && Option.exists(List.hd(p), ~f=Id.equal(line)) => samples
+        | Some(p) =>
+          List.filter(samples, ~f=s =>
+            switch (pinned_sample) {
+            | Some(pin) =>
+              s.first >= pin.first
+              && s.last <= pin.last
+              || is_call
+              && s.first <= pin.first
+              && s.last >= pin.last
+            | None =>
+              in_or_beneath(s.call, p)
+              || is_call
+              && mem(p, line)
+              && in_or_beneath(p, s.call)
+            }
+          )
+        };
+      /* the clicked sample, and the pinned call's own, show themselves as
+         long as their call is on the path and shown */
+      let by_ref = (~call, ~step, own) =>
+        own && (!in_or_beneath(sightline, call) || is_shown_on_path(call))
+          ? List.find(samples, ~f=s =>
+              same(s.call, call) && Option.for_all(step, ~f=n => n == s.first)
+            )
+          : None;
+      let clicked =
+        Option.bind(focus.anchor, ~f=a =>
+          by_ref(
+            ~call=ids(a.stack),
+            ~step=a.opened,
+            Id.equal(a.probe_id, line),
+          )
+        );
+      let own_pin =
+        switch (pinned) {
+        | Some([frame, ...caller]) =>
+          by_ref(~call=caller, ~step=None, Id.equal(frame, line))
+        | Some([])
+        | None => None
+        };
+      let first_of = call => List.find(samples, ~f=s => same(s.call, call));
+      /* innermost first, where you are before what is remembered below it */
+      let (above, remembered) =
+        List.partition_tf(
+          List.filter(outer_calls(path), ~f=is_shown_on_path),
+          ~f=in_or_beneath(here),
+        );
+      [
+        () => clicked,
+        () => own_pin,
+        () => List.find_map(above @ remembered, ~f=first_of),
+        () => List.find_map(chosen, ~f=first_of),
+      ]
+      |> List.find_map(~f=f => f());
+    };
+  };
+
+  let check = (ed: editor, focus: Sample.Focus.t, lines: list(Id.t)) => {
+    let all = raw(ed);
+    if (is_small(all)) {
+      let shown = shown(ed, focus, all);
+      List.iter(
+        lines,
+        ~f=line => {
+          let show = (call, step) =>
+            sprintf(
+              "step %d in [%s]",
+              step,
+              String.concat(~sep=" ", List.map(call, ~f=Id.show)),
+            );
+          check(
+            option(string),
+            "what the line shows",
+            Option.map(shown(line), ~f=s => show(s.call, s.first)),
+            Option.map(snd(selection(ed, ed.z, line)), ~f=s =>
+              show(ids(s.call_stack), s.step_start)
+            ),
+          );
+        },
+      );
+    };
+  };
+};
+
 /* After a step from `before` to the state now. */
 let check_step = (s: session, step: step, before: state) => {
   let t = live(s);
@@ -187,8 +470,7 @@ let check_step = (s: session, step: step, before: state) => {
     List.filter(live_probes, ~f=id =>
       has_followed || !mem(probes(before.cell), id)
     );
-  let caret_line =
-    Haz3lcore.ProbePerform.caret_nearest_ephemeral(~syntax=ed.syntax, ed.z);
+  let caret_line = Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z);
   let none = {
     focus,
     lost: false,
@@ -246,22 +528,8 @@ let check_step = (s: session, step: step, before: state) => {
     | Toggle_probe => {
         ...was,
         may_fill: new_probes @ was.may_fill,
-        asked:
-          switch (request) {
-          | Some({ kind: Explicit, ids }) => ids
-          | Some({ kind: Fill_gap | If_lost, _ }) => []
-          /* met at once, if the last run sampled it (as with probe_all) */
-          | None when same_place(was.focus, focus) => []
-          | None =>
-            Option.to_list(focus.anchor)
-            |> List.filter_map(~f=(a: Sample.span_ref) =>
-                 shown_since(before.cell, s.now.cell, a.probe_id)
-                 /* asked for before, and met by this step's refresh */
-                 || mem(was.asked, a.probe_id)
-                   ? Some(a.probe_id) : None
-               )
-          },
-        met: false,
+        asked: s.requested,
+        met: was.met && List.equal(Id.equal, s.requested, was.asked),
         must_fill: None,
       }
     | Restore
@@ -271,6 +539,43 @@ let check_step = (s: session, step: step, before: state) => {
       }
     };
 
+  /* Auto Probe can be at a definition with no lines */
+  let no_probes =
+    List.is_empty(live_probes) && Id.Map.is_empty(ed.z.refractors.multis.ids);
+  let was =
+    no_probes
+      ? {
+        ...none,
+        focus: was.focus,
+      }
+      : was;
+  /* the focus was where the user's request asked for it, made in this step or
+     before it, so nothing has moved */
+  let requested =
+    s.requested
+    @ (
+      switch (
+        Live.request({
+          cell: before.cell,
+          queued: ref([]),
+        })
+      ) {
+      | Some({ kind: Explicit, ids }) => ids
+      | Some({ kind: Fill_gap | If_lost, _ })
+      | None => []
+      }
+    );
+  let was =
+    Option.is_some(request)
+      ? was
+      : {
+        ...was,
+        met:
+          was.met
+          || Option.exists(focus.anchor, ~f=a =>
+               mem(requested, a.probe_id) && mem(was.asked, a.probe_id)
+             ),
+      };
   /* a later request has replaced unpinning's */
   let was =
     switch (request) {
@@ -357,9 +662,20 @@ let check_step = (s: session, step: step, before: state) => {
       || List.is_empty(live_probes)
       || mem(probes(before.cell), frame.id)
       && !mem(live_probes, frame.id)
+      /* drawn once more after Auto Probe is turned off */
+      || Haz3lcore.AutoProbe.equal(s.mode, Off)
+      && !mem(manuals(s.now.cell), frame.id)
       /* Auto Probe's line may take the place of the probe removed */
       || mem(manuals(before.cell), frame.id)
       && !mem(manuals(s.now.cell), frame.id),
+    )
+  | _ => ()
+  };
+  switch (step, focus.pinned_stack) {
+  | (Toggle_probe, Some([frame, ..._])) =>
+    promise(
+      "the probe of the pinned call is there",
+      mem(live_probes, frame.id) || !mem(probes(before.cell), frame.id),
     )
   | _ => ()
   };
@@ -391,6 +707,8 @@ let check_step = (s: session, step: step, before: state) => {
   | _ => ()
   };
 
+  Law.check(ed, focus, live_probes);
+
   /* THE LIFE OF A FOCUS */
   let finished =
     switch (run) {
@@ -401,7 +719,7 @@ let check_step = (s: session, step: step, before: state) => {
   let outlook =
     if (same_place(was.focus, focus)) {
       was;
-    } else if (List.is_empty(live_probes)) {
+    } else if (no_probes) {
       promise("no probes, no focus", !has_focus(focus));
       none;
     } else {
@@ -466,7 +784,19 @@ let check_step = (s: session, step: step, before: state) => {
           let was_gap =
             Option.exists(anchor, ~f=id =>
               Option.is_none(
-                snd(selection(ed, with_focus(ed.z, was.focus), id)),
+                snd(
+                  selection(
+                    ed,
+                    with_focus(
+                      ed.z,
+                      {
+                        ...was.focus,
+                        pinned_stack: focus.pinned_stack,
+                      },
+                    ),
+                    id,
+                  ),
+                ),
               )
             );
           promise("only into a gap", was_gap || !has_focus(was.focus));
@@ -506,22 +836,30 @@ let check_step = (s: session, step: step, before: state) => {
         )
       );
     };
-    /* the lines shown of each function belong to one call */
+    /* the lines shown of each function belong to one call, except the pinned
+       call's own line, which can be clicked for its other calls */
+    let is_pinned_line = id =>
+      switch (focus.pinned_stack) {
+      | Some([frame, ..._]) => Id.equal(frame.id, id)
+      | Some([])
+      | None => false
+      };
     if (has_focus(focus)) {
       let calls =
-        List.filter_map(live_probes, ~f=id =>
-          switch (selection(ed, ed.z, id)) {
-          | (
-              _,
-              Some({
-                call_stack: [{ fn_def_id: Some(f), _ }, ..._] as call,
-                _,
-              }),
-            ) =>
-            Some((f, ids(call)))
-          | _ => None
-          }
-        );
+        List.filter(live_probes, ~f=id => !is_pinned_line(id))
+        |> List.filter_map(~f=id =>
+             switch (selection(ed, ed.z, id)) {
+             | (
+                 _,
+                 Some({
+                   call_stack: [{ fn_def_id: Some(f), _ }, ..._] as call,
+                   _,
+                 }),
+               ) =>
+               Some((f, ids(call)))
+             | _ => None
+             }
+           );
       List.iter(calls, ~f=((f, call)) =>
         List.iter(calls, ~f=((g, other)) =>
           promise(
@@ -555,6 +893,7 @@ let budget = 5000;
 /* Requests go out as the page sends them, and the worker drops what it was
    doing for each. */
 let send = (s: session, request: WorkerServer.Request.value) => {
+  s.sent = s.sent + 1;
   Web.EvalRequest.request(
     [("", request)],
     ~pos_of_key=Fn.id,
@@ -586,8 +925,17 @@ let arrive = (s: session, { queued, cell }: Live.t) => {
   };
 };
 
-let take = (s: session, step, name, f: Live.t => Live.t) => {
+let explicit_request = (cell): list(Id.t) =>
+  switch (cell_zipper(cell).refractors.pending_probe_cursor) {
+  | Some({ kind: Explicit, ids }) => ids
+  | Some({ kind: Fill_gap | If_lost, _ })
+  | None => []
+  };
+
+let take = (~updated=?, s: session, step, name, f: Live.t => Live.t) => {
   let before = s.now;
+  s.requested =
+    explicit_request(Option.value(updated, ~default=before.cell));
   s.steps = [name, ...s.steps];
   arrive(s, f(live(s)));
   check_step(s, step, before);
@@ -640,7 +988,7 @@ let act = (s: session, step, name, action: Haz3lcore.Action.t) => {
     };
     /* the page defers statics after an edit; a refresh can come at once */
     let defer = is_edit && int(s, 2) == 0;
-    take(s, step, name, t =>
+    take(~updated=updated.model, s, step, name, t =>
       Live.calculate(
         ~autoprobe_mode=s.mode,
         ~statics_mode=?
@@ -659,6 +1007,7 @@ let restore = (s: session, name, state, ~is_edit) => {
   s.steps = [name, ...s.steps];
   s.now = state;
   let before = s.now;
+  s.requested = explicit_request(before.cell);
   /* as History does */
   Web.WorkerClient.cancel();
   s.worker = None;
@@ -746,34 +1095,51 @@ let answer = (s: session, how) => {
 };
 
 let set_mode = (s: session) => {
-  s.mode = pick(s, [Haz3lcore.AutoProbe.Off, Caret, All, All]);
-  take(
-    s,
-    Other,
-    "Auto Probe " ++ Haz3lcore.AutoProbe.show(s.mode),
-    t => {
-      let pass = Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false);
-      let runs = List.length(t.queued^);
-      /* probes turned off are drawn once more (clear_autoprobe) */
-      let t = pass(pass(t));
-      check(
-        bool,
-        "one run has all of Auto Probe's lines",
-        true,
-        Haz3lcore.AutoProbe.equal(s.mode, Off)
-        || List.length(t.queued^) <= runs
-        + 1,
-      );
-      t;
-    },
+  s.mode = pick(s, [Haz3lcore.AutoProbe.Off, Off, Caret, Caret, All, All]);
+  let sent = s.sent;
+  let pass = () =>
+    take(
+      s,
+      Other,
+      "Auto Probe " ++ Haz3lcore.AutoProbe.show(s.mode),
+      Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
+    );
+  /* probes turned off are drawn once more (clear_autoprobe) */
+  pass();
+  pass();
+  check(
+    bool,
+    "one run has all of Auto Probe's lines",
+    true,
+    Haz3lcore.AutoProbe.equal(s.mode, Off)
+    || s.sent <= sent
+    + 1,
   );
+};
+
+/* The probes from the top: their ids, and so the order of maps, depend on what
+   the tests before have made, and a seed is to give the same session alone. */
+let probes_from_top = (s: session): list(Id.t) => {
+  let ed = Live.editor(live(s));
+  let place = id =>
+    Haz3lcore.TermData.extreme_measures(
+      id,
+      ed.syntax.term_data,
+      ed.syntax.measured,
+    )
+    |> Option.map(~f=((first, last): (Util.Point.t, Util.Point.t)) =>
+         (last.row, first.row, first.col, last.col)
+       );
+  List.map(probes(s.now.cell), ~f=id => (place(id), id))
+  |> List.stable_sort(~compare=((a, _), (b, _)) => Poly.compare(a, b))
+  |> List.map(~f=snd);
 };
 
 /* A random sample that some line shows or could show under the pin. */
 let sample = (s: session, ok): option((Id.t, Sample.t)) => {
   let ed = Live.editor(live(s));
   switch (
-    List.concat_map(probes(s.now.cell), ~f=id =>
+    List.concat_map(probes_from_top(s), ~f=id =>
       List.filter_map(fst(selection(ed, ed.z, id)), ~f=sample =>
         ok(sample) ? Some((id, sample)) : None
       )
@@ -797,11 +1163,30 @@ let text = cell =>
   |> Haz3lcore.Zipper.zip
   |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* The rows of the program. One with a fold or a slider has other columns than
+   its text, and None. */
+let rows = (s: session): list(option(string)) =>
+  String.split(text(s.now.cell), ~on='\n')
+  |> List.map(~f=line =>
+       String.is_substring(line, ~substring="^^") ? None : Some(line)
+     );
+
 let random_place = (s: session) => {
-  let lines = String.split(text(s.now.cell), ~on='\n');
-  let row = int(s, List.length(lines));
-  (row, int(s, String.length(List.nth_exn(lines, row)) + 1));
+  let rows = rows(s);
+  let row = int(s, List.length(rows));
+  let length =
+    Option.value_map(List.nth_exn(rows, row), ~default=0, ~f=String.length);
+  (row, int(s, length + 1));
 };
+
+let digits = (s: session): list((int, int)) =>
+  List.concat_mapi(rows(s), ~f=(row, line) =>
+    Option.value_map(line, ~default=[], ~f=line =>
+      List.filter_map(List.range(1, String.length(line) + 1), ~f=col =>
+        Char.is_digit(line.[col - 1]) ? Some((row, col)) : None
+      )
+    )
+  );
 
 let key = (s: session, c) =>
   act(s, Edit, "type " ++ String.escaped(c), Insert(c));
@@ -809,23 +1194,17 @@ let key = (s: session, c) =>
 /* Edits that mostly leave a program that runs: in and after a number, or of
    a whole call. */
 let edit = (s: session) => {
-  let lines = String.split(text(s.now.cell), ~on='\n');
-  let places =
-    List.concat_mapi(lines, ~f=(row, line) =>
-      List.filter_map(List.range(1, String.length(line) + 1), ~f=col =>
-        Char.is_digit(line.[col - 1]) ? Some((row, col)) : None
-      )
-    );
+  let places = digits(s);
   let calls =
-    List.filter_mapi(lines, ~f=(row, line) =>
-      switch (String.split(line, ~on='(')) {
+    List.filter_mapi(rows(s), ~f=(row, line) =>
+      switch (String.split(Option.value(line, ~default=""), ~on='(')) {
       | [f, arg]
           when
             String.for_all(f, ~f=Char.is_alpha)
             && !String.is_empty(f)
             && String.length(arg) > 1
             && Char.is_digit(arg.[String.length(arg) - 1 - 1]) =>
-        Some((row, f, String.length(line)))
+        Some((row, f, String.length(f) + 1 + String.length(arg)))
       | _ => None
       }
     );
@@ -867,6 +1246,72 @@ let focus_probe = (s: session, step, id) => {
   );
 };
 
+/* Show a number as a slider or fold it, or focus such a projector, as clicking
+   on it does, or take it away. */
+let project = (s: session) =>
+  switch (Live.editor(live(s)).syntax.projector_list, digits(s)) {
+  | ([], []) => ()
+  | ([], places) =>
+    let (row, col) = pick(s, places);
+    caret(s, row, col);
+    let kind = pick(s, [Haz3lcore.ProjectorCore.Kind.Fold, Slider]);
+    act(
+      s,
+      Edit,
+      "show as a " ++ Haz3lcore.ProjectorCore.Kind.show(kind),
+      Project(SetIndicated(Specific(kind))),
+    );
+  | ([_, ..._] as projectors, _) =>
+    let idx = int(s, List.length(projectors));
+    let explicit = () =>
+      switch (Live.request(live(s))) {
+      | Some({ kind: Explicit, ids }) => ids
+      | Some({ kind: Fill_gap | If_lost, _ })
+      | None => []
+      };
+    let before = explicit();
+    act(s, Other, "focus a projector", Project(Focus(idx, Fold, None)));
+    check(
+      bool,
+      "focusing a projector asks for nothing",
+      true,
+      List.is_empty(explicit()) || List.equal(Id.equal, explicit(), before),
+    );
+    if (int(s, 3) == 0) {
+      act(s, Edit, "take the projector away", Project(RemoveIndicated));
+    };
+  };
+
+/* Toggle at the end of one of Auto Probe's lines. */
+let hide = (s: session) => {
+  let ed = Live.editor(live(s));
+  switch (
+    List.filter(
+      probes_from_top(s),
+      ~f=Id.Map.mem(ed.z.refractors.multis.ephemerals),
+    )
+  ) {
+  | [] => ()
+  | lines =>
+    let line = pick(s, lines);
+    Haz3lcore.TermData.extreme_measures(
+      line,
+      ed.syntax.term_data,
+      ed.syntax.measured,
+    )
+    |> Option.iter(~f=((_, last: Util.Point.t)) => {
+         caret(s, last.row, last.col);
+         act(s, Toggle_probe, "hide the line", Probe(ToggleManual));
+       });
+  };
+};
+
+let toggle = (s: session) => {
+  let (row, col) = random_place(s);
+  caret(s, row, col);
+  act(s, Toggle_probe, "toggle a probe", Probe(ToggleManual));
+};
+
 let is_call = (sample: Sample.t) => Option.is_some(sample.frame);
 
 let step = (s: session) => {
@@ -876,7 +1321,7 @@ let step = (s: session) => {
   let is_own_call = (sample: Sample.t) =>
     Option.bind(sample.frame, ~f=frame => frame.fn_def_id)
     |> Option.exists(~f=Id.Map.mem(ed.info_map));
-  switch (int(s, 100)) {
+  switch (int(s, 113)) {
   | n when n < 3 => set_mode(s)
   | n when n < 14 =>
     let (row, col) = random_place(s);
@@ -962,24 +1407,25 @@ let step = (s: session) => {
       }
     )
   | n when n < 64 =>
-    switch (probes(s.now.cell)) {
+    switch (probes_from_top(s)) {
     | [] => ()
     | ids =>
       let id = pick(s, ids);
       focus_probe(s, Ask(id), id);
     }
-  | n when n < 69 =>
-    let (row, col) = random_place(s);
-    caret(s, row, col);
-    act(s, Toggle_probe, "toggle a probe", Probe(ToggleManual));
+  | n when n < 69 => toggle(s)
   | n when n < 75 =>
+    /* long after the last edit, or not */
+    if (int(s, 2) == 0) {
+      refresh(s);
+    };
     switch (s.undo) {
     | [] => ()
     | [(state, is_edit), ...rest] =>
       s.undo = rest;
       s.redo = [(s.now, is_edit), ...s.redo];
       restore(s, "undo", state, ~is_edit);
-    }
+    };
   | n when n < 79 =>
     switch (s.redo) {
     | [] => ()
@@ -991,7 +1437,13 @@ let step = (s: session) => {
   | n when n < 86 => answer(s, `Stream)
   | n when n < 88 => answer(s, `Time_out)
   | n when n < 93 => refresh(s)
-  | _ => answer(s, `Finish)
+  | n when n < 103 => answer(s, `Finish)
+  | n when n < 106 => hide(s)
+  | n when n < 108 =>
+    let (row, col) = random_place(s);
+    caret(s, row, col);
+    act(s, Toggle_probe, "toggle a type", Probe(ToggleStatics));
+  | _ => project(s)
   };
 };
 
@@ -1013,13 +1465,23 @@ let session = (~seed, ~steps, code) => {
     undo: [],
     redo: [],
     steps: [],
+    requested: [],
     mode: All,
     worker: None,
+    sent: 0,
     answers: Queue.create(),
     rng: Random.State.make([|seed|]),
   };
+  /* a third of the sessions start in another mode, some of them with only
+     the user's own probes */
   try(
     {
+      if (seed mod 3 == 0) {
+        set_mode(s);
+        for (_ in 1 to 3) {
+          toggle(s);
+        };
+      };
       for (_ in 1 to steps) {
         step(s);
       };
@@ -1063,6 +1525,9 @@ let programs = [
   ("recursion", fact),
   ("recursion on its own line", fact_let),
   ("nested map", nested_map),
+  ("two callers", two_callers),
+  ("a function mapped twice", classify_twice),
+  ("two callers in a map", two_callers_in_map),
 ];
 
 let env_int = (name, default) =>

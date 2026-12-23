@@ -199,7 +199,7 @@ let request_after_edit = (name, autoprobe_mode) =>
             " + f(2)",
           )
         ) {
-        | Some(z) => Haz3lcore.ProbePerform.set_pending_probe([probe_id], z)
+        | Some(z) => Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
         | None => fail("Failed to edit")
         };
       let cell = {
@@ -800,7 +800,7 @@ let b = ^^probe(f(2)) in
             |> Live.calculate(~autoprobe_mode=off, ~is_edited=false);
           let id = fst(List.hd_exn(cell_zipper(t.cell).refractors.manuals));
           let z =
-            Haz3lcore.ProbePerform.set_pending_probe(
+            Haz3lcore.SampleFocusPerform.set_pending_probe(
               [id],
               cell_zipper(t.cell),
             );
@@ -834,7 +834,7 @@ let b = ^^probe(f(2)) in
             bool,
             "the probe is still kept",
             true,
-            Haz3lcore.ProbePerform.has_probe(id, cell_zipper(t.cell)),
+            Haz3lcore.SampleFocusPerform.has_probe(id, cell_zipper(t.cell)),
           );
           let t =
             Live.calculate(
@@ -1000,7 +1000,7 @@ let early = run(0, [1, 2]) in
           };
         let z =
           step_into(s, run_id, List.hd_exn(samples_of(s.final, run_id)));
-        let z = Haz3lcore.ProbePerform.set_pending_probe([call_id], z);
+        let z = Haz3lcore.SampleFocusPerform.set_pending_probe([call_id], z);
         /* streamed so far: update's calls from `early` only */
         let partial =
           switch (
@@ -1481,7 +1481,7 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
         let cell =
           cell_zipper(cell)
           |> with_manuals(manuals)
-          |> Haz3lcore.ProbePerform.set_pending_probe([probe_id])
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id])
           |> set_zipper(cell)
           |> cell_calculate(~is_edited=false, ~queued);
         check(bool, "a run for it", true, !List.is_empty(queued^));
@@ -1514,7 +1514,7 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
           Web.CellEditor.Model.mk(
             Haz3lcore.Editor.Model.mk(
               ~root=Exp,
-              Haz3lcore.ProbePerform.set_pending_probe(probe_ids, z),
+              Haz3lcore.SampleFocusPerform.set_pending_probe(probe_ids, z),
             ),
           )
           |> cell_calculate(~is_edited=true, ~queued)

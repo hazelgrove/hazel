@@ -14,12 +14,14 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
   (seg, len_seg(utility, seg));
 };
 
+let abbreviate = (available: int, exp: Exp.t): (Exp.t, int) =>
+  exp
+  |> DHExp.strip_ascriptions
+  |> Exp.strip_projectors
+  |> Abbreviate.abbreviate_exp(~available);
+
 let abbreviated_seg_of =
     (utility: utility, available: int, exp: Exp.t): (Segment.t, int) => {
-  let (abbr_exp, _length) =
-    exp
-    |> DHExp.strip_ascriptions
-    |> Exp.strip_projectors
-    |> Abbreviate.abbreviate_exp(~available);
+  let (abbr_exp, _length) = abbreviate(available, exp);
   seg_of_exp(utility, abbr_exp);
 };

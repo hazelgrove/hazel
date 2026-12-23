@@ -49,8 +49,11 @@ table.table {
     padding: 0px;
 }
 
+/* `hidden` makes each cell a scroll container, for which the browser pays on
+ * every frame it paints: with a few hundred cells, more than for all else. */
 .table td {
     overflow: hidden;
+    overflow: clip;
 }
 .table tr:nth-child(even) {
     background-color: var(--df-zebra-bg);
@@ -165,6 +168,10 @@ table.table {
 /* High contrast: keep the header's heavier ink rule, and stroke rows on
  * their cells, since separate borders drop the row borders drawn above. */
 @container style(--hazel-contrast: high) {
+  :is(.projector.table, .rich-drawer) .table {
+    --table-row-rule: 1px;
+  }
+
   :is(.projector.table, .rich-drawer) .table th {
     border-bottom: 2px solid var(--border-inverse);
   }

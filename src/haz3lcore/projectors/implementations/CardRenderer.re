@@ -193,6 +193,9 @@ module Hand = {
 let render =
     (
       ~scope as _: string,
+      /* A hand of cards is a few rows tall */
+      ~drawn as _: option(Util.DrawerWindow.range),
+      ~editor_active as _: bool,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,

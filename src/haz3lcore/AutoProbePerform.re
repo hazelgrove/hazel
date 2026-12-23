@@ -107,17 +107,17 @@ let clear_autoprobe =
   | old_ids =>
     /* The stale probes render one more frame, with the focus they have:
      * editor_effects resets it once they're gone. */
-    List.fold_left(
-      ~f=
-        (z, old_id) =>
-          ProbePerform.rm_multi(~drill=false, ~syntax, ~info_map, old_id, z),
-      ~init=z,
-      old_ids,
-    )
+    z
+    |> ProbePerform.changing_probes(~syntax, ~info_map, z =>
+         List.fold(old_ids, ~init=z, ~f=(z, old_id) =>
+           ProbePerform.rm_multi(~drill=false, ~info_map, old_id, z)
+         )
+       )
     |> Zipper.update_refractors(_, r =>
          {
            ...r,
            autoprobe_target: [],
+           autoprobe_all: false,
          }
        )
   };
@@ -253,12 +253,16 @@ let update_autoprobe =
       (anchors, add);
     };
   let prev_anchors = z.refractors.autoprobe_target;
+  let is_all = AutoProbe.equal(mode, All);
+  let same_mode = Bool.equal(z.refractors.autoprobe_all, is_all);
   /* An edit changed the anchor of the same code, rather than the caret or the
-     mode choosing other code: the old anchor is gone, or lies in the new one.
-     This can be long after the edit, when statics are refreshed, so its lines
-     only join the edit's request (ProbePerform.new_lines_join_request). */
+     mode choosing other code (a definition's anchor lies in the program's):
+     the old anchor is gone, or lies in the new one. This can be long after the
+     edit, when statics are refreshed, so its lines only join the
+     edit's request (ProbePerform.new_lines_join_request). */
   let same_code =
     switch (prev_anchors, current_anchors) {
+    | ([_, ..._], [_, ..._]) when !same_mode => false
     | ([prev, ..._], [current, ..._]) =>
       switch (Statics.Map.lookup(prev, info_map)) {
       | None => true
@@ -276,8 +280,18 @@ let update_autoprobe =
       ~f=id => Id.Map.mem(z.refractors.multis.ids, id),
       current_anchors,
     );
+  let set_anchors =
+    Zipper.update_refractors(_, r =>
+      {
+        ...r,
+        autoprobe_target: current_anchors,
+        autoprobe_all: is_all,
+      }
+    );
   if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
-    z;
+    /* the caret's definition can be the whole program */
+    same_mode
+      ? z : set_anchors(z);
   } else {
     /* The old anchors go without ProbePerform.rm_multi: the user removes no
        probe here, so the focus, the pin and each line's own state stay. */
@@ -300,13 +314,7 @@ let update_autoprobe =
       Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
         Option.exists(Indicated.index(z), ~f=Id.equal(anchor.probe_id))
       );
-    let z =
-      add_new(~set_pending_cursor=!same_code && !at_focus, without_prev);
-    Zipper.update_refractors(z, r =>
-      {
-        ...r,
-        autoprobe_target: current_anchors,
-      }
-    );
+    add_new(~set_pending_cursor=!same_code && !at_focus, without_prev)
+    |> set_anchors;
   };
 };

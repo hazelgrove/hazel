@@ -38,6 +38,9 @@ type t = {
   multis: multi_state,
   sample_focus: Language.Sample.Focus.t,
   autoprobe_target: list(Util.Id.t),
+  /* That anchor is the whole program's, which Auto Probe's All mode takes. */
+  [@sexp.bool]
+  autoprobe_all: bool,
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
      for the line it edited. */

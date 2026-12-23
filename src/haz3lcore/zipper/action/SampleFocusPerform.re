@@ -25,6 +25,58 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
     }
   );
 
+/* Nothing moves the focus by itself under a pin: see set_pending_probe, which
+ * all requests go through. */
+let auto_focus = (z: Zipper.t): bool =>
+  Option.is_none(z.refractors.sample_focus.pinned_stack);
+
+/* Those that take samples: a type (Statics) in the margin does not. */
+let probes = (z: Zipper.t): list(Id.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+    ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
+  )
+  @ Id.Map.keys(z.refractors.multis.ephemerals);
+
+let has_probe = (id: Id.t, z: Zipper.t): bool =>
+  List.mem(probes(z), id, ~equal=Id.equal);
+
+/* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
+ * never replaces a pending explicit one, which would make that request
+ * conditional; it joins a pending automatic one. */
+let set_pending_probe =
+    (
+      ~kind: Refractors.request_kind=Explicit,
+      ~replace: bool=false,
+      ids: list(Id.t),
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let set = ids =>
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        pending_probe_cursor:
+          Some({
+            ids,
+            kind,
+          }),
+      }
+    );
+  switch (kind, z.refractors.pending_probe_cursor) {
+  | (Explicit, _) => set(ids)
+  | (Fill_gap, _) when !auto_focus(z) => z
+  | (Fill_gap, Some({ kind: Explicit, _ })) => z
+  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) when !replace =>
+    /* Also those with no probe now: Auto Probe may be at another definition
+       for a while, and one that has none when the run finishes is passed
+       over. */
+    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
+    set(waiting @ List.filter(~f=is_new, ids));
+  | (Fill_gap, Some({ kind: Fill_gap | If_lost, _ }) | None)
+  | (If_lost, _) => set(ids)
+  };
+};
+
 /* Every move of the focus by hand goes through this (and a pin does the same):
  * it ends a request that still waits, which would later move the focus away
  * from where the user has just put it. */
@@ -117,25 +169,40 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
+/* The pinned call is where you are, with nothing remembered: after stepping
+ * into it, pinning it from elsewhere, or losing the call focused inside it. */
+let focus_on_pinned = (pinned: CallStack.t, focus: Sample.Focus.t) => {
+  ...Sample.Focus.init,
+  time: focus.time,
+  seq: focus.seq,
+  pending_focus: focus.pending_focus,
+  call_stack: pinned,
+  index: List.length(pinned) - 1,
+  pinned_stack: Some(pinned),
+};
+
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
   switch (z.refractors.sample_focus.pinned_stack) {
   | Some(existing) when CallStack.equal(call_stack, existing) =>
     /* The focus may be on a call that a run since has not sampled, and no
        other run need follow. */
-    Zipper.update_refractors(update_pinned_call(z, _ => None), r =>
-      {
-        ...r,
-        pending_probe_cursor:
-          Some({
-            /* the caret's line, which the next pass can tell */
-            ids: [],
-            kind: If_lost,
-          }),
-      }
-    )
+    update_pinned_call(z, _ => None)
+    /* for the caret's line, which the next pass can tell */
+    |> set_pending_probe(~kind=If_lost, [])
   | Some(_)
   | None =>
-    update_pinned_call(z, _ => Some(call_stack)) |> clear_pending_probe_cursor
+    move_by_hand(z, focus =>
+      List.is_suffix(
+        focus.call_stack,
+        ~suffix=call_stack,
+        ~equal=CallStack.equal_frame,
+      )
+        ? {
+          ...focus,
+          pinned_stack: Some(call_stack),
+        }
+        : focus_on_pinned(call_stack, focus)
+    )
   };
 
 let reset = (z: Zipper.t): Zipper.t =>

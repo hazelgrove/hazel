@@ -1,26 +1,21 @@
-/* Request that the sample focus move to the first of these probes that gets
-   samples; by default an explicit request. An automatic one is dropped under a
-   pin or while an explicit one waits, and otherwise joins one that waits, with
-   its probes last, unless it is to ~replace it. */
-let set_pending_probe:
+/* The probed line that the caret is on, probed by hand or by Auto Probe. */
+let caret_line: (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
+let maybe_reset_cursor: Zipper.t => Zipper.t;
+/* Applies a change of the probes that the user makes, or an edit that puts two
+   on one line, and ends the pin if that removes the probe of the pinned call.
+   The functions below that change probes leave this to their caller; `go` does
+   it. */
+let changing_probes:
   (
-    ~kind: Refractors.request_kind=?,
-    ~replace: bool=?,
-    list(Language.Id.t),
+    ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t => Zipper.t,
     Zipper.t
   ) =>
   Zipper.t;
-/* Not under a pin. */
-let auto_focus: Zipper.t => bool;
-/* The Auto Probe line at the caret. */
-let caret_nearest_ephemeral:
-  (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
-let has_probe: (Language.Id.t, Zipper.t) => bool;
-let maybe_reset_cursor: Zipper.t => Zipper.t;
 let rm_multi:
   (
     ~drill: bool=?,
-    ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Language.Id.t,
     Zipper.t
@@ -78,11 +73,9 @@ let function_sugar_param_anchors:
   (Language.Statics.Map.t, Language.Id.t) => list(Language.Id.t);
 let can_statics: (Language.Id.t, Language.Statics.Map.t) => bool;
 let toggle_statics:
-  (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
-  Zipper.t;
+  (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let place_statics_at:
-  (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
-  Zipper.t;
+  (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let remove_statics_at:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let go:

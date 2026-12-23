@@ -2,14 +2,11 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
-  dropdown_redraw: int,
   auto_rich: bool,
   rich_off: bool,
 };
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
-/* Equal up to dropdown_redraw, which only forces a repaint. */
-let same_for_history: (string, string) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
@@ -19,8 +16,6 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
   | ResetSettings;
 type sample_display =
   | Inline
@@ -64,8 +59,6 @@ module Settings: {
   let sticky: ref(bool);
   let on_sticky_toggle: ref(unit => Virtual_dom.Vdom.Effect.t(unit));
   let set_sticky: bool => unit;
-  let open_dropdown: ref(option(string));
-  let set_open_dropdown: option(string) => unit;
   let reset_mode: unit => unit;
   let go: set_action => unit;
 };
@@ -84,10 +77,11 @@ type probe_ctx = {
   rich_model: option(RichProbe.packed_model),
   auto_rich_on: bool,
   auto_unbounded: bool,
-  /* the parent editor's caret is on this probe's term */
-  indicated: bool,
+  editor_active: bool,
   p_info: ProjectorBase.info,
 };
+/* The menu of one of this probe's samples. */
+let sample_menu: (Language.Id.t, Language.Sample.t) => Util.OpenMenu.owner;
 module WindowState: {
   let get_offset: Language.Id.t => int;
   let set_offset: (Language.Id.t, int) => unit;
@@ -149,6 +143,14 @@ type offside_data = {
   groups: list(list(Language.Sample.t)),
   is_cursor_aligned: bool,
   empty_status: option(Language.Sample.Selection.empty_status),
+};
+/* What is kept for a value goes by its identity, and an evaluation makes all
+   values anew. */
+module SteadyValues: {
+  /* The samples of a probe, with the values this gave them the last time where
+     those are equal and written the same. Their ids are then the old ones. */
+  let of_samples:
+    (Language.Id.t, list(Language.Sample.t)) => list(Language.Sample.t);
 };
 /* The samples shown, when Many mode shows more than one. */
 let many_samples:
