@@ -126,10 +126,18 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       Ui_effect.Ignore;
     },
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        _,
+      ) => Virtual_dom.Vdom.Node.none,
     status: {
       kind: p.kind,
       sort: Exp,
+      editor_active: true,
       indication: None,
       selected: false,
       error: false,

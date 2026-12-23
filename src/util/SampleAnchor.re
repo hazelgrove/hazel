@@ -1,28 +1,33 @@
-/* Gesture-keyed one-shot scroll for Left/Right sample nav: capture the
- * target's rect at keydown, consume after the next render — keeping the
- * sample under the eye (vertical) and in a comfort band (horizontal).
- * Gesture-keyed so it never fires on unrelated re-renders. */
+/* Gesture-keyed one-shot horizontal follow for Left/Right sample nav:
+ * capture the target at keydown, then after the next render scroll it into
+ * a comfort band. Gesture-keyed so it never fires on unrelated re-renders.
+ * Vertical shifts (drawers reflowing above the probe) are RefractorShift's. */
 
 open Js_of_ocaml;
 
+/* These match a sample's chip (ProbeProj.sample_view) or, in Many mode, its
+ * place in the drawer (rich_samples). */
+
 /* Caret-adjacent sample, for the focus-bar arrows. Probe-level arrows pass
  * ~scope/~sample_id instead, since the arrowed probe may not be caret-adjacent. */
-let default_selector = ".projector.probe.indicated .sample.indicated-sample";
+let default_selector = ".projector.probe.indicated .indicated-sample";
+
+/* As JsUtil.get_elem_in_selected_cell */
+let cell = ".code-editor.selected ";
 
 let selector_for = (~scope: option(string), ~sample_id: option(int)) =>
   switch (scope, sample_id) {
   | (Some(dom_id), Some(sid)) =>
-    Printf.sprintf("#%s .sample[data-sample-id='%d']", dom_id, sid)
-  | (Some(dom_id), None) => "#" ++ dom_id ++ " .sample.indicated-sample"
+    Printf.sprintf("%s#%s [data-sample-id='%d']", cell, dom_id, sid)
+  | (Some(dom_id), None) => cell ++ "#" ++ dom_id ++ " .indicated-sample"
   | (None, _) => default_selector
   };
 
-/* `fallback` covers Single window mode: the target sample isn't in the DOM
- * until the action renders, so capture measures the in-place predecessor. */
+/* `fallback`: the probe's indicated sample, for when the exact target
+ * isn't what rendered. */
 type anchor = {
   primary: string,
   fallback: string,
-  top: float,
 };
 
 let pending: ref(option(anchor)) = ref(None);
@@ -36,28 +41,13 @@ let find_anchor = (a: anchor): option(Js.t(Dom_html.element)) =>
   | None => find(a.fallback)
   };
 
-let top_of = (el: Js.t(Dom_html.element)): float =>
-  Js.to_float(el##getBoundingClientRect##.top);
-
 let capture =
-    (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit => {
-  let primary = selector_for(~scope, ~sample_id);
-  let fallback = selector_for(~scope, ~sample_id=None);
-  let a = {
-    primary,
-    fallback,
-    top: 0.,
-  };
-  switch (find_anchor(a)) {
-  | None => pending := None
-  | Some(el) =>
-    pending :=
-      Some({
-        ...a,
-        top: top_of(el),
-      })
-  };
-};
+    (~scope: option(string)=?, ~sample_id: option(int)=?, ()): unit =>
+  pending :=
+    Some({
+      primary: selector_for(~scope, ~sample_id),
+      fallback: selector_for(~scope, ~sample_id=None),
+    });
 
 /* How far to scroll sideways to bring a sample into a comfort band of the
  * viewport, with minimal motion. Margin adapts to width: small samples get a
@@ -108,21 +98,5 @@ let consume = (): unit =>
   | None => ()
   | Some(a) =>
     pending := None;
-    switch (find_anchor(a)) {
-    | None => ()
-    | Some(el) =>
-      let delta = top_of(el) -. a.top;
-      if (Float.(delta != 0.0)) {
-        let doc = Dom_html.document;
-        Js.Opt.iter(
-          doc##getElementById(Js.string("main")),
-          main => {
-            let st: float = Js.Unsafe.get(main, Js.string("scrollTop"));
-            Js.Unsafe.set(main, Js.string("scrollTop"), st +. delta);
-          },
-        );
-      };
-      /* runs even when the vertical delta was zero */
-      scroll_horizontally(el);
-    };
+    Option.iter(~f=scroll_horizontally, find_anchor(a));
   };
