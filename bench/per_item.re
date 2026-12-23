@@ -50,6 +50,43 @@ let line = (~aliases: bool, i: int): string => {
 let program = (~aliases, n): string =>
   String.concat("\n", List.init(n, line(~aliases))) ++ "\n0";
 
+/* [n] modules, each with a use of what it has. With [seal], a signature hides
+   its type; without, the uses see it. One in five goes by another name too, and
+   one in five has a type made of the module's before it */
+let modules = (~seal: bool, n: int): string => {
+  let one = i => {
+    let s = string_of_int;
+    let m = "M" ++ s(i);
+    let name = i mod 5 == 1 ? "B" ++ s(i) : m;
+    let signature = " : { type T; type F(a); let start : T; let next : T -> T; let both : F(T); let n : Int }";
+    "module "
+    ++ m
+    ++ (seal ? signature : "")
+    ++ " = {\n  type T = Int;\n  type F(a) = (a, "
+    ++ (i mod 5 == 2 ? "M" ++ s(i - 1) ++ ".T" : "Bool")
+    ++ ");\n  let start : T = ?;\n  let next = fun (z : T) -> z;\n  let both : F(T) = ?;\n  let n = "
+    ++ s(i)
+    ++ "\n} in\n"
+    ++ (i mod 5 == 1 ? "module " ++ name ++ " = " ++ m ++ " in\n" : "")
+    ++ "let v"
+    ++ s(i)
+    ++ " : "
+    ++ m
+    ++ ".T = "
+    ++ name
+    ++ ".next("
+    ++ name
+    ++ ".start) in\nlet w"
+    ++ s(i)
+    ++ " = "
+    ++ name
+    ++ ".n"
+    ++ (i == 0 ? "" : " + w" ++ s(i - 1))
+    ++ " in";
+  };
+  String.concat("\n", List.init(n, one)) ++ "\n0";
+};
+
 /* the term of the edited program, its items the ones of [term] but for the
    edited one, as the editor's parse has them */
 let term_of = (src: string): Exp.t =>
@@ -120,16 +157,22 @@ let run = (what, before: Exp.t, edits: list(Exp.t)) => {
 };
 
 let first_check = (term: Exp.t): unit => {
-  let cold =
+  let thrice = check =>
     List.init(
       3,
       _ => {
         let t0 = now();
-        ignore(DefStatics.calc(~settings, term));
+        check();
         now() -. t0;
       },
     );
+  let cold = thrice(() => ignore(DefStatics.calc(~settings, term)));
   report("first check", cold, string_of_int(DefStatics.last_analyzed^));
+  let whole =
+    thrice(() =>
+      ignore(Statics.mk_unmemoized(settings, DefStatics.ctx0, term))
+    );
+  report("the whole program at once, not by items", whole, "all");
 };
 
 /* [head] put above the program, taken away, and so on */
@@ -169,6 +212,76 @@ let with_number = (~at: int, k: int, e: Exp.t): (Exp.t, int) => {
       e,
     );
   (e, seen^);
+};
+
+/* [e] with [ty] for what its [at]th type member is defined as */
+let with_type_member = (~at: int, ty: Typ.t, e: Exp.t): Exp.t => {
+  let (seen, changed) = (ref(0), ref(0));
+  let keep = (cont, x) => {
+    let before = changed^;
+    let x' = cont(x);
+    changed^ == before ? x : x';
+  };
+  Exp.map_term(
+    ~f_exp=keep,
+    ~f_mod=
+      (cont, m: Mod.t) =>
+        switch (m.term) {
+        | ModType(name, _) =>
+          incr(seen);
+          seen^ == at
+            ? {
+              incr(changed);
+              {
+                ...m,
+                term: ModType(name, ty),
+              };
+            }
+            : m;
+        | _ => keep(cont, m)
+        },
+    e,
+  );
+};
+
+let of_modules = (~seal): unit => {
+  let n = 200;
+  let term = term_of(modules(~seal, n));
+  Printf.printf(
+    "%d modules, %s\n%!",
+    n,
+    seal ? "each with a signature that hides its types" : "without signatures",
+  );
+  first_check(term);
+  /* a module has two type members, and one whole number */
+  run(
+    "a digit in the middle",
+    term,
+    List.init(9, k => fst(with_number(~at=n / 2 + 2, 100 + k, term))),
+  );
+  let type_ = (name: string) =>
+    switch (term_of("type T = " ++ name ++ " in 0").term) {
+    | TyAlias(_, ty, _) => ty
+    | _ => failwith("no type")
+    };
+  run(
+    "the type of a module in the middle",
+    term,
+    List.init(9, k =>
+      with_type_member(
+        ~at=2 * (n / 2 + 1) + 1,
+        type_(k mod 2 == 0 ? "Bool" : "Int"),
+        term,
+      )
+    ),
+  );
+  run(
+    "the type of the first module",
+    term,
+    List.init(9, k =>
+      with_type_member(~at=1, type_(k mod 2 == 0 ? "Bool" : "Int"), term)
+    ),
+  );
 };
 
 let real_program = (path: string): unit => {
@@ -240,4 +353,6 @@ let () = {
   );
   mixed(~aliases=true);
   mixed(~aliases=false);
+  of_modules(~seal=true);
+  of_modules(~seal=false);
 };
