@@ -1111,9 +1111,7 @@ let set_mode = (s: session) => {
     bool,
     "one run has all of Auto Probe's lines",
     true,
-    Haz3lcore.AutoProbe.equal(s.mode, Off)
-    || s.sent <= sent
-    + 1,
+    Haz3lcore.AutoProbe.equal(s.mode, Off) || s.sent <= sent + 1,
   );
 };
 

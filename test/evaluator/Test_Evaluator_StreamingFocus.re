@@ -199,7 +199,8 @@ let request_after_edit = (name, autoprobe_mode) =>
             " + f(2)",
           )
         ) {
-        | Some(z) => Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
+        | Some(z) =>
+          Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
         | None => fail("Failed to edit")
         };
       let cell = {
