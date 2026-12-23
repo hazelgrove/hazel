@@ -57,35 +57,32 @@ let prefix_within_columns = (cols: int, s: string): string => {
   fst(Unicode.split_nth(s, max(0, idx)));
 };
 
-/* Encloses a number's index, in place of the number, while the rest of a value
-   is printed */
-let number_mark = '\000';
+/* A segment's text in parts: its numbers, and what is between them */
+type part =
+  | Text(string)
+  | Number(string);
 
-/* The segment with a mark for each number, and the numbers by their marks.
-   Digits in a string or a name are part of another token. */
-let mark_numbers = (seg: Segment.t): (Segment.t, IntMap.t(string)) => {
-  let numbers = ref(IntMap.empty);
-  let mark = (recurse, piece: Base.piece): Base.piece =>
+/* A tile is its shards and children in turn, as `Base.tile_to_string` prints
+   it; the printer prints every other piece. Digits in a string or a name are
+   part of another token, so they are no number. */
+let rec parts = (seg: Segment.t): list(part) =>
+  List.concat_map(seg, ~f=(piece: Base.piece) =>
     switch (piece) {
     | Tile(t) =>
       switch (Tile.label(t)) {
-      | [token] when Token.is_int(token) || Token.is_float(token) =>
-        let index = IntMap.cardinal(numbers^);
-        numbers := IntMap.add(index, token, numbers^);
-        let mark = String.make(1, number_mark);
-        Tile({
-          ...t,
-          form: Form.Tok(mark ++ Int.to_string(index) ++ mark),
-        });
-      | _ => recurse(piece)
+      | [token] when Token.is_int(token) || Token.is_float(token) => [
+          Number(token),
+        ]
+      | label =>
+        Aba.mk(t.shards, t.children)
+        |> Aba.join(i => [Text(List.nth_exn(label, i))], parts)
+        |> List.concat
       }
     | Grout(_)
     | Secondary(_)
-    | Projector(_) => recurse(piece)
-    };
-  let marked = List.map(~f=Base.map_piece(~f_piece=mark), seg);
-  (marked, numbers^);
-};
+    | Projector(_) => [Text(Printer.of_segment(~holes="?", [piece]))]
+    }
+  );
 
 /* What is left of a number where the end of the line cuts it after `width`
    columns: its first digits if they show its size, else the number written
@@ -114,28 +111,24 @@ let format_value = (~max_length: int=50, value: Exp.t): string => {
       },
       value |> DHExp.strip_ascriptions,
     );
-  let (seg, numbers) = mark_numbers(seg);
-  let str = Printer.of_segment(~holes="?", seg);
-  /* Remove any remaining newlines */
-  let str = StringUtil.replace(StringUtil.regexp("\n"), str, " ");
-  /* The text with its numbers back, and where each of them is. A number that
-     does not fit a line of its own is written short. */
+  /* The text, and where its numbers are. A number that does not fit a line of
+     its own is written short. */
   let (str, spans) =
-    String.split(str, ~on=number_mark)
-    |> List.foldi(~init=("", []), ~f=(i, (str, spans), part) =>
-         if (i % 2 == 0) {
-           (str ++ part, spans);
-         } else {
-           let number = IntMap.find(Int.of_string(part), numbers);
-           let shown = Abbreviate.shorten_number(~width=max_length, number);
-           let span = (
-             String.length(str),
-             String.length(str) + String.length(shown),
-             number,
-           );
-           (str ++ shown, [span, ...spans]);
-         }
-       );
+    List.fold(parts(seg), ~init=("", []), ~f=((str, spans), part) =>
+      switch (part) {
+      | Text(text) => (str ++ text, spans)
+      | Number(number) =>
+        let shown = Abbreviate.shorten_number(~width=max_length, number);
+        let span = (
+          String.length(str),
+          String.length(str) + String.length(shown),
+          number,
+        );
+        (str ++ shown, [span, ...spans]);
+      }
+    );
+  /* Remove any remaining newlines; no position moves */
+  let str = StringUtil.replace(StringUtil.regexp("\n"), str, " ");
   if (Unicode.Width.columns_of_string(str) <= max_length) {
     str;
   } else {

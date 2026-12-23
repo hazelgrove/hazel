@@ -1173,6 +1173,28 @@ let probe_text_tests = [
       );
     },
   ),
+  test_case(
+    "a string's own text does not move where probe text is cut",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      /* NUL, digits and dots */
+      let held = "\0001\000...100000\000";
+      let value =
+        Exp.list_lit([
+          Exp.float(1e100),
+          Exp.string(held),
+          Exp.int(42),
+          Exp.big_int(Util.Bigint.of_string("123456789012345678")),
+        ]);
+      check(
+        string,
+        "one number short, one cut",
+        "[1e100, \"" ++ held ++ "\", 42, 1.23…e17...",
+        probe_text(40, value),
+      );
+    },
+  ),
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
       ~name="every number in probe text shows its size",
