@@ -65,105 +65,66 @@ let edited = (z: t): Segment.since =>
  * match a parent ancestor's missing shards, giving them the parent's
  * ID, then absorbs them into the parent via reassemble_parent-style
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
- * fresh IDs that don't match their ancestor tile. */
-let rescan_parent_shards = (z: t): t => {
-  /* For each ancestor, compute its missing shards as (token, index) pairs */
-  let ancestor_missing = (a: Ancestor.t): list((string, int)) => {
-    let all_shards = fst(a.shards) @ snd(a.shards);
-    List.init(List.length(Ancestor.label(a)), ~f=Fn.id)
-    |> List.filter(~f=i => !List.mem(all_shards, i, ~equal=Int.equal))
-    |> List.map(~f=i => (List.nth_exn(Ancestor.label(a), i), i));
-  };
-
-  let convert_piece =
-      (a: Ancestor.t, missing: list((string, int)), p: Piece.t): Piece.t =>
-    switch (p) {
-    | Tile(t) when List.length(t.shards) == 1 && t.id != a.Ancestor.id =>
-      let tok = List.hd_exn(Tile.effective_label(t));
-      switch (List.Assoc.find(missing, tok, ~equal=String.equal)) {
-      | Some(idx) =>
-        Tile({
-          ...t,
-          id: a.Ancestor.id,
-          form: a.Ancestor.form,
-          sort: a.Ancestor.sort,
-          shards: [idx],
-        })
-      | None => p
-      };
-    | _ => p
-    };
-
-  /* Try converting sibs against target ancestor's missing shards.
-   * If conversion happens, absorb converted shards into the target
-   * ancestor (Relatives.absorb). Returns the updated
-   * (target, sibs) or None if no conversion happened. */
+ * fresh IDs that don't match their ancestor tile. None if there are none. */
+let rescan_parent_shards = (z: t): option(Relatives.t) => {
+  /* Convert the monotiles of `sibs`, which stand inside `target`, that match
+   * the shards it is missing there, by the same rules as beside the caret:
+   * Segment.rescan, between the delimiters of `target`. Then absorb them into
+   * it (Relatives.absorb). Returns the updated (target, sibs) or None if no
+   * conversion happened. */
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.t)
-      : option((Ancestor.t, Siblings.t)) => {
-    let missing = ancestor_missing(target);
-    if (List.is_empty(missing)) {
-      None;
-    } else {
-      let convert = convert_piece(target, missing);
+      : option((Ancestor.t, Siblings.t)) =>
+    switch (Ancestor.missing_middle_shards(target)) {
+    | [] => None
+    | [_, ..._] =>
+      let delimiter = i =>
+        Tile.split_shards(target.id, target.form, target.sort, [i])
+        |> List.map(~f=Tile.to_piece);
       let (l, r) = sibs;
-      let new_sibs = (List.map(~f=convert, l), List.map(~f=convert, r));
-      if (new_sibs == sibs) {
-        None;
-      } else {
-        Relatives.absorb(
-          ~since=Edited(Siblings.zip(sibs)),
-          target,
-          new_sibs,
-        );
-      };
-    };
-  };
-
-  /* Walk ancestor chain. For each (inner, sibs), try to absorb
-   * converted shards from `sibs` into the parent ancestor.
-   * Also try direct siblings against the immediate ancestor. */
-  let rec go = (ancestors: Ancestors.t): Ancestors.t =>
-    switch (ancestors) {
-    | [] => []
-    | [(a, sibs)] => [(a, sibs)]
-    | [(a, sibs), (parent, parent_sibs), ...rest] =>
-      let rest = go([(parent, parent_sibs), ...rest]);
-      switch (rest) {
-      | [] => [(a, sibs)] /* shouldn't happen */
-      | [(parent, parent_sibs), ...rest_tail] =>
-        switch (try_absorb(sibs, parent)) {
-        | None => [(a, sibs), (parent, parent_sibs), ...rest_tail]
-        | Some((new_parent, new_sibs)) => [
-            (a, new_sibs),
-            (new_parent, parent_sibs),
-            ...rest_tail,
-          ]
-        }
-      };
+      let rescanned =
+        Segment.rescan(
+          delimiter(List.last_exn(fst(target.shards)))
+          @ l
+          @ r
+          @ delimiter(List.hd_exn(snd(target.shards))),
+        )
+        |> List.tl_exn
+        |> List.drop_last_exn
+        |> ListUtil.split_n(List.length(l));
+      rescanned == sibs
+        ? None
+        : Relatives.absorb(
+            ~since=Edited(Siblings.zip(sibs)),
+            target,
+            rescanned,
+          );
     };
 
-  let ancestors = go(z.relatives.ancestors);
-  let (siblings, ancestors) =
+  /* Walk ancestor chain: try to absorb converted shards from what stands
+   * inside each ancestor into it, outermost first. */
+  let rec go =
+          (sibs: Siblings.t, ancestors: Ancestors.t)
+          : option((Siblings.t, Ancestors.t)) =>
     switch (ancestors) {
-    | [] => (z.relatives.siblings, ancestors)
+    | [] => None
     | [(a, a_sibs), ...rest] =>
-      switch (try_absorb(z.relatives.siblings, a)) {
-      | None => (z.relatives.siblings, ancestors)
-      | Some((new_a, new_sibs)) => (new_sibs, [(new_a, a_sibs), ...rest])
-      }
+      let outer = go(a_sibs, rest);
+      switch (try_absorb(sibs, a)) {
+      | None =>
+        Option.map(outer, ~f=((a_sibs, rest)) =>
+          (sibs, [(a, a_sibs), ...rest])
+        )
+      | Some((a, sibs)) =>
+        let (a_sibs, rest) = Option.value(outer, ~default=(a_sibs, rest));
+        Some((sibs, [(a, a_sibs), ...rest]));
+      };
     };
-
-  if (ancestors == z.relatives.ancestors && siblings == z.relatives.siblings) {
-    z;
-  } else {
-    {
-      ...z,
-      relatives: {
-        siblings,
-        ancestors,
-      },
-    };
+  let+ (siblings, ancestors) =
+    go(z.relatives.siblings, z.relatives.ancestors);
+  Relatives.{
+    siblings,
+    ancestors,
   };
 };
 
@@ -198,22 +159,12 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
    * IDs that don't match the ancestor tile. After converting IDs,
    * we flatten through the first ancestor so reassemble can rebuild
    * the tile at the correct scope. */
-  if (with_parent) {
-    let z' = rescan_parent_shards(z);
-    if (z'.relatives.ancestors != z.relatives.ancestors
-        || z'.relatives.siblings != z.relatives.siblings) {
-      /* Parent rescan converted+absorbed shards. Remold and regrout
-       * the updated relatives (no need to flatten/delete_parent since
-       * try_absorb already restructured the ancestors in place). */
-      settle(
-        z,
-        z'.relatives,
-      );
-    } else {
-      z;
-    };
-  } else {
-    z;
+  switch (with_parent ? rescan_parent_shards(z) : None) {
+  /* Parent rescan converted+absorbed shards. Remold and regrout
+   * the updated relatives (no need to flatten/delete_parent since
+   * try_absorb already restructured the ancestors in place). */
+  | Some(relatives) => settle(z, relatives)
+  | None => z
   };
 };
 

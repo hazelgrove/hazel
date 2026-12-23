@@ -11,14 +11,6 @@ type t = ZipperBase.t;
    once it is delimiter-complete we realize the complete structure rather than
    stale history. */
 
-module ShardKey = {
-  [@deriving sexp_of]
-  type t = (Id.t, list(int));
-  let compare = Poly.compare;
-};
-
-module ShardKeySet = Set.Make_plain(ShardKey);
-
 type request = {
   left: list(Token.t),
   right: list(Token.t),
@@ -339,59 +331,53 @@ let rec expand_scope =
    converted to take its original (id, shard_index), then it was
    merely shadowed by rescan's LIFO stack — not genuinely displaced.
    Restore its original ID so reassembly can group it with its siblings,
-   unless a later shard of the tile now stands before it: in
+   unless that puts the tile's shards out of order: in
    `hint o x end test a end`, where the tile took the first `end`, its `test`
-   is out of place, and Tile.reassemble fails on shards out of order. */
+   is out of place, and Tile.reassemble fails on shards out of order. The
+   order is one of the whole scope, so all of it is looked at, on both sides
+   of the shard. */
 let repair_fresh_ids =
-    (fresh_map: Id.Map.t((Id.t, list(int))), siblings: Siblings.t)
+    (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
     : Siblings.t =>
   if (Id.Map.is_empty(fresh_map)) {
-    siblings;
+    (pre, suf);
   } else {
-    let stolen_originals =
-      List.fold_left(
-        ~f=
-          (acc, piece) =>
-            switch (piece) {
-            | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
-            | Grout(_)
-            | Secondary(_)
-            | Projector(_) => acc
-            },
-        ~init=ShardKeySet.empty,
-        fst(siblings) @ snd(siblings),
-      );
-    /* The shards seen so far, from left to right */
-    let seen = ref([]);
-    let follows_all_seen = (id, shards) =>
-      List.for_all(seen^, ~f=((seen_id, seen_shards)) =>
-        !Id.equal(seen_id, id) || compare(seen_shards, shards) < 0
-      );
-    let repair =
-      List.map(
-        ~f=
-          fun
-          | Piece.Tile(tile) => {
-              let tile =
-                switch (Id.Map.find(fresh_map, tile.id)) {
-                | Some((original_id, shards))
-                    when
-                      !Set.mem(stolen_originals, (original_id, shards))
-                      && follows_all_seen(original_id, shards) => {
-                    ...tile,
-                    id: original_id,
-                  }
-                | Some(_)
-                | None => tile
-                };
-              seen := [(tile.id, tile.shards), ...seen^];
-              Piece.Tile(tile);
-            }
-          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
-      );
-    let (pre, suf) = siblings;
-    let pre = repair(pre);
-    (pre, repair(suf));
+    let scope = Array.of_list(pre @ suf);
+    /* Whether the shards of `id` are in order in the scope */
+    let in_order = (id: Id.t): bool =>
+      scope
+      |> Array.to_list
+      |> List.concat_map(~f=(p: Piece.t) =>
+           switch (p) {
+           | Tile(t) when Id.equal(t.id, id) => t.shards
+           | Tile(_)
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => []
+           }
+         )
+      |> List.is_sorted_strictly(~compare=Int.compare);
+    Array.iteri(scope, ~f=(i, p) =>
+      switch (p) {
+      | Tile(t) =>
+        switch (Id.Map.find(fresh_map, t.id)) {
+        | Some((id, _)) =>
+          scope[i] =
+            Tile({
+              ...t,
+              id,
+            });
+          if (!in_order(id)) {
+            scope[i] = p;
+          };
+        | None => ()
+        }
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ()
+      }
+    );
+    ListUtil.split_n(List.length(pre), Array.to_list(scope));
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
