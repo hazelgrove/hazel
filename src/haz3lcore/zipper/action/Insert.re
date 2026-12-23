@@ -804,6 +804,8 @@ let go =
   | Inner(_) =>
     at_form_delimiter(z)
       ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
-  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  /* The form around the caret can miss a delimiter that was hidden from it so
+     far: the `=` of `let (x, x) = a in a` by a `(` without its `)`. */
+  | Outer => Zipper.rescan_reassemble(~with_parent=true, Left, z, ~root)
   };
 };
