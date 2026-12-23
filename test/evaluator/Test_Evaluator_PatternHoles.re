@@ -107,6 +107,22 @@ let programs: list((string, string, option(string))) = [
     "let f : Int -> Int = fun ? -> 1 in f(5)",
     Some("(fun (? : Int) -> (1 : Int))(5)"),
   ),
+  /* modules */
+  (
+    "module hole",
+    "module ? = { let x = 2 } in 5 * 6",
+    Some("let ? = (x=2) in 5 * 6"),
+  ),
+  (
+    "module hole beside shadowed module",
+    "module m = { let x = 1 } in module ? = { let x = 2 } in m.x",
+    Some("let ? = (x=2) in (x=1).x"),
+  ),
+  (
+    "module hole inside module",
+    "{ module ? = { let x = 1 }; let y = 2 }",
+    Some("let ? = (x=1) in let y = 2 in (y=y)"),
+  ),
 ];
 
 /* The evaluator and the stepper both give the result, and evaluating it again
