@@ -251,7 +251,7 @@ let to_literal = (e: t): string =>
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
   /* Code reads no `inf`: the infinities go by the names of their builtins,
-     as `nan` does. */
+     as `nan` does. A program's own variable of such a name captures it. */
   | Float(f) when Float.equal(f, Float.infinity) => "infinity"
   | Float(f) when Float.equal(f, Float.neg_infinity) => "neg_infinity"
   | Float(f) => string_of_float(f)
