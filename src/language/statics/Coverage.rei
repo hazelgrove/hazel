@@ -3,6 +3,10 @@ module Constraint: {
   type t =
     | Truth
     | Hole(option(t))
+    /* A pattern that may not match a value the others would: one with a label
+       where the type leaves it open. For redundancy it is a hole. Whether the
+       rules leave a value out is for the caller to ask without it. */
+    | MayMiss(t)
     | BigInt(Util.Bigint.t)
     | SInt(int)
     | Float(float)
@@ -14,6 +18,7 @@ module Constraint: {
   let true_: t;
   let false_: t;
   let is_irrefutable: t => bool;
+  let may_miss: t => bool;
 };
 module Ctr: {
   module M: {

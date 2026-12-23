@@ -2630,6 +2630,22 @@ and uexp_to_info_map =
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
+      /* Where the type leaves a label open that a rule has, the value may have
+         another, and then the rule is missed. If the rules all have the same,
+         the value is to have it too, and a more precise type would say so. If
+         not, no type has what they all ask, and others are to cover what they
+         miss. */
+      let exhaustiveness =
+        List.exists(constraints, ~f=Coverage.Constraint.may_miss)
+        && !LabeledTupleStaticsHelpers.ask_the_same(ps_elabs)
+          ? Coverage.check(
+              List.filter(constraints, ~f=c =>
+                !Coverage.Constraint.may_miss(c)
+              ),
+              normalized_scrut_ty,
+            ).
+              exhaustiveness
+          : exhaustiveness;
 
       let marks_match' =
         switch (exhaustiveness) {
@@ -3534,21 +3550,24 @@ and upat_to_info_map =
               };
             /* While it is not known whether the entry's label is the value's,
                it may not match at all, as a hole may not. */
-            let may_miss =
+            let constraint_ =
               switch (
                 TupleEntry.line_up(
                   TupleEntry.term_claim(entry),
                   Typ.value_label_claim(ana),
                 )
               ) {
-              | Agree(_) => false
-              | Differ
-              | NotKnownYet(_) => true
+              | Agree(_) => info.constraint_
+              /* Here a hole is what keeps it from being known, in the pattern
+                 or the type. */
+              | NotKnownYet(_)
+                  when
+                    TupleEntry.label_unknown(entry)
+                    || TupleEntry.label_unknown(ana) =>
+                Hole(Some(info.constraint_))
+              | NotKnownYet(_) => MayMiss(info.constraint_)
+              | Differ => Hole(Some(info.constraint_))
               };
-            let constraint_ =
-              may_miss
-                ? Coverage.Constraint.Hole(Some(info.constraint_))
-                : info.constraint_;
             (
               info.ctx,
               [entry_tys, ...tys],
@@ -3709,11 +3728,13 @@ and upat_to_info_map =
           Hole(Some(Ap(ctr, Some(arg.constraint_))))
         | (
             Some(_),
-            Truth | BigInt(_) | SInt(_) | Float(_) | String(_) | Tuple(_),
+            Truth | MayMiss(_) | BigInt(_) | SInt(_) | Float(_) | String(_) |
+            Tuple(_),
           )
         | (
             None,
-            Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_) | String(_) |
+            Truth | Hole(_) | MayMiss(_) | BigInt(_) | SInt(_) | Float(_) |
+            String(_) |
             Ap(_) |
             Tuple(_),
           ) =>

@@ -992,6 +992,46 @@ let raw_branches: Gen.t(string) = {
   );
 };
 
+/* A tuple of a type that may know less of it, taken apart by a pattern that may
+   ask for other labels: by a let, a function's parameter, whose own type may
+   be another, or a case without a last rule for the rest */
+let raw_binding: Gen.t(string) = {
+  let* es = entries_of(weighted([(1, 1), (5, 2), (2, 3)]));
+  let* ty = type_near(es);
+  let* ty2 = type_near(es);
+  /* A label hole in a pattern, or in a type written there, is why it waits. */
+  let pattern =
+    Gen.map(
+      String.substr_replace_all(~pattern="?=", ~with_=""),
+      pattern_near(List.length(es) == 1 ? [("a=", "1")] : es),
+    );
+  let* p1 = pattern;
+  let* p2 = pattern;
+  let ty2 = String.substr_replace_all(ty2, ~pattern="?=", ~with_="");
+  let* p1 = weighted([(3, p1), (1, p1 ++ " : " ++ ty2)]);
+  let* outer = weighted([(3, x => x), (1, x => "(" ++ x ++ ", q)")]);
+  let in_outer = outer(p1);
+  let is_nested = !String.equal(in_outer, p1);
+  let x = is_nested ? "(x, 1)" : "x";
+  let* use =
+    pick([
+      Printf.sprintf("let %s = %s in p0", in_outer, x),
+      Printf.sprintf(
+        "let f = fun %s -> p0 in f(%s)",
+        "(" ++ in_outer ++ ")",
+        x,
+      ),
+      Printf.sprintf(
+        "let f = fun (%s) -> p0 in let g : %s -> ? = f in g(x)",
+        p1,
+        ty,
+      ),
+      Printf.sprintf("case %s | %s => p0 end", x, in_outer),
+      Printf.sprintf("case x | %s => p0 | %s => p0 end", p1, p2),
+    ]);
+  Gen.return(Printf.sprintf("let x : %s = %s in %s", ty, written(es), use));
+};
+
 /* A program without labels, over types that become `?` when it runs: an alias
    of it, `(?)` and a type variable applied to it */
 let plain_program: Gen.t(string) = {
@@ -1197,6 +1237,23 @@ let tests = (
       soundness,
     ),
     law(
+      "A tuple taken apart gives a value, or shows why not",
+      ~count=400,
+      ~enough=60,
+      ~print=Fn.id,
+      Gen.map(with_unknowns, raw_binding),
+      soundness,
+    ),
+    law(
+      "And gives the same with its type unknown",
+      ~count=320,
+      ~enough=20,
+      ~print=Fn.id,
+      raw_binding,
+      raw =>
+      precision(raw)
+    ),
+    law(
       "An arm marked Redundant never runs",
       ~count=200,
       ~enough=20,
@@ -1388,6 +1445,65 @@ let tests = (
         "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(1, 2)",
         "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
       )
+    ),
+    /* 2782/F115: these were stuck and did not say why */
+    holds("A let casts its value to the labels its pattern asks", () =>
+      soundness(
+        "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
+      )
+    ),
+    holds("So does a function its argument, whatever its type became", () =>
+      soundness(
+        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
+      )
+    ),
+    holds("And a case", () =>
+      soundness(
+        "let t : (a=Int, ?) = (a=1, c=2) in case t | (a=_, b=x : Int) => x end",
+      )
+    ),
+    holds("Also for a tuple within the value", () =>
+      soundness(
+        "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
+      )
+    ),
+    holds("And for a value that is no tuple", () =>
+      soundness("let t : ? = 1 in let (p : Int, q) = t in p")
+    ),
+    test_case(
+      "Rules that ask for different labels do not cover an open entry",
+      `Quick,
+      () => {
+        let is_inexhaustive = (expected, rules) => {
+          let src = "fun (t : (a=Int, ?)) -> case t " ++ rules ++ " end";
+          check(
+            bool,
+            src,
+            expected,
+            List.exists(
+              errors(fst(statics(parse_exp(src)))), ~f=((_, marks)) =>
+              List.exists(
+                marks,
+                ~f=
+                  fun
+                  | Mark.InexhaustiveMatch(_) => true
+                  /* no other mark is about this */
+                  | _ => false,
+              )
+            ),
+          );
+        };
+        is_inexhaustive(true, "| (a=_, b=x) => x | (a=_, c=x) => x");
+        is_inexhaustive(true, "| (a=_, b=x) => x | (a=_, _=x) => x");
+        is_inexhaustive(
+          false,
+          "| (a=_, b=x) => x | (a=_, c=x) => x | _ => 0",
+        );
+        is_inexhaustive(false, "| (a=_, b=x) => x | (a=_, x) => x");
+        /* A type that has b there has it for both, and the cast says so. */
+        is_inexhaustive(false, "| (a=1, b=x) => x | (a=_, b=x) => x");
+        is_inexhaustive(false, "| (a=_, b=x) => x");
+      },
     ),
     /* 2782/F87: these gave p by its place, or 0 */
     waits(
