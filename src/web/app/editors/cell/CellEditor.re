@@ -117,6 +117,7 @@ module Update = {
     /* First pass: calculate editor with current dynamics. These may be from
        before an edit, or lack a probe that this very pass adds, and only the
        result's calculation below can tell: this pass settles nothing. */
+    let was_outdated = editor.statics.outdated;
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -132,15 +133,8 @@ module Update = {
       );
     /* Save probe results reference before result calculation */
     let probes_before = EvalResult.Model.probe_results(result);
-    /* A failed result brings no new dynamics to ask for a second pass, and a
-       refresh may start no re-run. */
+    /* A failed result brings no new dynamics to ask for a second pass. */
     let result_arrived = Util.Calc.is_new(result.result);
-    let is_refresh =
-      switch (statics_mode) {
-      | Force => true
-      | Normal
-      | Defer => false
-      };
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
@@ -167,9 +161,12 @@ module Update = {
         editor,
         result,
       });
+    /* While statics are left behind by an edit no run counts, and catching up
+       may start none: the last one is then of this program after all. */
+    let statics_caught_up = was_outdated && !editor.statics.outdated;
     /* Second pass: if there's a pending focus, a pending_probe_cursor that
        this run settles, dynamics changed since the first pass, a result has just
-       arrived, or this is a statics refresh */
+       arrived, or it counts only now */
     let has_pending_focus =
       Option.is_some(
         editor.editor.state.zipper.refractors.sample_focus.pending_focus,
@@ -183,7 +180,7 @@ module Update = {
          )
       || dynamics_changed
       || result_arrived
-      || is_refresh;
+      || statics_caught_up;
     let editor =
       if (needs_second_pass) {
         /* Pass autoprobe_mode to second pass to avoid clear_autoprobe removing the probe */

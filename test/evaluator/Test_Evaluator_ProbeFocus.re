@@ -3219,5 +3219,32 @@ classify(5)|},
         );
       },
     ),
+    test_case(
+      "A finished run is judged as soon as the statics left behind catch up",
+      `Quick,
+      () => {
+        /* undo can restore a state whose run has finished, but whose refresh
+           has come and gone */
+        let t =
+          Live.load(clamp)
+          |> Live.click(0, 0)
+          |> Live.pin_enclosing_call(0, 0)
+          |> Live.retype(~row=7, ~from=0, ~until=10, "1")
+          |> Live.act(~statics_mode=Defer, Insert(" "))
+          |> Live.finish;
+        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        check(
+          bool,
+          "statics are behind",
+          true,
+          t.cell.editor.statics.outdated,
+        );
+        check(bool, "the pin waits", true, pinned(t));
+        Live.refresh_waits := false;
+        let t = Live.pass(t);
+        check(bool, "no run follows", true, List.is_empty(t.queued^));
+        check(bool, "the pin has ended", false, pinned(t));
+      },
+    ),
   ],
 );
