@@ -194,6 +194,7 @@ let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
 
 /* How many times a tile was remolded, for the performance budgets. */
 let tiles_remolded = ref(0);
+let pieces_searched = ref(0);
 
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
@@ -1057,27 +1058,35 @@ let inner_regrout = (children: list(t)): list(t) =>
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */
 let rec reassemble = (seg: t): t => {
-  /* [done_]: the segments before [seg], last one first */
-  let rec go = (done_: list(t), seg: t): t => {
-    let finish = () => List.concat(List.rev([seg, ...done_]));
-    switch (incomplete_tiles(seg)) {
-    | [] => List.is_empty(done_) ? seg : finish()
-    | [t, ..._] =>
-      switch (Aba.trim(split_by_matching(t.id, seg))) {
-      | None => finish()
-      | Some((seg_l, match, seg_r)) =>
-        let t = Tile.reassemble(match);
-        let children = List.map(~f=reassemble, t.children);
-        let p =
-          Tile.to_piece({
+  let incomplete = List.map(incomplete_tiles(seg), ~f=(t: Tile.t) => t.id);
+  let in_parts =
+    List.find_all_dups(incomplete, ~compare=Id.compare) |> Id.Set.of_list;
+  let rec go = (acc: t, seg: t): t =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [Tile(t), ...tl] when !Tile.is_complete(t) =>
+      let (t, tl) =
+        switch (
+          Id.Set.mem(in_parts, t.id)
+            ? Aba.trim(split_by_matching(t.id, seg)) : None
+        ) {
+        | None => (t, tl)
+        | Some((_, match, tl)) => (Tile.reassemble(match), tl)
+        };
+      let children = List.map(~f=reassemble, t.children);
+      go(
+        [
+          Tile({
             ...t,
             children,
-          });
-        go([[p], seg_l, ...done_], seg_r);
-      }
+          }),
+          ...acc,
+        ],
+        tl,
+      );
+    | [p, ...tl] => go([p, ...acc], tl)
     };
-  };
-  go([], seg);
+  List.is_empty(incomplete) ? seg : go([], seg);
 };
 
 /* `seg` with the molds of its place, where `was` is the code before it was
@@ -1240,12 +1249,6 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
-/* An incomplete tile that rescan has passed, and the shards it waits for. */
-type frame = {
-  tile: option(Id.t),
-  waiting: list(Tile.t),
-};
-
 let rescan = (seg: t): t => {
   let has_incomplete =
     List.exists(
@@ -1260,93 +1263,78 @@ let rescan = (seg: t): t => {
   if (!has_incomplete) {
     seg;
   } else {
-    /* Walk left-to-right with a STACK of expectation frames.
-     * Each incomplete tile pushes a new frame with its missing shards.
-     * Only the TOP frame is checked for matching.
-     * When the top frame waits for nothing more, pop to the previous one.
+    /* Walk left to right with the forms that wait for a delimiter after them,
+     * the innermost first: each as the last tile passed of it, with the shards
+     * that it is still missing. A token can only be one of the first form's.
      *
-     * The shards of a tile stay in label order (monotonicity): once one is
-     * passed, matched or its own, the tile waits only for those after it, and
-     * a match is only accepted before those of its own still to come. This
-     * prevents e.g. `then` (idx 1) matching after `else` (idx 2) in
-     * `if 1 else 2 then`, also when the `else` was passed under another frame,
-     * as in `if a let x else = 1 in then`. And a `let … in` without its `=`
-     * must not hide the frame below: `end` is the `test`'s in
+     * The shards of a form stay in label order: it waits only for those after
+     * the last one passed, and none is taken before those of its own still to
+     * come. So no `then` (idx 1) is taken after the `else` (idx 2) in
+     * `if 1 else 2 then`, also when the `else` was passed inside another form,
+     * as in `if a let x else = 1 in then`. And a form that waits for nothing
+     * must not hide the one around it: `end` is the `test`'s in
      * `test let x in y end`. */
-    let empty_frame = {
-      tile: None,
-      waiting: [],
-    };
-    let mk_frame = (t: Tile.t) => {
-      tile: Some(t.id),
-      waiting: Tile.right_missing_shards(t),
-    };
-    let is_of = (frame, t: Tile.t) =>
-      Option.exists(frame.tile, ~f=Id.equal(t.id));
-    let pass = (t: Tile.t, frame) =>
-      is_of(frame, t)
-        ? {
-          ...frame,
-          waiting:
-            List.filter(frame.waiting, ~f=shard =>
-              Tile.l_shard(shard) > Tile.r_shard(t)
-            ),
-        }
-        : frame;
-    let precedes_own = (frame, shard: Tile.t, tl: t) =>
-      List.for_all(tl, ~f=(p: Piece.t) =>
-        switch (p) {
-        | Tile(t) =>
-          !is_of(frame, t) || Tile.l_shard(shard) < Tile.l_shard(t)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => true
-        }
+    let precedes_own = (shard: Tile.t, tl: t) =>
+      List.for_all(
+        tl,
+        ~f=p => {
+          incr(pieces_searched);
+          switch (p) {
+          | Piece.Tile(t) =>
+            !Id.equal(t.id, shard.id)
+            || Tile.l_shard(shard) < Tile.l_shard(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => true
+          };
+        },
       );
-    /* The top frame's shard that the token can be, if any */
-    let match_ = (frame, t: Tile.t, tl): option(Tile.t) =>
-      switch (t.shards) {
-      /* Singleton tile (standalone monotile or orphaned shard).
-       * This handles both fresh standalone tokens (label length 1)
-       * and orphaned shards from deleted forms (label length > 1),
-       * enabling cross-form re-association (e.g. fix reusing fun's ->). */
-      | [_] =>
-        List.find(frame.waiting, ~f=shard =>
+    /* The shard of the first form that the token can be, if any. This handles
+     * both fresh standalone tokens (label length 1) and orphaned shards from
+     * deleted forms (label length > 1), as when `fix` reuses the `->` of a
+     * `fun`. */
+    let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
+      switch (waiting, t.shards) {
+      | ([(_, missing), ..._], [_]) =>
+        List.find(missing, ~f=shard =>
           Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
         )
-        |> Option.filter(~f=precedes_own(frame, _, tl))
-      | []
-      | [_, _, ..._] => None
+        |> Option.filter(~f=(shard: Tile.t) =>
+             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+           )
+      | ([], _)
+      | (_, [] | [_, _, ..._]) => None
       };
-    let rec go = (~frame=empty_frame, ~stack=[], acc: t, seg: t): t =>
-      switch (seg, frame.waiting, stack) {
-      | ([], _, _) => List.rev(acc)
-      | (_, [], [frame, ...stack]) => go(~frame, ~stack, acc, seg)
-      | ([(Secondary(_) | Grout(_) | Projector(_)) as hd, ...tl], _, _) =>
-        go(~frame, ~stack, [hd, ...acc], tl)
-      | ([Tile(t), ...tl], _, _) =>
-        switch (match_(frame, t, tl)) {
-        | Some(shard) =>
-          go(~frame=pass(shard, frame), ~stack, [Tile(shard), ...acc], tl)
-        | None =>
-          /* An unfinished form has its missing shards looked for next, before
-           * those of the forms around it. A shard of one of those ends the
-           * wait of what is inside: with the `else` the `if`'s, the `end` in
-           * `if 1 of_alfa_exp a else a end` is not the derivation's, or the
-           * two would cross. */
-          let around = [frame, ...stack];
-          let around =
-            List.exists(around, ~f=is_of(_, t))
-              ? List.drop_while(around, ~f=frame => !is_of(frame, t)) : around;
-          go(
-            ~frame=mk_frame(t),
-            ~stack=List.map(around, ~f=pass(t)),
-            [Tile(t), ...acc],
-            tl,
-          );
-        }
+    /* A later shard of a form ends the wait of what is inside: with the `else`
+     * the `if`'s, the `end` in `if 1 of_alfa_exp a else a end` is not the
+     * derivation's, or the two would cross. */
+    let pass = (t: Tile.t, waiting) => {
+      let is_other = ((id, _)) => {
+        incr(pieces_searched);
+        !Id.equal(id, t.id);
       };
-    go([], seg);
+      let waiting =
+        if (Tile.has_end(Left, t)) {
+          waiting;
+        } else {
+          switch (List.drop_while(waiting, ~f=is_other)) {
+          | [] => waiting
+          | [_, ...around] => around
+          };
+        };
+      Tile.has_end(Right, t)
+        ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
+    };
+    let rec go = (waiting, acc: t, seg: t): t =>
+      switch (seg) {
+      | [] => List.rev(acc)
+      | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
+        go(waiting, [p, ...acc], tl)
+      | [Tile(t), ...tl] =>
+        let t = match_(waiting, t, tl) |> Option.value(~default=t);
+        go(pass(t, waiting), [Tile(t), ...acc], tl);
+      };
+    go([], [], seg);
   };
 };
 
