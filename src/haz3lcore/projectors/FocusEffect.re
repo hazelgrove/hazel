@@ -130,6 +130,16 @@ let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
     |],
   );
 
+let fell_to_nothing = (active: option(Js.t(Dom_html.element))): bool =>
+  Option.for_all(active, ~f=el =>
+    Option.exists(Js.Optdef.to_option(Js.Unsafe.get(el, "tagName")), ~f=t =>
+      String.equal(Js.to_string(t), "BODY")
+    )
+    || Option.exists(Js.Optdef.to_option(Js.Unsafe.get(el, "id")), ~f=id =>
+         String.equal(Js.to_string(id), "page")
+       )
+  );
+
 let execute = (): bool =>
   switch (scheduled^) {
   | Some(Editor) =>
@@ -177,6 +187,7 @@ let execute = (): bool =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
     if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
+        && fell_to_nothing(active)
         && !Option.exists(active, ~f=phys_equal(el))) {
       focus_no_scroll(el);
       true;
@@ -316,14 +327,10 @@ let keep_focus = (): unit => {
       switch (kept^) {
       | None => ()
       | Some(id) =>
-        let fell_to_nothing =
-          Option.for_all(active, ~f=el =>
-            String.equal(Js.to_string(el##.tagName), "BODY")
-            || String.equal(Js.to_string(el##.id), "page")
-          );
-        if (fell_to_nothing && pressed_elsewhere^) {
+        let dropped = fell_to_nothing(active);
+        if (dropped && pressed_elsewhere^) {
           kept := None;
-        } else if (fell_to_nothing) {
+        } else if (dropped) {
           switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */

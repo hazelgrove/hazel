@@ -431,6 +431,74 @@ let tests = (
       },
     ),
     test_case(
+      "Stay does not steal focus moved to another element before execute",
+      `Quick,
+      () => {
+        open Js_of_ocaml;
+        let active = ref(Js.null);
+        let mk_el = (~tag="DIV", id: string) => {
+          let el =
+            Js.Unsafe.obj([|
+              ("id", Js.Unsafe.inject(Js.string(id))),
+              ("tagName", Js.Unsafe.inject(Js.string(tag))),
+              ("isConnected", Js.Unsafe.inject(Js._true)),
+            |]);
+          Js.Unsafe.set(
+            el,
+            "focus",
+            Js.Unsafe.inject(Js.wrap_callback(_ => active := Js.some(el))),
+          );
+          el;
+        };
+        let editor = mk_el("active-code-editor");
+        let other = mk_el(~tag="INPUT", "other-input");
+        let body = mk_el(~tag="BODY", "");
+        let page = mk_el("page");
+        let with_active = f =>
+          FakePage.with_props(
+            FakePage.document(),
+            [("activeElement", Js.Unsafe.inject(active^))],
+            f,
+          );
+        let active_id = () =>
+          Js.Opt.to_option(active^)
+          |> Option.map(~f=el => Js.to_string(Js.Unsafe.get(el, "id")));
+        /* Focus moved to another element before execute: keep the new focus. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(other);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "keeps focus on other-input",
+          Some("other-input"),
+          active_id(),
+        );
+        /* Focus dropped to BODY: restore to editor. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(body);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "restores focus from BODY",
+          Some("active-code-editor"),
+          active_id(),
+        );
+        /* Focus dropped to #page: restore to editor. */
+        active := Js.some(editor);
+        with_active(() => FocusEffect.schedule_stay());
+        active := Js.some(page);
+        with_active(() => ignore(FocusEffect.execute(): bool));
+        check(
+          option(string),
+          "restores focus from #page",
+          Some("active-code-editor"),
+          active_id(),
+        );
+      },
+    ),
+    test_case(
       "a click focuses a probe in the cell it selects, not its double",
       `Quick,
       () => {
