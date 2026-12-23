@@ -5,36 +5,50 @@
  * THE LIFE OF A FOCUS (Refractors.sample_focus)
  *
  * Set by
- *   - a click on a sample, the arrow keys, the focus bar, Step into
+ *   - the user, by hand: a click on a sample, the arrow keys, the focus bar,
+ *     Step into
  *   - a request (Refractors.pending_probe_cursor), when it is resolved
  * Ends when
- *   - a finished run has no sample of the focused call (drop_dead_focus).
- *     The caret's line then requests a new one. Under a pin, the pinned call
- *     becomes the focus instead.
+ *   - a finished run has no sample of the focused call. The caret's line then
+ *     requests a new one; under a pin, the pinned call becomes the focus.
+ *     Calls remembered deeper on its path end the same way, one by one.
  *   - no probes are left, or the probes are cleared
- * Calls remembered deeper on its path end the same way, one by one.
+ * Nothing else moves it: not a caret move, nor an edit elsewhere.
+ *
+ * THE LIFE OF A PIN (sample_focus.pinned_stack)
+ *
+ * Set by the user: Pin, or Step into. Ends when the user unpins it or removes
+ * the probe of the pinned call, or when a finished run has no sample of the
+ * pinned call. While it lasts, only its samples are shown, and "where you
+ * are" is never above the pinned call (Sample.Focus.shown_stack).
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
  *
  *               | automatic (Fill_gap)         | the user's (Explicit)
  *   ------------+------------------------------+--------------------------
- *   set by      | an edit, for the caret's     | adding or focusing a
- *               | line; Auto Probe, for the    | probe, showing a hidden
- *               | lines it adds; a focus that  | one again, Step into
- *               | ended                        |
- *   ends by     | the first finished run that  | the first samples of one
- *               | had its probes: that moves   | of its probes, finished
- *               | the focus into a gap, or     | run or not: they take the
- *               | finds none, or no samples    | focus
- *   also ends   | under a pin; when none of    | when none of its probes is
- *               | its probes is left; when     | left; when another
- *               | another request replaces it  | explicit one replaces it
+ *   set by      | an edit, for the line edited;| adding or focusing a
+ *               | Auto Probe, for the lines it | probe, showing a hidden
+ *               | adds; a focus that ended,    | one again
+ *               | for the caret's line         |
+ *   asks for    | its lines in order, chosen when it is set, the caret's
+ *               | first. Moving the caret later changes nothing.
+ *   met by      | a finished run: its first    | any run, finished or
+ *               | line with samples takes the  | stopped: its first line
+ *               | focus if it is a gap (⊖), or | with samples takes the
+ *               | if there is no focus         | focus
+ *   ends unmet  | with the first finished run that had all its probes; when
+ *               | none of them is left; when the user moves the focus by hand
+ *   a pin       | ends it, and none is set     | limits it to the samples
+ *               |                              | that the pin shows
+ *   replaced by | either kind                  | an explicit one only
  *
  * A run counts only if it is of the program as it now is (Dynamics.run): not
  * one that is running or is yet to start, nor in the pass of an edit, whose
  * samples are from before it. One that stopped is not finished: a sample
- * missing from it says nothing. Undo restores the editor's whole state, so
- * the focus comes back with the text. */
+ * missing from it says nothing.
+ *
+ * Undo and redo are no edits: they restore the editor's whole state, so the
+ * focus, the pin and a request still waiting are those of that state. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
