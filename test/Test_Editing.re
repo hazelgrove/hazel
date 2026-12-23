@@ -3343,6 +3343,23 @@ let rec find_tiles_by_label =
     seg,
   );
 
+/* The one `?` in the text, typed left to right, is molded at this sort. */
+let test_hole_sort = (~name, ~text, ~sort: Sort.t): test_case(_) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = string_to_ltr_actions(text) |> perform(Zipper.init());
+      check(
+        list(string),
+        "sorts of the holes",
+        [Sort.show(sort)],
+        find_tiles_by_label(["?"], Zipper.zip(z))
+        |> List.map(~f=(t: Tile.t) => Sort.show(Tile.mold(t).out)),
+      );
+    },
+  );
+
 let remold_sort_tests = [
   /* BUG: Type `1:(Int)`, place caret inside parens at `1:(Int|)`,
    * press space. The parentheses should remain molded as Typ (they
@@ -3373,6 +3390,23 @@ let remold_sort_tests = [
         )
       };
     },
+  ),
+  /* A hole has the sort of the place it is typed in, or the code view colors
+     it as a piece of the wrong sort. */
+  test_hole_sort(
+    ~name="A hole typed as a module item is a module item",
+    ~text="{ let x = 1; ? }",
+    ~sort=Mod,
+  ),
+  test_hole_sort(
+    ~name="A hole typed as a signature item is a signature item",
+    ~text="let m : { ? } = { let x = 1 } in m",
+    ~sort=Sig,
+  ),
+  test_hole_sort(
+    ~name="A hole typed as a module's name is a module name",
+    ~text="module ? = { let x = 1 } in 1",
+    ~sort=MPat,
   ),
   /* Baseline: the same program without the space edit should have Typ parens. */
   test_case(
