@@ -318,12 +318,12 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
    both everywhere else, as far down as [limit] triples of small types go. */
 let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
-  let ctx =
-    List.fold([0, 1], ~init=ctx, ~f=(ctx, i) =>
-      Typ.bind_apart(ctx, Var(placeholder(i)) |> TPat.temp)
-    );
+  let ctx = ref(ctx);
+  let next_id = ref(0);
   let expose = ty =>
-    Typ.unfold_recursive(ctx, ty) |> Option.value(~default=ty) |> Typ.term_of;
+    Typ.unfold_recursive(ctx^, ty)
+    |> Option.value(~default=ty)
+    |> Typ.term_of;
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -391,12 +391,12 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
          }
        );
   };
-  /* The body, with its variables by their place. */
-  let by_place = (tp, body) => {
+  /* The body, with its variables by their place from [base]. */
+  let by_place = (~base, tp, body) => {
     let binders = TPat.binders_of(tp);
     Typ.subst_many(
       List.mapi(binders, ~f=(i, _): Typ.t =>
-        Var(placeholder(i)) |> Typ.temp
+        Var(placeholder(base + i)) |> Typ.temp
       ),
       binders,
       body,
@@ -405,7 +405,17 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
     let any = TPat.binds_any_number;
     let count = tp => List.length(TPat.binders_of(tp));
-    add(by_place(tpl, l), by_place(tpr, r), by_place(tpm, m));
+    let base = next_id^;
+    let n = max(max(count(tpl), count(tpr)), count(tpm));
+    next_id := base + n;
+    for (i in 0 to n - 1) {
+      ctx := Typ.bind_apart(ctx^, Var(placeholder(base + i)) |> TPat.temp);
+    };
+    add(
+      by_place(~base, tpl, l),
+      by_place(~base, tpr, r),
+      by_place(~base, tpm, m),
+    );
     Bool.equal(any(tpm), any(tpl) && any(tpr))
     && (any(tpl) || count(tpm) == count(tpl))
     && (any(tpr) || count(tpm) == count(tpr));
@@ -1471,6 +1481,28 @@ let tests = (
         let _ = Typ.is_consistent(ctx, left, right);
         let work = TypWalk.work^ - before;
         check(bool, "bounded work", true, work <= 40_000);
+      },
+    ),
+    test_case(
+      "is_meet distinguishes nested poly binders",
+      `Quick,
+      () => {
+        let (ctx, original, swapped) =
+          pair_of(
+            "let x : (poly p -> [poly q -> (p, q)], poly p -> [poly q -> (q, p)]) = ? in 0",
+          );
+        check(
+          bool,
+          "same",
+          true,
+          is_meet(ctx, original, original, original),
+        );
+        check(
+          bool,
+          "swapped",
+          false,
+          is_meet(ctx, original, original, swapped),
+        );
       },
     ),
     /* The arguments double at each step. This is to end, whatever the answer. */
