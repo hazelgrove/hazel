@@ -1,0 +1,1300 @@
+open Haz3lcore;
+open Language;
+
+/* Code typed in any order reads like the same text read whole. A random
+   program is cut at one or two places, and the pieces are typed or pasted in
+   any order, each where it belongs; then one character is deleted and typed
+   again. After both, the segment and the term must be those of the text read
+   from left to right. */
+
+/* --- Programs --- */
+
+/* What a program is made of, by the sort of its place, so that a
+   counterexample shrinks to a smaller program of the same kind. */
+type kind =
+  | E
+  | P
+  | T
+  | TP
+  | M
+  | S
+  | DE
+  | DT
+  | DP
+  /* Of a `case`, which has it for the known exceptions only. */
+  | Rule;
+
+type tree =
+  | Node(kind, list(part))
+and part =
+  | Text(string)
+  | Sub(tree);
+
+let rec text_of = (Node(_, parts): tree): string =>
+  String.concat(
+    List.map(
+      parts,
+      ~f=
+        fun
+        | Text(s) => s
+        | Sub(t) => text_of(t),
+    ),
+  );
+
+let leaves =
+  fun
+  | E => ["a", "1"]
+  | P => ["x", "_", "1"]
+  | T => ["Int", "a", "?"]
+  | TP => ["t"]
+  | M => ["1", "let x = 1"]
+  | S => ["let x : Int", "type t = Int"]
+  | DE => ["a", "1"]
+  | DT => ["a", "1"]
+  | DP => ["x"]
+  | Rule => [];
+
+/* `%e` and the like stand for a part of that kind. */
+let forms =
+  fun
+  | E => [
+      "(%e)",
+      "(%e, %e)",
+      "[%e, %e]",
+      "%e + %e",
+      "%e - %e",
+      "%e * %e",
+      "- %e",
+      "%e > %e",
+      "%e::%e",
+      "%e; %e",
+      "f(%e)",
+      "f @< %t >",
+      "%e : %t",
+      "if %e then %e else %e",
+      "let %p = %e in %e",
+      "type %q = %t in %e",
+      "fun %p -> %e",
+      "fix %p -> %e",
+      "typfun %q -> %e",
+      "case %e | %p => %e end",
+      "case %e | %p => %e | %p => %e end",
+      "test %e end",
+      /* A part between the two would lose its own `test` to the `hint`. */
+      "hint a test %e end",
+      "{%m}",
+      "{%m; %m}",
+      "module M = {%m} in %e",
+      "use %t in %e",
+      "of_alfa_exp %d end",
+      "of_alfa_typ %u end",
+      "of_alfa_pat %v end",
+    ]
+  | P => ["(%p)", "(%p, %p)", "[%p, %p]", "%p::%p", "%p : %t", "A(%p)"]
+  | T => [
+      "(%t)",
+      "(%t, %t)",
+      "[%t]",
+      "%t -> %t",
+      "+ A(%t) + B",
+      "rec %q -> %t",
+      "poly %q -> %t",
+      "{%s}",
+      "{%s; %s}",
+    ]
+  | TP => []
+  | M => ["let %p = %e", "type %q = %t", "module M = {%m}", "%e"]
+  | S => ["let %p : %t", "type %q = %t"]
+  | DE => [
+      "(%d)",
+      "%d + %d",
+      /* Not `%d`, which can end in a type that takes the parens. */
+      "a (%d)",
+      "fun %v -> %d",
+      "fix %v -> %d",
+      "let %v = %d in %d",
+      "if %d then %d else %d",
+      "%d : %u",
+      "case %d | L(x) => %d | R(y) => %d end",
+    ]
+  | DT => ["(%u)", "%u -> %u", "%u + %u", "%u * %u", "rec a -> %u"]
+  | DP => ["(%v, %v)", "%v : %u"]
+  | Rule => [];
+
+let kind_of_letter =
+  fun
+  | 'e' => E
+  | 'p' => P
+  | 't' => T
+  | 'q' => TP
+  | 'm' => M
+  | 's' => S
+  | 'd' => DE
+  | 'u' => DT
+  | 'v' => DP
+  | c => failwith("kind_of_letter: " ++ String.of_char(c));
+
+let gen_tree: (kind, int) => QCheck.Gen.t(tree) = {
+  open QCheck.Gen;
+  let rec go = (kind, size): t(tree) => {
+    let leaf = oneof_list(leaves(kind)) >|= (s => Node(kind, [Text(s)]));
+    switch (forms(kind)) {
+    | [] => leaf
+    | forms when size > 0 =>
+      let* form = oneof_list(forms);
+      switch (String.split(form, ~on='%')) {
+      | [] => leaf
+      | [first, ...rest] =>
+        let size = (size - 1) / Int.max(1, List.length(rest));
+        let+ parts =
+          rest
+          |> List.map(~f=s =>
+               go(kind_of_letter(s.[0]), size)
+               >|= (t => [Sub(t), Text(String.drop_prefix(s, 1))])
+             )
+          |> flatten_list;
+        Node(kind, [Text(first), ...List.concat(parts)]);
+      };
+    | _ => leaf
+    };
+  };
+  go;
+};
+
+/* --- Typing --- */
+
+let settings = CoreSettings.on;
+let syntax = lazy(CachedSyntax.init(Zipper.init()));
+
+let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (
+    Perform.go(
+      ~settings,
+      ~statics=CachedStatics.empty,
+      ~syntax=Lazy.force(syntax),
+      ~root=Exp,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    )
+  ) {
+  | Ok(z) => z
+  | Error(_) => z
+  };
+
+let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+
+/* How many characters of the text are left of the caret. A space typed inside a
+   token is held back while a hole keeps the two halves apart. */
+let offset = (z: Zipper.t): int => {
+  let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
+    pre
+    @ [
+      Piece.Tile({
+        id: a.id,
+        form: a.form,
+        sort: a.sort,
+        shards: fst(a.shards),
+        children: fst(a.children),
+      }),
+    ];
+  let whole =
+    List.map(~f=left_of, z.relatives.ancestors)
+    @ [fst(z.relatives.siblings)]
+    |> List.concat;
+  let held_back =
+    List.count(Segment.holes(whole), ~f=g => Grout.owes_space(g.id));
+  let inner =
+    switch (z.caret) {
+    | Outer => 0
+    | Inner(n) => n + 1
+    };
+  String.length(print(whole)) + held_back + inner;
+};
+
+/* To the left of any hole there: what is typed next then joins the token
+   before it. */
+let rec move_to = (~tries=1000, target, z) => {
+  let step = d => perform(z, Move(Local(d, ByChar)));
+  let after_hole =
+    switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
+    | (Outer, Some(Grout(g))) => !Grout.owes_space(g.id)
+    | (Outer, Some(Tile(_) | Secondary(_) | Projector(_)) | None)
+    | (Inner(_), _) => false
+    };
+  if (tries == 0) {
+    z;
+  } else if (offset(z) < target) {
+    move_to(~tries=tries - 1, target, step(Right));
+  } else if (offset(z) > target || after_hole) {
+    move_to(~tries=tries - 1, target, step(Left));
+  } else {
+    z;
+  };
+};
+
+type entry =
+  | Typed
+  | Pasted;
+
+let enter = (entry, z, piece) =>
+  switch (entry) {
+  | _ when String.is_empty(piece) => z
+  | Pasted => perform(z, Paste(piece))
+  | Typed =>
+    String.fold(piece, ~init=z, ~f=(z, c) =>
+      perform(z, Insert(String.of_char(c)))
+    )
+  };
+
+/* --- Cases --- */
+
+type case = {
+  tree,
+  /* As fractions of the text, in thousandths, so that they keep their place
+     when it shrinks. */
+  cuts: list(int),
+  /* The pieces in the order they are entered, by any total order. */
+  ranks: list(int),
+  entry,
+  retyped: int,
+};
+
+let at = (text, thousandths) => String.length(text) * thousandths / 1000;
+
+/* From left to right, each with its rank. */
+let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
+  let text = text_of(tree);
+  let cuts = List.map(cuts, ~f=at(text)) |> List.sort(~compare=Int.compare);
+  let stops = cuts @ [String.length(text)];
+  let starts = [0, ...cuts];
+  List.map2_exn(starts, stops, ~f=(start, stop) =>
+    String.sub(text, ~pos=start, ~len=stop - start)
+  )
+  |> List.zip_exn(List.take(ranks, List.length(stops)));
+};
+
+let entered = (case: case): Zipper.t => {
+  let pieces = pieces(case);
+  List.sort(pieces, ~compare=((r, _), (r', _)) => Int.compare(r, r'))
+  |> List.fold(
+       ~init=Zipper.init(),
+       ~f=(z, (rank, piece)) => {
+         let before =
+           List.take_while(pieces, ~f=((r, _)) => r != rank)
+           |> List.filter(~f=((r, _)) => r < rank)
+           |> List.sum((module Int), ~f=((_, p)) => String.length(p));
+         enter(case.entry, move_to(before, z), piece);
+       },
+     );
+};
+
+let show_case = (case: case): string => {
+  let pieces = pieces(case);
+  let list = (~sep, f) => String.concat(~sep, List.map(pieces, ~f));
+  Printf.sprintf(
+    "%s, %s as %s, then character %d retyped",
+    list(~sep=" ~ ", ((_, p)) => "\"" ++ p ++ "\""),
+    switch (case.entry) {
+    | Typed => "typed"
+    | Pasted => "pasted"
+    },
+    list(~sep=",", ((r, _)) => Int.to_string(r + 1)),
+    at(text_of(case.tree), case.retyped),
+  );
+};
+
+type difference =
+  | In_text
+  | In_segment
+  | In_term
+  | Raised(string);
+
+let read_whole = text =>
+  Option.value_exn(Parser.to_segment(text, ~root=Exp));
+
+/* The segment with ids that depend only on where each first occurs, so that the
+   terms of equal segments have the same ones. */
+let canonical_ids = (seg: Segment.t): Segment.t => {
+  let ids = ref(Id.Map.empty);
+  let canonical = id =>
+    switch (Id.Map.find(ids^, id)) {
+    | Some(id) => id
+    | None =>
+      let id' =
+        Id.derive(~salt=Int.to_string(Id.Map.length(ids^)), Id.invalid);
+      ids := Id.Map.set(ids^, ~key=id, ~data=id');
+      id';
+    };
+  let rec go = seg => List.map(~f=go_piece, seg)
+  and go_piece = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Tile(t) =>
+      let id = canonical(t.id);
+      Tile({
+        ...t,
+        id,
+        children: List.map(~f=go, t.children),
+      });
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: canonical(g.id),
+      })
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: canonical(w.id),
+      })
+    | Projector(_) => p
+    };
+  go(seg);
+};
+
+/* Where a hole stands among spaces is not part of what was typed. */
+let rec holes_first = (seg: Segment.t): Segment.t => {
+  let is_token = (p: Piece.t) => !Segment.skip_secondary_and_grout(p);
+  List.group(seg, ~break=(p, q) => is_token(p) || is_token(q))
+  |> List.concat_map(~f=run => {
+       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
+       holes
+       @ List.map(rest, ~f=(p: Piece.t) =>
+           switch (p) {
+           | Tile(t) =>
+             Piece.Tile({
+               ...t,
+               children: List.map(t.children, ~f=holes_first),
+             })
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => p
+           }
+         );
+     });
+};
+
+let difference = (text, read: Segment.t, z: Zipper.t): option(difference) => {
+  let read = holes_first(read);
+  let seg = holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  if (!String.equal(print(seg), text)) {
+    Some(In_text);
+  } else if (!EditingPrelude.equal_segment(read, seg)) {
+    Some(In_segment);
+  } else {
+    let term = seg =>
+      MakeTerm.from_zip_for_sem(Zipper.unzip(canonical_ids(seg)), ~root=Exp).
+        term;
+    Exp.fast_equal(term(read), term(seg)) ? None : Some(In_term);
+  };
+};
+
+type stage =
+  | Entering
+  | Retyping;
+
+let check = (case: case): option((stage, difference)) => {
+  let text = text_of(case.tree);
+  let read = read_whole(text);
+  switch (entered(case)) {
+  | exception e => Some((Entering, Raised(Exn.to_string(e))))
+  | z =>
+    switch (difference(text, read, z)) {
+    | Some(d) => Some((Entering, d))
+    | None =>
+      let i = at(text, case.retyped);
+      if (i >= String.length(text)) {
+        None;
+      } else {
+        switch (
+          z
+          |> move_to(i + 1)
+          |> perform(_, Destruct(Local(Left, ByChar)))
+          |> perform(_, Insert(String.of_char(text.[i])))
+          |> difference(text, read)
+        ) {
+        | exception e => Some((Retyping, Raised(Exn.to_string(e))))
+        | Some(d) => Some((Retyping, d))
+        | None => None
+        };
+      };
+    }
+  };
+};
+
+/* --- Known exceptions --- */
+
+/* A word or symbol of a form: its text, and where it starts. */
+type token = {
+  word: string,
+  start: int,
+  /* When it was entered, and since when it is there to stay: the rank of the
+     piece, then the place of the character that was entered then. */
+  first: (int, int),
+  since: (int, int),
+};
+
+type form = {
+  kind,
+  /* Its own, without those of its parts. */
+  tokens: list(token),
+  /* What stands before it and decides which forms there are in its place: the
+     `{` of a module's items, the `:` before a type, the `type` and `=`. */
+  deciders: list(token),
+};
+
+let words_in = (words, tokens) =>
+  List.filter(tokens, ~f=({ word, _ }: token) =>
+    List.mem(words, word, ~equal=String.equal)
+  );
+
+/* When the character at `i` is entered: the rank of its piece, then its place
+   in it. */
+let entered_at = (case: case, i: int): (int, int) => {
+  let rec go = (start, pieces) =>
+    switch (pieces) {
+    | [] => failwith("entered_at: past the end of the text")
+    | [(rank, piece), ...pieces] =>
+      let stop = start + String.length(piece);
+      i < stop ? (rank, i) : go(stop, pieces);
+    };
+  go(0, pieces(case));
+};
+
+let is_word = c => Char.is_alphanum(c) || Char.equal(c, '_');
+let is_symbol = c => String.mem("+-*:=<>|@", c);
+
+/* A token is there once all its characters are, and while no neighbor makes
+   another token of it, as the `f` of `casef(1)` does until a space comes
+   between. */
+let token = (case: case, word, start): token => {
+  let text = text_of(case.tree);
+  let times = Array.init(String.length(text), ~f=entered_at(case));
+  let stop = start + String.length(word);
+  let joins = (c, d) =>
+    is_word(c)
+      ? is_word(d)
+      : List.for_all([c, d], ~f=c =>
+          !is_word(c) && !Char.is_whitespace(c) && !String.mem("()[]{}", c)
+        );
+  let whole_at = time => {
+    let there = i => Poly.(times[i] <= time);
+    let rec free = (i, d) =>
+      i < 0
+      || i >= String.length(text)
+      || (
+        there(i)
+          ? !joins(text.[i], word.[d < 0 ? 0 : String.length(word) - 1])
+          : free(i + d, d)
+      );
+    List.for_all(List.range(start, stop), ~f=there)
+    && free(start - 1, -1)
+    && free(stop, 1);
+  };
+  let letters =
+    List.range(start, stop)
+    |> List.map(~f=i => times[i])
+    |> List.sort(~compare=Poly.compare);
+  let own = List.last_exn(letters);
+  let whole =
+    Array.to_list(times)
+    |> List.filter(~f=time => Poly.(time >= own))
+    |> List.sort(~compare=Poly.compare)
+    |> List.map(~f=time => (time, whole_at(time)));
+  {
+    word,
+    start,
+    /* When its letters are there, also inside another word: a keyword that is
+       set free is not read again. What is pasted with the start of one is not
+       there yet when it is read. */
+    first:
+      switch (case.entry) {
+      | Typed => own
+      | Pasted => List.hd_exn(letters)
+      },
+    /* Two symbols side by side, as in `:-`, are told apart by what they are. */
+    since:
+      List.take_while(List.rev(whole), ~f=snd)
+      |> List.last
+      |> Option.value_map(~default=own, ~f=fst),
+  };
+};
+/* A token that leaves and comes back counts as either. */
+let may_precede = (a: token, b: token): bool => Poly.(a.first < b.since);
+let precedes = (a: token, b: token): bool => Poly.(a.since < b.first);
+
+let forms_of = (case: case): list(form) => {
+  let words = (text, start): list(token) =>
+    String.split(text, ~on=' ')
+    |> List.folding_map(~init=start, ~f=(start, word) =>
+         (start + String.length(word) + 1, (word, start))
+       )
+    |> List.filter(~f=((word, _)) => !String.is_empty(word))
+    |> List.map(~f=((word, start)) => token(case, word, start));
+  let rec go = (~deciders, start, Node(kind, parts): tree) => {
+    let (_, tokens, inner) =
+      List.fold(
+        parts, ~init=(start, [], []), ~f=((start, tokens, inner), part) =>
+        switch (part) {
+        | Text(s) => (
+            start + String.length(s),
+            tokens @ words(s, start),
+            inner,
+          )
+        | Sub(t) =>
+          let before =
+            switch (parts, tokens) {
+            /* An item is one because of the brace and of a complete one before.
+               The left part of an operator can end in an open form, which then
+               has the right one inside it: `type t = Int in a > b`. */
+            | (_, [{ word: "{", _ }, ..._])
+            | ([Text(""), ..._], _) =>
+              tokens @ List.concat_map(inner, ~f=form => form.tokens)
+            | _ => tokens
+            };
+          (
+            start + String.length(text_of(t)),
+            tokens,
+            inner @ go(~deciders=before @ deciders, start, t),
+          );
+        }
+      );
+    let form = (kind, tokens, deciders) => {
+      kind,
+      tokens,
+      deciders,
+    };
+    let (rules, own) =
+      switch (tokens) {
+      | [{ word: "case", _ } as case, ...rest] =>
+        let (rules, last) = List.split_n(rest, List.length(rest) - 1);
+        (
+          words_in(["|", "=>"], rules)
+          |> List.chunks_of(~length=2)
+          |> List.map(~f=rule => form(Rule, rule, [case])),
+          [case, ...last],
+        );
+      | _ => ([], tokens)
+      };
+    let own =
+      switch (own) {
+      | [{ word: "f", _ }, ...own] => own
+      | _ => own
+      };
+    [form(kind, own, deciders), ...rules] @ inner;
+  };
+  go(~deciders=[], 0, case.tree);
+};
+
+/* 2888/F18: which form a token belongs to is chosen when it is typed, by what
+   is before it then, and not again. */
+let chosen_when_typed = (case: case): bool =>
+  List.exists(
+    forms_of(case),
+    ~f=({ kind, tokens, deciders }) => {
+      let (chosen, deciders) =
+        switch (kind) {
+        | T
+        | DT => (words_in(["rec", "poly"], tokens), deciders)
+        | M
+        | S => (words_in(["let", "type", "module"], tokens), deciders)
+        | Rule => (words_in(["|"], tokens), deciders)
+        | E
+        | DE =>
+          switch (tokens) {
+          | [{ word: "hint", _ } as t, ...rest] => (
+              words_in(["test"], rest),
+              [t],
+            )
+          | _ => ([], [])
+          }
+        | P
+        | TP
+        | DP => ([], [])
+        };
+      List.exists(chosen, ~f=c =>
+        List.exists(deciders, ~f=d => may_precede(c, d))
+      );
+    },
+  );
+
+/* A form still missing a delimiter takes the like one of another form, or a
+   later operator like it (a type's `->`), and keeps it: complete forms stay as
+   they are. If the other form is open already, the inner one hands it back when
+   its own is typed, but not where that is read as something else inside the
+   form: an `end` as a variable, a `|` as no rule's. */
+let delimiter_taken = (case: case): bool => {
+  let forms = forms_of(case);
+  let rule_between = (a: token, b: token) =>
+    List.exists(forms, ~f=({ kind, tokens, _ }) =>
+      Poly.equal(kind, Rule)
+      && List.exists(tokens, ~f=t => a.start < t.start && t.start < b.start)
+    );
+  /* Each form's `own` delimiter, and a like one `t` of the form that `owner`
+     opens. */
+  let takes = (~opener, ~own, ~owner, ~t) => {
+    let owner_open = precedes(owner, opener) || precedes(owner, t);
+    if (t.start == own.start || t.start < opener.start) {
+      false;
+    } else if (t.start < own.start) {
+      /* Unless it is complete by then. */
+      !owner_open && !(precedes(own, t) && precedes(opener, t));
+    } else {
+      may_precede(t, own)
+      && (
+        !owner_open
+        || owner.start == t.start
+        || Char.is_alpha(t.word.[0])
+        || rule_between(own, t)
+      );
+    };
+  };
+  List.exists(forms, ~f=taker =>
+    switch (taker.tokens) {
+    | [] => false
+    | [opener, ...rest] =>
+      List.exists(rest, ~f=own =>
+        List.exists(forms, ~f=({ tokens, _ }) =>
+          switch (tokens) {
+          | [] => false
+          | [owner, ..._] =>
+            List.exists(words_in([own.word], tokens), ~f=t =>
+              takes(~opener, ~own, ~owner, ~t)
+            )
+          }
+        )
+      )
+    }
+  );
+};
+
+/* A symbol typed against a delimiter makes another token of it, as `,=` of the
+   `=` in `let (x,= 1`. Once they are apart again the form that lost it does not
+   look for it. */
+let delimiter_joined_for_a_while = (case: case): bool =>
+  Poly.equal(case.entry, Typed)
+  && List.exists(forms_of(case), ~f=({ tokens, _ }) =>
+       List.exists(List.drop(tokens, 1), ~f=t =>
+         is_symbol(t.word.[0]) && Poly.(t.first < t.since)
+       )
+     );
+
+/* When a delimiter is deleted, the operator like it after it takes its place,
+   as the second `>` in `f @< Int > > a`. */
+let delimiter_taken_when_deleted = (case: case): bool => {
+  let i = at(text_of(case.tree), case.retyped);
+  let forms = forms_of(case);
+  let is_operator = (own: token, { tokens, _ }) =>
+    switch (tokens) {
+    | [t] => t.start > own.start && String.equal(t.word, own.word)
+    | _ => false
+    };
+  List.exists(forms, ~f=({ tokens, _ }) =>
+    List.exists(List.drop(tokens, 1), ~f=own =>
+      own.start <= i
+      && i < own.start
+      + String.length(own.word)
+      && List.exists(forms, ~f=is_operator(own))
+    )
+  );
+};
+
+/* Where two pieces meet inside a token, the right one entered first. */
+let split_tokens = (case: case): list((string, string)) =>
+  List.concat_map(forms_of(case), ~f=({ tokens, _ }) =>
+    List.concat_map(tokens, ~f=({ word, start, _ }: token) =>
+      List.range(1, String.length(word))
+      |> List.filter(~f=i =>
+           Poly.(
+             fst(entered_at(case, start + i))
+             < fst(entered_at(case, start + i - 1))
+           )
+         )
+      |> List.map(~f=i =>
+           (String.prefix(word, i), String.drop_prefix(word, i))
+         )
+    )
+  );
+
+/* `typ` typed before a complete `fun` form is not joined with it, as that
+   would take the form apart. */
+let keyword_before_form = (case: case): bool =>
+  List.exists(split_tokens(case), ~f=((_, right)) =>
+    String.equal(right, "fun")
+  );
+
+/* The halves of a token are not joined across the hole that stands between
+   them: the `-` and `>` of an arrow are operators until then, and so is what
+   comes before the `I` in ` : I` pasted before `nt`. */
+let halves_across_a_hole = (case: case): bool =>
+  List.exists(split_tokens(case), ~f=((left, right)) =>
+    !Char.is_alpha(right.[0])
+    || Poly.equal(case.entry, Pasted)
+    && List.exists(pieces(case), ~f=((_, piece)) =>
+         String.chop_suffix(piece, ~suffix=left)
+         |> Option.exists(
+              ~f=String.exists(~f=c => is_symbol(c) || Char.equal(c, '?')),
+            )
+       )
+  );
+
+/* A space typed between two symbols that make a longer one is held back while a
+   hole stands there, and it does if an operand is missing: the text then has
+   no space, as in `a :+ A`. */
+let space_in_a_symbol = (case: case): bool => {
+  let text = text_of(case.tree);
+  List.exists(List.range(1, String.length(text) - 1), ~f=i =>
+    Char.equal(text.[i], ' ')
+    && is_symbol(text.[i - 1])
+    && List.range(i + 1, String.length(text))
+    |> List.find(~f=j =>
+         fst(entered_at(case, j)) < fst(entered_at(case, i))
+       )
+    |> Option.exists(~f=j => is_symbol(text.[j]))
+  );
+};
+
+/* An operator typed against the word after it splits the two, as `1:end`, with a
+   hole between them; a second symbol then stands behind the hole. */
+let operator_against_a_word = (case: case): bool => {
+  let text = text_of(case.tree);
+  let entered_at = entered_at(case);
+  List.exists(
+    forms_of(case),
+    ~f=({ tokens, _ }) => {
+      let is_split = ({ word, start, _ }: token) =>
+        String.length(word) == 2
+        && !Char.is_alpha(word.[0])
+        && start > 0
+        && is_word(text.[start - 1])
+        && List.range(start + 1, String.length(text))
+        |> List.find(~f=i => Poly.(entered_at(i) < entered_at(start)))
+        |> Option.exists(~f=i => Char.is_alpha(text.[i]));
+      List.exists(tokens, ~f=is_split);
+    },
+  );
+};
+
+/* The fast parser that a paste tries first knows no derivations, and reads
+   their keywords as variables. */
+let derivation_pasted_in_part = (case: case): bool =>
+  Poly.equal(case.entry, Pasted)
+  && String.is_substring(text_of(case.tree), ~substring="of_alfa")
+  && List.count(pieces(case), ~f=((_, p)) => !String.is_empty(p)) > 1;
+
+/* What is pasted together with a `type t =`, but without its `in`, is read
+   before the place is known to be a type's. */
+let type_pasted_in_part = (case: case): bool => {
+  let count = (piece, pattern) =>
+    List.length(
+      String.substr_index_all(piece, ~may_overlap=false, ~pattern),
+    );
+  let pasted_with = (t: token, d: token) =>
+    d.start < t.start
+    && List.exists(pieces(case), ~f=((rank, piece)) =>
+         rank == fst(t.since) && count(piece, " t = ") > count(piece, " in")
+       );
+  Poly.equal(case.entry, Pasted)
+  && List.exists(forms_of(case), ~f=({ kind, tokens, deciders }) =>
+       (Poly.equal(kind, S) || Poly.equal(kind, T))
+       && List.exists(List.take(tokens, 1), ~f=t =>
+            List.exists(words_in(["type"], deciders), ~f=pasted_with(t))
+          )
+     );
+};
+
+/* `type t = a in 1` as a module's item is a definition with a stray `in`, or an
+   expression, or its `in` is a form's around it. */
+let definition_with_in_as_item = (case: case): bool => {
+  let rec has = (Node(kind, parts): tree) =>
+    List.exists(
+      parts,
+      ~f=
+        fun
+        | Text(_) => false
+        | Sub(Node(E, [Text(s), ..._])) when Poly.equal(kind, M) =>
+          List.exists(["let ", "type ", "module "], ~f=prefix =>
+            String.is_prefix(s, ~prefix)
+          )
+        | Sub(t) => has(t),
+    );
+  has(case.tree);
+};
+
+/* The first letter of a word joins what is after it for a moment: the `t` of
+   `test {t` typed before `ype t = 1`. The `type` takes a `=` that then stands
+   between the word and its own delimiter. */
+let keyword_for_a_moment = (case: case): bool => {
+  let text = text_of(case.tree);
+  let rank = i => fst(entered_at(case, i));
+  Poly.equal(case.entry, Typed)
+  && List.exists(split_tokens(case), ~f=((left, right)) =>
+       String.length(left) == 1
+       && List.exists(List.range(0, String.length(text) - 1), ~f=i =>
+            Char.equal(text.[i], left.[0])
+            && is_word(text.[i + 1])
+            && (i == 0 || !is_word(text.[i - 1]))
+            && List.range(i + 1, String.length(text))
+            |> List.find(~f=j => rank(j) < rank(i))
+            |> Option.exists(~f=j =>
+                 String.is_prefix(String.drop_prefix(text, j), ~prefix=right)
+               )
+          )
+     );
+};
+
+/* Read as `::-` from left to right, and as two operators by the fast parser. */
+let symbols_run_together = (case: case): bool =>
+  Poly.equal(case.entry, Pasted)
+  && String.is_substring(text_of(case.tree), ~substring="::-");
+
+type exception_ = {
+  name: string,
+  covers: case => bool,
+  /* The smallest that differ. */
+  examples: list(case),
+};
+
+let node = (kind, form, parts): tree => {
+  let texts =
+    switch (String.split(form, ~on='%')) {
+    | [first, ...rest] => [
+        first,
+        ...List.map(rest, ~f=String.drop_prefix(_, 1)),
+      ]
+    | [] => []
+    };
+  Node(
+    kind,
+    List.mapi(texts, ~f=(i, text) =>
+      i == 0
+        ? [Text(text)] : [Sub(List.nth_exn(parts, i - 1)), Text(text)]
+    )
+    |> List.concat,
+  );
+};
+let leaf = (kind, text) => Node(kind, [Text(text)]);
+
+/* `ranks` are the pieces' places in the order of entering, from 1. */
+let example = (~entry=Typed, ~retyped=0, tree, pieces, ranks): case => {
+  let n = String.length(text_of(tree));
+  assert(String.equal(text_of(tree), String.concat(pieces)));
+  let thousandths = i => (i * 1000 + n - 1) / n;
+  {
+    tree,
+    cuts:
+      List.drop_last_exn(pieces)
+      |> List.folding_map(
+           ~init=0,
+           ~f=(start, piece) => {
+             let stop = start + String.length(piece);
+             (stop, thousandths(stop));
+           },
+         ),
+    ranks: List.map(ranks, ~f=r => r - 1),
+    entry,
+    retyped: thousandths(retyped),
+  };
+};
+
+let known_exceptions: list(exception_) = [
+  {
+    name: "chosen when typed (2888/F18)",
+    covers: chosen_when_typed,
+    examples: [
+      example(
+        node(
+          E,
+          "case %e | %p => %e end",
+          [leaf(E, "a"), leaf(P, "b"), leaf(E, "c")],
+        ),
+        ["case ", "a | b => c end"],
+        [2, 1],
+      ),
+      example(
+        node(E, "hint 1 test %e end", [leaf(E, "2")]),
+        ["hint ", "1 test 2 end"],
+        [2, 1],
+      ),
+      example(
+        node(
+          E,
+          "of_alfa_typ %u end",
+          [node(DT, "rec a -> %u", [leaf(DT, "a + 1")])],
+        ),
+        ["of_alfa_typ ", "rec a -> a + 1 end"],
+        [2, 1],
+      ),
+      example(
+        node(
+          E,
+          "%e : %t",
+          [
+            leaf(E, "1"),
+            node(
+              T,
+              "{ %s; %s }",
+              [leaf(S, "let x : Int"), leaf(S, "type T = Int -> Int")],
+            ),
+          ],
+        ),
+        ["1 : ", "{ let x : Int; type T = Int -> Int }"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "a delimiter taken by another form",
+    covers: delimiter_taken,
+    examples: [
+      example(
+        node(E, "test %e end", [node(E, "test %e end", [leaf(E, "a")])]),
+        ["test test", " a end", " end"],
+        [1, 3, 2],
+      ),
+    ],
+  },
+  {
+    name: "a delimiter taken when one is deleted",
+    covers: delimiter_taken_when_deleted,
+    examples: [
+      example(
+        ~retyped=9,
+        node(
+          E,
+          "%e > %e",
+          [node(E, "f @< %t >", [leaf(T, "Int")]), leaf(E, "a")],
+        ),
+        ["", "f @< Int > > a"],
+        [1, 2],
+      ),
+    ],
+  },
+  {
+    name: "a delimiter joined with a symbol for a while",
+    covers: delimiter_joined_for_a_while,
+    examples: [
+      example(
+        node(
+          E,
+          "let %p = %e in %e",
+          [
+            node(P, "(%p, %p)", [leaf(P, "x"), leaf(P, "x")]),
+            leaf(E, "a"),
+            leaf(E, "a"),
+          ],
+        ),
+        ["let (x, x) ", "= a in a"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "the start of a keyword before a whole form",
+    covers: keyword_before_form,
+    examples: [
+      example(
+        node(E, "typfun %q -> %e", [leaf(TP, "t"), leaf(E, "1")]),
+        ["typ", "fun t -> 1"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "a word whose first letter makes a keyword for a moment",
+    covers: keyword_for_a_moment,
+    examples: [
+      example(
+        node(
+          E,
+          "test %e end",
+          [
+            node(
+              E,
+              "{%m}",
+              [node(M, "type %q = %t", [leaf(TP, "t"), leaf(T, "?")])],
+            ),
+          ],
+        ),
+        ["test {", "t", "ype t = ?} end"],
+        [2, 3, 1],
+      ),
+    ],
+  },
+  {
+    name: "the halves of a token across a hole",
+    covers: halves_across_a_hole,
+    examples: [
+      example(
+        node(E, "fix %p -> %e", [leaf(P, "_"), leaf(E, "1")]),
+        ["fix _ ", "-", "> 1"],
+        [3, 2, 1],
+      ),
+      example(
+        ~entry=Pasted,
+        node(E, "%e : %t", [leaf(E, "a"), leaf(T, "Int")]),
+        ["a ", ": I", "nt"],
+        [2, 3, 1],
+      ),
+    ],
+  },
+  {
+    name: "a space inside a longer symbol",
+    covers: space_in_a_symbol,
+    examples: [
+      example(
+        node(
+          E,
+          "%e : %t",
+          [leaf(E, "a"), node(T, "+ A(%t) + B", [leaf(T, "a")])],
+        ),
+        ["a : ", "+ A(a) + B"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "an operator typed against the word after it",
+    covers: operator_against_a_word,
+    examples: [
+      example(
+        node(
+          E,
+          "test %e end",
+          [node(E, "%e::%e", [leaf(E, "1"), leaf(E, "1")])],
+        ),
+        ["test 1::1 ", "end"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "a derivation pasted in part",
+    covers: derivation_pasted_in_part,
+    examples: [
+      example(
+        ~entry=Pasted,
+        node(E, "of_alfa_exp %d end", [leaf(DE, "a")]),
+        ["of_alfa_exp ", "a end"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "a type alias pasted in part",
+    covers: type_pasted_in_part,
+    examples: [
+      example(
+        ~entry=Pasted,
+        node(
+          E,
+          "type %q = %t in %e",
+          [
+            leaf(TP, "t"),
+            node(
+              T,
+              "{%s}",
+              [node(S, "let %p : %t", [leaf(P, "x"), leaf(T, "Int")])],
+            ),
+            leaf(E, "a"),
+          ],
+        ),
+        ["type t = {let", " x : Int} in a"],
+        [2, 1],
+      ),
+    ],
+  },
+  {
+    name: "a definition with an `in` as a module's item",
+    covers: definition_with_in_as_item,
+    examples: [
+      example(
+        ~entry=Pasted,
+        node(
+          E,
+          "{%m}",
+          [
+            node(
+              M,
+              "%e",
+              [
+                node(
+                  E,
+                  "type %q = %t in %e",
+                  [leaf(TP, "t"), leaf(T, "a"), leaf(E, "1")],
+                ),
+              ],
+            ),
+          ],
+        ),
+        ["", "{type t = a in 1}"],
+        [1, 2],
+      ),
+    ],
+  },
+  {
+    name: "symbols run together, pasted",
+    covers: symbols_run_together,
+    examples: [
+      example(
+        ~entry=Pasted,
+        node(
+          E,
+          "%e::%e",
+          [leaf(E, "a"), node(E, "- %e", [leaf(E, "b")])],
+        ),
+        ["", "a::- b"],
+        [1, 2],
+      ),
+    ],
+  },
+];
+
+let excused = (case: case): bool =>
+  List.exists(known_exceptions, ~f=({ covers, _ }) => covers(case));
+
+/* --- The check --- */
+
+let gen_case = (~size): QCheck.Gen.t(case) => {
+  open QCheck.Gen;
+  let* n = int_bound(size);
+  let* tree = gen_tree(E, n);
+  let* two = bool;
+  let* cuts = list_size(return(two ? 2 : 1), int_bound(1000));
+  let* ranks = shuffle_list(two ? [0, 1, 2] : [0, 1]);
+  let* typed = bool;
+  let+ retyped = int_bound(999);
+  {
+    tree,
+    cuts,
+    ranks,
+    entry: typed ? Typed : Pasted,
+    retyped,
+  };
+};
+
+/* One part replaced by a leaf, or by a smaller one of its own. */
+let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
+  let is_sub =
+    fun
+    | Sub(_) => true
+    | Text(_) => false;
+  let to_leaf =
+    List.exists(parts, ~f=is_sub)
+      ? List.take(leaves(kind), 1) |> List.map(~f=leaf(kind)) : [];
+  let to_part =
+    List.filter_map(
+      parts,
+      ~f=
+        fun
+        | Sub(Node(k, _) as t) when Poly.equal(k, kind) => Some(t)
+        | Sub(_)
+        | Text(_) => None,
+    );
+  let within =
+    List.concat_mapi(parts, ~f=(i, part) =>
+      switch (part) {
+      | Text(_) => []
+      | Sub(t) =>
+        List.map(shrink_tree(t), ~f=t =>
+          Node(kind, List.mapi(parts, ~f=(j, p) => i == j ? Sub(t) : p))
+        )
+      }
+    );
+  to_leaf @ to_part @ within;
+};
+
+let arb_case = (~size) =>
+  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
+    List.iter(shrink_tree(case.tree), ~f=tree =>
+      yield({
+        ...case,
+        tree,
+      })
+    )
+  );
+
+let any_order = (~count, ~size, ~name) =>
+  QCheck.Test.make(~count, ~name, arb_case(~size), case =>
+    excused(case) || Option.is_none(check(case))
+  );
+
+let example_case = ({ name, covers, examples }: exception_) =>
+  Alcotest.test_case(name, `Quick, () =>
+    List.iter(
+      examples,
+      ~f=example => {
+        let shown = show_case(example);
+        Alcotest.(check(bool))("covered: " ++ shown, true, covers(example));
+        Alcotest.(check(bool))(
+          "still differs, or strike it from the exceptions: " ++ shown,
+          true,
+          Option.is_some(check(example)),
+        );
+      },
+    )
+  );
+
+/* A piece typed last, in the middle. */
+let typed_last_case = pieces =>
+  Alcotest.test_case(
+    String.concat(~sep=" ~ ", pieces),
+    `Quick,
+    () => {
+      let case =
+        example(leaf(E, String.concat(pieces)), pieces, [1, 3, 2]);
+      Alcotest.(check(bool))(
+        show_case(case),
+        true,
+        Option.is_none(check(case)),
+      );
+    },
+  );
+
+let typed_last = [
+  /* The insertion completes a form beside the caret, and what is inside it
+     now was read for the place it had before. */
+  ["1 + ", "l", "et x = f(1) in x"],
+  ["1 + ", "l", "et x = (1, 2) in x"],
+  ["1 + ", "l", "et x = 1 : Int - 2 in x"],
+  ["1 + ", "t", "ype T = [Int] in 1"],
+  ["fun (", "a)", "x -> 1"],
+  ["1 : [", "Int]", "x"],
+  ["fun (a, ", "b)", "x -> a"],
+  /* An operator with no form in a derivation's brackets. */
+  ["of_alfa_typ (a", " > b", ") end"],
+  ["of_alfa_exp (a", " != b", ") end"],
+  ["of_alfa_pat (a", " > b", ") end"],
+  ["of_alfa_typ (1", " - 2", ") end"],
+  /* An expression between a signature's braces. */
+  ["1 : { ", "(9; 8)", " }"],
+  ["1 : { ", "if a then b else c", " }"],
+  /* A bracket's last half does not hide the form around it. */
+  ["", "test f(", "1) end"],
+  ["", "if a ", "then a else 1"],
+];
+
+let tests = [
+  ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
+  (
+    "Typing Order: Any Order",
+    [
+      QCheck_alcotest.to_alcotest(
+        any_order(~count=150, ~size=3, ~name="reads as the text read whole"),
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        any_order(
+          ~count=2000,
+          ~size=5,
+          ~name="reads as the text read whole, larger programs",
+        ),
+      ),
+    ],
+  ),
+  (
+    "Typing Order: Known Exceptions",
+    List.map(known_exceptions, ~f=example_case),
+  ),
+];
