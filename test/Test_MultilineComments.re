@@ -133,7 +133,7 @@ let tests = (
         Some(Zipper.unselect_and_zip(parse(original))),
         original,
       );
-      let cached = Parser.try_segment_paste(changed, parse(""), ~root=Exp);
+      let cached = Parser.try_segment_paste(changed, parse(""));
       check(
         bool,
         "different body must reparse",

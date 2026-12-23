@@ -47,13 +47,8 @@ let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
-type since =
-  | Same_code
-  | Edited(t);
-let settle_children:
-  (~since: since, Mold.t, list(int), list((t, option(Sort.t)))) => list(t);
-let with_known_sorts: Tile.t => list((t, option(Sort.t)));
-let reassemble: (~since: since, t) => t;
+let reassemble: t => t;
+let settle: (~was: t, t, Sort.t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;

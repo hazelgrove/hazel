@@ -4,8 +4,9 @@ open Haz3lcore;
 let parse = Test_Editing.parse_with_caret;
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  ProjectorPerform.newline_in_string(z, ~elaborated, ~root=Exp)
-  |> Option.value_exn;
+  let (projected, id, offset) =
+    ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  (Settle.go(~was=z, projected, ~root=Exp), id, offset);
 };
 let content = z =>
   switch (Zipper.generalized_neighbor(Right, z)) {
@@ -59,9 +60,9 @@ let join_roundtrip = (name, source) =>
                 position,
                 position,
                 direction,
-                ~root=Exp,
               )
-              |> Option.value_exn;
+              |> Option.value_exn
+              |> Settle.go(~was=projected, ~root=Exp);
             check(
               string,
               "source and caret restored",
@@ -198,12 +199,7 @@ let tests = (
               "conversion refused",
               true,
               Option.is_none(
-                ProjectorPerform.insert_text_in_string(
-                  z,
-                  text,
-                  ~elaborated,
-                  ~root=Exp,
-                ),
+                ProjectorPerform.insert_text_in_string(z, text, ~elaborated),
               ),
             );
           },
@@ -362,7 +358,7 @@ let tests = (
         );
         let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
         let (z, _, offset) =
-          ProjectorPerform.newline_in_string(z, ~elaborated, ~root=Exp)
+          ProjectorPerform.newline_in_string(z, ~elaborated)
           |> Option.value_exn;
         check(string, "text value", "ab\nef", content(z));
         check(int, "UTF-16 caret after newline", 3, offset);
