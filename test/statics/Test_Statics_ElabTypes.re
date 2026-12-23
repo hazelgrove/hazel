@@ -1,0 +1,674 @@
+/* What statics records as the type of an expression's elaboration
+   (`elab_syn_ty`) is the type the elaboration has.
+
+   STATEMENT. For each expression of a program, with a mark or without: the type
+   that its elaboration has by what is in it, read where evaluation reads it,
+   which knows no names, is the one recorded. If more was recorded, a value would
+   go on under a type that it was never cast to.
+
+   [type_of] below finds that type again. It takes nothing from statics but the
+   elaborated term: the type a constructor carries, that of a cast, and those of
+   variables from what they are bound to, as evaluation binds them. It expects
+   nothing of a term, as statics does, so nothing can be read into it. */
+
+open Language;
+open Test_Statics_TypeEquality;
+
+/* The type of a term; None where this does not say. */
+type found = option(Typ.t);
+
+/* What there is to say of a node: its type, or that its parts, of which it is to
+   be one type, are of these. */
+type said =
+  | Type(Typ.t)
+  | Types(list(Typ.t));
+
+let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+let temp = Typ.temp;
+
+let head = (ty: Typ.t): Typ.term =>
+  Typ.unfold_recursive(Ctx.empty, ty)
+  |> Option.value(~default=ty)
+  |> Typ.term_of;
+
+let agree = (a: Typ.t, b: Typ.t): bool =>
+  Typ.fast_equal(a, b)
+  || Typ.is_more_precise(Ctx.empty, a, b)
+  && Typ.is_more_precise(Ctx.empty, b, a);
+
+/* What the variables of a pattern are bound to, matched with a value of type
+   [ty], as Ascriptions and PatternMatch do. */
+let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
+  switch (p.term) {
+  | Var(x) => [(x, ty)]
+  | Asc(p, ty) => bound(p, Some(ty))
+  | Parens(p)
+  | Projector(_, p) => bound(p, ty)
+  | TupLabel(_, p) =>
+    let inner =
+      switch (Option.map(ty, ~f=Typ.term_of)) {
+      | Some(TupLabel(_, ty)) => Some(ty)
+      | _ => ty
+      };
+    bound(p, inner);
+  | Tuple(ps) =>
+    let tys =
+      switch (Option.map(ty, ~f=head)) {
+      | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
+        List.map(tys, ~f=Option.some)
+      | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
+      | _ => List.map(ps, ~f=_ => None)
+      };
+    List.concat(List.map2_exn(ps, tys, ~f=bound));
+  | ListLit(ps) => List.concat_map(ps, ~f=bound(_, element(ty)))
+  | Cons(p1, p2) => bound(p1, element(ty)) @ bound(p2, ty)
+  | Ap(fn, p) =>
+    let payload =
+      switch (Option.map(ty, ~f=head), Pat.ctr_name(fn)) {
+      | (Some(Sum(entries)), Some(c)) =>
+        Option.join(ConstructorMap.get_entry(c, entries))
+      | (Some(Unknown(_)), _) => Some(unknown)
+      | _ => None
+      };
+    bound(p, payload);
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | ExplicitNonlabel
+  | Atom(_)
+  | Constructor(_)
+  | Label(_) => []
+  }
+and element = (ty: found): found =>
+  switch (Option.map(ty, ~f=head)) {
+  | Some(List(ty)) => Some(ty)
+  | Some(Unknown(_)) => Some(unknown)
+  | _ => None
+  };
+
+/* [at]: told of each node and its type. */
+let rec type_of =
+        (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
+        : found => {
+  open Util.OptUtil.Syntax;
+  let go = type_of(~at, env);
+  /* The one type of all of these. */
+  let one = (tys: list(found)): found =>
+    switch (Option.all(tys)) {
+    | None
+    | Some([]) => None
+    | Some([ty, ...tys]) =>
+      if (List.for_all(tys, ~f=agree(ty))) {
+        Some(ty);
+      } else {
+        at(e, Types([ty, ...tys]));
+        None;
+      }
+    };
+  let ty: found =
+    switch (e.term) {
+    | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
+    | EmptyHole
+    | Undefined => Some(unknown)
+    | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
+    | Constructor(_, Some(Some(ty))) => Some(ty)
+    | Asc(e, ty) =>
+      ignore(go(e));
+      Some(ty);
+    | Parens(e)
+    | Projector(_, e) => go(e)
+    | Tuple(es) =>
+      let+ tys = Option.all(List.map(es, ~f=go));
+      Prod(tys) |> temp;
+    | TupLabel(l, e) =>
+      let* ty = go(e);
+      switch (l.term) {
+      | Label(name) => Some(TupLabel(Label(name) |> temp, ty) |> temp)
+      | _ => None
+      };
+    | ListLit([]) => Some(List(unknown) |> temp)
+    | ListLit(es) =>
+      let+ ty = one(List.map(es, ~f=go));
+      List(ty) |> temp;
+    | Cons(e1, e2) =>
+      let hd = go(e1);
+      let tl = go(e2);
+      let list = Option.map(hd, ~f=ty => List(ty) |> temp);
+      one([list, tl]);
+    | ListConcat(e1, e2) =>
+      let ty1 = go(e1);
+      let ty2 = go(e2);
+      one([ty1, ty2]);
+    | If(e0, e1, e2) =>
+      ignore(go(e0));
+      let ty1 = go(e1);
+      let ty2 = go(e2);
+      one([ty1, ty2]);
+    | Match(scrut, rules) =>
+      let scrut = go(scrut);
+      List.map(rules, ~f=((p, e)) =>
+        type_of(~at, bound(p, scrut) @ env, e)
+      )
+      |> one;
+    | Let(p, def, body) =>
+      let def = go(def);
+      type_of(~at, bound(p, def) @ env, body);
+    | FixF(p, def, _) =>
+      /* It is bound to itself, by a pattern that has its type written. */
+      let written =
+        switch (Pat.strip_wrappers(p).term) {
+        | Asc(_, ty) => Some(ty)
+        | _ => None
+        };
+      type_of(~at, bound(p, written) @ env, def);
+    | Fun(p, body, Some(ty), _) =>
+      let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
+      Arrow(ty, out) |> temp;
+    | TypFun(tp, body, _) =>
+      let+ ty = go(body);
+      Poly(tp, ty) |> temp;
+    | TypAp(fn, arg) =>
+      let* fn = go(fn);
+      switch (head(fn)) {
+      | Poly(tp, body) =>
+        let (binders, args) = DHExp.type_args(tp, arg);
+        Some(Typ.subst_many(args, binders, body));
+      | Unknown(_) => Some(unknown)
+      | _ => None
+      };
+    | Ap(_, fn, arg) =>
+      let arg_ty = go(arg);
+      let* fn_ty = go(fn);
+      switch (head(fn_ty)) {
+      /* What the parameter is taken to be. It can be more. */
+      | Arrow(ty_in, out) =>
+        switch (arg_ty) {
+        | Some(ty) when !Typ.is_more_precise(Ctx.empty, ty, ty_in) =>
+          at(e, Types([ty, ty_in]))
+        | Some(_)
+        | None => ()
+        };
+        Some(out);
+      | Unknown(_) => Some(unknown)
+      | _ => None
+      };
+    | Seq(e1, e2) =>
+      ignore(go(e1));
+      go(e2);
+    | BinOp(op, e1, e2) =>
+      ignore(go(e1));
+      ignore(go(e2));
+      switch (Operators.semantics_of_bin_op(op)) {
+      | Defined(_, _, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
+      | DefinedPoly(_) => Some(Atom(Bool) |> temp)
+      | Undefined(_) => None
+      };
+    | UnOp(op, e) =>
+      ignore(go(e));
+      switch (Operators.semantics_of_un_op(op)) {
+      | Defined(_, out, _) => Some(Atom(Atom.cls_of_kind(out)) |> temp)
+      | Undefined(_) => None
+      };
+    | Test(e)
+    | HintedTest(e, _) =>
+      ignore(go(e));
+      Some(Prod([]) |> temp);
+    | Closure(_, e)
+    | Filter(_, e) => go(e)
+    | _ => None
+    };
+  Option.iter(ty, ~f=ty => at(e, Type(ty)));
+  ty;
+};
+
+let text = (e: Exp.t): string =>
+  Haz3lcore.ExpToSegment.(
+    exp_to_segment(
+      ~settings={
+        ...
+          Settings.of_core(
+            ~inline=true,
+            ~fold_fn_bodies=`NoFold,
+            CoreSettings.off,
+          ),
+        show_ascriptions: true,
+      },
+      e,
+    )
+  )
+  |> EditingPrelude.print_seg;
+
+/* The expressions of a program whose elaboration does not have the type that
+   statics recorded, as text; without [exactly], or more. */
+let differing =
+    (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
+  let said = Hashtbl.create((module Id));
+  /* What is said first of a node is of its parts. */
+  let at = (e, says) =>
+    ignore(
+      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=says): [
+                                                           | `Duplicate
+                                                           | `Ok
+                                                         ],
+    );
+  let builtins =
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((name, None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    );
+  ignore(type_of(~at, builtins, elab): found);
+  let differences = ref([]);
+  Id.Map.iter(
+    ~f=
+      fun
+      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
+          let recorded = Typ.normalize(ctx, elab_syn_ty);
+          let differ = types =>
+            differences :=
+              [
+                Printf.sprintf(
+                  "%s\n  is of type %s\n  and statics says %s",
+                  text(elab_term),
+                  List.map(types, ~f=Typ.pretty_print)
+                  |> String.concat(~sep=" and "),
+                  Typ.pretty_print(recorded),
+                ),
+                ...differences^,
+              ];
+          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+          | None => ()
+          | Some(Types(types)) => differ(types)
+          | Some(Type(ty)) =>
+            if (!(
+                  exactly
+                    ? agree(ty, recorded)
+                    : Typ.is_more_precise(Ctx.empty, ty, recorded)
+                )) {
+              differ([ty]);
+            }
+          };
+        }
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => (),
+    info_map,
+  );
+  List.sort(differences^, ~compare=(a, b) =>
+    Int.compare(String.length(a), String.length(b))
+  );
+};
+
+/* Programs. An expression is written for a type, but has it only more or less:
+   `?` for a part, a variable of another type, a constructor of another
+   definition. So types meet here that nobody wrote, wherever two can. */
+
+type var = {
+  name: string,
+  ty: typ,
+};
+type scope = {
+  defs: list(def),
+  vars: list(var),
+  /* Type functions, each of a type that names its variables a and b. */
+  polys: list((string, typ)),
+};
+
+let fresh = (scope: scope): string =>
+  "x" ++ Int.to_string(List.length(scope.vars) + List.length(scope.polys));
+
+/* [ty], or what is like it. */
+let like = (ty: typ, rs): typ =>
+  switch (below(4, rs)) {
+  | 0 => with_holes(ty, rs)
+  | 1 => with_one_hole(ty, rs)
+  | _ => ty
+  };
+let payload_of = (scope, ty: typ, c): option(typ) =>
+  switch (unroll(scope.defs, ty)) {
+  | Sum(entries) =>
+    Option.join(List.Assoc.find(entries, c, ~equal=String.equal))
+  | _ => None
+  };
+
+let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
+  let sub = (~scope=scope, ty) => expression(scope, ~fuel=fuel - 1, ty, rs);
+  let sp = Printf.sprintf;
+  let bind = (ty, body) => {
+    let name = fresh(scope);
+    body(
+      name,
+      {
+        ...scope,
+        vars: [
+          {
+            name,
+            ty,
+          },
+          ...scope.vars,
+        ],
+      },
+    );
+  };
+  let var = () =>
+    switch (scope.vars) {
+    | [] => "?"
+    | vars =>
+      let same = List.filter(vars, ~f=v => Poly.equal(v.ty, ty));
+      pick(List.is_empty(same) || below(4, rs) == 0 ? vars : same, rs).name;
+    };
+  /* What only something of this type can be. */
+  let of_form = () =>
+    switch (unroll(scope.defs, ty)) {
+    | Int => Int.to_string(below(10, rs))
+    | Bool => pick(["true", "false"], rs)
+    | List(ty) =>
+      switch (below(4, rs)) {
+      | 0 => "[]"
+      | 1 => sp("[%s, %s]", sub(like(ty, rs)), sub(like(ty, rs)))
+      | 2 => sp("(%s :: %s)", sub(like(ty, rs)), sub(like(List(ty), rs)))
+      | _ =>
+        sp(
+          "(%s @ %s)",
+          sub(like(List(ty), rs)),
+          sub(like(List(ty), rs)),
+        )
+      }
+    | Arrow(t1, t2) =>
+      bind(t1, (x, scope) =>
+        below(2, rs) == 0
+          ? sp("(fun %s -> %s)", x, sub(~scope, t2))
+          : sp(
+              "(fun (%s : %s) -> %s)",
+              x,
+              print(like(t1, rs)),
+              sub(~scope, t2),
+            )
+      )
+    | Tuple(tys) =>
+      "(" ++ String.concat(~sep=", ", List.map(tys, ~f=ty => sub(ty))) ++ ")"
+    | Sum(entries) =>
+      let (c, payload) = pick(entries, rs);
+      switch (payload) {
+      | None => c
+      | Some(ty) => sp("%s(%s)", c, sub(like(ty, rs)))
+      };
+    | Hole => pick(["?", "1", "true", "N"], rs)
+    /* Unrolled, a type has none of these forms. */
+    | Param(_)
+    | Use(_)
+    | Written(_) => "?"
+    };
+  if (fuel < (-2)) {
+    "?";
+    /* A value of a recursive type need not end. */
+  } else if (fuel <= 0) {
+    below(3, rs) == 0 ? var() : of_form();
+  } else {
+    switch (below(13, rs)) {
+    | 0
+    | 1 => var()
+    | 2 => sp("(%s : %s)", sub(like(ty, rs)), print(like(ty, rs)))
+    | 3 =>
+      sp(
+        "(if %s then %s else %s)",
+        sub(Bool),
+        sub(like(ty, rs)),
+        sub(like(ty, rs)),
+      )
+    | 4 =>
+      let elem = like(ty, rs);
+      bind(ty, (x, scope') =>
+        sp(
+          "(case %s | %s :: _ => %s | _ => %s end)",
+          sub(List(elem)),
+          x,
+          sub(~scope=scope', ty),
+          sub(like(ty, rs)),
+        )
+      );
+    | 5 =>
+      let other = pick([ty, Int, ...List.map(scope.vars, ~f=v => v.ty)], rs);
+      bind(like(other, rs), (x, scope) =>
+        below(2, rs) == 0
+          ? sp("(let %s = %s in %s)", x, sub(other), sub(~scope, ty))
+          : sp(
+              "(let %s : %s = %s in %s)",
+              x,
+              print(like(other, rs)),
+              sub(other),
+              sub(~scope, ty),
+            )
+      );
+    | 6 =>
+      let arg = pick([ty, Int, ...List.map(scope.vars, ~f=v => v.ty)], rs);
+      sp("%s(%s)", sub(Arrow(arg, ty)), sub(like(arg, rs)));
+    | 7 =>
+      /* A payload, by a pattern. */
+      let of_sum =
+        List.filter_map(scope.vars, ~f=v =>
+          payload_of(scope, v.ty, "C") |> Option.map(~f=ty => (v, ty))
+        );
+      switch (of_sum) {
+      | [] => of_form()
+      | _ =>
+        let (v, payload) = pick(of_sum, rs);
+        bind(payload, (x, scope') =>
+          sp(
+            "(case %s | C(%s) => %s | _ => %s end)",
+            below(3, rs) == 0 ? "(" ++ v.name ++ " : ?)" : v.name,
+            x,
+            sub(~scope=scope', ty),
+            sub(like(ty, rs)),
+          )
+        );
+      };
+    | 8 when !List.is_empty(scope.polys) =>
+      /* `f@<a, b>` for a type function to this type, or near it. */
+      let (f, _) = pick(scope.polys, rs);
+      sp("%s@<%s, %s>", f, print(like(ty, rs)), print(like(ty, rs)));
+    | 9 =>
+      let (t, ty') = poly(scope, ~fuel=fuel - 1, rs);
+      let name = fresh(scope);
+      sp(
+        "(let %s = %s in %s)",
+        name,
+        t,
+        sub(
+          ~scope={
+            ...scope,
+            polys: [(name, ty'), ...scope.polys],
+          },
+          ty,
+        ),
+      );
+    | _ => of_form()
+    };
+  };
+}
+/* Something of a type `poly a, b -> …`: a constructor of a definition with two
+   parameters, or a function. */
+and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
+  let sp = Printf.sprintf;
+  let of_two =
+    List.filter_mapi(scope.defs, ~f=(i, d) =>
+      switch (d.arity, d.body) {
+      | (2, Sum(entries)) => Some((i, entries))
+      | _ => None
+      }
+    );
+  switch (of_two) {
+  | [] => (
+      "(typfun a, b -> fun (x : a, y : b) -> x)",
+      Arrow(Tuple([Param(0), Param(1)]), Param(0)),
+    )
+  | _ =>
+    let (i, entries) = pick(of_two, rs);
+    let (c, payload) = pick(entries, rs);
+    let sum = Use(i, [Param(0), Param(1)]);
+    let ty = Option.value_map(payload, ~default=sum, ~f=ty => Arrow(ty, sum));
+    let written = ty => sp("poly a, b -> %s", print(ty));
+    let one = () =>
+      switch (below(3, rs)) {
+      | 0 => c
+      | 1 => sp("(%s : %s)", c, written(like(ty, rs)))
+      | _ =>
+        Option.is_none(payload)
+          ? sp("(typfun a, b -> (%s : %s))", c, print(like(sum, rs)))
+          : sp(
+              "(typfun a, b -> fun x -> (%s(x) : %s))",
+              c,
+              print(like(sum, rs)),
+            )
+      };
+    let rec several = fuel =>
+      switch (fuel <= 0 ? 4 : below(5, rs)) {
+      | 0 =>
+        sp(
+          "(if true then %s else %s)",
+          several(fuel - 1),
+          several(fuel - 1),
+        )
+      | 1 =>
+        sp(
+          "(case %s :: [%s] | _ :: f :: _ => f | f :: _ => f | _ => %s end)",
+          several(fuel - 1),
+          several(fuel - 1),
+          one(),
+        )
+      | 2 =>
+        sp(
+          "(let g : %s = %s in g)",
+          written(like(ty, rs)),
+          several(fuel - 1),
+        )
+      | _ => one()
+      };
+    (several(fuel), ty);
+  };
+};
+
+let program = (rs): string => {
+  let gen =
+    pick(
+      [
+        two_with_holes,
+        two_with_closed_holes,
+        one_family,
+        two_definitions(~changes=true),
+        one_written_through,
+      ],
+      rs,
+    );
+  let case = gen(rs);
+  let { defs, left, right } =
+    below(4, rs) == 0 ? case_written_through(case, rs) : case;
+  let scope = {
+    defs,
+    vars: [
+      {
+        name: "u",
+        ty: left,
+      },
+      {
+        name: "v",
+        ty: right,
+      },
+    ],
+    polys: [],
+  };
+  let value = ty =>
+    expression(
+      {
+        ...scope,
+        vars: [],
+      },
+      ~fuel=2,
+      ty,
+      rs,
+    );
+  Printf.sprintf(
+    "%slet u : %s = %s in let v : %s = %s in %s",
+    print_defs_for(defs, [left, right, Written(Applied, Int)]),
+    print(left),
+    value(left),
+    print(right),
+    value(right),
+    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+  );
+};
+
+let holds = (src: string): bool => {
+  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  switch (differing(info_map, elab)) {
+  | [] => true
+  | [first, ..._] => QCheck.Test.fail_report(first)
+  };
+};
+
+let elaborations = (~speed_level, ~count, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(program, ~print=Fn.id),
+      holds,
+    ),
+  );
+
+/* The programs of the documentation have far more forms than those above. A
+   member of a module with a type of its own can be recorded with less. */
+let slides =
+  Alcotest.(
+    test_case(
+      "the elaborations of the documentation have their types", `Quick, () =>
+      List.iter(
+        Docslides.Slides.all_slides,
+        ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
+          let exp =
+            Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp)
+            |> Option.value_exn;
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(
+            list(string),
+            name,
+            [],
+            differing(~exactly=false, info_map, elab),
+          );
+        },
+      )
+    )
+  );
+
+let tests = (
+  "Statics.ElabTypes",
+  [
+    slides,
+    elaborations(
+      ~speed_level=`Quick,
+      ~count=200,
+      "an elaboration has its type",
+    ),
+    elaborations(
+      ~speed_level=`Slow,
+      ~count=3000,
+      "an elaboration has its type, more",
+    ),
+  ],
+);
