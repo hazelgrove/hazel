@@ -807,6 +807,19 @@ let rec go =
               })
             | p => p,
         );
+      /* They come back as they were, with the spaces they owe. */
+      let protected =
+        List.filter_map(
+          Siblings.zip(z.relatives.siblings),
+          ~f=
+            fun
+            | Piece.Grout({ shape: Convex, id, _ } as g) => Some((id, g))
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => None,
+        )
+        |> Id.Map.of_alist_exn;
       LocalReformat.around(
         ~enabled=settings.auto_reindent,
         z,
@@ -828,7 +841,10 @@ let rec go =
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                       Piece.Grout(Grout.mk(~id, Convex)),
+                       Piece.Grout(
+                         Id.Map.find(protected, id)
+                         |> Option.value(~default=Grout.mk(~id, Convex)),
+                       ),
                      ]
                    | p => [p]
                    }

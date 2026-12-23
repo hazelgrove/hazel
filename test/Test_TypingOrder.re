@@ -1660,6 +1660,25 @@ let owed_spaces = {
         Alcotest.(check(string))("symbols", "+1 +", typed_left("++", "1"));
       },
     ),
+    /* 2888/F44 */
+    Alcotest.test_case(
+      "kept when a completion is accepted",
+      `Quick,
+      () => {
+        let z =
+          enter(Typed, Zipper.init(), "if ++")
+          |> move_to(4)
+          |> enter(Typed, _, " ")
+          |> move_to(6)
+          |> perform(_, ApplyCompletion(Next));
+        Alcotest.(check(int))("owed", 1, owed(z));
+        Alcotest.(check(string))(
+          "filled",
+          "if +1 +  then ",
+          text(z |> move_to(4) |> enter(Typed, _, "1")),
+        );
+      },
+    ),
     Alcotest.test_case(
       "gone with the hole",
       `Quick,
