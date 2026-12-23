@@ -643,7 +643,7 @@ let module_abbreviation_tests = [
     },
   ),
   /* An evaluated member with a capitalized name prints as the `module`
-     item it came from, and is abbreviated as that item is (2493/F19). */
+     item it came from, and is abbreviated as that item is. */
   test_case(
     "module value abbreviation counts a module member's keyword against the budget",
     `Quick,

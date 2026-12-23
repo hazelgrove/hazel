@@ -2843,7 +2843,7 @@ let rec meet =
   | (TupLabel(lab1, ty1'), TupLabel(lab2, ty2')) =>
     /* Labels meet as names and holes. Anything else in a label's place is
        a sort error, left as written (a signature there is not closed), so
-       it is compared, not met (#2493/F30) */
+       it is compared, not met */
     let* lab =
       is_label_form(lab1) && is_label_form(lab2)
         ? meet'(lab1, lab2) : fast_equal(lab1, lab2) ? Some(lab1) : None;

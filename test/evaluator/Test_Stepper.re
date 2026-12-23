@@ -650,7 +650,7 @@ let tests = (
       },
     ),
     /* A copy is re-idded after its closures are expanded, so what they hold
-       is re-idded with it (#2493/F31) */
+       is re-idded with it */
     test_case(
       "A module's type mentions stay linked through its closures", `Quick, () =>
       check(
@@ -664,14 +664,13 @@ let tests = (
         ),
       )
     ),
-    /* A path's root names a value binder, which moves with its copy too
-       (#2493/F32) */
+    /* A path's root names a value binder, which moves with its copy too */
     copies_keep_their_binders(
       "Each copy's path roots name its own value binder",
       ~sites=2,
       "let f = fun (m : { ? }) -> fun (x : m.T) -> x in (f, f)",
     ),
-    /* A value used twice is copied, closure or not (#2493/F34) */
+    /* A value used twice is copied, closure or not */
     copies_keep_their_binders(
       "Each copy of a module has its own type binder",
       ~sites=2,
@@ -824,8 +823,7 @@ let tests = (
         )
       )
     ),
-    /* A type application copies the type for each mention, all ids shared
-       (#2493/F36) */
+    /* A type application copies the type for each mention, all ids shared */
     copies_keep_their_binders(
       "Each copy of a signature a type application makes has its own binder",
       ~sites=0,

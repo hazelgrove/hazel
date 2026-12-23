@@ -153,7 +153,7 @@ let g = fun (y : T) -> y in
     ),
     /* A typfun's environment can't mention its binder, so type application
        must not walk it: when it did, each len@<A> rewrote both 200-element
-       lists, and this took tens of seconds (2493/F26). */
+       lists, and this took tens of seconds. */
     test_case(
       "type application doesn't rewrite the typfun's environment",
       `Quick,

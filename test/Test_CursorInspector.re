@@ -418,7 +418,7 @@ let tests = (
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
     /* A member mismatch beside missing or extra members reads as
-       ErrorPrint has it, joined by "; " (#2493/F37). */
+       ErrorPrint has it, joined by "; ". */
     test_case(
       "a module's missing and extra members read as one message",
       `Quick,

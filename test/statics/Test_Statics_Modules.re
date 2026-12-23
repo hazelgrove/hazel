@@ -438,7 +438,7 @@ let test_unknown_typed_root_is_not_an_error =
   );
 
 /* A type path binds tighter than `->` and `,`, so a function between
-   module types needs no parentheses (#2493/F51). */
+   module types needs no parentheses. */
 let test_type_paths_in_function_type =
   no_marks_test(
     "A function type between type paths needs no parentheses",
@@ -3737,8 +3737,7 @@ let closed_output_tests = [
     "An explicit _ entry's signature is closed",
     {|let x : (_ = { let a : Int }) = ({ let a = 1 }) in x|},
   ),
-  /* Meeting the two rec types once read the label's signature
-     (#2493/F30) */
+  /* Meeting the two rec types once read the label's signature */
   closed_output_test(
     "A signature in a label's place is left alone, and nothing reads it",
     {|let x : rec T -> ({ let a : Int } = Int) = (1 : rec T -> ({ let a : Int } = Int)) in x|},

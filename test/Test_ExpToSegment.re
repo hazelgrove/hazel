@@ -440,7 +440,7 @@ let tests = (
           | _ => false
           },
         );
-        /* and is the same module (2493/F20) */
+        /* and is the same module */
         check(
           bool,
           "parses back to an equal module",
@@ -651,7 +651,7 @@ let tests = (
       )
     ),
     /* A type path binds tighter than `->` and `,`, as in the Menhir
-       grammar (#2493/F51) */
+       grammar */
     test_case("ProdProjection - in a function type", `Quick, () => {
       type_equivalent_to_make_term("a.T -> a.b.T")
     }),

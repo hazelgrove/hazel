@@ -274,7 +274,7 @@ let test_sealing_keeps_shadowed_type_mention =
   );
 
 /* Sealing puts a dropped type item's definition into the mentions that
-   named it, and no others (2493/F22): not a sub-module's own type of the
+   named it, and no others: not a sub-module's own type of the
    same name, nor a value bound outside the module. */
 let sealing_leaves_type_mentions_it_did_not_drop = (name, program) =>
   test_case(name, `Quick, () =>

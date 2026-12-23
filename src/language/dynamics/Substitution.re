@@ -83,8 +83,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
           /* Each copy gets its own ids. `prepare` has already expanded the
-             value's closures, so re-iding here reaches what they held
-             (#2493/F31) */
+             value's closures, so re-iding here reaches what they held */
           | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
@@ -92,7 +91,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         // Forms with environments: look up in new environment
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
-           copy does, so binders stay distinct (#2493/F32) */
+           copy does, so binders stay distinct */
         | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>

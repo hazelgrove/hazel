@@ -291,7 +291,7 @@ let tests = [
     "ErrorPrint.Modules",
     [
       /* A member that doesn't fit is reported beside the extra or missing
-         ones, which come first (2493/F17). */
+         ones, which come first. */
       test_case(
         "a mismatched member is reported beside an extra one", `Quick, () =>
         check_has(
