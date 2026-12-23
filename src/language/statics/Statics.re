@@ -1808,8 +1808,7 @@ and uexp_to_info_map =
         let elab_syn_ty = refined(syn_ty);
         let elab_term =
           Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
-            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty))
-            : elab_term;
+            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty)) : elab_term;
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
