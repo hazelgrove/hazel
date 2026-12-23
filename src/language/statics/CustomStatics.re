@@ -785,6 +785,18 @@ let analyze_args_syn =
     m,
   );
 
+/* Whether to_lvs has an argument here that has no label: an argument left (`_`)
+   is given without one, and any other may have one as its type says */
+let lacks_a_label =
+    (entries: list(TupleEntry.t(Exp.t)), args_info: list(Info.exp)): bool =>
+  List.map2_exn(positional_arguments(entries), args_info, ~f=(arg, info) =>
+    Exp.is_deferral(arg) ? Parens(unknown) |> Typ.temp : info.elab_syn_ty
+  )
+  |> TupleEntry.with_values(entries)
+  |> List.exists(~f=entry =>
+       Option.is_none(Typ.match_tup_optional_label(entry))
+     );
+
 let custom_statics_deferred_ap =
     (
       ~annotation: IdTagged.IdTag.t,
@@ -809,7 +821,12 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      (unknown, [], m);
+      let ty_in' =
+        LabeledTupleStaticsHelpers.type_of_arguments_left(
+          [Unlabeled(List(unknown) |> Typ.temp), Unlabeled(unknown)],
+          entries,
+        );
+      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
 
     | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
 
@@ -832,7 +849,20 @@ let custom_statics_deferred_ap =
           List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
           entries,
         );
-      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
+      (
+        Arrow(ty_in', unknown) |> Typ.temp,
+        switch (kind) {
+        | ToLvs when lacks_a_label(entries, args_info) => [
+            Mark.BuiltinError(
+              ToLvsMissingLabelsOnTuple(
+                snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
+              ),
+            ),
+          ]
+        | _ => []
+        },
+        m,
+      );
     };
 
   let (info, elab, m) =

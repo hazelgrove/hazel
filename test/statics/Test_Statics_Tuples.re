@@ -186,8 +186,33 @@ module LetPatternLabels = {
     ),
     marks(
       "Also for to_lvs",
-      "to_lvs(_, 0, _)(1, b=2)",
+      "to_lvs(a=_, b=0, c=_)(1, b=2)",
       ["Unexpected label b; no labels were expected"],
+    ),
+    /* 2782/F119: these were stuck and did not say why */
+    marks(
+      "An argument left to to_lvs has to have a label",
+      "to_lvs(_, _)(1, 2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "So has one that is there",
+      "to_lvs(a=_, 0)(1)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    no_marks("With labels it has them", "to_lvs(a=_, b=0, c=_)(1, 2)"),
+    marks(
+      "The table left to group_by_label has to be a list",
+      "group_by_label(_, `k`)(1)",
+      ["Expecting type [?] but got inconsistent type Int"],
+    ),
+    no_marks(
+      "And may be any list",
+      {|group_by_label(_, `k`)([(k="a", b=1)])|},
     ),
     no_marks(
       "But a single argument left is a value of any type",
