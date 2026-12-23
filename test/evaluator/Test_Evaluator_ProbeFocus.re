@@ -1372,10 +1372,11 @@ let tests = (
       `Quick,
       () => {
         let ed = load(fact_let);
-        /* Click fact(4)'s call fact(3) (its 6), then pin it. */
-        let call_id = probe_on_row(ed, 4);
-        let sample = List.nth_exn(samples_of(ed, call_id), 3);
-        let z =
+        /* Click the k-th sample of the recursive call's line, then pin the
+           call it is the result of. */
+        let pin_call = (ed, k) => {
+          let call_id = probe_on_row(ed, 4);
+          let sample = List.nth_exn(samples_of(ed, call_id), k);
           Haz3lcore.ProbePerform.go(
             ~syntax=ed.syntax,
             ~statics=statics_of(ed),
@@ -1387,18 +1388,38 @@ let tests = (
               ),
               call_id,
             ),
-            click(ed, ed.z, 4, 3),
+            click(ed, ed.z, 4, k),
           );
+        };
+        /* fact(4)'s call fact(3), its 6: all of fact's lines are fact(3)'s,
+           the recursive call's too, whose value there is fact(2)'s 2 */
+        let ed = load(fact_let);
         let shows_fact_3 = z => {
           shows(ed, z, 0, "3");
           shows(ed, z, 2, "⊖");
-          shows(ed, z, 4, "6");
+          shows(ed, z, 4, "2");
           shows(ed, z, 5, "6");
           shows(ed, z, 8, "24");
         };
+        let z = pin_call(ed, 3);
         shows_fact_3(z);
-        /* so does moving into the pinned call and back up out of it */
+        /* so does moving into the pinned call, back up to where it is
+           called, and out to the top level */
+        shows_fact_3(bar(z, 1));
         shows_fact_3(bar(bar(z, 1), 0));
+        shows_fact_3(bar(bar(z, 1), -1));
+        /* fact(1)'s call fact(0), which runs the 0 branch only */
+        let ed = load(fact_let_1);
+        let z = pin_call(ed, 0);
+        List.iter(
+          [z, bar(z, 1), bar(bar(z, 1), 0)],
+          ~f=z => {
+            shows(ed, z, 0, "0");
+            shows(ed, z, 2, "1");
+            shows(ed, z, 4, "⊖");
+            shows(ed, z, 5, "⍟");
+          },
+        );
       },
     ),
     test_case(

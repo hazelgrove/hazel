@@ -24,7 +24,7 @@ module Info = {
   };
 
   let is_in = (di: t): option(Sample.t) => {
-    let cursor_stack = Sample.Focus.effective_stack(di.sample_focus);
+    let cursor_stack = Sample.Focus.shown_stack(di.sample_focus);
     List.find(
       ~f=
         (sample: Sample.t) =>

@@ -270,7 +270,7 @@ module Window = {
  * ALIGNMENT (read side — Selection.most_aligned_index):
  *
  * Two-tier suffix scan, in priority order:
- *   1. Above-focus scan (effective_stack): "where am I?" — finds the
+ *   1. Above-focus scan (shown_stack): "where am I?" — finds the
  *      sample at the user's active depth. Governs direct interaction.
  *   2. Full sightline scan (call_stack): "where was I?" — recovers
  *      retained/extended selections for probes at other nesting levels.
@@ -378,20 +378,21 @@ module Focus = {
     };
 
   /* The above-focus portion of the sightline: call_stack sliced to
-   * index + 1 elements from the outer end. This is where you ARE —
-   * the active position used for tier 1 alignment. The full call_stack
-   * extends deeper (below-focus) for tier 2 alignment. */
-  let effective_stack = (cursor: t): CallStack.t =>
+   * index + 1 elements from the outer end. This is the focus bar's
+   * position. It is not exported, and only the two functions below read it:
+   * under a pin it can lie above the pinned call, whose lines are then not
+   * the ones shown. Every other reader asks shown_stack. */
+  let bar_stack = (cursor: t): CallStack.t =>
     ListUtil.slice(0, cursor.index + 1, cursor.call_stack |> List.rev)
     |> List.rev;
 
-  /* The call whose lines are shown: where you are, or the pinned call when
-   * that is deeper on the sightline (you clicked a call where it is called
+  /* Where you are, the call whose lines are shown: the focus bar's position,
+   * or the pinned call when that is deeper on the sightline (you clicked a call where it is called
    * and pinned it, or moved up out of the pin). The pin hides the lines of
    * the calls above it, so a recursive function's lines would otherwise show
    * nothing: not the call where you are, nor the pinned one. */
   let shown_stack = (cursor: t): CallStack.t => {
-    let eff = effective_stack(cursor);
+    let eff = bar_stack(cursor);
     switch (cursor.pinned_stack) {
     | Some(pinned)
         when
@@ -415,7 +416,7 @@ module Focus = {
    * where it is called (its frame is then just below where you are), else
    * where you are. Empty at the top level. */
   let focused_call = (cursor: t): CallStack.t => {
-    let eff = effective_stack(cursor);
+    let eff = bar_stack(cursor);
     let one_deeper =
       List.drop(
         cursor.call_stack,
@@ -507,7 +508,7 @@ module Focus = {
       (~trimmed: bool, ~ap_id: option(Id.t), cursor: t, sample: sample)
       : relation => {
     let this = sample.call_stack;
-    let cursor_stack = trimmed ? effective_stack(cursor) : cursor.call_stack;
+    let cursor_stack = trimmed ? shown_stack(cursor) : cursor.call_stack;
     {
       is_call_cursor: CallStack.equal(cursor_stack, this),
       is_more_precise_than_cursor:
@@ -539,7 +540,7 @@ module Selection = {
    *
    * Given a cursor and the pin-filtered samples of a candidate probe,
    * returns true iff some sample of that probe satisfies:
-   *   (a) sample.call_stack equals cursor.effective_stack, OR
+   *   (a) sample.call_stack equals where you are (Focus.shown_stack), OR
    *   (b) the target's enclosing fn_def_id differs from the cursor's
    *       AND the two stacks are related (one is a suffix of the other).
    *
@@ -547,7 +548,7 @@ module Selection = {
    * Pure function, exposed so tests can assert reachability directly. */
   let is_reachable_pinned =
       (~cursor: Focus.t, target_samples: list(sample)): bool => {
-    let effective = Focus.effective_stack(cursor);
+    let effective = Focus.shown_stack(cursor);
     let fn_of_innermost = (stack: CallStack.t): option(Id.t) =>
       switch (stack) {
       | [] => None
@@ -1093,7 +1094,7 @@ module Selection = {
    * call stack is a suffix of the sightline's path.
    *
    * Two-tier scan:
-   *   1a. Suffix match against effective_stack (above-focus portion).
+   *   1a. Suffix match against shown_stack (above-focus portion).
    *       "Where am I?" — finds the sample at the user's active depth.
    *   1b. Suffix match against full call_stack (including below-focus).
    *       "Where was I?" — recovers retained or extended selections
@@ -1249,7 +1250,7 @@ module Selection = {
       )
       |> Option.map(~f=fst);
     /* Tier 1a: suffix match against above-focus (where you are) */
-    let eff = Focus.effective_stack(cursor);
+    let eff = Focus.shown_stack(cursor);
     let effective_match = suffix_scan(eff);
     /* Pinned: the pin is a declared context, so alignment must be
      * deterministic under it — history-free. Pick the candidate closest

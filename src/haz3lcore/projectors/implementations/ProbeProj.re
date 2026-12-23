@@ -1999,7 +1999,7 @@ let prepare_offside =
      *
      *   A probe is reachable iff it has a (pin-filter-visible) sample
      *   whose call_stack either:
-     *     (a) equals the cursor's effective_stack — same invocation, no
+     *     (a) equals the cursor's shown_stack — same invocation, no
      *         state change on arrow, OR
      *     (b) is stack-related (one is a suffix of the other) AND the
      *         target's enclosing fn_def_id differs from the cursor's —
@@ -2007,7 +2007,7 @@ let prepare_offside =
      *         body boundary. Bidirectional so walking up has an inverse.
      *
      *   fn_def_id is the dynamic "which function body am I in" test, read
-     *   from the innermost frame of effective_stack for the cursor and
+     *   from the innermost frame of shown_stack for the cursor and
      *   from any sample's innermost frame for the target (all samples of
      *   a probe share an enclosing fn).
      *
