@@ -930,6 +930,17 @@ let tests = (
           false,
           Equality.syntactic.exp(parse(b), parse(c)),
         );
+        /* the incremental cache's comparison, with the hash shortcut
+           (2673/F25) */
+        check(
+          bool,
+          "type A B vs type A C (hashed, annotations)",
+          false,
+          Language.Exp.fast_equal_hashed_with_annotations(
+            parse(b),
+            parse(c),
+          ),
+        );
         /* Semantic equality is up to renaming type variables, so there B
            and C may match; the incremental cache compares syntactically. */
       },
