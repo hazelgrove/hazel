@@ -31,9 +31,6 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
      Where a value's type leaves a label or a size open, no cast asks for it.
-   - Soundness, precision: `map([(1, 2)], fun (a=x, b=y) -> x)` stops at the
-     function's pattern. map's type is of functions from ? to ?, so that no cast
-     asks for the labels here either.
    - Precision: `let x : (a=Int, b=Int) = (1, 2) in
      case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
      program runs, no type gives a tuple labels.
@@ -50,8 +47,8 @@
      on c. At once c moves 2 from b to a, and no type of f(_, 2, _) can say that.
    - In part: `f(_=_, _, _, 5)` for parameters a, b, one without a label, and c is
      refused. What is written first goes last, and no label says so.
-   - In part, soundness: `f(_, b=_, _)(_=1, b=2, 3)` for parameters a, b and c is
-     accepted, and stops at the function. At once it has an error. The type of
+   - In part: `f(_, b=_, _)(_=1, b=2, 3)` for parameters a, b and c is
+     accepted, and fails a cast at the call. At once it has an error. The type of
      the rest has no label for a, as c could move it, and a type that has none
      takes a `_` too.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
@@ -2552,18 +2549,42 @@ let tests = (
       "A let stops at a label that its value's type leaves open",
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
-    stops(
-      "Also in a function that another calls",
-      "map([(1, 2)], fun (a=x, b=y) -> x)",
+    holds("A function that another calls shows the labels it asks for", () =>
+      switch (result("map([(1, 2)], fun (a=x : Int, b=y : Int) -> x)")) {
+      | Some(v) when shows_why(v) => Holds
+      | Some(v) => Fails(show(v))
+      | None => Fails("has errors")
+      }
     ),
-    stops(
+    holds("Also where they are those of an alias", () =>
+      switch (
+        result(
+          "type P = (a=Int, b=Int) in let f = fun ((a=x, b=y) : P) -> x in let g : ? = f in g((1, 2))",
+        )
+      ) {
+      | Some(v) when shows_why(v) => Holds
+      | Some(v) => Fails(show(v))
+      | None => Fails("has errors")
+      }
+    ),
+    holds("A single value is put into the tuple of its label there", () =>
+      gives_the_same(
+        "(7, 17)",
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun h -> (h(10), h(20)) in call(g)",
+      )
+    ),
+    holds(
       "And in a partially applied one, at a `_` that its type cannot refuse",
-      "let f = fun (a=x, b=y, c=z) -> x in f(_, b=_, _)(_=1, b=2, 3)",
+      () =>
+      soundness(
+        "let f = fun (a=x : Int, b=y, c=z) -> x in f(_, b=_, _)(_=1, b=2, 3)",
+      )
     ),
     stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
-    stops(
-      "So does a function, whatever its type became",
-      "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
+    holds("A function shows the label, whatever its type became", () =>
+      soundness(
+        "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",
+      )
     ),
     stops(
       "And a case",

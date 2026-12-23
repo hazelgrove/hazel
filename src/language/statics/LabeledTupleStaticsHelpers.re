@@ -674,7 +674,6 @@ let partial_application =
 let elab_partial_application =
     (
       ctx: Ctx.t,
-      ~ana: Typ.t,
       ~annotation: IdTagged.IdTag.t,
       ~ty_out: Typ.t,
       { left, is_labeled_alone, _ }: partial_application,
@@ -701,16 +700,9 @@ let elab_partial_application =
           ),
       )
       |> ap;
-    /* What it is applied to there may come without the label: only a cast puts
-       it into the tuple. */
-    let input = expected_input(ctx, ana);
-    switch (Typ.tuple_type(input)) {
-    | MayBeTuple when !Typ.is_syn_switch(input) =>
-      StaticsBase.cast(ctx, ap, Arrow(left, ty_out) |> Typ.temp)
-    | MayBeTuple
-    | Entries(_)
-    | NoTuple => ap
-    };
+    /* What it is applied to may come without the label, also where it is called
+       by another function: only a cast puts it into the tuple. */
+    StaticsBase.cast(ctx, ap, Arrow(left, ty_out) |> Typ.temp);
   } else {
     ap(args);
   };

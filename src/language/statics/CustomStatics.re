@@ -854,7 +854,6 @@ let custom_statics_deferred_ap =
         | Some(partial) =>
           LabeledTupleStaticsHelpers.elab_partial_application(
             ctx,
-            ~ana,
             ~annotation,
             ~ty_out=unknown,
             partial,

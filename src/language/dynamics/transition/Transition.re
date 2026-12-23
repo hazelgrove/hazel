@@ -516,6 +516,23 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
+    /* If the call is stuck and its argument lacks a label, the cast shows it. */
+    let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
+      switch (f()) {
+      | Indet =>
+        switch (Ascriptions.cast_to_labels(~fn=d1, d2)) {
+        | Some(d2) =>
+          Step({
+            expr: Ap(dir, d1, d2) |> rewrap,
+            side_effects: [],
+            kind: Ascription,
+            is_value: false,
+          })
+        | None => Indet
+        }
+      | (Step(_) | Constructor | Value) as rule => rule
+      };
+
     let subst_env = (env, d) =>
       switch (mode) {
       | `Environment => generated(Closure(env, d))
@@ -764,6 +781,7 @@ module Transition = (EV: EV_MODE) => {
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
+      let.show_labels _ = (dir, d1', d2');
       switch (d1'.term) {
       | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
         Step({

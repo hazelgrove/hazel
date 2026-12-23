@@ -104,7 +104,6 @@ let partial_application:
 let elab_partial_application:
   (
     Ctx.t,
-    ~ana: Typ.t,
     ~annotation: IdTagged.IdTag.t,
     ~ty_out: Typ.t,
     partial_application,

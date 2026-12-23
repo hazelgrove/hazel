@@ -143,6 +143,35 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | ModuleExp(_) => false
   };
 
+let rec input_type = (fn: DHExp.t): option(Typ.t) =>
+  switch (DHExp.term_of(fn)) {
+  | Closure(_, fn) => input_type(fn)
+  | Fun(_, _, ty, _) => ty
+  /* Nothing else has its own type with it. */
+  | _ => None
+  };
+
+/* The argument `d` of a call that is stuck, cast to what `fn` takes, if that
+   has a label that d lacks: the cast puts a value into a tuple of one label, and
+   else it fails and shows the labels. Not a second cast, nor one for a tuple of
+   one entry, which only has another label. */
+let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
+  let* has =
+    switch (DHExp.term_of(d)) {
+    | Asc(_)
+    | Tuple([_]) => None
+    /* The call waits for that label. */
+    | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
+    | Tuple(es) => Some(List.filter_map(es, ~f=TupleEntry.known_label_name))
+    /* no tuple yet */
+    | _ => Some([])
+    };
+  let* ty = input_type(fn);
+  let* asked = LabeledTupleStaticsHelpers.labels_of_ana(Ctx.empty, ty);
+  List.for_all(asked, ~f=List.mem(has, ~equal=String.equal))
+    ? None : Some(Asc(d, ty) |> DHExp.fresh);
+};
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {

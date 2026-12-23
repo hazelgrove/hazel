@@ -1968,7 +1968,6 @@ and uexp_to_info_map =
               ~elab_term=
                 LabeledTupleStaticsHelpers.elab_partial_application(
                   ctx,
-                  ~ana,
                   ~annotation=uexp.annotation,
                   ~ty_out,
                   partial,
@@ -2054,7 +2053,11 @@ and uexp_to_info_map =
             ]
           };
         };
-      let elab_term = Fun(p_elab, e_elab, Some(p.ty), n) |> rewrap;
+      /* As in any cast, evaluation has no context to look an alias up in. */
+      let input_ty =
+        LabeledTupleStaticsHelpers.asks_for_labels(ctx, p.ty)
+          ? Typ.normalize(ctx, p.ty) : p.ty;
+      let elab_term = Fun(p_elab, e_elab, Some(input_ty), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
