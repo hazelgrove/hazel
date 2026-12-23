@@ -829,7 +829,8 @@ let test_sig_type_argument =
     {|let f = typfun A -> fun x : A -> x in
 let m : { let y : Int } = { let y = 1 } in
 f@<{ let y : Int }>(m)|},
-    Some(prod([tup_label(label("y"), int())])),
+    /* As in modules II part 3: the module keeps its signature type. */
+    Some(sig_([val_("y", int())])),
   );
 
 /* ===== TYPE ERROR TESTS ===== */
@@ -1940,15 +1941,8 @@ let test_shorthand_member_mismatch_on_definition =
 
 /* ===== CYCLIC MEMBER PATHS ===== */
 
-/* A signature that names a same-named outer binding has no weak head normal
-   form: `m.T` inside the inner `m`'s own signature resolves to the inner `m`.
-   Normalizing it used to abort the whole analysis with
-   Failure("weak_head_normalize exceeded 1000 recursive calls"); the stuck path
-   is now an ordinary type error on the member that fails to match it. */
-let is_type_member_mismatch_on_t: Language.Mark.t => bool =
-  fun
-  | ModuleTypeMemberMismatch({ name: "T", _ }) => true
-  | _ => false;
+/* A signature naming a same-named outer binding used to abort the whole
+   analysis (weak_head_normalize ran out of fuel). */
 
 /* As in modules II part 3 (#2495): `m.T` in the signature names the outer
    `m`, the one in scope there, so the let form has no error at all. */
@@ -1973,11 +1967,27 @@ let test_cyclic_member_path_let =
     },
   );
 
+/* As in modules II part 3 (#2495): `M.T` in the signature names the outer
+   `M`, so the module form has no error either. */
 let test_cyclic_member_path_module =
-  single_mark_test(
-    "The module form of a self-referential signature is a type error, not a crash",
-    {|module M = { type T = Int } in module M : { type T = M.T } = { type T = Int } in let y : M.T = 1 in y|},
-    is_type_member_mismatch_on_t,
+  Alcotest.test_case(
+    "The module form of a signature naming a same-named outer module means the outer one, without a crash",
+    `Quick,
+    () => {
+      let marks =
+        statics(
+          parse_exp(
+            {|module M = { type T = Int } in module M : { type T = M.T } = { type T = Int } in let y : M.T = 1 in y|},
+          ),
+        )
+        |> errors
+        |> List.concat_map(~f=snd);
+      Alcotest.(check(list(string)))(
+        "no marks",
+        [],
+        List.map(marks, ~f=Language.Mark.show),
+      );
+    },
   );
 
 /* Module definitions wrapped in Parens or a projector */

@@ -1860,18 +1860,44 @@ and path_sig =
     | Parens(t)
     | Projector(_, t) => path_sig(~rec_counter=rec_counter + 1, ctx, t)
     | Var(n) =>
+      /* The root is whichever binding of its written name is latest: a
+         module bound after an alias of that name (renamed apart, `N/1`)
+         roots the path, and an alias bound after a module does. Only when
+         both exist is the context searched for the later one. */
+      let as_module = lazy(Ctx.lookup_var(ctx, TyVar.written(n)));
+      let module_is_latest = () =>
+        List.find_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry({ name, _ })
+                when String.equal(TyVar.written(name), TyVar.written(n)) =>
+              Some(false)
+            | VarEntry({ name, _ }) when String.equal(name, TyVar.written(n)) =>
+              Some(true)
+            | TVarEntry(_)
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        )
+        |> Option.value(~default=false);
+      let module_root = () =>
+        switch (Lazy.force(as_module)) {
+        | Some({ typ, _ }) =>
+          as_sig(~rec_counter, ctx, typ)
+          |> Option.map(~f=items =>
+               (items, Some(Var(TyVar.of_written(TyVar.written(n))) |> temp))
+             )
+        | None => None
+        };
       switch (Ctx.lookup_tvar(ctx, n)) {
+      | Some(_) when Option.is_some(Lazy.force(as_module)) && module_is_latest() =>
+        module_root()
       | Some(Singleton(alias)) =>
         as_sig(~rec_counter, ctx, alias)
         |> Option.map(~f=items => (items, None))
       | Some(Abstract) => None
-      | None =>
-        switch (Option.bind(TyVar.as_written(n), ~f=Ctx.lookup_var(ctx))) {
-        | Some({ typ, _ }) =>
-          as_sig(~rec_counter, ctx, typ)
-          |> Option.map(~f=items => (items, Some(Var(n) |> temp)))
-        | None => None
-        }
+      | None => module_root()
       }
     | ProdProjection(p, { term: Label(l), _ } as label) =>
       switch (path_sig(~rec_counter=rec_counter + 1, ctx, p)) {

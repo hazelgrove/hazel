@@ -2093,8 +2093,8 @@ let tests = (
            ("T", "T", "T"),
            ("rec A -> [A]", "rec A -> [A]", "rec A -> [A]"),
            ("poly A -> A", "poly A -> A", "poly A -> A"),
-           /* A signature is shown as the labeled tuple type it stands for. */
-           ("{ let x : Int }", "{ let x:Int }", "(x=Int)"),
+           /* modules II: a signature is shown as itself, not as a tuple. */
+           ("{ let x : Int }", "{ let x:Int }", "{ let x:Int }"),
          ],
        ),
   ]
