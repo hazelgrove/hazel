@@ -216,6 +216,24 @@ let tests = (
         );
       },
     ),
+    test_case("an empty hint still expects a String", `Quick, () =>
+      List.iter(["hint ? test false end", "hint (?) test false end"], ~f=code =>
+        ignore(
+          find(
+            infos(code),
+            ~f=
+              fun
+              | InfoExp({
+                  user_term: { term: EmptyHole, _ },
+                  ana: { term: Atom(String), _ },
+                  _,
+                }) =>
+                true
+              | _ => false,
+          ),
+        )
+      )
+    ),
     test_case(
       "a part of an ascribed type that does not fit shows both types",
       `Quick,
