@@ -346,6 +346,7 @@ let core_mark_err_view =
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
+    | ExpectedStringLiteral
     | TypFreeTypeVariable(_)
     | TypDuplicateConstructor(_)
     | TypDuplicateLabels(_, _)
@@ -707,6 +708,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
   };
@@ -808,6 +810,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -909,6 +912,7 @@ let exp_mark_err_view =
     div_err([text("Tuple extension requires tuple")])
   | DotOperatorRequiresTuple =>
     div_err([text("Requires tuple for first argument")])
+  | ExpectedStringLiteral => div_err([text("Expected a string literal")])
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>

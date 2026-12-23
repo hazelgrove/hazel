@@ -199,6 +199,24 @@ let tests = (
   "CursorInspector",
   [
     test_case(
+      "a hint that is not a string literal says so",
+      `Quick,
+      () => {
+        let marked =
+          find(infos({|hint "a" ++ "b" test false end|}), ~f=Info.is_error);
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="Expected a string literal"),
+        );
+      },
+    ),
+    test_case(
       "a part of an ascribed type that does not fit shows both types",
       `Quick,
       () => {

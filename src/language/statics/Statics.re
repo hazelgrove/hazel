@@ -1607,6 +1607,38 @@ and uexp_to_info_map =
     | HintedTest(e, hint) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
       let (hint, hint_elab, m) = go(~ana=Atom(String) |> Typ.temp, hint, m);
+      /* The hint is never evaluated, so it has to be written out. One that
+         is not elaborates to a hole: evaluation gets a string or nothing. */
+      let core = Exp.strip_wrappers(hint.user_term);
+      let (hint_elab, m) =
+        switch (Unboxing.unbox(Atom(String), core)) {
+        | Matches(_) => (hint_elab, m)
+        | DoesNotMatch
+        | IndetMatch =>
+          /* One error is enough, and a hole is not one. */
+          let needs_mark =
+            !Poly.equal(core.term, EmptyHole)
+            && Map.lookup_exp(Exp.rep_id(core), m)
+            |> Option.for_all(~f=(info: Info.exp) =>
+                 List.is_empty(info.marks)
+                 && Option.is_none(
+                      expectation_mismatch_mark(
+                        ctx,
+                        Atom(String) |> Typ.temp,
+                        info.syn_ty,
+                      ),
+                    )
+               );
+          (
+            {
+              ...hint_elab,
+              term: EmptyHole,
+            },
+            needs_mark
+              ? append_mark_exp(m, hint.user_term, [ExpectedStringLiteral])
+              : m,
+          );
+        };
       add(
         ~elab_term=HintedTest(e_elab, hint_elab) |> rewrap,
         ~elab_syn_ty=Prod([]) |> Typ.temp,
