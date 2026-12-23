@@ -1859,5 +1859,48 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Deep recursion: judging a path of 400 calls takes one pass", `Quick, () => {
+      let deep = {|let f(n: Int): Int =
+  if n == 0
+  then 0
+  else 1 + f(n - 1)
+in
+f(400);
+f(399)|};
+      let ed = load(deep);
+      /* n's 0, 400 calls deep, in f(400) */
+      let z = click(ed, ed.z, 0, 400);
+      check(
+        int,
+        "the path",
+        401,
+        List.length(z.refractors.sample_focus.call_stack),
+      );
+      /* f(400) gone: f(399)'s samples differ from its calls in the
+         outermost frame only, so no call of the path is found */
+      let call_id = probe_on_row(ed, 5);
+      let without_f_400 =
+        Id.Map.map(ed.dynamics, ~f=samples =>
+          List.filter(samples, ~f=(s: Sample.t) =>
+            !Id.equal(s.syntax_id, call_id)
+            && !
+                 List.exists(s.call_stack, ~f=(f: CallStack.frame) =>
+                   Id.equal(f.id, call_id)
+                 )
+          )
+        );
+      let start = Stdlib.Sys.time();
+      let z' =
+        effects(~is_edited=false, ~dynamics=without_f_400, ed, z);
+      check(
+        int,
+        "the focus is now the caret's line, f(399)",
+        1,
+        List.length(z'.refractors.sample_focus.call_stack),
+      );
+      /* it takes 0.03 s; with a pass for each call of the path, 4 s */
+      check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 1.0));
+    }),
   ],
 );

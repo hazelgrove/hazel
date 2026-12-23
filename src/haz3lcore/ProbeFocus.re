@@ -302,29 +302,69 @@ let align_to_indicated_probe =
     (~is_edited: bool, ~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   is_edited ? request_caret_line(~syntax, z) : z;
 
-/* Whether the samples show that this call ran: one was taken in it or
- * beneath it, or is of its result where it is called. Judged on eval RESULTS,
- * not statics: stacks contain library (builtin) frame ids absent from UI
- * statics, and samples and stacks both come from the worker. */
-let is_sampled = (~dynamics: Dynamics.Map.t, call: CallStack.t): bool => {
-  let ids = CallStack.ids_of_stack(call);
-  let is_result = (s: Sample.t, s_ids) =>
-    switch (ids) {
-    | [call_site, ...callers] =>
-      Id.equal(s.syntax_id, call_site)
-      && List.equal(Id.equal, s_ids, callers)
-    | [] => false
+/* How many of the outermost frames these stacks have in common, and whether
+ * those are all of the sample's. */
+let shared_depth = (path: CallStack.t, stack: CallStack.t): (int, bool) => {
+  let n_path = List.length(path);
+  let n_stack = List.length(stack);
+  let n = min(n_path, n_stack);
+  /* `shared` frames in common, further in than these two */
+  let rec walk = (shared, path: CallStack.t, stack: CallStack.t) =>
+    switch (path, stack) {
+    | ([], _)
+    | (_, []) => shared
+    | ([f, ...path], [g, ...stack]) =>
+      walk(Id.equal(f.id, g.id) ? shared + 1 : 0, path, stack)
     };
-  Id.Map.exists(dynamics, ~f=samples =>
-    List.exists(
-      samples,
-      ~f=(s: Sample.t) => {
-        let s_ids = CallStack.ids_of_stack(s.call_stack);
-        List.is_suffix(s_ids, ~suffix=ids, ~equal=Id.equal)
-        || is_result(s, s_ids);
-      },
-    )
-  );
+  let shared =
+    walk(0, List.drop(path, n_path - n), List.drop(stack, n_stack - n));
+  (shared, shared == n_stack);
+};
+
+/* How many of a path's calls ran, from the outermost in, as the samples show:
+ * a call ran if a sample was taken in it or beneath it, or is of its result
+ * where it is called. (A call that ran was called, so its callers ran too.)
+ * Judged on eval RESULTS, not statics: stacks contain library (builtin) frame
+ * ids absent from UI statics, and samples and stacks both come from the
+ * worker.
+ *
+ * One pass over the samples: a path is as long as the recursion is deep, and
+ * so is the list of samples. Memoized on physical identity: every pass asks
+ * for the focus's path and the pin, caret moves included, and the inputs are
+ * ref-stable. */
+let sampled_depth_memo:
+  ref(option((Dynamics.Map.t, list((CallStack.t, int))))) =
+  ref(None);
+let sampled_depth = (~dynamics: Dynamics.Map.t, path: CallStack.t): int => {
+  let known =
+    switch (sampled_depth_memo^) {
+    | Some((d, known)) when phys_equal(d, dynamics) => known
+    | Some(_)
+    | None => []
+    };
+  switch (List.Assoc.find(known, path, ~equal=phys_equal)) {
+  | Some(depth) => depth
+  | None =>
+    let from_outermost = Array.of_list(List.rev(path));
+    let depth_by = (s: Sample.t): int => {
+      let (shared, is_whole_stack) = shared_depth(path, s.call_stack);
+      let is_result =
+        is_whole_stack
+        && shared < Array.length(from_outermost)
+        && Id.equal(s.syntax_id, from_outermost[shared].id);
+      is_result ? shared + 1 : shared;
+    };
+    let depth =
+      Id.Map.fold(
+        dynamics, ~init=0, ~f=(~key as _, ~data as samples, depth) =>
+        List.fold(samples, ~init=depth, ~f=(depth, s) =>
+          max(depth, depth_by(s))
+        )
+      );
+    sampled_depth_memo :=
+      Some((dynamics, [(path, depth), ...List.take(known, 1)]));
+    depth;
+  };
 };
 
 /* Drop a pinned call stack once no sample matches it (call site deleted/
@@ -334,36 +374,14 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   SampleFocusPerform.update_pinned_call(z, p =>
     switch (p) {
     | Some(stack)
-        when !Id.Map.is_empty(dynamics) && !is_sampled(~dynamics, stack) =>
+        when
+          !Id.Map.is_empty(dynamics)
+          && sampled_depth(~dynamics, stack) < List.length(stack) =>
       None
     | Some(_)
     | None => p
     }
   );
-
-/* The outer part of a path whose calls all ran. Memoized on physical
- * identity: every pass asks, caret moves included, and the inputs are
- * ref-stable. */
-let sampled_path_memo:
-  ref(option((Dynamics.Map.t, CallStack.t, CallStack.t))) =
-  ref(None);
-let sampled_path = (~dynamics: Dynamics.Map.t, path: CallStack.t): CallStack.t =>
-  switch (sampled_path_memo^) {
-  | Some((d, p, sampled))
-      when phys_equal(d, dynamics) && phys_equal(p, path) => sampled
-  | Some(_)
-  | None =>
-    /* a call that ran was called, so the first hit from the inside is it */
-    let rec outer_part = (call: CallStack.t) =>
-      switch (call) {
-      | [] => []
-      | [_, ..._] when is_sampled(~dynamics, call) => call
-      | [_, ...callers] => outer_part(callers)
-      };
-    let sampled = outer_part(path);
-    sampled_path_memo := Some((dynamics, path, sampled));
-    sampled;
-  };
 
 /* See THE LIFE OF A FOCUS, above. A call that is gone must also leave the
  * remembered part of the path: calls on the path count as shown, so its
@@ -372,11 +390,12 @@ let drop_dead_focus =
     (~dynamics: Dynamics.Map.t, ~syntax: CachedSyntax.t, z: Zipper.t)
     : Zipper.t => {
   let focus = z.refractors.sample_focus;
-  let path = sampled_path(~dynamics, focus.call_stack);
-  let n_path = List.length(path);
-  if (n_path == List.length(focus.call_stack)) {
+  let n_path = sampled_depth(~dynamics, focus.call_stack);
+  let n_dead = List.length(focus.call_stack) - n_path;
+  if (n_dead == 0) {
     z;
   } else {
+    let path = List.drop(focus.call_stack, n_dead);
     let kept: Sample.Focus.t =
       if (n_path >= List.length(Sample.Focus.focused_call(focus))) {
         let anchored =
