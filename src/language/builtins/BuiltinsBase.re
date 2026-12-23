@@ -545,6 +545,7 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
 ];
 
+/* Their parameter (?, ?) takes entries with any labels. */
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "fst",
@@ -552,10 +553,12 @@ let pair_fns: list(BuiltinsUtil.fn) = [
       Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),
     imp: d => {
-      let-unbox t = (Tuple(2), d);
+      let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
-      | [x, _] => Some(x)
-      | _ => None
+      | [x, _] => Some(TupleEntry.value(x))
+      | []
+      | [_]
+      | [_, _, _, ..._] => None
       };
     },
     custom_statics: None,
@@ -566,10 +569,12 @@ let pair_fns: list(BuiltinsUtil.fn) = [
       Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
     ret: Unknown(Internal),
     imp: d => {
-      let-unbox t = (Tuple(2), d);
+      let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
-      | [_, y] => Some(y)
-      | _ => None
+      | [_, y] => Some(TupleEntry.value(y))
+      | []
+      | [_]
+      | [_, _, _, ..._] => None
       };
     },
     custom_statics: None,

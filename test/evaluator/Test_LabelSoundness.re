@@ -3,7 +3,9 @@
    `_` and unknown-label entries check six laws:
 
    - Soundness: a program without marks ends in a value of its type, or shows
-     why not: a failed cast, or a label that is still a hole.
+     why not: a failed cast, or a label that is still a hole. At type `?` it
+     ends in some value, unless one of type `?` has not got what is asked of
+     it.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -16,8 +18,7 @@
 
    Ascription, filling and precision are about programs without marks as well
    (other than Redundant), both the one that is changed and the one it is
-   changed to. `?` as a type promises nothing, so neither does the first law:
-   projecting from it is checked only as the program runs. */
+   changed to. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -116,6 +117,84 @@ let has_errors = (map: Statics.Map.t): bool =>
     !List.for_all(marks, ~f=Mark.is_redundant)
   );
 
+/* Whether a finished value, without labels that are holes unless `holes`, is
+   also what another program gave; `None` if the first is not finished. A
+   label hole of the first may be any label in the second. */
+let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
+  switch (Exp.strip_wrappers(v).term) {
+  | Atom(_) => Some(Exp.fast_equal(v, v'))
+  | Tuple(es) when holes || !List.exists(es, ~f=TupleEntry.label_unknown) =>
+    let es' =
+      switch (Exp.strip_wrappers(v').term) {
+      | Tuple(es') when List.length(es) == List.length(es') => Some(es')
+      | _ => None
+      };
+    let same_entry = (e, e') =>
+      same_value(~holes, TupleEntry.value(e), TupleEntry.value(e'))
+      |> Option.map(~f=same =>
+           same
+           && (
+             switch (TupleEntry.labels_agree(e, e')) {
+             | Some(agree) => agree
+             | None => TupleEntry.label_unknown(e)
+             }
+           )
+         );
+    switch (es') {
+    | Some(es') =>
+      List.map2_exn(es, es', ~f=same_entry)
+      |> Option.all
+      |> Option.map(~f=List.for_all(~f=Fn.id))
+    | None =>
+      /* Only whether v is finished is still to be known */
+      List.map(es, ~f=e => same_entry(e, e))
+      |> Option.all
+      |> Option.map(~f=_ => false)
+    };
+  /* Any other form has a hole or a failed cast in it, or is a function,
+     which the programs below do not give */
+  | _ => None
+  };
+
+/* Whether a value of type `?` turned out not to have what is asked of it: a
+   projection is left, whose label it has not, or a builtin's call on what is
+   no pair or no tuple */
+let lacks_what_is_asked = (d: Exp.t): bool => {
+  let entries = (d: Exp.t) =>
+    switch (Exp.strip_wrappers(d).term) {
+    | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
+    /* anything else is no tuple */
+    | _ => None
+    };
+  let is_not_for = (name, arg) =>
+    switch (name, entries(arg)) {
+    | ("fst" | "snd", Some([_, _])) => false
+    | ("fst" | "snd", _) => true
+    | ("omit_all_labels", es) => Option.is_none(es)
+    | ("omit_labels", Some([tup, ..._])) => Option.is_none(entries(tup))
+    /* the programs below call no other */
+    | _ => false
+    };
+  let found = ref(false);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (Exp.term_of(e)) {
+          | Dot(_) => found := true
+          | Ap(_, { term: BuiltinFun(name), _ }, arg)
+              when is_not_for(name, arg) =>
+            found := true
+          /* only these two are looked for */
+          | _ => ()
+          };
+          continue(e);
+        },
+      d,
+    );
+  found^;
+};
+
 let soundness = (src: string): verdict => {
   let exp = parse_exp(src);
   let (map, elab) = statics(exp);
@@ -128,7 +207,16 @@ let soundness = (src: string): verdict => {
       | None => Alcotest.failf("no type for `%s`", src)
       };
     let result = evaluate(elab);
-    has_type(result, ty) || shows_why(result)
+    let holds =
+      switch (Typ.strip_wrappers(ty).term) {
+      /* `?` does not say what the value is, but there has to be one, unless it
+         has not got what the program asks of it. */
+      | Unknown(_) =>
+        Option.is_some(same_value(~holes=true, result, result))
+        || lacks_what_is_asked(result)
+      | _ => has_type(result, ty)
+      };
+    holds || shows_why(result)
       ? Holds
       : Fails(
           Printf.sprintf(
@@ -201,45 +289,6 @@ let result = (src: string): option(Exp.t) => {
   let (map, elab) = statics(parse_exp(src));
   has_errors(map) ? None : Some(evaluate(elab));
 };
-
-/* Whether a finished value, without labels that are holes unless `holes`, is
-   also what another program gave; `None` if the first is not finished. A
-   label hole of the first may be any label in the second. */
-let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
-  switch (Exp.strip_wrappers(v).term) {
-  | Atom(_) => Some(Exp.fast_equal(v, v'))
-  | Tuple(es) when holes || !List.exists(es, ~f=TupleEntry.label_unknown) =>
-    let es' =
-      switch (Exp.strip_wrappers(v').term) {
-      | Tuple(es') when List.length(es) == List.length(es') => Some(es')
-      | _ => None
-      };
-    let same_entry = (e, e') =>
-      same_value(~holes, TupleEntry.value(e), TupleEntry.value(e'))
-      |> Option.map(~f=same =>
-           same
-           && (
-             switch (TupleEntry.labels_agree(e, e')) {
-             | Some(agree) => agree
-             | None => TupleEntry.label_unknown(e)
-             }
-           )
-         );
-    switch (es') {
-    | Some(es') =>
-      List.map2_exn(es, es', ~f=same_entry)
-      |> Option.all
-      |> Option.map(~f=List.for_all(~f=Fn.id))
-    | None =>
-      /* Only whether v is finished is still to be known */
-      List.map(es, ~f=e => same_entry(e, e))
-      |> Option.all
-      |> Option.map(~f=_ => false)
-    };
-  /* Any other form has a hole or a failed cast in it, or is a function,
-     which the programs below do not give */
-  | _ => None
-  };
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
@@ -523,6 +572,8 @@ let body = (es: list((string, string))): Gen.t(string) => {
       (3, "x ... " ++ written(other)),
       (3, "x : " ++ ty),
       (2, Printf.sprintf("case x | %s => p0 | _ => %s end", pat, default)),
+      (2, "fst(x)"),
+      (2, "snd(x)"),
       (1, "omit_labels(x, `" ++ l ++ "`)"),
       (1, "omit_all_labels(x)"),
     ]);

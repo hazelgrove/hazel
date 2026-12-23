@@ -132,7 +132,9 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (Cons, ListLit([])) => DoesNotMatch
   | (Cons, Cons(x, xs)) => Matches((x, xs))
   /* Tuples  */
-  /* Positional: statics rejects a labeled entry here, so it stays indet */
+  /* Positional, for parameters whose entries take no label: statics rejects a
+     labeled one, so it stays indet. A parameter with a `?` entry takes any
+     label, and asks for TupleEntriesN. */
   | (Tuple(n), Tuple(t)) when List.length(t) == n =>
     switch (OptUtil.traverse(TupleEntry.unlabeled_value, t)) {
     | Some(vs) => Matches(vs)

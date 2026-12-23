@@ -21,8 +21,20 @@ let tests = (
       "group_by_label",
       {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
     ),
-    stays_unapplied("fst", "fst((a=1, b=2))"),
-    stays_unapplied("fst", "fst((?=1, 2))"),
+    test_case(
+      "fst and snd give an entry's value, whatever its label", `Quick, () =>
+      List.iter(
+        [
+          ("1", "let t = (a=1, b=2) in fst(t)"),
+          ("2", "let t = (a=1, b=2) in snd(t)"),
+          ("1", "fst((?=1, 2))"),
+          ("2", "(_=1, b=2) |> snd"),
+          ("[1]", "map([(a=1, b=2)], fst)"),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
     stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
     stays_unapplied("from_lvs", {|from_lvs([(label=1, value=3)])|}),
     test_case("Projection from list of labeled tuples", `Quick, () =>
