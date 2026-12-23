@@ -551,6 +551,29 @@ let p = add(10, _) in
     },
   ),
   test_case(
+    "Applying a partial application is no call if no function is entered",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "a constructor",
+          "type T = + Pair(Int, Int) in let mk = Pair(1, _) in ^^probe(mk(2))",
+        ),
+        ("no match", "let f = fun 1 -> 2 in let p = f(_) in ^^probe(p(3))"),
+      ],
+      ~f=((name, code)) => {
+        let sample = List.hd_exn(get_all_samples(code));
+        check(
+          pair(bool, bool),
+          name,
+          (false, false),
+          (Option.is_some(sample.frame), Option.is_some(sample.args)),
+        );
+      },
+    )
+  ),
+  test_case(
     "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
     `Quick,
     () => {

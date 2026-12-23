@@ -48,9 +48,9 @@ and incr_eval = IncrEval.t(t);
 type effect =
   | RecordTest(TestMap.instance_report)
   | RecordStackFrame(option(string), option(DHExp.t), option(Id.t)) /* (fn_name, arg_value, fn_def_id) */
-  /* A call of a partial application: as RecordStackFrame, for the sample of
-     the call, but the frame comes with the call of the function itself. */
-  | RecordPartialCall(option(string), option(DHExp.t), option(Id.t))
+  /* The argument of a partial application, which is the one written at the
+     call, if this comes to a call (RecordStackFrame) */
+  | RecordPartialArg(DHExp.t)
   /* A pattern was matched against a value during evaluation. Carries the
    * pat and rhs so the incremental evaluator can decide which body-scoped
    * names became dirty, and any probe samples produced by the match. */
@@ -215,32 +215,22 @@ let update =
     };
   };
 
-  /* The call that this step makes, for the sample of it, if it has a probe */
-  let record_call = (state, call_stack, fn_name, arg_opt, fn_def_id) => {
-    let app_id = DHExp.rep_id(init);
-    let frame: CallStack.frame = {
-      id: app_id,
-      name: fn_name,
-      fn_def_id,
-    };
-    /* Only store data for probe-target app_ids, else app_data balloons
-     * for programs with many calls but no probes on them. */
-    let state =
-      switch (arg_opt) {
-      | Some(arg) when Id.Map.mem(eval_info.targets, app_id) =>
-        record_event(
+  let app_id = DHExp.rep_id(init);
+  /* For the sample of this application, if it has a probe. Only store data for
+   * probe-target app_ids, else app_data balloons for programs with many calls
+   * but no probes on them. */
+  let record_enter = (state, stack, ~frame, arg) =>
+    Id.Map.mem(eval_info.targets, app_id)
+      ? record_event(
           state,
           ObsTrace.CallEnter({
+            syntax_id: app_id,
             frame,
             arg: elide_arg(env, arg),
-            stack: call_stack,
+            stack,
           }),
         )
-      | Some(_)
-      | None => state
-      };
-    (frame, state);
-  };
+      : state;
 
   /* Increment step count for this evaluation step */
   let state = {
@@ -253,13 +243,20 @@ let update =
       ((call_stack: CallStack.t, state: t), effect: effect) =>
         switch (effect) {
         | RecordStackFrame(fn_name, arg, fn_def_id) =>
-          let (frame, state) =
-            record_call(state, call_stack, fn_name, arg, fn_def_id);
+          let frame: CallStack.frame = {
+            id: app_id,
+            name: fn_name,
+            fn_def_id,
+          };
+          let state =
+            Option.fold(arg, ~init=state, ~f=(state, arg) =>
+              record_enter(state, call_stack, ~frame=Some(frame), arg)
+            );
           (CallStack.add_entry(call_stack, frame), state);
-        | RecordPartialCall(fn_name, arg, fn_def_id) =>
-          let (_, state) =
-            record_call(state, call_stack, fn_name, arg, fn_def_id);
-          (call_stack, state);
+        | RecordPartialArg(arg) => (
+            call_stack,
+            record_enter(state, call_stack, ~frame=None, arg),
+          )
         | RecordTest(instance_report) => (
             call_stack,
             add_test(state, instance_report),

@@ -862,7 +862,8 @@ module Transition = (EV: EV_MODE) => {
           };
           Step({
             /* The same call, now with all its arguments, so it keeps its id;
-               its frame is the one that applying the function records. */
+               it is a call if applying the function records its frame: a
+               constructor, or a function that does not match, has none. */
             expr:
               Ap(
                 Forward,
@@ -874,9 +875,7 @@ module Transition = (EV: EV_MODE) => {
                 },
               )
               |> rewrap,
-            side_effects: [
-              RecordPartialCall(fn_name, Some(d2'), fn_def_id),
-            ],
+            side_effects: [RecordPartialArg(d2')],
             kind: DeferredAp,
             is_value: false,
           });

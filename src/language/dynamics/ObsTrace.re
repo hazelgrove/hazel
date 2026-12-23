@@ -35,7 +35,9 @@ type event =
       step: int,
     })
   | CallEnter({
-      frame: CallStack.frame,
+      syntax_id: Id.t,
+      /* None is a partial application, which may come to no call */
+      frame: option(CallStack.frame),
       arg: CallStack.elided_value,
       stack: CallStack.t,
     }) /* stack BEFORE entering, the enter's identity */
@@ -49,7 +51,8 @@ type open_span = {
   syntax_id: Id.t,
   stack: CallStack.t,
   step_open: int,
-  app: option((CallStack.elided_value, CallStack.frame)),
+  arg: option(CallStack.elided_value),
+  frame: option(CallStack.frame),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -79,12 +82,13 @@ let fold_step = (acc: fold, ev: event): fold =>
           syntax_id,
           stack,
           step_open: step,
-          app: None,
+          arg: None,
+          frame: None,
         },
         ...acc.opens,
       ],
     }
-  | CallEnter({ frame, arg, stack }) =>
+  | CallEnter({ syntax_id, frame, arg, stack }) =>
     /* Attach to the open span this enter belongs to: same id, same
      * call-stack instance. Unique if present (delegation law), and
      * usually at or near the head (the entered ap's own span), so stop
@@ -96,12 +100,12 @@ let fold_step = (acc: fold, ev: event): fold =>
       | [] => []
       | [o, ...rest]
           when
-            Id.equal(o.syntax_id, frame.id)
+            Id.equal(o.syntax_id, syntax_id)
             && CallStack.equal(o.stack, stack) => [
           {
             ...o,
-            app:
-              Some((Option.value_map(o.app, ~default=arg, ~f=fst), frame)),
+            arg: Some(Option.value(o.arg, ~default=arg)),
+            frame: Option.first_some(frame, o.frame),
           },
           ...rest,
         ]
@@ -123,8 +127,8 @@ let fold_step = (acc: fold, ev: event): fold =>
       };
     let sample =
       Sample.mk(
-        ~args=Option.map(~f=fst, opened.app),
-        ~frame=Option.map(~f=snd, opened.app),
+        ~args=Option.bind(opened.frame, ~f=_ => opened.arg),
+        ~frame=opened.frame,
         ~step_start=opened.step_open,
         ~step_end,
         syntax_id,
