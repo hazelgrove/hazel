@@ -433,7 +433,8 @@ let module_rooted: (Ctx.t, t) => bool;
    being [outer] with some values bound: each type path rooted at one of
    those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
    by `?` where it denotes nothing there, so no type names a value outside
-   its scope. */
+   its scope. Applied to [inner] and [outer] alone, it does the work that
+   depends on them once: share it among the types that leave one scope. */
 let leave_scope: (~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
 /* Members of a signature a type-level path may continue through

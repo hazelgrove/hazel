@@ -2469,7 +2469,12 @@ let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
   head_sig(ctx, ty)
   |> Option.map(~f=s => ClosedSig.of_items(resolved_items(s)));
 
-let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
+/* Staged: given [inner] and [outer] alone, it finds the escaping values
+   once, for every type the caller applies it to. Finding them measures both
+   contexts, the builtins' included (Ctx.added_bindings): done for each of a
+   function's types, it put the scaling check's "nested recursive" over its
+   limit. */
+let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t) => {
   let escaping =
     Ctx.added_bindings(inner, outer).entries
     |> List.filter_map(
@@ -2536,8 +2541,8 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
       ty,
     );
   switch (escaping) {
-  | [] => ty
-  | [_, ..._] => go(ty)
+  | [] => Fn.id
+  | [_, ..._] => go
   };
 };
 
