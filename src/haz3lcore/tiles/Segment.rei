@@ -10,6 +10,8 @@ let fold_right: (('a, 'b) => 'b, list('a), 'b) => 'b;
 let rev: list('a) => list('a);
 let incomplete_tiles: list(Piece.piece) => list(Piece.tile);
 let incomplete_tiles_deep: t => list(Piece.tile);
+/* the same, from what was found of each unchanged top-level piece before */
+let incomplete_tiles_incr: t => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 /* the same, memoized per top-level piece */
 let global_missing_shards_incr: t => list(Tile.t);

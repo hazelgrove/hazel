@@ -129,26 +129,33 @@ let incomplete_tiles_to_missing_shards = seg =>
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
 
-/* per-top-level-piece memo for the above, whose deep walk is
-   O(program); a piece's result is context-free */
-let missing_shards_memo: Expiring.t(Id.t, (Piece.t, list(Tile.t))) =
+/* [incomplete_tiles_deep] with a memo per top-level piece: a piece's own is
+   context-free, and an edit leaves most pieces as they were */
+let incomplete_tiles_memo: Expiring.t(Id.t, (Piece.t, list(Tile.t))) =
   Expiring.mk(~size=256, ~every=128, ~ttl=32);
 
-let global_missing_shards_incr = (seg: t): list(Tile.t) => {
-  Expiring.tick(missing_shards_memo);
-  seg
-  |> List.concat_map(~f=p => {
-       let id = Piece.id(p);
-       switch (Expiring.find_opt(missing_shards_memo, id)) {
-       | Some((p', tiles)) when phys_equal(p', p) => tiles
-       | _ =>
-         let tiles =
-           incomplete_tiles_deep([p]) |> incomplete_tiles_to_missing_shards;
-         Expiring.replace(missing_shards_memo, id, (p, tiles));
-         tiles;
-       };
-     });
+let incomplete_tiles_incr = (seg: t): list(Tile.t) => {
+  Expiring.tick(incomplete_tiles_memo);
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Piece.Tile({ id, _ }) as p =>
+        switch (Expiring.find_opt(incomplete_tiles_memo, id)) {
+        | Some((p', tiles)) when phys_equal(p', p) => tiles
+        | _ =>
+          let tiles = incomplete_tiles_deep([p]);
+          Expiring.replace(incomplete_tiles_memo, id, (p, tiles));
+          tiles;
+        }
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
 };
+
+let global_missing_shards_incr = (seg: t): list(Tile.t) =>
+  seg |> incomplete_tiles_incr |> incomplete_tiles_to_missing_shards;
 
 let tiles =
   List.filter_map(
