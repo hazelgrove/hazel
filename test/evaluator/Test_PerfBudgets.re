@@ -49,7 +49,8 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
-  | Tiles;
+  | Tiles
+  | Searched;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -58,6 +59,7 @@ let within_budget =
     | Steps => "steps"
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
+    | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -306,9 +308,9 @@ let fresh_grammar_test = () => {
   );
 };
 
-/* The tiles that `actions` remold, in `before ++ after` with the caret between
+/* What `actions` add to the counter, in `before ++ after` with the caret between
    the two. */
-let tiles_remolded = (~before, ~after, actions): int => {
+let counted = (counter: ref(int), ~before, ~after, actions): int => {
   open Haz3lcore;
   let syntax = CachedSyntax.init(Zipper.init());
   let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
@@ -326,7 +328,7 @@ let tiles_remolded = (~before, ~after, actions): int => {
       )
     ) {
     | Ok(z) => z
-    | Error(_) => failwith("tiles_remolded: an action failed")
+    | Error(_) => failwith("counted: an action failed")
     };
   let z =
     List.init(String.length(after), ~f=_ =>
@@ -336,10 +338,11 @@ let tiles_remolded = (~before, ~after, actions): int => {
          ~init=perform(Zipper.init(), Paste(before ++ after)),
          ~f=perform,
        );
-  let count = Segment.tiles_remolded^;
+  let count = counter^;
   let _: Zipper.t = List.fold(actions, ~init=z, ~f=perform);
-  Segment.tiles_remolded^ - count;
+  counter^ - count;
 };
+let tiles_remolded = counted(Haz3lcore.Segment.tiles_remolded);
 
 let typed = (text): list(Haz3lcore.Action.t) =>
   List.map(String.to_list(text), ~f=c =>
@@ -460,6 +463,24 @@ let closing_test = () => {
   );
 };
 
+/* A key looks for what each unfinished form waits for, but not through all that
+   follows it, nor through all forms that wait: that is the square of
+   their number, for each key. */
+let searching_test = () =>
+  List.iter([20, 80, 320], ~f=n =>
+    within_budget(
+      Printf.sprintf("typing after %d unfinished definitions", n),
+      ~what=Searched,
+      ~budget=n,
+      counted(
+        Haz3lcore.Segment.pieces_searched,
+        ~before=parts(~sep=" ", n, i => "let x" ++ i ++ " = 0"),
+        ~after="",
+        typed("1"),
+      ),
+    )
+  );
+
 /* What a paste remolds is linear in its size, also where it is typed key by key
    (2888/F57). `budget` is the tiles for each line; 320 lines only where Menhir
    reads them, as typing takes seconds. */
@@ -526,6 +547,11 @@ let tests = (
       "Closing a form: tiles remolded within budget",
       `Quick,
       closing_test,
+    ),
+    test_case(
+      "Typing after unfinished forms: pieces searched within budget",
+      `Quick,
+      searching_test,
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
