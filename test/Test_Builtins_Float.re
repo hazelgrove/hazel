@@ -462,14 +462,15 @@ let conversion_tests = [
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
       ~name=
-        "string_of_float is the result's text, and float_of_string reads it back",
+        "string_of_float is a finite float's text in a result, and float_of_string reads it back",
       ~count=1000,
       /* any 64 bits, so nan and the infinities too */
       QCheck.float,
       f => {
         let text = converted("string_of_float", String, Float(f));
         let back = converted("float_of_string", Float, String(text));
-        String.equal(text, result_text(f))
+        /* a result names the infinities, as code has to */
+        (Float.is_inf(f) || String.equal(text, result_text(f)))
         && (
           Float.is_nan(f)
             ? Float.is_nan(back) : Util.FloatUtil.same(back, f)
