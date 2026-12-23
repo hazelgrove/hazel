@@ -1265,15 +1265,22 @@ let rescan = (seg: t): t => {
           ]
         | None =>
           /* An unfinished form has its missing shards looked for next, before
-           * those of the forms around it. */
+           * those of the forms around it. A shard of one of those ends the
+           * wait of what is inside: with the `else` the `if`'s, the `end` in
+           * `if 1 of_alfa_exp a else a end` is not the derivation's, or the
+           * two would cross. */
+          let around = [frame, ...stack];
+          let around =
+            List.exists(around, ~f=is_of(_, t))
+              ? List.drop_while(around, ~f=frame => !is_of(frame, t)) : around;
           [
             Piece.Tile(t),
             ...go(
                  ~frame=mk_frame(t),
-                 ~stack=List.map([frame, ...stack], ~f=pass(t)),
+                 ~stack=List.map(around, ~f=pass(t)),
                  tl,
                ),
-          ]
+          ];
         }
       };
     go(seg);

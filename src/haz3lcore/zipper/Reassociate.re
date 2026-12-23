@@ -335,7 +335,9 @@ let rec expand_scope =
    `hint o x end test a end`, where the tile took the first `end`, its `test`
    is out of place, and Tile.reassemble fails on shards out of order. The
    order is one of the whole scope, so all of it is looked at, on both sides
-   of the shard. */
+   of the shard. Nor may two tiles cross, as the `if` and the derivation in
+   `if 1 of_alfa_exp a else a end`: which of them has the other's shard inside
+   it would then depend on where the caret is. */
 let repair_fresh_ids =
     (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
     : Siblings.t =>
@@ -357,6 +359,23 @@ let repair_fresh_ids =
            }
          )
       |> List.is_sorted_strictly(~compare=Int.compare);
+    /* Whether each other tile is between the same two shards of `id`, or
+       outside of all */
+    let crosses_none = (id: Id.t): bool => {
+      let count = Array.count(scope, ~f=p => Id.equal(Piece.id(p), id));
+      let (_, places) =
+        Array.fold(scope, ~init=(0, Id.Map.empty), ~f=((n, places), p) =>
+          Id.equal(Piece.id(p), id)
+            ? (n + 1, places)
+            : (
+              n,
+              Id.Map.add_multi(places, ~key=Piece.id(p), ~data=n % count),
+            )
+        );
+      Id.Map.for_all(places, ~f=ns =>
+        List.for_all(ns, ~f=n => n == List.hd_exn(ns))
+      );
+    };
     Array.iteri(scope, ~f=(i, p) =>
       switch (p) {
       | Tile(t) =>
@@ -367,7 +386,7 @@ let repair_fresh_ids =
               ...t,
               id,
             });
-          if (!in_order(id)) {
+          if (!(in_order(id) && crosses_none(id))) {
             scope[i] = p;
           };
         | None => ()
