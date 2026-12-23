@@ -366,6 +366,52 @@ let programs = [
   ),
 ];
 
+/* A name used again for something else between where a type is written and where
+   it is used: each `M.T`, `M` and `A` goes on meaning what it did there. */
+let reused_names = {
+  let known = (~between="", u) =>
+    "module M = { type A = Int; type B = (A, [B]); let x : B = (0, []) } in "
+    ++ between
+    ++ "let known : M.B = M.x in let u : ? = "
+    ++ u
+    ++ " in let v = if true then u else known in let (n, _) = v in n + 1";
+  [
+    runs(
+      "a path expected inside another module of its root's name",
+      "module M = { type T = Int } in let x : M.T = module M = { type T = String } in let u : ? = 2 in if true then u else 1 in x + 1",
+      "3",
+    ),
+    runs(
+      "a type expected inside a module of its name",
+      "type M = Int in let x : M = module M = { type T = String } in let u : ? = 2 in if true then u else 1 in x + 1",
+      "3",
+    ),
+    one_mismatch(
+      "a value that fits only the inner module's type",
+      "module M = { type T = Int } in let x : M.T = module M = { type T = String } in let u : ? = \"hi\" in if true then u else \"bye\" in x + 1",
+    ),
+    runs(
+      "a path that leaves its module's scope for another of that name",
+      "module M = { type T = String } in let x = module M = { type T = Int } in (1 : M.T) in let u : ? = 2 in let v = if true then u else x in v + 1",
+      "3",
+    ),
+    one_mismatch(
+      "a path that leaves its module's scope means what it did",
+      "let x = module M = { type T = Int } in (1 : M.T) in x ++ \"!\"",
+    ),
+    runs(
+      "a recursive member beside another type of its sibling's name",
+      known(~between="type A = String in ", "(1, [])"),
+      "2",
+    ),
+    runs(
+      "what does not fit a recursive member fails at its cast",
+      known("(\"not an int\", [])"),
+      "let u : ? = \"not an int\" in (u : Int) + 1",
+    ),
+  ];
+};
+
 let shown_paths = [
   /* A path in a signature is kept as it was written where its root is in
      scope. */
@@ -1037,5 +1083,12 @@ let edits = [
 
 let tests = (
   "Statics.TypeSites",
-  List.concat([design_programs, programs, shown_paths, laws, edits]),
+  List.concat([
+    design_programs,
+    programs,
+    reused_names,
+    shown_paths,
+    laws,
+    edits,
+  ]),
 );
