@@ -1,7 +1,13 @@
 open Language;
 open Poly;
 
-/* Predicates for checking if a type can be introduced.
+/* The type whose form is introduced where [ana] is expected. A `typfun` is
+   written only for a `poly` that was: under an implicit one the form that the
+   user means is that of its body. */
+let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  snd(ImplicitQuantification.under_implicit_polys(ctx, ana));
+
+/* Predicates for checking if a type can be introduced, of [introduced_type].
    Used by ContextMenu to show/hide the Introduce action. */
 let can_introduce_exp_type = (ty: Typ.t): bool =>
   switch (ty.term) {
@@ -259,12 +265,7 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    /* A `typfun` is written only for a `poly` that was: under an implicit one
-       the form that the user means is that of its body. */
-    let+ (term, id, move_left) =
-      I.introduce(
-        snd(ImplicitQuantification.under_implicit_polys(ctx, ty)),
-      );
+    let+ (term, id, move_left) = I.introduce(introduced_type(ctx, ty));
 
     let seg =
       I.to_segment(
