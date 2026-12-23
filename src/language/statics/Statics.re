@@ -230,10 +230,13 @@ and uexp_to_info_map =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* How many entries a tuple is written with, for that mark. */
+        ~written_size: option(int)=?,
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
-    let mismatch = expectation_mismatch_mark(ctx, ana, elab_syn_ty);
+    let mismatch =
+      expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -462,10 +465,20 @@ and uexp_to_info_map =
       let e_elab = without_inserted_ascription(e_elab);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
+      /* If the ascribed type does not fit what is expected, the mark goes
+         on the part of the written type that does not fit. Whether it fits
+         is decided on the desugared type, which meets at least as much as
+         the written one, so a misfit always has a written part. */
+      let misfit = Option.is_some(expectation_mismatch_mark(ctx, ana, t_ty));
+      let (marked_in_type, m) =
+        misfit
+          ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
+          : (false, m);
       add(
         ~elab_term=Asc(e_elab, Typ.normalize(ctx, t.user_term)) |> rewrap,
         ~elab_syn_ty=t_ty,
         ~marks=[],
+        ~mark_mismatch=!marked_in_type,
         ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
         ~probe_targets=e.probe_targets,
         m,
@@ -1014,136 +1027,19 @@ and uexp_to_info_map =
       let original_labels =
         List.map(~f=e => Exp.match_tup_label(e) |> Option.map(~f=fst), es);
 
-      /* Entries whose label the expected tuple does not have are marked
-         themselves (InvalidLabel), and expect nothing. If the tuple fits ana
-         once they are left out, the rest are matched with the expected
-         entries without them, so each is still checked against its own
-         type, though the tuple is still too long. */
-      let unexpected = (e: Exp.t) =>
-        switch (Exp.match_tup_label(e), expected_labels) {
-        | (Some((name, _)), Some(expected)) =>
-          !List.mem(expected, name, ~equal=String.equal)
-        | _ => false
-        };
-      let match_with_ana = es =>
-        MatchedTyp.prod_strict(
-          ctx,
-          List.map(~f=e => (None: option(string), e), es),
-          ((inferred, e)) => {
-            Exp.match_tup_label(e)
-            |> Option.map(~f=((label, _))
-                 // Keep the original syntax node so label subtrees are analyzed.
-                 => (label, (inferred, e)))
-          },
-          ana,
-          (name, (_, e)) =>
-            (
-              Some(name),
-              TupLabel(Label(name) |> Exp.fresh, e) |> Exp.fresh,
-            ),
-        );
       let (inferred_es, ana_tys, fits_without_unexpected) =
-        switch (List.exists(es, ~f=unexpected)) {
-        | false =>
-          let (inferred_es, ana_tys) = match_with_ana(es);
-          (inferred_es, ana_tys, false);
-        | true =>
-          switch (match_with_ana(List.filter(es, ~f=e => !unexpected(e)))) {
-          | (matched, Some(matched_tys)) =>
-            /* Back in the written order, the matched entries in the order
-               they were matched in. */
-            let (inferred_es, ana_tys, _) =
-              List.fold(
-                es,
-                ~init=([], [], List.zip_exn(matched, matched_tys)),
-                ~f=((acc_es, acc_tys, rest), e) =>
-                switch (unexpected(e), rest) {
-                | (true, _) => (
-                    acc_es @ [(None, e)],
-                    acc_tys @ [Unknown(Internal) |> Typ.temp],
-                    rest,
-                  )
-                | (false, [(e', ty), ...rest]) => (
-                    acc_es @ [e'],
-                    acc_tys @ [ty],
-                    rest,
-                  )
-                | (false, []) => (acc_es, acc_tys, rest)
-                }
-              );
-            /* Each unexpected entry is marked on its own, but the tuple
-               still has more entries than expected, which is marked on
-               it. */
-            (inferred_es, Some(ana_tys), false);
-          | (_, None) =>
-            /* Matched by position with the unexpected labels set aside, as
-               in (a=1, 2) against (Int, Int). If that fits and each
-               unexpected entry lands where no label is expected, its label
-               is all that is wrong with it: it expects its own label on its
-               place's type, so its value is checked against that type. */
-            let positional =
-              MatchedTyp.prod_strict(
-                ctx,
-                List.map(~f=e => (None: option(string), e), es),
-                ((inferred, e)) =>
-                  unexpected(e)
-                    ? None
-                    : Exp.match_tup_label(e)
-                      |> Option.map(~f=((label, _)) =>
-                           (label, (inferred, e))
-                         ),
-                ana,
-                (name, (inferred, e)) =>
-                  unexpected(e)
-                    ? (inferred, e)
-                    : (
-                      Some(name),
-                      TupLabel(Label(name) |> Exp.fresh, e) |> Exp.fresh,
-                    ),
-              );
-            let own_label_on = (e: Exp.t, ty: Typ.t) =>
-              switch (Exp.match_tup_label(e), Typ.match_tup_label(ty)) {
-              | (Some((name, _)), None) =>
-                Some(TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp)
-              | _ => None
-              };
-            let fitted =
-              switch (positional) {
-              | (matched, Some(tys)) =>
-                List.map2_exn(matched, tys, ~f=((_, e), ty) =>
-                  unexpected(e) ? own_label_on(e, ty) : Some(ty)
-                )
-                |> Option.all
-                |> Option.map(~f=tys => (matched, tys))
-              | (_, None) => None
-              };
-            switch (fitted) {
-            | Some((inferred_es, ana_tys)) => (
-                inferred_es,
-                Some(ana_tys),
-                true,
-              )
-            | None =>
-              /* Matched as written, but an unexpected entry still expects
-                 nothing: it must not settle into another label's place. */
-              let (inferred_es, ana_tys) = match_with_ana(es);
-              let ana_tys =
-                Option.map(ana_tys, ~f=tys =>
-                  List.map2_exn(inferred_es, tys, ~f=((_, e), ty) =>
-                    unexpected(e) ? Unknown(Internal) |> Typ.temp : ty
-                  )
-                );
-              (inferred_es, ana_tys, false);
-            };
-          }
-        };
-      let ana_tys =
-        Option.value(
-          ana_tys,
-          ~default=
-            List.init(List.length(inferred_es), ~f=_ =>
-              Unknown(Internal) |> Typ.temp
-            ),
+        LabeledTupleStaticsHelpers.match_entries(
+          ctx,
+          ~match_tup_label=Exp.match_tup_label,
+          ~label=
+            (name, (_, e)) =>
+              (
+                Some(name),
+                TupLabel(Label(name) |> Exp.fresh, e) |> Exp.fresh,
+              ),
+          ~expected_labels,
+          ana,
+          es,
         );
       let es = List.map(~f=snd, inferred_es);
       let inferred = List.map(~f=fst, inferred_es);
@@ -1181,8 +1077,10 @@ and uexp_to_info_map =
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
                 let (lab_name, label_invalid, entry_marks, m) =
-                  switch (label.term) {
-                  | Label(name) =>
+                  switch (
+                    LabeledTupleStaticsHelpers.exp_label_position(label)
+                  ) {
+                  | LabelName(name) =>
                     let (label_syn, label_marks, label_invalid) =
                       LabeledTupleStaticsHelpers.validate_label_name(
                         ~name,
@@ -1212,7 +1110,7 @@ and uexp_to_info_map =
                       label_invalid ? label_marks : [],
                       m,
                     );
-                  | EmptyHole =>
+                  | LabelHole =>
                     let (_, _, m) =
                       add(
                         ~user_term=label,
@@ -1231,7 +1129,7 @@ and uexp_to_info_map =
                         m,
                       );
                     (None, false, [], m);
-                  | _ =>
+                  | NotALabel =>
                     let (_, _, m) = go(~ana=labmode, label, m);
                     (
                       None,
@@ -1275,6 +1173,9 @@ and uexp_to_info_map =
                       ),
                     ~syn_ty=syn_tl,
                     ~marks=label_invalid ? entry_marks : cms_tl,
+                    /* A label error on the entry already says why it
+                       does not fit. */
+                    ~mark_mismatch=List.is_empty(cms_tl),
                     ~co_ctx=value_info.co_ctx,
                     ~probe_targets=value_info.probe_targets,
                     ~label_inference=None,
@@ -1316,13 +1217,11 @@ and uexp_to_info_map =
           ~get_marks=(e: Info.exp) => e.marks,
           es',
         );
-      let elab_syn_tuple =
-        Prod(Typ.remove_duplicate_labels(~duplicate_labels, ty_list))
-        |> Typ.temp;
+      let ty_list = Typ.remove_duplicate_labels(~duplicate_labels, ty_list);
+      let elab_syn_tuple = Prod(ty_list) |> Typ.temp;
       let (syn_tuple, cms_tuple) =
         LabeledTupleStaticsHelpers.tuple_syn_type(
           ~duplicate_labels,
-          ~invalid_labels=[],
           ~malformed_labels,
           syn_tys,
         );
@@ -1347,9 +1246,22 @@ and uexp_to_info_map =
         ~elab_syn_ty=elab_syn_tuple,
         ~syn_ty=syn_tuple,
         ~marks=cms_tuple,
-        /* Its unexpected entries, each marked, may be all that keep it from
-           fitting. */
-        ~mark_mismatch=!fits_without_unexpected,
+        /* Against a tuple type, its unexpected entries or a label error on
+           it may already say why it does not fit. */
+        ~mark_mismatch=
+          !fits_without_unexpected
+          && (
+            List.is_empty(cms_tuple)
+            || !
+                 LabeledTupleStaticsHelpers.label_error_explains_misfit(
+                   ctx,
+                   ~ana,
+                   ~expected_labels,
+                   ~entries=es,
+                   ~syn_tys=ty_list,
+                 )
+          ),
+        ~written_size=List.length(es),
         ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es')),
         ~probe_targets=
           SubexpProbeTargets.union_all(
@@ -1399,8 +1311,8 @@ and uexp_to_info_map =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (e, elab_child, m) = go(~ana=val_mode, e, m);
       let (lab_name, m) =
-        switch (label.term) {
-        | Label(name) =>
+        switch (LabeledTupleStaticsHelpers.exp_label_position(label)) {
+        | LabelName(name) =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -1419,7 +1331,7 @@ and uexp_to_info_map =
               m,
             );
           (Some(name), m);
-        | EmptyHole =>
+        | LabelHole =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -1438,7 +1350,7 @@ and uexp_to_info_map =
               m,
             );
           (None, m);
-        | _ =>
+        | NotALabel =>
           let (_, _, m) = go(~ana=labmode, label, m);
           (
             None,
@@ -1465,6 +1377,8 @@ and uexp_to_info_map =
           ),
         ~syn_ty=syn_tl,
         ~marks=cms_tl,
+        /* A label error already says why it does not fit. */
+        ~mark_mismatch=List.is_empty(cms_tl),
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
@@ -2168,8 +2082,8 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=mode_pat, p, m);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx.
-         Use `p'.ty` (the ana-meet'd type) rather than `p'.elab_syn_ty`.
-         For bare `Var`/`EmptyHole` patterns `elab_syn_ty` is `?`, which
+         Use `p'.ty` (the ana-meet'd type) rather than `p'.syn_ty`.
+         For bare `Var`/`EmptyHole` patterns `syn_ty` is `?`, which
          would erase the ana info on the pattern (breaking e.g. the
          Introduce feature and any display that relies on the pattern's
          recorded `ana`). `p'.ty` preserves the ana. */
@@ -2733,18 +2647,34 @@ and uexp_to_info_map =
         m,
       ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
-      let (p', _, _) =
+      let (p', p_elab, m_pat) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
-      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=p'.ty, e, m);
+      /* The body is checked against ana refined by the types written on the
+         binder: a label marked on the binder does not change it. Where a
+         written type conflicts with ana, it is marked there, and the body
+         need not be marked again for it. */
+      let body_ana = fix_body_ana(ctx, m_pat, ana, p_elab);
+      let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
+      /* The elaborated binder keeps the type it is written with, so the
+         body is ascribed with what it was checked against, unless it has
+         that type already, and the fix has the binder's syn type. Where that does not fit ana, the binder is
+         marked for it, and the fix only settles on ana. The type is
+         normalized, as in any ascription: evaluation has no context to look
+         an alias up in. */
       let elab_term =
-        FixF(p_elab, ascribe(ctx, e_elab, e'.elab_syn_ty, Some(p'.ty)), env)
+        FixF(
+          p_elab,
+          ascribe(ctx, e_elab, e'.elab_syn_ty, Some(body_ana)),
+          env,
+        )
         |> rewrap;
       add(
         ~elab_term,
-        ~elab_syn_ty=p'.elab_syn_ty,
+        ~elab_syn_ty=p'.syn_ty,
+        ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=
           CoCtx.union([CoCtx.mk(ctx, p''.ctx, e'.co_ctx), pat_typ_refs]),
@@ -3212,8 +3142,10 @@ and upat_to_info_map =
         ~co_ctx=co_ctx,
         ~ana=ana,
         ~ancestors=ancestors_inclusive,
-        ~elab_syn_ty: Typ.t,
-        ~syn_ty=elab_syn_ty,
+        /* The type this pattern's rule gives it, built from its
+           children's settled types (their ty). */
+        ~rule_ty: Typ.t,
+        ~syn_ty=rule_ty,
         ~marks: list(Mark.t)=[],
         ~warnings: list(Warning.list_item)=[],
         ~probe_targets: SubexpProbeTargets.t=SubexpProbeTargets.empty,
@@ -3221,17 +3153,24 @@ and upat_to_info_map =
         ~label_inference: option(Info.label_inference(Info.pat))=None,
         ~inferred_label: option(LabeledTuple.label)=None,
         ~label_sort=false,
+        /* Whether a mismatch with ana is marked on this pattern, as for
+           expressions. False where the rule's own marks already say why it
+           does not fit; ty settles on ana either way. */
+        ~mark_mismatch=true,
+        /* How many entries a tuple is written with, for that mark. */
+        ~written_size: option(int)=?,
         m: Id.Map.t(Info.t),
       )
       : (Info.pat, Pat.t, Map.t) => {
+    /* A mismatch is marked here, beside any other marks, and goes no
+       further up: ty settles on ana, and parents build from ty. */
+    let mismatch =
+      expectation_mismatch_mark(~written_size?, ctx, ana, rule_ty);
     let marks =
-      if (!List.is_empty(marks)) {
-        marks;
-      } else {
-        switch (expectation_mismatch_mark(ctx, ana, elab_syn_ty)) {
-        | None => marks
-        | Some(m) => marks @ [m]
-        };
+      switch (mismatch) {
+      | None => marks
+      | Some(_) when !mark_mismatch => marks
+      | Some(m) => marks @ [m]
       };
     let message =
       !List.is_empty(marks)
@@ -3242,7 +3181,7 @@ and upat_to_info_map =
               : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
           );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
-    let ty = fixed_typ(ctx, ana, elab_syn_ty);
+    let ty = fixed_typ(ctx, ana, rule_ty);
     let warning_acc =
       warnings
       @ (
@@ -3251,8 +3190,11 @@ and upat_to_info_map =
         | _ => []
         }
       );
+    /* A pattern that does not fit what is expected matches as a hole,
+       whether the mismatch is marked on it or what explains it is. */
+    let ill_fitting = !List.is_empty(marks) || Option.is_some(mismatch);
     let constraint_': Coverage.Constraint.t =
-      switch (constraint_, !List.is_empty(marks)) {
+      switch (constraint_, ill_fitting) {
       | (Coverage.Constraint.Hole(_), _) => constraint_
       | (_, true) => Hole(Some(constraint_))
       | (_, false) => constraint_
@@ -3266,7 +3208,6 @@ and upat_to_info_map =
       );
     let info: Info.pat = {
       cls,
-      elab_syn_ty,
       syn_ty,
       marks,
       ana,
@@ -3361,7 +3302,7 @@ and upat_to_info_map =
       let (_, _, m) =
         multi(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids, m, tms);
       add(
-        ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+        ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[IsMulti],
         ~ctx,
         ~constraint_=Coverage.Constraint.Hole(None),
@@ -3369,7 +3310,7 @@ and upat_to_info_map =
       );
     | Invalid(token) =>
       add(
-        ~elab_syn_ty=SynTy.unknown_internal(),
+        ~rule_ty=SynTy.unknown_internal(),
         ~marks=[BadToken(token)],
         ~ctx,
         ~constraint_=Coverage.Constraint.Hole(None),
@@ -3377,7 +3318,7 @@ and upat_to_info_map =
       )
     | EmptyHole =>
       add(
-        ~elab_syn_ty=unknown,
+        ~rule_ty=unknown,
         ~marks=[],
         ~ctx,
         ~constraint_=Coverage.Constraint.Hole(None),
@@ -3390,7 +3331,7 @@ and upat_to_info_map =
       | Ok(Nat(nat)) =>
         add(
           ~elab_term=Atom(Nat(nat)) |> rewrap,
-          ~elab_syn_ty=Atom(Nat) |> Typ.temp,
+          ~rule_ty=Atom(Nat) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=Coverage.Constraint.BigInt(nat),
@@ -3399,7 +3340,7 @@ and upat_to_info_map =
       | Ok(Int(int)) =>
         add(
           ~elab_term=Atom(Int(int)) |> rewrap,
-          ~elab_syn_ty=Atom(Int) |> Typ.temp,
+          ~rule_ty=Atom(Int) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=Coverage.Constraint.BigInt(int),
@@ -3408,7 +3349,7 @@ and upat_to_info_map =
       | Ok(SInt(int)) =>
         add(
           ~elab_term=Atom(SInt(int)) |> rewrap,
-          ~elab_syn_ty=Atom(SInt) |> Typ.temp,
+          ~rule_ty=Atom(SInt) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=Coverage.Constraint.SInt(int),
@@ -3417,7 +3358,7 @@ and upat_to_info_map =
       | Ok(Float(float)) =>
         add(
           ~elab_term=Atom(Float(float)) |> rewrap,
-          ~elab_syn_ty=Atom(Float) |> Typ.temp,
+          ~rule_ty=Atom(Float) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=Coverage.Constraint.Float(float),
@@ -3426,7 +3367,7 @@ and upat_to_info_map =
       | Ok(Bool(bool)) =>
         add(
           ~elab_term=Atom(Bool(bool)) |> rewrap,
-          ~elab_syn_ty=Atom(Bool) |> Typ.temp,
+          ~rule_ty=Atom(Bool) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=
@@ -3436,7 +3377,7 @@ and upat_to_info_map =
       | Ok(String(string)) =>
         add(
           ~elab_term=Atom(String(string)) |> rewrap,
-          ~elab_syn_ty=Atom(String) |> Typ.temp,
+          ~rule_ty=Atom(String) |> Typ.temp,
           ~marks=[],
           ~ctx,
           ~constraint_=Coverage.Constraint.String(string),
@@ -3445,7 +3386,7 @@ and upat_to_info_map =
       | Error(BadInt(str)) =>
         add(
           ~elab_term=Invalid(str) |> rewrap,
-          ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+          ~rule_ty=Unknown(Internal) |> Typ.temp,
           ~marks=[BadToken(str)],
           ~ctx,
           ~constraint_=Coverage.Constraint.Hole(None),
@@ -3496,17 +3437,27 @@ and upat_to_info_map =
           refined_modes,
           m,
         );
-      let syn_tys = List.map(~f=(info: Info.pat) => info.elab_syn_ty, infos);
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
         );
-      switch (Typ.meet_all(~empty=unknown, ctx, syn_tys)) {
+      let elem_meet = Typ.meet_all(~empty=unknown, ctx, tys);
+      let syn_ty =
+        List(
+          meet_syn_types(
+            ctx,
+            ~settled=Option.value(elem_meet, ~default=unknown),
+            List.map(~f=(info: Info.pat) => info.syn_ty, infos),
+          ),
+        )
+        |> Typ.temp;
+      switch (elem_meet) {
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
           ~elab_term=ListLit(ps_elabs) |> rewrap,
-          ~elab_syn_ty=syn_no_meet,
+          ~rule_ty=syn_no_meet,
+          ~syn_ty,
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
               ? [NoMeet(List, Typ.add_source(ids, tys))] : [],
@@ -3518,7 +3469,8 @@ and upat_to_info_map =
       | Some(ty) =>
         add(
           ~elab_term=ListLit(ps_elabs) |> rewrap,
-          ~elab_syn_ty=List(ty) |> Typ.temp,
+          ~rule_ty=List(ty) |> Typ.temp,
+          ~syn_ty,
           ~marks=[],
           ~ctx,
           ~probe_targets,
@@ -3543,7 +3495,16 @@ and upat_to_info_map =
         go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
-        ~elab_syn_ty=List(hd.elab_syn_ty) |> Typ.temp,
+        ~rule_ty=List(hd.ty) |> Typ.temp,
+        ~syn_ty=
+          List(
+            meet_syn_types(
+              ctx,
+              ~settled=hd.ty,
+              [hd.syn_ty, MatchedTyp.list_tolerant(ctx, tl.syn_ty)],
+            ),
+          )
+          |> Typ.temp,
         ~marks=[],
         ~ctx=tl.ctx,
         ~probe_targets=
@@ -3553,7 +3514,7 @@ and upat_to_info_map =
       );
     | Wild =>
       add(
-        ~elab_syn_ty=unknown,
+        ~rule_ty=unknown,
         ~marks=[],
         ~ctx,
         ~constraint_=Coverage.Constraint.Truth,
@@ -3575,7 +3536,7 @@ and upat_to_info_map =
       List.exists(~f=l => String.equal(name, l), duplicate_bindings)
         ? {
           add(
-            ~elab_syn_ty=unknown,
+            ~rule_ty=unknown,
             ~marks=[Mark.DuplicateVar(name, unknown)],
             ~ctx=Ctx.extend(ctx, entry),
             ~constraint_=Coverage.Constraint.Truth,
@@ -3583,7 +3544,7 @@ and upat_to_info_map =
           );
         }
         : add(
-            ~elab_syn_ty=unknown,
+            ~rule_ty=unknown,
             ~marks=[],
             ~ctx=Ctx.extend(ctx, entry),
             ~constraint_=Coverage.Constraint.Truth,
@@ -3601,7 +3562,7 @@ and upat_to_info_map =
           ~co_ctx,
           ~ana=syn,
           ~ancestors=ancestors_inclusive,
-          ~elab_syn_ty=ExplicitNonlabel |> Typ.temp,
+          ~rule_ty=ExplicitNonlabel |> Typ.temp,
           ~marks=[],
           ~constraint_=Coverage.Constraint.Truth,
           ~label_inference=None,
@@ -3617,7 +3578,7 @@ and upat_to_info_map =
          elaborates to Wild and keeps the mark. */
       add(
         ~elab_term=Wild |> rewrap,
-        ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+        ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[ExplicitNonlabel],
         ~ctx,
         ~constraint_=Coverage.Constraint.Truth,
@@ -3628,8 +3589,8 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (p, _, m) = go(~ctx, ~ana=val_mode, ~duplicate_bindings, p, m);
       let (lab_name, m) =
-        switch (label.term) {
-        | Label(name) =>
+        switch (LabeledTupleStaticsHelpers.pat_label_position(label)) {
+        | LabelName(name) =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -3638,7 +3599,7 @@ and upat_to_info_map =
               ~co_ctx,
               ~ana=labmode,
               ~ancestors=ancestors_inclusive,
-              ~elab_syn_ty=Label(name) |> Typ.temp,
+              ~rule_ty=Label(name) |> Typ.temp,
               ~marks=[],
               ~constraint_=Coverage.Constraint.Truth,
               ~label_inference=None,
@@ -3648,7 +3609,7 @@ and upat_to_info_map =
               m,
             );
           (Some(name), m);
-        | EmptyHole =>
+        | LabelHole =>
           let (_, _, m) =
             add(
               ~user_term=label,
@@ -3657,7 +3618,7 @@ and upat_to_info_map =
               ~co_ctx,
               ~ana=labmode,
               ~ancestors=ancestors_inclusive,
-              ~elab_syn_ty=Unknown(SynSwitch) |> Typ.temp,
+              ~rule_ty=Unknown(SynSwitch) |> Typ.temp,
               ~marks=[],
               ~constraint_=Coverage.Constraint.Truth,
               ~label_inference=None,
@@ -3667,7 +3628,7 @@ and upat_to_info_map =
               m,
             );
           (None, m);
-        | _ =>
+        | NotALabel =>
           let (p_info, p_elab, m) = go(~ctx, ~ana=labmode, label, m);
           let (_, _, m) =
             add(
@@ -3677,7 +3638,7 @@ and upat_to_info_map =
               ~co_ctx=p_info.co_ctx,
               ~ana=p_info.ana,
               ~ancestors=p_info.ancestors,
-              ~elab_syn_ty=p_info.elab_syn_ty,
+              ~rule_ty=p_info.ty,
               ~syn_ty=p_info.syn_ty,
               ~marks=p_info.marks @ [BadLabel(Pat(label))],
               ~constraint_=p_info.constraint_,
@@ -3698,14 +3659,16 @@ and upat_to_info_map =
           ~malformed_source=Pat(label),
         );
       add(
-        ~elab_syn_ty=
+        ~rule_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,
             ~label_is_empty_hole,
-            p.elab_syn_ty,
+            p.ty,
           ),
         ~syn_ty=syn_tl,
         ~marks=cms_tl,
+        /* A label error already says why it does not fit. */
+        ~mark_mismatch=List.is_empty(cms_tl),
         ~ctx=p.ctx,
         ~constraint_=Coverage.Constraint.Tuple([p.constraint_]),
         m,
@@ -3717,22 +3680,19 @@ and upat_to_info_map =
       let original_labels =
         List.map(~f=p => Pat.match_tup_label(p) |> Option.map(~f=fst), ps);
 
-      let (inferred_ps, modes) =
-        MatchedTyp.prod(
+      let (inferred_ps, modes, fits_without_unexpected) =
+        LabeledTupleStaticsHelpers.match_entries(
           ctx,
-          List.map(~f=p => (None: option(string), p), ps),
-          ((inferred, p)) => {
-            Pat.match_tup_label(p)
-            |> Option.map(~f=((label, value)) =>
-                 (label, (inferred, value))
-               )
-          },
+          ~match_tup_label=Pat.match_tup_label,
+          ~label=
+            (name, (_, p)) =>
+              (
+                Some(name),
+                TupLabel(Label(name) |> Pat.fresh, p) |> Pat.fresh,
+              ),
+          ~expected_labels,
           ana,
-          (name, (_, p)) =>
-            (
-              Some(name),
-              TupLabel(Label(name) |> Pat.fresh, p) |> Pat.fresh,
-            ),
+          ps,
         );
       let ps = List.map(~f=snd, inferred_ps);
       let inferred = List.map(~f=fst, inferred_ps);
@@ -3747,12 +3707,6 @@ and upat_to_info_map =
         LabeledTupleStaticsHelpers.expand_duplicate_labels(
           ~match_tup_label=Pat.match_tup_label,
           ~unique_duplicates=new_duplicate_labels,
-          ps,
-        );
-      let invalid_labels =
-        LabeledTupleStaticsHelpers.compute_invalid_labels(
-          ~match_tup_label=Pat.match_tup_label,
-          ~expected_labels,
           ps,
         );
 
@@ -3783,7 +3737,7 @@ and upat_to_info_map =
                   );
                 (
                   info.ctx,
-                  tys @ [info.elab_syn_ty],
+                  tys @ [info.ty],
                   cons @ [info.constraint_],
                   m,
                   info_all @ [info],
@@ -3801,9 +3755,13 @@ and upat_to_info_map =
                     value,
                     m,
                   );
-                let (lab_name, label_invalid, m) =
-                  switch (label.term) {
-                  | Label(name) =>
+                /* An unexpected label is marked on its entry, not on the
+                   label as well. */
+                let (lab_name, label_invalid, entry_marks, m) =
+                  switch (
+                    LabeledTupleStaticsHelpers.pat_label_position(label)
+                  ) {
+                  | LabelName(name) =>
                     let (label_syn, label_marks, label_invalid) =
                       LabeledTupleStaticsHelpers.validate_label_name(
                         ~name,
@@ -3818,8 +3776,8 @@ and upat_to_info_map =
                         ~co_ctx,
                         ~ana=labmode,
                         ~ancestors=ancestors_inclusive,
-                        ~elab_syn_ty=label_syn,
-                        ~marks=label_marks,
+                        ~rule_ty=label_syn,
+                        ~marks=label_invalid ? [] : label_marks,
                         ~constraint_=Coverage.Constraint.Truth,
                         ~label_inference=None,
                         ~inferred_label=None,
@@ -3827,8 +3785,13 @@ and upat_to_info_map =
                         ~warnings=[],
                         m,
                       );
-                    (Some(name), label_invalid, m);
-                  | EmptyHole =>
+                    (
+                      Some(name),
+                      label_invalid,
+                      label_invalid ? label_marks : [],
+                      m,
+                    );
+                  | LabelHole =>
                     let (_, _, m) =
                       add(
                         ~user_term=label,
@@ -3837,7 +3800,7 @@ and upat_to_info_map =
                         ~co_ctx,
                         ~ana=labmode,
                         ~ancestors=ancestors_inclusive,
-                        ~elab_syn_ty=Unknown(SynSwitch) |> Typ.temp,
+                        ~rule_ty=Unknown(SynSwitch) |> Typ.temp,
                         ~marks=[],
                         ~constraint_=Coverage.Constraint.Truth,
                         ~label_inference=None,
@@ -3846,8 +3809,8 @@ and upat_to_info_map =
                         ~warnings=[],
                         m,
                       );
-                    (None, false, m);
-                  | _ =>
+                    (None, false, [], m);
+                  | NotALabel =>
                     let (p_info, p_elab, m) =
                       go(~ctx, ~ana=labmode, label, m);
                     let (p_info, _, m) =
@@ -3858,7 +3821,7 @@ and upat_to_info_map =
                         ~co_ctx=p_info.co_ctx,
                         ~ana=p_info.ana,
                         ~ancestors=p_info.ancestors,
-                        ~elab_syn_ty=p_info.elab_syn_ty,
+                        ~rule_ty=p_info.ty,
                         ~syn_ty=p_info.syn_ty,
                         ~marks=p_info.marks @ [BadLabel(Pat(label))],
                         ~constraint_=p_info.constraint_,
@@ -3871,6 +3834,7 @@ and upat_to_info_map =
                     (
                       None,
                       false,
+                      [],
                       add_info(
                         IdTagged.ids(p_info.user_term),
                         InfoPat(p_info),
@@ -3900,14 +3864,17 @@ and upat_to_info_map =
                     ~co_ctx,
                     ~ana,
                     ~ancestors=ancestors_inclusive,
-                    ~elab_syn_ty=
+                    ~rule_ty=
                       LabeledTupleStaticsHelpers.tup_label_type(
                         ~lab_name,
                         ~label_is_empty_hole,
-                        value_info.elab_syn_ty,
+                        value_info.ty,
                       ),
                     ~syn_ty=syn_tl,
-                    ~marks=cms_tl,
+                    ~marks=label_invalid ? entry_marks : cms_tl,
+                    /* A label error on the entry already says why it
+                       does not fit. */
+                    ~mark_mismatch=List.is_empty(cms_tl),
                     ~constraint_,
                     ~label_inference=None,
                     ~inferred_label,
@@ -3917,7 +3884,7 @@ and upat_to_info_map =
                   );
                 (
                   info.ctx,
-                  tys @ [info.elab_syn_ty],
+                  tys @ [info.ty],
                   cons @ [info.constraint_],
                   m,
                   info_all @ [info],
@@ -3941,7 +3908,7 @@ and upat_to_info_map =
                   );
                 (
                   info.ctx,
-                  tys @ [info.elab_syn_ty],
+                  tys @ [info.ty],
                   cons @ [info.constraint_],
                   m,
                   info_all @ [info],
@@ -3970,16 +3937,30 @@ and upat_to_info_map =
       let (syn_tp, cms_tp) =
         LabeledTupleStaticsHelpers.tuple_syn_type(
           ~duplicate_labels,
-          ~invalid_labels,
           ~malformed_labels,
           List.map(~f=(p: Info.pat) => p.syn_ty, info_pats),
         );
+      let tys = Typ.remove_duplicate_labels(~duplicate_labels, tys);
       add(
-        ~elab_syn_ty=
-          Prod(Typ.remove_duplicate_labels(~duplicate_labels, tys))
-          |> Typ.temp,
+        ~rule_ty=Prod(tys) |> Typ.temp,
         ~syn_ty=syn_tp,
         ~marks=cms_tp,
+        /* Against a tuple type, its unexpected entries or a label error on
+           it may already say why it does not fit. */
+        ~mark_mismatch=
+          !fits_without_unexpected
+          && (
+            List.is_empty(cms_tp)
+            || !
+                 LabeledTupleStaticsHelpers.label_error_explains_misfit(
+                   ctx,
+                   ~ana,
+                   ~expected_labels,
+                   ~entries=ps,
+                   ~syn_tys=tys,
+                 )
+          ),
+        ~written_size=List.length(ps),
         ~ctx,
         ~constraint_,
         ~probe_targets=
@@ -3998,7 +3979,7 @@ and upat_to_info_map =
       );
     | Label(name) =>
       add(
-        ~elab_syn_ty=Label(name) |> Typ.temp,
+        ~rule_ty=Label(name) |> Typ.temp,
         ~marks=[],
         ~ctx,
         ~constraint_=Coverage.Constraint.Truth,
@@ -4009,9 +3990,10 @@ and upat_to_info_map =
         go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Parens(p_elab) |> rewrap,
-        ~elab_syn_ty=p.elab_syn_ty,
+        ~rule_ty=p.ty,
+        ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
-        ~marks=p.marks,
+        ~marks=[],
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,
@@ -4022,9 +4004,10 @@ and upat_to_info_map =
         go(~ctx, ~ana, ~is_ap_head, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Projector(data, p_elab) |> rewrap,
-        ~elab_syn_ty=p.elab_syn_ty,
+        ~rule_ty=p.ty,
+        ~mark_mismatch=false,
         ~syn_ty=p.syn_ty,
-        ~marks=p.marks,
+        ~marks=[],
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,
@@ -4052,15 +4035,32 @@ and upat_to_info_map =
           ? [Mark.CtrPatMissingArg(ctr)] : cms_ctr;
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
-        ~elab_syn_ty=syn_ctr,
+        ~rule_ty=syn_ctr,
         ~marks=cms_ctr,
+        /* A free constructor's type is a placeholder: being free is what
+           keeps it from fitting ana. */
+        ~mark_mismatch=List.is_empty(cms_ctr),
         ~ctx,
         ~constraint_=Coverage.Constraint.Ap(ctr, None),
         m,
       );
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
-      let fn_ana = Arrow(syn, ana) |> Typ.temp;
+      /* As for expressions, a constructor is expected to have its own type
+         in ana's sum, or else any arrow: where it does not fit, the
+         application is marked, not the constructor. */
+      let fn_ana =
+        switch (ctr) {
+        | Some(name) =>
+          switch (
+            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+            |> Option.bind(~f=MatchedTyp.arrow(ctx))
+          ) {
+          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
+          | None => Arrow(syn, syn) |> Typ.temp
+          }
+        | None => Arrow(syn, ana) |> Typ.temp
+        };
       let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
       let m = {
         switch (ctr) {
@@ -4070,16 +4070,33 @@ and upat_to_info_map =
           add_info(IdTagged.ids(fn), InfoPat(info), m);
         };
       };
-      let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.elab_syn_ty);
+      let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
+      let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
+      /* Parentheses and projectors pass through the head's coverage hole,
+         even though the mark belongs only to the constructor inside. */
       let constraint_ =
-        switch (ctr) {
-        | Some(ctr) => Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
-        | None => Coverage.Constraint.Hole(None)
+        switch (ctr, fn'.constraint_) {
+        | (Some(ctr), Coverage.Constraint.Ap(_)) =>
+          Coverage.Constraint.Ap(ctr, Some(arg.constraint_))
+        | (Some(ctr), Hole(_)) =>
+          Hole(Some(Ap(ctr, Some(arg.constraint_))))
+        | (
+            Some(_),
+            Truth | BigInt(_) | SInt(_) | Float(_) | String(_) | Tuple(_),
+          )
+        | (
+            None,
+            Truth | Hole(_) | BigInt(_) | SInt(_) | Float(_) | String(_) |
+            Ap(_) |
+            Tuple(_),
+          ) =>
+          Hole(None)
         };
       add(
         ~elab_term=Ap(fn_elab, arg_elab) |> rewrap,
-        ~elab_syn_ty=ty_out,
+        ~rule_ty=ty_out,
+        ~syn_ty=syn_out,
         ~marks=[],
         ~ctx=arg.ctx,
         ~probe_targets=
@@ -4095,10 +4112,19 @@ and upat_to_info_map =
         utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
       let (p, p_elab, m) =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
+      /* As for an ascribed expression: the mark goes on the part of the
+         written type that does not fit what is expected. */
+      let misfit =
+        Option.is_some(expectation_mismatch_mark(ctx, ana, ann_ty));
+      let (marked_in_type, m) =
+        misfit
+          ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
+          : (false, m);
       add(
         ~elab_term=Asc(p_elab, Typ.normalize(ctx, ann.user_term)) |> rewrap,
-        ~elab_syn_ty=ann_ty,
+        ~rule_ty=ann_ty,
         ~marks=[],
+        ~mark_mismatch=!marked_in_type,
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,
