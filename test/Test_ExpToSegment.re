@@ -2550,6 +2550,8 @@ let hole_operator_tests = (
     reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
     reads_back_test("1 2 : a 1", "1  2:a  1"),
     reads_back_test("fun - - x -> 1", "fun - -x -> 1"),
+    reads_back_test("fun - - 1 -> 1", "fun - -1 -> 1"),
+    roundtrip_test("Two minuses in a pattern", "fun - - 1 -> 1"),
     /* Added parentheses do not cross a delimiter that is missing. */
     reads_back_test("1 : (a > b, c", "1:(a > b, c"),
     reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),

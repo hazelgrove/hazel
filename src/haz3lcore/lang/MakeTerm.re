@@ -1511,6 +1511,14 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
          has no form for the minus to be, and the other literals have no
          negation. */
       switch (r.term) {
+      /* A literal has one minus: `- - 1` is a minus before `-1`. */
+      | Atom(Int(_) | Float(_))
+          when
+            Option.exists(
+              r.annotation.lexeme,
+              ~f=String.is_prefix(~prefix="-"),
+            ) =>
+        ret(hole(tm))
       | Atom(Int(n)) => (
           Atom(Int(Bigint.neg(n))),
           adopt_literal(~minus_id=id, r),
