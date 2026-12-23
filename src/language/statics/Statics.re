@@ -6742,6 +6742,7 @@ and mpat_to_info_map =
 };
 
 let mk_impl = (~segment=None, (ana, ctx, e, probe_ids)) => {
+  TypHash.start_over();
   let (_, elab, m) =
     uexp_to_info_map(
       ~ana,

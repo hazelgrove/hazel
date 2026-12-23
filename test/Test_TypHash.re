@@ -46,6 +46,35 @@ let differ = (name, a, b) =>
     check(bool, "hash apart", false, Poly.equal(hash(a), hash(b)))
   );
 
+/* A run of statics or an evaluation starts over once more names were hashed than
+   are kept, and then a type hashed before is still found the same as a copy of
+   it hashed after. */
+let start_over = (what, run: unit => unit) =>
+  test_case(
+    what ++ " forgets the names of a long session",
+    `Quick,
+    () => {
+      let var = x => t(Var(TyVar.of_written(x)));
+      let of_names = () => arrow(var("a"), sum([("Mark", None)]));
+      let before = of_names();
+      ignore(hash(before));
+      for (i in 0 to TypHash.names_kept) {
+        ignore(hash(var(what ++ Int.to_string(i))));
+      };
+      check(bool, "many", true, TypHash.names_known() > TypHash.names_kept);
+      run();
+      check(bool, "few", true, TypHash.names_known() < TypHash.names_kept);
+      check(
+        triple(int, int, int),
+        "hash alike",
+        hash(before),
+        hash(of_names()),
+      );
+    },
+  );
+
+let one = () => Exp.fresh(Atom(Int(Bigint.one)));
+
 /* (^report(21), ^ticket(411)) Over the corpus and at random: the hash is a
    cache key for Ascriptions.consistent_by_hash, so equal hashes must mean
    types the consistency check cannot tell apart. */
@@ -446,6 +475,17 @@ let tests = (
         };
         check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
       },
+    ),
+    start_over("a check", () =>
+      ignore(
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), one()),
+      )
+    ),
+    start_over("a check by items", () =>
+      ignore(Haz3lcore.DefStatics.calc(~settings=CoreSettings.on, one()))
+    ),
+    start_over("an evaluation", () =>
+      ignore(Evaluator.evaluate(~env=Builtins.env_init, one()))
     ),
     test_case(
       "a sum with a projector in it gets no hash, and is still answered",

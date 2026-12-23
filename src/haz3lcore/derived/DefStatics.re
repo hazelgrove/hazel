@@ -2623,6 +2623,7 @@ let without_root = (t: t): Statics.Map.t =>
    brought up to date where they are shown (refresh) */
 let calc =
     (~settings, ~prev: option(t)=?, ~probe_ids=Id.Map.empty, whole: Exp.t): t => {
+  TypHash.start_over();
   /* every item's check reads the settings */
   let prev =
     Option.filter(prev, ~f=(p: t) =>
