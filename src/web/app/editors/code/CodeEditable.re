@@ -730,6 +730,7 @@ module View = {
      * selected cell draws one, so the other cells have no say. */
     if (selected) {
       ContextMenuListener.sync(
+        ~owner=ContextMenu.element_id,
         ~menu_open=Model.context_menu_is_open(model),
         ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
         ~handle_key=

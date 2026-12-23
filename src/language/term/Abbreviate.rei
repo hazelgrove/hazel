@@ -10,3 +10,5 @@ let abbreviate_pat: (~available: int=?, Pat.t) => (Pat.t, int);
 module AbbrevBudget: {
   let split_evenly: (~total: int, ~parts: int) => list(int);
 };
+/* What stands for something left out, alone or before a count. */
+let flat_ellipses: string;

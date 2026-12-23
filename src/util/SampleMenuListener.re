@@ -2,7 +2,6 @@
 include MenuListener.Make(
           MenuListener.App,
           {
-            let menu_class = "sample-context-menu";
             let supports_keys = true;
             let scroll_into_view = false;
             /* Drawer-mode dropdowns are position:fixed and re-anchor only on render,

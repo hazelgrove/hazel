@@ -48,9 +48,10 @@ module type RichProbe = {
        other renderings (one per sample in Many mode) */
     (
       ~scope: string,
-      /* For a view whose size grows with the value: draw only these rows
-         (without a header), and keep the size of the whole. None: all. */
-      ~drawn: option(Util.DrawerWindow.range),
+      /* For a preview (a sample beside the focused one, in Many mode): how
+         many rows it may take, header included. A taller one says how much
+         it leaves out, and is as wide as the whole. None: the whole. */
+      ~max_rows: option(int),
       /* As in ProjectorBase.View.status: a menu shows only if so */
       ~editor_active: bool,
       ~info: info,
@@ -98,7 +99,7 @@ type packed_renderer = {
     (
       packed_model,
       ~scope: string,
-      ~drawn: option(Util.DrawerWindow.range),
+      ~max_rows: option(int),
       ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
@@ -181,7 +182,7 @@ let pack_renderer =
       (
         pm,
         ~scope,
-        ~drawn,
+        ~max_rows,
         ~editor_active,
         ~info,
         ~exp,
@@ -196,7 +197,7 @@ let pack_renderer =
         Some(
           R.render(
             ~scope,
-            ~drawn,
+            ~max_rows,
             ~editor_active,
             ~info,
             ~exp,

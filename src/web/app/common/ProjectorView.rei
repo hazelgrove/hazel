@@ -9,7 +9,6 @@ module ViewCache: {
     core_settings: Language.CoreSettings.t,
     settings_version: int,
     open_menu: option((string, Util.Menu.state)),
-    drawer_window: Util.DrawerWindow.t,
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,

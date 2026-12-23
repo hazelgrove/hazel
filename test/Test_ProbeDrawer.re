@@ -323,12 +323,14 @@ let tests = (
            probe's chevron, with the caret on the probe or not, then rendering,
            which may drop focus. */
         let info = probe([table(2)]);
-        let focus_after = (~indication, ~dropped, focused: string): string => {
+        let focus_after =
+            (~in_other_cell=false, ~indication, ~dropped, focused: string)
+            : string => {
           open Js_of_ocaml;
           let page =
             Js.Unsafe.fun_call(
               Js.Unsafe.eval_string(
-                {|((focused, probe) => {
+                {|((focused, probe, in_other_cell) => {
                   const page = {};
                   const el = id => ({id, isConnected: true,
                     focus() { page.active = this; }});
@@ -339,12 +341,18 @@ let tests = (
                     s === `.code-editor.selected [id='${probe}']` ? get(probe) : null;
                   page.chevron = {closest: () => ({contains: e => e.id === probe})};
                   page.active = get(focused);
+                  /* the probe's double, in another cell; the render replaces it */
+                  if (in_other_cell) {
+                    page.active = {id: probe, isConnected: false};
+                    page.chevron = {closest: () => ({contains: () => false})};
+                  }
                   return page;
                 })|},
               ),
               [|
                 Js.Unsafe.inject(Js.string(focused)),
                 Js.Unsafe.inject(Js.string(Id.cls(info.id))),
+                Js.Unsafe.inject(Js.bool(in_other_cell)),
               |],
             );
           let active = () => Js.Unsafe.get(page, "active");
@@ -409,6 +417,17 @@ let tests = (
               focus_after(~indication, ~dropped=true, focused),
             );
           },
+        );
+        check(
+          string,
+          "the same probe in another cell",
+          Id.cls(info.id),
+          focus_after(
+            ~in_other_cell=true,
+            ~indication=None,
+            ~dropped=true,
+            "",
+          ),
         );
       },
     ),
@@ -522,6 +541,19 @@ let tests = (
           1,
           count(many, ".rich-sample.live .column-menu"),
         );
+        /* the focus moves while the menu of the first is open */
+        let moved = probe(~focus=1, [table(1), table(5), table(3)]);
+        check(
+          int,
+          "no menu in a preview",
+          0,
+          count(
+            with_menu(column_menu(~scope="0", moved), () =>
+              in_window(Many, () => drawer(moved, model))
+            ),
+            ".column-menu",
+          ),
+        );
         /* what SampleAnchor scrolls to when the focus moves to a sample */
         check(
           list(string),
@@ -540,7 +572,7 @@ let tests = (
       },
     ),
     test_case(
-      "Many mode draws no more cells for longer tables and more samples",
+      "in Many mode the live table is whole, and a preview as tall as the drawer",
       `Quick,
       () => {
         let drawn = (~focus=0, samples, rows) => {
@@ -551,101 +583,49 @@ let tests = (
         let cells = drawer =>
           H.select(drawer, ~selector="td .value")
           |> List.count(~f=cell => !String.is_empty(H.inner_text(cell)));
+        let live = cells_of =>
+          cells(H.select_first_exn(cells_of, ~selector=".rich-sample.live"));
+        let left_out = drawer =>
+          H.select(drawer, ~selector=".rows-left-out")
+          |> List.map(~f=H.inner_text);
+        let rows = ProbeProj.DrawerHeight.max_rows;
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
+        check(list(string), "3 x 3: none left out", [], left_out(small));
         let large = drawn(30, 100);
-        check(int, "30 x 100: places", 30, count(large, ".rich-sample"));
-        let budget = 8 * 20;
-        check(bool, "30 x 100: cells", true, cells(large) <= budget);
+        check(int, "30 x 100: the live one is whole", 100, live(large));
+        /* beside the header, and the line that says so */
+        let preview = rows - 2;
+        check(int, "30 x 100", 100 + 29 * preview, cells(large));
         check(
-          bool,
-          "30 x 100: with what keeps the place of the others",
-          true,
-          count(large, "td") <= 2 * budget,
+          list(string),
+          "30 x 100: what the previews say",
+          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          left_out(large),
         );
         check(
           int,
-          "30 x 1000: no more",
-          cells(large),
-          cells(drawn(30, 1000)),
+          "30 x 1000: the previews are no longer",
+          29 * preview,
+          cells(drawn(30, 1000)) - 1000,
         );
-        let far = drawn(~focus=25, 30, 100);
-        check(bool, "focus on 25: cells", true, cells(far) <= budget);
         check(
-          bool,
-          "focus on 25: is drawn",
-          true,
-          cells(H.select_first_exn(far, ~selector=".rich-sample.live")) > 0,
+          int,
+          "focus on 25: is whole at once",
+          100,
+          live(drawn(~focus=25, 30, 100)),
+        );
+        check(
+          list(string),
+          "as tall as the drawer: whole",
+          [],
+          left_out(drawn(2, rows - 1)),
         );
         let single =
           in_window(Single, () =>
             drawer(probe([table(100)]), model_of("table"))
           );
         check(int, "One mode: all rows", 100, cells(single));
-      },
-    ),
-    test_case(
-      "the drawer's window moves only when something else shows",
-      `Quick,
-      () => {
-        open Util.DrawerWindow;
-        let window = testable(pp_window, equal_window);
-        let range = testable(pp_range, equal_range);
-        let at = (first, past, top, bottom): window => {
-          samples: {
-            first,
-            past,
-          },
-          rows: {
-            first: top,
-            past: bottom,
-          },
-        };
-        let drawn = at(2, 9, 0, 20);
-        let same = (msg, shows) =>
-          check(window, msg, drawn, follow(~shows, drawn));
-        same("all of it", drawn);
-        same("less", at(4, 7, 3, 18));
-        same("off the page", at(0, 0, 3, 18));
-        check(
-          window,
-          "a sample to the left",
-          at(0, 6, 0, 24),
-          follow(~shows=at(1, 4, 3, 18), drawn),
-        );
-        check(
-          window,
-          "a row below",
-          at(2, 9, 34, 61),
-          follow(~shows=at(4, 7, 40, 55), drawn),
-        );
-        let rows = (~whole=None, ~focused=false, index) =>
-          rows_drawn(
-            {
-              window: drawn,
-              whole,
-            },
-            ~index,
-            ~sample=index,
-            ~focused,
-          );
-        check(range, "a sample that shows", drawn.rows, rows(2));
-        check(
-          range,
-          "one that doesn't",
-          {
-            first: 0,
-            past: 0,
-          },
-          rows(9),
-        );
-        check(range, "focused", drawn.rows, rows(~focused=true, 9));
-        check(
-          bool,
-          "whole",
-          true,
-          rows(~whole=Some(9), 9).past > 1_000_000,
-        );
       },
     ),
     test_case(
@@ -682,6 +662,15 @@ let tests = (
         );
         ignore(of_values([first]));
         kept("another", false, table(4));
+        /* two cells take turns to draw the probe, and are evaluated anew */
+        let cells = () =>
+          List.map([3, 4], ~f=rows => of_values([table(rows)]));
+        check(
+          bool,
+          "each cell's",
+          true,
+          List.equal(List.equal(phys_equal), cells(), cells()),
+        );
       },
     ),
     test_case(
@@ -838,18 +827,25 @@ let tests = (
       "tables on the page don't share column menu ids",
       `Quick,
       () => {
-        let button_ids = (info): list(string) =>
-          in_window(Many, () => drawer(info, model_of("table")))
-          |> H.select(~selector=".closure-nav-button")
-          |> List.filter_map(~f=attribute(_, "id"));
-        let info = probe([table(1), table(2)]);
+        let menu_id = (info: ProjectorBase.info, focus): string =>
+          with_menu(column_menu(~scope=string_of_int(focus), info), () =>
+            in_window(Many, () => drawer(info, model_of("table")))
+          )
+          |> H.select_first_exn(~selector=".column-menu")
+          |> attribute(_, "id")
+          |> Option.value_exn;
         let ids =
-          button_ids(info)
-          @ button_ids({
-              ...info,
-              id: Id.mk_str("another probe"),
-            });
-        check(int, "four buttons", 4, List.length(ids));
+          List.concat_map(
+            [0, 1],
+            ~f=focus => {
+              let info = probe(~focus, [table(1), table(2)]);
+              let another = {
+                ...info,
+                id: Id.mk_str("another probe"),
+              };
+              [menu_id(info, focus), menu_id(another, focus)];
+            },
+          );
         check(
           bool,
           "all different",
@@ -878,6 +874,12 @@ let tests = (
           "hangs from its header cell",
           Some("menu-open"),
           attribute(menu, "data-float-anchor-class"),
+        );
+        check(
+          option(string),
+          "opens where there is room, once it is on the page",
+          Some("true"),
+          attribute(menu, "data-float-flip"),
         );
       },
     ),
@@ -923,6 +925,69 @@ let tests = (
               where ++ ": flips",
               Some("true"),
               attribute(menu, "data-float-flip"),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "the projector with the open menu is marked, in the active editor only",
+      `Quick,
+      () => {
+        let info = probe([table(1)]);
+        let marked = (~editor_active) => {
+          let (node, _) =
+            Web.ProjectorView.split_views(
+              _ => Ui_effect.Ignore,
+              Ui_effect.Ignore,
+              Web.FontMetrics.init,
+              ~core_settings=CoreSettings.on,
+              ~skip_inline=false,
+              {
+                p:
+                  ProjectorCore.mk(
+                    ~id=info.id,
+                    Probe,
+                    Piece.Secondary({
+                      id: Id.mk(),
+                      content: Whitespace(" "),
+                    }),
+                    Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+                  ),
+                info,
+                measurement: {
+                  origin: Util.Point.zero,
+                  last: Util.Point.zero,
+                },
+                offside_base: 0,
+                status: {
+                  kind: Probe,
+                  sort: Exp,
+                  editor_active,
+                  indication: None,
+                  selected: false,
+                  error: false,
+                  warning: false,
+                },
+                statics_map: Statics.Map.empty,
+                dynamics_map: Dynamics.Map.empty,
+                sample_focus: Sample.Focus.init,
+                elaborated: None,
+              },
+              [info.id],
+            );
+          H.unsafe_convert_exn(node) |> H.has_class(~cls="has-open-menu");
+        };
+        check(bool, "no menu", false, marked(~editor_active=true));
+        with_menu(
+          column_menu(info),
+          () => {
+            check(bool, "its menu", true, marked(~editor_active=true));
+            check(
+              bool,
+              "another cell's menu",
+              false,
+              marked(~editor_active=false),
             );
           },
         );

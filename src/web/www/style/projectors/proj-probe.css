@@ -767,8 +767,9 @@ body.sample-resizing * {
   border-top-width: 2px;
   background-clip: padding-box;
   box-shadow: inset 0 1px 0 var(--probe-drawer-edge);
-  /* cap at 15 lines (matches DrawerHeight.max_rows) */
-  max-height: calc(15 * var(--line-height) * 1em);
+  /* The rows reserved for it (DrawerHeight.max_rows), and the 3px past them
+   * that a card takes (below) */
+  max-height: calc(15 * var(--row-height-px) + 3px);
   overflow: hidden auto;
 }
 
@@ -848,7 +849,9 @@ body.sample-resizing * {
 }
 
 .below-wrapper .rich-drawer .rich-sample:not(.live) {
-  position: relative;
+  /* A preview is as tall as the drawer; it stays while the live one scrolls */
+  position: sticky;
+  top: 0;
   opacity: 0.55;
 }
 
@@ -885,13 +888,11 @@ body.sample-resizing * {
   transition: none;
 }
 
-/* Rows that aren't drawn (TableCore.table_window), as tall as if they were. */
-.below-wrapper .rich-drawer .undrawn-rows {
-  height: calc(var(--undrawn-rows) * (var(--row-height-px) + var(--table-row-rule, 0px)));
-}
-/* A table has no rule below its last row. */
-.below-wrapper .rich-drawer tbody:last-child > .undrawn-rows {
-  height: calc(var(--undrawn-rows) * (var(--row-height-px) + var(--table-row-rule, 0px)) - var(--table-row-rule, 0px));
+/* What a preview says of the rows it leaves out, in one line of code. */
+.below-wrapper .rich-drawer .table .rows-left-out td {
+  height: var(--row-height-px);
+  color: var(--text-default);
+  font-style: italic;
 }
 
 /* The column menu nested in a <th> takes back the size the card's header
