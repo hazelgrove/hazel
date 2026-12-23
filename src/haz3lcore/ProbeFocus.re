@@ -5,7 +5,9 @@
  * WHAT A LINE SHOWS (Sample.Selection)
  *
  * A line shows its sample from one call of its function, the same call for all
- * lines of that function, or ⊖ if that call did not come to it.
+ * lines of that function, or ⊖ if that call did not come to it. Which function
+ * a call is of, the samples say (Sample.Selection.calls_that_ran), not the
+ * focus: an edit can make its calls calls of others.
  *
  *   on the path   | The path is the calls that lead to where you are, and
  *                 | those below it that you clicked or visited, up to the
@@ -44,7 +46,9 @@
  *     requests a new one; under a pin, the pinned call becomes the focus.
  *     Calls remembered deeper on its path end the same way, one by one.
  *   - no probes are left, or the probes are cleared
- * Nothing else moves it: not a caret move, nor an edit elsewhere.
+ * A call that an edit makes a call of another function stays the focused one.
+ *
+ * Nothing else moves the focus: not a caret move, nor an edit elsewhere.
  *
  * THE LIFE OF A PIN (sample_focus.pinned_stack)
  *
@@ -196,75 +200,14 @@ let request_due =
     )
   };
 
-/* How many of the outermost frames these stacks have in common, and whether
- * those are all of the sample's. */
-let shared_depth = (path: CallStack.t, stack: CallStack.t): (int, bool) => {
-  let n_path = List.length(path);
-  let n_stack = List.length(stack);
-  let n = min(n_path, n_stack);
-  /* `shared` frames in common, further in than these two */
-  let rec walk = (shared, path: CallStack.t, stack: CallStack.t) =>
-    switch (path, stack) {
-    | ([], _)
-    | (_, []) => shared
-    | ([f, ...path], [g, ...stack]) =>
-      walk(Id.equal(f.id, g.id) ? shared + 1 : 0, path, stack)
-    };
-  let shared =
-    walk(0, List.drop(path, n_path - n), List.drop(stack, n_stack - n));
-  (shared, shared == n_stack);
-};
-
-/* How many of a path's calls ran, from the outermost in, as the samples show:
- * a call ran if a sample was taken in it or beneath it, or is of its result
- * where it is called. (A call that ran was called, so its callers ran too.)
- * Judged on eval RESULTS, not statics: stacks contain library (builtin) frame
- * ids absent from UI statics, and samples and stacks both come from the
- * worker.
- *
- * One pass over the samples: a path is as long as the recursion is deep, and
- * so is the list of samples. Memoized on physical identity: every pass asks
- * for the focus's path and the pin, caret moves included, and the inputs are
- * ref-stable. */
-let sampled_depth_memo:
-  ref(option((Dynamics.Map.t, list((CallStack.t, int))))) =
-  ref(None);
-let sampled_depth = (~dynamics: Dynamics.Map.t, path: CallStack.t): int => {
-  let known =
-    switch (sampled_depth_memo^) {
-    | Some((d, known)) when phys_equal(d, dynamics) => known
-    | Some(_)
-    | None => []
-    };
-  switch (List.Assoc.find(known, path, ~equal=phys_equal)) {
-  | Some(depth) => depth
-  | None =>
-    let from_outermost = Array.of_list(List.rev(path));
-    let depth_by = (s: Sample.t): int => {
-      let (shared, is_whole_stack) = shared_depth(path, s.call_stack);
-      let is_result =
-        is_whole_stack
-        && shared < Array.length(from_outermost)
-        && Id.equal(s.syntax_id, from_outermost[shared].id);
-      is_result ? shared + 1 : shared;
-    };
-    let depth =
-      Id.Map.fold(dynamics, ~init=0, ~f=(~key as _, ~data as samples, depth) =>
-        List.fold(samples, ~init=depth, ~f=(depth, s) =>
-          max(depth, depth_by(s))
-        )
-      );
-    sampled_depth_memo :=
-      Some((dynamics, [(path, depth), ...List.take(known, 1)]));
-    depth;
-  };
-};
+/* Whether all calls of a path ran. */
+let has_run = (~dynamics: Dynamics.Map.t, path: CallStack.t): bool =>
+  List.length(Sample.Selection.calls_that_ran(~all=dynamics, path))
+  == List.length(path);
 
 let is_focus_lost = (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
   let focus = z.refractors.sample_focus;
-  /* the whole path is asked for because that is what is memoized */
-  sampled_depth(~dynamics, focus.call_stack)
-  < List.length(Sample.Focus.focused_call(focus));
+  !has_run(~dynamics, Sample.Focus.focused_call(focus));
 };
 
 /* Meet the pending request, or end it, if this run can; see THE LIFE OF A
@@ -430,56 +373,60 @@ let update_auto_lines =
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   SampleFocusPerform.update_pinned_call(
     z,
-    Option.filter(~f=pinned =>
-      sampled_depth(~dynamics, pinned) == List.length(pinned)
-    ),
+    Option.filter(~f=has_run(~dynamics)),
   );
 
 /* See THE LIFE OF A FOCUS, above. A call that is gone must also leave the
  * remembered part of the path: calls on the path count as shown, so its
- * function's lines would all show ⊖. */
+ * function's lines would all show ⊖. The calls that are left are of the
+ * functions that this run says; the focus bar names them. */
 let drop_dead_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
   let focus = z.refractors.sample_focus;
-  let n_path = sampled_depth(~dynamics, focus.call_stack);
-  let n_dead = List.length(focus.call_stack) - n_path;
-  if (n_dead == 0) {
-    z;
-  } else {
-    let path = List.drop(focus.call_stack, n_dead);
-    let is_anchored =
-      Option.exists(focus.anchor, ~f=anchor =>
-        List.is_suffix(
-          path,
-          ~suffix=anchor.stack,
-          ~equal=CallStack.equal_frame,
-        )
-      );
-    /* at the top level with nothing left on the path, there is no focus either */
-    let is_lost =
-      n_path < List.length(Sample.Focus.focused_call(focus))
-      || n_path == 0
-      && !is_anchored;
-    let kept: Sample.Focus.t =
-      switch (is_lost, focus.pinned_stack) {
-      | (true, Some(pinned)) =>
-        SampleFocusPerform.focus_on_pinned(pinned, focus)
-      | (true, None) => {
+  let path = Sample.Selection.calls_that_ran(~all=dynamics, focus.call_stack);
+  let focused = Sample.Focus.focused_call(focus);
+  let anchor =
+    Option.filter(focus.anchor, ~f=anchor =>
+      List.is_suffix(path, ~suffix=anchor.stack, ~equal=CallStack.equal_frame)
+    );
+  /* at the top level with nothing left on the path, there is no focus either */
+  let is_lost =
+    has_focus(z)
+    && (
+      List.length(path) < List.length(focused)
+      || List.is_empty(path)
+      && Option.is_none(anchor)
+    );
+  if (is_lost) {
+    SampleFocusPerform.update(z, _ =>
+      switch (focus.pinned_stack) {
+      | Some(pinned) => SampleFocusPerform.focus_on_pinned(pinned, focus)
+      | None => {
           ...Sample.Focus.init,
           pending_focus: focus.pending_focus,
         }
-      | (false, _) when is_anchored => {
+      }
+    );
+  } else if (CallStack.equal_with_functions(path, focus.call_stack)
+             && Bool.equal(
+                  Option.is_some(anchor),
+                  Option.is_some(focus.anchor),
+                )) {
+    z;
+  } else {
+    let focus = {
+      ...focus,
+      call_stack: path,
+    };
+    SampleFocusPerform.update(z, _ =>
+      Option.is_some(focus.anchor) && Option.is_none(anchor)
+        ? {
           ...focus,
-          call_stack: path,
-        }
-      | (false, _) => {
-          ...focus,
-          call_stack: path,
           anchor: None,
           time: None,
           step_range: None,
         }
-      };
-    SampleFocusPerform.update(z, _ => kept);
+        : focus
+    );
   };
 };
 

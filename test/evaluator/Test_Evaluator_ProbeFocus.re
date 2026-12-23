@@ -3416,5 +3416,23 @@ classify(5)|},
         Live.shows(Live.press_p(t), List.take(body, 3));
       },
     ),
+    test_case(
+      "A call edited to another function's is that function's",
+      `Quick,
+      () => {
+        /* rows: 1 n + 1, 4 a(n), 6 the call */
+        let t =
+          Live.load("let a(n) =\n  n + 1\nin\nlet b(n) =\n  a(n)\nin\na(1)")
+          |> Live.click(1, 0);
+        let names = t =>
+          List.map(Live.focus(t).call_stack, ~f=(f: CallStack.frame) =>
+            Option.value(f.name, ~default="?")
+          );
+        check(list(string), "in the call of a", ["a"], names(t));
+        let t = Live.retype(~row=6, ~from=0, ~until=1, "b", t) |> Live.finish;
+        check(list(string), "then of b", ["b"], names(t));
+        Live.shows(t, [(1, "2"), (4, "2"), (6, "2")]);
+      },
+    ),
   ],
 );

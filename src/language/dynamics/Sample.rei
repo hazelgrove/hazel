@@ -30,6 +30,7 @@ module Env: {
 type origin =
   | Probe
   | Print;
+let is_probe_origin: origin => bool;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int,
@@ -164,6 +165,10 @@ module Selection: {
       list(t)
     ) =>
     list(t);
+  /* The outermost calls of a path that the samples show to have run, with the
+     samples' frames: the function of a call can change from run to run. */
+  let calls_that_ran:
+    (~all: Util.Id.Map.t(list(t)), CallStack.t) => CallStack.t;
   /* The samples shown below the sightline, chosen once for all probes: the
      first call of each function in execution order, and only inside calls
      that are themselves shown. `path` is the sightline alignment reads, and

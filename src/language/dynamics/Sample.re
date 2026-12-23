@@ -728,78 +728,163 @@ module Selection = {
       has;
     };
 
-  /* The path alignment reads: the sightline, cut where a frame below where
-   * you are re-enters a function already on the path down to there (a
-   * deeper recursive call, remembered from before moving up). That
-   * function's lines belong to the call where you are; the frames stay
-   * stored for navigating back down. Only functions with probed lines
-   * (~has_lines) cut: the cut is there so a function's lines show one
-   * call, and a function without lines passes through.
-   *
-   * A click on a call's sample where it is called (perspective extension)
-   * puts that call just below where you are; it counts as where you are,
-   * so the clicked call's lines show that call, not a deeper recursive
-   * call of the same function remembered from before.
-   *
-   * "Where you are" is Focus.shown_stack: under a pin, at least the pinned
-   * call. Returned first, with the clicked call if that counts. */
-  let alignment_path =
-      (~has_lines: Id.t => bool=_ => true, cursor: Focus.t)
-      : (CallStack.t, CallStack.t) => {
-    let eff = Focus.shown_stack(cursor);
-    let sightline = Focus.sightline(cursor);
-    let below =
-      List.take(sightline, List.length(sightline) - List.length(eff));
-    let fns_of = (stack: CallStack.t) =>
-      List.filter_map(stack, ~f=(f: CallStack.frame) => f.fn_def_id)
-      |> List.filter(~f=has_lines);
-    let rec keep = (~fns, kept, outer_first: CallStack.t) =>
-      switch (outer_first) {
-      | [] => kept
-      | [f, ...rest] =>
-        switch (f.fn_def_id) {
-        | Some(id) when List.mem(fns, id, ~equal=Id.equal) => kept
-        | _ => keep(~fns, [f, ...kept], rest)
-        }
+  /* How many of the outermost frames these stacks have in common, and whether
+   * those are all of the second's. */
+  let shared_depth = (path: CallStack.t, stack: CallStack.t): (int, bool) => {
+    let n_path = List.length(path);
+    let n_stack = List.length(stack);
+    let n = min(n_path, n_stack);
+    /* `shared` frames in common, further in than these two */
+    let rec walk = (shared, path: CallStack.t, stack: CallStack.t) =>
+      switch (path, stack) {
+      | ([], _)
+      | (_, []) => shared
+      | ([f, ...path], [g, ...stack]) =>
+        walk(CallStack.equal_frame(f, g) ? shared + 1 : 0, path, stack)
       };
-    let fns = fns_of(eff);
-    switch (cursor.anchor, List.rev(below)) {
-    | (Some(r), [f, ...rest])
-        when
-          Id.equal(r.probe_id, f.id)
-          && List.equal(
-               Id.equal,
-               CallStack.ids_of_stack(r.stack),
-               CallStack.ids_of_stack(eff),
-             )
-          && !
-               List.exists(fns_of([f]), ~f=id =>
-                 List.mem(fns, id, ~equal=Id.equal)
-               ) =>
-      /* The clicked call's function joins the cut. A clicked recursive
-         call of a function already where you are (the call line inside
-         the recursion) is cut as before: its lines show the call where
-         you are, the clicked sample's own. */
-      let clicked = [f, ...eff];
-      (clicked, keep(~fns=fns_of([f]) @ fns, clicked, rest));
-    | (_, below_outer_first) => (eff, keep(~fns, eff, below_outer_first))
+    let shared =
+      walk(0, List.drop(path, n_path - n), List.drop(stack, n_stack - n));
+    (shared, shared == n_stack);
+  };
+
+  /* The calls of a path that ran, from the outermost in, as the samples have
+   * them: a call ran if a sample was taken in it or beneath it, or is of its
+   * result where it is called. (A call that ran was called, so its callers ran
+   * too.) Judged on eval RESULTS, not statics: stacks contain library
+   * (builtin) frame ids absent from UI statics, and samples and stacks both
+   * come from the worker.
+   *
+   * The frames are the samples', and only they say of which function a call
+   * is: a path is kept from run to run, and an edit can make its calls calls of
+   * other functions.
+   *
+   * One pass over the samples: a path is as long as the recursion is deep, and
+   * so is the list of samples. Memoized on physical identity: every line asks
+   * for the focus's path, and every pass for that and the pin, and the inputs
+   * are ref-stable. */
+  let ran_memo:
+    ref(option((Id.Map.t(list(t)), list((CallStack.t, CallStack.t))))) =
+    ref(None);
+  let calls_that_ran =
+      (~all: Id.Map.t(list(t)), path: CallStack.t): CallStack.t => {
+    let known =
+      switch (ran_memo^) {
+      | Some((a, known)) when phys_equal(a, all) => known
+      | Some(_)
+      | None => []
+      };
+    switch (List.Assoc.find(known, path, ~equal=phys_equal)) {
+    | Some(ran) => ran
+    | None =>
+      let from_outermost = Array.of_list(List.rev(path));
+      let n_path = Array.length(from_outermost);
+      let deeper = ((n, ran), s: t) =>
+        if (n == n_path) {
+          (n, ran);
+        } else {
+          let (shared, is_whole_stack) = shared_depth(path, s.call_stack);
+          let is_result =
+            is_whole_stack
+            && shared < n_path
+            && Id.equal(s.syntax_id, from_outermost[shared].id);
+          if (is_result && shared + 1 > n) {
+            (
+              shared + 1,
+              CallStack.extend(~callee=s.frame, s.syntax_id, s.call_stack),
+            );
+          } else if (shared > n) {
+            (
+              shared,
+              List.drop(s.call_stack, List.length(s.call_stack) - shared),
+            );
+          } else {
+            (n, ran);
+          };
+        };
+      let (_, ran) =
+        Id.Map.fold(all, ~init=(0, []), ~f=(~key as _, ~data, found) =>
+          List.fold(data, ~init=found, ~f=deeper)
+        );
+      ran_memo := Some((all, [(path, ran), ...List.take(known, 1)]));
+      ran;
     };
   };
 
-  /* A sample on `path` whose function is called again deeper on the path
-   * (recursion) belongs to an outer call of that function: the deeper call
-   * is the one shown, so the sample is shadowed. */
-  let shadowed_stack = (~path: CallStack.t, stack: CallStack.t): bool =>
-    switch (stack) {
-    | [{ fn_def_id: Some(fn), _ }, ..._] =>
-      List.take(path, List.length(path) - List.length(stack))
+  /* The path that alignment reads, and its root, by the table WHAT A LINE
+   * SHOWS in ProbeFocus.re. The root is where you are (Focus.shown_stack:
+   * under a pin, at least the pinned call), or the clicked call: a click on a
+   * call's sample where it is called (perspective extension) puts that call
+   * just below where you are, and its lines show that call. A clicked recursive
+   * call of a function already where you are is no root: its lines show the call
+   * where you are, the clicked sample's own.
+   *
+   * Below the root, the path is the sightline (calls remembered from before
+   * moving up) up to a call of a function that the root's calls are of: that
+   * function's lines belong to the call where you are. The rest stays stored
+   * for navigating back down. Only functions with probed lines (~has_lines) cut:
+   * a function without lines passes through. */
+  let alignment_path =
+      (cursor: Focus.t, all: Id.Map.t(list(t))): (CallStack.t, CallStack.t) => {
+    let has_lines = has_lines(all);
+    let stored = Focus.sightline(cursor);
+    let ran = calls_that_ran(~all, stored);
+    /* a call that did not run is one of no function yet */
+    let did_not_run =
+      List.take(stored, List.length(stored) - List.length(ran))
+      |> List.map(~f=(f: CallStack.frame) =>
+           {
+             ...f,
+             fn_def_id: None,
+           }
+         );
+    let sightline = did_not_run @ ran;
+    let n_below =
+      List.length(sightline) - List.length(Focus.shown_stack(cursor));
+    let here = List.drop(sightline, n_below);
+    let below_outer_first = List.rev(List.take(sightline, n_below));
+    let fn_of = (f: CallStack.frame) =>
+      Option.filter(f.fn_def_id, ~f=has_lines);
+    let is_among = (fns, f) =>
+      Option.exists(fn_of(f), ~f=fn => List.mem(fns, fn, ~equal=Id.equal));
+    let rec extend = (~fns, path, outer_first) =>
+      switch (outer_first) {
+      | [f, ...rest] when !is_among(fns, f) =>
+        extend(~fns, [f, ...path], rest)
+      | [_, ..._]
+      | [] => path
+      };
+    let fns_of = List.filter_map(~f=fn_of);
+    let root =
+      switch (cursor.anchor, below_outer_first) {
+      | (Some(r), [f, ..._])
+          when
+            Id.equal(r.probe_id, f.id)
+            && CallStack.equal(r.stack, here)
+            && !is_among(fns_of(here), f) => [
+          f,
+          ...here,
+        ]
+      | (Some(_) | None, _) => here
+      };
+    let below_root =
+      List.drop(below_outer_first, List.length(root) - List.length(here));
+    (root, extend(~fns=fns_of(root), root, below_root));
+  };
+
+  /* A call on the path of a function that is called again deeper on it
+   * (recursion) is not the one shown: the deeper call is. */
+  let shadowed = (~path: CallStack.t, call: CallStack.t): bool => {
+    let n_deeper = List.length(path) - List.length(call);
+    switch (List.nth(path, n_deeper)) {
+    | Some({ fn_def_id: Some(fn), _ }) =>
+      List.take(path, n_deeper)
       |> List.exists(~f=(f: CallStack.frame) =>
            Option.equal(Id.equal, f.fn_def_id, Some(fn))
          )
-    | _ => false
+    | Some({ fn_def_id: None, _ })
+    | None => false
     };
-  let shadowed = (~path: CallStack.t, s: t): bool =>
-    shadowed_stack(~path, s.call_stack);
+  };
 
   /* A call, as a node in the tree of call stacks: its parent is its caller.
    * Stacks are interned frame by frame, so a call is found in time linear
@@ -1051,24 +1136,18 @@ module Selection = {
       ),
     ) =
     ref(None);
-  /* The alignment path under `cursor` and the coordinated choice below it. */
+  /* The path under `cursor` and the coordinated choice. */
   let coordinated =
       (~cursor: Focus.t, all: Id.Map.t(list(t)))
       : (CallStack.t, Id.Map.t(span_ref)) => {
-    let (root, path) = alignment_path(~has_lines=has_lines(all), cursor);
+    let (root, path) = alignment_path(cursor, all);
     switch (coordinated_memo^) {
     | Some((a, r, p, chosen))
         when
           phys_equal(a, all)
           && CallStack.equal(r, root)
           /* the choice also reads the path's functions */
-          && List.equal(
-               (f: CallStack.frame, g: CallStack.frame) =>
-                 CallStack.equal_frame(f, g)
-                 && Option.equal(Id.equal, f.fn_def_id, g.fn_def_id),
-               p,
-               path,
-             ) => (
+          && CallStack.equal_with_functions(p, path) => (
         path,
         chosen,
       )
@@ -1080,11 +1159,10 @@ module Selection = {
   };
 
   /* How a line with no sample on the sightline picks one.
-   * - Coordinated(pick, path): this probe's sample in the coordinated
-   *   choice (coordinated_below), if it has one; otherwise the line shows
-   *   ⊖. `path` is the alignment path the choice was made under
-   *   (alignment_path, with the functions that have probed lines), which
-   *   the line's own alignment reads too.
+   * - Coordinated(pick, path): this probe's sample in the
+   *   coordinated choice (coordinated_below), if it has one; otherwise the
+   *   line shows ⊖. The choice was made under `path`
+   *   (alignment_path), which the line's own alignment reads too.
    * - PerLine: the line's first related sample, chosen on its own. Only
    *   for callers without the whole program's samples. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -1169,7 +1247,7 @@ module Selection = {
              ~suffix=r_ids,
              ~equal=Id.equal,
            )
-        && !shadowed_stack(~path, r.stack);
+        && !shadowed(~path, r.stack);
       | (Coordinated(_), None)
       | (PerLine, Some(_) | None) => true
       };
@@ -1210,7 +1288,7 @@ module Selection = {
       );
     let is_shadowed = (~on: CallStack.t, s: t) =>
       switch (below) {
-      | Coordinated(_) => shadowed(~path=on, s)
+      | Coordinated(_) => shadowed(~path=on, s.call_stack)
       | PerLine => false
       };
     let coordinated_pick =
@@ -1241,8 +1319,16 @@ module Selection = {
       )
       |> Option.map(~f=fst);
     /* Tier 1a: suffix match against above-focus (where you are) */
-    let eff = Focus.shown_stack(cursor);
-    let effective_match = suffix_scan(eff);
+    let here = {
+      let here = Focus.shown_stack(cursor);
+      switch (below) {
+      /* the same, in the frames of this run */
+      | Coordinated(_, path) =>
+        List.drop(path, List.length(path) - List.length(here))
+      | PerLine => here
+      };
+    };
+    let effective_match = suffix_scan(here);
     /* Pinned: the pin is a declared context, so alignment must be
      * deterministic under it — history-free. Pick the candidate closest
      * to the pin's level (shallowest stack; candidates were already

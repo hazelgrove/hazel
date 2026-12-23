@@ -7,7 +7,8 @@ open Util;
  * fn_def_id is the definition-site ID of the function, extracted from the
  * Closure at evaluation time. Enables jump-to-definition even when app_id
  * comes from built-in internal code (not in user's info_map).
- * The name and fn_def_id fields are purely informational; equality compares only id. */
+ * Equality compares only id: the name and fn_def_id say which function the
+ * call is of, in the run that the frame comes from. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type frame = {
   id: Id.t,
@@ -23,6 +24,17 @@ let equal_frame = (a: frame, b: frame): bool => Id.equal(a.id, b.id);
 type t = list(frame);
 
 let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
+
+/* Also of the same functions, which an edit can change where the calls stay. */
+let equal_with_functions = (a: t, b: t): bool =>
+  List.equal(
+    (f, g) =>
+      equal_frame(f, g)
+      && Option.equal(Id.equal, f.fn_def_id, g.fn_def_id)
+      && Option.equal(String.equal, f.name, g.name),
+    a,
+    b,
+  );
 
 /* Project a call stack to ids. Prefer `equal` for equality checks; this is
  * for suffix/prefix comparisons that need a bare id list. */
