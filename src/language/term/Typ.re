@@ -6432,7 +6432,17 @@ and meet_terms =
     if (!List.is_empty(only1) && !hole2 || !List.is_empty(only2) && !hole1) {
       None;
     } else {
-      let is_unknown_def = def => is_unknown(weak_head_normalize(ctx, def));
+      /* `?`, or for a type with parameters also a function of as many to `?`. */
+      let is_unknown_def = (~params, def) => {
+        let def = weak_head_normalize(ctx, def);
+        switch (term_of(def)) {
+        | TypAbs(tp, body) =>
+          List.length(TPat.binders_of(tp)) == List.length(params)
+          && is_unknown(weak_head_normalize(bind_apart(ctx, tp), body))
+        /* No other form is a function. */
+        | _ => is_unknown(def)
+        };
+      };
       /* What a member is met to, and whether that is what the first has. */
       let of_typ = (item, ty, other): option((Sig.t, bool)) => {
         let+ met =
@@ -6456,7 +6466,7 @@ and meet_terms =
           | None =>
             of_typ(item, ty, Sig.find_type_def(members2, x))
             |> Option.map(~f=Option.some)
-          | Some(params) when is_unknown_def(ty) =>
+          | Some(params) when is_unknown_def(~params, ty) =>
             left := false;
             is1 := no;
             Some(
@@ -6472,7 +6482,7 @@ and meet_terms =
           | (Some(params'), _) =>
             List.length(params) == List.length(params')
               ? Some(Some((item, true))) : None
-          | (None, Some(def)) when is_unknown_def(def) =>
+          | (None, Some(def)) when is_unknown_def(~params, def) =>
             right := false;
             is2 := no;
             Some(Some((item, true)));

@@ -1153,6 +1153,20 @@ let holes = [
   ),
 ];
 
+/* `type T(a) = ?` meets a hidden `type T(a)`, as `type T = ?` does `type T`. */
+let unknown_with_parameters = [
+  once(
+    "Unknown with a parameter",
+    {|let f = fun (m : { type T(a); let x : T(Int) }) -> 1 in let g = fun (m : { type T(a) = ?; let x : ? }) -> f(m) in 1|},
+    Value("1"),
+  ),
+  once(
+    "Unknown with a parameter too many",
+    {|let f = fun (m : { type T(a); let x : T(Int) }) -> 1 in let g = fun (m : { type T(a, b) = ?; let x : ? }) -> f(m) in 1|},
+    Marked,
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1167,5 +1181,6 @@ let tests = (
     any_order,
     leaving,
     holes,
+    unknown_with_parameters,
   ]),
 );
