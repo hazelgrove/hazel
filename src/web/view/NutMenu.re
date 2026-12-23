@@ -76,7 +76,7 @@ let semantics = (~globals: Globals.t): section => {
       "Implicit quantifiers",
       globals.settings.core.show_implicit_quantifiers,
       ShowImplicitQuantifiers,
-      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed",
+      "Show the poly, typfun, and @<...> type instantiations inserted by elaboration, dimmed. When off, an inserted poly still shows where the type would look like a different one without it",
     ),
     toggle(
       "Code completion",

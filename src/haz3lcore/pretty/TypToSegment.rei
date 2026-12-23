@@ -2,7 +2,8 @@
 
    A type is first put into the form it prints in -- signatures desugared to
    labeled tuples and written type functions applied (Typ.as_displayed), then
-   an outermost implicit `poly` removed if the settings hide it, an unknown
+   an outermost implicit `poly` removed if the settings hide it and the type
+   does not read as another one without it in the [ctx] given, an unknown
    written as a token made a plain unknown (Typ.forget_tokens), parens
    inserted as real nodes, every node carrying the ids PadIds says printing it
    consumes, each naming one node. Preparing adds nodes that carry tokens of
@@ -11,7 +12,7 @@
 open Language;
 
 let typ_to_segment:
-  (~settings: ExpToSegment.Settings.t, Typ.t) => Base.segment;
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t=?, Typ.t) => Base.segment;
 
 /* Print [typ], with how each type variable token it printed shows, by
    the token's id, as [show] (see Typ.show_vars_in) says: [show] gives

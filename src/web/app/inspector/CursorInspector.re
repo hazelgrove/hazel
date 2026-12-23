@@ -120,14 +120,15 @@ let view_any = (~globals, any: Any.t) =>
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
    variable the program binds is a link to where it is bound.
-   [~show_implicit]: for a type in an error message, or compared with an
-   expected type, which shows an outermost implicit `poly` even with the
-   setting off (CodeViewable.view_typ_with). A term's own type alone hides it. */
+   [~beside]: the types the reader compares it with. [~show_implicit]: for a
+   type in an error message. Both decide whether an outermost implicit `poly`
+   shows with the setting off (CodeViewable.view_typ_with). */
 let view_type =
     (
       ~globals: Globals.t,
       ~ctx: Ctx.t,
       ~together=?,
+      ~beside=[],
       ~show_implicit=false,
       typ: Typ.t,
     )
@@ -178,7 +179,14 @@ let view_type =
       };
     CodeViewable.view_segment(~extras, ~globals, segment);
   };
-  CodeViewable.view_typ_with(~globals, ~show_implicit, ~plain, typ)
+  CodeViewable.view_typ_with(
+    ~globals,
+    ~ctx,
+    ~beside,
+    ~show_implicit,
+    ~plain,
+    typ,
+  )
   |> code_box_container;
 };
 
@@ -434,16 +442,6 @@ let warn_or_ok_view =
     div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
   | _ => ok_div(ok)
   };
-/* A type compared with an expected type shows an outermost implicit
-   `poly` unless both have one: `a -> a` "equals expected type" `a -> a`
-   for `fun x -> x` checked against `a -> a`, but `poly a -> a -> a`
-   "consistent with expected type" `?`. */
-let compared = (syn: Typ.t, ana: Typ.t): bool => {
-  let implicit = ty =>
-    Option.is_some(ImplicitQuantification.split_implicit_poly(ty));
-  !(implicit(syn) && implicit(ana));
-};
-
 let common_ok_view =
     (
       ~globals,
@@ -497,7 +495,7 @@ let common_ok_view =
       | Label(l) => [label_view(l), text(" is a valid label")]
       | _ =>
         colon_prefix(show_type_colon)
-        @ [view_type(~show_implicit=compared(syn, ana), syn)]
+        @ [view_type(~beside=[ana], syn)]
         @ [text("equals expected type")]
         @ (
           switch (lifted_ty) {
@@ -532,12 +530,12 @@ let common_ok_view =
         | _ =>
           colon_prefix(show_type_colon)
           @ [
-            view_type(~show_implicit=compared(syn, ana), syn),
+            view_type(~beside=[ana], syn),
             text("consistent with expected type"),
           ]
         }
       )
-      @ [view_type(~show_implicit=compared(syn, ana), ana)]
+      @ [view_type(~beside=[syn], ana)]
       @ (
         switch (lifted_ty) {
         | None => []

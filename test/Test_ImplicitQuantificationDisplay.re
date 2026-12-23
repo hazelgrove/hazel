@@ -338,6 +338,91 @@ let tests = (
       },
     ),
     test_case(
+      "an implicit poly shows where the type reads as another one without it (2955/F35)",
+      `Quick,
+      () => {
+        let shows = (msg, ~of_, expected, src) =>
+          check(
+            list(string),
+            msg,
+            expected,
+            implicit_quantifier_texts(
+              inspect_exp(
+                ~show_implicit_quantifiers=false,
+                find_exp_info(src, ~f=is_var(of_)),
+              ),
+            ),
+          );
+        shows(
+          "compared with the names in another order",
+          ~of_="f",
+          ["poly a, b ->", "poly b, a ->"],
+          {|let f : a -> b -> a = fun x -> fun y -> x in
+let g : b -> a -> ? = f in g|},
+        );
+        shows(
+          "compared with the same names in the same order",
+          ~of_="f",
+          [],
+          {|let f : a -> b -> a = fun x -> fun y -> x in
+let g : a -> b -> ? = f in g|},
+        );
+        let under_alias = {|let id : a -> a = fun x -> x in type a = Int in id|};
+        shows(
+          "under a type of that name",
+          ~of_="id",
+          ["poly a ->"],
+          under_alias,
+        );
+        shows(
+          "under a type of another name",
+          ~of_="id",
+          [],
+          {|let id : a -> a = fun x -> x in type b = Int in id|},
+        );
+        shows(
+          "before a written poly",
+          ~of_="f",
+          ["poly b ->"],
+          {|let f : poly a -> a -> b -> a = fun x -> fun y -> x in f|},
+        );
+        /* The context panel, of `id` as the line above has it. */
+        let panel = src => {
+          let ctx = find_exp_info(src, ~f=is_var("id")).ctx;
+          let ids =
+            List.filter(ctx.entries, ~f=entry =>
+              switch (entry) {
+              | VarEntry({ name, _ }) => String.equal(name, "id")
+              | TVarEntry(_) => true
+              | ConstructorEntry(_)
+              | LivelitEntry(_) => false
+              }
+            );
+          Web.ContextInspector.ctx_view(
+            ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
+            {
+              ...ctx,
+              entries: ids,
+            },
+          )
+          |> H.unsafe_convert_exn
+          |> implicit_quantifier_texts;
+        };
+        check(
+          list(string),
+          "context panel, under a type of that name",
+          ["poly a ->"],
+          panel(under_alias),
+        );
+        check(
+          list(string),
+          "context panel, without one",
+          [],
+          panel({|let id : a -> a = fun x -> x in id|}),
+        );
+      },
+    ),
+    test_case(
       "each copy of an implicit poly in a type is dimmed (2955/F13)",
       `Quick,
       () => {

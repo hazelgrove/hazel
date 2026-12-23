@@ -984,6 +984,26 @@ let strip_typ = (ty: Typ.t): Typ.t =>
   | None => ty
   };
 
+let reads_the_same_without_poly =
+    (ctx: Ctx.t, ~beside: list(Typ.t), ty: Typ.t): bool => {
+  let names = tp => List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+  switch (split_implicit_poly(ty)) {
+  | None => true
+  | Some((tp, body)) =>
+    !ConstructorStaticsHelpers.is_poly(Typ.strip_wrappers(body))
+    && List.for_all(names(tp), ~f=name =>
+         Option.is_none(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+       )
+    && List.for_all(beside, ~f=other =>
+         switch (split_implicit_poly(other)) {
+         | Some((other_tp, _)) =>
+           List.equal(String.equal, names(tp), names(other_tp))
+         | None => false
+         }
+       )
+  };
+};
+
 let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   switch (e.term) {
   | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None

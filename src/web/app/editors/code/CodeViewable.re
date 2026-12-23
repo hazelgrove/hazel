@@ -52,16 +52,20 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
 /* How an implicit `poly` (ImplicitQuantification) shows, for every view of
    a type (this overrides [settings.show_implicit_quantifiers]):
    - with the "Implicit quantifiers" setting off, an outermost one is
-     hidden, so that a definition's type reads as written;
-   - with it on, or [~show_implicit] (for a type in an error message, or
-     compared with another: "a -> a inconsistent with expected type
-     ? -> ?" for `id(1)`, with `id : a -> a`, would make no sense), an
-     outermost one is shown dimmed, before the type as written;
+     hidden, so that a definition's type reads as written, unless the type
+     would read as another one in [ctx] or [~beside] the types it is compared
+     with (ImplicitQuantification.reads_the_same_without_poly);
+   - otherwise, and with [~show_implicit] (for a type in an error message:
+     "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
+     `id : a -> a`, would make no sense), an outermost one is shown dimmed,
+     before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
      show a different type. */
 let view_typ_with =
     (
       ~globals: Globals.t,
+      ~ctx: Language.Ctx.t,
+      ~beside: list(Language.Typ.t)=[],
       ~show_implicit=false,
       ~plain:
          (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
@@ -70,7 +74,15 @@ let view_typ_with =
     : Node.t => {
   /* What a type is displayed as decides what is outermost in it. */
   let typ = Language.Typ.as_displayed(typ);
-  if (!show_implicit && !globals.settings.core.show_implicit_quantifiers) {
+  let hide =
+    !show_implicit
+    && !globals.settings.core.show_implicit_quantifiers
+    && Language.ImplicitQuantification.reads_the_same_without_poly(
+         ctx,
+         ~beside=List.map(~f=Language.Typ.as_displayed, beside),
+         typ,
+       );
+  if (hide) {
     switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
     | Some((tp, body)) => plain(~implicit_tp=Some(tp), body)
     | None => plain(~implicit_tp=None, typ)
@@ -107,7 +119,7 @@ let view_typ =
     (
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
-      ~show_implicit=false,
+      ~ctx: option(Language.Ctx.t)=?,
       typ: Language.Typ.t,
     ) => {
   let settings = {
@@ -116,7 +128,8 @@ let view_typ =
   };
   view_typ_with(
     ~globals,
-    ~show_implicit,
+    ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
+    ~show_implicit=Option.is_none(ctx),
     ~plain=
       (~implicit_tp as _, typ) =>
         typ

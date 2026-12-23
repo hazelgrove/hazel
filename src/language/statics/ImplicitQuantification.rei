@@ -37,8 +37,9 @@
    The inserted `poly` binders, `typfun`s and type applications carry
    implicit ids (`Id.derive_implicit`), which is how the display tells them
    apart from written ones. With the "Implicit quantifiers" setting off it
-   hides an implicit `poly` only where it is outermost in a type shown as
-   something's type, and every inserted `typfun` and `@<...>` in a term. A
+   hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
+   where it is outermost in a type shown as something's type and the type does
+   not read as another one without it ([reads_the_same_without_poly]). A
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
@@ -110,6 +111,16 @@ let is_implicit_typap: Exp.t => bool;
 
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
+
+/* Whether a type can be shown without its outermost implicit `poly`, if it has
+   one: the names it binds have no other meaning in [ctx], where the type is
+   shown (`a -> a` where `type a = Int`), nothing polymorphic is left (the
+   `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
+   first), and the types it is shown [beside] have an implicit `poly` with the
+   same names in the same order (`a -> b -> a` and `b -> a -> b` take their
+   type arguments in different orders). All types as displayed
+   (Typ.as_displayed). */
+let reads_the_same_without_poly: (Ctx.t, ~beside: list(Typ.t), Typ.t) => bool;
 
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);

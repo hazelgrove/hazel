@@ -692,6 +692,7 @@ let applied_tests = [
                 ~inline=true,
                 ~show_implicit_quantifiers,
               ),
+            ~ctx=Ctx.empty,
             ty,
           );
         check(

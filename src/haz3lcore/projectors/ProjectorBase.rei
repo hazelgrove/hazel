@@ -15,7 +15,8 @@ type utility = {
   /* Whether implicit quantifiers / type instantiations are shown */
   show_implicit_quantifiers: bool,
   exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
-  typ_to_seg: (~inline: bool, Language.Typ.t) => Base.segment,
+  typ_to_seg:
+    (~inline: bool, ~ctx: Language.Ctx.t, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
     (
       ~inline: bool,

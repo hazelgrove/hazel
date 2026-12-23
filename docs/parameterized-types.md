@@ -313,13 +313,17 @@ inserted for polymorphic constructors) carry implicit ids
 (`Id.derive_implicit`, shared with #2688). The "Implicit quantifiers"
 setting (off by default) decides whether types and elaborated terms show
 them. Off, an implicit `poly` is hidden only where it is outermost in a
-type shown as a term's own type (`id` shows as `a -> a`), and results,
-probes and the stepper hide inserted `typfun`s and `@<…>` instantiations
-(auto-stepping hidden instantiations in the stepper). An error message, or
-a type compared with an expected type that has none, still shows an
-outermost implicit `poly`, dimmed: `id(1)` reads "`poly a -> a -> a`
-inconsistent with expected type `? -> ?`". A nested one is always shown:
-`(id, 1)` has type `(poly a -> a -> a, Int)`. On, inserted `poly`s,
+type shown as a term's own type (`id` shows as `a -> a`) and the type does
+not read as another one without it, and results, probes and the stepper hide
+inserted `typfun`s and `@<…>` instantiations (auto-stepping hidden
+instantiations in the stepper). It would read as another one where its names
+mean something else (`a -> a` under `type a = Int`), where the rest starts
+with a written `poly`, and beside an expected type whose own implicit `poly`
+has other names or another order, or that has none
+(`ImplicitQuantification.reads_the_same_without_poly`). There, and in an error
+message, it shows dimmed: `id(1)` reads "`poly a -> a -> a` inconsistent with
+expected type `? -> ?`". A nested one is always shown: `(id, 1)` has type
+`(poly a -> a -> a, Int)`. On, inserted `poly`s,
 `typfun`s, and `@<…>` instantiations are shown dimmed everywhere they are
 displayed (inspector, evaluation results, stepper, and probes).
 

@@ -2,7 +2,7 @@ open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
 
-let view = (~globals, kind: Language.Ctx.kind): Node.t =>
+let view = (~globals, ~ctx, kind: Language.Ctx.kind): Node.t =>
   switch (kind) {
   | Singleton(ty) =>
     div_c(
@@ -26,6 +26,7 @@ let view = (~globals, kind: Language.Ctx.kind): Node.t =>
             show_implicit_quantifiers: true,
             project_tables: false,
           },
+          ~ctx,
           ty,
         ),
       ],

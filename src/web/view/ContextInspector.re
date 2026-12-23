@@ -12,7 +12,9 @@ let alias_view = (s: string): Node.t =>
 
 let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 
-let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
+/* [ctx]: the context that the panel shows, which [entry] is in. */
+let context_entry_view =
+    (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
   let view_type =
     CodeViewable.view_typ(
       ~globals,
@@ -32,6 +34,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         show_implicit_quantifiers: true,
         project_tables: false,
       },
+      ~ctx,
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
@@ -55,7 +58,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
     | Abstract => [
         div_name([alias_view(name)]),
         div_c("seperator", [text("::")]),
-        Kind.view(~globals, kind),
+        Kind.view(~globals, ~ctx, kind),
       ]
     | Singleton(ty) =>
       let unwrapped =
@@ -137,7 +140,7 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
   div_c(
     "context-inspector",
     List.map(
-      ~f=context_entry_view(~globals),
+      ~f=context_entry_view(~globals, ~ctx),
       ctx
       |> Language.Ctx.filter_shadowed
       |> Language.Ctx.filter_stepper_filter_variables
@@ -146,13 +149,15 @@ let ctx_view = (~globals, ctx: Language.Ctx.t): Node.t =>
     ),
   );
 
-let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) =>
-  Language.Info.ctx_of(ci)
+let ctx_sorts_view = (~globals, ci: Language.Statics.Info.t) => {
+  let ctx = Language.Info.ctx_of(ci);
+  ctx
   |> Language.Ctx.filter_shadowed
   |> Language.Ctx.filter_stepper_filter_variables
   |> (x => x.entries)
   |> List.rev
-  |> List.map(~f=context_entry_view(~globals));
+  |> List.map(~f=context_entry_view(~globals, ~ctx));
+};
 
 let view = (~globals: Globals.t, ci: option(Language.Statics.Info.t)): Node.t => {
   let clss =
