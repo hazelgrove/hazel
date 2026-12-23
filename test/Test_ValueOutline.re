@@ -1146,6 +1146,7 @@ let test_folding_forms = () => {
 
 /* ===== Properties, over values nested up to three deep ===== */
 
+/* An item's name is its label, or "_" if it is marked as having none. */
 type value =
   | Leaf(Language.Exp.t)
   | Group(
@@ -1161,6 +1162,7 @@ let rec to_exp = (v: value): Language.Exp.t => {
   open Language.IdTagged.FreshGrammar.Exp;
   let item = ((name, v)) =>
     switch (name) {
+    | Some("_") => tup_label(explicit_non_label(), to_exp(v))
     | Some(l) => tup_label(label(l), to_exp(v))
     | None => to_exp(v)
     };
@@ -1180,8 +1182,13 @@ let part_of =
   | Group(`Tuple, _) => Some(Tuple)
   | Group(`Ctor(name), _) => Some(Ctor(name));
 
-/* Each part's path, with its number of items. The labels in a tuple differ, so
-   what has one is the first with it. */
+let label_of = ((name, _)) =>
+  Option.filter(name, ~f=name => !String.equal(name, "_"));
+
+let same_label = (a, b) =>
+  Option.equal(String.equal, label_of(a), label_of(b));
+
+/* Each part's path, with its number of items. */
 let rec parts = (~steps=[], v: value): list((path, int)) => {
   let part = part_of(v);
   let key = path(steps, ~part?);
@@ -1192,34 +1199,48 @@ let rec parts = (~steps=[], v: value): list((path, int)) => {
       (key, List.length(items)),
       ...List.concat_mapi(
            items,
-           ~f=(i, (name, v)) => {
-             let nth =
-               Option.is_some(name)
-                 ? 0
-                 : List.count(List.take(items, i), ~f=((name, _)) =>
-                     Option.is_none(name)
-                   );
-             parts(~steps=steps @ [step(through, ~name?, ~nth)], v);
+           ~f=(i, item) => {
+             let nth = List.count(List.take(items, i), ~f=same_label(item));
+             let name = label_of(item);
+             parts(
+               ~steps=steps @ [step(through, ~name?, ~nth)],
+               snd(item),
+             );
            },
          ),
     ]
   };
 };
 
-let gen_value: QCheck.Gen.t(value) = {
+let gen_leaf: QCheck.Gen.t(value) = {
   open QCheck.Gen;
   module E = Language.IdTagged.FreshGrammar.Exp;
-  let leaf =
-    oneof([
-      map(n => Leaf(E.int(n)), 0 -- 99999),
-      map(
-        s => Leaf(E.string(s)),
-        string_size(
-          ~gen=oneof([char_range('a', 'z'), return(' ')]),
-          0 -- 40,
-        ),
+  oneof([
+    map(n => Leaf(E.int(n)), 0 -- 99999),
+    map(
+      s => Leaf(E.string(s)),
+      string_size(
+        ~gen=oneof([char_range('a', 'z'), return(' ')]),
+        0 -- 40,
       ),
-    ]);
+    ),
+  ]);
+};
+
+/* Few, so that a tuple often has one twice, which is an error. */
+let gen_label = QCheck.Gen.oneof_list(["f0", "f1", "f2", "f3", "two words"]);
+let gen_name =
+  QCheck.Gen.(
+    oneof_weighted([
+      (6, map(Option.some, gen_label)),
+      (1, return(None)),
+      (1, return(Some("_"))),
+    ])
+  );
+
+let gen_value: QCheck.Gen.t(value) = {
+  open QCheck.Gen;
+  let leaf = gen_leaf;
   let rec group = depth => {
     let part = depth == 1 ? leaf : oneof([leaf, group(depth - 1)]);
     let unnamed = map(v => (None, v));
@@ -1227,23 +1248,11 @@ let gen_value: QCheck.Gen.t(value) = {
       map(vs => Group(`List, vs), list_size(1 -- 20, unnamed(leaf))),
       map(vs => Group(`List, vs), list_size(1 -- 5, unnamed(part))),
       map(vs => Group(`Tuple, vs), list_size(2 -- 5, unnamed(part))),
-      /* labels, after the first with entries that have none among them */
+      /* the first has a label, as a tuple of one item needs it */
       map2(
-        (names, vs) => {
-          let (named, _) = List.zip_with_remainder(names, vs);
-          Group(
-            `Tuple,
-            List.mapi(named, ~f=(i, ((name, bare), v)) =>
-              (Option.some_if(i == 0 || !bare, name), v)
-            ),
-          );
-        },
-        pair(
-          shuffle_list(["f0", "f1", "f2", "f3", "f4", "two words"]),
-          list_size(return(6), map(n => n == 0, 0 -- 4)),
-        )
-        |> map(((names, bare)) => List.zip_exn(names, bare)),
-        list_size(1 -- 6, part),
+        ((name, v), vs) => Group(`Tuple, [(Some(name), v), ...vs]),
+        pair(gen_label, part),
+        list_size(0 -- 5, pair(gen_name, part)),
       ),
       map2(
         (name, vs) => Group(`Ctor(name), vs),
@@ -1342,6 +1351,40 @@ let rec summary_at = (key, o: out): option(string) =>
 
 let same_lines = (a, b) => List.equal(String.equal, lines(a), lines(b));
 
+/* Comparing two paths stops where they share steps, so a deep value costs
+   little only if its parts share theirs, from one layout to the next. */
+let test_parts_share_steps = () => {
+  let v = value(tree);
+  let at = rows => blocks(layout(u, v, ~width=80, ~rows, ~folds=no_folds));
+  let (low, tall) = (at(20), at(100));
+  check(bool, "some blocks in both", true, List.length(low) > 2);
+  List.iter(low, ~f=b =>
+    check(
+      bool,
+      "one path in both layouts",
+      true,
+      List.exists(tall, ~f=other => phys_equal(b.key.up, other.key.up)),
+    )
+  );
+  List.iter(tall, ~f=b =>
+    List.iter(List.concat_map(b.kids, ~f=blocks), ~f=kid =>
+      check(
+        bool,
+        "a part's steps end in its group's",
+        true,
+        List.length(kid.key.up) > List.length(b.key.up)
+        && phys_equal(
+             List.drop(
+               kid.key.up,
+               List.length(kid.key.up) - List.length(b.key.up),
+             ),
+             b.key.up,
+           ),
+      )
+    )
+  );
+};
+
 let fits_drawer =
   property(
     "a layout stays within its rows and width",
@@ -1427,7 +1470,7 @@ let fold_and_back =
 module E = Language.IdTagged.FreshGrammar.Exp;
 
 /* The way to each part, as it is read in the outline with everything open: the
-   label or number of each item, and the bracket that each opens with. */
+   label of each item and its number among those with the same, and the bracket that each opens with. */
 let trails = (v: value): list((list((string, string)), path)) => {
   let rec go = (trail, name, o: out) =>
     switch (o) {
@@ -1444,14 +1487,24 @@ let trails = (v: value): list((list((string, string)), path)) => {
         | Block(b) => b.label
         | Packed(_) => None
       );
-      let (_, kids) =
-        List.fold_map(b.kids, ~init=0, ~f=(n, kid) =>
+      let labels =
+        List.map(b.kids, ~f=kid =>
           switch (label(kid)) {
-          | Some(l) => (n, go(trail, l, kid))
-          | None => (n + 1, go(trail, Int.to_string(n), kid))
+          | Some("_")
+          | None => ""
+          | Some(l) => l
           }
         );
-      [(trail, b.key), ...List.concat(kids)];
+      let kids =
+        List.concat_mapi(
+          b.kids,
+          ~f=(i, kid) => {
+            let l = List.nth_exn(labels, i);
+            let nth = List.count(List.take(labels, i), ~f=String.equal(l));
+            go(trail, sprintf("%s %d", l, nth), kid);
+          },
+        );
+      [(trail, b.key), ...kids];
     };
   /* Open every group and expand every `…+N` using the paths the outline itself
      emits, rather than `parts(v)`, so a broken path still opens its block and
@@ -1509,27 +1562,57 @@ let rec reshaped = (v: value): QCheck.Gen.t(value) => {
     items(vs)
     >>= (
       vs => {
-        let is_bare = ((name, _)) => Option.is_none(name);
-        /* those without a label stay in order */
+        /* those with the same label, or without one, stay in order */
+        let next = (left, item) => {
+          let (before, rest) =
+            List.split_while(left, ~f=other => !same_label(item, other));
+          (before @ List.drop(rest, 1), List.hd_exn(rest));
+        };
         map(
           shuffled =>
-            Group(
-              `Tuple,
-              List.fold_map(
-                shuffled, ~init=List.filter(vs, ~f=is_bare), ~f=(bare, item) =>
-                switch (bare) {
-                | [next, ...bare] when is_bare(item) => (bare, next)
-                | _ => (bare, item)
-                }
-              )
-              |> snd,
-            ),
+            Group(`Tuple, snd(List.fold_map(shuffled, ~init=vs, ~f=next))),
           shuffle_list(vs),
         );
       }
     )
   | Group(`Ctor(_) as ctor, vs) => map(vs => Group(ctor, vs), items(vs))
   };
+};
+
+/* Another value like it: shorter lists, fields added and removed, and leaves
+   where it has something else. */
+let rec altered = (v: value): QCheck.Gen.t(value) => {
+  open QCheck.Gen;
+  let some_dropped = vs =>
+    map(
+      drops =>
+        List.zip_exn(vs, drops)
+        |> List.filter_map(~f=((item, drop)) => Option.some_if(!drop, item)),
+      flatten_list(List.map(vs, ~f=_ => map(n => n == 0, 0 -- 3))),
+    );
+  /* one stays, and two in a tuple whose first may have no label */
+  let fewer = (least, vs) => {
+    let (kept, rest) = List.split_n(vs, least);
+    map(rest => kept @ rest, some_dropped(rest));
+  };
+  let items = vs =>
+    flatten_list(
+      List.map(vs, ~f=((name, v)) => map(v => (name, v), altered(v))),
+    );
+  let same =
+    switch (v) {
+    | Leaf(_) => return(v)
+    | Group(`List, vs) =>
+      items(vs) >>= fewer(1) |> map(vs => Group(`List, vs))
+    | Group(`Tuple, vs) =>
+      map2(
+        (vs, more) => Group(`Tuple, vs @ more),
+        items(vs) >>= fewer(2),
+        list_size(0 -- 2, pair(gen_name, gen_leaf)),
+      )
+    | Group(`Ctor(_) as ctor, vs) => map(vs => Group(ctor, vs), items(vs))
+    };
+  oneof_weighted([(8, same), (1, gen_leaf)]);
 };
 
 let two_samples = (name, gen, holds) =>
@@ -1549,10 +1632,20 @@ let two_samples = (name, gen, holds) =>
 let gen_reshaped =
   QCheck.Gen.(gen_value >>= (v => map(w => (v, w), reshaped(v))));
 
+/* Values that have nothing to do with each other, or much. */
+let gen_pair =
+  QCheck.Gen.(
+    oneof([
+      pair(gen_value, gen_value),
+      gen_reshaped,
+      gen_reshaped >>= (((v, w)) => map(w => (v, w), altered(w))),
+    ])
+  );
+
 let same_path_is_same_trail =
   two_samples(
     "two samples have a path in common just where they agree from the top",
-    QCheck.Gen.(oneof([pair(gen_value, gen_value), gen_reshaped])),
+    gen_pair,
     ((a, b)) => {
       let (in_a, in_b) = (trails(a), trails(b));
       List.for_all(in_a, ~f=((trail, key)) =>
@@ -1624,17 +1717,30 @@ let rec clicks = (o: out): list((path, folds)) => {
 
 let click_changes_its_place =
   two_samples(
-    "a click in one sample changes another only at its own path",
-    QCheck.Gen.(oneof([pair(gen_value, gen_value), gen_reshaped])),
+    "a click in one sample changes another only at the same place",
+    gen_pair,
     ((a, b)) => {
       let at = (v, folds) =>
         layout(u, to_exp(v), ~width=40, ~rows=8, ~folds);
       let before = at(b, no_folds);
+      let (in_a, in_b) = (trails(a), trails(b));
+      /* the place in b that one gets to as to the click's place in a: found
+         by the trail, so that a wrong path shows */
+      let place = key => {
+        List.find(in_a, ~f=((_, key')) => equal_path(key, key'))
+        |> Option.bind(~f=((trail, _)) =>
+             List.Assoc.find(in_b, trail, ~equal=Poly.equal)
+           );
+      };
       List.for_all(
         clicks(at(a, no_folds)),
         ~f=((key, folds)) => {
           let after = at(b, folds);
-          same_lines(without(key, before), without(key, after));
+          let rest = o =>
+            Option.fold(place(key), ~init=o, ~f=(o, key) =>
+              without(key, o)
+            );
+          same_lines(rest(before), rest(after));
         },
       );
     },
@@ -2435,6 +2541,7 @@ let tests = (
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
+    test_case("parts share steps", `Quick, test_parts_share_steps),
     test_case("a long chain of lets", `Quick, test_long_chain),
     test_case(
       "source with blank lines on one line",
