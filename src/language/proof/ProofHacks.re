@@ -148,7 +148,8 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | MultiHole(xs) => rewrap(MultiHole(xs))
   | Wild => rewrap(Atom(Bool(true)))
   | Atom(a) => rewrap(Atom(a))
-  | ListLit(xs) => rewrap(ListLit((List.map(~f=pat_to_exp, xs), None)))
+  | ListLit(xs) =>
+    rewrap(ListLit((List.map(~f=pat_to_exp, xs), Typ.unsettled)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
   | Cons(e1, e2) => rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2)))
   | Var(x) => rewrap(Var(x))

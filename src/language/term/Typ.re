@@ -41,6 +41,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t = temp(Unknown(SynSwitch));
+
 let all_ids_temp = {
   let f
       :

@@ -265,7 +265,9 @@ let zipper_frame_tests = [
   test_case("ListLit: left siblings are stored reversed", `Quick, () =>
     check_compose(
       "ListLit",
-      in_frame(m => ListLit(m, ([b(), a()], [c()]), None)),
+      in_frame(m =>
+        ListLit(m, ([b(), a()], [c()]), Typ.unknown(Internal))
+      ),
       Exp.list_lit([a(), b(), hole_fill(), c()]),
     )
   ),
@@ -275,12 +277,12 @@ let zipper_frame_tests = [
     () => {
       check_compose(
         "first",
-        in_frame(m => ListLit(m, ([], [a(), b()]), None)),
+        in_frame(m => ListLit(m, ([], [a(), b()]), Typ.unknown(Internal))),
         Exp.list_lit([hole_fill(), a(), b()]),
       );
       check_compose(
         "last",
-        in_frame(m => ListLit(m, ([b(), a()], []), None)),
+        in_frame(m => ListLit(m, ([b(), a()], []), Typ.unknown(Internal))),
         Exp.list_lit([a(), b(), hole_fill()]),
       );
     },

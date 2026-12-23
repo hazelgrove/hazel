@@ -28,7 +28,7 @@ type term =
   | Test(t)
   | HintedTest(t, DHExp.t)
   | Parens(t)
-  | ListLit(t, (list(DHExp.t), list(DHExp.t)), option(Typ.t))
+  | ListLit(t, (list(DHExp.t), list(DHExp.t)), Typ.t)
   | MultiHole(t, (list(Any.t), list(Any.t)))
   | Cons1(t, DHExp.t)
   | Cons2(DHExp.t, t)

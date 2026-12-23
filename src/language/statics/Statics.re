@@ -568,7 +568,9 @@ and uexp_to_info_map =
         ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
         m,
       );
-    | ListLit((es, elab_ty)) =>
+    | ListLit((es, elem_ty)) =>
+      /* A value's list says what its elements were cast to. */
+      let elab_ty = Typ.is_syn_switch(elem_ty) ? None : Some(elem_ty);
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
@@ -626,13 +628,13 @@ and uexp_to_info_map =
           List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
             cast_unless_equal(ctx, d, t, Unknown(Internal) |> Typ.temp)
           );
-        /* Unmarked, it is a list of `?`, which its elements are as they are. */
-        let marked = should_emit_nomeet_mark(ctx, ana, syn_no_meet);
         add(
-          ~elab_term=ListLit((ds, marked ? None : Some(unknown))) |> rewrap,
+          ~elab_term=ListLit((ds, unknown)) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
-          ~marks=marked ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
+          ~marks=
+            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
+              ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
             SubexpProbeTargets.union_all(
@@ -642,7 +644,7 @@ and uexp_to_info_map =
         );
       | Some(ty) =>
         add(
-          ~elab_term=ListLit((ds, Some(elab_typ(ctx, ty)))) |> rewrap,
+          ~elab_term=ListLit((ds, elab_typ(ctx, ty))) |> rewrap,
           ~elab_syn_ty=List(ty) |> Typ.temp,
           ~syn_ty=list_syn_ty,
           ~marks=[],

@@ -453,10 +453,7 @@ and Exp: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | DynamicErrorHole(e, err) => DynamicErrorHole(exp_map_term(e), err)
         | ListLit((ts, t)) =>
-          ListLit((
-            List.map(~f=exp_map_term, ts),
-            Option.map(~f=typ_map_term, t),
-          ))
+          ListLit((List.map(~f=exp_map_term, ts), typ_map_term(t)))
         | Fun(p, e, t, f) =>
           Fun(
             pat_map_term(p),

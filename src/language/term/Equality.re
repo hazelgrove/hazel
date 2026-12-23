@@ -394,8 +394,7 @@ let equality =
     | (Tuple(_), _) => false
     | (ListLit((xs1, t1)), ListLit((xs2, t2)))
         when List.length(xs1) == List.length(xs2) =>
-      List.equal(exp', xs1, xs2)
-      && (ignore_list_types || Option.equal(typ', t1, t2))
+      List.equal(exp', xs1, xs2) && (ignore_list_types || typ'(t1, t2))
     | (ListLit(_), _) => false
     | (Use(t1, e1), Use(t2, e2)) => typ'(t1, t2) && exp'(e1, e2)
     | (Use(_, _), _) => false

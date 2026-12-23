@@ -143,7 +143,6 @@ let rec type_of =
       };
     /* It carries the type its elements were cast to. */
     | ListLit((es, ty)) =>
-      let ty = Option.value(ty, ~default=unknown);
       let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
       List(ty) |> temp;
     | Cons(e1, e2) =>

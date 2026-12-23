@@ -1082,9 +1082,9 @@ module Transition = (EV: EV_MODE) => {
             let mapped =
               List.map(~f=d => generated(Dot(d, generated(lab))), ds);
             let ty =
-              ty
-              |> Option.bind(~f=MatchedTyp.entries(Ctx.empty))
-              |> Option.bind(~f=Typ.project_type(_, name));
+              MatchedTyp.entries(Ctx.empty, ty)
+              |> Option.bind(~f=Typ.project_type(_, name))
+              |> Option.value(~default=Unknown(Internal) |> Typ.temp);
             let ls = generated(ListLit((mapped, ty)));
             Step({
               expr: ls,
@@ -1144,7 +1144,7 @@ module Transition = (EV: EV_MODE) => {
       switch (Unboxing.unbox(ListLit, d2')) {
       | Matches((ds, ty)) =>
         Step({
-          expr: list_lit(~ty?, [d1', ...ds]),
+          expr: list_lit(~ty, [d1', ...ds]),
           side_effects: [],
           kind: ListCons,
           is_value: true,
@@ -1161,20 +1161,12 @@ module Transition = (EV: EV_MODE) => {
       let-unbox (ds1, ty1) = (ListLit, d1');
       let-unbox (ds2, ty2) = (ListLit, d2');
       /* The type all the elements were cast to. Elaboration casts both lists
-         to one; in a builtin's body, which is not elaborated, they can
-         differ, and a list of none has no element to be of another type. */
+         to one, unless it marks that they have none; they can differ in a
+         builtin's body too, which is not elaborated. */
       let ty =
-        switch (ty1, ty2) {
-        | (Some(ty), Some(ty')) when Typ.fast_equal(ty, ty') => Some(ty)
-        | (Some(ty), None) when List.is_empty(ds2) => Some(ty)
-        | (None, Some(ty)) when List.is_empty(ds1) => Some(ty)
-        | (Some(_), Some(_))
-        | (Some(_), None)
-        | (None, Some(_))
-        | (None, None) => None
-        };
+        Typ.fast_equal(ty1, ty2) ? ty1 : Unknown(Internal) |> Typ.temp;
       Step({
-        expr: list_lit(~ty?, ds1 @ ds2),
+        expr: list_lit(~ty, ds1 @ ds2),
         side_effects: [],
         kind: ListConcat,
         is_value: true,

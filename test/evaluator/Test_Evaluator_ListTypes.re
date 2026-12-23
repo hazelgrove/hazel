@@ -166,7 +166,7 @@ let bad_lists = (value: Exp.t): list(Exp.t) => {
   };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | ListLit((es, Some(ty))) when bad(e, es, ty) => found := [e, ...found^]
+    | ListLit((es, ty)) when bad(e, es, ty) => found := [e, ...found^]
     /* Any other form carries no element type. */
     | _ => ()
     };
@@ -176,15 +176,15 @@ let bad_lists = (value: Exp.t): list(Exp.t) => {
   found^;
 };
 
-/* Whether a list in `value` carries no type. */
-let rec carries_none = (value: Exp.t): bool =>
+/* Whether a list in `value` is one that statics has still to give a type. */
+let rec is_unsettled = (value: Exp.t): bool =>
   switch (value.term) {
   | ListLit((es, ty)) =>
-    Option.is_none(ty) || List.exists(es, ~f=carries_none)
-  | Tuple(es) => List.exists(es, ~f=carries_none)
+    Typ.is_syn_switch(ty) || List.exists(es, ~f=is_unsettled)
+  | Tuple(es) => List.exists(es, ~f=is_unsettled)
   | TupLabel(_, e)
   | Asc(e, _)
-  | Ap(_, { term: Constructor(_), _ }, e) => carries_none(e)
+  | Ap(_, { term: Constructor(_), _ }, e) => is_unsettled(e)
   /* Any other form holds no list, or holds code that has not run. */
   | _ => false
   };
@@ -224,7 +224,7 @@ let keeps_type = (src: string): bool => {
       );
     switch (bad_lists(value)) {
     | [_, ..._] => fail("an element is not of the type its list carries")
-    | [] when carries_none(value) => fail("a list carries no type")
+    | [] when is_unsettled(value) => fail("a list has no type yet")
     | [] =>
       switch (value.term, Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
       /* Stuck on an operand whose cast failed. That operand has the meet of
@@ -440,6 +440,18 @@ let ys = ("a" : ?) :: xs in ys : [Int] end|},
 case b([1] : [Int]) | Box(xs) =>
 let ys = ("a" : ?) :: xs in ys : [Int] end|},
     ),
+    one("group_on_key([1], fun x -> x)"),
+    one(
+      {|case group_on_key([1, "a"] : [?], fun _ -> 1)
+| (_, xs) :: _ => xs | _ => [] end|},
+    ),
+    one("([] : [?]).a"),
+    one({|([(a = 1), (a = "x")] : [?]).a|}),
+    one(
+      {|group_by_label(([(l = "a", j = 1), (l = "a", j = "x")] : [?]), `l`).a|},
+    ),
+    one({|case ([0, "a"] : [?]) | [0, x] => [x] | _ => [] end|}),
+    one({|case ([0, "a"] : [?]) | 0 :: x :: _ => [x] | _ => [] end|}),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),

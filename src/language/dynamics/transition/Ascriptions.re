@@ -253,7 +253,7 @@ let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, Some(ty0))), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
   /* Not plain. */
   | _ => false
   };
@@ -356,7 +356,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListLit((ds, Some(ty))) |> DHExp.fresh,
+          ListLit((ds, ty)) |> DHExp.fresh,
         ),
       )
     | (ListLit((ds, _)), List(ty)) =>
@@ -364,7 +364,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListLit((ds', Some(ty))) |> DHExp.fresh,
+          ListLit((ds', ty)) |> DHExp.fresh,
         ),
       );
     | (Cons(d1, d2), List(ty)) =>

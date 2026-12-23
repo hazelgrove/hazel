@@ -33,13 +33,13 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  /* The elements of a list, and the element type of one built at runtime.
+  /* The elements of a list, and their type.
 
-     INVARIANT: every element of a list that carries `Some(t)` has been cast to
-     `t`, and `[t]` is the type statics gives the term the list is the value
-     of; so an empty list has a type too. `None` promises nothing: a list the
-     user wrote, or one whose elements were cast to no one type that is known.
-     It counts as `?` where a type is needed.
+     INVARIANT: every element of a list that carries `t` has been cast to `t`,
+     and `[t]` is the type statics gives the term the list is the value of; so
+     an empty list has a type too. `?` is always true. A list as the user wrote
+     it carries `Unknown(SynSwitch)`, a type that statics is to settle: no
+     elaborated list has that, and so no value.
 
      Elaboration casts the operands of a list form to its element type, so
      that the steps for Cons and ListConcat only have to keep what their
@@ -58,12 +58,12 @@ and exp_term('a) =
      - a builtin written in Hazel, which is not elaborated: its parameter and
        its result (BuiltinsUtil.imp_of_builtin).
      A builtin written in OCaml instead gives each list it makes the element
-     type that it, or its custom statics, declares. Statics starts the elements' meet from it, and
-     falls back on it where they do not meet.
+     type that it, or its custom statics, declares, or `?`. Statics starts the
+     elements' meet from it, and falls back on it where they do not meet.
 
      Only change detection (Exp.fast_equal) compares it: equal lists reached
      along different paths carry different types. */
-  | ListLit((list(exp_t('a)), option(typ_t('a))))
+  | ListLit((list(exp_t('a)), typ_t('a)))
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
@@ -217,7 +217,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | ListLit((l, t)) =>
       ListLit((
         List.map(~f=x => map_exp_annotation(f, x), l),
-        Option.map(~f=map_typ_annotation(f), t),
+        map_typ_annotation(f, t),
       ))
     | Constructor(s, t) =>
       Constructor(
@@ -570,6 +570,11 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         annotation: default_annotation(ann),
       });
   };
+  let unknown_typ = (p): typ_t(DefaultAnnotation.t) => {
+    term: Unknown(p),
+    annotation: default_annotation(None),
+  };
+
   module Exp = {
     type t = exp_t(DefaultAnnotation.t);
     let invalid = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
@@ -632,7 +637,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: DrvQuote(d, s),
       annotation: default_annotation(ann),
     };
-    let list_lit = (~ann=?, ~ty=?, l): exp_t(DefaultAnnotation.t) => {
+    let list_lit =
+        (~ann=?, ~ty=unknown_typ(Internal), l): exp_t(DefaultAnnotation.t) => {
       term: ListLit((l, ty)),
       annotation: default_annotation(ann),
     };
