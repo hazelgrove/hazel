@@ -229,14 +229,30 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
   List.for_all(pieces, ~f=piece => Option.is_some(Any.is_typ(piece)))
     ? Sort.Typ : sort;
 
-/* Whether a hole is a postfix `(…)` stranded after its head (`b(c)` in
-   `x:a b(c) + 1`). The derived id is the only evidence that the join itself is
-   one. Every other join is the recorded operator or grout. */
-let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
+/* Precedence of a stranded postfix `(…)` hole application (`b(c)` in
+   `x:a b(c) + 1`, `1(2)`): the derived id is the only evidence that the join
+   itself is one. Type applications bind at type_sum_ap, term/pattern
+   applications at ap. */
+let hole_application_precedence =
+    (ann: IdTagged.IdTag.t, pieces: list(Any.t)): option(Precedence.t) =>
   switch (ann.ids, pieces) {
-  | ([id], [_, parens]) =>
-    Id.equal(Any.rep_id(parens), MakeTerm.hole_parens_id(id))
-  | _ => false
+  | ([id], [_, parens])
+      when Id.equal(Any.rep_id(parens), MakeTerm.hole_parens_id(id)) =>
+    Some(
+      switch (parens) {
+      | Typ(_) => Precedence.type_sum_ap
+      | Exp(_)
+      | Pat(_)
+      | TPat(_)
+      | Rul(_)
+      | Drv(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Any(_) => Precedence.ap
+      },
+    )
+  | _ => None
   };
 
 let quoted_label_lexeme =
@@ -582,19 +598,19 @@ and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
     left: looser(Some(p), left),
     right: looser(Some(p), right),
   };
-  switch (op_lexeme(ann), pieces) {
-  | _ when is_hole_application(ann, pieces) => {
-      left: looser(Some(Precedence.type_sum_ap), left),
+  switch (hole_application_precedence(ann, pieces), op_lexeme(ann), pieces) {
+  | (Some(p), _, _) => {
+      left: looser(Some(p), left),
       right: None,
     }
-  | (None, []) => closed
-  | (None, [piece]) => sides(piece)
-  | (None, [_, _, ..._]) => infix(Precedence.concave_grout)
-  | (Some(op), [_]) => {
+  | (None, None, []) => closed
+  | (None, None, [piece]) => sides(piece)
+  | (None, None, [_, _, ..._]) => infix(Precedence.concave_grout)
+  | (None, Some(op), [_]) => {
       left: None,
       right: looser(Some(prefix_operator_precedence(sort, op)), right),
     }
-  | (Some(op), _) => infix(operator_precedence(sort, op))
+  | (None, Some(op), _) => infix(operator_precedence(sort, op))
   };
 };
 
@@ -904,18 +920,23 @@ let paren_juxtaposed =
     )
     : list(Any.t) => {
   let sort = operator_sort(sort, pieces);
+  let hole_ap = hole_application_precedence(ann, pieces);
   let operator =
-    switch (op_lexeme(ann), pieces) {
-    | (Some(op), [_]) => prefix_operator_precedence(sort, op)
-    | (Some(op), _) => operator_precedence(sort, op)
-    | (None, _) => Precedence.concave_grout
+    switch (hole_ap, op_lexeme(ann), pieces) {
+    | (Some(p), _, _) => p
+    | (None, Some(op), [_]) => prefix_operator_precedence(sort, op)
+    | (None, Some(op), _) => operator_precedence(sort, op)
+    | (None, None, _) => Precedence.concave_grout
     };
-  /* Skel.mk goes to the right unless told otherwise. */
+  /* Skel.mk goes to the right unless told otherwise; a postfix application
+     associates left (`f(x)(y)`). */
   let associates =
-    Option.value(
-      Precedence.associativity(operator),
-      ~default=Direction.Right,
-    );
+    Option.is_some(hole_ap)
+      ? Direction.Left
+      : Option.value(
+          Precedence.associativity(operator),
+          ~default=Direction.Right,
+        );
   let reads_bare = (side: Direction.t, open_: option(Precedence.t)) =>
     switch (open_) {
     | None => true

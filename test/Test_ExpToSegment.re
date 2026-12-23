@@ -3136,6 +3136,82 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      /* A stranded postfix application (`MakeTerm.hole_parens_id`) must
+         parenthesize a compound head at application precedence, and report
+         `ap` (not `type_sum_ap`) for expression/pattern applications */
+      prints_with_hole_as(
+        "stranded type hole application with compound head",
+        "1:(a -> b)(c)",
+        {
+          let ap_id = Id.mk();
+          let parens_ann =
+            IdTagged.IdTag.mk_internal([MakeTerm.hole_parens_id(ap_id)]);
+          let hole_typ: Typ.t = {
+            annotation: IdTagged.IdTag.mk_internal([ap_id]),
+            term:
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Arrow(
+                          Typ.fresh(Var(TyVar.of_written("a"))),
+                          Typ.fresh(Var(TyVar.of_written("b"))),
+                        ),
+                      ),
+                    ),
+                    Typ({
+                      annotation: parens_ann,
+                      term: Parens(Typ.fresh(Var(TyVar.of_written("c")))),
+                    }),
+                  ]),
+                ),
+              ),
+          };
+          Exp.fresh(Asc(int(1), hole_typ));
+        },
+      ),
+      prints_with_hole_as(
+        "stranded expression hole application with compound head",
+        "(1 + 2)(3)",
+        {
+          let ap_id = Id.mk();
+          let parens_ann =
+            IdTagged.IdTag.mk_internal([MakeTerm.hole_parens_id(ap_id)]);
+          {
+            annotation: IdTagged.IdTag.mk_internal([ap_id]),
+            term:
+              MultiHole([
+                Exp(Exp.fresh(BinOp(Int(Plus), int(1), int(2)))),
+                Exp({
+                  annotation: parens_ann,
+                  term: Parens(int(3)),
+                }),
+              ]),
+          };
+        },
+      ),
+      prints_with_hole_as(
+        "stranded expression hole application inside dot",
+        "a. (1(2))",
+        {
+          let ap_id = Id.mk();
+          let parens_ann =
+            IdTagged.IdTag.mk_internal([MakeTerm.hole_parens_id(ap_id)]);
+          let hole_ap: Exp.t = {
+            annotation: IdTagged.IdTag.mk_internal([ap_id]),
+            term:
+              MultiHole([
+                Exp(int(1)),
+                Exp({
+                  annotation: parens_ann,
+                  term: Parens(int(2)),
+                }),
+              ]),
+          };
+          Exp.fresh(Dot(Exp.fresh(Var("a")), hole_ap));
+        },
+      ),
     ],
   );
 };
