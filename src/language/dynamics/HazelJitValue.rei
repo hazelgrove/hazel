@@ -30,6 +30,10 @@ let get: (Js.Unsafe.any, string) => Js.Unsafe.any;
 let to_js: Exp.t => Js.Unsafe.any;
 /* ForeignStore's value under an id, as JS (None: nothing stored) */
 let foreign_read: string => option(Js.Unsafe.any);
+/* a compiled update's foreign writes, newest first, waiting for the update to finish compiled (call_update then
+   commits them to ForeignStore); and a lookup of the newest one to an id */
+let foreign_pending: ref(list((string, Js.Unsafe.any)));
+let foreign_pending_read: string => option(Js.Unsafe.any);
 
 type types = {
   ctors: Stdlib.Hashtbl.t(string, option(Typ.t)),
