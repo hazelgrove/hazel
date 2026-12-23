@@ -24,6 +24,12 @@ type cls =
   /* `_` in a type application's argument slot, `T(String, _)`; like
      Constructor, a cls of ExplicitNonlabel by its position */
   | Deferral
+  /* Classes statics gives a module path's parts, not term forms: a path's
+     root naming no type (`M` in `M.T`), a projection out of a module
+     (`M.T`, `M.P`), and the label naming the member. */
+  | ModuleRef
+  | ModuleProjection
+  | ModuleMember
   | Parens
   | Projector
   | Rec
@@ -34,7 +40,8 @@ type cls =
   | ProofOf
   | ProdProjection
   | ProdExtension
-  | Sig;
+  | Sig
+  | TypeMember;
 
 include (module type of {
   include TermBase.Typ;
@@ -43,6 +50,24 @@ include (module type of {
 let term_of: t => term;
 
 let unwrap: t => (term, term => t);
+
+/* Parens and Projector are transparent: code that inspects the head or
+   shape of a type without normalizing it must look through them. */
+let strip_wrappers: t => t;
+
+/* The variable that roots a path, such as `M` in `M.T`. */
+type path_root = {
+  name: TyVar.t,
+  /* the left of the path with a type, or another name, in its place */
+  replace: t => t,
+  rename: TyVar.t => t,
+};
+
+/* The root of the path that projects out of the type given, if that is a
+   variable, wrapped or not: `M` and `(M)` root `M.T` and `(M).T`. In a
+   longer path (`M.P.T`) the left is itself a projection, whose own left is
+   asked. Code that treats a path's root apart from a type asks here. */
+let path_root: t => option(path_root);
 
 let rep_id: t => Id.t;
 
@@ -78,6 +103,10 @@ let has_fun: t => bool;
 
 let is_sig: t => bool;
 
+/* Whether a signature that is not closed yet is anywhere in the type
+   (TypeDecl.close). */
+let has_open_sig: t => bool;
+
 let is_void: t => bool;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -91,15 +120,21 @@ let add_source: (list(Id.t), list(t)) => list(source);
 /* Strip location information from a list of sources */
 let of_source: list(source) => list(t);
 
-/* Parens and Projector are transparent: code that inspects the head or
-   shape of a type without normalizing it must look through them. */
-let strip_wrappers: t => t;
-
+/* Whether a type in a label's place is one: a name or a hole. Anything
+   else there is a sort error, left as written. */
+let is_label_form: t => bool;
 let match_tup_optional_label: t => option((option(string), t));
 
 let match_tup_label: t => option((string, t));
 
+/* The free variables of [ty] but those of [bound], each once: type variables,
+   and the values that root its paths (`m` in `m.T`). A binding is named by its
+   site, so one name never means both. A closed signature's members bind
+   nothing. */
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
+/* Number of Unknown constructors in type AST */
+let count_unknowns: t => int;
 
 let contains_unknown: t => bool;
 
@@ -121,14 +156,8 @@ let avoid_capture:
 
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
-   When recursing under a type binder `Poly(tp2, body)` or `Rec(tp2, body)`
-   whose name occurs free in `s`, naive substitution would let occurrences of
-   that name introduced by substituting `s` be captured by the binder. To
-   avoid this, we alpha-rename the clashing binder to a renaming of it
-   (`TyVar.fresh`) that is neither `x` nor free in `s` or the body, so the
-   substitution cannot reach it, before recursing. The inner subst used for
-   renaming is itself capture-avoiding, so repeated collisions are handled
-   naturally. */
+   A closed signature's items refer to each other by where they are, never by
+   name, so they are substituted into one by one, and capture nothing. */
 let subst: (t, TPat.t, t) => t;
 
 /* Substitute `args` for the corresponding `binders` of a multi-binder
@@ -142,9 +171,13 @@ let subst_many: (list(t), list(TPat.t), t) => t;
    still says which constructors its values have. */
 let ill_kinded: t => t;
 
-/* ty with each type name ctx does not bind replaced by the unknown type,
-   so a binding added to ctx later cannot capture it. */
+/* ty with each name ctx does not bind, as a type or as a value that roots a
+   path, replaced by the unknown type, so a binding added to ctx later cannot
+   capture it. */
 let unbound_to_unknown: (Ctx.t, t) => t;
+
+/* Whether ctx binds the name, as a type or as a value. */
+let is_bound: (Ctx.t, TyVar.t) => bool;
 
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
@@ -154,39 +187,61 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    them (a multihole's, a proof type's) keep theirs. */
 let forget_tokens: t => t;
 
-/* When `name` is bound in ctx, the renaming of it to bind it under
-   instead, the first ctx does not bind (`TyVar.fresh`). No written name
-   refers to a renaming, so it captures nothing in the binder's scope.
-   None when the name binds as written. */
-let unshadow: (Ctx.t, TyVar.t) => option(TyVar.t);
+/* [ty] without the projectors (a fold, say) wrapping any part of it: a
+   projector is how the editor shows a written type, not part of the type
+   it stands for. Parentheses stay. */
+let forget_projectors: t => t;
+
+/* The name a type binder, written `name` at the pattern `id`, gives its
+   mentions: `name` at that site, unless it was given one already. */
+let named_at: (TyVar.t, Id.t) => TyVar.t;
 
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as
-   [kind]. Every binder statics reads binds through here, or through
-   bind_named once it is named: when [name] is bound in ctx the binder is
-   renamed (unshadow), so it captures nothing. Returns ctx extended, and
-   the name and pattern it is bound as, which are what the scope's types
-   name it by. */
+   [kind]. Every binder in a program binds through here, or through bind_named
+   once it is named: it is named by its site, the id of [tp], so no type naming
+   another binding of its written name comes to mean this one, and no type
+   naming this one comes to mean another. A name it was given before it keeps;
+   inside another copy of the binder it is renamed. Returns ctx extended, and
+   the name and pattern it is bound as, which are what the scope's types name
+   it by. */
 let bind_tvar:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) =>
   (Ctx.t, TyVar.t, TPat.t);
 
-/* ctx extended with [tp] bound as [name], a binder that is already named
-   apart from ctx: by bind_tvar in this ctx, or by resolve_vars, which
-   renamed it, and the types in its scope, as bind_tvar would. It is not
-   renamed again, since its scope already names it [name]. What still calls it
-   as the term does is the expression of a ProofOf type, which resolve_vars
-   leaves: there it has its written name. */
+/* ctx extended with [tp] bound as [name], a binder that is already named: by
+   bind_tvar in this ctx, or by resolve_vars, which names it, and the types in
+   its scope, as bind_tvar would. What still calls it as the term does is the
+   expression of a ProofOf type, which resolve_vars leaves: there it has its
+   written name. */
 let bind_named:
   (Ctx.t, ~name: TyVar.t, ~typ_kind: TypKind.t=?, TPat.t, Ctx.kind) => Ctx.t;
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
-   tuple) as an abstract type parameter through [bind_tvar]. */
+   tuple) as an abstract type parameter. With [site] (off by default) it is a
+   binder of the program, a `typfun`'s, named by its site as [bind_tvar] names
+   one; otherwise it is one of a type's own (`poly`, `rec`, `abs`), which keeps
+   the name it is written with, unless ctx binds that: then it is a renaming.
+   With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
-  (~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+  (~site: bool=?, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */
 let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
+/* Bind a value written as [name], named by its site, [id], as a type
+   variable is, so a type's path root (`m` in `m.T`) names one binding
+   wherever it is read. An expression still finds it by its written name.
+   Returns ctx extended and the name it is bound as. */
+let bind_var:
+  (
+    Ctx.t,
+    ~name: string,
+    ~id: Id.t,
+    ~typ: t,
+    ~custom_statics: option(Ctx.custom_statics)=?,
+    unit
+  ) =>
+  (Ctx.t, TyVar.t);
 
 /* One binder list to compare the bodies of two binding forms under where ctx is
    in scope, each form given as its binder and body, with both bodies renamed to
@@ -194,14 +249,27 @@ let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
    bind different numbers of variables; a single hole takes the other form's. */
 let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
+/* What the parameters in a type member's name (`Box(a, b)`) bind in its
+   definition: ctx extended with them, and the pattern with the names they are
+   bound as. */
+let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+
+/* The items of a signature as written, each with what it declares for those
+   after it: its label, and the name [resolve_vars] gives its mentions. A type
+   is declared at its name's pattern, as an alias is, and a value at the item.
+   The first item of a name and kind is the member; a later one declares
+   nothing. */
+let declarations: list(Sig.t) => list((Sig.t, option((string, TyVar.t))));
+
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
-   very name (Ctx.lookup_in_term), be it one the user wrote or one elaboration
-   renamed. A binder inside ty whose name is bound is renamed
-   by `unshadow`, as statics binds it; a signature's type members keep
-   their names, which are its labels. A name ctx does not bind is left as
-   written. The expression of a ProofOf type is resolved when statics
-   checks it. */
+   name (Ctx.lookup_in_term). A path's root may be a value too, and is the
+   newest of either kind. A binder inside ty whose name is bound is renamed
+   ([bind_tpat_abstract]). A mention of a member of a signature as written
+   around it is named by the site that declares the member ([declarations]);
+   the member itself keeps its name, which is its label. A name ctx does not
+   bind is left as written. The expression of a ProofOf type is resolved when
+   statics checks it. Resolving a resolved type changes nothing. */
 let resolve_vars: (Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */
@@ -217,8 +285,9 @@ type shown_var = {
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
-     context. None for a builtin, for an unbound name, and for a binder
-     whose id was lost (see all_ids_temp). */
+     context, as a type or, for a path's root (`m` in `m.T`), a value. None
+     for a builtin, for an unbound name, and for a binder whose id was lost
+     (see all_ids_temp). */
   site: option(Id.t),
 };
 
@@ -267,12 +336,6 @@ let written_apart_by:
 /* The type with its type variables printed apart (see written_apart_by). */
 let written_apart: t => t;
 
-/* ctx extended with alias [name], of id [id], for [ty], for a name that
-   cannot be renamed apart, a module's: the types in ctx that mention
-   [name] are rewritten to what it meant before, so they keep their
-   meaning. Every other binder binds through bind_tvar. */
-let extend_alias: (Ctx.t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, t) => Ctx.t;
-
 /* Whether [ty] is a loop: a recursive type that reduces only to itself, so
    that it stands for no type and no value has it.
 
@@ -311,8 +374,9 @@ let unroll: (Ctx.t, t) => option(t);
 let beta: (t, t) => option(t);
 
 /* ty as it is displayed: each application of a written type function
-   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module exports its
-   types with such applications (ModuleHelpers.expand_locals). This needs no
+   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module's types have
+   such applications where a family is spelled out
+   (ModuleHelpers.exported_type). This needs no
    context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
    family's application stay as they are. */
 let apply_written_abs: t => t;
@@ -330,8 +394,7 @@ let recursive_head: t => option(t);
    name does: `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`
    and not to its `rec`. The name is ctx's, so it means there what it means in
    a type written there, and leaves its scope as that would. This is not so of
-   a module's name, which a later module may shadow (extend_alias): `M.Tree`
-   unfolds to its `rec`. */
+   a member of a module: `M.Tree` unfolds to its `rec`. */
 let unfold_once: (Ctx.t, t) => option(t);
 
 /* Type Equality: This coincides with alpha equivalence for normalized types.
@@ -364,11 +427,49 @@ let remove_duplicate_labels:
 
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
+   A projection `M.T` from a module, or from a type that is a signature, is the
+   definition of its type member `T`, read on its own ([sig_members]); from a
+   tuple type it is the entry. A reference to a member of the signature around
+   ([TypeMember]) is itself a head: nothing here says what it refers to.
    With [recursive_names] true, a name for a recursive type is itself a head,
    so `Tree(Int)` is left as it is. */
 let weak_head_normalize:
   (~rec_counter: int=?, ~apply: bool=?, ~recursive_names: bool=?, Ctx.t, t) =>
   t;
+/* The members of a closed signature, each read on its own: a reference to a
+   sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
+   given the module path [self] the signature is read through, by the member of
+   that path (`self.T`, `self.I.T`). Every reading of a member's type goes
+   through here. */
+let sig_members:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
+
+/* The items of a closed signature, each so read. */
+let resolved_items:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.t);
+
+/* [to_member_refs(~siblings, ty)]: [ty], the type of an item of a signature,
+   with each mention of a type or a module in [siblings], given as the name it
+   is bound as and its label, made a reference to the member by where it is:
+   `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
+let to_member_refs: (~siblings: list((TyVar.t, string)), t) => t;
+
+/* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
+let member_as_written: Grammar.member_ref => t;
+
+/* The signature items a module path denotes, if any, each read on its own. A
+   type alias whose expansion is a signature also counts, so `S.T` resolves on
+   `type S = { type T = Int }`. */
+let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
+
+/* The definition of the type member the path [ty] names (`M.T`), as its
+   signature gives it, read on its own. None if it is no path to one. */
+let member_definition: (Ctx.t, t) => option(t);
+
+/* What the path [ty] denotes: the definition of the type member it names, or,
+   for a path into a tuple type or to nothing, its weak head normal form,
+   unknown for nothing. */
+let path_definition: (Ctx.t, t) => t;
 
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
@@ -381,35 +482,66 @@ let weak_head_normalize:
    huge as a tree: what goes through a normalized type should take each object
    once (TypHash.table), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
+/* The labeled tuple type the left of a projection denotes, if any, with
+   its root read as [projection] reads it: `P.x` projects a tuple alias `P`
+   only while no value named `P` was bound after it. */
+let path_prod: (Ctx.t, t) => option(list(t));
 
-/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-   preserving Parens and everything else. Use this instead of normalize when
-   you need to desugar Sig types without stripping Parens wrappers. */
-let desugar_sig: (Ctx.t, t) => t;
+let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
+
+/* The signature [ty] is, if it is one, its items as they are. */
+let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
+
+/* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
+   being [outer] with some values bound: each type path rooted at one of
+   those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
+   by `?` where it denotes nothing there, so no type names a value outside
+   its scope. The values in [keep] may stay named. */
+let leave_scope:
+  (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+
+/* Members of a signature a type-level path may continue through
+   (`M.P.T`), as a path is read: value members whose type is a
+   signature, type members defined as a signature or a labeled tuple, and
+   either kind when its type is unknown. */
+let sig_module_member_names: (Ctx.t, list(Sig.t)) => list(Var.t);
+
+/* A function inside a type: its type, and the signature members it is
+   found under, outermost first (none when the type itself is a function,
+   or the function sits in a tuple, list or sum). */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type fun_in = {
+  members: list(Var.t),
+  ty: t,
+};
 
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
    name, so bound occurrences don't re-expand through the outer context. */
 let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
+/* The first function in [ty], looked for as [has_fun_up_to_aliases] does.
+   Functions have no equality, so a type with one in it cannot be compared. */
+let fun_in: (~on_visit: t => unit=?, Ctx.t, t) => option(fun_in);
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision
    procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
    expands alias heads lazily, only where the comparison actually reaches
    them (the OCaml/GHC discipline: peel one layer on demand; a compact
    alias meeting itself or its own expansion never unrolls the body).
-   Heads are resolved with weak_head_normalize; Rec/Poly binders shadow
-   their name via a dummy tvar exactly as normalize does.
-   Two conservative divergences from the normalize-then-compare original,
-   both returning false where it might have said true (callers use the
-   result to decide ascription-wrapping/marks, where a false negative is
-   safe): alpha-differing binders are not renamed, and comparisons deeper
-   than the recursion cap report unequal rather than failing. */
+   Heads are resolved with weak_head_normalize; Rec/Poly binders are
+   opened abstract exactly as normalize does, both sides under one
+   variable, so what either binder is called does not matter.
+   One conservative divergence from the normalize-then-compare original,
+   returning false where it might have said true (callers use the result
+   to decide ascription-wrapping/marks, where a false negative is safe):
+   comparisons deeper than the recursion cap report unequal rather than
+   failing. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* Whether a type alias bound by [tpat] is recursive, given its definition
-   [def]: Recursive(`rec tpat -> def`) when [def] mentions the alias's name,
-   and Plain, with [def] standing as written, otherwise. The `rec` binds
-   [tpat] itself, so the alias and its recursive type share one binder.
+   [def]: Recursive(`rec x -> def`) when [def] mentions the alias's name,
+   and Plain, with [def] standing as written, otherwise. The `rec` binds the
+   very name the alias has, so a mention means the same type either way.
    `type T = T` is Recursive, with the non-contractive `rec T -> T`. Only
    [def]'s own free variables are read, so a definition reaching the alias
    through another alias, as in `type y = x in type x = y`, is Plain. */
@@ -422,7 +554,10 @@ let recursive_def: (TPat.t, t) => alias_def;
 
 /* The most precise type both denote, if they are consistent. Bounded work:
    two recursive families whose comparison does not end within it do not
-   meet. */
+   meet. Two signatures meet when they have the same members, in any order,
+   but for those a hole among the other's items stands for, and the types of
+   each meet, read on their own; the meet lists the first one's members in
+   its order. */
 let meet: (Ctx.t, t, t) => option(t);
 
 /* REQUIRES NORMALIZED TYPES

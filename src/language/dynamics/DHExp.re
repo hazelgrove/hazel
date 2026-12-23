@@ -107,89 +107,124 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
    The types stored on constructors are substituted too: the comparability
    guard of `==` reads them, so a generic sum instantiated with a function
    type must show that function type there, and statics takes the type of a
-   pattern's variables from them when it checks a step. */
-let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
+   pattern's variables from them when it checks a step.
+
+   With [~into_closures], the values a closure holds in its environment are
+   substituted into too: a closure over a value that mentions the variable
+   would otherwise bring the mention back when its environment is put into
+   its body. Sealing needs this, since a later member's closure holds earlier
+   members' values. Type application doesn't: a typfun's environment was bound
+   outside its binder's scope, and binders are named by their sites, so
+   nothing in it can mention the binder, and walking it costs the size of
+   every value it holds. Closures share environments, each holding closures
+   over prefixes of the others, so each environment is rewritten once. */
+let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => {
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
     let free_in_s = lazy(Typ.free_vars(s));
-    Exp.map_term(
-      ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
-      ~f_pat=
-        (continue, pat) =>
-          continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
-      ~f_exp=
-        (continue, exp) =>
-          switch (term_of(exp)) {
-          | TypFun(utpat, body, name) =>
-            /* `utpat` may bind a tuple of names: any of them shadows `x`,
-               and each one free in `s` is renamed. */
-            let bound = TPat.tyvars_of(utpat);
-            if (List.mem(bound, x, ~equal=TyVar.equal)) {
-              exp;
-            } else {
-              let (utpat, body) =
-                Typ.avoid_capture(
-                  ~x=tpat,
-                  ~free_in_s,
-                  ~subst=ty_subst,
-                  ~free_vars=embedded_ty_vars,
-                  utpat,
-                  body,
-                );
-              let (_, rewrap) = IdTagged.unwrap(exp);
-              continue((TypFun(utpat, body, name): term) |> rewrap);
-            };
-          | Constructor(_) =>
-            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
-          | Asc(_)
-          | FixF(_)
-          | Fun(_)
-          | TypAp(_)
-          | ListLit(_)
-          | Test(_)
-          | HintedTest(_)
-          | Closure(_)
-          | Seq(_)
-          | Let(_)
-          | Theorem(_)
-          | ProofObject(_)
-          | Forall(_)
-          | Ap(_)
-          | BuiltinFun(_)
-          | BinOp(_)
-          | Cons(_)
-          | ListConcat(_)
-          | Tuple(_)
-          | TupLabel(_)
-          | TupleExtension(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | Dot(_)
-          | Match(_)
-          | LivelitName(_)
-          | DynamicErrorHole(_)
-          | Filter(_)
-          | If(_)
-          | EmptyHole
-          | Invalid(_)
-          | Undefined
-          | Var(_)
-          | Atom(_)
-          | DrvQuote(_)
-          | MultiHole(_)
-          | Deferral(_)
-          | TyAlias(_)
-          | Use(_)
-          | DeferredAp(_)
-          | Parens(_)
-          | UnOp(_)
-          | Projector(_)
-          | Module(_)
-          | ModuleExp(_) => continue(exp)
-          },
-      exp,
-    );
+    let envs = ref(Id.Map.empty);
+    let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
+      switch (env) {
+      | Empty => Empty
+      | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
+        switch (Id.Map.find(envs^, id)) {
+        | Some(env) => env
+        | None =>
+          let env' =
+            Environment.extend(~id, go_env(prev_env), (name, go(value)));
+          envs := Id.Map.set(envs^, ~key=id, ~data=env');
+          env';
+        }
+      }
+    and in_env = env => into_closures ? go_env(env) : env
+    and go = exp =>
+      Exp.map_term(
+        ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+        ~f_pat=
+          (continue, pat) =>
+            continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
+        ~f_exp=
+          (continue, exp) =>
+            switch (term_of(exp)) {
+            | TypFun(utpat, body, name) =>
+              /* `utpat` may bind a tuple of names: any of them shadows `x`,
+                 and each one free in `s` is renamed. */
+              let bound = TPat.tyvars_of(utpat);
+              if (List.mem(bound, x, ~equal=TyVar.equal)) {
+                exp;
+              } else {
+                let (utpat, body) =
+                  Typ.avoid_capture(
+                    ~x=tpat,
+                    ~free_in_s,
+                    ~subst=ty_subst(~into_closures),
+                    ~free_vars=embedded_ty_vars,
+                    utpat,
+                    body,
+                  );
+                let (_, rewrap) = IdTagged.unwrap(exp);
+                continue((TypFun(utpat, body, name): term) |> rewrap);
+              };
+            | Closure(env, body) =>
+              continue({
+                ...exp,
+                term: Closure(in_env(env), body),
+              })
+            | FixF(p, body, env) =>
+              continue({
+                ...exp,
+                term: FixF(p, body, Option.map(env, ~f=in_env)),
+              })
+            | Constructor(_) =>
+              continue(map_constructor_typ(Typ.subst(s, tpat), exp))
+            | Asc(_)
+            | Fun(_)
+            | TypAp(_)
+            | ListLit(_)
+            | Test(_)
+            | HintedTest(_)
+            | Seq(_)
+            | Let(_)
+            | Theorem(_)
+            | ProofObject(_)
+            | Forall(_)
+            | Ap(_)
+            | BuiltinFun(_)
+            | BinOp(_)
+            | Cons(_)
+            | ListConcat(_)
+            | Tuple(_)
+            | TupLabel(_)
+            | TupleExtension(_)
+            | Label(_)
+            | ExplicitNonlabel
+            | Dot(_)
+            | Match(_)
+            | LivelitName(_)
+            | DynamicErrorHole(_)
+            | Filter(_)
+            | If(_)
+            | EmptyHole
+            | Invalid(_)
+            | Undefined
+            | Var(_)
+            | Atom(_)
+            | DrvQuote(_)
+            | MultiHole(_)
+            | Deferral(_)
+            | TyAlias(_)
+            | Use(_)
+            | DeferredAp(_)
+            | Parens(_)
+            | UnOp(_)
+            | Projector(_)
+            | Module(_)
+            | ModuleExp(_) => continue(exp)
+            },
+        exp,
+      );
+    go(exp);
   };
 };
 
@@ -199,7 +234,10 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
    specialization in a single step. The lists must have the same
    length; the caller is expected to enforce that. */
 /* Simultaneous, as Typ.subst_many. */
-let ty_subst_many = (args: list(Typ.t), binders: list(TPat.t), exp: t): t => {
+let ty_subst_many =
+    (~into_closures: bool, args: list(Typ.t), binders: list(TPat.t), exp: t)
+    : t => {
+  let ty_subst = ty_subst(~into_closures);
   let names = List.filter_map(~f=TPat.tyvar_of_utpat, binders);
   let subst_all = (binders, exp) =>
     List.fold2_exn(args, binders, ~init=exp, ~f=(exp, arg, binder) =>
@@ -357,6 +395,13 @@ let rec ty_comparable = (d1, d2) => {
     && !Typ.has_fun(t2)
   | (Constructor(_), _) => false
   | (Ap(_), _) => false
+  /* Module values: members comparable, matched by name. */
+  | (Module(items1), Module(items2)) =>
+    switch (Mod.paired_bindings(items1, items2)) {
+    | Some(pairs) =>
+      List.for_all(~f=((v1, v2)) => ty_comparable(v1, v2), pairs)
+    | None => false
+    }
   | (Module(_), _) => false
   | (ModuleExp(_), _) => false
   };
@@ -452,6 +497,19 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
+  /* Module values: members equal, matched by name. */
+  | (Module(items1), Module(items2)) =>
+    let* pairs = Mod.paired_bindings(items1, items2);
+    List.fold_left(
+      ~f=
+        (eq, (v1, v2)) => {
+          let* eq = eq;
+          let+ v_eq = poly_equal(v1, v2);
+          eq && v_eq;
+        },
+      ~init=Some(true),
+      pairs,
+    );
   | (Module(_), _) => None
   | (ModuleExp(_), _) => None
   };

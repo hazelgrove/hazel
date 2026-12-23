@@ -16,7 +16,9 @@ let rec kind_with =
     );
   let type_ = TypKind.Type;
   switch (ty.term) {
-  | Unknown(_) => TypKind.Unknown
+  | Unknown(_)
+  /* Only its signature says what it refers to. */
+  | TypeMember(_) => TypKind.Unknown
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
@@ -30,9 +32,8 @@ let rec kind_with =
   | Parens(t)
   | Projector(_, t) => kind_of_typ(ctx, t)
   | ProdProjection(operand, label) =>
-    /* `M.T`: resolve through the module's labeled-tuple exports so
-       a parameterized export reports its full `(Type, …) -> Type`
-       kind. Same path `weak_head_normalize` follows. */
+    /* `M.T` has the kind of what the module's signature says it is, so a
+       parameterized member's is `(Type, …) -> Type`. */
     let resolved =
       Typ.weak_head_normalize(
         ctx,
@@ -60,6 +61,7 @@ let rec kind_with =
     | Poly(_)
     | ProofOf(_)
     | Sig(_)
+    | TypeMember(_)
     | TypTuple(_)
     | TypAbs(_)
     | TypParamAp(_)
@@ -124,6 +126,7 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => ty
     };
   let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
@@ -165,10 +168,10 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
 
    INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
    no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
-   step. So no part of a type may be passed over here. A signature is replaced
-   by the tuple type it stands for, whose entries are judged as any other's,
-   and a projection or an extension is of types already judged, as its own kind
-   is found by reducing it. */
+   step. So no part of a type may be passed over here. A signature's items are
+   judged where its earlier members are bound, when it is closed
+   (TypeDecl.close); and a projection or an extension is of types already
+   judged, as its own kind is found by reducing it. */
 let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let (judged, kind) = judge(ctx, ty);
   switch (kind) {
@@ -248,7 +251,8 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
     let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
     (rewrap(Rec(tp, erase_kind_errors(~any_kind=true, ctx, body))), kind);
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
-  | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
+  | Sig(Closed(_)) => proper(ty.term)
+  | Sig(Open(_)) => raise(Sig.OpenSignature)
   | ProdProjection(t, label) => reduced(ProdProjection(go(t), label))
   | ProdExtension(t1, t2) => reduced(ProdExtension(go(t1), go(t2)))
   | Unknown(_)
@@ -257,6 +261,7 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
   | Label(_)
   | ExplicitNonlabel
   | Var(_)
+  | TypeMember(_)
   | ProofOf(_) => (ty, kind_of_judged(ctx, ty))
   };
 }

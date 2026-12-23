@@ -1405,11 +1405,18 @@ A
           if (Option.is_none(alias_ty^)) {
             switch (info) {
             | Info.InfoExp({ ctx, _ }) =>
-              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
-              | Some(Singleton(t)) => alias_ty := Some(t)
-              | Some(Abstract)
-              | None => ()
-              }
+              alias_ty :=
+                List.find_map(ctx.entries, ~f=entry =>
+                  switch (entry) {
+                  | TVarEntry({ name, kind: Singleton(t), _ })
+                      when String.equal(TyVar.written(name), "MyEither") =>
+                    Some(t)
+                  | TVarEntry(_)
+                  | VarEntry(_)
+                  | ConstructorEntry(_)
+                  | LivelitEntry(_) => None
+                  }
+                )
             /* An expression's context holds the alias, so no other info is
                needed. */
             | _ => ()

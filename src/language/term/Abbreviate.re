@@ -493,8 +493,7 @@ let is_tup_label = (t: Typ.t): bool =>
 let typ_precedence = (~in_parens: bool, t: Typ.t): int =>
   switch (Typ.term_of(t)) {
   | Unknown(Hole(MultiHole(_)))
-  | Sum([_, ..._])
-  | Sig(_) => typ_prec_min
+  | Sum([_, ..._]) => typ_prec_min
   | Unknown(_)
   | Var(_)
   | Atom(_)
@@ -504,9 +503,11 @@ let typ_precedence = (~in_parens: bool, t: Typ.t): int =>
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
+  | TypeMember(_)
   | ProofOf(_)
   | List(_)
   | Prod([])
+  | Sig(_)
   | Sum([]) => typ_prec_max
   | Prod([t]) when !is_tup_label(t) => typ_prec_max
   | Prod(_) => in_parens ? typ_prec_comma : typ_prec_max
@@ -599,9 +600,8 @@ let rec exp_atomic = (e: Exp.t): bool =>
 
 /* The last token ExpToSegment prints for a term, for the space it puts
    after it (see `spaced`): for a type, by the parentheses this module
-   charges for (see `typ_parenthesized`); for the items of a signature,
-   which ExpToSegment leaves unparenthesized, as they are. None where that
-   rests on parentheses not modelled here. */
+   charges for (see `typ_parenthesized`). None where that rests on
+   parentheses not modelled here. */
 let rec typ_last_token = (t: Typ.t): option(string) =>
   switch (Typ.term_of(t)) {
   | Var(v) => Some(TyVar.written(v))
@@ -615,12 +615,12 @@ let rec typ_last_token = (t: Typ.t): option(string) =>
   | Label(s) => Some(printed_label(~sort=Typ, ~label_position=false, s))
   | Sum([]) => Some(BaseAtom.void_token)
   | Prod([]) => Some(Token.empty_tuple)
-  | Sig([]) => Some(Token.empty_module)
+  | Sig(s) => Some(List.is_empty(Sig.items(s)) ? Token.empty_module : "}")
+  | TypeMember(r) => typ_last_token(Typ.member_as_written(r))
   | List(_) => Some("]")
   | Parens(_)
   | Prod([_, ..._])
   | TypParamAp(_) => Some(")")
-  | Sig([_, ..._]) => Some("}")
   | ProofOf(_) => Some("end")
   | Projector(_) => None
   | TypTuple(ts) =>
@@ -691,7 +691,9 @@ and sig_item_last_token = (item: Sig.t): option(string) =>
   | EmptyHole => Some("?")
   | MultiHole(things) => Option.bind(List.last(things), ~f=any_last_token)
   | SigLet(p) => pat_last_token(p)
-  | SigType(_, t) => typ_last_token(t)
+  | SigType(_, t) =>
+    typ_operand_last_token(~at=typ_prec_min, ~assoc=false, t)
+  | SigModule(mp) => mpat_last_token(mp)
   }
 and mod_last_token = (item: Mod.t): option(string) =>
   switch (item.term) {
@@ -701,7 +703,8 @@ and mod_last_token = (item: Mod.t): option(string) =>
   | ModType(_, t) => typ_last_token(t)
   | ModLet(_, e)
   | ModExp(e)
-  | ModuleMod(_, e) => exp_last_token(e)
+  | ModuleMod(_, e)
+  | ModVal(_, e) => exp_last_token(e)
   }
 and mpat_last_token = (mp: MPat.t): option(string) =>
   switch (mp.term) {
@@ -818,9 +821,18 @@ let sig_item_collapsed = (item: Sig.t): bool => {
     | MultiHole(_)
     | Tuple(_) => false
     };
+  let rec mpat_collapsed = (mp: MPat.t): bool =>
+    switch (mp.term) {
+    | Var(s)
+    | Invalid(s) => is_flat_ellipses(s)
+    | Asc(mp, _) => mpat_collapsed(mp)
+    | EmptyHole
+    | MultiHole(_) => false
+    };
   switch (item.term) {
   | Invalid(s) => is_flat_ellipses(s)
   | SigLet(p) => pat_collapsed(p)
+  | SigModule(mp) => mpat_collapsed(mp)
   | SigType(tp, _) => tpat_collapsed(tp)
   | EmptyHole
   | MultiHole(_) => false
@@ -1713,6 +1725,22 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         available := available^ - 10; // "module " " = "
         ModuleMod(abbreviate_mpat(mp), abbreviate_exp(e));
       }
+    /* Abbreviated as the `module` item it prints as: a cut name need not
+       read as a module's any more. */
+    | ModVal(x, e) when Token.is_ctr(x) =>
+      abbreviate_mod_item({
+        ...item,
+        term: ModuleMod(MPat.fresh(Var(x)), e),
+      }).
+        term
+    | ModVal(x, e) =>
+      if (available^ <= 5) {
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 6; // "let " " = "
+        let x' = abbreviate_str(available^, x);
+        ModVal(x', abbreviate_exp(e));
+      }
     };
   rewrap(term);
 }
@@ -1761,7 +1789,22 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
             abbreviate_tpat(tp)
           );
         available := available^ - (tpat_ends_in_ellipsis(tp') ? 2 : 3);
-        SigType(tp', abbreviate_typ(t));
+        SigType(
+          tp',
+          abbreviate_typ_at(
+            ~at=typ_prec_min,
+            ~assoc=false,
+            ~in_parens=false,
+            t,
+          ),
+        );
+      }
+    | SigModule(mp) =>
+      if (available^ <= 6) {
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 7; /* "module " */
+        SigModule(abbreviate_mpat(mp));
       }
     };
   rewrap(term);
@@ -2253,6 +2296,11 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
       | Prod([]) => token(Prod([]), "()")
       | Var(v) => Var(abbreviate_tyvar(available^, v))
       | Label(_) => abbreviate_typ_label(~label_position=false, typ).term
+      | TypeMember({ up, path }) =>
+        TypeMember({
+          up,
+          path: List.map(~f=abbreviate_str(available^), path),
+        })
       | List(t) =>
         if (available^ < 3) {
           indet();
@@ -2453,68 +2501,76 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           ProofOf(abbreviate_exp(e));
         }
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
-      | Sig([]) => token(Sig([]), "{}")
-      | Sig([item, ...rest]) =>
-        /* `{ a; b }`. An item is kept only while `; …` standing for all
-           after it still fits; the first that collapses ends the list
-           with `…`. ExpToSegment drops the space before `}` after a
-           token ending in `…`: `{ a; …}`. */
-        let open_cost = 2; /* "{ " */
-        /* `}`, after a space unless `last`, the last item printed, ends
-           in a token such as `…`. */
-        let close_cost = (last: Sig.t): int =>
-          spaced(sig_item_last_token(last), "}") ? 2 : 1;
-        let elided = (): Sig.t => Sig.fresh(Invalid(flat_ellipses));
-        /* The items printed for `item` and the `rest` after it, and the
-           last of them. */
-        let rec go =
-                (~first: bool, item: Sig.t, rest: list(Sig.t))
-                : (list(Sig.t), Sig.t) => {
-          let sep = first ? 0 : AbbrevSequence.separator_cost;
-          /* What follows it: ` }`, or at least `; …}`. */
-          let reserve =
-            List.is_empty(rest)
-              ? 2 : AbbrevSequence.separator_cost + ellipsis_cost + 1;
-          available := available^ - sep;
-          let budget = available^ - reserve;
-          let item' =
-            budget < 1
-              ? None
-              : {
-                let (item', consumed) =
-                  AbbrevBudget.with_budget(~budget, ~run=() =>
-                    abbreviate_sig_item(item)
-                  );
-                if (sig_item_collapsed(item')) {
-                  /* Refund it, as the `…` replaces it. */
-                  available := available^ + consumed;
-                  None;
-                } else {
-                  Some(item');
-                };
-              };
-          switch (item') {
-          | Some(item') =>
-            switch (rest) {
-            | [] => ([item'], item')
-            | [next, ...rest] =>
-              let (items', last) = go(~first=false, next, rest);
-              ([item', ...items'], last);
-            }
-          | None =>
-            available := available^ - ellipsis_cost;
-            let last = elided();
-            ([last], last);
+      | Sig(s) =>
+        let with_items = (items): TermBase.signature =>
+          switch (s) {
+          | Open(_) => Open(items)
+          | Closed(_) => Closed(ClosedSig.of_items(items))
           };
-        };
-        /* The narrowest: `{ …}`. */
-        if (available^ < open_cost + ellipsis_cost + 1) {
-          indet();
-        } else {
-          available := available^ - open_cost;
-          let (items', last) = go(~first=true, item, rest);
-          available := available^ - close_cost(last);
-          Sig(items');
+        switch (Sig.items(s)) {
+        | [] => token(Sig(s), "{}")
+        | [item, ...rest] =>
+          /* `{ a; b }`. An item is kept only while `; …` standing for all
+             after it still fits; the first that collapses ends the list
+             with `…`. ExpToSegment drops the space before `}` after a
+             token ending in `…`: `{ a; …}`. */
+          let open_cost = 2; /* "{ " */
+          /* `}`, after a space unless `last`, the last item printed, ends
+             in a token such as `…`. */
+          let close_cost = (last: Sig.t): int =>
+            spaced(sig_item_last_token(last), "}") ? 2 : 1;
+          let elided = (): Sig.t => Sig.fresh(Invalid(flat_ellipses));
+          /* The items printed for `item` and the `rest` after it, and the
+             last of them. */
+          let rec go =
+                  (~first: bool, item: Sig.t, rest: list(Sig.t))
+                  : (list(Sig.t), Sig.t) => {
+            let sep = first ? 0 : AbbrevSequence.separator_cost;
+            /* What follows it: ` }`, or at least `; …}`. */
+            let reserve =
+              List.is_empty(rest)
+                ? 2 : AbbrevSequence.separator_cost + ellipsis_cost + 1;
+            available := available^ - sep;
+            let budget = available^ - reserve;
+            let item' =
+              budget < 1
+                ? None
+                : {
+                  let (item', consumed) =
+                    AbbrevBudget.with_budget(~budget, ~run=() =>
+                      abbreviate_sig_item(item)
+                    );
+                  if (sig_item_collapsed(item')) {
+                    /* Refund it, as the `…` replaces it. */
+                    available := available^ + consumed;
+                    None;
+                  } else {
+                    Some(item');
+                  };
+                };
+            switch (item') {
+            | Some(item') =>
+              switch (rest) {
+              | [] => ([item'], item')
+              | [next, ...rest] =>
+                let (items', last) = go(~first=false, next, rest);
+                ([item', ...items'], last);
+              }
+            | None =>
+              available := available^ - ellipsis_cost;
+              let last = elided();
+              ([last], last);
+            };
+          };
+          /* The narrowest: `{ …}`. */
+          if (available^ < open_cost + ellipsis_cost + 1) {
+            indet();
+          } else {
+            available := available^ - open_cost;
+            let (items', last) = go(~first=true, item, rest);
+            available := available^ - close_cost(last);
+            Sig(with_items(items'));
+          };
         };
       };
     let result = rewrap(term);

@@ -645,7 +645,9 @@ let should_add_space =
   | _ when String.is_prefix(s2, ~prefix=":") => false
   | _ when String.is_suffix(s1, ~suffix="::") => true
   | _ when String.is_suffix(s1, ~suffix=":") =>
-    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
+    /* After `:`, an operator character would lex into the same token (`:+`);
+       `$` also needs the gap. */
+    String.is_prefix(s2, ~prefix="$") || begins_with_potential_operator(s2)
   | _ when String.is_suffix(s1, ~suffix=" ") => false
   | _ when String.is_prefix(s2, ~prefix=" ") => false
   | _ when String.is_suffix(s1, ~suffix="\n") => false
@@ -682,6 +684,8 @@ let should_add_space =
           || is_var(s1)
           || is_ctr(s1)
           || String.is_suffix(s1, ~suffix=")")
+          /* a module or signature literal projected: `{ let x = 1 }.x` */
+          || String.is_suffix(s1, ~suffix="}")
         ) =>
     false
   /* A space is the default for any other pair, since gluing two tokens can

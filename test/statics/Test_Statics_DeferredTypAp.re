@@ -149,16 +149,32 @@ let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
 
 /* The marks on the types of [src] (MakeTerm), each with the type it is
    on, printed; sorted, so the order statics visits them in is moot. */
-let typ_marks = (src: string): list(string) =>
+let typ_marks = (src: string): list(string) => {
+  /* As written, without the site a name in it was resolved to */
+  let as_written = (m: Mark.t): Mark.t =>
+    switch (m) {
+    | TypParamApplyArityMismatch(mismatch) =>
+      TypParamApplyArityMismatch({
+        ...mismatch,
+        callee: TyVar_Util.typ_as_written(mismatch.callee),
+      })
+    /* No other mark these tests expect holds a type. */
+    | _ => m
+    };
   typ_infos(src, (info: Info.typ) => !List.is_empty(info.marks))
   |> List.concat_map(~f=(info: Info.typ) =>
        List.map(info.marks, ~f=m =>
          Typ.pretty_print(info.user_term)
          ++ ": "
-         ++ (Mark.show(m) |> String.split_lines |> String.concat(~sep=" "))
+         ++ (
+           Mark.show(as_written(m))
+           |> String.split_lines
+           |> String.concat(~sep=" ")
+         )
        )
      )
   |> List.sort(~compare=String.compare);
+};
 
 /* As [check_typ_marks], parsed by MakeTerm only (see
    [check_marks_make_term]). */

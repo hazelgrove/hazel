@@ -18,6 +18,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -249,6 +254,9 @@ let show_cls: cls => string =
   | TupLabel => "Tuple Item"
   | TupleExtension => "Tuple Extension"
   | Dot => "Dot operator"
+  | ModuleProjection => "Module projection"
+  | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
@@ -401,10 +409,11 @@ let rec is_fun = (e: t) => {
   };
 };
 
-/* Whether the term is itself a module (not looking through parens). */
-let is_module = (e: t): bool =>
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
+let module_items = (e: t): option(list(Mod.t)) =>
   switch (e.term) {
-  | Module(_) => true
+  | Module(items) => Some(items)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -450,8 +459,11 @@ let is_module = (e: t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_) => None
   };
+
+/* Whether the term is itself a module (not looking through parens). */
+let is_module = (e: t): bool => Option.is_some(module_items(e));
 
 let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
@@ -622,6 +634,14 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
+  /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens) so re-idded
+     results still display faithfully. Secondary and shard provenance stay
+     dropped: display of results is AutoFormat and the tile-id references are
+     invalidated. */
+  let fresh_annotation = (id, annotation: IdTagged.IdTag.t) => {
+    ...IdTagged.IdTag.mk_internal([id]),
+    lexeme: annotation.lexeme,
+  };
   let f
       :
           'a.
@@ -631,19 +651,36 @@ let (replace_all_ids, replace_all_ids_typ) = {
       (continue, exp) =>
     {
       ...exp,
-      annotation: {
-        /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-           so re-idded results still display faithfully. Secondary and
-           shard provenance stay dropped: display of results is
-           AutoFormat and the tile-id references are invalidated. */
-        ...IdTagged.IdTag.mk_internal([Id.mk()]),
-        lexeme: exp.annotation.lexeme,
-      },
+      annotation: fresh_annotation(Id.mk(), exp.annotation),
     }
     |> continue;
+  /* The ids are the nodes' own: a type variable is named by the site that bound
+     it, whatever ids the copies of that binder have. */
   (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    (e: t) =>
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        e,
+      ),
+    (ty: Typ.t) =>
+      Typ.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f,
+        ~f_tpat=f,
+        ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
+        ty,
+      ),
   );
 };
 

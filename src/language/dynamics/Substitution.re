@@ -36,6 +36,14 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   go(free, prepare(env, free), exp);
 }
 
+/* As [in_exp], on the items of a module: the items after a binding that
+   its value is substituted into. */
+and in_mod_items =
+    (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
+  let free = Exp.free_vars(Module(items) |> Exp.fresh);
+  go_mod_items(free, prepare(env, free), items);
+}
+
 /* `env` ready for `go` on an expression whose free names are `free`: each
  * value it puts in the expression is normalised once, here, so `go`
  * inserts it as it is, and each name v free in such a value is listed as
@@ -74,12 +82,18 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
+          /* Each copy gets its own ids. `prepare` has already expanded the
+             value's closures, so re-iding here reaches what they held
+             (#2493/F31) */
           | Some(e) => Exp.replace_all_ids(e)
           | None => e
           }
 
         // Forms with environments: look up in new environment
-        | Closure(env, e) => in_exp(env, e)
+        /* A closure can be expanded at several places, as a value used twice
+           is; each expansion gets its own ids, as a substituted variable's
+           copy does, so binders stay distinct (#2493/F32) */
+        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
         | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
@@ -116,6 +130,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
+        | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
 
         // Other cases: recurse
         | Invalid(_)
@@ -155,12 +170,65 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | LivelitName(_)
         | ProofObject(_)
         | Undefined
-        | Module(_)
         | ModuleExp(_) => cont(e)
         };
       },
     exp,
   )
+
+/* A pending item shadows the substitution for the items after it; it is not
+   renamed, since its name is a member label. An evaluated ModVal does not
+   shadow: its binding step already substituted into the items that follow. */
+and go_mod_items =
+    (avoid: avoid, env: Environment.t(Exp.t), items: list(Mod.t))
+    : list(Mod.t) => {
+  let shadow = (env, x) =>
+    Environment.extend(env, (x, Exp.fresh(Var(x))));
+  let (_, rev_items) =
+    List.fold(
+      items,
+      ~init=(env, []),
+      ~f=((env, acc), item: Mod.t) => {
+        let (env', item') =
+          switch (item.term) {
+          | ModLet(p, e) => (
+              List.fold(Pat.bound_vars(p), ~init=env, ~f=shadow),
+              {
+                ...item,
+                term: (ModLet(p, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModuleMod(mp, e) => (
+              List.fold(Mod.bound_names(item), ~init=env, ~f=shadow),
+              {
+                ...item,
+                term: (ModuleMod(mp, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModVal(x, e) => (
+              env,
+              {
+                ...item,
+                term: (ModVal(x, go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModExp(e) => (
+              env,
+              {
+                ...item,
+                term: (ModExp(go(avoid, env, e)): Mod.term),
+              },
+            )
+          | ModType(_, _)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => (env, item)
+          };
+        (env', [item', ...acc]);
+      },
+    );
+  List.rev(rev_items);
+}
 
 // Updates a pattern to avoid variable capture
 and in_pat =
@@ -186,7 +254,7 @@ and in_pat =
         env_acc
         |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
         |> Environment.extend(_, (x', Exp.fresh(Var(x')))),
-        Var(x') |> Pat.fresh,
+        Pat.fresh(Var(x')),
       );
     };
 
@@ -234,6 +302,8 @@ and in_pat =
   };
 }
 
+/* Elaboration wrote each type out (Statics.embedded_typ), so a type mentions no
+   value, but for a proof's expression. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(
     ~f_exp=_ => go(avoid, env),
@@ -242,7 +312,7 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         failwith("patterns should be handled separately in substitution"),
     ~f_typ=
       (cont, t) => {
-        let (term, _rewrap) = Typ.unwrap(t);
+        let (term, rewrap) = Typ.unwrap(t);
         switch (term) {
         // Cases without patterns: recurse
         | Unknown(_)
@@ -265,8 +335,18 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
         | ProdProjection(_, _)
         | ProdExtension(_, _)
         | ProofOf(_)
-        | Sig(_)
+        | TypeMember(_)
         | DrvQuoteTy(_) => cont(t)
+        // The item types only: the generic traversal would also visit the
+        // item patterns
+        | Sig(Open(items)) =>
+          Sig(Open(List.map(~f=Sig.map_typ(in_typ(avoid, env)), items)))
+          |> rewrap
+        | Sig(Closed(items)) =>
+          Sig(
+            Closed(ClosedSig.map(Sig.map_typ(in_typ(avoid, env)), items)),
+          )
+          |> rewrap
         };
       },
     typ,

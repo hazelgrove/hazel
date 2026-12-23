@@ -343,8 +343,7 @@ type node's kind is computed bottom-up from its children and stored directly on
 `Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
 a `rec`, whose kind its variable needs before the body is visited (below), and
 for raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
-constructing `ctx_def`, `ModuleHelpers.collect_type_exports`, resolved
-`ProdProjection` exports, and `Kinding.erase_kind_errors`), and `TyAlias`
+constructing `ctx_def`, resolved `ProdProjection` members, and `Kinding.erase_kind_errors`), and `TyAlias`
 threads the alias's kind through `Ctx` (so downstream `Var(name)` references
 read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
 `~alias_kind` parameter (so the cursor inspector at the alias's name shows the
@@ -395,10 +394,11 @@ through names, projections, parentheses and `rec` only
 `type L = M.List` the polymorphic ones of the family. A type application on
 the way stops it, wherever it is met, so that neither
 `type IntOption = Option(Int)` nor an alias of `M.IntOption` hides the
-polymorphic `Some`. For that, a module's exports keep their applications
-unreduced (`Typ.normalize(~apply=false)`).
+polymorphic `Some`. For that, a module's type members keep their
+applications unreduced.
 
-Such an export, `(abs a -> + N + C(a))(Int)`, is shown to the user applied, as
+Such a member, `(abs a -> + N + C(a))(Int)` once its family is spelled out, is
+shown to the user applied, as
 `+ N + C(Int)`: `TypToSegment` puts every type it prints through
 `Typ.apply_written_abs`, which reduces the applications of a written `abs`.
 That needs no context and expands no name, so `M.T` stays `M.T`, and a
@@ -498,12 +498,11 @@ type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
-This is as sound as an alias in any written type. Statics renames an alias
-apart from those it shadows, so its name has one meaning wherever it is in
-scope (a shadowed one is displayed with a tag, `Tree~077`), and substitutes
-its definition in a type that leaves its scope. A module's name has no such
-guarantee: a later module may take it, and an expected type that mentions it
-is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+This is as sound as an alias in any written type. Statics names each binding
+by the place that makes it (`TyVar.at`), so its name has one meaning wherever
+it is in scope (a shadowed one is displayed with a tag, `Tree~077`), and
+substitutes its definition in a type that leaves its scope. A path unfolds to
+the `rec` form: `M.Tree(Int)` to `+ Leaf + Node((rec Tree -> …)(Int), …)`.
 
 ### Where this matters
 
@@ -584,13 +583,13 @@ evaluated result produces no marks.
 
 ## Modules
 
-Parameterized type aliases inside modules export their full representation
-through the module's labeled-tuple type. See `docs/modules.md` for the full
-mechanics; the parameterized-types specifics:
+A parameterized `type` item of a module is a type member of the module's
+signature, whose definition is the type function. See `docs/modules.md` for
+signatures; the parameterized-types specifics:
 
 - A declaration means the same inside a module as in an expression:
-  `TypeDecl.resolve` gives both `TyAlias` and
-  `ModuleHelpers.collect_type_exports` the alias's type function (a
+  `TypeDecl.resolve` gives a `TyAlias`, a module's `type` item and a
+  signature's the alias's type function (a
   `TypAbs`-chain over the parameters of a `Param(head, params)` tpat, wrapped
   in `Rec` for self-referential definitions) and its `(Type, …) -> Type`
   kind.
@@ -598,11 +597,9 @@ mechanics; the parameterized-types specifics:
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
 - `Kinding.kind_of_typ` for `ProdProjection(_)` resolves the projection
-  through `weak_head_normalize` and recurses on the projected field's
-  actual representation, so a parameterized export reports its full
-  `(Type, …) -> Type` kind.
-- Constructors declared inside a module are *not* added to the outer ctx —
-  only type aliases are exported. `ctr_ana_typ` already routes constructor
+  through `weak_head_normalize` and recurses on the member's definition, so a
+  parameterized member has its full `(Type, …) -> Type` kind.
+- Constructors declared inside a module are *not* added to the outer ctx. `ctr_ana_typ` already routes constructor
   type-checking through the analysis target's `get_sum_constructors`;
   `Info.get_binding_site` mirrors that path for var-highlight, peeling
   `Arrow` layers (constructor-as-function position) and reading the

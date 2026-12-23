@@ -61,7 +61,7 @@ let find_tvar_binding =
     | None =>
       switch (info) {
       | InfoTPat({ user_term: { term: Var(n), _ }, _ })
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
@@ -74,7 +74,7 @@ let find_tvar_refs =
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
-        when TyVar.equal(n, TyVar.of_written(name)) => [
+        when String.equal(TyVar.written(n), name) => [
         (id, ti),
         ...acc,
       ]
@@ -369,7 +369,7 @@ let find_ctr_def =
           expects: ConstructorExpected(_, _) | VariantExpected(_),
           _,
         })
-          when TyVar.equal(n, TyVar.of_written(name)) =>
+          when String.equal(TyVar.written(n), name) =>
         Some((id, info))
       | _ => None
       }
@@ -680,7 +680,7 @@ let test_qualified_type_label_highlight_parameterized =
             switch (info) {
             | InfoTyp({
                 user_term: { term: Label("PList"), _ },
-                expects: LabelProjectionExpected(_),
+                expects: ModuleMemberExpected(_),
                 _,
               }) =>
               Some((id, info))
@@ -732,11 +732,10 @@ let test_qualified_type_label_highlight_parameterized =
 /* Regression: hovering on the `T` part of a qualified type access
    `M.T` must highlight the corresponding `type T = …` declaration
    inside the module. The `T` is parsed as a `Label` term in
-   `LabelProjectionExpected` position (it isn't a tvar reference in
-   the outer ctx — the binding lives inside the module's exports).
-   The fix records the alias's tile id on the synthesized `Label` in
-   the module's exports tuple, and `var_highlight_ids` walks up to
-   the parent `ProdProjection` to recover it. */
+   `ModuleMemberExpected` position (it isn't a tvar reference in
+   the outer ctx — the binding lives inside the module). The module's
+   signature keeps the id of the alias's binder, and `var_highlight_ids`
+   walks up to the parent `ProdProjection` to find it. */
 let test_qualified_type_label_highlight =
   test_case(
     "Type: qualified-access label highlights inside-module declaration",
@@ -754,7 +753,7 @@ let test_qualified_type_label_highlight =
             switch (info) {
             | InfoTyp({
                 user_term: { term: Label("T"), _ },
-                expects: LabelProjectionExpected(_),
+                expects: ModuleMemberExpected(_),
                 _,
               }) =>
               Some((id, info))

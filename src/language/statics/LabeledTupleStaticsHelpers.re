@@ -267,7 +267,8 @@ let shape_mismatch_message =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | Sig(_) => None
+    | Sig(_)
+    | TypeMember(_) => None
     };
   switch (labels(ana), labels(syn)) {
   | (Some(expected), Some(actual)) =>

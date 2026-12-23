@@ -33,7 +33,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
       | Ctx.VarEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
@@ -88,9 +88,9 @@ let bound_constructors =
     ~f=
       fun
       | Ctx.ConstructorEntry({ typ, name, _ })
-          when ctr_fits(position, ctx, name, ty) =>
+          when ctr_fits(position, ctx, TyVar.written(name), ty) =>
         Some({
-          content: name,
+          content: TyVar.written(name),
           strategy: position.wrap(FromCtx(typ)),
         })
       | ConstructorEntry(_)
@@ -114,7 +114,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
           Some({
-            content: name ++ "(",
+            content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
@@ -132,15 +132,20 @@ let bound_constructor_aps =
       | Ctx.ConstructorEntry({ name, _ }) => {
           let ana = Arrow(Unknown(SynSwitch) |> Typ.temp, ty) |> Typ.temp;
           let (typ, marks) =
-            position.ctr_typ(~is_ap_head=true, ctx, name, ana);
+            position.ctr_typ(
+              ~is_ap_head=true,
+              ctx,
+              TyVar.written(name),
+              ana,
+            );
           switch (typ.term) {
           | Arrow(_, ty_out)
               when
                 List.is_empty(marks)
                 && Typ.is_consistent(ctx, ty, ty_out)
-                && !ctr_fits(position, ctx, name, ty) =>
+                && !ctr_fits(position, ctx, TyVar.written(name), ty) =>
             Some({
-              content: name ++ "(",
+              content: TyVar.written(name) ++ "(",
               strategy: position.wrap(FromCtxAp(ty_out)),
             })
           /* A constructor's type is an arrow exactly when it takes an
@@ -154,10 +159,47 @@ let bound_constructor_aps =
     ctx.entries,
   );
 
-/* Suggest qualified module member access: for variables with labeled tuple
- * (module) types, suggest Name.label for fields consistent with the expected
- * type. E.g., if String has type (empty=String, length=String->Int), and we
- * expect String, suggest "String.empty".
+/* The named fields of a labeled tuple type or the value members of a
+ * signature type, with their types (a signature's own manifest type members
+ * are substituted into its member types). */
+let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
+  switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+  | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
+  | Sig(s) =>
+    Typ.sig_members(s)
+    |> List.filter_map(~f=(m: Sig.member) =>
+         switch (m) {
+         | Val(label, field_ty) => Some((label, field_ty))
+         | TypeManifest(_) => None
+         }
+       )
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_) => []
+  };
+
+/* Suggest qualified member access: for variables with labeled tuple or
+ * module types, suggest Name.label for fields consistent with the expected
+ * type. E.g., if String has type { let empty : String; let length : String
+ * -> Int } and we expect String, suggest "String.empty".
  *
  * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
  * require recursive expansion. See also: List(Prod) types could generate
@@ -183,25 +225,19 @@ let bound_qualified =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, field_ty))
-                    when Typ.is_consistent(ctx, ty_expect, field_ty) =>
-                  Some({
-                    content: name ++ "." ++ label,
-                    strategy: Exp(Common(FromCtx(field_ty))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
+        named_fields(ctx, typ)
+        |> List.filter_map(~f=((label, field_ty)) =>
+             Typ.is_consistent(ctx, ty_expect, field_ty)
+               ? Some(
+                   TyDiSuggestion.{
+                     content: TyVar.written(name) ++ "." ++ label,
+                     strategy: Exp(Common(FromCtx(field_ty))),
+                   },
+                 )
+               : None
+           )
       | _ => [],
     ctx.entries,
   );
@@ -215,27 +251,46 @@ let bound_qualified_aps =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
-        switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
-        | Prod(ts) =>
-          List.filter_map(
-            ~f=
-              label_ty =>
-                switch (Typ.match_tup_label(label_ty)) {
-                | Some((label, { term: Arrow(_, ty_out), _ } as field_ty))
-                    when
-                      Typ.is_consistent(ctx, ty_expect, ty_out)
-                      && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
-                  Some({
-                    content: name ++ "." ++ label ++ "(",
-                    strategy: Exp(Common(FromCtxAp(ty_out))),
-                  })
-                | _ => None
-                },
-            ts,
-          )
-        | _ => []
-        }
+      | Ctx.VarEntry({ typ, name, _ })
+          when could_qualify(~prefix, TyVar.written(name)) =>
+        named_fields(ctx, typ)
+        |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
+             switch (field_ty.term) {
+             | Arrow(_, ty_out)
+                 when
+                   Typ.is_consistent(ctx, ty_expect, ty_out)
+                   && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
+               Some(
+                 TyDiSuggestion.{
+                   content: TyVar.written(name) ++ "." ++ label ++ "(",
+                   strategy: Exp(Common(FromCtxAp(ty_out))),
+                 },
+               )
+             | Unknown(_)
+             | Atom(_)
+             | DrvQuoteTy(_)
+             | Var(_)
+             | List(_)
+             | Arrow(_)
+             | Sum(_)
+             | Prod(_)
+             | ExplicitNonlabel
+             | Label(_)
+             | TupLabel(_)
+             | Parens(_)
+             | Projector(_)
+             | Rec(_)
+             | Poly(_)
+             | TypAbs(_)
+             | TypParamAp(_)
+             | TypTuple(_)
+             | ProofOf(_)
+             | ProdProjection(_)
+             | ProdExtension(_)
+             | TypeMember(_)
+             | Sig(_) => None
+             }
+           )
       | _ => [],
     ctx.entries,
   );
@@ -266,6 +321,7 @@ let bound_types =
           /* A label or a constructor goes here, and not a type. */
           | (
               LabelExpected(_) | LabelProjectionExpected(_) |
+              ModuleMemberExpected(_) |
               ConstructorExpected(_) |
               VariantExpected(_),
               Unknown | Type | Arrow(_),

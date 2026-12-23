@@ -1,528 +1,476 @@
-/* Module-related helper functions used during statics/elaboration. */
+/* Helpers for checking a module body (Statics' `Module` arm): what a
+   signature expects of its items, what the body exports, and how the two
+   compare. Signature types are closed (TypeDecl.close). */
 
-/* A type a module exports: its name, its type, and the id of the
-   declaration that binds it (where jump-to-definition and var-highlight
-   on `M.T` land). */
-type type_export = {
-  name: Var.t,
-  typ: Typ.t,
-  binding_id: Id.t,
-};
-
-type value_export = {
-  name: Var.t,
-  pat: Pat.t,
-};
-
-type lowered = {
-  expanded: Exp.t,
-  value_exports: list(value_export),
-};
-
-/* Collect module variable references from type annotations.
-   For M.T (= ProdProjection(Var("M"), Label("T"))), free_vars returns ["M"].
-   We filter to names that are expression variables (not type aliases). */
-let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
-  Typ.free_vars(typ)
-  |> List.filter_map(~f=TyVar.as_written)
-  |> List.filter_map(~f=name =>
-       Ctx.lookup_var(ctx, name)
-       |> Option.map(~f=_ =>
-            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
-          )
-     )
-  |> CoCtx.union;
-};
-
-/* Walk a Pat.t AST and collect module refs from any Asc(_, ann) sub-patterns. */
-let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
-  switch (pat.term) {
-  | Asc(p, ann) =>
-    CoCtx.union([
-      collect_module_refs_in_typ(ctx, Typ.rep_id(ann), ann),
-      collect_pat_type_refs(ctx, p),
-    ])
-  | Tuple(ps)
-  | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
-  | Cons(p1, p2)
-  | TupLabel(p1, p2)
-  | Ap(p1, p2) =>
-    CoCtx.union([
-      collect_pat_type_refs(ctx, p1),
-      collect_pat_type_refs(ctx, p2),
-    ])
-  | Parens(p)
-  | Projector(_, p) => collect_pat_type_refs(ctx, p)
-  | _ => CoCtx.empty
-  };
-
-let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
-  switch (mp.term) {
-  | Var(name) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Var(name)))
-  | Asc(inner, typ) =>
-    IdTagged.fast_copy(
-      MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+/* What an expression analyzed into [m] uses, as the co-context of a term it
+   stands in where ctx is in scope. */
+let analyzed_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t =>
+  switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
+  | Some(InfoExp(info)) => CoCtx.mk(ctx, info.ctx, info.co_ctx)
+  | Some(
+      InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
     )
-  | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | None => CoCtx.empty
   };
 
-let single_bound_var = (p: Pat.t): option(Var.t) =>
-  switch (Pat.bound_vars(p)) {
-  | [name] => Some(name)
-  | _ => None
-  };
-
-let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
-  switch (pat.term) {
-  | Var(n) when String.equal(n, name) => pat
-  | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(ps)
-  | ListLit(ps) =>
-    ps
-    |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
-       )
-    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
-  | Cons(p1, p2)
-  | TupLabel(p1, p2)
-  | Ap(p1, p2) =>
-    if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p1);
-    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p2);
-    } else {
-      pat;
+/* What a type analyzed into [m] uses itself, its parts aside: the module it
+   names, if it is the root of a path (`M` in `M.T`). Only a path's root can
+   name a value. */
+let root_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
+  switch (StaticsBase.Map.lookup(Typ.rep_id(ty), m)) {
+  | Some(
+      InfoTyp({
+        user_term: { term: Var(x), _ },
+        expects: ProductExpected,
+        ctx: ctx_root,
+        _,
+      }),
+    ) =>
+    switch (Ctx.newest_tvar_or_var(ctx_root, x)) {
+    | Some(`Var(_)) =>
+      CoCtx.singleton(
+        TyVar.written(x),
+        Typ.rep_id(ty),
+        Unknown(Internal) |> Typ.temp,
+      )
+      |> CoCtx.mk(ctx, ctx_root)
+    | Some(`TVar(_))
+    | None => CoCtx.empty
     }
-  | Parens(inner)
-  | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | _ => pat
-  };
-
-/* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
-   descends an Ap pattern's ARGUMENT (right for constructor patterns,
-   wrong here — it would export the parameters instead of the function). */
-let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  switch (FunctionSugar.detect(pat)) {
-  | Some((f_name, _, _)) => Pat.bound_vars(f_name)
-  | None => Pat.bound_vars(pat)
-  };
-
-let item_bound_names = (item: Mod.t): list(Var.t) =>
-  switch (item.term) {
-  | ModLet(pat, _) => modlet_bound_vars(pat)
-  | ModuleMod(mp, _) => MPat.names(mp)
-  | ModType(_, _)
-  | ModExp(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => []
-  };
-
-let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  List.concat_map(items, ~f=item_bound_names);
-
-let value_exports = (items: list(Mod.t)): list(value_export) => {
-  let rec go = (items: list(Mod.t)): list(value_export) =>
-    switch (items) {
-    | [] => []
-    | [item, ...rest] =>
-      let later_names = collect_later_names(rest);
-      let keep = name => !List.mem(later_names, name, ~equal=String.equal);
-      let exports =
-        switch (item.term) {
-        | ModLet(pat, _) =>
-          /* Funlet: the whole binder carries the function's type (see
-             FunctionSugar.add_binder_infos). Searching it by name could
-             land on a parameter that shadows the function, e.g.
-             `let g(x)(g) = …`. */
-          let is_funlet = Option.is_some(FunctionSugar.detect(pat));
-          modlet_bound_vars(pat)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               {
-                 name,
-                 pat: is_funlet ? pat : pat_for_bound_name(name, pat),
-               }
-             );
-        | ModuleMod(mp, _) =>
-          let pat = mpat_to_pat(mp);
-          MPat.names(mp)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               {
-                 name,
-                 pat: pat_for_bound_name(name, pat),
-               }
-             );
-        | ModType(_, _)
-        | ModExp(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => []
-        };
-      exports @ go(rest);
-    };
-  go(items);
-};
-
-let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
-  let fields =
-    exports
-    |> List.map(~f=({ name, _ }) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
-         )
-       );
-  Exp.fresh(Tuple(fields));
-};
-
-let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(ana).term) {
-  | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
-  | _ => []
-  };
-
-/* The labeled tuple of a module's type exports, the last of each name
-   winning. Each label carries its declaration's id, so var-highlight on
-   the label of `M.T` can find where `T` is bound. */
-let type_exports_type = (exports: list(type_export)): Typ.t => {
-  let deduped =
-    List.fold_right(
-      ~f=
-        (export: type_export, (seen, acc)) =>
-          List.mem(seen, export.name, ~equal=String.equal)
-            ? (seen, acc) : ([export.name, ...seen], [export, ...acc]),
-      ~init=([], []),
-      exports,
+  | Some(
+      InfoTyp(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
     )
-    |> snd;
-  Prod(
-    deduped
-    |> List.map(~f=({ name, typ, binding_id }) =>
-         TupLabel(
-           IdTagged.mk_internal([binding_id], Label(name): Typ.term),
-           typ,
-         )
-         |> Typ.temp
-       ),
-  )
-  |> Typ.temp;
-};
-
-let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
-  switch (exports) {
-  | [] => None
-  | _ => Some(type_exports_type(exports))
+  | None => CoCtx.empty
   };
 
-/* [ty] with [locals], a module's own types, expanded, as their names are
-   unbound outside it. Applications stay: an alias of an exported type
-   brings no constructors into scope through one
-   (TypeDecl.bind_constructors). */
-let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
-  Typ.normalize(
-    ~expand=n => List.mem(locals, n, ~equal=TyVar.equal),
-    ~apply=false,
-    ctx,
-    ty,
+/* What the types and expressions in a type or pattern use. [walk] is its
+   map_term. Each is read at its own info in [m], so what it names, and
+   whether a binder between it and ctx binds that, is as statics found. */
+let refs_within =
+    (
+      ctx: Ctx.t,
+      m: StaticsBase.Map.t,
+      walk:
+        (
+          ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t,
+          ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t
+        ) =>
+        unit,
+    )
+    : CoCtx.t => {
+  let refs = ref([]);
+  let add = co_ctx => refs := [co_ctx, ...refs^];
+  walk(
+    /* its co-context covers all that is in it */
+    ~f_exp=
+      (_, e) => {
+        add(analyzed_co_ctx(ctx, m, e));
+        e;
+      },
+    ~f_typ=
+      (continue, ty) => {
+        add(root_co_ctx(ctx, m, ty));
+        continue(ty);
+      },
+  );
+  CoCtx.union(List.rev(refs^));
+};
+
+let typ_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(Typ.map_term(~f_exp, ~f_typ, ty))
   );
 
-/* Each type item is resolved where it is written, as statics binds it in
-   the lowered body: a name shadowing one in scope is renamed, its
-   definition's names refer to the latest bindings, and an unbound name is
-   unknown, so no later binding outside the module can capture it. Items
-   are exported under their written names, with the module's own earlier
-   items expanded. */
-let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
-  items
-  |> List.fold(
-       ~f=
-         ((ctx, locals, acc), item: Mod.t) =>
-           switch (item.term) {
-           | ModType(tpat, typ) =>
-             switch (TypeDecl.resolve(ctx, tpat, typ)) {
-             | Some(decl) =>
-               let typ = expand_locals(ctx, locals, decl.typ);
-               (
-                 TypeDecl.bind(ctx, decl),
-                 [decl.name, ...locals],
-                 [
-                   {
-                     name: TyVar.written(decl.written),
-                     typ,
-                     binding_id: TPat.rep_id(decl.binder),
-                   },
-                   ...acc,
-                 ],
-               );
-             | None => (ctx, locals, acc)
-             }
-           | ModuleMod(mp, def) =>
-             let rhs_exports_ty =
-               switch (Exp.strip_wrappers(def).term) {
-               | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
-                 |> type_exports_alias_type
-               | Var(rhs)
-               | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-                 | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
-                 }
-               | _ => None
-               };
-             switch (MPat.names(mp), rhs_exports_ty) {
-             | ([name], Some(exports_ty)) =>
-               let exports_ty = expand_locals(ctx, locals, exports_ty);
-               let local = TyVar.of_written(name);
-               let binding_id = MPat.rep_id(mp);
-               let ctx = Typ.extend_alias(ctx, local, binding_id, exports_ty);
-               (
-                 ctx,
-                 [local, ...locals],
-                 [
-                   {
-                     name,
-                     typ: exports_ty,
-                     binding_id,
-                   },
-                   ...acc,
-                 ],
-               );
-             | _ => (ctx, locals, acc)
-             };
-           | _ => (ctx, locals, acc)
-           },
-       ~init=(ctx, [], []),
-     )
-  |> (((_, _, acc)) => List.rev(acc));
+let pat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, p: Pat.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(Pat.map_term(~f_exp, ~f_typ, p))
+  );
 
-/* Ascribe a module `let` pattern with its expected type from the signature
-   (`ana_labels`). For function shorthands (`f(x)`), annotate the function
-   name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
-   would be read by `FunctionSugar.detect` as a return-type annotation. */
-let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) =>
-    switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
-    | None => pat
-    }
-  | Ap(_) =>
-    let rec annotate_name = (p: Pat.t): option(Pat.t) => {
-      let (term, rewrap) = Pat.unwrap(p);
-      switch (term) {
-      | Ap(fn, arg) =>
-        annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
-      | Var(name) =>
-        List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | Wild
-      | ExplicitNonlabel
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Tuple(_)
-      | Label(_)
-      | TupLabel(_)
-      | Parens(_)
-      | Projector(_)
-      | Asc(_) => None
-      };
+let tpat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, tp: TPat.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(TPat.map_term(~f_exp, ~f_typ, tp))
+  );
+
+/* What the types and patterns written directly in an expression use: its
+   co-context has this beside those of the expressions in it. */
+let exp_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t => {
+  let typ = typ_refs(ctx, m);
+  let pat = pat_refs(ctx, m);
+  let tpat = tpat_refs(ctx, m);
+  switch (e.term) {
+  | Asc(_, ty)
+  | TypAp(_, ty)
+  | Use(ty, _) => typ(ty)
+  | TyAlias(tp, ty, _) => CoCtx.union([tpat(tp), typ(ty)])
+  | TypFun(tp, _, _) => tpat(tp)
+  /* The type a function holds is its elaboration's, not written in it. */
+  | Fun(p, _, _, _)
+  | FixF(p, _, _)
+  | Forall(p, _)
+  | Theorem(p, _, _) => pat(p)
+  | Match(_, rules) => CoCtx.union(List.map(rules, ~f=((p, _)) => pat(p)))
+  /* What stands where a label should is analyzed as an expression. */
+  | TupLabel(label, _) => analyzed_co_ctx(ctx, m, label)
+  /* A binding's pattern is read with the binding (Statics' let_finish), and
+     a module's items one after another (Statics' go_items). */
+  | Let(_)
+  | Module(_)
+  | ModuleExp(_)
+  /* Its parts are analyzed one by one (Statics' any_to_info_map). */
+  | MultiHole(_)
+  /* Its type is put there by elaboration, not written. */
+  | Constructor(_)
+  /* Only expressions stand directly in the rest. */
+  | Invalid(_)
+  | EmptyHole
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LivelitName(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | Var(_)
+  | ProofObject(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_) => CoCtx.empty
+  };
+};
+
+/* What an item exports. */
+type exported = {
+  values: list(Var.t),
+  type_: option(Var.t),
+};
+
+let exports_nothing = {
+  values: [],
+  type_: None,
+};
+
+let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
+  List.fold_right(
+    items,
+    ~init=(Id.Map.empty, String.Set.empty, String.Set.empty),
+    ~f=(item: Mod.t, (by_item, values_after, types_after)) => {
+      let values = Mod.bound_names(item);
+      let type_ =
+        switch (item.term) {
+        | ModType(tpat, _) =>
+          TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModExp(_)
+        | ModuleMod(_)
+        | ModVal(_) => None
+        };
+      (
+        Id.Map.set(
+          by_item,
+          ~key=Mod.rep_id(item),
+          ~data={
+            values: List.filter(~f=x => !Set.mem(values_after, x), values),
+            type_: Option.filter(~f=x => !Set.mem(types_after, x), type_),
+          },
+        ),
+        Set.union(values_after, String.Set.of_list(values)),
+        Option.fold(type_, ~init=types_after, ~f=Set.add),
+      );
+    },
+  )
+  |> (((by_item, _, _)) => by_item);
+
+let exported_type =
+    (
+      ~inner: Ctx.t,
+      ~outer: Ctx.t,
+      ~siblings: list((TyVar.t, string)),
+      ty: Typ.t,
+    )
+    : Typ.t => {
+  let keep = List.map(siblings, ~f=fst);
+  let rec spell_out = (ty: Typ.t): Typ.t => {
+    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let local =
+      List.find_map(Typ.free_vars(ty), ~f=x =>
+        List.mem(keep, x, ~equal=TyVar.equal)
+        || Option.is_some(Ctx.lookup_tvar(outer, x))
+          ? None
+          /* Not Ctx.lookup_alias, for which a module that roots a path is
+             an unbound type. */
+          : (
+            switch (Ctx.lookup_tvar(inner, x)) {
+            | Some(Singleton(def)) => Some((x, def))
+            | Some(Abstract)
+            | None => None
+            }
+          )
+      );
+    switch (local) {
+    /* An alias is defined by older ones, so this ends. */
+    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
+    | None => ty
     };
-    annotate_name(pat) |> Option.value(~default=pat);
+  };
+  Typ.to_member_refs(~siblings, spell_out(ty));
+};
+
+/* An expectation on a binder pattern and the names it holds to it. */
+type pat_expectation = {
+  ty: Typ.t,
+  names: list(Var.t),
+};
+
+/* Expectations on one component, met in order. One that does not meet the
+   expectation so far is dropped with its names, so the signature it comes
+   from is reported on the module as a whole. */
+let meet_expectations =
+    (~ctx: Ctx.t, es: list(option(pat_expectation)))
+    : option(pat_expectation) =>
+  List.fold_left(
+    ~f=
+      (acc, e) =>
+        switch (acc, e) {
+        | (None, e) => e
+        | (acc, None) => acc
+        | (Some(acc), Some(e)) =>
+          switch (Typ.meet(ctx, acc.ty, e.ty)) {
+          | Some(ty) =>
+            Some({
+              ty,
+              names: acc.names @ e.names,
+            })
+          | None => Some(acc)
+          }
+        },
+    ~init=None,
+    es,
+  );
+
+/* The expectation on a binder pattern, assembled from the signature's
+   expectations on the names it binds: none when it binds none of them. A
+   component the signature says nothing about is left to synthesis. */
+let rec expected_pat_type =
+        (~ctx: Ctx.t, expected: list(Sig.member), pat: Pat.t)
+        : option(pat_expectation) => {
+  let go = expected_pat_type(~ctx, expected);
+  let list_of = (e: pat_expectation) => {
+    ...e,
+    ty: List(e.ty) |> Typ.temp,
+  };
+  switch (pat.term) {
+  | Var(x) =>
+    Sig.find_value(expected, x)
+    |> Option.map(~f=ty =>
+         {
+           ty,
+           names: [x],
+         }
+       )
+  | Asc(p, _)
+  | Parens(p)
+  | Projector(_, p) => go(p)
+  | TupLabel({ term: Label(l), _ }, p) =>
+    go(p)
+    |> Option.map(~f=e =>
+         {
+           ...e,
+           ty: TupLabel(Label(l) |> Typ.temp, e.ty) |> Typ.temp,
+         }
+       )
+  | Tuple(ps) =>
+    let es = List.map(~f=go, ps);
+    List.exists(~f=Option.is_some, es)
+      ? Some({
+          ty:
+            Prod(
+              List.map(
+                ~f=
+                  Option.value_map(
+                    ~default=Unknown(SynSwitch) |> Typ.temp,
+                    ~f=(e: pat_expectation) =>
+                    e.ty
+                  ),
+                es,
+              ),
+            )
+            |> Typ.temp,
+          names:
+            List.concat_map(
+              ~f=
+                Option.value_map(~default=[], ~f=(e: pat_expectation) =>
+                  e.names
+                ),
+              es,
+            ),
+        })
+      : None;
+  | Cons(p1, p2) =>
+    meet_expectations(~ctx, [Option.map(~f=list_of, go(p1)), go(p2)])
+  | ListLit(ps) =>
+    meet_expectations(
+      ~ctx,
+      List.map(~f=p => Option.map(~f=list_of, go(p)), ps),
+    )
+  | TupLabel(_, _)
+  | Ap(_, _)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
   | Wild
   | ExplicitNonlabel
   | Atom(_)
-  | ListLit(_)
   | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Asc(_) => pat
-  };
-
-let wrap_item =
-    (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>
-  switch (item.term) {
-  | ModLet(pat, def) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(Let(modlet_pat(ana_labels, pat), def, body)),
-    )
-  | ModType(tpat, typ) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(TyAlias(tpat, typ, body)),
-    )
-  | ModExp(e) => Exp.fresh(Let(Pat.fresh(Wild), e, body))
-  | ModuleMod(mp, def) =>
-    IdTagged.fast_copy(
-      Mod.rep_id(item),
-      Exp.fresh(Let(mpat_to_pat(mp), def, body)),
-    )
-  | EmptyHole =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(EmptyHole));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
-  | Invalid(s) =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(Invalid(s)));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
-  | MultiHole(es) =>
-    let e: Exp.t =
-      IdTagged.fast_copy(Mod.rep_id(item), Exp.fresh(MultiHole(es)));
-    Exp.fresh(Let(Pat.fresh(Wild), e, body));
-  };
-
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
-  let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
-  let value_exports = value_exports(items);
-  {
-    expanded:
-      List.fold_right(
-        ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
-        items,
-      ),
-    value_exports,
+  | Label(_) => None
   };
 };
 
-/* Recursively strip ascription annotations from module patterns
-   in let/tyalias expressions. */
-let rec strip_module_sig_pats = (exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let({ term: Asc(p, _), _ }, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | Let(p, def, body) =>
-    Let(
-      strip_module_sig_pats_in_pat(p),
-      strip_module_sig_pats(def),
-      strip_module_sig_pats(body),
-    )
-    |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, strip_module_sig_pats(body)) |> rewrap
-  | Parens(inner) => Parens(strip_module_sig_pats(inner)) |> rewrap
-  | _ => exp
-  };
-}
-and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
-  let (term, rewrap) = Pat.unwrap(pat);
-  switch (term) {
-  | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
-  | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
-  | _ => pat
-  };
+/* The items a body exports: of several bindings of a name and kind, the
+   last; an item that binds no member is kept. */
+let exports = (bound: list(Sig.t)): list(Sig.t) =>
+  List.rev(
+    Util.ListUtil.dedup_f(
+      (a, b) =>
+        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
+        | (Some(a), Some(b)) => Sig.same_kind(a, b)
+        | (None, _)
+        | (_, None) => false
+        },
+      List.rev(bound),
+    ),
+  );
+
+/* The analyzed signature's items the module does not define. */
+let missing_items =
+    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
+  let have = Sig.members(have);
+  ana_items
+  |> List.filter(~f=item =>
+       switch (Sig.member_of_item(item)) {
+       | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
+       | Some(TypeManifest(t, _)) =>
+         Option.is_none(Sig.find_type_def(have, t))
+       | None => false
+       }
+     );
 };
 
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
-  };
+/* The items of [have] the analyzed signature declares. */
+let declared_items =
+    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
+  let want = Sig.members(ana_items);
+  have
+  |> List.filter(~f=item =>
+       switch (Sig.member_of_item(item)) {
+       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
+       | Some(TypeManifest(t, _)) =>
+         Option.is_some(Sig.find_type_def(want, t))
+       | None => false
+       }
+     );
 };
 
-/* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels. */
-let reclassify_expanded_module_items =
-    (items: list(Mod.t), m: StaticsBase.Map.t) =>
-  List.fold_left(
+/* Whether an item has a hole where a member could be bound: a hole item, a
+   hole in a binding position of a `let` pattern, or a hole module or type
+   name. Holes in definitions and annotations do not count. */
+let has_hole_binder = (items: list(Mod.t)): bool =>
+  List.exists(
     ~f=
-      (m, item: Mod.t) => {
-        let ids = IdTagged.ids(item);
-        let mod_cls = Cls.Mod(Mod.cls_of_term(item.term));
-        switch (StaticsBase.Map.lookup_exp(IdTagged.rep_id(item), m)) {
-        | Some(info) =>
-          StaticsBase.Map.add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: mod_cls,
-            }),
-            m,
-          )
-        | None => m
-        };
-      },
-    ~init=m,
+      (item: Mod.t) =>
+        switch (item.term) {
+        | EmptyHole
+        | MultiHole(_) => true
+        | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
+        | ModuleMod(mp, _) => MPat.has_hole(mp)
+        | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
+        | ModType(_)
+        | ModExp(_)
+        | ModVal(_)
+        | Invalid(_) => false
+        },
     items,
   );
 
-/* Construct module export product type from lowered value exports. `ctx`
-   is the module's enclosing context: the aliases a member's context adds
-   to it are the module's own. */
-let module_actual_type =
-    (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
-    : Typ.t => {
-  let fields =
-    value_exports
-    |> List.map(~f=({ name, pat }) => {
-         let ty =
-           switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ ty, ctx: pat_ctx, _ }) =>
-             /* Scope escape: only module-LOCAL aliases must be inlined
-                (they are unbound outside the braces); globals/builtins
-                stay compact per the type-normalization invariant. */
-             let local_names =
-               List.filter_map(
-                 ~f=
-                   fun
-                   | Ctx.TVarEntry({ name, _ }) => Some(name)
-                   | _ => None,
-                 Ctx.added_bindings(pat_ctx, ctx).entries,
-               );
-             Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=TyVar.equal),
-               pat_ctx,
-               ty,
-             );
-           | None => Typ.temp(Unknown(Internal))
-           };
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
-       });
-  Prod(fields) |> Typ.temp;
-};
-
-/* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
-
-/* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
-  let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
-  switch (expanded_term) {
-  | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
-    |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+/* Members the module exports that the analyzed signature does not declare;
+   none when a hole item in the signature could declare them. */
+let extra_members =
+    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Var.t) =>
+  if (Sig.has_hole_item(ana_items)) {
+    [];
+  } else {
+    let have = Sig.members(have);
+    let want = Sig.members(ana_items);
+    let extra_values =
+      Sig.value_names(have)
+      |> List.filter(~f=x => Option.is_none(Sig.find_value(want, x)));
+    let extra_types =
+      Sig.type_names(have)
+      |> List.filter(~f=t => Option.is_none(Sig.find_type_def(want, t)));
+    extra_values @ extra_types;
   };
+
+/* The module's type under the signature it is checked against: each
+   member [checked] against the signature on its item at the type
+   [expected] gives it where the two disagree, that disagreement having
+   been reported there; any other member at its own type, so the module as
+   a whole reports the disagreement. The types are compared as read on their
+   own. */
+let sealed =
+    (
+      ~ctx: Ctx.t,
+      ~expected: list(Sig.member),
+      ~checked: list(Var.t),
+      ~mismatched_types: list(Var.t),
+      have: list(Sig.t),
+    )
+    : list(Sig.t) => {
+  List.map2_exn(
+    have,
+    Typ.resolved_items(Closed(ClosedSig.of_items(have))),
+    ~f=(item, read) =>
+    switch (Sig.member_of_item(read)) {
+    | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
+      switch (Sig.find_value(expected, x)) {
+      | Some(expected) =>
+        let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
+        Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
+      | None => item
+      }
+    | Some(TypeManifest(name, _))
+        when List.exists(~f=String.equal(name), mismatched_types) =>
+      switch (Sig.find_type_def(expected, name)) {
+      | Some(expected) => Sig.map_typ(_ => expected, item)
+      | None => item
+      }
+    | Some(Val(_) | TypeManifest(_))
+    | None => item
+    }
+  );
 };

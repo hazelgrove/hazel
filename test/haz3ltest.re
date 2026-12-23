@@ -93,6 +93,7 @@ let suites =
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
+      Test_Form.tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
@@ -108,8 +109,10 @@ let suites =
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
+      Test_Calc.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_TyVar.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -122,6 +125,8 @@ let suites =
     @ Test_ExpToSegment.all
     @ Test_Typ.tests
     @ Test_TypForms.tests
+    @ Test_Mod.tests
+    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests

@@ -104,6 +104,21 @@ let rec head_name_of = (tpat: t): option(TyVar.t) =>
   | Tuple(_) => None
   };
 
+let alias_head = (tpat: t): option((TyVar.t, t, list(t))) => {
+  let tpat = unwrap_parens(tpat);
+  switch (tpat.term) {
+  | Var(name) => Some((name, tpat, []))
+  | Param(head, params) =>
+    let head = unwrap_parens(head);
+    head_name_of(head) |> Option.map(~f=name => (name, head, params));
+  | Tuple(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+};
+
 /* When the binder of a `Poly`/`TypFun`/`TypAbs`/`Rec` is a `Tuple`, it
    stands for a comma-separated list of single binders. `binders_of`
    flattens that list into a list of single-binder tpats; non-tuple

@@ -12,6 +12,18 @@ type deferral_position_t =
   | InAp
   | OutsideAp;
 
+/* A reference from an item of a closed signature to a member of a signature
+   around it, by where the member is: at [path] in the signature [up]
+   signatures out, 0 being the item's own. For the item of `y` in
+   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
+   `this.T` and `this.I.U`. A member is known by its label, so it means the
+   same in every copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  path: list(string),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type any_t('a) =
   | Exp(exp_t('a))
@@ -122,8 +134,16 @@ and typ_term('a) =
   | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), typ_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
-  | Sig(list(sig_t('a)))
+  | Sig(signature('a))
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
+/* A signature type as written, its items scoping sequentially (a later item
+   may mention an earlier type member), or closed (TypeDecl.close). */
+and signature('a) =
+  | Open(list(sig_t('a)))
+  | Closed(ClosedSig.t(sig_t('a)))
 and tpat_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -147,6 +167,9 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a binding whose definition has been evaluated. A module
+     whose items are all ModVal is a module value. */
+  | ModVal(Var.t, exp_t('a))
 and mod_t('a) = Annotated.t(mod_term('a), 'a)
 and sig_term('a) =
   | Invalid(string)
@@ -154,6 +177,9 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
+  /* `module M : S` declares a sub-module member (the MPat carries the
+     optional signature). */
+  | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
@@ -396,7 +422,11 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
         ProdProjection(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
       | ProdExtension(t1, t2) =>
         ProdExtension(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
-      | Sig(items) => Sig(List.map(~f=map_sig_annotation(f), items))
+      | Sig(Open(items)) =>
+        Sig(Open(List.map(~f=map_sig_annotation(f), items)))
+      | Sig(Closed(items)) =>
+        Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
+      | TypeMember(name) => TypeMember(name)
       },
     annotation: new_annotation,
   };
@@ -464,6 +494,7 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | ModExp(e) => ModExp(map_exp_annotation(f, e))
       | ModuleMod(mp, e) =>
         ModuleMod(map_mpat_annotation(f, mp), map_exp_annotation(f, e))
+      | ModVal(x, e) => ModVal(x, map_exp_annotation(f, e))
       },
     annotation: new_annotation,
   };
@@ -481,6 +512,7 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
         SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
   };
@@ -946,6 +978,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Prod(l),
       annotation: default_annotation(ann),
     };
+    let type_member = (~ann=?, ~up=0, path): typ_t(DefaultAnnotation.t) => {
+      term:
+        TypeMember({
+          up,
+          path,
+        }),
+      annotation: default_annotation(ann),
+    };
+    let sig_ = (~ann=?, items): typ_t(DefaultAnnotation.t) => {
+      term: Sig(Open(items)),
+      annotation: default_annotation(ann),
+    };
     let prod_projection = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
       term: ProdProjection(t1, t2),
       annotation: default_annotation(ann),
@@ -1088,6 +1132,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let sig_type = (~ann=?, tp, t): sig_t(DefaultAnnotation.t) => {
       term: SigType(tp, t),
+      annotation: default_annotation(ann),
+    };
+    let sig_module = (~ann=?, mp): sig_t(DefaultAnnotation.t) => {
+      term: SigModule(mp),
       annotation: default_annotation(ann),
     };
   };
