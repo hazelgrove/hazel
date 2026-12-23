@@ -533,9 +533,23 @@ let missing_items =
      );
 };
 
-let rec with_missing =
-        (~ctx: Ctx.t, ~ana_items: list(Sig.t), have: list(Sig.t))
-        : list(Sig.t) =>
+/* A signature with what it hides unknown, also within its modules. A recursive
+   one stays as it is: it would have no end. */
+let unhidden = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  Typ.is_recursive(ctx, ty)
+    ? ty
+    : Typ.define_hidden(
+        ~define=
+          (~params, _) =>
+            Some(
+              TypeDecl.type_function(params, Typ.temp(Unknown(Internal))),
+            ),
+        ctx,
+        ty,
+      );
+
+let with_missing =
+    (~ctx: Ctx.t, ~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
   have
   @ (
     missing_items(~ana_items, have)
@@ -551,16 +565,7 @@ let rec with_missing =
          | None => item
          }
        )
-  )
-/* A signature with what it hides unknown, also within its modules. */
-and unhidden = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  switch (Typ.as_sig(ctx, ty)) {
-  | Some(s) =>
-    let ana_items = ClosedSig.items(s);
-    Sig(Closed(ClosedSig.of_items(with_missing(~ctx, ~ana_items, []))))
-    |> Typ.temp;
-  | None => ty
-  };
+  );
 
 /* Whether an item has a hole where a member could be bound: a hole item, a
    hole in a binding position of a `let` pattern, or a hole module or type

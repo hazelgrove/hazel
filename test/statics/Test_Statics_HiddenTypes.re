@@ -652,24 +652,14 @@ let once = (name, source, outcome) =>
     check_program(~reread=false, source, outcome)
   );
 
-let missing = (names, mark: Mark.t) =>
-  switch (mark) {
-  | ModuleMissingMembers(ms) => List.equal(String.equal, ms, names)
-  /* Only that mark is sought. */
-  | _ => false
-  };
 /* The missing members are the only thing wrong. */
 let only_missing = (name, source, names) =>
   test_case(name, `Quick, () =>
     check(
-      bool,
+      string,
       name,
-      true,
-      switch (marks(statics(parse_exp(source)))) {
-      | [mark] => missing(names, mark)
-      | []
-      | [_, _, ..._] => false
-      },
+      show_marks([ModuleMissingMembers(names)]),
+      show_marks(marks(statics(parse_exp(source)))),
     )
   );
 
@@ -961,6 +951,16 @@ let one_way = [
     "A missing hidden type with a parameter is the module's only error",
     {|module M : { type T(a); let x : T(Int) } = { let x = 1 } in M|},
     ["T"],
+  ),
+  only_missing(
+    "A missing member of a recursive signature is the only error",
+    {|type A = { let x : A } in module M : { let x : A } = { let y = 1 } in M|},
+    ["x"],
+  ),
+  only_missing(
+    "A missing member of a recursive signature that hides a type is the only error",
+    {|type A = { type T; module Inner : A } in module M : A = { type T = Int } in M|},
+    ["Inner"],
   ),
   only_missing(
     "A missing sub-module that hides a type is the only error",

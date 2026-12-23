@@ -552,6 +552,9 @@ let hidden_type_params: (Ctx.t, t) => option(list(TPat.t));
 /* Whether [path] leads to a module: a variable or a member of one. */
 let is_module_path: (Ctx.t, t) => bool;
 
+/* Whether [ty] stands for a recursive type. */
+let is_recursive: (Ctx.t, t) => bool;
+
 /* The type of a module, with the types it hides, also in its sub-modules,
    defined where [define] has a definition for the labels that lead to them and
    the parameters they take. A type with none to define is as it was. */
