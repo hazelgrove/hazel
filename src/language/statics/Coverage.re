@@ -82,7 +82,7 @@ module Ctr = {
      floats, s for sints; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk("s" ++ string_of_int(n), 0);
-  /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
+  /* Keyed by `FloatUtil.bits`, as `Atom.equal` compares floats; the "f"
      matters since 0.0 has bits 0. */
   let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
   let of_float = x => of_float_bits(FloatUtil.bits(x));
