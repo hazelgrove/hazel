@@ -404,7 +404,9 @@ let crack_rescan_repair =
   let cracked = crack_siblings(siblings);
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
-  cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
+  Siblings.rescan(cracked)
+  |> Option.value(~default=cracked)
+  |> repair_fresh_ids(fresh_map);
 };
 
 /* Acceptance */
@@ -624,7 +626,8 @@ let go_request = (z: t): t =>
       if (cracked == z.relatives.siblings) {
         z;
       } else {
-        let siblings = Siblings.rescan(cracked);
+        let siblings =
+          Option.value(Siblings.rescan(cracked), ~default=cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],

@@ -216,24 +216,22 @@ let rescan_parent_shards = (z: t): t => {
  * of an incomplete tile (e.g. standalone `->` matching `fun`).
  * Should be called after edits, not during cursor movement. */
 let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => {
-  let siblings = Siblings.rescan(z.relatives.siblings);
+  let settle = (z: t, relatives: Relatives.t): t => {
+    ...z,
+    relatives:
+      Relatives.settle(~was=z.relatives.ancestors, ~root, d, relatives),
+  };
   let z =
-    if (siblings == z.relatives.siblings) {
-      z;
-    } else {
-      let relatives =
-        {
+    switch (Siblings.rescan(z.relatives.siblings)) {
+    | None => z
+    | Some(siblings) =>
+      settle(
+        z,
+        Relatives.reassemble({
           ...z.relatives,
           siblings,
-        }
-        |> Relatives.reassemble
-        |> (r => Relatives.remold_ancestors(r, root))
-        |> (r => Relatives.remold(r, root))
-        |> Relatives.regrout(d);
-      {
-        ...z,
-        relatives,
-      };
+        }),
+      )
     };
   /* After normal rescan+reassemble, try matching shard tiles in
    * ancestor-level siblings against their ancestor's missing shards.
@@ -248,14 +246,10 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
       /* Parent rescan converted+absorbed shards. Remold and regrout
        * the updated relatives (no need to flatten/delete_parent since
        * try_absorb already restructured the ancestors in place). */
-      let relatives =
-        Relatives.remold_ancestors(z'.relatives, root)
-        |> (r => Relatives.remold(r, root))
-        |> Relatives.regrout(d);
-      {
-        ...z',
-        relatives,
-      };
+      settle(
+        z,
+        z'.relatives,
+      );
     } else {
       z;
     };
@@ -953,21 +947,20 @@ let can_put_down = z =>
 /* The delimiter can complete a tile around the caret, which then has another
  * mold for what is beside it, and children of its own: typed last, the `[` of
  * `let x : [Int, a] = 1 in x` makes `Int, a` a type's and not a pattern's.
- * Typing in order only ever completes a tile beside the caret, so that the
- * text around the ancestors is read again only where it can have changed. */
+ * Typing in order only ever completes a tile beside the caret. */
 let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t => {
-  let around = (z: t) =>
-    Ancestors.parent(z.relatives.ancestors)
-    |> Option.map(~f=(a: Ancestor.t) => (a.id, a.shards));
   let put = put_down_core([Tile(target)], z);
-  let put =
-    around(put) == around(z)
-      ? put
-      : {
-        ...put,
-        relatives: Relatives.remold_ancestors(put.relatives, root),
-      };
-  put |> remold_regrout(Left, ~root) |> adj_pos(d);
+  {
+    ...put,
+    relatives:
+      Relatives.settle(
+        ~was=z.relatives.ancestors,
+        ~root,
+        Left,
+        put.relatives,
+      ),
+  }
+  |> adj_pos(d);
 };
 
 let put_down = (z: t, ~root): option(t) =>

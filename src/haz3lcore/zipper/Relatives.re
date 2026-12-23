@@ -154,32 +154,14 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   };
 };
 
-/* Remold what lies around the caret's ancestors: the text beside each, and the
- * children after the one the caret is in. A delimiter that completes a tile
- * around the caret puts them there, still molded as that tile's unfinished
- * child: typing `let ` before `x = 1; x` in `{ x = 1; x }` reads `1; x` as a
- * pattern until the `=` is found to be the `let`'s. Outermost first, as an
- * ancestor's mold gives its children their sorts. */
-let remold_ancestors = ({ siblings, ancestors }: t, root: Sort.t): t => {
-  let remold_children = (a: Ancestor.t): Ancestor.t => {
-    let in_ = Form.mold_of(a.form, a.sort).in_;
-    let (_, shards) = a.shards;
-    let children =
-      a.children
-      |> Tuple2.map_snd(
-           ~f=
-             List.mapi(~f=(i, child) => {
-               let shard = List.nth_exn(shards, i);
-               shard + 1 == List.nth_exn(shards, i + 1)
-                 ? Segment.remold(child, List.nth_exn(in_, shard)) : child;
-             }),
-         )
-      |> Tuple2.map_snd(~f=Segment.inner_regrout);
-    {
-      ...a,
-      children,
-    };
-  };
+/* Remold what lies around the ancestors that changed since `was`: those that
+ * a delimiter completed around the caret, or added to. The text beside such an
+ * ancestor was molded as the unfinished form's child: typing `let ` before
+ * `x = 1; x` in `{ x = 1; x }` reads `1; x` as a pattern until the `=` is found
+ * to be the `let`'s. Outermost first, as an ancestor's mold gives what is
+ * inside it its sort; what is outside the outermost change stays. */
+let remold_ancestors =
+    (~was: Ancestors.t, { siblings, ancestors }: t, root: Sort.t): t => {
   let remold_generation =
       ((a, (pre, suf)): Ancestors.generation, outer: Ancestors.t)
       : Ancestors.generation => {
@@ -188,25 +170,44 @@ let remold_ancestors = ({ siblings, ancestors }: t, root: Sort.t): t => {
       Segment.remold(around, Ancestors.sort(root, outer))
       |> ListUtil.split_n(List.length(pre));
     switch (rest) {
-    | [Tile({ form, sort, _ }), ...suf] => (
-        remold_children({
+    | [Tile({ form, sort, children, _ }), ...suf] =>
+      let (left, right) =
+        ListUtil.split_n(List.length(fst(a.children)), children);
+      (
+        {
           ...a,
           form,
           sort,
-        }),
+          children:
+            (left, List.drop(right, 1))
+            |> Tuple2.map(~f=Segment.inner_regrout),
+        },
         (pre, suf),
-      )
+      );
     | []
     | [Grout(_) | Secondary(_) | Projector(_), ..._] =>
       failwith("remold_ancestors: remolding keeps every piece")
     };
   };
+  let unchanged = (a: Ancestor.t, b: Ancestor.t) =>
+    Id.equal(a.id, b.id) && Poly.equal(a.shards, b.shards);
+  let (ancestors, _) =
+    List.fold_left(
+      List.rev(ancestors),
+      ~init=([], Some(List.rev(was))),
+      ~f=((outer, was), (a, _) as gen) =>
+      switch (was) {
+      | Some([(b, _), ...was]) when unchanged(a, b) => (
+          [gen, ...outer],
+          Some(was),
+        )
+      | Some(_)
+      | None => ([remold_generation(gen, outer), ...outer], None)
+      }
+    );
   {
     siblings,
-    ancestors:
-      List.fold_right(ancestors, ~init=[], ~f=(gen, outer) =>
-        [remold_generation(gen, outer), ...outer]
-      ),
+    ancestors,
   };
 };
 
@@ -268,6 +269,11 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
     ancestors,
   };
 };
+
+/* Mold and grout everything that changed since the ancestors were `was`. Whoever
+ * puts forms together around the caret calls this. */
+let settle = (~was: Ancestors.t, ~root, d: Direction.t, rs: t): t =>
+  remold_ancestors(~was, rs, root) |> remold(_, root) |> regrout(d);
 
 let reassemble_parent = (rs: t): t =>
   switch (rs.ancestors) {

@@ -20,7 +20,7 @@ let split_by_matching:
 let reassemble:
   Core.Tuple2.t(Tile.segment, Tile.segment) =>
   Core.Tuple2.t(Segment.t, Segment.t);
-let rescan: t => t;
+let rescan: t => option(t);
 let regrout:
   t =>
   (

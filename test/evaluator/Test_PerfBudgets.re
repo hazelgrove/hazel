@@ -14,6 +14,9 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
+   One budget is the editor's: the tiles it remolds for a key typed
+   (Segment.tiles_remolded).
+
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
    quarter) means the budget is stale: lower it in the same change, which
@@ -45,7 +48,8 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 
 type work_kind =
   | Steps
-  | Nodes;
+  | Nodes
+  | Tiles;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -53,6 +57,7 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Tiles => "tiles remolded"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -301,9 +306,61 @@ let fresh_grammar_test = () => {
   );
 };
 
+/* An edit remolds what it may have changed, not a branch it did not touch
+   (2888/F22): the tiles remolded while typing in an unfinished form must be as
+   few whatever the size of the form around it. */
+let typing_test = () => {
+  open Haz3lcore;
+  let syntax = CachedSyntax.init(Zipper.init());
+  let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
+    switch (
+      Perform.go(
+        ~settings=CoreSettings.on,
+        ~statics=CachedStatics.empty,
+        ~syntax,
+        ~root=Exp,
+        a,
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    | Error(_) => failwith("typing_test: an action failed")
+    };
+  let times = (n, a, z) =>
+    List.fold(List.range(0, n), ~init=z, ~f=(z, _) => perform(z, a));
+  let remolded = terms => {
+    let before = "if (let y = 1";
+    let branch =
+      String.concat(
+        ~sep=" + ",
+        List.init(terms, ~f=i => "x" ++ string_of_int(i)),
+      );
+    let z =
+      Zipper.init()
+      |> perform(_, Paste(before ++ ") then " ++ branch ++ " else 0"))
+      |> perform(_, Move(Start))
+      |> times(String.length(before), Action.Move(Local(Right, ByChar)));
+    let count = Segment.tiles_remolded^;
+    let _: Zipper.t = times(40, Action.Insert("1"), z);
+    Segment.tiles_remolded^ - count;
+  };
+  let small = remolded(20);
+  /* 160 on 2026-12-23: four for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=176, small);
+  check(int, "typing, large branch: the same", small, remolded(320));
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case(
+      "Typing in an unfinished form: tiles remolded within budget",
+      `Quick,
+      typing_test,
+    ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),

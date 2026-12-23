@@ -195,6 +195,9 @@ It holds steps and nodes for:
   (`typed_rows`), which should cross as itself rather than be copied (#2679):
   a copy costs no extra steps, so only its node budget would catch it.
 
+It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
+typing in an unfinished form, which must not grow with the code around it.
+
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra

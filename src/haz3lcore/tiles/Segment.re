@@ -207,6 +207,9 @@ let is_exp_op_backup = (t: Tile.t): bool =>
   | Compound(_) => false
   };
 
+/* How many times a tile was remolded, for the performance budgets. */
+let tiles_remolded = ref(0);
+
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   switch (s) {
   | Drv(_) => remold_template(s, shape, seg)
@@ -222,6 +225,7 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
+  incr(tiles_remolded);
   let+ remolded =
     switch (Form.remold_candidates(Tile.label(t), s)) {
     | [] => None

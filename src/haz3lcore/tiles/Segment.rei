@@ -16,6 +16,7 @@ let snoc: (list('a), 'a) => list('a);
 let shape_affix:
   (Util.Direction.t, t, Nib.Shape.t) =>
   (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
+let tiles_remolded: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
