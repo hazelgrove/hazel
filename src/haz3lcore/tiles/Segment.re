@@ -187,13 +187,15 @@ let is_unmolded = (t: Tile.t): bool =>
    expression. After a type in an expression it is that operator, as `+`
    is: an ascription binds tighter, so `1 : Int - 2` subtracts, as Menhir
    reads it, and the `-` of an arrow becomes one once its `>` is typed. A
-   word that starts a keyword (`th`, `in`) is no operator, and stays. */
-let is_exp_op_backup = (t: Tile.t): bool =>
+   word that starts a keyword (`th`, `in`) is no operator, and stays. The
+   same goes for the sorts of derivations: `parent` is the sort around the
+   run. */
+let is_op_backup_of = (parent: Sort.t, t: Tile.t): bool =>
   switch (t.form) {
   | TokInfix(_) =>
     List.exists(
       Form.base_candidates(Tile.label(t)), ~f=((form, m: Mold.t)) =>
-      Sort.equal(m.out, Sort.Exp)
+      Sort.equal(m.out, parent)
       && Mold.is_infix_op(m)
       && (
         switch (form) {
@@ -327,6 +329,7 @@ and remold_after_stray = (t: Tile.t, tl: t, remold_rest): t =>
     remold(~shape=r.shape, tl, r.sort);
   }
 and remold_template = (sort: Sort.t, shape, seg: t): t => {
+  let outer = sort;
   let remold = remold_template(sort);
   let subsort = subsort_of(sort);
   switch (seg) {
@@ -350,7 +353,8 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
         switch (Tile.nibs(t)) {
         | (_, { shape, sort })
             when List.mem(subsort, sort, ~equal=Poly.equal) =>
-          let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
+          let (remolded, shape, rest) =
+            remold_template_uni(sort, shape, tl, [outer]);
           [Piece.Tile(t), ...remolded] @ remold(shape, rest);
         | _ => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
         }
@@ -358,8 +362,11 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
     }
   };
 }
-and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => {
-  let remold_uni = remold_template_uni(sort);
+and remold_template_uni =
+    (sort: Sort.t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) => {
+  let outer = sort;
+  let remold_uni = (shape, seg) =>
+    remold_template_uni(sort, shape, seg, parent_sorts);
   let subsort = subsort_of(sort);
   switch (seg) {
   | [] => ([], shape, [])
@@ -381,11 +388,18 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
         let remolded = remold(~shape=r.shape, tl, r.sort);
         let (_, shape, _) = shape_affix(Left, remolded, r.shape);
         ([Tile(t), ...remolded], shape, []);
+      /* As in remold_typ_uni: `of_alfa_exp 1 : Int - 2 end` subtracts. */
+      | Some(t) when List.exists(parent_sorts, ~f=is_op_backup_of(_, t)) => (
+          [],
+          Nib.Shape.Convex,
+          seg,
+        )
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort })
             when List.mem(subsort, sort, ~equal=Poly.equal) =>
-          let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
+          let (remolded, shape, rest) =
+            remold_template_uni(sort, shape, tl, [outer, ...parent_sorts]);
           let (remolded_rest, shape, rest) = remold_uni(shape, rest);
           ([Piece.Tile(t), ...remolded] @ remolded_rest, shape, rest);
         | _ =>
@@ -450,7 +464,7 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       | Some(t)
           when
             Tile.has_label_of(t, Comma)
-            || (Tile.has_label_of(t, Plus) || is_exp_op_backup(t))
+            || (Tile.has_label_of(t, Plus) || is_op_backup_of(Exp, t))
             && List.exists(~f=y => Sort.equal(Sort.Exp, y), parent_sorts) => (
           [],
           Nib.Shape.Convex,
@@ -620,7 +634,7 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
           ([Tile(t)], shape, tl)
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded_drv, shape, rest) =
-            remold_template_uni(sort, shape, tl);
+            remold_template_uni(sort, shape, tl, [Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) = remold_exp_uni(shape, rest, []);
           ([Piece.Tile(t), ...remolded_drv] @ remolded_exp, shape, rest);
         | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
@@ -700,7 +714,8 @@ and remold_exp = (shape, seg: t): t =>
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
         | (_, { shape, sort: Rul }) => [Tile(t), ...remold_rul(shape, tl)]
         | (_, { shape, sort: Drv(_) as sort }) =>
-          let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
+          let (remolded, shape, rest) =
+            remold_template_uni(sort, shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
         | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) => [
             Tile(t),
