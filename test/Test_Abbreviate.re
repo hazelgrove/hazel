@@ -10,7 +10,7 @@ let ellipsis = "…";
 let display_width = Util.Unicode.Width.columns_of_string;
 
 /* Settings matching what ProbeProj uses for rendering abbreviated terms.
-   project_tables is disabled here to mirror ProjectorInfo.utility.term_to_seg —
+   project_tables is disabled here to mirror ProjectorInfo.utility.exp_to_seg —
    auto-table-projection is a downstream display concern and would wrap output
    in `^^table(...)`, defeating Abbreviate's budget bound. */
 let abbrev_settings: ExpToSegment.Settings.t = {
@@ -959,6 +959,24 @@ let typ_width_tests = {
           ),
         );
       },
+    ),
+    test_case(
+      "labeled type arguments keep one pair of parentheses", `Quick, () =>
+      check_full(
+        "as type arguments",
+        ~expected="F(a=Int, b=Bool)",
+        t(
+          TypParamAp(
+            var("F"),
+            t(
+              TypTuple([
+                t(Prod([t(TupLabel(t(Label("a")), atom(Int)))])),
+                t(Prod([t(TupLabel(t(Label("b")), atom(Bool)))])),
+              ]),
+            ),
+          ),
+        ),
+      )
     ),
     /* 2254/F89 */
     test_case(

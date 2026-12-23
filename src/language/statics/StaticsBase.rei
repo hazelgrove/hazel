@@ -39,16 +39,32 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let ana_skip_explicit_nonlabel: Typ.t => Typ.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
-let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
-let expectation_mismatch_mark: (Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+/* Three things that follow from how a node's type (the last) fits what is
+   expected of it (the one before): the type it settles on, its message, and
+   its mark if it does not fit. [met] is the Typ.meet of the two, which statics
+   finds once for all three. A `?` meets every type. */
+let settled_typ: (~met: option(Typ.t), Typ.t, Typ.t) => Typ.t;
+let syn_ana_ok_common:
+  (~met: option(Typ.t), Typ.t, Typ.t) => Message.ok_common;
+let expectation_mismatch_mark:
+  (~written_size: int=?, ~met: option(Typ.t), Typ.t, Typ.t) => option(Mark.t);
+let mark_misfit_ascription:
+  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
+let cast_unless_equal: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_constructor: Exp.t => Exp.t;
+let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;
@@ -107,6 +123,8 @@ module type ExpressionStatics = {
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
+      ~refined_by_ana: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

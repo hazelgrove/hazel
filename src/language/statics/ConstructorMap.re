@@ -145,24 +145,35 @@ let meet =
     )
     : option(t('a)) => {
   let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
-  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
-  if (List.length(meet_entries) == List.length(inter)) {
+  /* The constructors are compared before any payload: they decide most
+     mismatches, and to meet the payloads of two recursive types is to
+     unfold them. First, that each has a payload on both sides or on
+     neither; then the entries only one side has. */
+  let* _ = OptUtil.traverse(meet_entry((value, _) => Some(value)), inter);
+  let* unmatched =
     switch (
       has_good_entry(left),
       has_bad_entry(m1),
       has_good_entry(right),
       has_bad_entry(m2),
     ) {
-    | (_, true, _, true) => Some(meet_entries @ left @ right)
-    | (false, true, _, _) => Some(meet_entries @ right)
-    | (_, _, false, true) => Some(meet_entries @ left)
-    | _ when List.is_empty(left) && List.is_empty(right) =>
-      Some(meet_entries)
+    | (_, true, _, true) => Some(left @ right)
+    | (false, true, _, _) => Some(right)
+    | (_, _, false, true) => Some(left)
+    | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  } else {
-    None;
-  };
+  /* Then the payloads, up to the first without a meet. */
+  let+ rev_entries =
+    OptUtil.fold_left_opt(
+      (entries, pair) => {
+        let+ entry = meet_entry(meet, pair);
+        [entry, ...entries];
+      },
+      inter,
+      [],
+    );
+  List.rev_append(rev_entries, unmatched);
 };
 
 let match_synswitch =
@@ -245,3 +256,32 @@ let get_entry = (ctr, m) =>
       | BadEntry(_) => None,
     m,
   );
+
+let refine = (refine: ('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)): t('a) => {
+  let refined =
+    List.filter_map(
+      ~f=
+        fun
+        | Variant(ctr, ann, Some(syn_arg)) as entry =>
+          switch (get_entry(ctr, ana)) {
+          | Some(Some(ana_arg)) =>
+            Some(Variant(ctr, ann, Some(refine(ana_arg, syn_arg))))
+          /* Without an argument on both sides, there is nothing to refine:
+             the constructor itself is what conflicts. */
+          | Some(None)
+          | None => Some(entry)
+          }
+        | Variant(_, _, None) as entry => Some(entry)
+        | BadEntry(_) => None,
+      syn,
+    );
+  let only_ana =
+    List.filter(
+      ~f=
+        fun
+        | Variant(ctr, _, _) => Option.is_none(get_entry(ctr, syn))
+        | BadEntry(_) => true,
+      ana,
+    );
+  has_bad_entry(syn) ? refined @ only_ana : refined;
+};

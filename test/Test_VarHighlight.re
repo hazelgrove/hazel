@@ -19,10 +19,19 @@ let first = (what: string, refs: list('a)): 'a =>
   | [r, ..._] => r
   };
 
+/* The infos of a program, each once. A node with several ids, as `B(Int)` in a
+   sum has, is in the map under each, and which comes first there depends on how
+   many ids were made before: they are numbered, and sorted by their bytes. */
+let nodes = (info_map: Statics.Map.t): Statics.Map.t =>
+  Id.Map.filteri(info_map, ~f=(~key, ~data) =>
+    Id.equal(key, Info.id_of(data))
+  );
+
 /* Build info_map and find all InfoExp Var entries with the given name */
 let find_var_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoExp({ user_term: { term: Var(n), _ }, _ })
         when String.equal(n, name) => [
@@ -38,7 +47,7 @@ let find_var_refs =
 let find_var_binding =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
@@ -55,7 +64,7 @@ let find_var_binding =
 let find_tvar_binding =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
@@ -71,7 +80,8 @@ let find_tvar_binding =
 /* Find InfoTyp Var entries for type variable references, as the payload */
 let find_tvar_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.typ)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
         when TyVar.equal(n, TyVar.of_written(name)) => [
@@ -338,7 +348,8 @@ let test_tvar_binding_to_refs =
 /* Find InfoExp or InfoPat Constructor entries with the given name */
 let find_ctr_refs =
     (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
-  Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+  Id.Map.fold(
+    nodes(info_map), ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
     | InfoExp({ user_term: { term: Constructor(n, _), _ }, _ })
         when String.equal(n, name) => [
@@ -359,7 +370,7 @@ let find_ctr_refs =
 let find_ctr_def =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    nodes(info_map), ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>

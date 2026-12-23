@@ -227,6 +227,10 @@ Constructors of parameterized types bridge the two levels: `Some` has the
 schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
 type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
 says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
+An unknown type says nothing, so `Some` is instantiated at `?` there and
+takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
+error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
+less precise annotation can stop a working program.
 
 ### Implicit quantification
 
@@ -326,6 +330,11 @@ simultaneously (renaming apart first when an argument mentions a binder),
 so permuted names never capture. `Typ.shared_binders` does the same when
 two multi-binder `poly`s or `abs`es meet.
 
+A hole alone, as in `poly ? -> …` or `typfun ? -> …`, is a binder list that is
+not written yet (`TPat.binds_any_number`). It stands for any binders, one or
+more, in statics as in a cast, and takes those of the other side. In
+`poly ?, ? -> …` each hole stands for one.
+
 ## Parsing & disambiguation
 
 Source-level `T(args)` is always a `Typ.TypParamAp(T, arg)` at the AST. The
@@ -339,11 +348,16 @@ of the argument:
   unwraps to `Prod`; the `TypTuple` form is *only* produced when the comma
   list sits directly under `T(...)` without extra wrapping.)
 - `T(a)` → `TypParamAp(T, a)` — single argument, not in a `TypTuple`.
+- `T(a=Int, b)` → `TypParamAp(T, TypTuple([Prod([a=Int]), b]))` — a labeled
+  argument is a tuple of one label, as it is in `T(a=Int)`. So a label is
+  never an argument by itself, and `T(a=Int, a=Bool)` repeats none. The
+  explicitly unlabeled `T(_ = Int, b)` still has the argument `Int`.
 
 `MakeTerm.typ_args` and the Menhir parser implement this lift;
 the sum-variant extractor reverses it locally when a `Cons(a, b)` shape
 sits in a sum-type position (so a constructor variant with a tuple payload
-remains a `Prod`, not a `TypTuple`).
+remains a `Prod`, not a `TypTuple`, and `Cons(a=Int, b=Bool)` has one payload
+with two labels).
 
 ## Kinds
 
@@ -397,13 +411,25 @@ type node's kind is computed bottom-up from its children and stored directly on
 `Info.typ.typ_kind`. Per-node kind checks, inspector payloads (`Message.Kind` /
 `Message.TypeFunction`), and `ExplainThis` read `typ_kind` directly from
 `Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
-raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
+a `rec`, whose kind its variable needs before the body is visited (below), and
+for raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
 constructing `ctx_def`, `ModuleHelpers.collect_type_exports`, resolved
 `ProdProjection` exports, and `Kinding.erase_kind_errors`), and `TyAlias`
 threads the alias's kind through `Ctx` (so downstream `Var(name)` references
 read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
 `~alias_kind` parameter (so the cursor inspector at the alias's name shows the
 matching kind).
+
+`rec R -> body` has the kind of its body, and so has `R`, as the name of a
+declaration has the declaration's. `type T = rec R -> abs a -> + Leaf +
+Branch(R(a))` is thus the same type function as `type T(a) = + Leaf +
+Branch(T(a))`, and needs applying wherever a type is expected. No annotation
+says so: `Kinding.kind_of_typ` reads the kind off the body with `R` at the
+unknown kind, which is enough as every parameter has kind `Type`. The body is
+then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
+are not both well kinded. Where the body's kind is that of `R` itself (`rec R
+-> R`), or is not finite (`rec R -> abs a -> R`), what stays unknown is
+consistent with any kind, and the type is a loop (see *Loops*).
 
 `Kinding.erase_kind_errors` replaces the ill-kinded parts of a type with
 `?`: an unapplied type function, or an application with the wrong number
@@ -471,6 +497,21 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
+A constructor holds its argument as it is, and evaluation does not look at it.
+So `C(e)` is elaborated with `e` cast to what `C` takes, and a constructor
+that is not applied where it stands is elaborated under a cast to its own type,
+`C : Int -> T` (`StaticsBase.ascribe_constructor`). Evaluation never drops that
+cast: other casts go on top of it, and what is left where the constructor is
+called casts the argument (`Ascriptions.cast_function`, `cast_constructor` for a
+`poly`), as for a builtin. That is no step of the program, and this one cast is
+not shown. At runtime a constructor without an argument that is ascribed a more
+precise type takes that type on: `None : Option(?)` at `Option(Int -> Int)`
+holds functions from there on.
+
+A variable in a pattern can be taken for more than is known of the value, by
+what is written beside it: in `[0, x]` against a `[?]`, `x` is an `Int`. The
+variable then casts the value. Nothing else in a pattern does.
+
 The inner `Constructor` node keeps its *polymorphic schema* as its type
 ascription, fully normalized so no alias names leak into the elab. For
 `Cons` the annotation is the `poly`-quantified form of the result sum
@@ -521,7 +562,7 @@ would expose the body's self-references to a binder that no longer wraps a
 
 To peer inside a higher-kinded recursive type (for constructor matching,
 sum extraction, type meet across `Sum`/`Rec` shapes, etc.), use
-`Typ.unfold_family`. It performs one step of the standard μ-unrolling rule:
+`Typ.unfold_once`. It performs one step of the standard μ-unrolling rule:
 
 \[
   \mu X{:}\kappa.\; F \;\equiv\; F[\mu X / X]
@@ -540,7 +581,7 @@ transformation of `arg`.
 #### The name in an unfolding
 
 Any type equal to \(\mu X.\,F\) may stand for \(X\) in its unfolding. Where a
-type reaches its family by an alias, `Typ.unfold` puts the alias there:
+type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 `Tree(Int)` unfolds to `+ Leaf + Node(Tree(Int), Int, Tree(Int))`, so expected
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
@@ -555,12 +596,11 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 ### Where this matters
 
 - `get_sum_constructors` unfolds `TypParamAp(Rec, _)` (`unfold_recursive`,
-  which repeats `unfold`) to extract the constructor map for a parameterized
-  recursive type. `MatchedTyp.head` unfolds once, for any other shape.
-- `meet` compares two `TypParamAp(Rec, _)` structurally (same `Rec`, meet
-  arguments), once any other application facing one has been reduced, and
-  falls back to one-step unfolding when one side is a `Sum`/`Rec` form that
-  needs to be rolled into the other's shape.
+  which repeats `unfold_once` until the head is not recursive) to extract the
+  constructor map for a parameterized recursive type. `MatchedTyp.head` does
+  the same for any other shape.
+- `meet` compares two uses of one family by their arguments, and unfolds any
+  other pair with a recursive type in it (see below).
 - `normalize` treats `TypParamAp(Rec(_, TypAbs(_, _)), _)` as a normal form,
   so recursive types do not infinitely expand.
 - Constructor elaboration carries the canonical
@@ -580,10 +620,53 @@ expansion, projection, β, and the unfolding of recursive families. So
 decides this. A loop gets a warning where it is defined, does not unroll or
 unfold, and so has no constructors and no values.
 
-`meet` relies on it. It compares recursive types through their unrollings and
-takes a pair of types it comes back to as consistent (Amadio and Cardelli's
-rule for equality of recursive types), which is sound only if a type former
-was matched in between. As only contractive types unroll, one always was.
+### Comparing recursive types
+
+`Typ.meet` never needs to unroll two uses of *one* family. A parameter
+*matters* if the definition uses it outside the family's own recursive calls,
+or passes it to a parameter of one that matters: the least such set
+(`Typ.usage`). Two uses are the same type exactly when their arguments agree
+on the parameters that matter. A difference in one that matters shows at a
+finite depth: follow the calls that pass it on to the place that uses it. A
+difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
+for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
+used only in part, as in `a.x`, counts as a whole: two types can then be told
+apart that are the same, never the other way round. Of two arguments
+that do not matter, the meet keeps one if they are the same or the other is `?`,
+and has `?` if not.
+
+Any other pair with a recursive type in it is unrolled on both sides, with or
+without parameters, and assumed to meet while that goes on (Amadio and
+Cardelli). A pair that comes up again is not unrolled again. This is sound
+only if a type former was matched in between, and as only contractive types
+unroll, one always was. Arguments that do not matter are left out when a pair
+is looked for, so that types that differ only there are found again.
+
+Before it unrolls two recursive functions, the meet compares their
+definitions, with one name for both. That decides functions whose arguments
+grow alike. The meet of the definitions is that of the types if neither has a
+`?` where the other has a parameter or a call of itself, or if it is one of the
+two, and the meet of the arguments is those of the same one. Any other meet of
+definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
+`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
+
+How a type is written says nothing: a type is what it reduces to. So where the
+meet asks whether a type is `?`, or whether a call has come up before, it asks
+that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
+
+If no recursive call changes an argument that matters, there are finitely many
+pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
+types count as different, though they may be the same. Issue #3384 says why
+there is no simple way to decide this.
+
+Each pair is settled once in a comparison, so the work is in proportion to
+what is written. Records whose fields name other records are written small and
+stand for types that are huge: with 8 fields on 5 levels, 40 fields stand for
+32,768. For the same reason `Typ.normalize` gives what a name stands for as one
+object, however often it is used. A pass over a normalized type should take
+each object once: `TypWalk` has the ways to do so, and the list of what goes
+through types.
 
 ### Non-uniform recursion
 
@@ -643,6 +726,13 @@ Focused coverage lives in:
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
+- `test/statics/Test_Statics_ElabTypes.re` for the type of each expression's
+  elaboration, found again from the elaborated term, against what statics
+  records.
+- `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
+  to type, over parameterized and recursive types with `?` in them.
+- `test/evaluator/Test_Stepper.re` for programs with parameterized types
+  stepped to a value, without a mark on any step the stepper shows.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.
 - `test/statics/Test_Statics_ImplicitQuantification.re`,
   `test/evaluator/Test_Evaluator_ImplicitQuantification.re`, and

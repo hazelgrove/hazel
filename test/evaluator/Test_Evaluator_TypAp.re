@@ -317,11 +317,6 @@ map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
         );
       },
     ),
-    /* Type-level `abs a -> body` is the prefix-binder spelling
-       of `type T(a) = body`. End-to-end check: declare the alias
-       with the new syntax and use it through a polymorphic
-       constructor — `Some(3)` should evaluate to a fully-
-       specialized constructor (not stuck on a `TypAp` wrapper). */
     /* Constructors of a curried abs alias get a schema over both
        parameters (Max's "D is not found" on #2254). */
     test_case("curried abs alias constructors evaluate", `Quick, () =>
@@ -413,6 +408,11 @@ let f = Some in
 (a, b, f(2))|},
       )
     ),
+    /* Type-level `abs a -> body` is the prefix-binder spelling
+       of `type T(a) = body`. End-to-end check: declare the alias
+       with the new syntax and use it through a polymorphic
+       constructor — `Some(3)` should evaluate to a fully-
+       specialized constructor (not stuck on a `TypAp` wrapper). */
     test_case(
       "type-level abs: type Option = abs a -> + None + Some(a)",
       `Quick,
@@ -579,34 +579,71 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
-    /* The closure's `T` is the alias; the binder, renamed apart from it by
-       statics, must not print as `T` too. */
+    /* The closure records its parameter's type with the alias resolved
+       (StaticsBase.embedded_typ), so no other `T` is left in the result. */
     test_case(
-      "a result prints a renamed binder apart from the name it shadows",
+      "a result names no alias, so a binder that shadows one prints as written",
       `Quick,
-      () =>
-      check(
-        string,
-        "printed",
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
+      () => {
+        let print = exp =>
+          Haz3lcore.ExpToSegment.(
+            exp_to_segment(
+              ~settings=
+                Settings.of_core(~inline=true, Language.CoreSettings.off),
+              exp,
+            )
           )
-        )
-        |> EditingPrelude.print_seg,
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
+          |> EditingPrelude.print_seg;
+        check(
+          string,
+          "printed",
+          print(
+            parse_exp({|typfun T -> (fun (x : Int) : T -> x, (? : T))|}),
+          ),
+          print(
             parse_and_evaluate(
               {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
             ),
+          ),
+        );
+      },
+    ),
+    /* A `T` from outside must not print as the binder's. */
+    test_case(
+      "a renamed binder prints apart from the name it shadows",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let settings = {
+          ...
+            Haz3lcore.ExpToSegment.Settings.of_core(
+              ~inline=true,
+              Language.CoreSettings.off,
+            ),
+          show_ascriptions: true,
+        };
+        let hole_of = name =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Language.Typ.temp(Var(name): Language.Typ.term),
+          );
+        let renamed = TyVar_Util.renamed("T", 1);
+        check(
+          string,
+          "printed",
+          "^^fold(typfun T1 -> (?:T, ?:T1))",
+          Exp.typ_fun(
+            Language.TPat.rename(renamed, TPat.var("T")),
+            Exp.tuple([
+              hole_of(Language.TyVar.of_written("T")),
+              hole_of(renamed),
+            ]),
+            None,
           )
-        )
-        |> EditingPrelude.print_seg,
-      )
+          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> EditingPrelude.print_seg,
+        );
+      },
     ),
     /* Both aliases are bound outside the result, so each prints as written.
        Printed apart by number, the second `T`, Bool, was `T1`: the name of
@@ -634,6 +671,380 @@ let g = fun (y : T) -> y in
           String.is_substring(printed, ~substring="T1"),
         );
       },
+    ),
+    /* A constructor has the type it is cast to from there on. */
+    test_case("a constructor cast to a more precise type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "None == None",
+          ),
+          (
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "L(1) == L(1)",
+          ),
+          (
+            "type T = + A + B(?) in type U = + A + B(Int -> Int) in let t : T = A in let u : U = t in u == u",
+            "A == A",
+          ),
+          (
+            "type DynBox(a) = + DBox(?, a) in let mk : poly a -> (Int, a) -> DynBox(a) = DBox in let f : (Int, Bool) -> DynBox(Bool) = mk@<Bool> in let x : ? = (\"no\", true) in f(x)",
+            "DBox(\"no\" : Int, true)",
+          ),
+          (
+            "type Dyn = + D(?) in let f : Int -> Dyn = D in let x : ? = \"no\" in f(x)",
+            "D(\"no\" : Int)",
+          ),
+          ("type Dyn = + D(?) in let f : Int -> Dyn = D in f(1)", "D(1)"),
+          /* N is expected to have the type of m, which is neither of the two
+             definitions, and keeps what that says. */
+          (
+            "type S(a) = + N + C((Int, ?)) + D(S(a)) in type T(a) = + N + C((?, Bool)) + D(T(a)) in let x : S(Int) = N in let z : T(Int) = N in let m = if true then x else z in case m :: [N] | _ :: h :: _ => let y : + N + C((Bool, Bool)) + D(?) = (h : ?) in y | _ => ? end",
+            "N:(N+C(Bool,Bool)+D(?))",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(printed),
+          );
+        },
+      )
+    ),
+    /* Each has an Int where a Bool comes in through `?`. No mark, so the cast to
+       Int fails there and not the `+`. */
+    test_case("a value has the type it is taken for", `Quick, () =>
+      List.iter(
+        [
+          "let f : poly a -> ? -> Option(a) = Some in case f@<Int>(true) | Some(n) => n + 1 | None => 0 end",
+          "let f : ? -> Option(Int) = Some@<Int> in case f(true) | Some(n) => n + 1 | None => 0 end",
+          "type Box = + Box(Int) in let f : ? -> Box = Box in case f(true) | Box(n) => n + 1 end",
+          "type P(a) = + Pair(a, Int) in let x = Pair@<Int>(true : ?, _)(1) in case x | Pair(n, _) => n + 1 end",
+          "type P = + Pair(Int, Int) in case Pair(true : ?, _)(1) | Pair(n, _) => n + 1 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | [0, x] => x + 1 | _ => 0 end",
+          "let v : [?] = [0 : ?, true : ?] in case v | 0 :: x :: _ => x + 1 | _ => 0 end",
+          "type S1 = + B(Bool) in type S2 = + B(Int) in let f : ? -> Int = fun B(x) -> x + 1 in let v : ? = (B(true) : S1) in f(v)",
+          "type W = + W(Int -> Int) in let v : ? = true in case W(fun x -> x + 1) | W(f) => f(v) end",
+        ],
+        ~f=src => {
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            "true:Int+1",
+            printed_with_ascriptions(parse_and_evaluate(src))
+            |> String.filter(~f=c => !Char.equal(c, ' ')),
+          );
+        },
+      )
+    ),
+    /* By whatever name and type a constructor is called, what it holds is of the
+       type it takes. */
+    test_case("a constructor called by a name", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let mk : poly a -> ? = Some in let v : (+ None + ?) = mk@<Int>(true) in v",
+            "Some(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let mk : ? = C in let v : (+ N + ?) = mk(true) in v",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int) + N in let f : ? = C in let g : Bool -> (+ N + ?) = f in g(true)",
+            "C(true:Int)",
+          ),
+          (
+            "type T = + C(Int, Bool) + N in let mk : ? -> (+ N + ?) = C(1, _) in mk(2)",
+            "C(1, 2:Bool)",
+          ),
+          (
+            "type T = + C(Int) + N in let app = fun f -> f(true) in app(C)",
+            "C(true:Int)",
+          ),
+          /* It takes none. */
+          (
+            "type T = + N in let f : ? = N in let g : Bool -> ? = f in g(true)",
+            "(N:Bool -> ?)(true)",
+          ),
+          (
+            "type T = + C([Int]) in let f : [?] -> ? = fun (0 :: xs) -> C(xs) in f([0, true])",
+            "C([true:Int])",
+          ),
+          /* At a wrong number of types, marked. */
+          ("type T(a) = + C(Int) in C@<Int, Bool>(true)", "C(true:Int)"),
+          (
+            "type T(a) = + C(Int) in let f = C@<Int, Bool> in f(true)",
+            "C(true:Int)",
+          ),
+          (
+            "let f : poly a, b -> a -> ? = (Some : ?) in f@<Int, Bool>",
+            "(Some:(poly a, b -> a -> ?))@<Int, Bool>",
+          ),
+          /* By a pipe. */
+          (
+            "let x : Option(Int) = 1 |> Some in case x | Some(n) => n + 1 | None => 0 end",
+            "2",
+          ),
+          (
+            "type T = + C(Int) in let x : (+ C(Int) + D) = 1 |> C in case x | C(n) => n + 1 | D => 0 end",
+            "2",
+          ),
+          /* It is no value of the sum yet. */
+          (
+            "type T = + C(Int) + N in case (C : ?) | C(_) => 1 | N => 2 | _ => 3 end",
+            "3",
+          ),
+          /* Its cast to another type is shown. */
+          ("type T = + C(Int) in (C : Int -> T)", "C"),
+          ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
+          ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          /* No value of this `poly` type as it is, so under an implicit
+             `typfun`, which is not shown. */
+          (
+            "(Some : poly a -> Bool -> Option(Int))",
+            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int)):Bool -> (None + Some(Int))",
+          ),
+          /* A function that is written is no constructor. */
+          (
+            "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
+            "fun (x:((Int))):(Int) -> (C(x))",
+          ),
+          /* Not applied, it is shown as it is written. */
+          ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
+          ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    /* Only a variable casts the value: a label in a pattern is a name for the
+       entry, which the value need not have. */
+    test_case("labels beside a value that has none", `Quick, () =>
+      List.iter(
+        [
+          "let r1 : ? = (a=1, b=2) in let r2 : ? = (3, 4) in case [r1, r2] | (a=1, b=2) :: (a=x, b=y) :: _ => x | _ => 0 end",
+          "let r1 : ? = [(a=1, b=2)] in let r2 : ? = [(3, 4)] in case [r1, r2] | [[(a=1, b=2)], [(a=x, b=y)]] => x | _ => 0 end",
+          "type R = (a=Int, b=[R]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R), (a=x, b=y)] => x | _ => 0 end",
+          "type R(t) = (a=t, b=[R(t)]) in let r1 : ? = (a=1, b=[]) in let r2 : ? = (3, []) in case [r1, r2] | [(_ : R(Int)), (a=x, b=y)] => x | _ => 0 end",
+        ],
+        ~f=src =>
+        check(
+          string,
+          src,
+          "3",
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
+      )
+    ),
+    /* Whether a value gets labels as the program runs is for #2782 to say. Until
+       then the cast fails on the pair, and not on its entries. */
+    test_case("a pair cast to a type with labels", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let v : ? = (0, true) in let w : (a=Int, b=Bool) = v in w",
+            "(0, true):(a=Int, b=Bool)",
+          ),
+          (
+            "type R = + Mk(a=Int, b=Bool) in let f : ? = Mk in f(1, true)",
+            "Mk((1, true):(a=Int, b=Bool))",
+          ),
+        ],
+        ~f=((src, value)) =>
+        check(
+          string,
+          src,
+          value,
+          printed_with_ascriptions(parse_and_evaluate(src)),
+        )
+      )
+    ),
+    test_case("a constructor that a hole in the sum stands for", `Quick, () =>
+      check(
+        string,
+        "D(1)",
+        "D(1)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            "type T = + N + D(Int) in let x : ? = D(1) in let y : (+ N + ?) = x in y",
+          ),
+        ),
+      )
+    ),
+    /* None of these has a body to put the cast in. */
+    test_case("a function cast to a recursive function type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
+            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+          ),
+          (
+            "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
+            "[]",
+          ),
+          (
+            "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
+            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    /* `poly ? -> …` does not say how many types it takes, and `typfun ? -> …`
+       not what it calls them. */
+    test_case(
+      "a type function cast to one with a hole for its types", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a, b) = + K(a, ?) in let id = fun (x : poly ? -> (?, Int) -> ?) -> x in let g : poly a, b -> (a, Int) -> P(a, b) = id(K) in g@<String, Bool>(\"hi\", 1)",
+            "K(\"hi\", 1)",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a, y : b) -> x in f@<Int, String>(1, \"hi\")",
+            "1",
+          ),
+          (
+            "let f : poly ? -> ? = typfun a, b -> fun (x : a) -> x in let g : poly a, b -> a -> a = f in let x : ? = 1 in g@<String, Bool>(x)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ? -> fun x -> x in let g : poly a -> ? -> a = f in g@<String>(1)",
+            "1 : String",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
+            "(1, 2 : String)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            int,
+            src,
+            0,
+            List.length(Test_Statics_TypeFunctions.static_errors(src)),
+          );
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a type function cast to one of another number of types is stuck",
+      `Quick,
+      () => {
+        let f = "let f : ? = typfun a -> fun (x : a) -> x in let g : poly a, b -> a -> b = f in ";
+        let evaluated = src =>
+          printed_with_ascriptions(parse_and_evaluate(f ++ src));
+        /* The cast that failed is still there, so its result is no Int. */
+        check(
+          bool,
+          evaluated("g@<Int, String>(1)"),
+          true,
+          String.is_substring(
+            evaluated("g@<Int, String>(1)"),
+            ~substring="poly a, b",
+          ),
+        );
+      },
+    ),
+    /* 2254/F218. The cast is kept in the body until the type is applied:
+       before, `b` could be any type. */
+    test_case(
+      "a value cast to a type variable is cast to what it becomes", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 3 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Int>",
+            "3",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(printed),
+          );
+        },
+      )
+    ),
+    /* An ill-kinded type stands for `?`, which holds the type for its
+       constructors (Typ.ill_kinded). Nothing is checked against the type it
+       holds, so a result must not show that one. */
+    test_case("a result prints an ill-kinded type as `?`", `Quick, () =>
+      List.iter(
+        [
+          "type R = Option(Int, Int) in let f : Int -> R = fun x -> x in f",
+          "let f : [Option(Int, Int)] -> [?] = fun x -> x in f",
+          "type R = Option in let g : R -> R = fun r -> r in g",
+        ],
+        ~f=src => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          check(
+            list(string),
+            src ++ " prints " ++ printed,
+            [],
+            List.filter(["Some", "None", "Option"], ~f=name =>
+              String.is_substring(printed, ~substring=name)
+            ),
+          );
+        },
+      )
     ),
     /* Elaboration makes a type name nothing binds the unknown type
        (Typ.normalize, through Ctx.lookup_alias), so no elaborated term

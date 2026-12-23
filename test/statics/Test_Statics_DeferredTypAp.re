@@ -144,6 +144,7 @@ let mismatch = (ana: Typ.t, syn: Typ.t): Mark.t =>
   ExpectationMismatch({
     ana,
     syn,
+    written_size: None,
   });
 
 /* The marks on the types of [src] (MakeTerm), each with the type it is
@@ -159,7 +160,6 @@ let typ_marks = (src: string): list(string) =>
      )
   |> List.sort(~compare=String.compare);
 
-/* [src]'s marks are on its types only, as [expected], each "type: mark". */
 /* As [check_typ_marks], parsed by MakeTerm only (see
    [check_marks_make_term]). */
 let check_typ_marks_make_term =
@@ -183,6 +183,7 @@ let check_typ_marks_make_term =
   );
 };
 
+/* [src]'s marks are on its types only, as [expected], each "type: mark". */
 let check_typ_marks = (name, expected: list((string, Mark.t)), src) => {
   check(
     int,
@@ -663,6 +664,7 @@ let tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("F"),
+              in_term: TyVar.of_written("F"),
               id: Id.mk(),
               kind: Ctx.Abstract,
               typ_kind: pair_to_type,

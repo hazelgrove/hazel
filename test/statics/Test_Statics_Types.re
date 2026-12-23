@@ -173,6 +173,7 @@ let derive_typ_tests = [
           ctx0,
           {
             name: TyVar.of_written("T"),
+            in_term: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
             typ_kind: TypKind.Type,
@@ -576,6 +577,7 @@ let mismatch = (ana, syn) =>
       ExpectationMismatch({
         ana,
         syn,
+        written_size: None,
       }),
     ]),
   );
@@ -1051,6 +1053,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -1096,6 +1099,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(

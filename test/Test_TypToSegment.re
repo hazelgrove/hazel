@@ -69,9 +69,9 @@ let signature_tests = [
         );
         check(
           string,
-          "canonicalize " ++ src,
+          "normalize " ++ src,
           expected,
-          Typ.pretty_print(Typ.canonicalize(Ctx.empty, ty)),
+          Typ.pretty_print(Typ.normalize(~expand=_ => false, Ctx.empty, ty)),
         );
         let printed = ty =>
           Printer.of_segment(
@@ -352,6 +352,7 @@ let alias_exact_match_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
@@ -372,6 +373,7 @@ let alias_partial_diff_test =
           Ctx.empty,
           {
             name: TyVar.of_written("Pair"),
+            in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
             typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
@@ -421,6 +423,7 @@ let alias_on_dynamic_side_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
             typ_kind: TypKind.Type,
@@ -773,6 +776,7 @@ let shown_var_tests = [
             ctx,
             {
               name,
+              in_term: name,
               id: Id.v(id),
               kind: Abstract,
               typ_kind: TypKind.Type,
@@ -853,6 +857,7 @@ let shown_var_tests = [
               Ctx.empty,
               {
                 name: x,
+                in_term: x,
                 id: outer,
                 kind: Abstract,
                 typ_kind: TypKind.Type,
@@ -906,6 +911,7 @@ let shown_var_tests = [
             ctx,
             {
               name,
+              in_term: name,
               id: Id.v(id),
               kind: Abstract,
               typ_kind: TypKind.Type,

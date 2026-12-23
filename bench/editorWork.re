@@ -20,6 +20,31 @@ let let_chain = (n: int): string => {
   Stdlib.Buffer.contents(buf);
 };
 
+/* 0, 1, ..., n-1 between LEFT and RIGHT: a list or a tuple literal. */
+let items = (left: string, right: string, n: int): string =>
+  left ++ String.concat(", ", List.init(n, string_of_int)) ++ right;
+
+/* fun x : Int -> let f1 = fun x : Int -> ... in f1(x):
+   n let-bound functions inside a first, each holding the next. NAME names
+   the i-th function. */
+let nested_functions = (~name: int => string, n: int): string => {
+  let rec go = i =>
+    i > n
+      ? "x"
+      : Printf.sprintf(
+          "let %s = fun x : Int -> %s in %s(x)",
+          name(i),
+          go(i + 1),
+          name(i),
+        );
+  Printf.sprintf(
+    "let %s = fun x : Int -> %s in %s(1)",
+    name(0),
+    go(1),
+    name(0),
+  );
+};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {

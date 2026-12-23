@@ -78,6 +78,7 @@ type numeric_bin_op_examples =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type example_id =
   | RecTyp
+  | RecTypFunction
   | Deferral
   | List(list_examples)
   | TypFun(typfun_examples)

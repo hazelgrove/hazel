@@ -22,6 +22,9 @@ let sexp_of_t: t => Sexplib.Sexp.t;
 let t_of_sexp: Sexplib.Sexp.t => t;
 let yojson_of_t: t => Yojson.Safe.t;
 let t_of_yojson: Yojson.Safe.t => t;
+/* A refractor's syntax as its renderers see it, in the storage wrapper that
+   ProjectorInfo.mk_info removes. */
+let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
     ~show_implicit_quantifiers: bool,

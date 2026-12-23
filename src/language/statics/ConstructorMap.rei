@@ -21,9 +21,17 @@ let free_variables: ('a => list('b), list(variant('a))) => list('b);
 let venn_regions:
   (('a, 'a) => bool, list('a), list('a)) =>
   (list(('a, 'a)), list('a), list('a));
+/* Whether the sum has a hole in it, for entries not said. */
+let has_bad_entry: t('a) => bool;
+
 let meet:
   (('a, 'a) => bool, ('a, 'a) => option('a), t('a), t('a)) =>
   option(t('a));
+/* `syn`, with each argument refined against the one `ana` gives the same
+   constructor. An unknown entry of `syn` stands for the entries only `ana`
+   has, which replace it, as in `meet`. The order is `syn`'s, with those
+   entries last. */
+let refine: (('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)) => t('a);
 let match_synswitch:
   (('a, 'a) => 'a, ('a, 'a) => bool, t('a), t('a)) => t('a);
 let equal: (('a, 'a) => bool, t('a), t('a)) => bool;

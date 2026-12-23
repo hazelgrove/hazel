@@ -175,8 +175,8 @@ open AST
 %left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
 
 %right POWER POWER_FLOAT
-%nonassoc UMINUS   /* Unary minus (prefix) */
 %left COLON
+%nonassoc UMINUS   /* Unary minus (prefix) */
 
 
 
@@ -273,10 +273,10 @@ expLabel:
 tupTypeEntry:
     | t = typ {t}
     | l = label; SINGLE_EQUAL; t = typ { TupLabelType(LabelType(l), t) }
-    | WILD; SINGLE_EQUAL; t = typ { TupLabelType(ExplicitNonlabel, t) }
+    | WILD; SINGLE_EQUAL; t = typ { TupLabelType(ExplicitNonlabelType, t) }
     (* A bare `_`: a deferred slot of a type application, `T(String, _)`.
        Statics marks it anywhere else, as MakeTerm reads it there too. *)
-    | WILD { ExplicitNonlabel }
+    | WILD { ExplicitNonlabelType }
 
 %inline tupleType:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
@@ -319,12 +319,12 @@ typ:
        the low precedence lets a following `+` continue the sum. *)
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { TypParamAp(TypVar(c), t) } %prec SUM_TYP
     (* `T(_)`: the single argument slot deferred. *)
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(TypVar(c), ExplicitNonlabel) }
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(TypVar(c), ExplicitNonlabelType) }
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(TypVar(c), TypTuple(hd :: ts))
       } %prec SUM_TYP
     | t1 = typ; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
-    | t1 = typ; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabel) }
+    | t1 = typ; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
     | t1 = typ; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(t1, TypTuple(t2 :: ts))
       }
@@ -342,7 +342,7 @@ typ:
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabel, t)])) }
+    | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabelType, t)])) }
     | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
     | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -358,7 +358,7 @@ nonAscriptingPat:
     | PROJECTOR_INVOKE; OPEN_PAREN; p = pat; CLOSE_PAREN; { p }
     | OPEN_PAREN; p = pat; CLOSE_PAREN { ParenPat(p) }
     | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(LabelPat(l), p)])) }
-    | OPEN_PAREN; WILD; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(ExplicitNonlabel, p)])) }
+    | OPEN_PAREN; WILD; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ParenPat(TuplePat([TupLabelPat(ExplicitNonlabelPat, p)])) }
     | OPEN_PAREN; p = tupPatEntry; COMMA; pats = separated_list(COMMA, tupPatEntry); CLOSE_PAREN { ParenPat(TuplePat(p :: pats)) }
     |  P_PAT; s = STRING { InvalidPat(s) }
     | WILD { WildPat }
@@ -498,7 +498,7 @@ ascTyp:
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     (* Type application, as in `typ`: fun x : Option(Int) -> … *)
     | t1 = ascTyp; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
-    | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabel) }
+    | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
     | t1 = ascTyp; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(t1, TypTuple(t2 :: ts))
       }
@@ -616,7 +616,9 @@ exp:
     |  E_EXP; s = STRING; { InvalidExp(s) }
     |  WILD {Deferral}
     | e = exp; TYP_AP_SYMBOL; ty = typ; GREATER_THAN; {TypAp(e, ty)}
-    | e = exp; TYP_AP_SYMBOL; ty = typ; COMMA; tys = separated_nonempty_list(COMMA, typ); GREATER_THAN; {TypAp(e, TypTuple(ty :: tys))}
+    (* A labeled argument is a tuple of one label. *)
+    | e = exp; TYP_AP_SYMBOL; l = label; SINGLE_EQUAL; ty = typ; GREATER_THAN; {TypAp(e, TupleType([TupLabelType(LabelType(l), ty)]))}
+    | e = exp; TYP_AP_SYMBOL; ty = tupTypeEntry; COMMA; tys = separated_nonempty_list(COMMA, tupTypeEntry); GREATER_THAN; {TypAp(e, TypTuple(ty :: tys))}
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ; IN; e = exp {TyAlias(tp, ty, e)} %prec LET_EXP
     | LESS_THAN; LESS_THAN; e = exp; QUESTION; s = QUOTED_LABEL; GREATER_THAN; GREATER_THAN {DynamicErrorHole(e, s)}
     | UNDEF; {Undefined}

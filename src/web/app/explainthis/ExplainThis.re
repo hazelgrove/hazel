@@ -895,18 +895,26 @@ let decide =
       | LivelitName(n) => get_message(TerminalExp.livelit_name_exps(n))
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
-      | TyAlias({ term: Param(head, params), _ }, ty_def, _body) =>
-        get_message(
-          TyAliasExp.param_tyalias_exps(
-            ~head_id=IdTagged.rep_id(head),
-            ~param_ids=List.map(~f=IdTagged.rep_id, params),
-            ~def_id=IdTagged.rep_id(ty_def),
-          ),
-        )
       | TyAlias(ty_pat, ty_def, _body) =>
-        let tpat_id = IdTagged.rep_id(ty_pat);
         let def_id = IdTagged.rep_id(ty_def);
-        get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        switch (TPat.unwrap_parens(ty_pat).term) {
+        | Param(head, params) =>
+          get_message(
+            TyAliasExp.param_tyalias_exps(
+              ~head_id=IdTagged.rep_id(head),
+              ~param_ids=List.map(~f=IdTagged.rep_id, params),
+              ~def_id,
+            ),
+          )
+        | Var(_)
+        | Tuple(_)
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) =>
+          let tpat_id = IdTagged.rep_id(ty_pat);
+          get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        };
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
       | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
@@ -1630,7 +1638,7 @@ let decide =
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
-      get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
+      get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | ProofOf(exp) =>
       let body_id = IdTagged.rep_id(exp);
       get_message(ProofOfTyp.proof_of(~body_id));

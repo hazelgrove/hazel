@@ -12,9 +12,10 @@ type external_action =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
-  term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
   /* Whether implicit quantifiers / type instantiations are shown */
   show_implicit_quantifiers: bool,
+  exp_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
+  typ_to_seg: (~inline: bool, Language.Typ.t) => Base.segment,
   typ_to_seg_with_diff_ids:
     (
       ~inline: bool,

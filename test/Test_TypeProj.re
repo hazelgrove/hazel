@@ -1,0 +1,90 @@
+/* The type probe as rendered: the types it shows. */
+
+open Alcotest;
+open Haz3lcore;
+open Language;
+open Test_Statics_Prelude;
+open Virtual_dom.Vdom;
+
+/* What the type probe shows on the last use of [x] in [code], with its
+   syntax views written as text. */
+let shown_on = (x: string, code: string): string => {
+  let last_use =
+    Id.Map.fold(
+      statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
+      switch (data) {
+      | InfoExp({ user_term: { term: Var(y), _ }, _ })
+          when String.equal(x, y) =>
+        Some(data)
+      /* Only a use of the variable is probed. */
+      | _ => found
+      }
+    );
+  switch (last_use) {
+  | None => failf("no use of %s in: %s", x, code)
+  | Some(info) =>
+    let model =
+      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)))) {
+      | Some(model) => model
+      | None => fail("the type probe applies to expressions")
+      };
+    let ProjectorBase.View.{ offside, _ } =
+      TypeProj.M.view({
+        model,
+        info: {
+          id: Info.id_of(info),
+          syntax: [],
+          statics: Some(info),
+          dynamics: None,
+          elaborated: None,
+          utility: ProjectorInfo.utility_shown,
+        },
+        local: _ => Effect.Ignore,
+        parent: _ => Effect.Ignore,
+        view_seg:
+          (~background as _=?, ~classes as _=?, ~text_only as _=?, _, seg) =>
+          Node.text(Printer.of_segment(~holes="?", seg)),
+        status: {
+          kind: Statics,
+          sort: Exp,
+          indication: None,
+          selected: false,
+          error: false,
+          warning: false,
+        },
+        core_settings: CoreSettings.on,
+      });
+    switch (offside) {
+    | Some(node) =>
+      Test_ContextInspector.text(
+        Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn(node),
+      )
+    | None => fail("the type probe shows its type beside the code")
+    };
+  };
+};
+
+let shows = (code: string, expected: string) =>
+  test_case(code, `Quick, () =>
+    check(string, "shown type", expected, shown_on("q", code))
+  );
+
+let tests = (
+  "TypeProj",
+  [
+    /* A type leaving the scope of its alias is an applied type function,
+       which is shown applied, as the cursor inspector shows it. */
+    shows(
+      "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in q",
+      "⇒(Int, Int)",
+    ),
+    shows(
+      "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
+      "⇐?",
+    ),
+    shows(
+      "type Pair(a) = (a, a) in let q : Pair(Int) = (1, 2) in q",
+      "⇒Pair(Int)",
+    ),
+  ],
+);

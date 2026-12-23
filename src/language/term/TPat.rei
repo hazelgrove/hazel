@@ -34,14 +34,12 @@ let head_of: t => option((TyVar.t, t, list(t)));
 /* The head of a type declaration with its name and parameters replaced. */
 let rename_head: (TyVar.t, list(t), t) => t;
 
-/* The binders of a single or multi-binder pattern, after removing any
-   enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
-   itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with
-   its own id, not the `Parens` node). */
-let binders_of: t => list(t);
-
-/* The type variables bound by [binders_of]. */
-let tyvars_of: t => list(TyVar.t);
+/* Whether a binder list does not say how many it binds. A hole alone, as in
+   `poly ? -> …`, is a list not yet written: it stands for any binders, one or
+   more, and names none. In `poly ?, ? -> …` each stands for one. Whatever
+   matches the binders of two types, or of a type and a `typfun`, or type
+   arguments to binders, takes the other side's where one is such a list. */
+let binds_any_number: t => bool;
 
 /* The variables bound more than once in a binder list (`poly a, a -> …`)
    or alias head (`type E(a, a) = …`). */

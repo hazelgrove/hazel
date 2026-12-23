@@ -135,7 +135,7 @@ let eval_value = (code: string): Exp.t => {
 };
 
 let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
-  u.term_to_seg(~inline=true, Exp(value |> DHExp.strip_ascriptions))
+  u.exp_to_seg(~inline=true, value |> DHExp.strip_ascriptions)
   |> u.seg_to_string;
 
 let cached_statics_of = (code: string): CachedStatics.t => {
@@ -1017,9 +1017,9 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
         );
         /* Rendered probe segment via ProjectorView.simple_code dims `@<Int>`. */
         let seg =
-          ProjectorInfo.utility_shown.term_to_seg(
+          ProjectorInfo.utility_shown.exp_to_seg(
             ~inline=true,
-            Exp(fn_val |> DHExp.strip_ascriptions),
+            fn_val |> DHExp.strip_ascriptions,
           );
         let probe_node =
           Web.ProjectorView.simple_code(Web.FontMetrics.init, Sort.Exp, seg)

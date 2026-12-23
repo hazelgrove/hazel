@@ -148,5 +148,21 @@ let tests = (
         shows("U", "type U = M.L");
       },
     ),
+    test_case(
+      "binders written in parentheses are shown in one pair",
+      `Quick,
+      () => {
+        let shows = (code, expected) =>
+          check(
+            string,
+            code,
+            expected,
+            render(TVarEntry(alias_entry(code, "P"))),
+          );
+        shows("type P = abs (a, b) -> (a, b) in 1", "type P(a, b) = (a, b)");
+        shows("type P = abs a, b -> (a, b) in 1", "type P(a, b) = (a, b)");
+        shows("type P = abs (a) -> [a] in 1", "type P(a) = [a]");
+      },
+    ),
   ],
 );

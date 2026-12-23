@@ -137,6 +137,7 @@ let d = D(true) in
           ExpectationMismatch({
             ana: Atom(Int) |> Typ.temp,
             syn: Atom(Bool) |> Typ.temp,
+            written_size: None,
           }),
         ],
         {|let c : Option(Int) = Some(true) in c|},
@@ -402,6 +403,63 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         },
       )
     ),
+    /* `typfun` and `poly` name their types, or not, as they like: with
+       parameters whose types are not written, a function fits its type by any
+       names, wherever each of the two comes from. */
+    test_case(
+      "binders without names fit any",
+      `Quick,
+      () => {
+        let expected = [
+          ("", "poly a, b -> (a, b) -> a"),
+          ("type F = poly a, b -> (a, b) -> a in ", "F"),
+          ("type F = poly a, b -> (a, b) -> a in type a = Int in ", "F"),
+          (
+            "type F = poly a, b -> (a, b) -> a in type a = Int in type b = Bool in ",
+            "F",
+          ),
+          (
+            "type F(c) = poly a, b -> (a, b) -> a in type a = Int in ",
+            "F(a)",
+          ),
+          (
+            "module M = { type F = poly a, b -> (a, b) -> a } in type b = Int in ",
+            "M.F",
+          ),
+          ("", "poly ?, b -> (?, b) -> ?"),
+          ("", "poly a, ? -> (a, ?) -> a"),
+          ("", "poly ? -> ? -> ?"),
+        ];
+        let binders = ["a", "b", "c", "?"];
+        List.iter(expected, ~f=((defs, ty)) =>
+          List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
+            if (String.equal(x, "?") || !String.equal(x, y)) {
+              no_errors(
+                "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
+                Printf.sprintf(
+                  "%slet f : %s = typfun %s, %s -> fun (x, y) -> x in f@<Int, String>((1, \"hi\"))",
+                  defs,
+                  ty,
+                  x,
+                  y,
+                ),
+              );
+            }
+          )
+        );
+        /* One in another. */
+        List.iter(
+          [
+            "type F = poly a -> a -> a in type a = Int in let f : F = typfun ? -> fun x -> x in f@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun a -> typfun ? -> fun x -> x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly a -> F = typfun ? -> typfun a -> fun x -> x in g@<Int>@<String>(\"hello\")",
+            "type F = poly a -> a -> a in let g : poly b -> (b, F) = typfun a -> (?, typfun ? -> fun x -> x) in g@<Int>",
+          ],
+          ~f=src =>
+          no_errors(src, src)
+        );
+      },
+    ),
     test_case(
       "multi-hole poly binder enforces arity",
       `Quick,
@@ -544,6 +602,120 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         );
       },
     ),
+    /* 2254/F169: a `rec` and its variable have the kind of its body. */
+    test_case(
+      "a recursive type function is applied, as one from a declaration is",
+      `Quick,
+      () => {
+        no_errors(
+          "a tree",
+          {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in let x : T(Int) = ? in x|},
+        );
+        no_errors(
+          "its constructors",
+          {|type T = rec R -> abs a -> + Leaf + Branch(a, R(a)) in let x : T(Int) = Branch(1, Leaf) in case x | Leaf => 0 | Branch(n, _) => n end|},
+        );
+        no_errors(
+          "applied where it is written",
+          {|let x : (rec R -> abs a -> + Leaf + Branch(a, R(a)))(Int) = Branch(1, Leaf) in x|},
+        );
+        no_errors(
+          "two parameters and a deferred argument",
+          {|type T = rec R -> abs a, b -> + End(b) + More(a, R(a, b)) in type U = T(Int, _) in let x : U(Bool) = More(1, End(true)) in x|},
+        );
+        no_errors(
+          "curried",
+          {|type T = rec R -> abs a -> abs b -> + End(b) + More(a, R(a)(b)) in let x : T(Int)(Bool) = More(1, End(true)) in x|},
+        );
+        no_errors(
+          "under a poly",
+          {|type T = rec R -> abs a -> + Leaf + Branch(poly b -> R((a, b))) in let x : T(Int) = Leaf in x|},
+        );
+        no_errors(
+          "nested recs, each used as a type function",
+          {|type T = rec R -> rec S -> abs a -> + Leaf + One(R(a)) + Two(S(a)) in let x : T(Int) = One(Two(Leaf)) in case x | One(Two(Leaf)) => 1 | _ => 0 end|},
+        );
+        no_errors(
+          "a rec of a type in a rec of a type function",
+          {|type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S) in let x : T(Int) = One(Two(Leaf)) in x|},
+        );
+      },
+    ),
+    test_case(
+      "a recursive type function is no type of a value",
+      `Quick,
+      () => {
+        check_marks(
+          "annotation",
+          [kind_mismatch(type_to_type)],
+          {|let x : rec R -> abs a -> + Leaf + Branch(R(a)) = Leaf in x|},
+        );
+        check_marks(
+          "list of them",
+          [kind_mismatch(type_to_type)],
+          {|type T = [rec R -> abs a -> + Leaf + Branch(R(a))] in ?|},
+        );
+        check_marks(
+          "poly body",
+          [kind_mismatch(type_to_type)],
+          {|let x : poly b -> rec R -> abs a -> (a, R(a)) = ? in x|},
+        );
+      },
+    ),
+    test_case(
+      "a rec's variable is used at the kind of the body",
+      `Quick,
+      () => {
+        check_marks(
+          "unapplied in one place, applied in another",
+          [kind_mismatch(type_to_type)],
+          {|type T = rec R -> abs a -> + A(R) + B(R(a)) in ?|},
+        );
+        check_marks(
+          "applied in a type of kind Type",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          {|type T = rec R -> + A(R(Int)) + B(R) in ?|},
+        );
+        check_marks(
+          "applied across a poly, which has kind Type",
+          [TypParamApplyNonArrowKind(TypKind.Type)],
+          {|type T = rec R -> poly a -> (a, R(a)) in ?|},
+        );
+        check_marks(
+          "the wrong number of arguments",
+          [
+            TypParamApplyArityMismatch({
+              callee: Var(TyVar.of_written("R")) |> Typ.temp,
+              callee_kind: type_to_type,
+              expected: 1,
+              actual: 2,
+            }),
+          ],
+          {|type T = rec R -> abs a -> + A(R(a, a)) in ?|},
+        );
+        check_marks(
+          "a type function given itself",
+          [kind_mismatch(type_to_type)],
+          {|type F(x) = abs b -> (x, b) in type T = rec R -> F(R) in ?|},
+        );
+      },
+    ),
+    /* No kind, or no finite one, solves these; each is a loop, with a warning
+       of its own, or needs no more than the callee's kind. */
+    test_case("a rec whose body's kind depends on its variable", `Quick, () =>
+      List.iter(
+        [
+          "type T = rec R -> R in ?",
+          "type T = rec R -> abs a -> R in ?",
+          "type T = rec R -> abs a -> R(a) in ?",
+          "type T = rec R -> rec S -> R in ?",
+          "type F(x) = [x] in type T = rec R -> F(R) in let x : T = [[]] in x",
+          "type F(x) = x in type T = rec R -> F(R) in ?",
+        ],
+        ~f=src =>
+        no_errors(src, src)
+      )
+    ),
     test_case(
       "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
       `Quick,
@@ -597,6 +769,13 @@ let y : M.L(Bool) = Nil in
             {|type R = rec x -> + Z + S(x) in
 type F = abs a, b -> (a, b) in
 let x : F(R, Int) = (Z, 1) in x|},
+          ),
+          (
+            "recursive type functions",
+            {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in
+type U = rec R -> rec S -> abs a, b -> (R(a, b), S(b, a)) in
+type V = rec R -> abs a -> R in
+let x : rec R -> abs a -> R(a) = ? in x|},
           ),
         ];
         List.iter(
@@ -841,8 +1020,8 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
       "a recursive family compares the same before and after it is reduced",
       `Quick,
       () => {
-        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int;
-           one family is compared by its arguments all the same. */
+        /* `A` keeps no recursion once reduced, so `A(Bool)` unfolds to Int, as
+           `A(Int)` does; nor does its argument matter, compared as a family. */
         let { ctx, ana, _ }: Info.exp =
           info_where(
             statics(
@@ -866,7 +1045,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
                   check(
                     bool,
                     Typ.pretty_print(a) ++ " ~ " ++ Typ.pretty_print(b),
-                    false,
+                    true,
                     Typ.is_consistent(ctx, a, b),
                   );
                 check(a, b);
@@ -1123,6 +1302,50 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
         ],
         ~f=src =>
         no_errors(src, src)
+      )
+    ),
+    /* A labeled argument is a tuple of that one label, whether or not other
+       arguments stand beside it. */
+    test_case(
+      "labeled type arguments",
+      `Quick,
+      () => {
+        let accepted = src =>
+          check(
+            list(testable_issue),
+            src,
+            [],
+            errors(statics(parse_exp(src)))
+            |> List.map(~f=((_, marks)) => Marks(marks)),
+          );
+        List.iter(
+          [
+            {|let x : Option(a=Int) = Some(3) in x|},
+            {|let x : Either(a=Int, b=Bool) = L(3) in x|},
+            {|let x : Either(a=Int, b=Bool) = R(b=true) in x|},
+            {|let x : Either(a=Int, b=Bool) = L(3) in (x : Either((a=Int), (b=Bool)))|},
+            {|type Pair(p, q) = (p, q) in let x : Pair(a=Int, Bool) = (3, true) in x|},
+            /* Two tuples of one label each, not one tuple with the label
+               twice */
+            {|let x : Either(a=Int, a=Bool) = L(3) in x|},
+            /* No label, as in a tuple */
+            {|let x : Either(_ = Int, b=Bool) = L(3) in x|},
+            {|let f : poly p, q -> p -> p = typfun p, q -> fun x -> x in f@<a=Int, b=Bool>(3)|},
+          ],
+          ~f=accepted,
+        );
+      },
+    ),
+    test_case("a labeled payload of two entries is one tuple", `Quick, () =>
+      check(
+        bool,
+        "the repeated label is marked",
+        false,
+        List.is_empty(
+          errors(
+            statics(parse_exp({|type T = + C(a=Int, a=Bool) + D in 1|})),
+          ),
+        ),
       )
     ),
   ],

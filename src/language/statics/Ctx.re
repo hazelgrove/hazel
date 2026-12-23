@@ -24,7 +24,13 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable: no other in scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). The two differ where
+     statics renamed the binder apart from one in scope; and the name in a term
+     may itself be a renaming, where elaboration made the term. */
+  in_term: TyVar.t,
   id: Id.t,
   kind,
   typ_kind: TypKind.t,
@@ -77,6 +83,7 @@ let extend_alias =
     ctx,
     {
       name,
+      in_term: name,
       id,
       kind: Singleton(ty),
       typ_kind,
@@ -86,8 +93,8 @@ let extend_alias =
 /* An index of one shared tail of entries: the builtin ctx, which every
  * statics ctx is a user prefix consed onto (Builtins registers it). A
  * lookup scans the prefix and, on reaching that exact list, answers from
- * the index, which holds each name's FIRST entry of each kind -- what the
- * scan would have found. A ctx not ending in it (Ctx.filter_shadowed
+ * the index, which holds each name's FIRST entry of each kind (all of them,
+ * for constructors) -- what the scan would have found. A ctx not ending in it (Ctx.filter_shadowed
  * builds one, say) is scanned to the end as before. A name that misses (a
  * lookup as a type variable, say, of what turns out to be a variable) used
  * to scan every builtin.
@@ -99,15 +106,19 @@ let extend_alias =
  * call index_tail again with the new list. */
 type tail_index = {
   tail: list(entry),
-  tvars: Hashtbl.t(TyVar.t, kind),
+  tvars: Hashtbl.t(TyVar.t, tvar_entry),
+  /* By what a term calls the variable (in_term). */
+  tvars_in_term: Hashtbl.t(TyVar.t, tvar_entry),
   vars: Hashtbl.t(string, var_entry),
-  ctrs: Hashtbl.t(string, var_entry),
+  /* All of a name, the first in front. */
+  ctrs: Hashtbl.t(string, list(var_entry)),
 };
 
 let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
   let tvars = Hashtbl.create(~size=64, (module TyVar));
+  let tvars_in_term = Hashtbl.create(~size=64, (module TyVar));
   let vars = Hashtbl.create(~size=256, (module String));
   let ctrs = Hashtbl.create(~size=256, (module String));
   /* Core's add keeps an existing binding, so the first (newest) wins. */
@@ -115,9 +126,15 @@ let index_tail = (tail: list(entry)): unit => {
   List.iter(
     ~f=
       fun
-      | TVarEntry(v) => first(tvars, v.name, v.kind)
+      | TVarEntry(v) => {
+          first(tvars, v.name, v);
+          first(tvars_in_term, v.in_term, v);
+        }
       | VarEntry(v) => first(vars, v.name, v)
-      | ConstructorEntry(v) => first(ctrs, v.name, v)
+      | ConstructorEntry(v) =>
+        Hashtbl.update(ctrs, v.name, ~f=vs =>
+          Option.value(vs, ~default=[]) @ [v]
+        )
       | LivelitEntry(_) => (),
     tail,
   );
@@ -125,6 +142,7 @@ let index_tail = (tail: list(entry)): unit => {
     Some({
       tail,
       tvars,
+      tvars_in_term,
       vars,
       ctrs,
     });
@@ -166,12 +184,12 @@ let lookup_first =
   go(ctx.entries);
 };
 
-let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
+let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
+      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -180,26 +198,28 @@ let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
     Hashtbl.find(ix.tvars, name)
   );
 
+let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
+  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.kind);
+
 let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
-  List.find_map(
-    ~f=
-      fun
-      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.typ_kind)
-      /* Only a type variable entry records a kind. */
-      | _ => None,
-    ctx.entries,
-  );
+  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.typ_kind);
 
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
-  List.find_map(
-    ~f=
+  Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.id);
+
+let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  lookup_first(
+    ctx,
+    ~entry=
       fun
-      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.id)
+      | TVarEntry({ name, in_term, _ }) when TyVar.equal(in_term, x) =>
+        Some(name)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    ~index=ix =>
+    Hashtbl.find(ix.tvars_in_term, x) |> Option.map(~f=v => v.name)
   );
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
@@ -269,7 +289,7 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~index=ix =>
-    Hashtbl.find(ix.ctrs, name)
+    Hashtbl.find(ix.ctrs, name) |> Option.bind(~f=List.hd)
   );
 
 /* All constructor entries with a given name, innermost first.
@@ -277,15 +297,28 @@ let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
    name — `lookup_ctr` returns just the innermost one (its OCaml-style
    shadowing semantics), while this helper exposes every candidate so
    higher-level code can disambiguate (typically by analysis type). */
-let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
-  List.filter_map(
-    ~f=
-      fun
-      | ConstructorEntry(t) when String.equal(t.name, name) => Some(t)
-      /* Only a constructor entry declares a constructor. */
-      | _ => None,
-    ctx.entries,
-  );
+let lookup_ctrs = (ctx: t, name: string): list(var_entry) => {
+  let ix = tail_index^;
+  let rec go = (entries: list(entry)) =>
+    switch (ix, entries) {
+    | (Some(ix), _) when phys_equal(entries, ix.tail) =>
+      Hashtbl.find(ix.ctrs, name) |> Option.value(~default=[])
+    | (_, []) => []
+    | (_, [ConstructorEntry(v), ...rest]) when String.equal(v.name, name) => [
+        v,
+        ...go(rest),
+      ]
+    | (
+        _,
+        [
+          VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_),
+          ...rest,
+        ],
+      ) =>
+      go(rest)
+    };
+  go(ctx.entries);
+};
 
 /* Walk `ty` past `Poly`, `Arrow` outputs, `TypParamAp` callees, and
    `Parens` to the leftmost type-alias name. Used to align a

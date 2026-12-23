@@ -15,8 +15,12 @@ let has_implicit_id = (ids: list(Id.t)): bool =>
   | [] => false
   };
 
+/* Asked of the binders, as a list of them may be made anew where two types
+   meet (Typ.shared_binders). */
 let is_implicit_tpat = (tp: TPat.t): bool =>
-  has_implicit_id(tp.annotation.ids);
+  List.for_all(TPat.binders_of(tp), ~f=b =>
+    has_implicit_id(b.annotation.ids)
+  );
 
 /* An inserted instantiation of a polymorphic constructor keeps the source
    constructor's id on the `TypAp`, so that probes observe the specialized
@@ -188,7 +192,7 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list(string) => {
             quantifiable(name)
             && !mem(name, bound)
             && !mem(name, found^)
-            && Option.is_none(Typ.lookup_written(ctx, a)) =>
+            && Option.is_none(Ctx.lookup_in_term(ctx, a)) =>
         found := [name, ...found^]
       | Some(_)
       | None => ()
@@ -480,6 +484,12 @@ let is_bound_var =
   | (Some(_), _) => false
   };
 
+/* Whether a constructor has the type [ana] as it is. */
+let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
+  let (typ, marks) = ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+  List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
+};
+
 /* Rule 2: the introduction forms that are checked against a `poly` type's
    body under an implicit `typfun`, and the empty hole, which stands for
    one (so `let x : a = ?` elaborates as `typfun a -> ?` would). A module
@@ -487,8 +497,10 @@ let is_bound_var =
    applications, ascriptions and the like synthesize a type, which may
    itself be a `poly`; `let`, `if`, `case` and parentheses pass the
    expected type to their parts; a `typfun` is checked against the `poly`
-   itself. */
-let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
+   itself. A constructor that is not applied is a value of a `poly` type too,
+   its schema, and gets a `typfun` only where that type is not the expected
+   one: `None` is a `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
+let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
   switch (e.term) {
   | Fun(_)
   | ListLit(_)
@@ -497,7 +509,8 @@ let introduces = (~ctx: Ctx.t, e: Exp.t): bool =>
   | Atom(_)
   | Module(_)
   | EmptyHole => true
-  | Constructor(ctr, ty) => !is_bound_var(ctx, ctr, ty)
+  | Constructor(ctr, ty) =>
+    !is_bound_var(ctx, ctr, ty) && !ctr_has_type(ctx, ctr, ty, ana)
   | Ap(_, fn, _)
   | DeferredAp(fn, _) =>
     switch (Exp.ctr_name(fn)) {
@@ -609,9 +622,9 @@ let recursive_binder = (ctx, ana) =>
 
 /* Rule 2: the implicit `typfun` that an introduction form checked against
    [ana] gets, as its binders, the type the form is then checked against and
-   the chain with it added. The binders are all names, and distinct: a
-   `poly a, a` is marked where it is written, and its `typfun` would be marked
-   again. None too for an unknown [ana], which poly_pair may read as
+   the chain with it added. The binders are all names, distinct and none of a
+   base type: a `poly a, a` or `poly Int` is marked where it is written, and its
+   `typfun` would be marked again. None too for an unknown [ana], which poly_pair may read as
    `poly ? -> ?`. */
 let expected_typfun =
     (~ctx: Ctx.t, ~ana: Typ.t, ~chain: chain)
@@ -621,7 +634,8 @@ let expected_typfun =
     let names = TPat.tyvars_of(tp);
     let named =
       List.length(names) == List.length(TPat.binders_of(tp))
-      && !List.contains_dup(names, ~compare=TyVar.compare);
+      && !List.contains_dup(names, ~compare=TyVar.compare)
+      && !List.exists(names, ~f=Ctx.is_base_typ);
     let binder = recursive_binder(ctx, ana);
     let unfolds_again =
       Option.exists(binder, ~f=List.mem(chain.unfolded, ~equal=Id.equal));
@@ -663,7 +677,9 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
 let wrap_exp =
     (~ctx: Ctx.t, ~ana: Typ.t, ~generalize: bool, ~chain: chain, e: Exp.t)
     : option((Exp.t, chain)) =>
-  switch (introduces(~ctx, e) ? expected_typfun(~ctx, ~ana, ~chain) : None) {
+  switch (
+    introduces(~ctx, ~ana, e) ? expected_typfun(~ctx, ~ana, ~chain) : None
+  ) {
   | Some((tp, _, extended)) =>
     Some((mk_typfun(~depth=chain.depth, TPat.tyvars_of(tp), e), extended))
   | None when generalize && is_unknown(ctx, ana) =>

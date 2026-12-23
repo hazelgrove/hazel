@@ -36,6 +36,10 @@ let rec in_order = (parts: list(string), text: string): bool =>
     }
   };
 
+/* Whether [info] is of a type that has an error. */
+let marked_type = (info: Info.t): bool =>
+  Sort.equal(Info.sort_of(info), Typ) && Info.is_error(info);
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -66,9 +70,15 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The inspector's view of [info]. */
-let view = (~globals: Web.Globals.t, info: Info.t): H.t =>
-  (
+/* The inspector's view of [info], which reports what is clicked in it to
+   [inject_global]. */
+let view_of = (~inject_global, info: Info.t): H.t => {
+  let globals =
+    Web.Globals.Model.{
+      ...init(~settings=Web.Settings.Model.init, ()),
+      inject_global,
+    };
+  H.unsafe_convert_exn(
     switch (info) {
     | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
@@ -97,23 +107,24 @@ let view = (~globals: Web.Globals.t, info: Info.t): H.t =>
     | InfoMPat(_)
     | Secondary(_) =>
       fail("only the inspector's expression and type views are tested")
-    }
-  )
-  |> H.unsafe_convert_exn;
+    },
+  );
+};
 
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. */
 let inspect = (info: Info.t): list(token) => {
   let injected = ref([]);
-  let globals =
-    Web.Globals.Model.{
-      ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
-    };
+  let view =
+    view_of(
+      ~inject_global=
+        action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      info,
+    );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -163,7 +174,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, view(~globals, info));
+  go(~jumps_to=None, view);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -208,6 +219,76 @@ let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo =
 let tests = (
   "CursorInspector",
   [
+    test_case(
+      "a part of an ascribed type that does not fit shows both types",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"),
+            ~f=marked_type,
+          );
+        check(
+          list(string),
+          "the types shown",
+          ["String", "Int"],
+          inspect(marked)
+          |> List.map(~f=t => t.text)
+          |> List.filter(~f=t =>
+               String.equal(t, "String") || String.equal(t, "Int")
+             ),
+        );
+      },
+    ),
+    test_case(
+      "an ascribed tuple type of the wrong size says so in words",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"),
+            ~f=marked_type,
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(
+            shown,
+            ~substring="Expecting a tuple of 2 elements but got 3 elements",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a tuple of the wrong size is counted with its repeated labels",
+      `Quick,
+      () => {
+        let message = "Expecting a tuple of 3 elements but got 2 elements";
+        let tuple =
+          find(infos("let x : (Int, Int, Int) = (a=1, a=2) in x"), ~f=info =>
+            String.equal(
+              message,
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          );
+        let shown =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, tuple));
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=message),
+        );
+      },
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
@@ -935,6 +1016,42 @@ let tests = (
         },
       )
     ),
+    test_case("the variable of a `rec` shows the kind of the type", `Quick, () =>
+      List.iter(
+        [
+          ("type T = rec R -> + Z + S(R) in ?", TypKind.Type),
+          (
+            "type T = rec R -> abs a, b -> + Z + S(R(b, a)) in ?",
+            TypKind.of_param_count(2),
+          ),
+        ],
+        ~f=((src, expected)) => {
+          let kinds =
+            List.filter_map(infos(src), ~f=info =>
+              switch (info) {
+              | InfoTPat({
+                  message: Some(TPatOk(TypeParameter({ name: "R", kind }))),
+                  _,
+                }) =>
+                Some(kind)
+              | InfoTyp({ user_term: { term: Var(x), _ }, typ_kind, _ })
+                  when String.equal(TyVar.written(x), "R") =>
+                Some(typ_kind)
+              /* Only the binder `R` and its use are sought. */
+              | _ => None
+              }
+            );
+          check(
+            list(
+              testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal),
+            ),
+            src,
+            [expected, expected],
+            kinds,
+          );
+        },
+      )
+    ),
     test_case(
       "a module's type shows with its type function applied",
       `Quick,
@@ -966,9 +1083,10 @@ let tests = (
       () => {
         let shows = (example, src) => {
           let info = find(infos(src), ~f=Info.is_error);
-          let globals =
-            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-          let text = H.inner_text(view(~globals, info));
+          let text =
+            H.inner_text(
+              view_of(~inject_global=_ => Ui_effect.Ignore, info),
+            );
           check(bool, src ++ ": " ++ text, true, in_order([example], text));
         };
         shows("T(Int)", "type F(a) = [a] in let x : F = ? in x");
@@ -976,6 +1094,34 @@ let tests = (
         shows(
           "T(Int)(Int, Int)",
           "type F = abs a -> abs b, c -> (a, b, c) in let x : F = ? in x",
+        );
+      },
+    ),
+    test_case(
+      "a signature's type is not taken for a type parameter",
+      `Quick,
+      () => {
+        let names = src =>
+          List.filter_map(infos(src), ~f=info =>
+            switch (info) {
+            | InfoTPat({ user_term: { term: Var(name), _ }, _ }) =>
+              Some((TyVar.written(name), Info.cls_label(info)))
+            /* Only the names bound are sought. */
+            | _ => None
+            }
+          );
+        check(
+          list(pair(string, string)),
+          "T and its parameter",
+          [("T", "Type alias"), ("a", "Type parameter")],
+          names("let x : { type T(a) = [a]; let v : Int } = ? in x")
+          |> List.sort(~compare=Poly.compare),
+        );
+        check(
+          list(pair(string, string)),
+          "T",
+          [("T", "Type alias")],
+          names("let x : { type T = Int; let v : Int } = ? in x"),
         );
       },
     ),

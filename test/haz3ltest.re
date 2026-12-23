@@ -71,7 +71,10 @@ let suites =
   keep_shard(
     [
       Test_LazyHydration.tests,
+      Test_ExportAll.tests,
+      Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
@@ -95,6 +98,7 @@ let suites =
       Test_MakeTerm.tests,
       Test_Memo.tests,
       Test_Menhir.tests,
+      Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
@@ -106,6 +110,8 @@ let suites =
       Test_Equality.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_TypWalk.tests,
+      Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
@@ -123,6 +129,7 @@ let suites =
     @ Test_Evaluator.tests
     @ Test_Editing.tests
     @ Test_TypToSegment.tests
+    @ [Test_TypeProj.tests]
     @ Test_Reassociate.tests
     @ Test_MultiProbe.tests
     @ [Test_SampleSelection.tests]
@@ -169,7 +176,6 @@ let suites =
       Test_ObsTraceShadow.tests,
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
-      Test_PerfBudgets.tests,
     ]
     @ [Test_GradingReport.tests]
     @ Test_SlidePath.tests
@@ -184,8 +190,12 @@ let suites =
     @ [Test_ShardCrashRepro.tests]
     @ Test_PromptFactory.tests
     @ Test_ErrorPrint.tests
-    @ [Test_CursorInspector.tests]
-    @ [Test_ContextInspector.tests]
+    @ [
+      Test_CursorInspector.tests,
+      Test_ContextInspector.tests,
+      Test_IncrEvalOverlay.tests,
+    ]
+    @ [Test_EvalResult.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests

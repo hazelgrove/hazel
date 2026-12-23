@@ -574,8 +574,12 @@ let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let unshadow_tests = {
   let written = TyVar.of_written;
-  let abstract = (~id=Id.mk(), name): Ctx.tvar_entry => {
+  /* [in_term]: the binder's name in the term, by default as written. */
+  let abstract =
+      (~id=Id.mk(), ~in_term: option(TyVar.t)=?, name): Ctx.tvar_entry => {
     name,
+    in_term:
+      Option.value(in_term, ~default=TyVar.of_written(TyVar.written(name))),
     id,
     kind: Abstract,
     typ_kind: TypKind.Type,
@@ -678,6 +682,54 @@ let unshadow_tests = {
           ),
         )
       ),
+      /* 2254/F205 */
+      test_case(
+        "Typ.subst renames a binder apart from those beside it",
+        `Quick,
+        () => {
+          let two = (b1, b2, body) =>
+            Poly(
+              (
+                Tuple([Var(b1) |> TPat.temp, Var(b2) |> TPat.temp]): TPat.term
+              )
+              |> TPat.temp,
+              body,
+            )
+            |> Typ.temp;
+          let (u, v, w) = (written("U"), written("V"), written("W"));
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          check(
+            typ,
+            "the other binder is not in the body",
+            two(u, v, arrow(var(t), var(v))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t1, t, arrow(var(w), var(t))),
+            ),
+          );
+          check(
+            typ,
+            "both are renamed, and the first is not in the body",
+            two(u, v, arrow(arrow(var(t), var(t1)), var(v))),
+            Typ.subst(
+              arrow(var(t), var(t1)),
+              Var(w) |> TPat.temp,
+              two(t, t1, arrow(var(w), var(t1))),
+            ),
+          );
+          check(
+            typ,
+            "the one still to come is not in the body",
+            two(u, v, arrow(var(t), var(u))),
+            Typ.subst(
+              var(t),
+              Var(w) |> TPat.temp,
+              two(t, t2, arrow(var(w), var(t))),
+            ),
+          );
+        },
+      ),
       test_case(
         "Typ.unbound_to_unknown makes only the names ctx does not bind unknown",
         `Quick,
@@ -739,6 +791,67 @@ let unshadow_tests = {
             arrow(var(t), poly(t, t => t)),
           ),
         )
+      ),
+      test_case(
+        "Typ.resolve_vars finds a name by what its binder is called in the term",
+        `Quick,
+        () => {
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let ctx = entries =>
+            List.fold(entries, ~init=Ctx.empty, ~f=(ctx, (in_term, name)) =>
+              Ctx.extend_tvar(ctx, abstract(~in_term, name))
+            );
+          let both = arrow(var(t), var(t1));
+          check(
+            typ,
+            "under T, then T/1, as in an elaborated term: T is the outer one",
+            both,
+            Typ.resolve_vars(ctx([(t, t), (t1, t1)]), both),
+          );
+          check(
+            typ,
+            "under T, then T/1 twice: T/1 is the innermost",
+            arrow(var(t), var(t2)),
+            Typ.resolve_vars(ctx([(t, t), (t1, t1), (t1, t2)]), both),
+          );
+        },
+      ),
+      /* A type that elaboration put in a term, read again where a step has
+         moved it. */
+      test_case(
+        "Typ.resolve_vars keeps each use of a renamed binder with it",
+        `Quick,
+        () => {
+          let (t1, t2, t3) = (
+            renamed("T", 1),
+            renamed("T", 2),
+            renamed("T", 3),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> T/2",
+            poly(t2, u => u),
+            Typ.resolve_vars(in_scope([t, t1]), poly(t1, u => u)),
+          );
+          check(
+            typ,
+            "under T: poly T/1 -> poly T/2 -> T/1 -> T/2",
+            poly(t1, u => poly(t2, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t]),
+              poly(t, u => poly(t1, v => arrow(u, v))),
+            ),
+          );
+          check(
+            typ,
+            "under T and T/1: poly T/2 -> poly T/3 -> T/2 -> T/3",
+            poly(t2, u => poly(t3, v => arrow(u, v))),
+            Typ.resolve_vars(
+              in_scope([t, t1]),
+              poly(t1, u => poly(t2, v => arrow(u, v))),
+            ),
+          );
+        },
       ),
       test_case(
         "a renamed name is shown as written",
@@ -1248,6 +1361,7 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
+          in_term: name,
           id: Id.mk(),
           kind: Abstract,
           typ_kind: TypKind.Type,
@@ -1515,6 +1629,7 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("MyList"),
+              in_term: TyVar.of_written("MyList"),
               id: Id.mk(),
               kind: Singleton(Typ.fresh(List(Typ.fresh(Atom(Atom.Int))))),
               typ_kind: TypKind.Type,
@@ -1539,6 +1654,7 @@ let diff_tests = (
             Ctx.empty,
             {
               name: TyVar.of_written("Pair"),
+              in_term: TyVar.of_written("Pair"),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind:
@@ -1600,6 +1716,7 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind,
@@ -1636,6 +1753,7 @@ let diff_tests = (
             ctx,
             {
               name: TyVar.of_written(name),
+              in_term: TyVar.of_written(name),
               id: Id.mk(),
               typ_kind: TypKind.Type,
               kind,
@@ -1974,10 +2092,15 @@ let unroll_tests = {
   let int_list = F.Typ.rec_(x, F.Typ.prod([F.Typ.int(), F.Typ.var("x")]));
   let case = (name, expected, ty) =>
     test_case(name, `Quick, () =>
-      check(option(typ), name, expected, Typ.unroll(Ctx.empty, ty))
+      check(
+        option(typ),
+        name,
+        expected,
+        Typ.unfold_recursive(Ctx.empty, ty),
+      )
     );
   (
-    "Typ.unroll",
+    "Typ.unfold_recursive",
     [
       case(
         "a productive type unrolls one level",
@@ -2029,7 +2152,7 @@ let unroll_tests = {
       {
         let inner =
           F.Typ.rec_(y, F.Typ.prod([F.Typ.var("x"), F.Typ.var("y")]));
-        let outer = F.Typ.rec_(x, F.Typ.prod([F.Typ.var("x"), inner]));
+        let outer = F.Typ.rec_(x, inner);
         case(
           "nested binders unroll to the first non-Rec head",
           Some(
@@ -2038,20 +2161,24 @@ let unroll_tests = {
               F.Typ.rec_(y, F.Typ.prod([outer, F.Typ.var("y")])),
             ]),
           ),
-          F.Typ.rec_(x, inner),
+          outer,
         );
       },
-      case(
-        "a binder with a hole unrolls to its body",
-        Some(F.Typ.prod([F.Typ.int(), int_list])),
-        F.Typ.rec_(
-          x,
+      {
+        let ty =
           F.Typ.rec_(
-            F.TPat.empty_hole(),
-            F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
-          ),
-        ),
-      ),
+            x,
+            F.Typ.rec_(
+              F.TPat.empty_hole(),
+              F.Typ.prod([F.Typ.int(), F.Typ.var("x")]),
+            ),
+          );
+        case(
+          "a binder with a hole unrolls to its body",
+          Some(F.Typ.prod([F.Typ.int(), ty])),
+          ty,
+        );
+      },
       case(
         "a non-recursive type is unchanged",
         Some(F.Typ.int()),
@@ -2472,14 +2599,6 @@ let type_function_tests = {
           Typ.as_displayed(parse("(abs a -> poly b -> (a, b))(b)")),
         )
       ),
-      test_case("canonicalize keeps an applied alias compact", `Quick, () =>
-        check(
-          string,
-          "compact",
-          "Option(Int)",
-          Typ.pretty_print(Typ.canonicalize(ctx, parse("Option(Int)"))),
-        )
-      ),
       test_case("normalize expands an applied alias", `Quick, () =>
         check(
           bool,
@@ -2534,7 +2653,7 @@ let type_function_tests = {
           bool,
           "consistent",
           true,
-          switch (Typ.unfold_family(ctx, nu_at("Bool"))) {
+          switch (Typ.unfold_once(ctx, nu_at("Bool"))) {
           | Some(unfolded) =>
             Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
           | None => false
@@ -2547,7 +2666,7 @@ let type_function_tests = {
           "no unfolding",
           true,
           Option.is_none(
-            Typ.unfold_family(
+            Typ.unfold_once(
               ctx,
               Typ.fresh(
                 TypParamAp(

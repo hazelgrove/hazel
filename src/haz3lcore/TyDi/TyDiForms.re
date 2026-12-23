@@ -123,11 +123,14 @@ module Typ = {
   /* Consumers ignore Unknown provenance (is_consistent); normalize
    * for stable, deterministic table entries */
   let normalize_unknowns: Typ.t => Typ.t =
-    Typ.map_term(~f_typ=(continue, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Unknown(_) => Typ.temp(Unknown(Internal))
-      | _ => continue(ty)
-      }
+    Typ.map_term(
+      ~f_typ=
+        TypWalk.once((continue, ty) =>
+          switch (Typ.term_of(ty)) {
+          | Unknown(_) => Typ.temp(Unknown(Internal))
+          | _ => continue(ty)
+          }
+        ),
     );
 
   let derive_self_ty = (token: Token.t): option(Typ.t) =>

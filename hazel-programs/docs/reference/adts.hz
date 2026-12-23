@@ -226,6 +226,17 @@ type Tree2 = abs a -> rec T ->
   + Node(T, a, T) in
 let tr2 : Tree2(Int) = tr in # no error, Tree(Int) == Tree2(Int) #
 
+# The recursive type function itself can be written with rec, too. #
+# R is then a type function, like T, so its recursive use is R(a) #
+type T(a) =
+  + Leaf
+  + Branch(T(a)) in
+type T' = rec R -> abs a ->
+  + Leaf
+  + Branch(R(a)) in
+let b : T(Int) = Branch(Branch(Leaf)) in
+let b' : T'(Int) = b in # no error, T(Int) == T'(Int) #
+
 # 14. Recursion can be non-uniform: the recursive use changes the argument #
 type NUList(a) =
   + Nil

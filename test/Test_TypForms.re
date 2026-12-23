@@ -143,6 +143,7 @@ let through_alias = (ty: Typ.t): (Ctx.t, Typ.t) => {
         ctx,
         {
           name: name(x),
+          in_term: name(x),
           id: Id.mk(),
           kind: Abstract,
           typ_kind,
@@ -275,7 +276,7 @@ let classification_tests = [
       check_holding(
         "has an unknown",
         ["unknown", "synswitch", "hole", "invalid"],
-        Typ.contains_unknown,
+        Typ.has_unknown,
       );
     },
   ),
@@ -399,13 +400,24 @@ let law_tests = [
       )
     )
   ),
+  test_case("a type that is its own head has nothing to unfold", `Quick, () =>
+    each((n, ty) =>
+      if (Typ.is_own_head(ty)) {
+        same(n ++ " whnf", ty, Typ.weak_head_normalize(ctx(), ty));
+        check(bool, n, false, Option.is_some(Typ.recursive_head(ty)));
+        switch (Typ.unfold_recursive(ctx(), ty)) {
+        | Some(head) => same(n ++ " unfold_recursive", ty, head)
+        | None => failf("%s is a loop", n)
+        };
+      }
+    )
+  ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
       let whnf = Typ.weak_head_normalize(ctx(), ty);
       same(n ++ " whnf", whnf, Typ.weak_head_normalize(ctx(), whnf));
       let normal = Typ.normalize(ctx(), ty);
       same(n ++ " normalize", normal, Typ.normalize(ctx(), normal));
-      ignore(Typ.canonicalize(ctx(), ty): Typ.t);
       ignore(Typ.desugar_sig(ctx(), ty): Typ.t);
       ignore(Typ.has_fun_up_to_aliases(ctx(), ty): bool);
       ignore(Typ.unfold_recursive(ctx(), ty): option(Typ.t));
@@ -415,7 +427,7 @@ let law_tests = [
         Typ.beta(t(TypParamAp(var("F"), hole())), ty): option(Typ.t),
       );
       ignore(Typ.unroll(ctx(), ty): option(Typ.t));
-      ignore(Typ.unfold_family(ctx(), ty): option(Typ.t));
+      ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
       ignore(Typ.recursive_head(ty): option(Typ.t));
       ignore(Typ.non_contractive(ctx(), ty): option(TPat.t));
     })
@@ -515,6 +527,24 @@ let ap = (f, args) =>
   };
 
 let constructor_tests = [
+  test_case(
+    "a recursive type keeps its name through a chain of others",
+    `Quick,
+    () => {
+      let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
+      let payload = (ctr, name) =>
+        switch (Typ.unfold_once(ctx_in(trees), var(name))) {
+        | Some({ term: Sum(sm), _ }) =>
+          Option.join(ConstructorMap.get_entry(ctr, sm))
+          |> Option.value_map(~default="none", ~f=Typ.pretty_print)
+        /* Each of these unfolds to its sum. */
+        | _ => "no sum"
+        };
+      check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
+      /* A name for the type itself is as good as its own: the first is kept. */
+      check(string, "a type's", "P", payload("S", "P"));
+    },
+  ),
   test_case(
     "a constructor takes its type arguments from the expected type",
     `Quick,
@@ -947,7 +977,7 @@ let menhir_tests = [
       open MenhirParser.AST;
       let shrunk = ty => List.length(standalone_typs(ty));
       check(int, "group", 2, shrunk(TypTuple([IntType, BoolType])));
-      check(int, "deferred slot", 0, shrunk(ExplicitNonlabel));
+      check(int, "deferred slot", 0, shrunk(ExplicitNonlabelType));
       check(int, "item", 1, shrunk(TupLabelType(LabelType("x"), IntType)));
       check(
         int,
@@ -1078,7 +1108,8 @@ let elaboration_tests = [
         bool,
         "swapped",
         true,
-        Exp.fast_equal(body(var("b"), var("a")), swapped),
+        /* Up to the name of the `typfun`'s binder, which may be renamed. */
+        Equality.semantic.exp(body(var("b"), var("a")), swapped),
       );
       let closed =
         DHExp.ty_subst_many(

@@ -25,8 +25,6 @@ open Grammar;
 
    This is structurally analogous to other sugar handlers in the statics
    pipeline:
-     - `autolabel_singleton_tuple` (in Statics.re) which lifts values into
-       singleton labeled tuples,
      - `ModuleExp(mp, def, body)` (in Statics.re) which expands to
        `Let(mpat_to_pat(mp), def, body)`,
      - `Typ.desugar_sig` which expands signature types.
@@ -143,7 +141,6 @@ let add_binder_infos =
       ...f_info,
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
-      elab_syn_ty: f_info.ana,
       syn_ty: f_info.ana,
     };
     let add_for = (pat, m) =>

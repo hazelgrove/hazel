@@ -61,6 +61,10 @@ let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
 let strip_projectors: t => t;
+/* What is under any Parens and Projector layers, and a function that puts
+   those layers back around a replacement. */
+let split_wrappers: t => (t, t => t);
+/* The first half of split_wrappers. */
 let strip_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
 let match_tup_label:
@@ -72,34 +76,8 @@ let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 let get_num_of_functions: t => option(int);
-let replace_all_ids:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    t
-  ) =>
-  t;
-let replace_all_ids_typ:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    Typ.t
-  ) =>
-  Typ.t;
+let replace_all_ids: t => t;
+let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
