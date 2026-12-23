@@ -104,12 +104,6 @@ let update = (info, action: ProbeProj.action, model): ProbeProj.M.model =>
     ProbeProj.M.action_of_sexp(ProbeProj.sexp_of_action(action)),
   );
 
-/* The drawer of a new probe with this height, or width. */
-let set_rows = (n: int): ProbeProj.action =>
-  ProbeProj.DrawerHeight.resize(ProbeProj.init_probe_model, n);
-let set_width = (n: int): ProbeProj.action =>
-  ProbeProj.DrawerWidth.resize(ProbeProj.init_probe_model, Probe, n);
-
 /* Choosing `View as <rid>` on the value. */
 let view_as = (rid: string, value: Exp.t): ProbeProj.action => {
   let r = RichProbeRegistry.find(rid) |> Option.value_exn;
@@ -437,9 +431,9 @@ let tests = (
           ProbeProj.DrawerHeight.cap(read(model)),
           drawer_rows(info, model),
         );
-        let dragged = model |> update(info, set_rows(25));
+        let dragged = model |> update(info, SetDrawerRows(25));
         check(int, "dragged taller", 25, drawer_rows(info, dragged));
-        let shrunk = model |> update(info, set_rows(8));
+        let shrunk = model |> update(info, SetDrawerRows(8));
         check(int, "dragged shorter", 8, drawer_rows(info, shrunk));
       },
     ),
@@ -975,28 +969,28 @@ let tests = (
           1,
           count(outline(folded), ".summary"),
         );
-        let narrow = same("narrower", [set_width(30)]);
+        let narrow = same("narrower", [SetDrawerWidth(30)]);
         check(
           bool,
           "narrower: differs",
           false,
           String.equal(html(initial), html(narrow)),
         );
-        let taller = same("dragged taller", [set_rows(25)]);
+        let taller = same("dragged taller", [SetDrawerRows(25)]);
         check(
           bool,
           "taller: more rows",
           true,
           rows(taller) > rows(initial),
         );
-        let shorter = same("dragged shorter", [set_rows(5)]);
+        let shorter = same("dragged shorter", [SetDrawerRows(5)]);
         check(bool, "shorter: within", true, rows(shorter) <= 5);
         /* opened by hand it passes the cap: whole, and the drawer scrolls,
            with the focus on it; else a preview, which doesn't */
         let opened =
           same(
             "opened by hand",
-            [set_rows(5), SetFold("", true), ShowItems("", 20)],
+            [SetDrawerRows(5), SetFold("", true), ShowItems("", 20)],
           );
         let focused = probe(~focus=1, [table(1), tall_text(20)]);
         let shows = (msg, info, ~scrolls, ~rows) => {
@@ -1204,9 +1198,9 @@ let tests = (
         };
         let (rows, first) = drag([151., 120., 90.]);
         check(
-          list(option(int)),
+          list(int),
           "a size for each move of a row or more",
-          [Some(12), Some(9)],
+          [12, 9],
           rows,
         );
         let (_, second) = drag([120.]);

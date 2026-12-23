@@ -153,7 +153,7 @@ type size =
   | Width(Haz3lcore.ProbeProj.DrawerWidth.owner);
 let resize = (m: History.Model.t, size, n: int): Haz3lcore.ProbeProj.action =>
   switch (size) {
-  | Rows => Haz3lcore.ProbeProj.DrawerHeight.resize(probe(m), n)
+  | Rows => SetDrawerRows(n)
   | Width(owner) =>
     Haz3lcore.ProbeProj.DrawerWidth.resize(probe(m), owner, n)
   };
@@ -1103,6 +1103,21 @@ let tests = (
         let back = drag(m2, Width(Sample(7)), [40, 50]);
         check(int, "a sample too", steps(m2), steps(back));
         check_sizes("without its own", sizes(m2), sizes(back));
+        /* back in two steps, so that Shift+Esc has nothing to do */
+        List.iter(
+          [(Rows, 12, 15), (Width(Probe), 84, 80)],
+          ~f=((size, n, usual)) => {
+            let back = drag(drag(m0, size, [n]), size, [usual]);
+            check(int, "two steps", steps(m0) + 2, steps(back));
+            check_sizes("no trace", (None, None, []), sizes(back));
+            check(
+              int,
+              "Shift+Esc",
+              steps(back),
+              steps(shift_escape(back)),
+            );
+          },
+        );
         /* two moves before a render: the second acts on the model from before
            the first */
         let id = Haz3lcore.Id.mk();

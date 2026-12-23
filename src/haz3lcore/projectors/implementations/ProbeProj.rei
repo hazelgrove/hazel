@@ -33,10 +33,10 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  /* the drawer's height, its width, and that of a sample by itself; None is
-     the default, and for a sample the drawer's */
-  | SetDrawerRows(option(int))
-  | SetDrawerWidth(option(int))
+  /* the drawer's height, its width, and that of a sample by itself, or None for
+     the drawer's */
+  | SetDrawerRows(int)
+  | SetDrawerWidth(int)
   | SetSampleWidth(int, option(int));
 type sample_display =
   | Inline
@@ -133,7 +133,7 @@ module DrawerWidth: {
   type owner =
     | Probe
     | Sample(int);
-  /* Sets this width: to what the model has, if it is this already. */
+  /* Sets this width; a sample that has it already keeps what it has. */
   let resize: (probe_model, owner, int) => action;
   /* What Shift+Left/Right does, by columns. */
   let step: (probe_model, Language.Sample.t, int) => action;
@@ -147,8 +147,6 @@ module DrawerHeight: {
   let max_rows: int;
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
-  /* Sets this height: to what the model has, if it is this already. */
-  let resize: (probe_model, int) => action;
   /* A drag of the drawer's bottom edge: the pointer's y when pressed, whether
      it has moved since, and the drawer's rows. */
   type drag = {

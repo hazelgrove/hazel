@@ -101,10 +101,10 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  /* the drawer's height, its width, and that of a sample by itself; None is
-     the default, and for a sample the drawer's */
-  | SetDrawerRows(option(int))
-  | SetDrawerWidth(option(int))
+  /* the drawer's height, its width, and that of a sample by itself, or None for
+     the drawer's */
+  | SetDrawerRows(int)
+  | SetDrawerWidth(int)
   | SetSampleWidth(int, option(int));
 
 type sample_display =
@@ -457,15 +457,17 @@ module DrawerWidth = {
   let of_sample = (model: probe_model, sample: Sample.t): int =>
     width(model, owner(model, sample));
 
-  /* Sets this width. If the model has it already, that is what the model has,
-     which for a sample can be that of the probe. */
+  /* Sets this width. A sample that has it already keeps what it has, which can
+     be that of the probe. */
   let resize = (model: probe_model, owner: owner, columns: int): action => {
     let columns = max(ValueOutline.min_width, columns);
-    let set = (old: option(int)) =>
-      columns == width(model, owner) ? old : Some(columns);
     switch (owner) {
-    | Probe => SetDrawerWidth(set(model.drawer_width))
-    | Sample(id) => SetSampleWidth(id, set(own(model, id)))
+    | Probe => SetDrawerWidth(columns)
+    | Sample(id) =>
+      SetSampleWidth(
+        id,
+        columns == width(model, owner) ? own(model, id) : Some(columns),
+      )
     };
   };
 
@@ -505,12 +507,6 @@ module DrawerHeight = {
 
   let cap = (model: probe_model): int =>
     Option.value(model.drawer_rows, ~default=max_rows);
-
-  /* Sets this height, as DrawerWidth.resize. */
-  let resize = (model: probe_model, rows: int): action => {
-    let rows = max(min_rows, rows);
-    SetDrawerRows(rows == cap(model) ? model.drawer_rows : Some(rows));
-  };
 
   /* A drag of the drawer's bottom edge. The height is where the pointer is in
      the drawer now, as pressing the edge can scroll the page under it. */
@@ -2764,13 +2760,11 @@ module DrawerEdge = {
      pointer and handles its moves itself, so that each render renews the
      handlers and `local` acts on the probe as it is now, not as it was when
      the edge was pressed. */
-  /* the drag in progress: its undo step, the model from before it, and where
-     it is; a pointerup lost outside the window leaves it here until the next
-     move */
-  let dragged = ref(None: option((Id.t, probe_model, DrawerHeight.drag)));
+  /* the drag in progress: its undo step, and where it is; a pointerup lost
+     outside the window leaves it here until the next move */
+  let dragged = ref(None: option((Id.t, DrawerHeight.drag)));
 
-  let view =
-      (~model: probe_model, ~focus: unit => Effect.t(unit), local): Node.t => {
+  let view = (~focus: unit => Effect.t(unit), local): Node.t => {
     let edge_and_drawer = (e: Js.t(Dom_html.pointerEvent)) => {
       open OptUtil.Syntax;
       let* edge = Js.Opt.to_option(e##.currentTarget);
@@ -2788,7 +2782,6 @@ module DrawerEdge = {
         dragged :=
           Some((
             Id.mk(),
-            model,
             {
               pressed: Js.to_float(e##.clientY),
               moved: false,
@@ -2803,7 +2796,7 @@ module DrawerEdge = {
     let move = (e: Js.t(Dom_html.pointerEvent)) => {
       let buttons: int = Js.Unsafe.get(e, "buttons");
       switch (dragged^, edge_and_drawer(e)) {
-      | (Some((step, start, before)), Some((_, box))) when buttons > 0 =>
+      | (Some((step, before)), Some((_, box))) when buttons > 0 =>
         let now =
           DrawerHeight.drag_to(
             before,
@@ -2811,12 +2804,10 @@ module DrawerEdge = {
             ~top=Js.to_float(box##.top),
             ~row_height=row_height(),
           );
-        dragged := Some((step, start, now));
+        dragged := Some((step, now));
         now.rows == before.rows
           ? Effect.Ignore
-          : DragStep.within(step, () =>
-              local(DrawerHeight.resize(start, now.rows))
-            );
+          : DragStep.within(step, () => local(SetDrawerRows(now.rows)));
       /* no button held: the pointerup was lost outside the window */
       | (Some(_), _) =>
         dragged := None;
@@ -2921,13 +2912,14 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
+    /* the usual size is None, so that one set back leaves no trace */
     | SetDrawerRows(rows) => {
         ...model,
-        drawer_rows: rows,
+        drawer_rows: rows == DrawerHeight.max_rows ? None : Some(rows),
       }
     | SetDrawerWidth(width) => {
         ...model,
-        drawer_width: width,
+        drawer_width: width == Settings.s^.drawer.width ? None : Some(width),
       }
     | SetSampleWidth(id, width) => {
         ...model,
@@ -3180,7 +3172,6 @@ module M: Projector = {
                   ~settings,
                 ),
                 DrawerEdge.view(
-                  ~model,
                   ~focus=() => parent(FocusById(info.id)),
                   local,
                 ),
