@@ -986,8 +986,8 @@ let insertion_tests = [
     ~acts=string_to_ltr_actions("(le=)") @ mv_l(3) @ [Insert("t")],
     ~goal={|(let¦?=?)|},
   ),
-  /* Both `(` and `let` are leading expanders. Even when an incomplete outer
-     form blocks a direct match, the rescan can reunite the inner shards. */
+  /* A retyped opener takes back its closer past the incomplete forms around
+     them. */
   test_reconnection(
     ~name="Retype a deleted ( under a let missing its in",
     ~acts=
@@ -1049,10 +1049,10 @@ let insertion_tests = [
     ~goal="let¦ a = f(x) ~ a",
     ~missing=["in"],
   ),
-  /* `=>` is also a leading expander (`e => t` in derivations), so it is
-     matched at the top of the missing-shard stack only. Typed left to right,
-     a rule's `=>` joins its `|` past a closed paren in the pattern, and stays
-     apart past an unclosed one. */
+  /* `=>` is also an operator by itself (`e => t` in derivations), so a rule
+     takes it only at the top of the missing-shard stack. Typed left to right,
+     it joins its `|` past a closed paren in the pattern, and stays apart past
+     an unclosed one. */
   test_case(
     "Type a case rule's => past a paren in its pattern",
     `Quick,
@@ -1092,8 +1092,9 @@ let insertion_tests = [
     ~goal="let a = (1 + test¦ 2 end) in a",
     ~missing=[],
   ),
-  /* Matched deeper than the top, the inner `(` would take back its `)`
-     without a rescan, leaving `in` cut off from the retyped `let`. */
+  /* Both closers wait here, the `)` before the `in`. If `let` did not take
+     back its `in` past the `)`, then `(` would take the `)` without a rescan,
+     and leave the `in` cut off. */
   test_reconnection(
     ~name="Retype a deleted let a = ( in one go",
     ~acts=
@@ -6609,6 +6610,172 @@ let shard_merge_tests = [
   ),
 ];
 
+/* Delete the opener before the caret and type it again. */
+let retype = (opener: string): list(Action.t) => [
+  Action.Destruct(Local(Left, ByToken)),
+  ...string_to_ltr_actions(opener),
+];
+
+/* A retyped opener takes back the closer that waits for it, though another
+ * delimiter is missing between the two or around them. */
+let retype_opener_tests = [
+  /* Read anew, these would be other forms where they stand, or none: `type`
+     that of an expression, with an `in`, and `poly` just a word. */
+  test_reconnection(
+    ~name="Retype a module's type past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ type T = Int }")
+      @ [backspace, backspace]
+      @ mv_r(6)
+      @ retype("type"),
+    ~goal="{ let x = (1 ~type¦ T = Int }",
+    ~missing=[")"],
+  ),
+  test_reconnection(
+    ~name="Retype a module's module past an unclosed paren",
+    ~acts=
+      mk("{ let x = (1);¦ module M = {} }")
+      @ [backspace, backspace]
+      @ mv_r(8)
+      @ retype("module"),
+    ~goal="{ let x = (1~ module¦ M = {} }",
+    ~missing=[")"],
+  ),
+  test_reconnection(
+    ~name="Retype poly in a type missing its =",
+    ~acts=
+      mk("type T =¦ poly A -> A") @ [backspace] @ mv_r(6) @ retype("poly"),
+    ~goal="type T ~ poly¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype rec in a type missing its =",
+    ~acts=
+      mk("type T =¦ rec A -> A") @ [backspace] @ mv_r(5) @ retype("rec"),
+    ~goal="type T ~ rec¦ A -> A",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype proof_of in a type missing its =",
+    ~acts=
+      mk("type T =¦ proof_of 1 end")
+      @ [backspace]
+      @ mv_r(10)
+      @ retype("proof_of"),
+    ~goal="type T ~ proof_of¦ 1 end",
+    ~missing=["=", "in"],
+  ),
+  test_reconnection(
+    ~name="Retype a rule's | past an unclosed paren, its case gone",
+    ~acts=
+      mk("case¦ 1 | a => (1 | b => 2 end")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_r(14)
+      @ retype("|"),
+    ~goal=" 1 | a => (1 |¦ b => 2 end",
+    ~missing=[")", "case"],
+  ),
+  /* A closer without its opener stands between the two. */
+  test_reconnection(
+    ~name="Retype a ( past an unopened ]",
+    ~acts=mk("(¦1 + 2] + 3)") @ retype("("),
+    ~goal="(¦1 + 2] + 3)",
+    ~missing=["["],
+  ),
+  test_reconnection(
+    ~name="Retype a [ past an unopened )",
+    ~acts=mk("[¦1 + 2) + 3]") @ retype("["),
+    ~goal="[¦1 + 2) + 3]",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype test past an unopened )",
+    ~acts=mk("test¦ 1) end") @ retype("test"),
+    ~goal="test¦ 1) end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened )",
+    ~acts=mk("if¦ a) then 1 else 2") @ retype("if"),
+    ~goal="if¦ a) then 1 else 2",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype fun past an unopened )",
+    ~acts=mk("fun¦ x) -> 1") @ retype("fun"),
+    ~goal="fun¦ x) -> 1",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype case past an unopened )",
+    ~acts=mk("case¦ x) | 1 => 1 end") @ retype("case"),
+    ~goal="case¦ x) | 1 => 1 end",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype let past an unopened )",
+    ~acts=mk("let¦ a) = 1 in a") @ retype("let"),
+    ~goal="let¦ a) = 1 in a",
+    ~missing=["("],
+  ),
+  test_reconnection(
+    ~name="Retype if past an unopened ) between its then and else",
+    ~acts=mk("let a = if¦ true then 1) else 2") @ retype("if"),
+    ~goal="let a = if¦ true then 1) else 2",
+    ~missing=["in", "("],
+  ),
+  /* And here an opener without its closer, in a `let` without its `in`. */
+  test_reconnection(
+    ~name="Retype a ( past an unclosed [",
+    ~acts=
+      mk("let a = (1 + [2) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(8)
+      @ retype("("),
+    ~goal="let a = (¦1 + [2) ~ a",
+    ~missing=["in", "]"],
+  ),
+  test_reconnection(
+    ~name="Retype a ( past a let missing its in",
+    ~acts=
+      mk("let a = (let b = 1) in¦ a")
+      @ [Destruct(Local(Left, ByToken))]
+      @ mv_l(11)
+      @ retype("("),
+    ~goal="let a = (¦let b = 1) ~ a",
+    ~missing=["in", "in"],
+  ),
+  /* The form is the same one as before, with its id and so its probe. */
+  probe_survives(
+    "Probe survives retyping a call's ( in a let being typed",
+    ~start="let a = f(x)¦",
+    ~edit=mv_l(2) @ retype("("),
+    ~expected="let a = ⟦f(x)⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping a call's ( in a let whose in is gone",
+    ~start="let a = f(x)¦ in a",
+    ~edit=
+      mv_r(3)
+      @ [Action.Destruct(Local(Left, ByToken))]
+      @ mv_l(3)
+      @ retype("("),
+    ~expected="let a = ⟦f(x)⟧ ⧖ a",
+  ),
+  probe_survives(
+    "Probe survives retyping a list's [ in a let being typed",
+    ~start="let a = [1, 2]¦",
+    ~edit=mv_l(5) @ retype("["),
+    ~expected="let a = ⟦[1, 2]⟧",
+  ),
+  probe_survives(
+    "Probe survives retyping an if in a let being typed",
+    ~start="let a = if¦ true then 1 else 2",
+    ~edit=retype("if"),
+    ~expected="let a = ⟦if true then 1 else 2⟧",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -6701,4 +6868,5 @@ let tests = [
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
   ("Editing.ShardMerge", shard_merge_tests),
+  ("Editing.RetypeOpener", retype_opener_tests),
 ];

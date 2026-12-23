@@ -886,19 +886,23 @@ let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
 let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
-  let matches = t => Tile.effective_label(t) == [tok];
-  if (Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok)) {
-    /* These tokens can also be a missing shard deeper in the stack (`test`
-       in `hint … test … end`, the `->` of several forms), so they complete
-       an incomplete tile only at the top of the stack and otherwise start
-       their own. A retyped opener (`(`, `let`) that starts its own is then
-       reunited with its old closer by Reassociate, whose rescan can also
-       rejoin the forms around it, unless a form between the two is still
-       incomplete. */
-    missing_shards_hd(z) |> Option.filter(~f=matches);
-  } else {
-    List.find(local_missing_shards(z), ~f=matches);
-  };
+  /* These tokens can also start a form or stand alone: the `test` of
+     `hint … test … end`, the `->` of several forms. As a later delimiter of a
+     form they complete only the one on top of the stack, and otherwise start
+     their own.
+
+     That holds for a later delimiter only. A new opener starts where it
+     stands, whatever is unfinished before it. But a closer that waits for its
+     opener belongs to the last one open, so a retyped opener takes it back
+     past whatever else is missing. */
+  let can_start =
+    Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok);
+  local_missing_shards(z)
+  |> List.findi(~f=(depth, t) =>
+       Tile.effective_label(t) == [tok]
+       && (depth == 0 || Tile.l_shard(t) == 0 || !can_start)
+     )
+  |> Option.map(~f=snd);
 };
 
 let insert_segment = (z: t, seg: Segment.t, ~root): t =>
