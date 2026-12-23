@@ -339,6 +339,32 @@ let soundness = (~stops=false, src: string): verdict => {
   };
 };
 
+/* Which arms of its case are marked Redundant */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let redundant = ref([]);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (Exp.term_of(e)) {
+          | Match(_, rules) =>
+            redundant :=
+              List.map(rules, ~f=((p, _)) =>
+                switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+                | Some(info) =>
+                  List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+                | None => false
+                }
+              )
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    );
+  redundant^;
+};
+
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   let src =
@@ -356,34 +382,15 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   if (has_errors(map)) {
     SaysNothing;
   } else {
-    let redundant = ref([]);
-    let _: Exp.t =
-      Exp.map_term(
-        ~f_exp=
-          (continue, e) => {
-            switch (Exp.term_of(e)) {
-            | Match(_, rules) =>
-              redundant :=
-                List.map(rules, ~f=((p, _)) =>
-                  switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
-                  | Some(info) =>
-                    List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
-                  | None => false
-                  }
-                )
-            | _ => ()
-            };
-            continue(e);
-          },
-        exp,
-      );
     let result = evaluate(elab);
     let runs = i =>
       switch (Exp.strip_wrappers(result).term) {
       | Atom(Int(n)) => Bigint.equal(n, Bigint.of_int(i))
       | _ => false
       };
-    switch (List.findi(redundant^, ~f=(i, marked) => marked && runs(i))) {
+    switch (
+      List.findi(marked_arms(map, exp), ~f=(i, marked) => marked && runs(i))
+    ) {
     | Some((i, _)) =>
       Fails(
         Printf.sprintf("`%s` marks arm %d Redundant, and runs it", src, i),
@@ -3013,6 +3020,56 @@ let tests = (
     ),
     holds("A wildcard after labeled entries is not redundant", () =>
       coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(?, ?)")
+    ),
+    /* The first is what seed 101 of the law found: its last rule was marked, as if
+       the first two had no labels, and ran. */
+    test_case(
+      "A rule whose labels may not be the value's makes none redundant",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (["(b=p, q)", "(p, b=q)", "_"], "(?, ?)", []),
+          (["(p, b=q)", "(b=p, q)", "_"], "(?, ?)", []),
+          (["(a=p, b=q)", "(c=p, d=q)", "_"], "(?, ?)", []),
+          (
+            ["(b=p, q, r)", "(p, b=q, r)", "(p, q, b=r)", "_"],
+            "(?, ?, ?)",
+            [],
+          ),
+          (["(b=p, q)", "(p, b=q)", "_"], "?", []),
+          (["(b=p, q)", "(p, q)", "_"], "(?, ?)", [2]),
+          (["(p, q)", "(b=p, q)", "_"], "(?, ?)", [1, 2]),
+          (["(b=p, q)", "(p, b=q)", "_"], "(b=Int, Int)", [1, 2]),
+        ],
+        ~f=((arms, ty, expected)) => {
+          let src =
+            "fun (x : "
+            ++ ty
+            ++ ") -> case x"
+            ++ String.concat(
+                 List.map(arms, ~f=arm => " | " ++ arm ++ " => 0"),
+               )
+            ++ " end";
+          let exp = parse_exp(src);
+          check(
+            list(int),
+            src,
+            expected,
+            marked_arms(fst(statics(exp)), exp)
+            |> List.filter_mapi(~f=(i, marked) => marked ? Some(i) : None),
+          );
+          List.iter(
+            ["(1, 1)", "(1, b=2)", "(b=1, 2)", "(a=1, c=2)", "(1, 2, b=3)"],
+            ~f=arg =>
+            switch (coverage(arms, arg, ty)) {
+            | Holds
+            | SaysNothing => ()
+            | Fails(message) => fail(message)
+            }
+          );
+        },
+      )
     ),
     /* 2782/F144: these had no cast */
     test_case(

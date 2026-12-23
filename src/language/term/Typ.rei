@@ -93,6 +93,7 @@ let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
 /* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */
 let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
+let is_closed: TupleEntry.t(t) => bool;
 
 /* Whether two product entries' labels agree, or may once their label holes
    are filled (TupleEntry.line_up) */
