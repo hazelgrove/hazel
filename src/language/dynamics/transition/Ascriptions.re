@@ -78,30 +78,50 @@ let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
    `([] : [Int]) : [?]` is a list of `?`, and `[] : [Int]` is not. A `?` leaves
    a list as it is. A function's argument goes through the casts the other way
    round. The two types are consistent. Where the answer is not plain it is
-   yes: casts taken one by one are always right. */
-let rec overrides = (~first: Typ.t, ~last: Typ.t): bool =>
+   yes: casts taken one by one are always right. `seen` holds the pairs being
+   compared through an unrolling on the way here. */
+let rec overrides_past =
+        (seen: list((Typ.t, Typ.t)), ~first: Typ.t, ~last: Typ.t): bool =>
   !Typ.fast_equal(first, last)
-  && (
+  && {
+    let parts = overrides_past(seen);
+    /* One of the two is recursive. At a pair in `seen` they only repeat, as in
+       Typ.meet. */
+    let through_unrolling = () =>
+      !
+        List.exists(seen, ~f=((first', last')) =>
+          Typ.fast_equal(first', first) && Typ.fast_equal(last', last)
+        )
+      && (
+        switch (Typ.unroll(first), Typ.unroll(last)) {
+        | (Some(first'), Some(last')) =>
+          overrides_past(
+            [(first, last), ...seen],
+            ~first=first',
+            ~last=last',
+          )
+        | (None, _)
+        | (_, None) => true
+        }
+      );
     switch (Typ.term_of(first), Typ.term_of(last)) {
     | (Unknown(_), _)
     | (_, Unknown(_)) => false
     | (List(a), List(b)) =>
-      !Typ.is_more_precise(Ctx.empty, b, a) || overrides(~first=a, ~last=b)
+      !Typ.is_more_precise(Ctx.empty, b, a) || parts(~first=a, ~last=b)
     | (Arrow(a1, r1), Arrow(a2, r2)) =>
-      overrides(~first=a2, ~last=a1) || overrides(~first=r1, ~last=r2)
+      parts(~first=a2, ~last=a1) || parts(~first=r1, ~last=r2)
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-      List.exists2_exn(tys1, tys2, ~f=(first, last) =>
-        overrides(~first, ~last)
-      )
+      List.exists2_exn(tys1, tys2, ~f=(first, last) => parts(~first, ~last))
     | (TupLabel(_, first), TupLabel(_, last))
     | (Rec(_, first), Rec(_, last))
-    | (Poly(_, first), Poly(_, last)) => overrides(~first, ~last)
+    | (Poly(_, first), Poly(_, last)) => parts(~first, ~last)
     | (Sum(m1), Sum(m2)) =>
       List.exists(m1, ~f=entry =>
         switch (entry) {
         | ConstructorMap.Variant(name, _, Some(first)) =>
           switch (ConstructorMap.get_entry(name, m2)) {
-          | Some(Some(last)) => overrides(~first, ~last)
+          | Some(Some(last)) => parts(~first, ~last)
           | Some(None)
           | None => false
           }
@@ -110,16 +130,15 @@ let rec overrides = (~first: Typ.t, ~last: Typ.t): bool =>
         }
       )
     /* Consistent, so a recursive type's unrolling has the other's form. */
-    | (Rec(_), _) =>
-      Option.for_all(Typ.unroll(first), ~f=first => overrides(~first, ~last))
-    | (_, Rec(_)) =>
-      Option.for_all(Typ.unroll(last), ~f=last => overrides(~first, ~last))
+    | (Rec(_), _)
+    | (_, Rec(_)) => through_unrolling()
     /* Bound by the two types' binders, or equal: neither holds a list. */
     | (Var(_), Var(_))
     | (Atom(_), Atom(_)) => false
     | _ => true
-    }
-  );
+    };
+  };
+let overrides = overrides_past([]);
 
 /* The meet of two casts in a row. A self-loop has none. */
 let meet_of_casts = (t1: Typ.t, t2: Typ.t): option(Typ.t) =>
