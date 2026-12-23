@@ -1,0 +1,4 @@
+type F(a) = + N + C(poly p -> + N + C(poly q -> F(p))) in
+let f : F(Int) -> Int = fun x -> 1 in
+let x : + N + C(poly p -> F(Bool)) = N in
+f(x)

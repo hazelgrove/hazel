@@ -1,0 +1,4 @@
+type F(a) = [poly p -> [poly q -> F(Int)]] in
+let x : F(Int) = [] in
+let y : [poly p -> F(Int)] = x in
+1

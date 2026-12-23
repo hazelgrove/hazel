@@ -1,0 +1,5 @@
+type F(a) = + N + C(a.y) in
+type T = F((x=Bool, y=Int)) in
+let v : T = C(1) in
+let f : ? -> T = fun x -> x in
+case f(C(true)) | C(b) => b + 1 | N => 0 end

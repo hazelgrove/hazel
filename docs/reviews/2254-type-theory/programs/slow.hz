@@ -1,0 +1,6 @@
+type F = (rec F -> (abs a, b -> (+ N + C(((F(a, b), a), (rec G -> (abs a, b -> (+ N + C(((F(a, b), ?), (rec H -> (abs a, b -> (+ N + C(((H(a, b), a), G(b, a))))))(b, a))))))(?, a)))))) in
+type G = (rec G -> (abs a, b -> (+ N + C((((rec F -> (abs a, b -> (+ N + C(((F(a, b), a), G(?, a))))))(a, b), ?), (rec H -> (abs a, b -> (+ N + C(((H(a, b), a), G(b, a))))))(b, a)))))) in
+type H = (rec H -> (abs a, b -> (+ N + C(((H(a, b), a), (rec G -> (abs a, b -> (+ N + C((((rec F -> (abs a, b -> (+ N + C(((F(a, b), a), G(?, a))))))(a, b), ?), H(b, a))))))(b, a)))))) in
+let x : G(H(?, Int), F(Int, ?)) = N in
+let y : F(H(Int, Int), H(Int, ?)) = x in
+1

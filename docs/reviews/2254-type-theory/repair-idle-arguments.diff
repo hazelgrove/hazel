@@ -1,0 +1,70 @@
+--- /home/cyrus/.local/share/stevedore/worktrees/j6899-g1/src/language/term/Typ.re	2026-12-23 15:12:16.991854994 +0000
++++ ../fixed/src/language/term/Typ.re	2026-12-23 15:38:58.891862948 +0000
+@@ -4021,6 +4021,35 @@
+     | None => usage(ctx, fn)
+     };
+ 
++  /* [ty] with `?` for each argument that does not matter, wherever a recursive
++     function is applied in it: types that differ there only are the same. */
++  let cleaned = TypWalk.visits();
++  let rec without_idle = (ty: t): t =>
++    TypWalk.visit(cleaned, ty, () => clean(ty))
++  and clean = (ty: t): t =>
++    switch (recursive_spine(ty)) {
++    | Some({ head, args: [_, ..._] as args, _ }) =>
++      let used = usage(head);
++      let (_, args) =
++        List.fold_map(
++          args,
++          ~init=0,
++          ~f=(i, arg) => {
++            let slots = TypDeferral.slots(arg);
++            let slots' =
++              List.mapi(slots, ~f=(j, slot) =>
++                parameter_matters(used, i + j)
++                  ? without_idle(slot) : Unknown(Internal) |> temp
++              );
++            (i + List.length(slots), argument_group(slots'));
++          },
++        );
++      List.fold(args, ~init=without_idle(head), ~f=(fn, arg) =>
++        TypParamAp(fn, arg) |> temp
++      );
++    | Some({ args: [], _ })
++    | None => TypWalk.map_parts(without_idle, ty)
++    };
+   /* A pair with a recursive type in it. */
+   let call_of = (ty: t): option(call) => {
+     let+ { head, args, _ } = recursive_spine(ty);
+@@ -4044,17 +4073,19 @@
+       at:
+         List.fold(args, ~init=head, ~f=(fn, arg) =>
+           TypParamAp(fn, arg) |> temp
+-        ),
++        )
++        |> without_idle,
+     };
+   };
+   let through_recursion = (): option(met) => {
+     forget();
+     let calls = (call_of(ty1), call_of(ty2));
++    let sides = (without_idle(ty1), without_idle(ty2));
+     let met_before = ({ calls: (c1, c2), sides: (s1, s2), _ }) =>
+       equal_calls(c1, fst(calls))
+       && equal_calls(c2, snd(calls))
+-      && (Option.is_some(c1) || same(s1, ty1))
+-      && (Option.is_some(c2) || same(s2, ty2));
++      && (Option.is_some(c1) || same(s1, fst(sides)))
++      && (Option.is_some(c2) || same(s2, snd(sides)));
+     switch (List.findi(assumed, ~f=(_, pair) => met_before(pair))) {
+     | Some((i, { name, as_both, is1, is2, _ } as pair)) =>
+       pair.came_up = true;
+@@ -4117,7 +4148,7 @@
+           let before = known.resting;
+           let pair = {
+             calls,
+-            sides: (ty1, ty2),
++            sides,
+             name,
+             as_both,
+             is1,

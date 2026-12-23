@@ -1,0 +1,6 @@
+(executable
+ (name run)
+ (flags (:standard -open Core -w -a))
+ (libraries core util language)
+ (modes js)
+ (js_of_ocaml (flags :standard --opt 2)))

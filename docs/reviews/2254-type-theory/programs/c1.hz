@@ -1,0 +1,5 @@
+type F(a, b) = + N + C(poly p -> + N + C(poly q -> F(p, q))) in
+type G(a, b) = + N + C(poly p -> + N + C(poly q -> G(p, q))) in
+let g : G(Int, Bool) = N in
+let h : + N + C(poly p -> F(Bool, p)) = g in
+1
