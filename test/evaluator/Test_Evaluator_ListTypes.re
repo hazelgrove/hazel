@@ -312,8 +312,9 @@ let random = (~speed_level, ~count, name) =>
     ),
   );
 
-/* A row on a value holds a type once, one on a hole at most twice, and neither
-   two casts in a row that agree: those are one. */
+/* A row on a value holds a type once and no two casts in a row that agree:
+   those are one. One on a hole holds a type at most twice, and two that agree
+   where the second gives a list less. */
 let short_rows = (src: string): bool => {
   let (_, elab) = StandaloneProgram.statics_and_elab(parse(src));
   let count = (row, ty) => List.count(row, ~f=Typ.fast_equal(ty));
@@ -328,7 +329,7 @@ let short_rows = (src: string): bool => {
   let rec apart = (~most, row: list(Typ.t)) =>
     switch (row) {
     | [a, ...[b, ..._] as rest] =>
-      !Typ.is_consistent(Ctx.empty, a, b)
+      (most > 1 || !Typ.is_consistent(Ctx.empty, a, b))
       && count(rest, a) < most
       && apart(~most, rest)
     | [_]
@@ -461,6 +462,7 @@ let ys = ("a" : ?) :: xs in ys : [Int] end|},
     ),
     one({|case ([0, "a"] : [?]) | [0, x] => [x] | _ => [] end|}),
     one({|case ([0, "a"] : [?]) | 0 :: x :: _ => [x] | _ => [] end|}),
+    one({|let xs : [?] = (? : [Int]) in ("a" : ?) :: xs|}),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
