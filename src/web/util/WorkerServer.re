@@ -14,6 +14,11 @@ module Request = {
        run, in place of `prev` (see Held). The client of a worker sets it
        and sends `prev` empty; the main-thread path passes `prev` itself. */
     use_held_prev: bool,
+    /* The editor's foreign store (ForeignStore.snapshot) and its count of
+       writes when this run was asked for: the program's queries read the
+       store, and the worker has none of its own (^ticket(1071)). */
+    foreign: list((string, Language.Exp.t)),
+    foreign_version: int,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -278,18 +283,38 @@ module Held = {
   let table: Stdlib.Hashtbl.t(key, Language.EvaluatorState.incr_eval) =
     Stdlib.Hashtbl.create(8);
 
-  let clear = () => Stdlib.Hashtbl.reset(table);
+  /* The editor's count of foreign writes that each key's kept cache was
+     computed under. A cache from before a write may hold a query's old
+     answer, which the reuse check cannot see (the program's text is the
+     same), so it is not used. */
+  let foreign_at: Stdlib.Hashtbl.t(key, int) = Stdlib.Hashtbl.create(8);
 
-  let resolve = (key: key, v: Request.value): Request.value =>
+  let clear = () => {
+    Stdlib.Hashtbl.reset(table);
+    Stdlib.Hashtbl.reset(foreign_at);
+  };
+
+  /* Also gives the worker's store the editor's entries, before the run. */
+  let resolve = (key: key, v: Request.value): Request.value => {
+    Language.ForeignStore.replace_all(v.foreign);
+    let same_foreign =
+      switch (Stdlib.Hashtbl.find_opt(foreign_at, key)) {
+      | Some(at) => at == v.foreign_version
+      | None => false
+      };
+    Stdlib.Hashtbl.replace(foreign_at, key, v.foreign_version);
     v.use_held_prev
       ? {
         ...v,
         prev:
-          Stdlib.Hashtbl.find_opt(table, key)
-          |> Option.value(~default=Language.IncrEval.empty),
+          same_foreign
+            ? Stdlib.Hashtbl.find_opt(table, key)
+              |> Option.value(~default=Language.IncrEval.empty)
+            : Language.IncrEval.empty,
         use_held_prev: false,
       }
       : v;
+  };
 
   /* Keep a finished run's cache and answer without it; a failed run keeps
      nothing, as the client did (its next `prev` was empty). */
