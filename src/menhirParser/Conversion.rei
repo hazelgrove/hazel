@@ -12,3 +12,7 @@ module Typ: {
   let of_menhir_ast: AST.typ => Language.Grammar.typ_t(bool);
   let of_core: Language.Grammar.typ_t(bool) => AST.typ;
 };
+
+module MPat: {
+  let of_core: Language.Grammar.mpat_t(bool) => AST.mpat;
+};
