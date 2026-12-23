@@ -569,10 +569,308 @@ let replay_regressions = (
   ],
 );
 
+/* A program written with its delimiters complete, where any operator may stand
+   between any two operands and an operand may follow another with nothing
+   between: what the reader makes holes of. */
+module Written = {
+  type node =
+    | Token(string)
+    /* the delimiters, with a run of nodes after each but the last */
+    | Form(list(string), list(list(node)));
+
+  let rec text = (nodes: list(node)): string =>
+    nodes
+    |> List.map(~f=node =>
+         switch (node) {
+         | Token(s) => s
+         | Form(delims, children) =>
+           let rec go = (delims, children) =>
+             switch (delims, children) {
+             | ([d, ...delims], [c, ...children]) => [
+                 d,
+                 text(c),
+                 ...go(delims, children),
+               ]
+             | (delims, []) => delims
+             | ([], [_, ..._]) => []
+             };
+           String.concat(~sep=" ", go(delims, children));
+         }
+       )
+    |> String.concat(~sep=" ");
+
+  /* Left out: `|` and `=>` as a pair in a pattern, which make a rule whose
+     tokens the term does not keep, and `.` and `...`, whose left operand
+     Menhir needs parentheses around, which after a hole read as a call. */
+  let operators = [|
+    "-",
+    "+",
+    "*",
+    "**",
+    "::",
+    "@",
+    "->",
+    "=",
+    ">",
+    "==",
+    "&&",
+    ",",
+    ";",
+    ":",
+    "|>",
+    "|",
+    "!:",
+    "!!!",
+  |];
+
+  let atoms = (sort: Sort.t) =>
+    switch (sort) {
+    | Pat => [|"x", "_", "1", "?", "A"|]
+    | Typ => [|"Int", "a", "?"|]
+    | TPat => [|"t"|]
+    /* the generator asks for these four sorts only */
+    | _ => [|"x", "1", "2.5", "?", "A"|]
+    };
+
+  /* Forms that end with a delimiter, and those that go on with an operand. */
+  let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
+    | Typ => [|(["(", ")"], [Typ]), (["[", "]"], [Typ])|]
+    /* as above */
+    | _ => [|
+        (["(", ")"], [Exp]),
+        (["[", "]"], [Exp]),
+        (["f (", ")"], [Exp]),
+        (["f @<", ">"], [Typ]),
+        (["test", "end"], [Exp]),
+        (["case", "|", "=>", "end"], [Exp, Pat, Exp]),
+      |]
+    };
+  let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    | Pat => [|(["-"], [])|]
+    | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
+    /* as above */
+    | _ => [|
+        (["-"], []),
+        (["!"], []),
+        (["fun", "->"], [Pat]),
+        (["typfun", "->"], [TPat]),
+        (["let", "=", "in"], [Pat, Exp]),
+        (["type", "=", "in"], [TPat, Typ]),
+        (["if", "then", "else"], [Exp, Exp]),
+      |]
+    };
+
+  let gen: QCheck.Gen.t(list(node)) = {
+    open QCheck.Gen;
+    let rec run = (sort: Sort.t, depth) =>
+      int_range(1, max(1, 5 - 2 * depth)) >>= operands(sort, depth)
+    and operands = (sort, depth, n) => {
+      let* first = operand(sort, depth);
+      if (n <= 1 || Sort.equal(sort, TPat)) {
+        return(first);
+      } else {
+        let* operator =
+          oneof_weighted([
+            (3, map(Option.some, oneof_array(operators))),
+            (2, return(None)),
+          ]);
+        switch (operator, sort) {
+        | (Some(":"), Exp | Pat) =>
+          let+ typ = operand(Typ, depth);
+          first @ [Token(":"), ...typ];
+        /* any other operator, or none, has another operand of the sort */
+        | _ =>
+          let+ rest = operands(sort, depth, n - 1);
+          first @ List.map(Option.to_list(operator), ~f=o => Token(o)) @ rest;
+        };
+      };
+    }
+    and operand = (sort, depth) => {
+      let atom = map(s => [Token(s)], oneof_array(atoms(sort)));
+      let form = ((delims, sorts)) =>
+        map(
+          children => Form(delims, children),
+          flatten_list(List.map(sorts, ~f=sort => run(sort, depth + 1))),
+        );
+      Sort.equal(sort, TPat) || depth >= 3
+        ? atom
+        : oneof_weighted([
+            (3, atom),
+            (1, map(f => [f], oneof_array(closed(sort)) >>= form)),
+            (
+              1,
+              {
+                let* f = oneof_array(prefix(sort)) >>= form;
+                let+ rest = operand(sort, depth + 1);
+                [f, ...rest];
+              },
+            ),
+          ]);
+    };
+    run(Exp, 0);
+  };
+
+  /* Without one node, with a form's children in its place, or with a smaller
+     child. */
+  let rec shrink = (nodes: list(node)): QCheck.Iter.t(list(node)) => {
+    open QCheck.Iter;
+    let at = (i, by) =>
+      List.concat_mapi(nodes, ~f=(j, node) => i == j ? by : [node]);
+    let shrink_node = (i, node) =>
+      switch (node) {
+      | Token(_) => empty
+      | Form(delims, children) =>
+        append(
+          map(at(i), of_list(children)),
+          of_list(List.mapi(children, ~f=(k, child) => (k, child)))
+          >>= (
+            ((k, child)) =>
+              map(
+                child =>
+                  at(
+                    i,
+                    [
+                      Form(
+                        delims,
+                        List.mapi(children, ~f=(l, c) => l == k ? child : c),
+                      ),
+                    ],
+                  ),
+                shrink(child),
+              )
+          ),
+        )
+      };
+    of_list(List.mapi(nodes, ~f=(i, node) => (i, node)))
+    >>= (((i, node)) => append(return(at(i, [])), shrink_node(i, node)));
+  };
+
+  let arb = QCheck.make(~print=text, ~shrink, gen);
+};
+
+let rec has_implied_operand = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Grout({ shape: Convex, _ }) => true
+    | Tile(t) => List.exists(t.children, ~f=has_implied_operand)
+    | Grout({ shape: Concave, _ })
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* What the printer makes of a program reads back as the same program. For
+   editing it adds parentheses by what binds tighter, and may add none that make
+   a piece read differently. An exact print is the text itself. */
+let printed_programs =
+  QCheck.Test.make(
+    ~name="a program reads back as itself",
+    ~count=150,
+    Written.arb,
+    program => {
+      let text = Written.text(program);
+      let read = text =>
+        Option.value_exn(Parser.to_segment(text, ~root=Exp));
+      let term = seg => MakeTerm.go(seg).term;
+      let seg = read(text);
+      /* A dropped operand leaves a hole that prints as an explicit one. */
+      QCheck.assume(
+        Segment.deep_tile_complete(seg) && !has_implied_operand(seg),
+      );
+      let exact = Test_ExpToSegment.exp_to_segment_roundtrip(term(seg));
+      let same =
+        Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: true,
+          })
+        ).
+          exp;
+      String.equal(print_g(seg), print_g(exact))
+      && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact)
+      && List.for_all(
+           [true, false],
+           ~f=inline => {
+             let printed =
+               ExpToSegment.exp_to_segment(
+                 ~settings=ExpToSegment.Settings.editable(~inline),
+                 term(seg),
+               );
+             /* Between a hole's pieces a space is printed, or the marker where
+                the next one opens with a parenthesis. */
+             List.exists([" ", Token.concave_hole_marker], ~f=concave_holes =>
+               same(
+                 term(seg),
+                 term(
+                   read(
+                     Printer.of_segment(
+                       ~holes="?",
+                       ~concave_holes,
+                       ~refractors=[],
+                       printed,
+                     ),
+                   ),
+                 ),
+               )
+             );
+           },
+         );
+    },
+  );
+
+/* An operator no form has a place for is printed as the tile the reader makes
+   of it, so what binds tighter is the same for both. */
+let stray_operators =
+  Alcotest.test_case(
+    "a stray operator prints as the tile it was read as",
+    `Quick,
+    () => {
+      let rec find = (op, seg: Segment.t): option(Tile.t) =>
+        List.find_map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile({ children: [], _ } as t)
+              when String.equal(Tile.token(t, 0), op) =>
+            Some(t)
+          | Tile(t) => List.find_map(t.children, ~f=find(op))
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
+          }
+        );
+      List.iter(
+        ["+", "*", "**", "::", "@", "->", ">", "&&", "|>", "|", "!!!"], ~f=op =>
+        List.iter(
+          [("(a ", " b)"), ("fun (a ", " b) -> 1"), ("1 : (a ", " b)")],
+          ~f=((before, after)) => {
+            let text = before ++ op ++ after;
+            let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+            let printed =
+              Test_ExpToSegment.exp_to_segment(MakeTerm.go(seg).term);
+            let nibs = seg =>
+              Option.map(find(op, seg), ~f=t => Tile.mold(t).nibs);
+            Alcotest.(check(bool))(
+              text,
+              true,
+              Option.is_some(nibs(seg))
+              && Option.equal(Poly.equal, nibs(seg), nibs(printed)),
+            );
+          },
+        )
+      );
+    },
+  );
+
 let tests = [
   typed_regressions,
   replay_regressions,
   retyped_regressions,
+  (
+    "Round-Trip: Printed Programs",
+    [stray_operators, QCheck_alcotest.to_alcotest(printed_programs)],
+  ),
   (
     "Round-Trip: Fuzz",
     [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_roundtrip)],
