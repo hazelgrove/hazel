@@ -64,6 +64,18 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    /* `x.in` keeps its spelling only where the text is kept as it was: laid
+       out anew, a form around it could take the keyword as its delimiter. */
+    test_case(
+      "A keyword written as a label without quotes gets them in a new layout",
+      `Quick,
+      () =>
+      switch (Parser.to_term("x.in", ~root=Exp)) {
+      | Some(e) =>
+        check(string, "label", "x.`in`", print_seg(exp_to_segment(e)))
+      | None => fail("Failed to parse term")
+      }
+    ),
     test_case(
       "A constructor pattern's tuple argument is in its parentheses",
       `Quick,
