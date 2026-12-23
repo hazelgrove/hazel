@@ -3916,17 +3916,15 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (Rec(tp1, x), Rec(tp2, y))
       | (Poly(tp1, x), Poly(tp2, y))
       | (TypAbs(tp1, x), TypAbs(tp2, y)) =>
-        let ns1 = TPat.tyvars_of(tp1);
-        let ns2 = TPat.tyvars_of(tp2);
-        if (List.length(ns1) == List.length(ns2)
-            && List.equal(TyVar.equal, ns1, ns2)) {
+        /* A hole that binds nothing is no binder that does. */
+        let bound = tp => List.length(TPat.tyvars_of(tp));
+        bound(tp1) == bound(tp2)
+        && (
           switch (shared_binders(ctx, tp1, x, tp2, y)) {
           | Some((tp, x, y)) => go(bind_apart(ctx, tp), x, y)
-          | None => fast_equal(a, b)
-          };
-        } else {
-          fast_equal(a, b);
-        };
+          | None => false
+          }
+        );
       | (TypParamAp(f1, a1), TypParamAp(f2, a2)) =>
         go(ctx, f1, f2) && go(ctx, a1, a2)
       | (TypTuple(xs), TypTuple(ys)) =>

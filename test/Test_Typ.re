@@ -602,6 +602,24 @@ let up_to_aliases_tests = {
         true,
       ),
       equal(
+        "equal: what a binder is called does not matter above an alias",
+        F.Typ.poly(
+          F.TPat.var("a"),
+          F.Typ.arrow(F.Typ.var("a"), F.Typ.var("G")),
+        ),
+        F.Typ.poly(
+          F.TPat.var("b"),
+          F.Typ.arrow(F.Typ.var("b"), int_to_int),
+        ),
+        true,
+      ),
+      equal(
+        "equal: a variable of one binder is not an alias under another",
+        F.Typ.poly(F.TPat.var("a"), F.Typ.var("a")),
+        F.Typ.poly(F.TPat.var("b"), F.Typ.var("I")),
+        false,
+      ),
+      equal(
         "equal: the same under a recursive binder named as an alias",
         F.Typ.rec_(
           F.TPat.var("F"),
