@@ -256,7 +256,8 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
     ~inner_first=false,
   );
 
-/* Whether `d`, stuck under casts, is a value. The first of its casts has then
+/* Whether `d`, stuck under casts, is a value, or a cons or append that is stuck
+   on a hole, which is a list whatever fills it. The first of its casts has then
    failed, and fails whatever comes after it. Anything else, a hole for one,
    may still be filled with a value that passes some of its casts and fails at
    others, or with a list that has its type by the last, so all that they ask
@@ -266,6 +267,8 @@ let rec is_stuck_value = (d: DHExp.t): bool =>
   | Asc(d, _) => is_stuck_value(d)
   | Atom(_)
   | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
   | Tuple(_)
   | TupLabel(_)
   | Fun(_)

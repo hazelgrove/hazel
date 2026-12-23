@@ -172,6 +172,21 @@ let x : ? = (? |> C) in ((x : S) : S2)|},
     ~expect={|["a":Int] |> C|},
     {|type S = + C([Int]) in let x : ? = (["a"] |> C) in (x : S)|},
   ),
+  cast_case(
+    "a failed cast of a cons on a hole, cast on",
+    ~expect="(1:: ?:[Int]):Int:[Int]",
+    "(((1 :: ?) : Int) : [Int]) : [?]",
+  ),
+  cast_case(
+    "a failed cast of a cons on a hole, cast on and back",
+    ~expect="(1:: ?:[Int]):Int",
+    "(((1 :: ?) : Int) : [Int]) : Int",
+  ),
+  cast_case(
+    "a failed cast of an append to a hole, cast on and back",
+    ~expect="(?:[Int] @ [1]):Int",
+    "(((? @ [1]) : Int) : [Int]) : Int",
+  ),
   /* A type that is its own part two steps down, cast to the one between. */
   cast_case(
     "a recursive sum and its unrolling, on a hole",
