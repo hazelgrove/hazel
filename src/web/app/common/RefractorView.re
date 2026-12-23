@@ -77,6 +77,7 @@ let mk_data =
            ~elaborated=None,
          );
        ProjectorView.Model.{
+         owner: measured.owner,
          p,
          info,
          measurement,

@@ -97,13 +97,16 @@ let boxes_of = (seg: Segment.t): list(Id.t) =>
 /* each box, while the one above it or below it goes and comes back */
 let index_moves = () => {
   let seg = CorpusUtil.seg_of(boxes);
-  let (first, rest) =
+  let (without_first, without_second) =
     switch (Segment.top_items(seg)) {
-    | [first, ...rest] => (first, List.concat(rest))
-    | [] => fail("no items")
+    | [first, second, tail] => (second @ tail, first @ tail)
+    | _ => fail("not two items and a tail")
     };
   List.iter(
-    [("the one above", rest, 0), ("the one below", first, 1)],
+    [
+      ("the one above", without_first, 0),
+      ("the one below", without_second, 1),
+    ],
     ~f=((what, fewer, other)) => {
       Hashtbl.clear(PV.ViewCache.cache);
       let e = editor();

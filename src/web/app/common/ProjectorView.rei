@@ -1,44 +1,13 @@
 type visible_rows = Globals.VisibleRows.t;
 let offside_offset: int;
+/* projector views kept while nothing they are drawn from has changed */
 module ViewCache: {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    status: Haz3lcore.ProjectorBase.View.status,
-    model: string,
-    view: Haz3lcore.ProjectorBase.View.t,
-    last_used: int,
+  /* a measuring editor (Measured.t.owner) and a projector */
+  module Key: {
+    type t = (int, Util.Id.t);
   };
-  let cache: Core.Hashtbl.t(Util.Id.t, entry);
-  let lookup:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string
-    ) =>
-    option(Haz3lcore.ProjectorBase.View.t);
-  let store:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~view: Haz3lcore.ProjectorBase.View.t
-    ) =>
-    unit;
+  type entry;
+  let cache: Core.Hashtbl.t(Key.t, entry);
   let hits: ref(int);
   let misses: ref(int);
   let log_frame: unit => unit;
@@ -48,6 +17,7 @@ let filter_by_visibility:
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
   type projector_data = {
+    owner: int,
     p: Haz3lcore.Piece.projector,
     info: Haz3lcore.ProjectorBase.info,
     measurement: Haz3lcore.Measured.measurement,

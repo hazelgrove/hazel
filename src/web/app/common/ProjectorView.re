@@ -12,12 +12,40 @@ type visible_rows = Globals.VisibleRows.t;
 
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
 
-/* Cache projector view results to avoid expensive P.view() calls
- * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
+/* Where a view's handlers send their actions. An action names its projector
+ * by its index in the editor's list, which moves when a projector above comes
+ * or goes: so a handler reads this when it runs, and a kept view needs no
+ * redrawing for it. */
+type outlet = {
+  mutable inject: Action.t => Ui_effect.t(unit),
+  mutable listed: list(Id.t),
+};
+
+let index_of = (listed: list(Id.t), id: Id.t): option(int) =>
+  List.findi(listed, ~f=(_, x) => Id.equal(x, id)) |> Option.map(~f=fst);
+
+/* Cache projector view results to avoid expensive P.view() calls when
+ * nothing the view is drawn from has changed (e.g. during debounced typing).
+ * Per editor and projector: editors can share ids (a stack cell and its
+ * program). */
 module ViewCache = {
+  module Key = {
+    /* the measuring editor (Measured.t.owner), and the projector */
+    [@deriving sexp_of]
+    type t = (int, Id.Key.t);
+    let compare = ((m, a): t, (n, b): t) =>
+      switch (Int.compare(m, n)) {
+      | 0 => Id.compare(a, b)
+      | c => c
+      };
+    let hash = ((n, id): t) => n * 31 + Id.hash(id);
+  };
   type entry = {
+    /* what the projector stands for: the same pieces, or ones a caret move
+       re-zipped */
+    syntax: Segment.t,
+    font_metrics: FontMetrics.t,
+    outlet,
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
@@ -29,8 +57,8 @@ module ViewCache = {
     view: View.t,
     last_used: int /* tick of the last hit or store */
   };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
+  let cache: Hashtbl.t(Key.t, entry) =
+    Hashtbl.create(~size=64, (module Key));
 
   /* jsoo has no weak refs: an id that stops rendering (autoprobe mints
      fresh probe ids per edit) would pin its entry, and with it a whole
@@ -40,7 +68,9 @@ module ViewCache = {
 
   let lookup =
       (
-        id,
+        key,
+        ~syntax,
+        ~font_metrics,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -49,8 +79,8 @@ module ViewCache = {
         ~status,
         ~model,
       )
-      : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
+      : option(entry) =>
+    switch (Hashtbl.find(cache, key)) {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
@@ -60,24 +90,29 @@ module ViewCache = {
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.status, status)
-          && String.equal(e.model, model) =>
+          && String.equal(e.model, model)
+          && FontMetrics.equal(e.font_metrics, font_metrics)
+          && Segment.same_program(e.syntax, syntax) =>
       if (e.last_used != tick^) {
         Hashtbl.set(
           cache,
-          ~key=id,
+          ~key,
           ~data={
             ...e,
             last_used: tick^,
           },
         );
       };
-      Some(e.view);
+      Some(e);
     | _ => None
     };
 
   let store =
       (
-        id,
+        key,
+        ~syntax,
+        ~font_metrics,
+        ~outlet,
         ~statics_map,
         ~dynamics_map,
         ~sample_focus,
@@ -89,8 +124,11 @@ module ViewCache = {
       ) =>
     Hashtbl.set(
       cache,
-      ~key=id,
+      ~key,
       ~data={
+        syntax,
+        font_metrics,
+        outlet,
         statics_map,
         dynamics_map,
         sample_focus,
@@ -146,6 +184,8 @@ module Model = {
   type status = ProjectorBase.View.status;
 
   type projector_data = {
+    /* the editor (Measured.t.owner) */
+    owner: int,
     p: Piece.projector,
     info: ProjectorBase.info,
     measurement: Measured.measurement,
@@ -238,6 +278,7 @@ module Model = {
               ~elaborated,
             );
           {
+            owner: measured.owner,
             p,
             info,
             measurement,
@@ -475,6 +516,7 @@ let mk_view =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       {
+        owner,
         p,
         info,
         status,
@@ -489,7 +531,9 @@ let mk_view =
     : View.t =>
   switch (
     ViewCache.lookup(
-      p.id,
+      (owner, p.id),
+      ~syntax=info.syntax,
+      ~font_metrics,
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
@@ -499,36 +543,37 @@ let mk_view =
       ~model=p.model,
     )
   ) {
-  | Some(view) =>
+  | Some({ outlet, view, _ }) =>
     ViewCache.hits := ViewCache.hits^ + 1;
+    outlet.inject = inject;
+    outlet.listed = projector_list;
     view;
   | None =>
     ViewCache.misses := ViewCache.misses^ + 1;
     let (module P) = ProjectorInit.to_module(p.kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let outlet = {
+      inject,
+      listed: projector_list,
+    };
+    /* nothing to do once the projector is gone */
+    let send = (id: Id.t, action: int => Action.t) =>
+      switch (index_of(outlet.listed, id)) {
+      | Some(idx) => outlet.inject(action(idx))
+      | None => Effect.Ignore
+      };
     let view =
       P.view({
         model: p.model,
         info,
         local: a => {
           let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
+          send(p.id, idx => Project(SetModel(idx, p.kind, new_model)));
         },
         parent: a =>
           switch (a) {
           | FocusById(id) =>
-            let target_idx =
-              List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-              |> Option.map(~f=fst);
-            switch (target_idx) {
-            | Some(target_idx) =>
-              inject(Project(Focus(target_idx, Probe, None)))
-            | None => Effect.Ignore
-            };
-          | a => inject(handle(idx, p.kind, a))
+            send(id, idx => Project(Focus(idx, Probe, None)))
+          | a => send(p.id, idx => handle(idx, p.kind, a))
           },
         view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
           flex_code(
@@ -543,7 +588,10 @@ let mk_view =
         core_settings,
       });
     ViewCache.store(
-      p.id,
+      (owner, p.id),
+      ~syntax=info.syntax,
+      ~font_metrics,
+      ~outlet,
       ~statics_map,
       ~dynamics_map,
       ~sample_focus,
@@ -569,10 +617,7 @@ let split_views =
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
-  let idx =
-    List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-    |> Option.map(~f=fst)
-    |> Option.value_exn;
+  let idx = index_of(projector_list, p.id) |> Option.value_exn;
   let views =
     mk_view(
       inject,
@@ -716,18 +761,12 @@ let key_handoff =
   | _ when z.caret != Outer => None
   | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let idx = index_of(projector_list, id) |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
   | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let idx = index_of(projector_list, id) |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Left))) : None;
   | _ => None
