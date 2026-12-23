@@ -358,6 +358,63 @@ let update_maps_after_binding =
 let caches_here = (call_stack: CallStack.t): bool =>
   List.is_empty(call_stack);
 
+/* Whether two elaborations are the same, words included. The one at each
+   binding of a program holds that at the next, so each is compared but for its
+   body, and with what was found of the body: all of a program's together cost
+   what the first does.
+   VALID for good: it depends on the two objects alone. */
+let compared: ObjectTable.t(Exp.t, (Exp.t, bool)) = ObjectTable.create();
+let same_elab = (was: Exp.t, now: Exp.t): bool => {
+  let no_body = Exp.temp(EmptyHole);
+  /* [above]: the pairs passed on the way, the innermost first, each with
+     whether the two are the same but for their bodies */
+  let settle = (above, same) =>
+    List.fold_left(
+      ~f=
+        (same, (was, now, same_around)) => {
+          let same = same && Lazy.force(same_around);
+          ObjectTable.set(compared, was, (now, same));
+          same;
+        },
+      ~init=same,
+      above,
+    );
+  let rec go = (above, was, now) => {
+    Work.step(1);
+    if (phys_equal(was, now)) {
+      settle(above, true);
+    } else {
+      switch (ObjectTable.find(compared, was)) {
+      | Some((with_, same)) when phys_equal(with_, now) =>
+        settle(above, same)
+      | Some(_)
+      | None =>
+        switch (Exp.spine_body(was), Exp.spine_body(now)) {
+        | (Some((was_body, was_with)), Some((now_body, now_with))) =>
+          let same_around =
+            lazy(
+              Exp.fast_equal_with_annotations(
+                was_with(no_body),
+                now_with(no_body),
+              )
+            );
+          go([(was, now, same_around), ...above], was_body, now_body);
+        | (None, _)
+        | (_, None) =>
+          settle(
+            [
+              (was, now, lazy(Exp.fast_equal_with_annotations(was, now))),
+              ...above,
+            ],
+            true,
+          )
+        }
+      };
+    };
+  };
+  go([], was, now);
+};
+
 let reuse_check =
     (
       ~call_stack: CallStack.t,
@@ -380,9 +437,7 @@ let reuse_check =
       (),
     );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
-  let* () = Option.some_if(elab_same, ());
+  let* () = Option.some_if(same_elab(entry.prev_elab, info.elab_term), ());
 
   let* () =
     Option.some_if(

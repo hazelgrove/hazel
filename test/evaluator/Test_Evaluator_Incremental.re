@@ -2258,10 +2258,69 @@ let nan_edit_test =
     },
   );
 
+/* The elaboration at each `let` of a program holds those of all below it, so an
+   edit at the end changes all of them. What is compared to find that out grows
+   as the program, not as its square. */
+let test_compared_for_reuse = () => {
+  /* by items, as the editor checks a program: this long, the check as a whole
+     overflows the stack */
+  let check_items = (~prev=?, exp) => {
+    let statics = DefStatics.calc(~settings=CoreSettings.on, ~prev?, exp);
+    (
+      statics,
+      eval_info_of_statics(statics.merged),
+      Option.value_exn(DefStatics.whole_elab(statics)),
+    );
+  };
+  let steps = n => {
+    let program =
+      String.concat(
+        ~sep="\n",
+        List.init(n, ~f=i => Printf.sprintf("let x%d = abs_int(%d) in", i, i))
+        @ ["7777"],
+      );
+    let exp = parse_exp(program);
+    let (statics, eval_info, elab) = check_items(exp);
+    let (_, { incr_eval: prev, _ }: EvaluatorState.t) =
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+    let (_, eval_info, elab) =
+      check_items(
+        ~prev=statics,
+        replace_int_lit(~from=7777, ~to_=9999, exp),
+      );
+    Util.Work.steps := 0;
+    let t0 = Stdlib.Sys.time();
+    let plan =
+      ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    Printf.printf(
+      "%d items: %d reused, %d steps, %.1f ms\n",
+      n,
+      Id.Map.length(plan.entries),
+      Util.Work.steps^,
+      (Stdlib.Sys.time() -. t0) *. 1000.,
+    );
+    check(int, "every definition is reused", n, Id.Map.length(plan.entries));
+    Util.Work.steps^;
+  };
+  /* at 1,600, running the program the first time takes too long for a test */
+  let (small, large) = (steps(100), steps(400));
+  check(
+    bool,
+    Printf.sprintf("%d steps, then %d: as the items", small, large),
+    true,
+    large <= 5 * small,
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
   @ [
+    test_case(
+      "what is compared for reuse grows as the program",
+      `Quick,
+      test_compared_for_reuse,
+    ),
     lexeme_edit_test,
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),

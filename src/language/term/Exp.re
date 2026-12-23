@@ -908,6 +908,70 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
+/* The body of a form that the rest of a program goes on in, and the form with
+   another body. */
+let spine_body = (e: t): option((t, t => t)) => {
+  let body = (b, form: t => term) =>
+    Some((
+      b,
+      b => {
+        ...e,
+        term: form(b),
+      },
+    ));
+  switch (e.term) {
+  | Let(p, d, b) => body(b, b => Let(p, d, b))
+  | Theorem(p, d, b) => body(b, b => Theorem(p, d, b))
+  | Use(t, b) => body(b, b => Use(t, b))
+  | Seq(a, b) => body(b, b => Seq(a, b))
+  | TyAlias(tp, ty, b) => body(b, b => TyAlias(tp, ty, b))
+  | ModuleExp(mp, d, b) => body(b, b => ModuleExp(mp, d, b))
+  | Filter(f, b) => body(b, b => Filter(f, b))
+  | Parens(b) => body(b, b => Parens(b))
+  /* not a spine form: no body continues the program. Listed so that
+     a new body-carrying form is placed here, not missed */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => None
+  };
+};
+
 /* [e] with [acc] in its body hole, if the hole is down the binding-form
    spine; [rebuilt] sees each rebuilt node, innermost first. how per-item
    elaborations compose (DefStatics), and the eval worker recomposes them */
@@ -917,65 +981,9 @@ let graft_spine =
     if (List.mem(e.annotation.ids, hole_id, ~equal=Id.equal)) {
       Some(acc);
     } else {
-      let re = (term: term) =>
-        rebuilt({
-          ...e,
-          term,
-        });
-      switch (e.term) {
-      | Let(p, d, b) => spine(b) |> Option.map(~f=b => re(Let(p, d, b)))
-      | Theorem(p, d, b) =>
-        spine(b) |> Option.map(~f=b => re(Theorem(p, d, b)))
-      | Use(t, b) => spine(b) |> Option.map(~f=b => re(Use(t, b)))
-      | Seq(a, b) => spine(b) |> Option.map(~f=b => re(Seq(a, b)))
-      | TyAlias(tp, ty, b) =>
-        spine(b) |> Option.map(~f=b => re(TyAlias(tp, ty, b)))
-      | ModuleExp(mp, d, b) =>
-        spine(b) |> Option.map(~f=b => re(ModuleExp(mp, d, b)))
-      | Filter(f, b) => spine(b) |> Option.map(~f=b => re(Filter(f, b)))
-      | Parens(b) => spine(b) |> Option.map(~f=b => re(Parens(b)))
-      /* not a spine form: no body continues the program. Listed so that
-         a new body-carrying form is placed here, not missed */
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | Tuple(_)
-      | Label(_)
-      | ExplicitNonlabel
-      | TupLabel(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | ProofObject(_)
-      | Forall(_)
-      | FixF(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | If(_)
-      | Test(_)
-      | HintedTest(_)
-      | Closure(_)
-      | Projector(_)
-      | Cons(_)
-      | ListConcat(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | Match(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Module(_) => None
-      };
+      Option.bind(spine_body(e), ~f=((body, with_body)) =>
+        spine(body) |> Option.map(~f=body => rebuilt(with_body(body)))
+      );
     };
   spine(e);
 };

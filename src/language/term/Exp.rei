@@ -95,6 +95,9 @@ let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);
 let written_apart: t => t;
+/* The body of a form that the rest of a program goes on in (`let`, `;`, `type`
+   and so on), and the form with another body; None for any other form. */
+let spine_body: t => option((t, t => t));
 /* [e] with [acc] in its body hole, if the hole is down the binding-form
    spine; [rebuilt] sees each rebuilt node, innermost first */
 let graft_spine: (~rebuilt: t => t=?, Id.t, t, t) => option(t);
