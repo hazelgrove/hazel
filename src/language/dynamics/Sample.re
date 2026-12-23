@@ -819,8 +819,8 @@ module Selection = {
    * where you are, the clicked sample's own.
    *
    * Below the root, the path is the sightline (calls remembered from before
-   * moving up) up to a call of a function that the root's calls are of: that
-   * function's lines belong to the call where you are. The rest stays stored
+   * moving up) as far as each function comes once: of a recursion, the outermost
+   * call is shown, as it is where nothing is remembered. The rest stays stored
    * for navigating back down. Only functions with probed lines (~has_lines) cut:
    * a function without lines passes through. */
   let alignment_path =
@@ -849,30 +849,29 @@ module Selection = {
     let rec extend = (~fns, path, outer_first) =>
       switch (outer_first) {
       | [f, ...rest] when !is_among(fns, f) =>
-        extend(~fns, [f, ...path], rest)
+        extend(~fns=Option.to_list(fn_of(f)) @ fns, [f, ...path], rest)
       | [_, ..._]
       | [] => path
       };
-    let fns_of = List.filter_map(~f=fn_of);
+    let fns = List.filter_map(here, ~f=fn_of);
     let root =
       switch (cursor.anchor, below_outer_first) {
       | (Some(r), [f, ..._])
           when
             Id.equal(r.probe_id, f.id)
             && CallStack.equal(r.stack, here)
-            && !is_among(fns_of(here), f) => [
+            && !is_among(fns, f) => [
           f,
           ...here,
         ]
       | (Some(_) | None, _) => here
       };
-    let below_root =
-      List.drop(below_outer_first, List.length(root) - List.length(here));
-    (root, extend(~fns=fns_of(root), root, below_root));
+    (root, extend(~fns, here, below_outer_first));
   };
 
   /* A call on the path of a function that is called again deeper on it
-   * (recursion) is not the one shown: the deeper call is. */
+   * (recursion) is not the one shown: the deeper call is. That is so only down
+   * to where you are; below it the path has each function once. */
   let shadowed = (~path: CallStack.t, call: CallStack.t): bool => {
     let n_deeper = List.length(path) - List.length(call);
     switch (List.nth(path, n_deeper)) {

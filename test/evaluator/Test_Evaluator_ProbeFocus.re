@@ -3417,6 +3417,23 @@ classify(5)|},
       },
     ),
     test_case(
+      "Moved up out of a recursion, its helper shows with the call shown",
+      `Quick,
+      () => {
+        /* rows: 1 v * 10, 3 n, 5 then, 6 else, 9 g(x), 11 f(2) */
+        let t =
+          Live.load(
+            "let h(v) =\n  v * 10\nin\nlet g(n) =\n  if n == 0\n  then 0\n  else h(n) + g(n - 1)\nin\nlet f(x) =\n  g(x)\nin\nf(2)",
+          )
+          |> Live.click(5, 0);
+        Live.shows(t, [(1, "⊖"), (3, "0"), (5, "0"), (6, "⊖")]);
+        /* in f(2): g shows its outermost call, with the call of h in it */
+        let in_f = [(1, "20"), (3, "2"), (5, "⊖"), (6, "30")];
+        Live.shows(Live.act(Project(SampleFocus(SetIndex(0))), t), in_f);
+        Live.shows(Live.click(11, 0, t), in_f);
+      },
+    ),
+    test_case(
       "A call edited to another function's is that function's",
       `Quick,
       () => {
