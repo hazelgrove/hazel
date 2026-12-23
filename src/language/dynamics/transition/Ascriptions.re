@@ -72,7 +72,7 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
     let+ met = Typ.meet(Ctx.empty, ty_con, ty);
-    Typ.fast_equal(met, ty_con) ? Same : To(met);
+    Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
   };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
   | (Some(ha), Some(hb)) =>

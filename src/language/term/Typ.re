@@ -4373,7 +4373,7 @@ and meet_terms =
     ? answer() : settle(hashes => Meet(hashes), (ty1, ty2), answer);
 };
 
-let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+let found_meet = (ctx: Ctx.t, ty1: t, ty2: t): option(met) =>
   meet_within(
     ~work=ref(max_growing_work),
     ~known={
@@ -4391,8 +4391,9 @@ let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
     ctx,
     ty1,
     ty2,
-  )
-  |> Option.map(~f=({ ty, _ }: met) => ty);
+  );
+let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+  Option.map(found_meet(ctx, ty1, ty2), ~f=({ ty, _ }: met) => ty);
 
 let has_synswitch =
   somewhere(ty =>
@@ -4470,10 +4471,11 @@ let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
-let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
-  meet(ctx, ty1, ty2)
-  |> Option.exists(~f=met => Equality.semantic.typ(met, ty1));
-};
+/* As types, and not as they are written: two can differ in an argument that does
+   not matter. */
+let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
+  found_meet(ctx, ty1, ty2)
+  |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
 
 /* [ty] with its recursive structure exposed: a recursive type unrolled
    and a higher-kinded recursive family at its arguments unfolded,
