@@ -252,6 +252,27 @@ let test_adt_ih_negative = () => {
   };
 };
 
+/* An IH reverted by name is apart from the goal it was made from: a focus
+ * on the goal's `same(S(b))` leaves the IH's `same(b)` alone. Rewriting
+ * both would prove this false theorem, by `S(b) == Z ==> S(b) == Z`. */
+let test_reverted_ih_is_apart = () => {
+  let (pm, proof) =
+    run_named(
+      "t",
+      "type Nt = +Z+S(Nt) in let same = fun e -> case e | Z => Z | S(b) => S(b) end in "
+      ++ "theorem t = forall e: Nt -> same(e) == Z proof induction e "
+      ++ "| Z => at same(Z) do step end; rewrite refl end "
+      ++ "| S(b) => revert ih_b => at same(S(b)) do step end; algebra true end "
+      ++ "end in t",
+    );
+  check(
+    bool,
+    "a false theorem is not proven",
+    false,
+    Poly.equal(ProofMap.full_status_of_proof(pm, proof), ProofMap.Proven),
+  );
+};
+
 let tests = (
   "Evaluator.Revert",
   [
@@ -294,5 +315,10 @@ let tests = (
     ),
     test_case("recursive-ADT induction installs IHs", `Quick, test_adt_ih),
     test_case("IH revert negative control", `Quick, test_adt_ih_negative),
+    test_case(
+      "focusing the goal leaves a reverted IH alone",
+      `Quick,
+      test_reverted_ih_is_apart,
+    ),
   ],
 );
