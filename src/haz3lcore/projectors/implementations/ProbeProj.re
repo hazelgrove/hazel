@@ -1369,13 +1369,16 @@ let empty_status_view =
     )
   };
 
-let move_cursor = (ctx: probe_ctx, offset: int) => {
-  let { samples, index, _ }: Shown.line = ctx.dynamics.line;
-  let next =
-    Option.bind(index, ~f=idx =>
-      idx < offset ? None : List.nth(samples, idx - offset)
-    );
-  switch (next) {
+let arrow_target =
+    ({ samples, index, goes_to, _ }: Shown.line, offset: int)
+    : option(Sample.t) =>
+  switch (index) {
+  | Some(idx) => idx < offset ? None : List.nth(samples, idx - offset)
+  | None => goes_to
+  };
+
+let move_cursor = (ctx: probe_ctx, offset: int) =>
+  switch (arrow_target(ctx.dynamics.line, offset)) {
   | Some(sample) =>
     /* Follow only when the indication actually moves (an arrow at
      * the ends is a no-op), scoped to this probe+sample. */
@@ -1383,16 +1386,10 @@ let move_cursor = (ctx: probe_ctx, offset: int) => {
     ctx.parent(SampleFocus(Capture(Sample.capture_of_sample(sample))));
   | None => Effect.Ignore
   };
-};
 
 /* Chevron hit-rect drawn LAST so it wins z-order over the diamond's bottom
  * corners; shape centered at (0,0) so CSS `scaleY(-1)` flips it in drawer mode. */
-let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
-  let (disable_left, disable_right) =
-    switch (ctx.dynamics.line.index) {
-    | Some(idx) => (idx <= 0, idx >= num_total - 1)
-    | None => (true, true)
-    };
+let nav_bar_view = (ctx: probe_ctx, ~show_arrows: bool) => {
   let svg_attr = (k, v) => Attr.create(k, v);
   let polygon = points =>
     Node.create_svg(
@@ -1415,7 +1412,8 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let title = (label: string) =>
     Node.create_svg("title", [Node.text(label)]);
   let meta = Util.Os.is_mac^ ? {js|⌘|js} : "Ctrl+";
-  let arrow_group = (~side, ~disabled: bool, ~offset: int, ~hit_x: string) => {
+  let arrow_group = (~side, ~offset: int, ~hit_x: string) => {
+    let disabled = Option.is_none(arrow_target(ctx.dynamics.line, offset));
     /* A disabled arrow stays clickable but inert: swallow pointerdown so it
      * doesn't fall through to the editor and move the caret. */
     let event_attrs =
@@ -1477,18 +1475,8 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let arrow_groups =
     show_arrows
       ? [
-        arrow_group(
-          ~side="left",
-          ~disabled=disable_left,
-          ~offset=1,
-          ~hit_x="-9",
-        ),
-        arrow_group(
-          ~side="right",
-          ~disabled=disable_right,
-          ~offset=-1,
-          ~hit_x="0",
-        ),
+        arrow_group(~side="left", ~offset=1, ~hit_x="-9"),
+        arrow_group(~side="right", ~offset=-1, ~hit_x="0"),
       ]
       : [];
   Node.create_svg(
@@ -1770,13 +1758,7 @@ let nav_bar_wrapper_view = (data: offside_data, ~settings: settings): Node.t => 
         settings.window |> Sample.Window.show_mode,
       ]),
     ],
-    [
-      nav_bar_view(
-        data.ctx,
-        ~num_total=data.num_total,
-        ~show_arrows=has_overflow,
-      ),
-    ],
+    [nav_bar_view(data.ctx, ~show_arrows=has_overflow)],
   );
 };
 
@@ -1870,7 +1852,7 @@ let live_offside_view =
       let has_overflow = num_shown > 0 && num_shown < num_total;
       let nav_bar_part =
         include_nav_bar
-          ? [nav_bar_view(ctx, ~num_total, ~show_arrows=has_overflow)] : [];
+          ? [nav_bar_view(ctx, ~show_arrows=has_overflow)] : [];
       let overflow_indicator = has_overflow ? [ellipsis_view(local)] : [];
       nav_bar_part @ samples_part @ overflow_indicator;
     },

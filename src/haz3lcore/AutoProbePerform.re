@@ -292,8 +292,9 @@ let update_autoprobe =
     same_mode
       ? z : set_anchors(z);
   } else {
-    /* The old anchors go without ProbePerform.rm_multi: the user removes no
-       probe here, so the focus, the pin and each line's own state stay. */
+    /* The old anchors go without ProbePerform.changing_probes or rm_multi: the
+       user removes no probe here, so the focus, the pin (THE LIFE OF A PIN in
+       ProbeFocus.re) and each line's own state stay. */
     let without_prev =
       Zipper.update_refractors(z, r =>
         {

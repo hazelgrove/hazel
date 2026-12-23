@@ -128,6 +128,9 @@ module ResizeCursor: {
 };
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
+/* Where an arrow goes, 1 for left and -1 for right: to the next sample on the
+   line, or from ⊖ to the one that a click goes to. */
+let arrow_target: (Language.Shown.line, int) => option(Language.Sample.t);
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,

@@ -2784,6 +2784,108 @@ classify(5)|},
       },
     ),
     test_case(
+      "A pin stays when Auto Probe follows the caret into the function pinned",
+      `Quick,
+      () => {
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let move = (row, col) =>
+          Live.act(
+            ~autoprobe_mode=caret,
+            Move(Point(Live.point(row, col), None)),
+          );
+        /* the caret at clamp(-45), the only line with a probe */
+        let at_call =
+          Live.load(clamp)
+          |> move(8, 5)
+          |> Live.finish(~autoprobe_mode=caret);
+        let call = Live.sample(8, 0, at_call);
+        /* as P does on a line in the function; on the call's own line it makes
+           the probe there the user's */
+        let pinned =
+          Live.act(
+            ~autoprobe_mode=caret,
+            Project(SampleFocus(TogglePin(call_of(call)))),
+            at_call,
+          );
+        let inside =
+          pinned |> move(1, 5) |> Live.finish(~autoprobe_mode=caret);
+        check(
+          bool,
+          "no probe at the call",
+          false,
+          Haz3lcore.SampleFocusPerform.has_probe(
+            call.syntax_id,
+            cell_zipper(inside.cell),
+          ),
+        );
+        check(
+          option(list(testable(Id.pp, Id.equal))),
+          "the pin",
+          Some(call_of(call)),
+          Live.focus(inside).pinned,
+        );
+        Live.shows(inside, [(0, "-45"), (4, "0"), (5, "⍟")]);
+      },
+    ),
+    test_case(
+      "An arrow goes from ⊖ where a click does, and else along the line",
+      `Quick,
+      () => {
+        /* clamp(-45): row 5 is a gap, with a sample of clamp(92) */
+        let t = Live.load(clamp) |> Live.click(0, 1);
+        Live.shows(t, [(0, "-45"), (5, "⊖")]);
+        let arrow = (row, offset) => {
+          let ed = Live.editor(t);
+          Haz3lcore.ProbeProj.arrow_target(
+            line(ed, ed.z, probe_on_row(ed, row)),
+            offset,
+          )
+          |> Option.map(~f=(s: Sample.t) =>
+               Test_Evaluator_Probes.format_sample_value(s.value)
+             );
+        };
+        List.iter(
+          [
+            ("left on ⊖", 5, 1, Some("92")),
+            ("right on ⊖", 5, (-1), Some("92")),
+            ("left on -45", 0, 1, Some("150")),
+            ("right on -45", 0, (-1), Some("92")),
+            ("left at the end of row 7", 7, 1, None),
+            ("right at the end of row 7", 7, (-1), None),
+          ],
+          ~f=((msg, row, offset, expected)) =>
+          check(option(string), msg, expected, arrow(row, offset))
+        );
+      },
+    ),
+    test_case(
+      "The argument of a partial application keeps its one sample over an edit",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let samples = t =>
+          switch (cell_zipper(t.Live.cell).refractors.manuals) {
+          | [(id, _)] => List.length(samples_of(Live.editor(t), id))
+          | _ => fail("expected one probe")
+          };
+        let t =
+          Live.load(
+            "let f = fun x -> x in\nlet p = f(_) in\np(^^probe(5));\n1",
+          )
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false);
+        check(int, "at first", 1, samples(t));
+        /* so that 5 is reused, where p(5) is evaluated anew */
+        let act = Live.act(~autoprobe_mode=off);
+        let t =
+          t
+          |> act(Move(Point(Live.point(0, 18), None)))
+          |> act(Insert("+"))
+          |> act(Insert("1"))
+          |> Live.finish(~autoprobe_mode=off);
+        check(int, "after an edit of f", 1, samples(t));
+      },
+    ),
+    test_case(
       "Focusing a fold leaves a waiting request alone",
       `Quick,
       () => {

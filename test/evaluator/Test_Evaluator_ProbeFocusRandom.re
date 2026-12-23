@@ -1570,11 +1570,13 @@ let pin_line = (s: session) => {
    The focus then is there. */
 let go_along = (s: session, id) => {
   let ed = Live.editor(live(s));
-  let { samples, index, goes_to, _ }: Shown.line = line(ed, ed.z, id);
+  let shown = line(ed, ed.z, id);
+  let { samples, index, goes_to, _ }: Shown.line = shown;
+  let arrow = Haz3lcore.ProbeProj.arrow_target(shown);
   let (name, target) =
     switch (index, int(s, 3)) {
-    | (Some(i), 0) => ("right", List.nth(samples, i + 1))
-    | (Some(i), 1) => ("left", List.nth(samples, i - 1))
+    | (_, 0) => ("right", arrow(-1))
+    | (_, 1) => ("left", arrow(1))
     | (Some(_), _) => (
         "click",
         List.is_empty(samples) ? None : Some(pick(s, samples)),
@@ -1594,17 +1596,12 @@ let go_along = (s: session, id) => {
       );
       let ed = Live.editor(live(s));
       let now = line(ed, ed.z, id);
-      /* the first in its call: the 10 of add(10, _) has one more for each call
-         of that, all at the top level */
-      let shown =
-        List.find(samples, ~f=other =>
-          CallStack.equal(other.call_stack, sample.call_stack)
-        );
       check(
         bool,
         "the line shows the sample gone to",
         true,
-        now.has_focus && Option.equal(Sample.equal, now.goes_to, shown),
+        now.has_focus
+        && Option.equal(Sample.equal, now.goes_to, Some(sample)),
       );
     },
   );
