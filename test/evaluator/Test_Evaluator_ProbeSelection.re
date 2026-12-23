@@ -464,23 +464,44 @@ in
         ...mk_focus(inner.call_stack),
         index: 0,
       };
-      let outer_len = 1;
+      let ids = (s: Sample.t) => CallStack.ids_of_stack(s.call_stack);
+      let (outer_call, inner_call) =
+        switch (
+          List.map(snd(nums), ~f=ids)
+          |> List.sort(~compare=Comparable.lift(Int.compare, ~f=List.length))
+        ) {
+        | [outer, inner, ..._] => (outer, inner)
+        | [_]
+        | [] => fail("running_sum calls itself")
+        };
+      let is_beneath = (call, s) =>
+        List.length(ids(s)) > List.length(call)
+        && List.is_suffix(ids(s), ~suffix=call, ~equal=Id.equal);
+      /* `x + y`: it runs in the callback, where `x :: map(...)` has as many
+         samples, one of them in the outer call itself */
       let callback =
         Id.Map.to_alist(all)
-        |> List.filter(~f=((id, ss)) =>
-             List.length(ss) == 3 && !Id.equal(id, fst(nil))
-           )
-        |> List.map(~f=((id, ss)) =>
-             (id, ss, pick(~focus, all, (id, ss)))
+        |> List.filter(~f=((_, ss)) =>
+             List.length(ss) == 3
+             && List.for_all(ss, ~f=is_beneath(outer_call))
            );
-      /* the callback body's pick sits in the outer call: exactly one
-         running_sum frame on its stack */
-      let picks =
-        List.filter_map(callback, ~f=((_, _, pick)) => pick)
-        |> List.filter(~f=(s: Sample.t) =>
-             List.length(s.call_stack) > outer_len + 1
-           );
-      check(bool, "the callback body shows a value", true, picks != []);
+      switch (callback) {
+      | [callback] =>
+        let shown = pick(~focus, all, callback);
+        check(
+          bool,
+          "the callback body shows a sample of the outer call",
+          true,
+          Option.exists(shown, ~f=is_beneath(outer_call)),
+        );
+        check(
+          bool,
+          "and not of the call that this one makes",
+          false,
+          Option.exists(shown, ~f=is_beneath(inner_call)),
+        );
+      | probes => failf("%d probes of the callback", List.length(probes))
+      };
       check(
         bool,
         "the [] arm (innermost call only): no sample",
