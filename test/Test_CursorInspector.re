@@ -1049,6 +1049,7 @@ let tests = (
           |> String.mem(_, '\n'),
         );
       },
+    ),
     /* #2177: a fold is how the editor shows a written type, not part of the
        type, so the inspector shows what it hides. */
     test_case(
