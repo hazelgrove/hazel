@@ -2894,7 +2894,10 @@ and uexp_to_info_map =
                entry,
              ) =>
       default_case()
-    | MayBeTuple => default_case() // TODO I don't know if this is correct
+    /* Only the value tells whether it is the one-entry tuple or that entry's
+       value, so the ascription this adds decides as the program runs
+       (Ascriptions.is_value_of_field). */
+    | MayBeTuple => default_case()
     | Entries(_)
     | NoTuple => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
