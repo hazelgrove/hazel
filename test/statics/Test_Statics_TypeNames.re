@@ -370,7 +370,33 @@ let agreement_tests = [
   ),
 ];
 
+/* ===== A mention of a type member prints as the member does ===== */
+
+let print_tests = {
+  let test = (name, source, expected) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(source),
+          );
+        Alcotest.(check(string))(source, expected, printed(elab));
+      },
+    );
+  [
+    test(
+      "Where the member is renamed apart from an outer variable",
+      "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
+      "(typfun T -> (?:{ type U = T; type T1 = Int; let y:U; let z:T1 }))",
+    ),
+  ];
+};
+
 let tests = (
   "Statics.TypeNames",
-  place_tests @ agreement_tests @ design_tests,
+  place_tests @ agreement_tests @ print_tests @ design_tests,
 );
