@@ -5,6 +5,7 @@ open ProjectorBase;
 open Util;
 open Util.OptUtil.Syntax;
 open Util.WebUtil;
+open Poly;
 
 /* Re-export visible_rows type from Globals for convenience */
 type visible_rows = Globals.VisibleRows.t;
@@ -23,11 +24,13 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Menu.state)),
     status: View.status,
     model: string,
     view: View.t,
   };
-  let cache: Hashtbl.t(Id.t, entry) = Hashtbl.create(64);
+  let cache: Hashtbl.t(Id.t, entry) =
+    Hashtbl.create(~size=64, (module Id.Key));
 
   let lookup =
       (
@@ -41,17 +44,18 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (Hashtbl.find_opt(cache, id)) {
+    switch (Hashtbl.find(cache, id)) {
     | Some(e)
         when
-          e.statics_map === statics_map
-          && e.dynamics_map === dynamics_map
+          phys_equal(e.statics_map, statics_map)
+          && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && e.core_settings == core_settings
+          && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
-          && e.status == status
-          && e.model == model =>
+          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+          && Poly.equal(e.status, status)
+          && String.equal(e.model, model) =>
       Some(e.view)
     | _ => None
     };
@@ -68,21 +72,24 @@ module ViewCache = {
         ~model,
         ~view,
       ) =>
-    Hashtbl.replace(
+    Hashtbl.set(
       cache,
-      id,
-      {
+      ~key=id,
+      ~data={
         statics_map,
         dynamics_map,
         sample_focus,
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        open_menu: OpenMenu.of_probe(id),
         status,
         model,
         view,
       },
     );
+
+  let clear = () => Hashtbl.clear(cache);
 
   let hits = ref(0);
   let misses = ref(0);
@@ -104,15 +111,16 @@ let filter_by_visibility =
     : list('a) =>
   switch (visible) {
   | None => data
-  | Some({first, last}) =>
+  | Some({ first, last }) =>
     List.filter(
-      item => {
-        let (origin_row, last_row) = get_row_range(item);
-        /* Projector is visible if it overlaps with visible range:
-         * - Starts before visible area ends: origin_row <= last
-         * - Ends after visible area starts: last_row >= first */
-        origin_row <= last && last_row >= first;
-      },
+      ~f=
+        item => {
+          let (origin_row, last_row) = get_row_range(item);
+          /* Projector is visible if it overlaps with visible range:
+           * - Starts before visible area ends: origin_row <= last
+           * - Ends after visible area starts: last_row >= first */
+          origin_row <= last && last_row >= first;
+        },
       data,
     )
   };
@@ -141,25 +149,18 @@ module Model = {
   /* Is projector indicated and if so what side is the caret on? */
   let indication = (p: option(Indicated.piece), id) =>
     switch (p) {
-    | Some({piece: p, side: d, _}) when Piece.id(p) == id =>
+    | Some({ piece: p, side: d, _ }) when Id.equal(Piece.id(p), id) =>
       Some(Direction.toggle(d))
     | _ => None
     };
 
-  /* Find the end of row offset position in grid units. Starts after
-     any quiver offside boxes on the row (RowOffsets registry; quiver
-     renders first) — the extra gap leaves room for probe controls
-     drawn left of the sample chips. */
-  let stack_gap = 2;
+  /* Find the end of row offset position in grid units. */
   let offside_base =
       (~offset: int, measurement: Measured.measurement, measured: Measured.t)
       : int => {
-    let standard = Measured.start_row_width(measurement, measured) + offset;
-    let after_quiver = {
-      let c = RowOffsets.claimed(~row=measurement.origin.row);
-      c == 0 ? 0 : c + stack_gap;
-    };
-    max(standard, after_quiver) - measurement.origin.col;
+    Measured.start_row_width(measurement, measured)
+    + offset
+    - measurement.origin.col;
   };
 
   let mk_status =
@@ -168,21 +169,20 @@ module Model = {
         ~editor_active: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
-        ~info: ProjectorBase.info,
+        ~error: bool,
+        ~warning: bool,
         ~id: Id.t,
         ~sort: Sort.t,
       )
       : status => {
     sort,
-    error:
-      Option.map(Language.Info.is_error, info.statics)
-      |> Option.value(~default=false),
-    warning:
-      Option.map(Language.Info.is_warning, info.statics)
-      |> Option.value(~default=false),
+    error,
+    warning,
     kind: p.kind,
+    editor_active,
     indication: editor_active ? indication(indicated, id) : None,
-    selected: editor_active ? List.mem(id, selection_ids) : false,
+    selected:
+      editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
   };
 
   let mk =
@@ -194,43 +194,57 @@ module Model = {
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
+        ~error_ids: list(Id.t),
+        ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
+    /* Where the editor shows each error and warning. A projector hides its
+       syntax, so a problem anywhere in it, projectors it folds included, is
+       shown at the projector, as next/previous problem finds it. */
+    let shown_at = ids =>
+      List.filter_map(
+        ids,
+        ~f=ErrorSites.located(~info_map=statics, ~measured),
+      );
+    let errors_shown_at = shown_at(error_ids);
+    let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
-      ((id, _)) => {
-        let* p = Id.Map.find_opt(id, projectors);
-        let+ measurement = Measured.find_pr_opt(p, measured);
-        let info =
-          ProjectorInfo.mk_info(
-            p,
-            ~sample_focus,
-            ~statics,
-            ~dynamics,
-            ~elaborated,
-          );
-        {
-          p,
-          info,
-          measurement,
-          offside_base:
-            offside_base(~offset=offside_offset, measurement, measured),
-          status:
-            mk_status(
+      ~f=
+        ((id, _)) => {
+          let* p = Id.Map.find(projectors, id);
+          let+ measurement = Measured.find_pr_opt(p, measured);
+          let info =
+            ProjectorInfo.mk_info(
               p,
-              ~sort=TermData.sort(id, term_data),
-              ~editor_active,
-              ~indicated,
-              ~selection_ids,
-              ~info,
-              ~id,
-            ),
-          statics_map: statics,
-          dynamics_map: dynamics,
-          sample_focus,
-          elaborated,
-        };
-      },
-      Id.Map.bindings(projectors),
+              ~sample_focus,
+              ~statics,
+              ~dynamics,
+              ~elaborated,
+            );
+          {
+            p,
+            info,
+            measurement,
+            offside_base:
+              offside_base(~offset=offside_offset, measurement, measured),
+            status:
+              mk_status(
+                p,
+                ~sort=TermData.sort(id, term_data),
+                ~editor_active,
+                ~indicated,
+                ~selection_ids,
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
+                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
+                ~id,
+              ),
+            statics_map: statics,
+            dynamics_map: dynamics,
+            sample_focus,
+            elaborated,
+          };
+        },
+      Id.Map.to_alist(projectors),
     );
   };
 };
@@ -251,12 +265,17 @@ let backing_deco =
 let projector_clss =
     (
       ~view_error: bool=false,
-      {kind, sort, indication, selected, error, warning}: Model.status,
+      ~id: Id.t,
+      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
+  @ (
+    editor_active && Option.is_some(OpenMenu.of_probe(id))
+      ? ["has-open-menu"] : []
+  )
   @ (
     switch (indication) {
     | Some(d) => ["indicated", Direction.show(d)]
@@ -283,14 +302,14 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~id, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the
        * context menu can be shown. */
-      Attr.on_pointerdown(evt =>
+      Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
-        | {button: Right, _} => Effect.Ignore /* Let right-clicks bubble for context menu */
+        | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
@@ -311,6 +330,8 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
+  | JoinTextLines(start, finish, d) =>
+    Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
@@ -334,7 +355,7 @@ let offside_wrapper =
       Attr.create("data-ocol", string_of_int(origin_col)),
       Attr.create(
         "style",
-        Printf.sprintf(
+        sprintf(
           "position: absolute; left: %fpx;",
           font_metrics.col_width *. float_of_int(offside_base),
         ),
@@ -349,7 +370,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     ~attrs=[
       Attr.classes(["below-wrapper"]),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
-      Attr.on_scroll(evt => {
+      Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
@@ -366,19 +387,11 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (
-      ~background=false,
-      ~classes=?,
-      ~is_single_line=false,
-      font_metrics,
-      _sort,
-      segment,
-    )
+    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
     : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
-  let measured =
-    Measured.of_segment(~is_single_line, segment, shape_map, Id.Map.empty);
+  let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
   let code =
     Code.view(
       ~classes?,
@@ -411,7 +424,9 @@ let simple_code =
     };
   div(
     ~attrs=[Attr.class_("code")],
-    [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
+    bare
+      ? code
+      : [span_c("code-text", code)] @ [div_c("quick-select-deco", backing)],
   );
 };
 
@@ -424,16 +439,7 @@ let text_code = (segment): Node.t =>
         [
           div(
             ~attrs=[Attr.classes(["token", "Exp"])],
-            [
-              Node.text(
-                Printer.of_segment(
-                  ~holes="?",
-                  ~indent="",
-                  ~is_single_line=true,
-                  segment,
-                ),
-              ),
-            ],
+            [Node.text(Printer.of_segment(~holes="?", segment))],
           ),
         ],
       ),
@@ -443,9 +449,9 @@ let text_code = (segment): Node.t =>
 let flex_code =
     (
       ~font_metrics,
-      ~single_line=false, /* Perf optimization if you promise it's single-line */
       ~background=?,
       ~text_only=false,
+      ~bare=?,
       ~classes=?,
       sort,
       segment,
@@ -454,8 +460,8 @@ let flex_code =
     ? text_code(segment)
     : simple_code(
         ~background?,
+        ~bare?,
         ~classes?,
-        ~is_single_line=single_line,
         font_metrics,
         sort,
         segment,
@@ -466,6 +472,7 @@ let flex_code =
 let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
+      make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       {
@@ -499,7 +506,10 @@ let mk_view =
   | None =>
     ViewCache.misses := ViewCache.misses^ + 1;
     let (module P) = ProjectorInit.to_module(p.kind);
-    let idx = List.find_index(x => x == p.id, projector_list) |> Option.get;
+    let idx =
+      List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
+      |> Option.map(~f=fst)
+      |> Option.value_exn;
     let view =
       P.view({
         model: p.model,
@@ -511,29 +521,27 @@ let mk_view =
         parent: a =>
           switch (a) {
           | FocusById(id) =>
-            let target_idx = List.find_index(x => x == id, projector_list);
+            let target_idx =
+              List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+              |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
-              inject(Project(Focus(target_idx, Probe, None)))
+              Effect.Many([
+                make_active,
+                inject(Project(Focus(target_idx, Probe, None))),
+              ])
             | None => Effect.Ignore
             };
           | a => inject(handle(idx, p.kind, a))
           },
         view_seg:
-          (
-            ~single_line=?,
-            ~background=?,
-            ~classes=?,
-            ~text_only=?,
-            sort,
-            segment,
-          ) =>
+          (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
             ~font_metrics,
-            ~single_line?,
             ~background?,
             ~classes?,
             ~text_only?,
+            ~bare?,
             sort,
             segment,
           ),
@@ -563,14 +571,18 @@ let split_views =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~skip_inline: bool,
-      {p, offside_base, measurement, status, _} as projector_data: Model.projector_data,
+      { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
-  let idx = List.find_index(x => x == p.id, projector_list) |> Option.get;
+  let idx =
+    List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
+    |> Option.map(~f=fst)
+    |> Option.value_exn;
   let views =
     mk_view(
       inject,
+      make_active,
       font_metrics,
       ~core_settings,
       projector_data,
@@ -592,17 +604,18 @@ let split_views =
     let offside_view =
       views.offside
       |> Option.map(
-           offside_wrapper(
-             font_metrics,
-             offside_base,
-             ~row=measurement.origin.row,
-             ~origin_col=measurement.origin.col,
-           ),
+           ~f=
+             offside_wrapper(
+               font_metrics,
+               offside_base,
+               ~row=measurement.origin.row,
+               ~origin_col=measurement.origin.col,
+             ),
          )
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])
@@ -611,7 +624,7 @@ let split_views =
       @ below_view,
     );
   };
-  let overlay_view = Option.map(v => wrapper([v]), views.overlay);
+  let overlay_view = Option.map(~f=v => wrapper([v]), views.overlay);
   (line_view, overlay_view);
 };
 
@@ -643,20 +656,21 @@ let all =
   let (base_views, overlay_views) =
     projector_data
     |> filter_by_visibility(visible, _, get_row_range)
-    |> List.sort(by_measurement)
+    |> List.sort(~compare=by_measurement)
     |> List.map(
-         split_views(
-           ~skip_inline=false,
-           ~core_settings,
-           inject,
-           make_active,
-           font_metrics,
-           _,
-           projector_list,
-         ),
+         ~f=
+           split_views(
+             ~skip_inline=false,
+             ~core_settings,
+             inject,
+             make_active,
+             font_metrics,
+             _,
+             projector_list,
+           ),
        )
-    |> List.split;
-  let overlay_views = List.filter_map(Fun.id, overlay_views);
+    |> List.unzip;
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "projectors",
@@ -667,9 +681,25 @@ let all =
 
 let move_dir = (key: Key.t): option(Direction.t) =>
   switch (key) {
-  | {key: D("ArrowLeft"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowLeft"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Left)
-  | {key: D("ArrowRight"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowRight"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Right)
   | _ => None
   };
@@ -691,15 +721,21 @@ let key_handoff =
     Siblings.neighbors(editor.state.zipper.relatives.siblings),
   ) {
   | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({id, kind, _})), _)) =>
+  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
-    let idx = List.find_index(x => x == id, projector_list) |> Option.get;
-    P.focusable.keyboard != None
+    let idx =
+      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+      |> Option.map(~f=fst)
+      |> Option.value_exn;
+    Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({id, kind, _})))) =>
+  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
-    let idx = List.find_index(x => x == id, projector_list) |> Option.get;
-    P.focusable.keyboard != None
+    let idx =
+      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
+      |> Option.map(~f=fst)
+      |> Option.value_exn;
+    Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Left))) : None;
   | _ => None
   };

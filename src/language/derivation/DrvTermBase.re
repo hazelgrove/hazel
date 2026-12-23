@@ -1,27 +1,28 @@
+open Poly;
 let continue = x => x;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type any_t = DrvGrammar.any_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_t = DrvGrammar.exp_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp_term = DrvGrammar.exp_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_t = DrvGrammar.pat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat_term = DrvGrammar.pat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_t = DrvGrammar.typ_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ_term = DrvGrammar.typ_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_t = DrvGrammar.tpat_t(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat_term = DrvGrammar.tpat_term(IdTagged.IdTag.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = DrvGrammar.type_hole(IdTagged.IdTag.t);
 
 module rec Any: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term:
@@ -37,9 +38,11 @@ module rec Any: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 
+  let annotation_trace: t => list(IdTagged.annotation_entry);
+
   let sort: t => DrvSort.t;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
 
   let map_term =
@@ -77,6 +80,16 @@ module rec Any: {
     | (TPat(_), _) => false
     };
 
+  let annotation_trace = (any: t): list(IdTagged.annotation_entry) => {
+    let acc = ref([]);
+    let f = (continue, t: IdTagged.t(_)) => {
+      acc := [IdTagged.annotation_entry_of(t), ...acc^];
+      continue(t);
+    };
+    let _ = map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, any);
+    acc^;
+  };
+
   let sort = (any: t): DrvSort.t =>
     switch (any) {
     | Exp(_) => Exp
@@ -86,9 +99,9 @@ module rec Any: {
     };
 }
 and Exp: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
 
   let map_term:
@@ -106,15 +119,17 @@ and Exp: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 
+  let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
+
   let mem_ctx: (t, list(t)) => bool;
 
   let subset_ctx: (list(t), list(t)) => bool;
 
   let cons_ctx: (list(t), t) => list(t);
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = exp_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = exp_t;
 
   let map_term =
@@ -130,11 +145,12 @@ and Exp: {
     let pat_map_term = Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let typ_map_term = Typ.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
-        | Hole(MultiHole(l)) => Hole(MultiHole(List.map(any_map_term, l)))
+        | Hole(MultiHole(l)) =>
+          Hole(MultiHole(List.map(~f=any_map_term, l)))
         | Hole(_) => term
         | Var(v) => Var(v)
         | Quote(s) => Quote(s)
@@ -150,7 +166,7 @@ and Exp: {
           MatchedProd(typ_map_term(t1), typ_map_term(t2))
         | MatchedSum(t1, t2) =>
           MatchedSum(typ_map_term(t1), typ_map_term(t2))
-        | Ctx(e) => Ctx(List.map(exp_map_term, e))
+        | Ctx(e) => Ctx(List.map(~f=exp_map_term, e))
         | Cons(e1, e2) => Cons(exp_map_term(e1), exp_map_term(e2))
         | Concat(e1, e2) => Concat(exp_map_term(e1), exp_map_term(e2))
         | Type(t) => Type(typ_map_term(t))
@@ -162,7 +178,7 @@ and Exp: {
         | Impl(e1, e2) => Impl(exp_map_term(e1), exp_map_term(e2))
         | Truth => Truth
         | Falsity => Falsity
-        | Tuple(es) => Tuple(List.map(exp_map_term, es))
+        | Tuple(es) => Tuple(List.map(~f=exp_map_term, es))
         | NumLit(n) => NumLit(n)
         | Neg(e) => Neg(exp_map_term(e))
         | BinOp(op, e1, e2) =>
@@ -208,13 +224,13 @@ and Exp: {
       | Pair(p1, p2) => is_shadow(p1) || is_shadow(p2)
       | _ => false
       };
-    let subst' = p => is_shadow(p) ? Fun.id : subst;
+    let subst' = p => is_shadow(p) ? Fn.id : subst;
     switch (term) {
     | Hole(_) => e
     | Var(x') => String.equal(x', x) ? v : e
     | Quote(_) => e
     | Parens(e) => Parens(subst(e)) |> rewrap
-    | Tuple(es) => Tuple(List.map(subst, es)) |> rewrap
+    | Tuple(es) => Tuple(List.map(~f=subst, es)) |> rewrap
     // Jdmt
     | Val(_)
     | Eval(_)
@@ -270,9 +286,9 @@ and Exp: {
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) => v1 == v2
+    | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
-    | (Quote(s1), Quote(s2)) => s1 == s2
+    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
     | (Parens(e1), Parens(e2)) => eq(e1, e2)
     | (Parens(_), _) => false
@@ -295,7 +311,8 @@ and Exp: {
       Typ.eq(t11, t21, ~skip_hole) && Typ.eq(t12, t22, ~skip_hole)
     | (MatchedSum(_), _) => false
     | (Ctx(es1), Ctx(es2)) =>
-      List.length(es1) == List.length(es2) && List.for_all2(eq, es1, es2)
+      List.length(es1) == List.length(es2)
+      && List.for_all2_exn(es1, es2, ~f=eq)
     | (Ctx(_), _) => false
     | (Cons(e11, e12), Cons(e21, e22)) => eq(e11, e21) && eq(e12, e22)
     | (Cons(_), _) => false
@@ -323,7 +340,8 @@ and Exp: {
     | (Falsity, Falsity) => true
     | (Falsity, _) => false
     | (Tuple(es1), Tuple(es2)) =>
-      List.length(es1) == List.length(es2) && List.for_all2(eq, es1, es2)
+      List.length(es1) == List.length(es2)
+      && List.for_all2_exn(es1, es2, ~f=eq)
     | (Tuple(_), _) => false
     | (NumLit(n1), NumLit(n2)) => n1 == n2
     | (NumLit(_), _) => false
@@ -378,6 +396,14 @@ and Exp: {
     };
   };
 
+  let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
+    IdTagged.with_annotation_trace(
+      ~trace=e => Any.annotation_trace(Exp(e)),
+      ~eq=eq(~skip_hole),
+      x,
+      y,
+    );
+
   let rec splice_on_exist = (p, l) =>
     switch (l) {
     | [] => []
@@ -385,7 +411,7 @@ and Exp: {
       eq(p, hd, ~skip_hole=false) ? l : splice_on_exist(p, tl)
     };
 
-  let mem_ctx = (p, l) => splice_on_exist(p, l) != [];
+  let mem_ctx = (p, l) => !List.is_empty(splice_on_exist(p, l));
 
   let rec subset_ctx = (s, l) =>
     switch (s, l) {
@@ -408,7 +434,7 @@ and Exp: {
       | (HasType(a, _), HasType(b, _)) => eq(a, b)
       | (Syn(a, _), Syn(b, _)) => eq(a, b)
       | (Ana(a, _), Ana(b, _)) => eq(a, b)
-      | _ => show(p) == show(p')
+      | _ => String.equal(show(p), show(p'))
       };
     let rec insert =
       fun
@@ -420,9 +446,9 @@ and Exp: {
   };
 }
 and Pat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term:
@@ -438,9 +464,9 @@ and Pat: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = pat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = pat_t;
 
   let map_term =
@@ -455,11 +481,12 @@ and Pat: {
     let pat_map_term = Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let typ_map_term = Typ.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
-        | Hole(MultiHole(l)) => Hole(MultiHole(List.map(any_map_term, l)))
+        | Hole(MultiHole(l)) =>
+          Hole(MultiHole(List.map(~f=any_map_term, l)))
         | Hole(_) => term
         | Quote(s) => Quote(s)
         | Var(v) => Var(v)
@@ -481,9 +508,9 @@ and Pat: {
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => s1 == s2
+    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
-    | (Var(v1), Var(v2)) => v1 == v2
+    | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
     | (Parens(p1), Parens(p2)) => eq(p1, p2)
     | (Parens(_), _) => false
@@ -500,9 +527,9 @@ and Pat: {
   };
 }
 and Typ: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   let map_term:
@@ -522,9 +549,9 @@ and Typ: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = typ_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = typ_t;
 
   let map_term =
@@ -540,11 +567,12 @@ and Typ: {
     let tpat_map_term =
       TPat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
-        | Hole(MultiHole(l)) => Hole(MultiHole(List.map(any_map_term, l)))
+        | Hole(MultiHole(l)) =>
+          Hole(MultiHole(List.map(~f=any_map_term, l)))
         | Hole(_) => term
         | Quote(s) => Quote(s)
         | Num => Num
@@ -570,7 +598,7 @@ and Typ: {
       | Var(x') => String.equal(x', x)
       | _ => false
       };
-    let subst' = p => is_shadow(p) ? Fun.id : subst;
+    let subst' = p => is_shadow(p) ? Fn.id : subst;
     switch (term) {
     | Hole(_) => e
     | Quote(_) => e
@@ -597,7 +625,7 @@ and Typ: {
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => s1 == s2
+    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
     | (Num, Num) => true
     | (Num, _) => false
@@ -611,9 +639,9 @@ and Typ: {
     | (Unit, _) => false
     | (Sum(t1, t2), Sum(t1', t2')) => eq(t1, t1') && eq(t2, t2')
     | (Sum(_), _) => false
-    | (Var(v1), Var(v2)) => v1 == v2
+    | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
-    | (Rec({term: Var(a1), _}, a2), Rec({term: Var(b1), _}, b2)) =>
+    | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
       let rep_id = fresh(Var(Id.mk() |> Id.show));
       eq(subst(rep_id, a1, a2), subst(rep_id, b1, b2));
     | (Rec(_), _) => false
@@ -640,9 +668,9 @@ and Typ: {
   };
 }
 and TPat: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term:
@@ -658,9 +686,9 @@ and TPat: {
 
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = tpat_t;
 
   let map_term =
@@ -673,11 +701,12 @@ and TPat: {
         x: t,
       ) => {
     let any_map_term = Any.map_term(~f_exp, ~f_pat, ~f_typ, ~f_tpat, ~f_any);
-    let rec_call = ({term, _} as exp: t): t => {
+    let rec_call = ({ term, _ } as exp: t): t => {
       ...exp,
       term:
         switch (term) {
-        | Hole(MultiHole(l)) => Hole(MultiHole(List.map(any_map_term, l)))
+        | Hole(MultiHole(l)) =>
+          Hole(MultiHole(List.map(~f=any_map_term, l)))
         | Hole(_) => term
         | Quote(s) => Quote(s)
         | Var(v) => Var(v)
@@ -693,9 +722,9 @@ and TPat: {
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => s1 == s2
+    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
-    | (Var(v1), Var(v2)) => v1 == v2
+    | (Var(v1), Var(v2)) => String.equal(v1, v2)
     | (Var(_), _) => false
     };
   };

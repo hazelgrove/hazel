@@ -28,17 +28,17 @@ let assert_elab_ids_present = u => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _ =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
-        if (Id.equal(List.hd(ids), Id.invalid)) {
+      ({ ids, _ }: IdTagged.IdTag.t) => {
+        if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
           );
         };
-        switch (Statics.Map.lookup(List.hd(ids), info_map)) {
+        switch (Statics.Map.lookup(List.hd_exn(ids), info_map)) {
         | Some(_) => ()
         | None =>
           Alcotest.fail(
-            "No info found for elaborated id: " ++ Id.show(List.hd(ids)),
+            "No info found for elaborated id: " ++ Id.show(List.hd_exn(ids)),
           )
         };
       },
@@ -61,8 +61,8 @@ let adt_node_ids = exp => {
       go(arg);
     | Tuple(es) =>
       ids := [Exp.rep_id(e), ...ids^];
-      List.iter(go, es);
-    | ListLit(es) => List.iter(go, es)
+      List.iter(~f=go, es);
+    | ListLit(es) => List.iter(~f=go, es)
     | TupLabel(label, body) =>
       go(label);
       go(body);
@@ -101,7 +101,7 @@ let adt_node_ids = exp => {
     | FixF(_, body, _env) => go(body)
     | DeferredAp(fn, es) =>
       go(fn);
-      List.iter(go, es);
+      List.iter(~f=go, es);
     | _ => ()
     };
   go(exp);
@@ -118,6 +118,17 @@ module PlainTests = {
     | None => Alcotest.fail("Failed to parse expression: " ++ s)
     };
   };
+
+  let statics_info = source => {
+    let (info, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        parse_exp(source),
+      );
+    Id.Map.data(info);
+  };
+
   let u1: Exp.t = Exp.int(8);
   let single_integer = () =>
     alco_check("Integer literal 8", u1, dhexp_of_uexp(u1));
@@ -188,8 +199,8 @@ module PlainTests = {
       match(
         bin_op(Poly(Equals), int(4), int(3)),
         [
-          (Pat.bool(true), asc(int(24), Typ.unknown(SynSwitch))),
-          (Pat.bool(false), asc(bool(false), Typ.unknown(SynSwitch))),
+          (Pat.bool(true), asc(int(24), Typ.unknown(Internal))),
+          (Pat.bool(false), asc(bool(false), Typ.unknown(Internal))),
         ],
       )
     );
@@ -493,21 +504,27 @@ module PlainTests = {
     test_case("Inconsistent let ascription", `Quick, () =>
       alco_check(
         {|let x : String = 4  in x|},
-        Exp.(let_(Pat.(asc(var("x"), Typ.string())), int(4), var("x"))),
+        Exp.(
+          let_(
+            Pat.(asc(var("x"), Typ.string())),
+            asc(int(4), Typ.string()),
+            var("x"),
+          )
+        ),
         dhexp_of_uexp(parse_exp({|let x : String = 4 in x|})),
       )
     ),
     test_case("Inconsistent list ascription", `Quick, () =>
       alco_check(
         {|[1,2,3] : [String]|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|[1,2,3] : [String]|})),
       )
     ),
     test_case("Inlines type aliases", `Quick, () =>
       alco_check(
         {|type T = [String] in [1,2,3] : T|},
-        parse_exp({|[1,2,3] : [String]|}),
+        parse_exp({|[1 : String, 2 : String, 3 : String] : [String]|}),
         dhexp_of_uexp(parse_exp({|type T = [String] in [1,2,3] : T|})),
       )
     ),
@@ -529,6 +546,87 @@ module PlainTests = {
       singleton_labeled_tuple_elaborates_labels,
     ),
     test_case("Singleton labeled tuple", `Quick, singleton_labeled_tuple),
+    test_case("Recursive singleton labeled tuples accept holes", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = ? in 1",
+          "type T = (x = T) in let m : T = ? in m",
+          "let m : rec T -> (x = T) = (x = ?) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          false,
+          statics_info(source) |> List.exists(~f=Info.is_error),
+        )
+      )
+    }),
+    test_case(
+      "Recursive singleton labeled tuples report type mismatches", `Quick, () => {
+      List.iter(
+        [
+          "let m : rec T -> (x = T) = 1 in 1",
+          "type T = (x = T) in let m : T = (x = 1) in m",
+        ],
+        ~f=source =>
+        check(
+          bool,
+          source,
+          true,
+          statics_info(source)
+          |> List.concat_map(~f=Info.marks_of)
+          |> List.exists(
+               ~f=
+                 fun
+                 | Mark.ExpectationMismatch(_) => true
+                 | _ => false,
+             ),
+        )
+      )
+    }),
+    test_case(
+      "Implicit outer tuple wrapping survives an inner recursive cycle",
+      `Quick,
+      () =>
+      switch (
+        dhexp_of_uexp(parse_exp("let m : (a = rec T -> (x = T)) = ? in m.a")).
+          term
+      ) {
+      | Let(_, def, _) =>
+        alco_check(
+          "the definition keeps its outer label around the hole",
+          Exp.(tuple([tup_label(label("a"), empty_hole())])),
+          def,
+        )
+      | _ => fail("expected an elaborated let")
+      }
+    ),
+    test_case(
+      "Only wrappers inside a multi-step recursive cycle are discarded",
+      `Quick,
+      () => {
+        let cases =
+          Exp.[
+            ("let m : rec T -> (x = (y = T)) = ? in m", empty_hole()),
+            (
+              "let m : (a = (b = rec T -> (x = (y = T)))) = ? in m.a.b",
+              tuple([
+                tup_label(
+                  label("a"),
+                  tuple([tup_label(label("b"), empty_hole())]),
+                ),
+              ]),
+            ),
+          ];
+        List.iter(cases, ~f=((source, expected)) =>
+          switch (dhexp_of_uexp(parse_exp(source)).term) {
+          | Let(_, def, _) => alco_check(source, expected, def)
+          | _ => fail("expected an elaborated let: " ++ source)
+          }
+        );
+      },
+    ),
     test_case(
       "Singleton labeled tuple analysis adds label",
       `Quick,
@@ -853,26 +951,51 @@ in 1|},
         exp => {
         switch (dhexp_of_uexp(exp)) {
         | _ => true
-        | exception (Failure(msg) as e) =>
-          switch (msg) {
-          | _
-              when
-                List.exists(
-                  (==)(msg),
-                  [
-                    "normalize exceeded 1000 recursive calls", // https://github.com/hazelgrove/hazel/issues/1627
-                    "weak_head_normalize exceeded 1000 recursive calls",
-                  ],
-                ) =>
-            print_endline("Known failure: " ++ Printexc.to_string(e));
-            true;
-          | _ => raise(e)
-          }
+        /* normalize no longer throws at its cap (#1627), so no failure is
+           known: let any through. */
+        | exception (Failure(_) as e) => raise(e)
         | exception e =>
-          print_endline("Skipping statics: " ++ Printexc.to_string(e));
+          print_endline("Skipping statics: " ++ Exn.to_string(e));
           true;
         }
       }),
+    ),
+    /* No parser produces a bare ExplicitNonlabel pattern, so this builds one. */
+    test_case(
+      "A bare explicit nonlabel pattern elaborates to a wildcard",
+      `Quick,
+      () => {
+        let pat = Pat.explicit_non_label();
+        let uexp = Exp.(match(int(1), [(pat, int(2))]));
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        alco_check(
+          "case 1 | _ => 2 end",
+          Exp.(match(int(1), [(Pat.wild(), int(2))])),
+          elab,
+        );
+        check(
+          bool,
+          "keeps its mark",
+          true,
+          switch (Statics.Map.lookup(Language.Pat.rep_id(pat), info_map)) {
+          | Some(InfoPat({ marks: [Mark.ExplicitNonlabel], _ })) => true
+          /* Any other info means the mark was lost. */
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
+    test_case(
+      "A quoted label in a refutable let pattern elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
     ),
   ];
 };
@@ -911,7 +1034,7 @@ module MenhirElaborationTests = {
   //Menhir test for a binary operation
   let bin_op_uexp: Exp.t = Exp.(bin_op(Int(Plus), bool(false), var("y")));
 
-  let bin_op_str = "false + y";
+  let bin_op_str = "(false : Int) + y";
 
   let bin_op_menhir = () =>
     alco_check_menhir(
@@ -1026,12 +1149,13 @@ module MenhirElaborationTests = {
       dynamic_error_hole_uexp,
     );
 
+  /* `undefined` is the keyword (below); `undef` is a plain variable */
   let undef_str = "undef";
-  let undef_uexp: Exp.t = Exp.undefined();
+  let undef_uexp: Exp.t = Exp.var("undef");
   let undef_menhir = () =>
-    alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
+    alco_check_menhir("Undef is a variable (menhir)", undef_str, undef_uexp);
 
-  let test_str = "test 1 end";
+  let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
   let test_menhir = () =>
     alco_check_menhir("Test failed (menhir)", test_str, test_uexp);
@@ -1049,7 +1173,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
 
   let undefined_str = "
-undef
+undefined
 ";
   let undefined_uexp: Exp.t = Exp.undefined();
   let undefined_menhir = () =>
@@ -1130,6 +1254,7 @@ x
     test_case("Bin op (menhir)", `Quick, bin_op_menhir),
     test_case("Inconsistent case (menhir)", `Quick, inconsistent_case_menhir),
     test_case("Consistent if (menhir)", `Quick, consistent_if_menhir),
+    test_case("Undef is a variable (menhir)", `Quick, undef_menhir),
     test_case("Undefined test (menhir)", `Quick, undefined_menhir),
     test_case("List exp (menhir)", `Quick, list_exp_menhir),
     test_case("Invalid test (menhir)", `Quick, invalid_menhir),

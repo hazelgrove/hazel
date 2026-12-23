@@ -1,52 +1,51 @@
 open Util;
+open Poly;
 /* This file handles the pagenation of Tutorial Mode, and switching between
    exercises. TutorialMode.re handles the actual exercise. */
 /* This file follows conventions in [docs/ui-architecture.md] */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     exercises: list(TutorialMode.Model.t),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, TutorialMode.Model.persistent)),
   };
   let unpersist = (~settings, ~instructor_mode, persistent: persistent) => {
     let exercises =
-      List.map2(
-        TutorialMode.Model.unpersist(~settings, ~instructor_mode),
-        persistent.exercise_data |> List.map(snd),
+      List.map2_exn(
+        persistent.exercise_data |> List.map(~f=snd),
         TutorialSettings.lessons,
+        ~f=TutorialMode.Model.unpersist(~settings, ~instructor_mode),
       );
     let current =
-      ListUtil.findi_opt(
-        (spec: Tutorial.spec) => spec.id == persistent.cur_exercise,
-        TutorialSettings.lessons,
+      List.findi(TutorialSettings.lessons, ~f=(_, spec: Tutorial.spec) =>
+        spec.id == persistent.cur_exercise
       )
-      |> Option.map(fst)
-      |> Option.value(~default=0);
+      |> Option.value_map(~default=0, ~f=fst);
     {
       current,
       exercises,
     };
   };
-  let get_current = (m: t) => List.nth(m.exercises, m.current);
+  let get_current = (m: t) => List.nth_exn(m.exercises, m.current);
   /* The raw title, never return_title -- that one appends " ✔". */
   let paths = (m: t): list(SlidePath.t) =>
     List.map(
-      (e: TutorialMode.Model.t) => Tutorial.path_of(e.editors),
+      ~f=(e: TutorialMode.Model.t) => Tutorial.path_of(e.editors),
       m.exercises,
     );
 };
 module StoreTutorialKey =
   Store.F({
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = Haz3lcore.Id.t;
     /* Lesson 0, so keep "Basics / Holes" first in Slides.re. */
     let default = () =>
-      List.nth(TutorialSettings.lessons, 0) |> Tutorial.id_of;
+      List.hd_exn(TutorialSettings.lessons) |> Tutorial.id_of;
     let key = Store.CurrentTutorial;
   });
 module Store = {
@@ -55,7 +54,7 @@ module Store = {
     let value = TutorialMode.Model.persist(exercise, ~instructor_mode);
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = () => failwith("default should not be used in save");
         let key = Store.Tutorial(key);
@@ -74,7 +73,7 @@ module Store = {
       (~settings, key, spec, ~instructor_mode): TutorialMode.Model.persistent => {
     module S =
       Store.F({
-        [@deriving (show({with_path: false}), sexp, yojson)]
+        [@deriving (show({ with_path: false }), sexp, yojson)]
         type t = TutorialMode.Model.persistent;
         let default = () =>
           spec
@@ -85,22 +84,23 @@ module Store = {
     S.load();
   };
   let save = (model: Model.t, ~instructor_mode) => {
-    let exercise = List.nth(model.exercises, model.current);
+    let exercise = List.nth_exn(model.exercises, model.current);
     save_exercise(exercise, ~instructor_mode);
     let key =
-      List.nth(TutorialSettings.lessons, model.current) |> Tutorial.id_of;
+      List.nth_exn(TutorialSettings.lessons, model.current) |> Tutorial.id_of;
     StoreTutorialKey.save(key);
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load = (~settings, ~instructor_mode): Model.persistent => {
     let cur_exercise = StoreTutorialKey.load();
     let exercise_data =
       List.map(
-        spec => {
-          let key = Tutorial.id_of(spec);
-          (key, load_exercise(~settings, key, spec, ~instructor_mode));
-        },
+        ~f=
+          spec => {
+            let key = Tutorial.id_of(spec);
+            (key, load_exercise(~settings, key, spec, ~instructor_mode));
+          },
         TutorialSettings.lessons,
       );
     {
@@ -113,10 +113,11 @@ module Store = {
       cur_exercise: StoreTutorialKey.load(),
       exercise_data:
         List.map(
-          spec => {
-            let key = Tutorial.id_of(spec);
-            (key, load_exercise(~settings, key, spec, ~instructor_mode));
-          },
+          ~f=
+            spec => {
+              let key = Tutorial.id_of(spec);
+              (key, load_exercise(~settings, key, spec, ~instructor_mode));
+            },
           TutorialSettings.lessons,
         ),
     }
@@ -128,26 +129,26 @@ module Store = {
       data |> Sexplib.Sexp.of_string |> exercise_export_of_sexp;
     StoreTutorialKey.save(exercise_export.cur_exercise);
     List.iter(
-      ((key, value)) => {
-        let n =
-          ListUtil.findi_opt(
-            spec => Tutorial.id_of(spec) == key,
-            tutorial_specs,
-          )
-          |> Option.get
-          |> fst;
-        let spec = List.nth(tutorial_specs, n);
-        save_exercise(
-          value
-          |> TutorialMode.Model.unpersist(
-               ~settings,
-               ~instructor_mode,
-               _,
-               spec,
-             ),
-          ~instructor_mode,
-        );
-      },
+      ~f=
+        ((key, value)) => {
+          let n =
+            List.findi(tutorial_specs, ~f=(_, spec) =>
+              Tutorial.id_of(spec) == key
+            )
+            |> Option.value_exn
+            |> fst;
+          let spec = List.nth_exn(tutorial_specs, n);
+          save_exercise(
+            value
+            |> TutorialMode.Model.unpersist(
+                 ~settings,
+                 ~instructor_mode,
+                 _,
+                 spec,
+               ),
+            ~instructor_mode,
+          );
+        },
       exercise_export.exercise_data,
     );
   };
@@ -155,17 +156,18 @@ module Store = {
   let reset = (~settings, ~instructor_mode) => {
     let _ = StoreTutorialKey.reset();
     List.iter(
-      spec => {
-        let _ = init_exercise(~settings, spec, ~instructor_mode);
-        ();
-      },
+      ~f=
+        spec => {
+          let _ = init_exercise(~settings, spec, ~instructor_mode);
+          ();
+        },
       TutorialSettings.lessons,
     );
   };
 };
 module Update = {
   open Updated;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchExercise(int)
     | Tutorial(TutorialMode.Update.t)
@@ -179,7 +181,7 @@ module Update = {
     let filename = exercise.editors.module_name ++ ".ml";
     let content_type = "text/plain";
     let contents =
-      Tutorial.export_module(module_name, {eds: exercise.editors});
+      Tutorial.export_module(module_name, { eds: exercise.editors });
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
   let export_submission = (~globals: Globals.t) =>
@@ -201,7 +203,7 @@ module Update = {
     let contents =
       Tutorial.export_transitionary_module(
         module_name,
-        {eds: exercise.editors},
+        { eds: exercise.editors },
       );
     JsUtil.download_string_file(~filename, ~content_type, ~contents);
   };
@@ -235,7 +237,7 @@ module Update = {
       |> return(~historic=false);
 
     | Tutorial(action) =>
-      let current = List.nth(model.exercises, model.current);
+      let current = List.nth_exn(model.exercises, model.current);
       let* new_current =
         TutorialMode.Update.update(
           ~settings=globals.settings,
@@ -285,7 +287,7 @@ module Update = {
         ~autoprobe_mode,
         ~is_edited,
         ~schedule_action=a => schedule_action(Tutorial(a)),
-        List.nth(model.exercises, model.current),
+        List.nth_exn(model.exercises, model.current),
       );
     Model.{
       current: model.current,
@@ -295,7 +297,7 @@ module Update = {
 };
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = TutorialMode.Selection.t;
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
@@ -304,7 +306,7 @@ module Selection = {
       TutorialMode.Selection.get_cursor_info(
         ~inject=a => inject(Tutorial(a)),
         ~selection,
-        List.nth(model.exercises, model.current),
+        List.nth_exn(model.exercises, model.current),
       );
     Update.Tutorial(ci);
   };
@@ -313,9 +315,9 @@ module Selection = {
     TutorialMode.Selection.jump_to_tile(
       ~settings,
       tile,
-      List.nth(model.exercises, model.current),
+      List.nth_exn(model.exercises, model.current),
     )
-    |> Option.map(((x, y)) => (Update.Tutorial(x), y));
+    |> Option.map(~f=((x, y)) => (Update.Tutorial(x), y));
 };
 
 module View = {
@@ -323,11 +325,11 @@ module View = {
   open Js_of_ocaml;
 
   let view = (~globals: Globals.t, ~inject: Update.t => 'a, model: Model.t) => {
-    let current = List.nth(model.exercises, model.current);
+    let current = List.nth_exn(model.exercises, model.current);
     /* First/last within the current lesson's folder, not the whole list: the
        arrows walk one folder and the last lesson of a folder shows the
        completion message instead of a next arrow. */
-    let {index_in_folder, folder_size}: SlidePath.folder_position =
+    let { index_in_folder, folder_size }: SlidePath.folder_position =
       SlidePath.folder_position(~current=model.current, Model.paths(model));
     TutorialMode.View.view(
       ~globals,
@@ -438,7 +440,7 @@ module View = {
   let top_bar = (~globals: Globals.t, ~inject: Update.t => 'a, model: Model.t) => {
     let titles =
       List.map(
-        exercise => TutorialMode.Model.return_title(exercise),
+        ~f=exercise => TutorialMode.Model.return_title(exercise),
         model.exercises,
       );
     instructor_toggle(
@@ -477,7 +479,7 @@ module View = {
           EditorModeView.indicator_select(
             ~signal=i => inject(SwitchExercise(i)),
             model.current,
-            List.map(SlidePath.of_string, titles),
+            List.map(~f=SlidePath.of_string, titles),
           ),
         (),
       );

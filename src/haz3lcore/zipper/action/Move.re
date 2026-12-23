@@ -1,6 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 open Zipper;
+open Poly;
 
 let by_char_left = (z: t): option(t) =>
   switch (z.caret, Caret.nhbr_max_idx(Left, z)) {
@@ -60,14 +61,14 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && (
     switch (z.relatives.siblings) {
     | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
       let rec all_white = (ps: list(Piece.t)) =>
         /* scanning right-to-left from the caret */
         switch (ps) {
-        | [] => z.relatives.ancestors == [] /* buffer start */
+        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
         | [Piece.Secondary(s), ...rest] =>
           Secondary.is_space(s)
             ? all_white(rest) : Secondary.is_linebreak(s)
@@ -133,16 +134,17 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
  * agree. */
 let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
   List.exists(
-    (p: Piece.t) =>
-      Piece.id(p) == id
-      || (
-        switch (p) {
-        | Tile(t) => List.exists(has_id_deep(id), t.children)
-        | Projector(pr) => has_id_deep(id, [pr.syntax])
-        | Grout(_)
-        | Secondary(_) => false
-        }
-      ),
+    ~f=
+      (p: Piece.t) =>
+        Id.equal(Piece.id(p), id)
+        || (
+          switch (p) {
+          | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
+          | Projector(pr) => has_id_deep(id, [pr.syntax])
+          | Grout(_)
+          | Secondary(_) => false
+          }
+        ),
     seg,
   );
 
@@ -240,14 +242,20 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
 /* (tile_id, shard_idx) precisely identifies a single shard of a tile.
  * Shards of a multi-shard tile share `tile_id` so id alone is
  * ambiguous; `shard_idx` is the shard's index within the tile's label. */
-let shard_locator = (p: option(Piece.t)): option((Id.t, int)) =>
+type inner_locator =
+  | Shard(Id.t, int)
+  | SecondaryId(Id.t);
+
+let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
   switch (p) {
   | Some(Tile(t)) =>
     switch (t.shards) {
-    | [idx] => Some((t.id, idx))
+    | [idx] => Some(Shard(t.id, idx))
     | _ => None
     }
-  | _ => None
+  | Some(Secondary(s)) => Some(SecondaryId(s.id))
+  | Some(Grout(_) | Projector(_))
+  | None => None
   };
 
 /* Navigate so the right-generalized neighbor is the shard identified
@@ -273,16 +281,23 @@ let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
 
 /* Post-unselect canonicalization for collapsing a char-level selection
  * to an Inner caret target. Pre-unselect, capture the boundary piece
- * via `shard_locator`; pass `target_caret` and `locator` here after
+ * via `inner_locator_of_piece`; pass `target_caret` and `locator` here after
  * `Zipper.directional_unselect`. No-op for Outer targets or when the
- * boundary piece isn't a single-shard tile. */
+ * boundary piece isn't a token. Comments need the same restoration as
+ * tiles: reassembly can leave them to the left of another token while
+ * Inner still indexes the original comment. */
 let canonicalize_inner_unselect =
-    (~locator: option((Id.t, int)), ~target_caret: CaretBase.t, z: t): t =>
+    (~locator: option(inner_locator), ~target_caret: CaretBase.t, z: t): t =>
   switch (locator, target_caret) {
-  | (Some((tile_id, shard_idx)), Inner(_)) =>
+  | (Some(Shard(tile_id, shard_idx)), Inner(_)) =>
     switch (jump_to_shard(z, tile_id, shard_idx)) {
     | Some(z') => Zipper.Caret.set(target_caret, z')
     | None => Zipper.Caret.set(target_caret, z)
+    }
+  | (Some(SecondaryId(id)), Inner(_)) =>
+    switch (jump_to_side_of_id(Left, z, id)) {
+    | Some(z') => Zipper.Caret.set(target_caret, z')
+    | None => z
     }
   | _ => z
   };
@@ -291,19 +306,7 @@ let canonicalize_inner_unselect =
  * then checks if it's indicated. If not, move one token
  * to the right. I believe but have not proved this
  * always results in the token being indicated  */
-/* first anchor that resolves wins; callers pass the preferred id
-   followed by fallbacks (e.g. its statics ancestors) so a vanished
-   id can never dump the caret at the document default */
-let rec jump_to_first_indicated = (z: t, ids: list(Id.t)): option(t) =>
-  switch (ids) {
-  | [] => None
-  | [id, ...rest] =>
-    switch (jump_to_id_indicated(z, id)) {
-    | Some(z') => Some(z')
-    | None => jump_to_first_indicated(z, rest)
-    }
-  }
-and jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
+let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
   if (id == indicated_id) {
@@ -334,15 +337,13 @@ let skip_refractor_dead_rows =
     )
     : int =>
   Id.Map.fold(
-    (id, height, acc) =>
-      switch (Measured.find_by_id(id, measured)) {
-      | Some({last, _})
-          when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
-        dir > 0 ? last.row + height + 1 : last.row
-      | _ => acc
-      },
-    refractor_rows,
-    candidate,
+    refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
+    switch (Measured.find_by_id(id, measured)) {
+    | Some({ last, _ })
+        when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
+      dir > 0 ? last.row + height + 1 : last.row
+    | _ => acc
+    }
   );
 
 let vertical =
@@ -371,10 +372,10 @@ let vertical =
 };
 
 let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
-  switch (do_towards_point(~measured, local(ByChar), goal, z)) {
-  | None => Some(z)
-  | Some(z) => Some(z)
-  };
+  Some(
+    do_towards_point(~measured, local(ByChar), goal, z)
+    |> Option.value(~default=z),
+  );
 
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
@@ -400,30 +401,45 @@ let rec skip_spaces = (d: Direction.t, z: t): t =>
 
 /* Move to the literal line boundary, without crossing it. */
 let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
-  do_until_linebreak(local(ByToken, d), d, z);
+  do_until_text_linebreak(
+    (d, z) => local(multiline_step(d, z) ? ByChar : ByToken, d, z),
+    d,
+    z,
+  );
 
 /* Move to the line boundary, then skip back past leading/trailing
- * spaces to the first/last content on the line. */
+ * spaces to the first/last content on the line. A line of only spaces
+ * has no content, so stay at the boundary. */
 let to_linebreak = (d: Direction.t, z: t): option(t) => {
   let+ z = to_linebreak_raw(d, z);
-  skip_spaces(Direction.toggle(d), z);
+  let skipped = skip_spaces(Direction.toggle(d), z);
+  Zipper.linebreak_on(
+    Direction.toggle(d),
+    Zipper.generalized_neighbors(skipped),
+  )
+    ? z : skipped;
 };
 
 let to_next_problem =
-    (~measured: Measured.t, ~problem_ids: Seq.t(Id.t), d: Direction.t, z: t)
+    (
+      ~measured: Measured.t,
+      ~problem_ids: Sequence.t(Id.t),
+      d: Direction.t,
+      z: t,
+    )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
   /* Sort problem IDs by measured position */
   let sorted =
     problem_ids
-    |> Seq.filter_map(id =>
+    |> Sequence.filter_map(~f=id =>
          switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
+         | Some({ origin, _ }) => Some((id, origin))
          | None => None
          }
        )
-    |> List.of_seq
-    |> List.sort(((_, p1), (_, p2)) => Point.compare(p1, p2));
+    |> Sequence.to_list
+    |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
   switch (sorted) {
   | [] => None
   | _ =>
@@ -431,24 +447,24 @@ let to_next_problem =
       switch (d) {
       | Right =>
         switch (
-          List.find_opt(
-            ((_, pos)) => Point.compare(pos, cursor_pos) > 0,
+          List.find(
+            ~f=((_, pos)) => Point.compare(pos, cursor_pos) > 0,
             sorted,
           )
         ) {
         | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd(sorted))) /* wrap to first */
+        | None => Some(fst(List.hd_exn(sorted))) /* wrap to first */
         }
       | Left =>
         let rev = List.rev(sorted);
         switch (
-          List.find_opt(
-            ((_, pos)) => Point.compare(pos, cursor_pos) < 0,
+          List.find(
+            ~f=((_, pos)) => Point.compare(pos, cursor_pos) < 0,
             rev,
           )
         ) {
         | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd(rev))) /* wrap to last */
+        | None => Some(fst(List.hd_exn(rev))) /* wrap to last */
         };
       };
     switch (target) {
@@ -461,7 +477,7 @@ let to_next_problem =
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -501,7 +517,7 @@ let pre_unselect = (a: Action.move, z: t): t => {
   let target_caret: CaretBase.t =
     landing_at_anchor ? z.selection.anchor_caret : z.caret;
   let locator =
-    shard_locator(
+    inner_locator_of_piece(
       landing_at_anchor
         ? Selection.anchor_piece(z.selection)
         : Selection.focus_piece(z.selection),
@@ -522,7 +538,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -547,7 +563,9 @@ let go =
     | Local(Left, ByChar | BySmart)
     | Local(Right, ByChar | BySmart) => Some(z)
     | _ =>
-      switch (
+      /* Always empty selection on move action,
+       * even if we don't actually move */
+      Some(
         move_dispatch(
           ~statics,
           ~problem_ids,
@@ -557,11 +575,7 @@ let go =
           a,
           z,
         )
-      ) {
-      | Some(z) => Some(z)
-      /* Always empty selection on move action,
-       * even if we don't actually move */
-      | None => Some(z)
-      }
+        |> Option.value(~default=z),
+      )
     };
   };

@@ -1,21 +1,25 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
-    | Scratch
-    | Documentation
-    | Exercises
-    | Config
-    | Tutorial;
+    EditorMode.t = | Scratch | Documentation | Exercises | Config | Tutorial;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
     | Exercises(ExercisesMode.Model.t)
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
+
+  let mode_of: t => mode =
+    fun
+    | Scratch(_) => Scratch
+    | Documentation(_) => Documentation
+    | Exercises(_) => Exercises
+    | Config(_) => Config
+    | Tutorial(_) => Tutorial;
 
   let mode_string: t => string =
     fun
@@ -35,14 +39,12 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth_opt(m.scratchpads, m.current)) {
-      | Some(sp) =>
+      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
         | Code(_) => true
         | Drv(_) => false
         }
-      | None => false
-      }
+      )
     | Tutorial(_) => true
     | Config(_)
     | Exercises(_) => false;
@@ -62,7 +64,7 @@ module Model = {
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
     let scratchpad_kind_class = (m: ScratchMode.Model.t) => {
-      let current = List.nth(m.scratchpads, m.current);
+      let current = List.nth_exn(m.scratchpads, m.current);
       switch (current.kind) {
       | Code(_) => []
       | Drv(_) => ["Derivations"]
@@ -83,7 +85,7 @@ module Model = {
    may read as "Derivations"; we accept that during deserialization and
    coerce to Scratch. */
 module StoreMode = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.mode;
   let key_string = Store.key_to_string(Store.Mode);
   let default = (): Model.mode => Tutorial;
@@ -126,12 +128,15 @@ module StoreMode = {
 module Store = {
   let scratch_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).scratch;
-    (current, List.map(fst, slides));
+    (current, List.map(~f=fst, slides));
   };
 
   let doc_defaults = () => {
     let (current, slides) = Lazy.force(Init.startup).documentation;
-    (current, List.map(fst, slides) @ Init.documentation_drv_slide_names());
+    (
+      current,
+      List.map(~f=fst, slides) @ Init.documentation_drv_slide_names(),
+    );
   };
 
   let load_scratch = (~settings) => {
@@ -161,8 +166,8 @@ module Store = {
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
-      JsUtil.QueryParams.get_param("name") != None
-      && JsUtil.QueryParams.get_param("share") != None;
+      Option.is_some(JsUtil.QueryParams.get_param("name"))
+      && Option.is_some(JsUtil.QueryParams.get_param("share"));
 
     if (has_share_params) {
       Model.Scratch(load_scratch(~settings));
@@ -218,7 +223,7 @@ module Store = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
     /* Switch to Config mode showing a particular config slide. */
@@ -303,52 +308,57 @@ module Update = {
     | (SwitchMode(Documentation), Documentation(_))
     | (SwitchMode(Config), Config(_))
     | (SwitchMode(Exercises), Exercises(_)) => model |> return_quiet
-    | (SwitchMode(Scratch), _) =>
-      Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
-      |> return
-    | (SwitchMode(Documentation), _) =>
-      Model.Documentation(
-        Store.load_documentation(~settings=globals.settings.core),
+    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
+    | (SwitchMode(mode), _) =>
+      WorkerClient.cancel();
+      (
+        switch (mode) {
+        | Scratch =>
+          Model.Scratch(Store.load_scratch(~settings=globals.settings.core))
+        | Documentation =>
+          Model.Documentation(
+            Store.load_documentation(~settings=globals.settings.core),
+          )
+        | Config =>
+          Model.Config(Store.load_config(~settings=globals.settings.core))
+        | Tutorial =>
+          Model.Tutorial(
+            TutorialsMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> TutorialsMode.Model.unpersist(
+                 ~settings=globals.settings.core,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        | Exercises =>
+          Model.Exercises(
+            ExercisesMode.Store.load(
+              ~settings=globals.settings.core,
+              ~instructor_mode=globals.settings.instructor_mode,
+            )
+            |> ExercisesMode.Model.unpersist(
+                 ~settings=globals.settings,
+                 ~instructor_mode=globals.settings.instructor_mode,
+               ),
+          )
+        }
       )
-      |> return
-    | (SwitchMode(Config), _) =>
-      Model.Config(Store.load_config(~settings=globals.settings.core))
-      |> return
+      |> return;
+    | (ShowConfig(config_type), Config(m)) =>
+      let next = ConfigurationMode.Model.switch_config(config_type, m);
+      if (next.current != m.current) {
+        WorkerClient.cancel();
+      };
+      Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
-      let config =
-        switch (model) {
-        | Config(m) => m
-        | _ => Store.load_config(~settings=globals.settings.core)
-        };
+      WorkerClient.cancel();
+      let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),
       )
       |> return;
-    | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
-    | (SwitchMode(Tutorial), _) =>
-      Model.Tutorial(
-        TutorialsMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> TutorialsMode.Model.unpersist(
-             ~settings=globals.settings.core,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
-    | (SwitchMode(Exercises), _) =>
-      Model.Exercises(
-        ExercisesMode.Store.load(
-          ~settings=globals.settings.core,
-          ~instructor_mode=globals.settings.instructor_mode,
-        )
-        |> ExercisesMode.Model.unpersist(
-             ~settings=globals.settings,
-             ~instructor_mode=globals.settings.instructor_mode,
-           ),
-      )
-      |> return
     };
   };
 
@@ -411,7 +421,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)
@@ -419,6 +429,32 @@ module Selection = {
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
+
+  /* Only derivations have cells that an edit can remove. */
+  let clamp = (~selection: t, editors: Model.t): t =>
+    switch (selection) {
+    | Scratch(s) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => selection
+      }
+    | Exercises(s) =>
+      switch (editors) {
+      | Exercises(m) =>
+        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => selection
+      }
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant => selection
+    };
 
   let get_cursor_info =
       (
@@ -492,21 +528,21 @@ module Selection = {
     switch (model) {
     | Scratch(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
     | Config(m) =>
       ConfigurationMode.Selection.jump_to_tile(tile, m)
-      |> Option.map(((x, y)) =>
+      |> Option.map(~f=((x, y)) =>
            (Update.Configuration(x), Configuration(y))
          )
     | Documentation(m) =>
       ScratchMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Scratch(x), Scratch(y)))
+      |> Option.map(~f=((x, y)) => (Update.Scratch(x), Scratch(y)))
     | Tutorial(m) =>
       TutorialsMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Tutorial(x), Tutorial(y)))
+      |> Option.map(~f=((x, y)) => (Update.Tutorial(x), Tutorial(y)))
     | Exercises(m) =>
       ExercisesMode.Selection.jump_to_tile(~settings, tile, m)
-      |> Option.map(((x, y)) => (Update.Exercises(x), Exercises(y)))
+      |> Option.map(~f=((x, y)) => (Update.Exercises(x), Exercises(y)))
     };
 
   let default_selection =
@@ -671,39 +707,32 @@ module View = {
         [
           select(
             ~attrs=[
-              Attr.on_change(_ =>
+              Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
                 | "Documentation" => inject(Update.SwitchMode(Documentation))
-                | "Tutorial" =>
-                  // Default the sidebar to the task reference panel so
-                  // tutorial users see the reference material on entry.
-                  Ui_effect.Many([
-                    inject(Update.SwitchMode(Tutorial)),
-                    globals.inject_global(
-                      Set(Sidebar(SwitchPanel(TaskReference))),
-                    ),
-                  ])
+                | "Tutorial" => inject(Update.SwitchMode(Tutorial))
                 | "Exercises" => inject(Update.SwitchMode(Exercises))
                 | "Configuration" => inject(Update.SwitchMode(Config))
                 | _ => failwith("Invalid mode")
               ),
             ],
             List.map(
-              s =>
-                EditorModeView.option_view(
-                  (
-                    switch (editors) {
-                    | Scratch(_) => "Scratch"
-                    | Documentation(_) => "Documentation"
-                    | Tutorial(_) => "Tutorial"
-                    | Exercises(_) => "Exercises"
-                    | Config(_) => "Configuration"
-                    }
-                  )
-                  == s,
-                  s,
-                ),
+              ~f=
+                s =>
+                  EditorModeView.option_view(
+                    String.equal(
+                      switch (editors) {
+                      | Scratch(_) => "Scratch"
+                      | Documentation(_) => "Documentation"
+                      | Tutorial(_) => "Tutorial"
+                      | Exercises(_) => "Exercises"
+                      | Config(_) => "Configuration"
+                      },
+                      s,
+                    ),
+                    s,
+                  ),
               [
                 "Scratch",
                 "Documentation",

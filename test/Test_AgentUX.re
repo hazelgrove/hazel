@@ -1,3 +1,4 @@
+open Poly;
 /** Unit tests for coding-agent UX: slash commands, compaction dialogue slicing,
     CompactionPrompt assembly, OpenRouter chat response parsing, context-meter math,
     workbench completion semantics.
@@ -25,7 +26,7 @@ let slash_command_tests = [
     `Quick,
     () => {
       let xs = ChatSlashCommands.filtered("");
-      let names = List.map(fst, xs);
+      let names = List.map(~f=fst, xs);
       check(
         list(string),
         "alphabetical order",
@@ -41,8 +42,9 @@ let slash_command_tests = [
         names,
       );
       List.iter(
-        ((_, desc)) =>
-          check_bool("desc non-empty", true, String.length(desc) > 0),
+        ~f=
+          ((_, desc)) =>
+            check_bool("desc non-empty", true, String.length(desc) > 0),
         xs,
       );
     },
@@ -52,7 +54,7 @@ let slash_command_tests = [
     `Quick,
     () => {
       let xs = ChatSlashCommands.filtered("c");
-      let names = List.map(fst, xs);
+      let names = List.map(~f=fst, xs);
       check(list(string), "c-prefix", ["compact"], names);
     },
   ),
@@ -95,10 +97,10 @@ let slash_command_tests = [
       let p = ChatSlashCommands.help_payload();
       let names =
         List.map(
-          (e: Message.Model.help_entry) => e.help_name,
+          ~f=(e: Message.Model.help_entry) => e.help_name,
           p.help_entries,
         );
-      let has = needle => List.mem(needle, names);
+      let has = needle => List.mem(names, needle, ~equal=Poly.equal);
       check_bool("compact listed", true, has("compact"));
       check_bool("session-usage listed", true, has("session-usage"));
       check_bool("account-usage listed", true, has("account-usage"));
@@ -214,11 +216,11 @@ let dialogue_slice_tests = [
       let chat = Chat.Utils.append(u, chat);
       let slice = Chat.Utils.dialogue_slice_for_compaction_summary(chat);
       check(int, "one message", 1, List.length(slice));
-      switch (List.hd(slice).role) {
+      switch (List.hd_exn(slice).role) {
       | User => ()
       | _ => fail("expected User")
       };
-      check_string("content", "hello", List.hd(slice).content);
+      check_string("content", "hello", List.hd_exn(slice).content);
     },
   ),
   test_case(
@@ -236,7 +238,7 @@ let dialogue_slice_tests = [
       let chat = Chat.Utils.append(u, chat);
       let slice = Chat.Utils.dialogue_slice_for_compaction_summary(chat);
       check(int, "summary + post-summary", 2, List.length(slice));
-      switch (List.hd(slice).role) {
+      switch (List.hd_exn(slice).role) {
       | Message.Model.System(Message.Model.CompactionSummary(m)) =>
         check_string("method", "test-method", m)
       | _ => fail("expected CompactionSummary first in slice")
@@ -244,12 +246,12 @@ let dialogue_slice_tests = [
       check_string(
         "prior body",
         "prior summary body",
-        List.hd(slice).content,
+        List.hd_exn(slice).content,
       );
       check_string(
         "after content",
         "after compact",
-        List.nth(slice, 1).content,
+        List.nth_exn(slice, 1).content,
       );
     },
   ),
@@ -284,10 +286,10 @@ let chat_context_meter_tests = [
           chat,
         );
       check(
-        bool,
+        option(int),
         "Some(42)",
-        true,
-        Chat.Utils.context_meter_prompt_tokens(chat) == Some(42),
+        Some(42),
+        Chat.Utils.context_meter_prompt_tokens(chat),
       );
     },
   ),
@@ -332,10 +334,10 @@ let chat_context_meter_tests = [
           chat,
         );
       check(
-        bool,
+        option(int),
         "Some(99)",
-        true,
-        Chat.Utils.context_meter_prompt_tokens(chat) == Some(99),
+        Some(99),
+        Chat.Utils.context_meter_prompt_tokens(chat),
       );
     },
   ),
@@ -385,13 +387,64 @@ let agent_workbench_tests = [
         bool,
         "both subtasks completed",
         true,
-        List.for_all(AgentWorkbench.Utils.SubtaskUtils.is_completed, subs),
+        List.for_all(~f=AgentWorkbench.Utils.SubtaskUtils.is_completed, subs),
       );
       check(
         bool,
         "parent task completed",
         true,
         Option.is_some(t.completion_info),
+      );
+    },
+  ),
+  test_case(
+    "UpdateActiveSubtask renames the subtask's key, ordering and pointer",
+    `Quick,
+    () => {
+      module U = AgentWorkbench.Update.Action;
+      let apply_wb = (model, action) =>
+        switch (AgentWorkbench.Update.update(~model, ~action)) {
+        | AgentWorkbench.Update.Action.Success(m) => m
+        | AgentWorkbench.Update.Action.Failure(msg) => fail(msg)
+        };
+      let backend = a => U.BackendAction(a);
+      let s1 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s1", ~description="a");
+      let s2 =
+        AgentWorkbench.Utils.SubtaskUtils.mk(~title="s2", ~description="b");
+      let task =
+        AgentWorkbench.Utils.TaskUtils.mk(
+          ~title="Parent",
+          ~description="p",
+          ~subtasks=[s1, s2],
+        );
+      let model =
+        AgentWorkbench.Utils.MainUtils.init()
+        |> apply_wb(_, backend(U.BackendAction.CreateNewTask(task)))
+        |> apply_wb(_, backend(U.BackendAction.SetActiveSubtask("s1")))
+        |> apply_wb(
+             _,
+             backend(
+               U.BackendAction.UpdateActiveSubtask(Some("s1b"), None),
+             ),
+           );
+      let t =
+        AgentWorkbench.Utils.TaskUtils.find_task(model, "Parent")
+        |> OptUtil.get_or_fail("task Parent");
+      check(list(string), "ordering", ["s1b", "s2"], t.subtask_ordering);
+      check(
+        list(string),
+        "keys",
+        ["s1b", "s2"],
+        Maps.StringMap.keys(t.subtasks),
+      );
+      check(option(string), "active", Some("s1b"), t.active_subtask);
+      check(
+        option(string),
+        "title inside the entry",
+        Some("s1b"),
+        Maps.StringMap.find(t.subtasks, "s1b")
+        |> Option.map(~f=(s: AgentWorkbench.Model.subtask) => s.title),
       );
     },
   ),
@@ -412,25 +465,27 @@ let chat_messages_for_openrouter_tests = [
         Chat.Utils.append(Message.Utils.mk_user_message("post"), chat);
       let ms = Chat.Utils.messages_for_openrouter(chat);
       check(int, "prompt+dev+suffix", 4, List.length(ms));
-      switch (List.nth(ms, 0).role) {
+      switch (List.nth_exn(ms, 0).role) {
       | Message.Model.System(Message.Model.Prompt) => ()
       | _ => fail("expected Prompt first")
       };
-      switch (List.nth(ms, 1).role) {
+      switch (List.nth_exn(ms, 1).role) {
       | Message.Model.System(Message.Model.DeveloperNotes) => ()
       | _ => fail("expected DeveloperNotes second")
       };
       let has_compact =
         List.exists(
-          (m: Message.Model.t) =>
-            switch (m.role) {
-            | Message.Model.System(Message.Model.CompactionSummary(_)) => true
-            | _ => false
-            },
+          ~f=
+            (m: Message.Model.t) =>
+              switch (m.role) {
+              | Message.Model.System(Message.Model.CompactionSummary(_)) =>
+                true
+              | _ => false
+              },
           ms,
         );
       check_bool("includes compaction summary", true, has_compact);
-      check_string("post user last", "post", List.nth(ms, 3).content);
+      check_string("post user last", "post", List.nth_exn(ms, 3).content);
     },
   ),
   test_case(
@@ -442,7 +497,7 @@ let chat_messages_for_openrouter_tests = [
         Chat.Utils.append(Message.Utils.mk_user_message("only"), chat);
       let ms = Chat.Utils.messages_for_openrouter(chat);
       check(int, "three messages", 3, List.length(ms));
-      check_string("user tail", "only", List.nth(ms, 2).content);
+      check_string("user tail", "only", List.nth_exn(ms, 2).content);
     },
   ),
 ];
@@ -516,7 +571,7 @@ let count_substring = (needle: string, hay: string): int => {
   let rec go = (i, acc) =>
     if (nlen == 0 || i > hlen - nlen) {
       acc;
-    } else if (String.sub(hay, i, nlen) == needle) {
+    } else if (String.equal(String.sub(hay, ~pos=i, ~len=nlen), needle)) {
       go(i + nlen, acc + 1);
     } else {
       go(i + 1, acc);
@@ -654,16 +709,13 @@ let prompt_caching_tests = [
          just before the snapshot) gets the advancing anchor; the snapshot
          (index 3) stays unmarked. */
       let anchored_count =
-        List.length(
-          List.filter(
-            (m: OpenRouter.Message.Model.t) => m.cache_anchor,
-            msgs,
-          ),
+        List.count(msgs, ~f=(m: OpenRouter.Message.Model.t) =>
+          m.cache_anchor
         );
       check_int("two anchors", 2, anchored_count);
-      let snapshot = List.nth(msgs, 3);
+      let snapshot = List.nth_exn(msgs, 3);
       check_bool("snapshot unanchored", false, snapshot.cache_anchor);
-      let history = List.nth(msgs, 2);
+      let history = List.nth_exn(msgs, 2);
       check_bool("history message anchored", true, history.cache_anchor);
     },
   ),
@@ -1024,7 +1076,11 @@ let toolcall_handler_tests = [
         )
       | Error(AgentResult.Failure.Info(msg)) =>
         let unknown = "Unknown error occured when trying to apply tool request to editor";
-        check_bool("not the old opaque message", false, msg == unknown);
+        check_bool(
+          "not the old opaque message",
+          false,
+          String.equal(msg, unknown),
+        );
         check_bool(
           "includes Action.Failure.show text (Cant_derive or similar)",
           true,
@@ -1089,7 +1145,7 @@ let context_llm_snapshot_tests = [
         ErrorPrint.all(
           CompositionGo.Public.mk_statics(cws.editor.state.zipper),
         )
-        |> String.concat("\n");
+        |> String.concat(~sep="\n");
       let tests =
         Agent.Utils.test_results_for_context(
           EvalResult.Model.test_results(eval_result),
@@ -1266,7 +1322,7 @@ let tool_call_summary_tests = [
       check_bool(
         "display_name='insert'",
         true,
-        ToolCallSummary.display_name_for(tc) == "insert",
+        String.equal(ToolCallSummary.display_name_for(tc), "insert"),
       );
     },
   ),
@@ -1282,7 +1338,7 @@ let tool_call_summary_tests = [
       check_bool(
         "display_name unchanged when path present",
         true,
-        ToolCallSummary.display_name_for(tc) == "insert_before",
+        String.equal(ToolCallSummary.display_name_for(tc), "insert_before"),
       );
     },
   ),
@@ -1377,7 +1433,10 @@ let tool_call_summary_tests = [
           "ends with ellipsis",
           true,
           String.length(sig_) > 1
-          && String.sub(sig_, String.length(sig_) - 3, 3) == {|…|},
+          && String.equal(
+               String.sub(sig_, ~pos=String.length(sig_) - 3, ~len=3),
+               {|…|},
+             ),
         );
       | None => fail("expected signifier")
       };
@@ -1712,7 +1771,7 @@ let streaming_markdown_tests = [
       let is_code_tail =
         switch (List.rev(blocks)) {
         | [Omd.Code_block(_, _, body), ..._] =>
-          String.trim(body) == "let x = 1"
+          String.equal(String.strip(body), "let x = 1")
         | _ => false
         };
       check_bool("tail is code block", true, is_code_tail);
@@ -1728,7 +1787,9 @@ let streaming_markdown_tests = [
       let rec go = i =>
         if (i <= n) {
           ignore(
-            AgentMessageMarkdown.view_streaming(String.sub(full, 0, i)),
+            AgentMessageMarkdown.view_streaming(
+              String.sub(full, ~pos=0, ~len=i),
+            ),
           );
           go(i + 1);
         };
@@ -1777,9 +1838,51 @@ let streaming_markdown_tests = [
   ),
 ];
 
+/* -------------------------------------------------------------------------- */
+/* ChatSystem.Utils.delete_chat */
+
+let chat_system_tests = {
+  let two_chats = () => {
+    let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+    ChatSystem.Utils.new_chat(~system_prompt="s", ~dev_notes="d", sys);
+  };
+  [
+    test_case(
+      "ChatSystem.delete_chat: deleting the first chat switches to a chat that exists",
+      `Quick,
+      () => {
+        let sys = two_chats();
+        let (first, _) = Id.Map.min_elt_exn(sys.chat_map);
+        let (second, _) = Id.Map.max_elt_exn(sys.chat_map);
+        let sys' = ChatSystem.Utils.delete_chat(first, sys);
+        check_bool(
+          "deleted chat is gone",
+          false,
+          Id.Map.mem(sys'.chat_map, first),
+        );
+        check_bool(
+          "current is a remaining chat",
+          true,
+          Id.equal(sys'.current, second),
+        );
+      },
+    ),
+    test_case(
+      "ChatSystem.delete_chat: deleting the only chat does not raise",
+      `Quick,
+      () => {
+        let sys = ChatSystem.Utils.init(~system_prompt="s", ~dev_notes="d");
+        let sys' = ChatSystem.Utils.delete_chat(sys.current, sys);
+        check_bool("no chats left", true, Id.Map.is_empty(sys'.chat_map));
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Agent UX",
   slash_command_tests
+  @ chat_system_tests
   @ slash_menu_tests
   @ dialogue_slice_tests
   @ chat_context_meter_tests

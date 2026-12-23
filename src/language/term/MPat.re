@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -11,6 +11,16 @@ include TermBase.MPat;
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
+
+/* The module names the pattern binds. */
+let rec names = (mp: t): list(Var.t) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(name) => [name]
+  | Asc(mp, _) => names(mp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => []
+  };
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.MPat.term =>
   switch (tms) {
@@ -34,8 +44,7 @@ let show_cls: cls => string =
   | Var => "Module name"
   | Asc => "Annotated module name";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};

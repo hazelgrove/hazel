@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -51,54 +51,32 @@ type cls =
 
 include TermBase.Exp;
 
-let fast_equal =
+let fast_equal_eq =
   Equality.(
     equality({
       ...syntactic_settings,
       ignore_parens: true,
       ignore_projectors: true,
     })
-  ).
-    exp;
+  );
+let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-/* In-order trace of annotation lexemes. Paired with fast_equal (which
-   guarantees aligned structure), comparing traces detects lexeme-only
-   differences — e.g. editing an unknown operator @@ -> @@@ changes
-   display and stuck-application semantics but not term structure. */
-let lexeme_trace = (e: t): list(option(string)) => {
-  let acc = ref([]);
-  let f = (continue, t: IdTagged.t(_)) => {
-    acc := [t.annotation.lexeme, ...acc^];
-    continue(t);
-  };
-  let _ =
-    map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=f,
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      e,
-    );
-  acc^;
+type annotation_entry = IdTagged.annotation_entry;
+
+let annotation_trace = (e: t): list(annotation_entry) =>
+  Equality.annotation_trace(Exp(e));
+
+/* fast_equal plus annotation_trace. Recompute/caching gates must use this
+   variant, or lexeme-only and completion-only edits serve stale results
+   (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations =
+  Equality.with_annotations(fast_equal_eq).exp;
+
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
 };
-
-/* fast_equal plus lexeme comparison. fast_equal ignores annotations, but
-   lexemes carry display and semantics (hole flavor, stuck unknown-op
-   applications), so recompute/caching gates must use this variant or
-   lexeme-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_lexemes = (a: t, b: t): bool =>
-  fast_equal(a, b) && lexeme_trace(a) == lexeme_trace(b);
-
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
 let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): term =>
@@ -121,6 +99,74 @@ let strip_projectors =
         },
     _,
   );
+
+/* Parens and Projector are transparent: elaboration keeps both, so code
+   that inspects the head or shape of an expression must look through them.
+   Asc is NOT stripped here; whether an ascription is transparent depends on
+   the call site. */
+let rec split_wrappers = (e: t): (t, t => t) => {
+  let under = (inner: t, layer: t => term) => {
+    let (core, rewrap) = split_wrappers(inner);
+    (
+      core,
+      replacement => {
+        ...e,
+        term: layer(rewrap(replacement)),
+      },
+    );
+  };
+  switch (e.term) {
+  | Parens(inner) => under(inner, x => Parens(x))
+  | Projector(data, inner) => under(inner, x => Projector(data, x))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => (e, (replacement => replacement))
+  };
+};
+
+let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   fun
@@ -234,24 +280,72 @@ let show_cls: cls => string =
   | Module => "Module expression"
   | ModuleExp => "Module definition";
 
-let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
-  e => {
-    switch (e.term) {
-    | Parens(e) => match_tup_label(e)
-    | TupLabel(elab, e') =>
-      switch (elab.term) {
-      | Label(name) => Some((name, e'))
-      | _ => None
-      }
-    | Asc(e, _) => match_tup_label(e)
+let rec match_tup_label: t => option((LabeledTuple.label, t)) = e => {
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => match_tup_label(e)
+  | TupLabel(elab, e') =>
+    switch (strip_wrappers(elab).term) {
+    | Label(name) => Some((name, e'))
     | _ => None
-    };
+    }
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 };
 
-let get_label: t => option(LabeledTuple.label) = {
-  e => match_tup_label(e) |> Option.map(fst);
-};
+/* The entry that `e1.e2` selects when `e1` is a tuple literal. */
+let dot_tuple_entry = (e1: t, e2: t): option(t) =>
+  switch (strip_wrappers(e1).term, strip_wrappers(e2).term) {
+  | (Tuple(ts), Label(name)) =>
+    LabeledTuple.find_label(match_tup_label, ts, name)
+  | _ => None
+  };
+
+let get_label: t => option(LabeledTuple.label) = e =>
+  match_tup_label(e) |> Option.map(~f=fst);
 
 // Typfun should be treated as a function here as this is only used to
 // determine when to allow for recursive definitions in a let binding.
@@ -264,22 +358,7 @@ let rec is_fun = (e: t) => {
   | Fun(_)
   | BuiltinFun(_) => true
   | TupLabel(_, e) => is_fun(e)
-  | Dot(e1, e2) =>
-    let rec check_tuple = (e1: t, e2: t) =>
-      switch (e1.term) {
-      | Parens(e) => check_tuple(e, e2)
-      | Tuple(ts) =>
-        switch (e2.term) {
-        | Label(name) => LabeledTuple.find_label(match_tup_label, ts, name)
-        | _ => None
-        }
-      | _ => None
-      };
-    let element: option(t) = check_tuple(e1, e2);
-    switch (element) {
-    | Some(exp) => is_fun(exp)
-    | None => false
-    };
+  | Dot(e1, e2) => Option.exists(dot_tuple_entry(e1, e2), ~f=is_fun)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -322,6 +401,58 @@ let rec is_fun = (e: t) => {
   };
 };
 
+/* Whether the term is itself a module (not looking through parens). */
+let is_module = (e: t): bool =>
+  switch (e.term) {
+  | Module(_) => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | TupLabel(_)
+  | Dot(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_)
+  | BuiltinFun(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | ModuleExp(_) => false
+  };
+
 let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
   || (
@@ -330,23 +461,9 @@ let rec is_tuple_of_functions = (e: t) =>
     | Parens(e)
     | Projector(_, e)
     | TupLabel(_, e) => is_tuple_of_functions(e)
-    | Tuple(es) => es |> List.for_all(is_fun)
+    | Tuple(es) => es |> List.for_all(~f=is_fun)
     | Dot(e1, e2) =>
-      let rec check_tuple = (e1: t, e2: t) =>
-        switch (e1.term) {
-        | Parens(e) => check_tuple(e, e2)
-        | Tuple(ts) =>
-          switch (e2.term) {
-          | Label(name) => LabeledTuple.find_label(match_tup_label, ts, name)
-          | _ => None
-          }
-        | _ => None
-        };
-      let element: option(t) = check_tuple(e1, e2);
-      switch (element) {
-      | Some(exp) => is_tuple_of_functions(exp)
-      | None => false
-      };
+      Option.exists(dot_tuple_entry(e1, e2), ~f=is_tuple_of_functions)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -391,10 +508,55 @@ let rec is_tuple_of_functions = (e: t) =>
     }
   );
 
-let ctr_name = (e: t): option(Constructor.t) =>
+let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
-  | _ => None
+  | Parens(e)
+  | Projector(_, e) => ctr_name(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 
 let is_deferral = (e: t) => {
@@ -460,23 +622,25 @@ let rec get_num_of_functions = (e: t) =>
   };
 
 let (replace_all_ids, replace_all_ids_typ) = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        ...exp,
-        annotation: {
-          /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
-             so re-idded results still display faithfully. Secondary and
-             shard provenance stay dropped: display of results is
-             AutoFormat and the tile-id references are invalidated. */
-          ...IdTagged.IdTag.mk_internal([Id.mk()]),
-          lexeme: exp.annotation.lexeme,
-        },
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      ...exp,
+      annotation: {
+        /* fresh ids; keep the lexeme (hole flavor, unknown-op tokens)
+           so re-idded results still display faithfully. Secondary and
+           shard provenance stay dropped: display of results is
+           AutoFormat and the tile-id references are invalidated. */
+        ...IdTagged.IdTag.mk_internal([Id.mk()]),
+        lexeme: exp.annotation.lexeme,
+      },
+    }
+    |> continue;
   (
     map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
     Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
@@ -498,10 +662,108 @@ let unfix = (e: t, p: Pat.t) => {
 let rec get_fn_name = (e: t) => {
   switch (e.term) {
   | Fun(_, _, _, n) => n
-  | FixF(_, e, _) => get_fn_name(e)
-  | Parens(e) => get_fn_name(e)
   | TypFun(_, _, n) => n
-  | _ => None
+  | FixF(_, e, _)
+  | Parens(e)
+  | Projector(_, e)
+  | Asc(e, _) => get_fn_name(e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+};
+
+/* Rewrite the name of the Fun or TypFun that `e` denotes, looking through
+   FixF, Parens, Projector and Asc (as get_fn_name does), so that
+   `let f = (fun x -> x) in ...` names its function too. */
+let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
+  let (term, rewrap) = unwrap(e);
+  switch (term) {
+  | Fun(p, body, t, name) => Fun(p, body, t, f(name)) |> rewrap
+  | TypFun(tpat, body, name) => TypFun(tpat, body, f(name)) |> rewrap
+  | Parens(e) => Parens(map_fn_name(f, e)) |> rewrap
+  | Projector(pr, e) => Projector(pr, map_fn_name(f, e)) |> rewrap
+  | Asc(e, ty) => Asc(map_fn_name(f, e), ty) |> rewrap
+  | FixF(p, e, env) => FixF(p, map_fn_name(f, e), env) |> rewrap
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => e
   };
 };
 
@@ -527,7 +789,7 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
     map_term(
       ~f_exp=
         (cont, exp) =>
-          if (rep_id(exp) == id) {
+          if (Id.equal(rep_id(exp), id)) {
             raise(M.Found(exp));
           } else {
             cont(exp);
@@ -542,10 +804,168 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
-  let (term, rewrap) = unwrap(exp);
-  switch (term) {
-  | Fun(p, e, t, _) => Fun(p, e, t, name) |> rewrap
-  | TypFun(tpat, e, _) => TypFun(tpat, e, name) |> rewrap
-  | _ => exp
+  map_fn_name(_ => name, exp);
+};
+
+/* The type variable an expression binds, scoping over all of it (more
+   than its scope, for a type alias's definition: printing only needs a
+   scope no smaller than the real one). */
+let tpat_binder = (exp: t): option(TPat.t) =>
+  switch (exp.term) {
+  | TypFun(tp, _, _)
+  | TyAlias(tp, _, _) => Some(tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | TupLabel(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
+
+/* The expression with the type variables in its types printed apart (see
+   Typ.written_apart_by). */
+let written_apart =
+  Typ.written_apart_by(
+    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
+    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
+  );
+
+/* The names free in `e`, sorted and without duplicates, in one walk.
+ *
+ * Binding structure follows the statics: a `let`'s binder scopes over its
+ * body only (a recursive definition is elaborated to a `FixF`, which binds
+ * the name itself), and a theorem's name scopes over its body. As in the
+ * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
+ * the body: expanding `env` would inline the whole environment.
+ *
+ * Non-binding forms fall through to `map_term`'s generic traversal,
+ * which also walks expressions nested inside patterns (`Asc`) under the
+ * enclosing scope. Forms whose binders aren't tracked here (type binders,
+ * module items) fall through too, which can only report a bound name as
+ * free. */
+let free_vars = (e: t): list(Var.t) => {
+  let found = ref([]);
+  let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
+    let under = (bound', es) => List.iter(~f=go(bound'), es);
+    switch (e |> term_of) {
+    | Var(x) =>
+      if (!List.mem(bound, x, ~equal=String.equal)) {
+        found := [x, ...found^];
+      }
+    | Fun(p, body, t, _) =>
+      Option.iter(~f=go_typ(bound), t);
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | FixF(p, body, _) =>
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Let(p, def, body) =>
+      go_pat(bound, p);
+      go(bound, def);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Theorem(p, stmt, body) =>
+      go_pat(bound, p);
+      go(bound, stmt);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Forall(p, body) =>
+      go_pat(bound, p);
+      under(Pat.bound_vars(p) @ bound, [body]);
+    | Match(scrut, cases) =>
+      go(bound, scrut);
+      List.iter(
+        ~f=
+          ((p, body)) => {
+            go_pat(bound, p);
+            under(Pat.bound_vars(p) @ bound, [body]);
+          },
+        cases,
+      );
+    // Only the body, as above: names in the env's values aren't seen.
+    | Closure(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | TypFun(_)
+    | Tuple(_)
+    | Label(_)
+    | ExplicitNonlabel
+    | TupLabel(_)
+    | Dot(_)
+    | LivelitName(_)
+    | ProofObject(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => ignore(cont(e))
+    };
+    e;
+  }
+  and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
+  and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
+  and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
+  go([], e);
+  List.dedup_and_sort(~compare=String.compare, found^);
 };

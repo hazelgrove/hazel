@@ -10,19 +10,23 @@ let simple_icon = (~transform="", ~view: string, ds: list(string)) =>
     ~attrs=
       Attr.[
         create("viewBox", view),
-        create("width", Printf.sprintf("%fpx", icon_size)),
-        create("height", Printf.sprintf("%fpx", icon_size)),
+        create("width", sprintf("%fpx", icon_size)),
+        create("height", sprintf("%fpx", icon_size)),
         create("preserveAspectRatio", "none"),
       ],
     List.map(
-      d =>
-        Node.create_svg(
-          "path",
-          ~attrs=
-            [Attr.create("d", d)]
-            @ (transform == "" ? [] : [Attr.create("transform", transform)]),
-          [],
-        ),
+      ~f=
+        d =>
+          Node.create_svg(
+            "path",
+            ~attrs=
+              [Attr.create("d", d)]
+              @ (
+                String.equal(transform, "")
+                  ? [] : [Attr.create("transform", transform)]
+              ),
+            [],
+          ),
       ds,
     ),
   );
@@ -74,18 +78,18 @@ module Path = {
   let cmdfudge = (~x=0., ~y=0., c: cmd): cmd => {
     let (h, v) = (x, y);
     switch (c) {
-    | M({x, y}) =>
+    | M({ x, y }) =>
       M({
         x: x +. h,
         y: y +. v,
       })
-    | L({x, y}) =>
+    | L({ x, y }) =>
       L({
         x: x +. h,
         y: y +. v,
       })
-    | H({x}) => H({x: x +. h})
-    | V({y}) => V({y: y +. v})
+    | H({ x }) => H({ x: x +. h })
+    | V({ y }) => V({ y: y +. v })
     | _ => c
     };
   };
@@ -95,47 +99,44 @@ module Path = {
       x: Float.of_int(x),
       y: Float.of_int(y),
     });
-  let h = (~x) => H({x: Float.of_int(x)});
-  let v = (~y) => V({y: Float.of_int(y)});
+  let h = (~x) => H({ x: Float.of_int(x) });
+  let v = (~y) => V({ y: Float.of_int(y) });
   let scale_cmd = (~scale_x=1., ~scale_y=1.) =>
     fun
     | (Z | M(_) | L(_) | H(_) | V(_) | A_(_)) as cmd => cmd
-    | M_({dx, dy}) =>
+    | M_({ dx, dy }) =>
       M_({
         dx: scale_x *. dx,
         dy: scale_y *. dy,
       })
-    | L_({dx, dy}) =>
+    | L_({ dx, dy }) =>
       L_({
         dx: scale_x *. dx,
         dy: scale_y *. dy,
       })
-    | H_({dx}) => H_({dx: scale_x *. dx})
-    | V_({dy}) => V_({dy: scale_y *. dy});
+    | H_({ dx }) => H_({ dx: scale_x *. dx })
+    | V_({ dy }) => V_({ dy: scale_y *. dy });
 
-  let scale_x = s => List.map(scale_cmd(~scale_x=s));
-  let scale_y = s => List.map(scale_cmd(~scale_y=s));
+  let scale_x = s => List.map(~f=scale_cmd(~scale_x=s));
+  let scale_y = s => List.map(~f=scale_cmd(~scale_y=s));
 
-  let reverse = List.rev_map(scale_cmd(~scale_x=-1., ~scale_y=-1.));
+  let reverse = List.rev_map(~f=scale_cmd(~scale_x=-1., ~scale_y=-1.));
 
-  let string_of_flag =
-    fun
-    | false => "0"
-    | true => "1";
+  let string_of_flag = flag => flag ? "1" : "0";
 
   let string_of_command =
     fun
     | Z => "Z"
-    | M({x, y}) => Printf.sprintf("M %f %f", x, y)
-    | M_({dx, dy}) => Printf.sprintf("m %f %f", dx, dy)
-    | L({x, y}) => Printf.sprintf("L %f %f", x, y)
-    | L_({dx, dy}) => Printf.sprintf("l %f %f", dx, dy)
-    | H({x}) => Printf.sprintf("H %f", x)
-    | H_({dx}) => Printf.sprintf("h %f", dx)
-    | V({y}) => Printf.sprintf("V %f", y)
-    | V_({dy}) => Printf.sprintf("v %f", dy)
-    | A_({rx, ry, x_axis_rotation, large_arc_flag, sweep_flag, dx, dy}) =>
-      Printf.sprintf(
+    | M({ x, y }) => sprintf("M %f %f", x, y)
+    | M_({ dx, dy }) => sprintf("m %f %f", dx, dy)
+    | L({ x, y }) => sprintf("L %f %f", x, y)
+    | L_({ dx, dy }) => sprintf("l %f %f", dx, dy)
+    | H({ x }) => sprintf("H %f", x)
+    | H_({ dx }) => sprintf("h %f", dx)
+    | V({ y }) => sprintf("V %f", y)
+    | V_({ dy }) => sprintf("v %f", dy)
+    | A_({ rx, ry, x_axis_rotation, large_arc_flag, sweep_flag, dx, dy }) =>
+      sprintf(
         "a %f %f %f %s %s %f %f",
         rx,
         ry,
@@ -149,7 +150,7 @@ module Path = {
   let view = (~attrs: Attrs.t, path: t): Node.t => {
     let buffer = Buffer.create(List.length(path) * 20);
     path
-    |> List.iter(cmd => {
+    |> List.iter(~f=cmd => {
          Buffer.add_string(buffer, string_of_command(cmd));
          Buffer.add_string(buffer, " ");
        });

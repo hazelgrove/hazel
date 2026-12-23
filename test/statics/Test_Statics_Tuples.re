@@ -3,6 +3,64 @@ open Alcotest;
 open Test_Statics_Prelude;
 open FTemp;
 open Typ;
+module ShapeMessages = {
+  /* The message on the one tuple in `program`. */
+  let tuple_message = (name, program, expected) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let map = statics(parse_exp(program));
+        let tuple =
+          info_where(
+            map,
+            fun
+            | Tuple(_) => true
+            | _ => false,
+          );
+        check(
+          Alcotest.string,
+          "message",
+          expected,
+          Haz3lcore.ErrorPrint.string_of_marks(InfoExp(tuple), tuple.marks),
+        );
+      },
+    );
+
+  let tests = [
+    tuple_message(
+      "A tuple with too few elements says how many it has",
+      "(1, 2) : (Int, Int, Int)",
+      "Expecting a tuple of 3 elements but got 2 elements",
+    ),
+    tuple_message(
+      "A tuple with a wrong label says which labels are missing",
+      "(a=1, c=2) : (a=Int, b=Int)",
+      "Missing label b; expecting labels a, b",
+    ),
+    tuple_message(
+      "A tuple with no labels is not told the labels it is missing",
+      {|("a", 1, true) : (name=String, age=Int)|},
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+    tuple_message(
+      "A label that is not an identifier is quoted",
+      {|(name="red", age=1) : (`favorite color`=String, age=Int)|},
+      "Missing label `favorite color`; expecting labels `favorite color`, age",
+    ),
+    tuple_message(
+      "A tuple against the empty tuple has a type mismatch, not a shape",
+      "(1, 2) : ()",
+      "Expecting type () but got inconsistent type (Int, Int)",
+    ),
+    tuple_message(
+      "A recursive tuple type is unrolled to count its elements",
+      "type T = (Int, [T]) in (1, [], 3) : T",
+      "Expecting a tuple of 2 elements but got 3 elements",
+    ),
+  ];
+};
+
 module TupleExtension = {
   let tests = [
     fully_consistent_typecheck(
@@ -109,6 +167,7 @@ module ProductProjection = {
                           ExpectationMismatch({
                             ana: prod_projection(var("T"), label("a")),
                             syn: string(),
+                            written_size: None,
                           }),
                         ]),
                       )
@@ -187,27 +246,10 @@ module ExplicitlyUnlabeledTuples = {
         FIError.(
           Exp.(
             asc(
-              tuple(
-                ~ann=
-                  Some(
-                    FTemp.Typ.(
-                      Marks([
-                        ExpectationMismatch({
-                          ana:
-                            parens(
-                              prod([
-                                tup_label(explicit_non_label(), string()),
-                              ]),
-                            ),
-                          syn:
-                            prod([tup_label(explicit_non_label(), int())]),
-                        }),
-                      ])
-                    ),
-                  ),
-                [
-                  tup_label(
-                    explicit_non_label(),
+              tuple([
+                tup_label(
+                  explicit_non_label(),
+                  int(
                     ~ann=
                       Some(
                         FTemp.Typ.(
@@ -215,27 +257,15 @@ module ExplicitlyUnlabeledTuples = {
                             ExpectationMismatch({
                               ana: string(),
                               syn: int(),
+                              written_size: None,
                             }),
                           ])
                         ),
                       ),
-                    int(
-                      ~ann=
-                        Some(
-                          FTemp.Typ.(
-                            Marks([
-                              ExpectationMismatch({
-                                ana: string(),
-                                syn: int(),
-                              }),
-                            ])
-                          ),
-                        ),
-                      1,
-                    ),
+                    1,
                   ),
-                ],
-              ),
+                ),
+              ]),
               Typ.(
                 parens(prod([tup_label(explicit_non_label(), string())]))
               ),
@@ -298,6 +328,7 @@ let tests = (
                                 ]),
                               ),
                             syn: prod([int(), int()]),
+                            written_size: None,
                           }),
                         ])
                       ),
@@ -345,6 +376,7 @@ let tests = (
                         ExpectationMismatch({
                           ana: string(),
                           syn: int(),
+                          written_size: None,
                         }),
                       ])
                     ),
@@ -457,68 +489,15 @@ let tests = (
           Exp.(
             asc(
               parens(
-                ~ann=
-                  Some(
-                    Marks([
-                      TupleLabelError({
-                        malformed_labels: [],
-                        duplicate_labels: [],
-                        invalid_labels: ["z"],
-                        typ:
-                          FTemp.Typ.(
-                            prod([
-                              tup_label(label("a"), int()),
-                              tup_label(label("b"), float()),
-                              tup_label(label("z"), string()),
-                            ])
-                          ),
-                      }),
-                    ]),
+                tuple([
+                  int(1),
+                  float(1.2),
+                  tup_label(
+                    ~ann=Some(Marks([InvalidLabel("z", ["a", "b"])])),
+                    label("z"),
+                    string("hello"),
                   ),
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [],
-                          duplicate_labels: [],
-                          invalid_labels: ["z"],
-                          typ:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("a"), int()),
-                                tup_label(label("b"), float()),
-                                tup_label(label("z"), string()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    int(1),
-                    float(1.2),
-                    tup_label(
-                      ~ann=
-                        Some(
-                          FTemp.Typ.(
-                            Marks([
-                              TupleLabelError({
-                                malformed_labels: [],
-                                duplicate_labels: [],
-                                invalid_labels: ["z"],
-                                typ: tup_label(label("z"), string()),
-                              }),
-                            ])
-                          ),
-                        ),
-                      label(
-                        ~ann=Some(Marks([InvalidLabel("z", ["a", "b"])])),
-                        "z",
-                      ),
-                      string("hello"),
-                    ),
-                  ],
-                ),
+                ]),
               ),
               Typ.(
                 parens(
@@ -573,7 +552,6 @@ let tests = (
           FIError.(
             Exp.(
               parens(
-                ~ann=duplicate_a_tuple_exp_ann,
                 tuple(
                   ~ann=duplicate_a_tuple_exp_ann,
                   [
@@ -594,6 +572,10 @@ let tests = (
           ),
         );
       },
+    ),
+    inconsistent_typecheck(
+      "Repeated label ascribed to a labeled tuple type",
+      parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test(
@@ -622,24 +604,6 @@ let tests = (
         FIError.(
           Exp.(
             parens(
-              ~ann=
-                Some(
-                  FTemp.(
-                    Marks([
-                      TupleLabelError({
-                        malformed_labels: [
-                          Exp.(Exp(multi_hole([Exp(label("1"))]))),
-                        ],
-                        duplicate_labels: [],
-                        invalid_labels: [],
-                        typ:
-                          Typ.(
-                            prod([tup_label(unknown(Internal), string())])
-                          ),
-                      }),
-                    ])
-                  ),
-                ),
               tuple(
                 ~ann=
                   Some(
@@ -717,27 +681,6 @@ let tests = (
         FIError.(
           Exp.(
             parens(
-              ~ann=
-                Some(
-                  FTemp.(
-                    Marks([
-                      TupleLabelError({
-                        malformed_labels: [
-                          Exp.(Exp(multi_hole([Exp(int(1))]))),
-                        ],
-                        duplicate_labels: [],
-                        invalid_labels: [],
-                        typ:
-                          Typ.(
-                            prod([
-                              tup_label(unknown(Internal), string()),
-                              tup_label(label("a"), int()),
-                            ])
-                          ),
-                      }),
-                    ])
-                  ),
-                ),
               tuple(
                 ~ann=
                   Some(
@@ -809,73 +752,24 @@ let tests = (
             let_(
               Pat.(
                 asc(
-                  var("extra_label"),
+                  var(
+                    ~ann=Some(Warnings([Pat(UnusedVar("extra_label"))])),
+                    "extra_label",
+                  ),
                   Typ.(
                     parens(prod([int(), tup_label(label("a"), string())]))
                   ),
                 )
               ),
               parens(
-                ~ann=
-                  Some(
-                    Marks([
-                      TupleLabelError({
-                        malformed_labels: [],
-                        duplicate_labels: [],
-                        invalid_labels: ["c"],
-                        typ:
-                          FTemp.Typ.(
-                            prod([
-                              tup_label(label("c"), int()),
-                              tup_label(label("a"), string()),
-                            ])
-                          ),
-                      }),
-                    ]),
+                tuple([
+                  tup_label(
+                    ~ann=Some(Marks([InvalidLabel("c", ["a"])])),
+                    label("c"),
+                    int(1),
                   ),
-                tuple(
-                  ~ann=
-                    Some(
-                      Marks([
-                        TupleLabelError({
-                          malformed_labels: [],
-                          duplicate_labels: [],
-                          invalid_labels: ["c"],
-                          typ:
-                            FTemp.Typ.(
-                              prod([
-                                tup_label(label("c"), int()),
-                                tup_label(label("a"), string()),
-                              ])
-                            ),
-                        }),
-                      ]),
-                    ),
-                  [
-                    {
-                      tup_label(
-                        ~ann=
-                          Some(
-                            Marks([
-                              TupleLabelError({
-                                malformed_labels: [],
-                                duplicate_labels: [],
-                                invalid_labels: ["c"],
-                                typ:
-                                  FTemp.Typ.(tup_label(label("c"), int())),
-                              }),
-                            ]),
-                          ),
-                        label(
-                          ~ann=Some(Marks([InvalidLabel("c", ["a"])])),
-                          "c",
-                        ),
-                        int(1),
-                      );
-                    },
-                    tup_label(label("a"), string("hello")),
-                  ],
-                ),
+                  tup_label(label("a"), string("hello")),
+                ]),
               ),
               bool(true),
             )
@@ -891,21 +785,6 @@ let tests = (
           Exp.(
             asc(
               parens(
-                ~ann=
-                  Some(
-                    Marks([
-                      ExpectationMismatch({
-                        ana: FTemp.Typ.int(),
-                        syn:
-                          FTemp.Typ.(
-                            prod([
-                              tup_label(label("a"), int()),
-                              tup_label(label("b"), int()),
-                            ])
-                          ),
-                      }),
-                    ]),
-                  ),
                 tuple(
                   ~ann=
                     Some(
@@ -919,6 +798,7 @@ let tests = (
                                 tup_label(label("b"), int()),
                               ])
                             ),
+                          written_size: Some(2),
                         }),
                       ]),
                     ),
@@ -1069,19 +949,24 @@ let tests = (
               fn(
                 Pat.(
                   parens(
-                    ~ann=duplicate_a_tuple_pat_ann,
                     tuple(
                       ~ann=duplicate_a_tuple_pat_ann,
                       [
                         tup_label(
                           ~ann=single_duplicate_a_pat_ann,
                           label(~ann=duplicate_a_label_pat_ann, "a"),
-                          var("a"),
+                          var(
+                            ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
+                            "a",
+                          ),
                         ),
                         tup_label(
                           ~ann=single_duplicate_a_pat_ann,
                           label(~ann=duplicate_a_label_pat_ann, "a"),
-                          var("b"),
+                          var(
+                            ~ann=Some(Warnings([Pat(UnusedVar("b"))])),
+                            "b",
+                          ),
                         ),
                       ],
                     ),
@@ -1189,5 +1074,6 @@ let tests = (
   ]
   @ TupleExtension.tests
   @ ProductProjection.tests
-  @ ExplicitlyUnlabeledTuples.tests,
+  @ ExplicitlyUnlabeledTuples.tests
+  @ ShapeMessages.tests,
 );

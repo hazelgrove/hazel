@@ -6,8 +6,8 @@
 let incomplete_ids = (seg: Segment.t): Id.Map.t(unit) =>
   Segment.incomplete_tiles_deep(seg)
   |> List.fold_left(
-       (acc, t: Tile.t) => Id.Map.add(t.id, (), acc),
-       Id.Map.empty,
+       ~f=(acc, t: Tile.t) => Id.Map.set(acc, ~key=t.id, ~data=()),
+       ~init=Id.Map.empty,
      );
 
 let snapshot = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
@@ -22,57 +22,99 @@ let rec first_linebreak = (seg: Segment.t): option((Id.t, int)) =>
     let (spaces, _) = Segment.split_space_run(rest);
     Some((w.id, List.length(spaces)));
   | [Tile(t), ...rest] =>
-    switch (List.find_map(first_linebreak, t.children)) {
+    switch (List.find_map(~f=first_linebreak, t.children)) {
     | Some(r) => Some(r)
     | None => first_linebreak(rest)
     }
   | [_, ...rest] => first_linebreak(rest)
   };
 
-/* Minimum current indent over all linebreaks in the segment (deep) */
-let rec min_indent = (seg: Segment.t): option(int) => {
-  let min_opt = (a, b) =>
-    switch (a, b) {
-    | (Some(a), Some(b)) => Some(min(a, b))
-    | (Some(a), None)
-    | (None, Some(a)) => Some(a)
-    | (None, None) => None
+/* Each linebreak (deep, in textual order) with the count of spaces after it */
+let collect_lb_indents = (seg: Segment.t): list((Id.t, int)) => {
+  let rec go = (acc, seg: Segment.t) =>
+    switch (seg) {
+    | [] => acc
+    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
+      let (spaces, rest) = Segment.split_space_run(rest);
+      go([(w.id, List.length(spaces)), ...acc], rest);
+    | [Tile(t), ...rest] =>
+      go(List.fold_left(~f=go, ~init=acc, t.children), rest)
+    | [_, ...rest] => go(acc, rest)
     };
-  switch (seg) {
-  | [] => None
-  | [Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-    let (spaces, _) = Segment.split_space_run(rest);
-    min_opt(Some(List.length(spaces)), min_indent(rest));
-  | [Tile(t), ...rest] =>
-    List.fold_left(
-      (acc, ch) => min_opt(acc, min_indent(ch)),
-      min_indent(rest),
-      t.children,
-    )
-  | [_, ...rest] => min_indent(rest)
-  };
+  List.rev(go([], seg));
+};
+
+/* Minimum current indent over all linebreaks in the segment (deep) */
+let min_indent = (seg: Segment.t): option(int) =>
+  collect_lb_indents(seg)
+  |> List.map(~f=snd)
+  |> List.min_elt(~compare=Int.compare);
+
+/* The run of [spaces] cut or extended to [n], reusing its pieces */
+let resize_run = (n: int, spaces: Segment.t): Segment.t => {
+  let len = List.length(spaces);
+  n <= len
+    ? List.take(spaces, n)
+    : spaces
+      @ List.init(n - len, ~f=_ =>
+          Piece.Secondary(Secondary.mk_space(Id.mk()))
+        );
 };
 
 /* Uniformly shift the indentation of every line in the segment,
  * reusing existing space pieces where possible */
-let shift = (delta: int, seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, rest) = Segment.split_space_run(rest);
-      let n = max(0, List.length(spaces) + delta);
-      let spaces =
-        n <= List.length(spaces)
-          ? spaces |> List.filteri((i, _) => i < n)
-          : spaces
-            @ List.init(n - List.length(spaces), _ =>
-                Piece.Secondary(Secondary.mk_space(Id.mk()))
-              );
-      [Piece.Secondary(w)] @ spaces @ level(rest);
-    | [p, ...rest] => [p, ...level(rest)]
+let shift = (delta: int, seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(_, spaces) =>
+    resize_run(max(0, List.length(spaces) + delta), spaces)
+  );
+
+/* An inner caret in a comment whose rows moved stays on its character */
+let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let realign = (before_token, after_token, idx) =>
+    switch (before_token, after_token) {
+    | (Some(b), Some(a)) when !String.equal(a, b) && Token.is_comment(a) =>
+      Token.realign_offset(~before=b, ~after=a, idx + 1) - 1
+    | _ => idx
     };
-  Segment.map_deep(level, seg);
+  let anchor_token = (z: Zipper.t) =>
+    Option.bind(Selection.anchor_piece(z.selection), ~f=Piece.token_of);
+  {
+    ...z,
+    caret:
+      switch (z.caret) {
+      | Inner(idx) =>
+        Inner(
+          realign(Zipper.caret_token(before), Zipper.caret_token(z), idx),
+        )
+      | Outer => Outer
+      },
+    selection: {
+      ...z.selection,
+      anchor_caret:
+        switch (z.selection.anchor_caret) {
+        | Inner(idx) =>
+          Inner(realign(anchor_token(before), anchor_token(z), idx))
+        | Outer => Outer
+        },
+    },
+  };
+};
+
+/* Re-indenting moves rows: carry each multiline comment's continuation
+   rows along with the row its `#` is on (Indentation.follow_comments) */
+let follow_comments = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
+  let cols = Indentation.comment_columns(Zipper.unselect_and_zip(before));
+  let texts =
+    Id.Map.is_empty(cols)
+      ? Id.Map.empty
+      : Indentation.realigned_comments(
+          ~before=cols,
+          Zipper.unselect_and_zip(z),
+        );
+  Id.Map.is_empty(texts)
+    ? z
+    : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
+      |> keep_inner_caret(~before=z);
 };
 
 /* Per newly-completed tile, a plan per child:
@@ -91,7 +133,7 @@ type child_plan =
 
 let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
   t.children
-  |> List.map(child =>
+  |> List.map(~f=child =>
        switch (first_linebreak(child)) {
        | None => Leave
        | Some((lb_id, current)) =>
@@ -114,13 +156,14 @@ let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
 
 let rec find_tiles = (ids: Id.Map.t(unit), seg: Segment.t): list(Tile.t) =>
   List.concat_map(
-    (p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        (Id.Map.mem(t.id, ids) ? [t] : [])
-        @ List.concat_map(find_tiles(ids), t.children)
-      | _ => []
-      },
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) =>
+          (Id.Map.mem(ids, t.id) ? [t] : [])
+          @ List.concat_map(~f=find_tiles(ids), t.children)
+        | _ => []
+        },
     seg,
   );
 
@@ -131,25 +174,27 @@ let apply_plans =
       seg: Segment.t,
     ) =>
   seg
-  |> List.map((p: Piece.t) =>
+  |> List.map(~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) =>
-         switch (Id.Map.find_opt(t.id, plans)) {
+         switch (Id.Map.find(plans, t.id)) {
          | Some(child_plans) =>
            Piece.Tile({
              ...t,
              children:
                List.mapi(
-                 (i, ch) =>
-                   switch (List.nth_opt(child_plans, i)) {
-                   | Some(Fix) =>
-                     Indentation.fix_indentation_in_segment(
-                       Lazy.force(indent_map),
-                       ch,
-                     )
-                   | Some(Shift(d)) => shift(d, ch)
-                   | _ => ch
-                   },
+                 ~f=
+                   (i, ch) =>
+                     switch (List.nth(child_plans, i)) {
+                     | Some(Fix) =>
+                       Indentation.fix_indentation_in_segment(
+                         Lazy.force(indent_map),
+                         ch,
+                       )
+                     | Some(Shift(d)) => shift(d, ch)
+                     | Some(Leave)
+                     | None => ch
+                     },
                  t.children,
                ),
            })
@@ -170,45 +215,43 @@ let apply_plans =
 
 let all_piece_ids = (seg: Segment.t): Id.Map.t(unit) =>
   Segment.ids(seg)
-  |> List.fold_left((acc, id) => Id.Map.add(id, (), acc), Id.Map.empty);
+  |> List.fold_left(
+       ~f=(acc, id) => Id.Map.set(acc, ~key=id, ~data=()),
+       ~init=Id.Map.empty,
+     );
 
 let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
-let rec collect_lb_indents = (seg: Segment.t): list((Id.t, int)) =>
-  switch (seg) {
-  | [] => []
-  | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-    let (spaces, rest) = Segment.split_space_run(rest);
-    [(w.id, List.length(spaces)), ...collect_lb_indents(rest)];
-  | [Tile(t), ...rest] =>
-    List.concat_map(collect_lb_indents, t.children)
-    @ collect_lb_indents(rest)
-  | [_, ...rest] => collect_lb_indents(rest)
-  };
+let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(w, spaces) =>
+    switch (Id.Map.find(targets, w.id)) {
+    | None => spaces
+    | Some(n) => resize_run(n, spaces)
+    }
+  );
 
-let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, rest) = Segment.split_space_run(rest);
-      let spaces =
-        switch (Id.Map.find_opt(w.id, targets)) {
-        | None => spaces
-        | Some(n) =>
-          List.length(spaces) >= n
-            ? spaces |> List.filteri((i, _) => i < n)
-            : spaces
-              @ List.init(n - List.length(spaces), _ =>
-                  Piece.Secondary(Secondary.mk_space(Id.mk()))
-                )
-        };
-      [p] @ spaces @ level(rest);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
-  Segment.map_deep(level, seg);
-};
+/* Pasted text holds its comments' continuation rows in the clipboard's
+   frame, where the first pasted row starts at column 0: a new comment
+   landing on that row moves by the column the paste started at */
+let follow_pasted_comments =
+    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+  switch (before_pieces) {
+  | None => z
+  | Some(before) =>
+    let seg = Zipper.unselect_and_zip(z);
+    let cols =
+      Indentation.comment_columns(
+        ~restart=p => !Id.Map.mem(before, Piece.id(p)),
+        seg,
+      )
+      |> Id.Map.filter_keys(~f=id => !Id.Map.mem(before, id));
+    let texts = Indentation.realigned_comments(~before=cols, seg);
+    Id.Map.is_empty(texts)
+      ? z
+      : ZipperBase.MapSegment.go(Indentation.set_comment_texts(texts), z)
+        |> keep_inner_caret(~before=z);
+  };
 
 let go_region =
     (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
@@ -218,7 +261,7 @@ let go_region =
     let full = Zipper.unselect_and_zip(z);
     let new_lbs =
       collect_lb_indents(full)
-      |> List.filter(((id, _)) => !Id.Map.mem(id, before));
+      |> List.filter(~f=((id, _)) => !Id.Map.mem(before, id));
     switch (new_lbs) {
     | [] => z
     | [(first_id, first_cur), ..._] =>
@@ -227,24 +270,26 @@ let go_region =
       let targets =
         settled
           ? new_lbs
-            |> List.filter_map(((id, _)) =>
-                 Id.Map.find_opt(id, indent_map) |> Option.map(l => (id, l))
+            |> List.filter_map(~f=((id, _)) =>
+                 Id.Map.find(indent_map, id) |> Option.map(~f=l => (id, l))
                )
           : {
             let canonical =
-              Id.Map.find_opt(first_id, indent_map)
+              Id.Map.find(indent_map, first_id)
               |> Option.value(~default=first_cur);
             let delta = canonical - first_cur;
             delta == 0
-            || List.exists(((_, cur)) => cur + delta < 0, new_lbs)
-              ? [] : new_lbs |> List.map(((id, cur)) => (id, cur + delta));
+            || List.exists(~f=((_, cur)) => cur + delta < 0, new_lbs)
+              ? []
+              : new_lbs |> List.map(~f=((id, cur)) => (id, cur + delta));
           };
-      targets == []
+      List.is_empty(targets)
         ? z
         : ZipperBase.MapSegment.go(
-            set_lb_indents(targets |> List.to_seq |> Id.Map.of_seq),
+            set_lb_indents(targets |> Id.Map.of_list),
             z,
-          );
+          )
+          |> follow_comments(~before=z);
     };
   };
 
@@ -255,22 +300,32 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
     let full = Zipper.unselect_and_zip(z);
     let after = incomplete_ids(full);
     let completed =
-      Id.Map.filter((id, _) => !Id.Map.mem(id, after), before);
+      Id.Map.filteri(before, ~f=(~key as id, ~data as _) =>
+        !Id.Map.mem(after, id)
+      );
     if (Id.Map.is_empty(completed)) {
       z;
     } else {
       let plans =
         find_tiles(completed, full)
-        |> List.filter_map((t: Tile.t) => {
+        |> List.filter_map(~f=(t: Tile.t) => {
              let child_plans = plan_tile(full, t);
-             List.exists(p => p != Leave, child_plans)
+             List.exists(
+               ~f=
+                 fun
+                 | Leave => false
+                 | Fix
+                 | Shift(_) => true,
+               child_plans,
+             )
                ? Some((t.id, child_plans)) : None;
            })
-        |> List.to_seq
-        |> Id.Map.of_seq;
+        |> Id.Map.of_list;
       let indent_map = lazy(Indentation.level_map(full));
       Id.Map.is_empty(plans)
-        ? z : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z);
+        ? z
+        : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z)
+          |> follow_comments(~before=z);
     };
   };
 
@@ -280,12 +335,12 @@ let around =
     (~enabled: bool, z: Zipper.t, f: Zipper.t => option(Zipper.t))
     : option(Zipper.t) => {
   let before = snapshot(~enabled, z);
-  f(z) |> Option.map(go(~before));
+  f(z) |> Option.map(~f=go(~before));
 };
 
 let around_res =
     (~enabled: bool, z: Zipper.t, f: Zipper.t => result(Zipper.t, 'e))
     : result(Zipper.t, 'e) => {
   let before = snapshot(~enabled, z);
-  f(z) |> Result.map(go(~before));
+  f(z) |> Result.map(~f=go(~before));
 };

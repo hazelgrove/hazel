@@ -103,46 +103,6 @@
   position: relative;
 }
 
-#probe-sidebar .sketch {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-#probe-sidebar .sketch .sketch-toggle-image {
-  width: 200px;
-  height: 200px;
-  transition: all 0.2s ease-in-out;
-  background-image: url(/img/probe-lenses.webp);
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center;
-  display: inline-block;
-  filter: contrast(0.7) brightness(1.2);
-}
-
-#probe-sidebar .sketch[open] .sketch-toggle-image {
-  width: 25px;
-  height: 25px;
-  position: absolute;
-  /* top: 167px; */
-  left: 15px;
-}
-
-.sketch summary {
-  /* Disabled for now */
-  pointer-events: none;
-  /* cursor: pointer; */
-  list-style: none;
-  display: inline-flex;
-  align-items: center;
-}
-
-.sketch summary::marker,
-.sketch summary::-webkit-details-marker {
-  display: none;
-}
-
 #probe-sidebar .quick-ref {
   font-size: 0.85em;
   line-height: 1.5;
@@ -333,17 +293,6 @@ body:not(:has(.live-offside:focus))
 
 #probe-sidebar .code:hover {
   filter: brightness(1.04);
-}
-
-#probe-sidebar .settings {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5em;
-}
-
-#probe-sidebar .settings .named-menu-item {
-  display: flex;
-  gap: 0.5em;
 }
 
 #probe-sidebar .legend .legend-divider {
@@ -625,7 +574,7 @@ body:not(:has(.live-offside:focus))
   background-color: var(--surface-raised);
   border: 1px solid var(--border-soft);
   border-radius: 0.3em;
-  color: var(--text-primary);
+  color: var(--text-default);
   cursor: pointer;
   font-size: 0.9em;
   transition: background-color 0.2s ease;
@@ -642,7 +591,7 @@ body:not(:has(.live-offside:focus))
 
 .log-button[disabled] {
   background-color: var(--surface-raised);
-  color: var(--text-disabled);
+  color: var(--text-faint);
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -672,7 +621,7 @@ body:not(:has(.live-offside:focus))
   align-items: center;
   justify-content: center;
   font-size: 0.8em;
-  color: var(--text-primary);
+  color: var(--text-default);
   font-weight: bold;
 }
 
@@ -696,7 +645,7 @@ body:not(:has(.live-offside:focus))
   background-color: var(--surface-raised);
   border: 1px solid var(--border-soft);
   border-radius: 0.2em;
-  color: var(--text-primary);
+  color: var(--text-default);
   cursor: pointer;
   font-size: 0.8em;
   transition: background-color 0.2s ease;
@@ -736,12 +685,12 @@ body:not(:has(.live-offside:focus))
 }
 
 .log-content {
-  color: var(--text-primary);
+  color: var(--text-default);
   word-break: break-word;
 }
 
 .log-empty {
-  color: var(--text-disabled);
+  color: var(--text-faint);
   font-style: italic;
   text-align: center;
   padding: 1em;
@@ -769,7 +718,7 @@ body:not(:has(.live-offside:focus))
 
 .log-debug-info {
   font-size: 0.85em;
-  color: var(--text-primary);
+  color: var(--text-default);
   font-family: monospace;
 }
 

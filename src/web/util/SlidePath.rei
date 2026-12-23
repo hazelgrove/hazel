@@ -21,7 +21,7 @@
  * aside here: both callers identify a slide by its index in the flat list, so
  * a tree would have to carry those indices at its leaves anyway. */
 
-[@deriving (show({with_path: false}), eq)]
+[@deriving (show({ with_path: false }), eq)]
 type t;
 
 /* Parse a name. Segments are trimmed, so spacing around a separator does not
@@ -63,6 +63,7 @@ let folder: t => option(string);
      == {index_in_folder: 0, folder_size: 2}
    folder_position(~current=3, space)
      == {index_in_folder: 1, folder_size: 2} */
+[@deriving eq]
 type folder_position = {
   index_in_folder: int,
   folder_size: int,

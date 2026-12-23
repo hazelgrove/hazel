@@ -1,17 +1,21 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
 open Util;
+open Poly;
 
 /* The top-level UI component of Hazel */
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type selection = Editors.Selection.t;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     globals: Globals.Model.t,
     editors: Editors.Model.t,
@@ -19,7 +23,20 @@ module Model = {
     selection,
   };
 
-  let equal = (===);
+  let equal = phys_equal;
+
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
 
   let reset = (~font_metrics=?, ()) => {
     let globals = Globals.Model.init(~font_metrics?, ());
@@ -68,9 +85,9 @@ module Update = {
 
   let get_editor = (model: Model.t): CodeEditable.Model.t => {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
-      let sp = List.nth(m.scratchpads, m.current);
+      let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => editor.editor
+      | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
          problem panel reflects errors from Setup only and ignores problems
          inside the derivation trees themselves. */
@@ -80,22 +97,25 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) => List.nth(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) =>
+      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
-    | Config(m) => (List.nth(m.configs, m.current) |> snd).editor
+    | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
     let scratchpad_editors =
         (m: ScratchMode.Model.t)
         : list((option(string), list(CodeEditable.Model.t))) => {
-      let sp = List.nth(m.scratchpads, m.current);
+      let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => [(None, [editor.editor])]
+      | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -108,7 +128,10 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (None, [List.nth(m.exercises, m.current).cells.user_impl.editor]),
+        (
+          None,
+          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
+        ),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -116,17 +139,17 @@ module Update = {
         m,
       )
     | Config(m) => [
-        (None, [(List.nth(m.configs, m.current) |> snd).editor]),
+        (None, [(List.nth_exn(m.configs, m.current) |> snd).editor]),
       ]
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
     | Finish;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
@@ -137,7 +160,7 @@ module Update = {
     | Start
     | Save;
 
-  let equal = (===);
+  let equal = phys_equal;
 
   let update_global =
       (
@@ -147,50 +170,7 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
-    switch (action) {
-    /* Measuring the font happens at load, again when web fonts settle (the
-       #font-specimen size observer), and on zoom, none of which is the user
-       moving the caret. New metrics move the caret, so keep it in view if it
-       was; but a caret the user has scrolled away from stays where it is
-       (an unconditional scroll here jumped the view back to it, and a click
-       aimed below landed on something else). */
-    | SetFontMetrics(fm) =>
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          font_metrics: fm,
-        },
-      }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
-    | Set(action) =>
-      let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings,
-        },
-      };
-    | SetAgentGlobals(agent_globals_action) =>
-      let agent_globals =
-        AgentGlobals.Update.update(
-          agent_globals_action, model.globals.settings.agent_globals, action =>
-          schedule_action(Globals(SetAgentGlobals(action)))
-        );
-      {
-        ...model,
-        globals: {
-          ...model.globals,
-          settings: {
-            ...model.globals.settings,
-            agent_globals,
-          },
-        },
-      }
-      |> Updated.return(~scroll=Never);
-    | JumpToTile(id) =>
+    let jump_to_tile = id => {
       let jump =
         Editors.Selection.jump_to_tile(
           ~settings=model.globals.settings,
@@ -219,13 +199,103 @@ module Update = {
           selection,
         };
       };
+    };
+    switch (action) {
+    /* Measuring the font happens at load, again when web fonts settle (the
+       #font-specimen size observer), and on zoom, none of which is the user
+       moving the caret. New metrics move the caret, so keep it in view if it
+       was; but a caret the user has scrolled away from stays where it is
+       (an unconditional scroll here jumped the view back to it, and a click
+       aimed below landed on something else). */
+    | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          font_metrics: fm,
+        },
+      }
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
+    | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
+      let* settings =
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          settings,
+        },
+      };
+    | SetAgentGlobals(agent_globals_action) =>
+      let agent_globals =
+        AgentGlobals.Update.update(
+          agent_globals_action, model.globals.settings.agent_globals, action =>
+          schedule_action(Globals(SetAgentGlobals(action)))
+        );
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          settings: {
+            ...model.globals.settings,
+            agent_globals,
+          },
+        },
+      }
+      |> Updated.return(~scroll=Never);
+    | JumpToTile(id) => jump_to_tile(id)
+    | JumpToTileInActiveEditor(id) =>
+      let cursor_info =
+        Editors.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=model.selection,
+          model.editors,
+        );
+      let move =
+        switch (cursor_info.editor) {
+        | Some(editor)
+            when
+              Option.is_some(
+                Haz3lcore.TermData.root_piece(id, editor.syntax.term_data),
+              ) =>
+          cursor_info.editor_action(Move(Goal(TileId(id))))
+        | _ => None
+        };
+      switch (move) {
+      | None => jump_to_tile(id)
+      | Some(action) =>
+        let* editors =
+          Editors.Update.update(
+            ~globals,
+            ~schedule_action=a => schedule_action(Editors(a)),
+            ~schedule_global=a => schedule_action(Globals(a)),
+            action,
+            model.editors,
+          );
+        /* DOM focus stays on the clicked link; return it to the editor */
+        Haz3lcore.FocusEffect.schedule_editor();
+        {
+          ...model,
+          editors,
+        };
+      };
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
         schedule_action(Globals(FinishImportAll(data)))
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>
-      model.globals.meta_down == meta_down
+      Bool.equal(model.globals.meta_down, meta_down)
         ? model |> return_quiet
         : {
             ...model,
@@ -253,6 +323,12 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
@@ -261,12 +337,16 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
         | Config(model) =>
-          let (config_type, cell) = List.nth(model.configs, model.current);
+          let (config_type, cell) =
+            List.nth_exn(model.configs, model.current);
           let name = ConfigurationMode.Model.config_name_of_type(config_type);
           /* Config slides are text-backed like the doc slides: export the
              committed-.hz form, matching the scratch export below. */
@@ -280,10 +360,10 @@ module Update = {
           );
         | Scratch(model)
         | Documentation(model) =>
-          let current = List.nth(model.scratchpads, model.current);
+          let current = List.nth_exn(model.scratchpads, model.current);
           let (ext, contents) =
             switch (current.kind) {
-            | Code({editor, _}) =>
+            | Code({ editor, _ }) =>
               /* Slides are text-backed: export the committed-.hz form
                  (marker-printed content + one final newline). */
               (
@@ -306,11 +386,11 @@ module Update = {
           let contents =
             Tutorial.export_module(
               current.editors.module_name,
-              {eds: current.editors},
+              { eds: current.editors },
             );
           (filename, contents);
         | Exercises(model) =>
-          let current = List.nth(model.exercises, model.current);
+          let current = List.nth_exn(model.exercises, model.current);
           let filename =
             ExercisesMode.Model.get_exercise_module_name(current) ++ ".ml";
           let contents = ExercisesMode.Model.export_exercise_module(current);
@@ -412,7 +492,7 @@ module Update = {
       }
       |> Updated.return(~is_edit=false, ~scroll=Never, ~historic=false)
     | Benchmark(Start) =>
-      List.iter(a => schedule_action(Editors(a)), Benchmark.actions_1);
+      List.iter(~f=a => schedule_action(Editors(a)), Benchmark.actions_1);
       schedule_action(Benchmark(Finish));
       Benchmark.start();
       model |> Updated.return_quiet;
@@ -437,6 +517,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =
@@ -517,18 +604,24 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
           | Some(_) =>
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
           | None =>
             ExplainThis.get_color_map(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               cursor_info.info,
             )
@@ -655,7 +748,7 @@ module View = {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
-        model.globals.meta_down == meta_down
+        Bool.equal(model.globals.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
        * each editor's own Key.handler and won't bubble here
@@ -750,7 +843,7 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
-      Attr.on_blur(_ =>
+      Attr.on_blur_js_of_ocaml(_ =>
         model.globals.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
@@ -896,7 +989,7 @@ module View = {
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
-        {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
+        { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
     let globals = {
@@ -908,14 +1001,7 @@ module View = {
       export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
@@ -1005,7 +1091,7 @@ module View = {
             [Editors.Model.mode_string(editors)]
             @ Editors.Model.extra_main_classes(editors),
           ),
-          Attr.on_scroll(on_scroll),
+          Attr.on_scroll_js_of_ocaml(on_scroll),
         ],
         editors_view,
       ),
@@ -1027,6 +1113,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

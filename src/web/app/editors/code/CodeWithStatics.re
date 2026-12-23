@@ -1,5 +1,6 @@
 open Util.WebUtil;
 open Haz3lcore;
+open Poly;
 
 /* Read-only code viewer with statics, but no interaction. Notably,
    since there is no interaction, the user can see that there is an
@@ -11,10 +12,10 @@ module Model = {
   /* Context menu state lives in Util.Menu — None = closed, Some({…})
    * holds the selected item index and (unused for the editor menu) the
    * submenu path. */
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type context_menu_state = Util.Menu.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Updated:
     editor: Editor.t,
@@ -58,19 +59,20 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
+    inspected:
+      Indicated.presented_ci(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(({piece, _}: Indicated.piece) => piece),
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
     selected_text:
       Some(
         () => {
           let z = model.editor.state.zipper;
-          Printer.selected_text(
-            ~indent=" ",
-            ~refractors=z.refractors.manuals,
-            z,
-          );
+          Printer.selected_text(~refractors=z.refractors.manuals, z);
         },
       ),
     selection: Some(model.editor.state.zipper.selection.content),
@@ -83,7 +85,7 @@ module Model = {
     contextual_actions: [],
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Editor.Model.persistent;
   let persist = (model: t) => model.editor |> Editor.Model.persist;
   let to_string = (model: t) => model.editor |> Editor.Model.to_string;
@@ -116,7 +118,7 @@ module StaticsDebounce = {
       | None => ()
       };
       Force;
-    } else if (is_edited && debounce_ms > 0.0) {
+    } else if (is_edited && Float.(debounce_ms > 0.0)) {
       switch (timer_id^) {
       | Some(id) => Js_of_ocaml.Dom_html.window##clearTimeout(id)
       | None => ()
@@ -130,7 +132,7 @@ module StaticsDebounce = {
               force_on_next := true;
               schedule_refresh();
             }),
-            debounce_ms,
+            Js_of_ocaml.Js.float(debounce_ms),
           ),
         );
       Defer;
@@ -156,7 +158,7 @@ module Update = {
         ~dynamics: Language.Dynamics.Map.t,
         ~is_dynamic_term,
         ~ana=?,
-        {editor, statics, context_menu, _}: Model.t,
+        { editor, statics, context_menu, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -167,7 +169,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(_ => (), statics.targets),
+          Language.Id.Map.map(statics.targets, ~f=_ => ()),
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -182,7 +184,7 @@ module Update = {
         && editor.root == Sort.Exp
           ? CachedStatics.offered_for(~settings, editor.state.zipper) : None
       ) {
-      | Some(st) when stitch(st.term) === st.term => st
+      | Some(st) when phys_equal(stitch(st.term), st.term) => st
       | Some(_)
       | None =>
         PerfMetrics.time_statics(() =>
@@ -271,7 +273,7 @@ module View = {
               term_data,
               _,
             },
-          state: {zipper: z, _},
+          state: { zipper: z, _ },
           _,
         },
       _,
@@ -299,7 +301,11 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        model.statics.error_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          model.statics.error_ids,
+        ),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
@@ -311,7 +317,11 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        warning_ids,
+        ErrorSites.drawn(
+          ~info_map=model.statics.info_map,
+          ~measured=model.editor.syntax.measured,
+          warning_ids,
+        ),
       );
     let container_classes =
       ["code-container"]

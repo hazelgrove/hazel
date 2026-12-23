@@ -53,7 +53,10 @@ let match_inner_binder = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
             |> IdTagged.fresh_deterministic(Pat.rep_id(fn))
           : arg;
       go(fn, [arg, ...args]);
-    | Var(_) =>
+    /* A name annotated with the function's type, as module lowering
+       writes it for a member with a signature. */
+    | Var(_)
+    | Asc({ term: Var(_), _ }, _) =>
       switch (args) {
       | [] => None
       | _ => Some((pat, args))
@@ -73,7 +76,7 @@ let detect = (pat: Pat.t): option((Pat.t, list(Pat.t), option(Typ.t))) => {
     | _ => (pat, None)
     };
   match_inner_binder(inner_pat)
-  |> Option.map(((fn, args)) => (fn, args, ret_ty));
+  |> Option.map(~f=((fn, args)) => (fn, args, ret_ty));
 };
 
 /* Build the desugared expression:
@@ -105,11 +108,12 @@ let rewrite =
     };
   let fun_exp =
     List.fold_right(
-      (args, body) =>
-        (Fun(args, body, None, None): Exp.term)
-        |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
       args,
-      def_in_fun,
+      ~f=
+        (args, body) =>
+          (Fun(args, body, None, None): Exp.term)
+          |> IdTagged.fresh_deterministic(Pat.rep_id(args)),
+      ~init=def_in_fun,
     );
   let (_, rewrap) = Exp.unwrap(orig_let);
   rewrap(Let(f_name, fun_exp, body));
@@ -139,7 +143,7 @@ let add_binder_infos =
       ...f_info,
       cls: Cls.Pat(ApFunc),
       ty: f_info.ana,
-      elab_syn_ty: f_info.ana,
+      syn_ty: f_info.ana,
     };
     let add_for = (pat, m) =>
       StaticsBase.Map.add_info(

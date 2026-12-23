@@ -6,7 +6,7 @@
   premise for type validation, while in ALFA it does not.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   // Type consistency
   | C_Refl
@@ -162,7 +162,8 @@ type t =
   | Truth_I
   | Falsity_E;
 
-let show = rule => show(rule) |> String.map(c => c == '_' ? '-' : c);
+let show = rule =>
+  String.map(show(rule), ~f=c => Char.equal(c, '_') ? '-' : c);
 
 let repr =
   fun
@@ -181,7 +182,7 @@ let repr =
   | A_Subsumption => "A-Sub."
   | _ as rule => show(rule);
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type rule_set =
   | PropositionalLogic
   | AL
@@ -401,11 +402,10 @@ let rec to_rule: (rule_set, t) => option(Rule.t) =
       | _ as rule => to_rule(RecursiveALFA, rule)
     );
 
-let all_rules_of_rule_set: rule_set => list(t) =
-  rule_set =>
-    all |> List.filter(rule => to_rule(rule_set, rule) |> Option.is_some);
+let all_rules_of_rule_set: rule_set => list(t) = rule_set =>
+  all |> List.filter(~f=rule => to_rule(rule_set, rule) |> Option.is_some);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | TypeConsistency
   | TypeMatched
@@ -551,7 +551,7 @@ let of_kind: t => kind =
   | Implies_E
   | Falsity_E => PropositionalLogic;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sort =
   | TypeConsistency
   | TypeMatched
@@ -571,22 +571,21 @@ type sort =
 
 /* Searchable keywords for each rule, used by NinjaKeys to fuzzy-match rule
    names from their user-typed aliases. */
-let keywords: t => list(string) =
-  rule =>
-    (show(rule) |> String.split_on_char('_'))
-    @ (
-      switch (of_kind(rule)) {
-      | TypeConsistency => ["Type", "Consistency", "consist", "tc", "cons"]
-      | TypeMatched => ["Type", "Matched", "match", "tm", "mat"]
-      | TypeValidity => ["Type", "Validity", "typ", "tv", "val"]
-      | Synthesis => ["Synthesis", "syn"]
-      | Analysis => ["Analysis", "ana"]
-      | Typing => ["Type", "Typing", "typ"]
-      | Values => ["Values", "val"]
-      | Evaluation => ["Evaluation", "eval"]
-      | PropositionalLogic => ["Propositional", "Logic", "prop"]
-      }
-    );
+let keywords: t => list(string) = rule =>
+  String.split(show(rule), ~on='_')
+  @ (
+    switch (of_kind(rule)) {
+    | TypeConsistency => ["Type", "Consistency", "consist", "tc", "cons"]
+    | TypeMatched => ["Type", "Matched", "match", "tm", "mat"]
+    | TypeValidity => ["Type", "Validity", "typ", "tv", "val"]
+    | Synthesis => ["Synthesis", "syn"]
+    | Analysis => ["Analysis", "ana"]
+    | Typing => ["Type", "Typing", "typ"]
+    | Values => ["Values", "val"]
+    | Evaluation => ["Evaluation", "eval"]
+    | PropositionalLogic => ["Propositional", "Logic", "prop"]
+    }
+  );
 
 let to_image: Rule.t => t =
   fun

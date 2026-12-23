@@ -1,3 +1,4 @@
+open Poly;
 /** Tests for [[Agent.Update]]: Stop / flight sequence ignore, send queue flush,
     and matching [[ApiErrorResponse]] ignore paths — deterministic (no HTTP). */
 open Alcotest;
@@ -108,8 +109,8 @@ let rec drain_scheduled =
       scheduled := [];
       let agent' =
         List.fold_left(
-          (ag, act) => run_update(act, ag, scheduled),
-          agent,
+          ~f=(ag, act) => run_update(act, ag, scheduled),
+          ~init=agent,
           actions,
         );
       drain_scheduled(agent', scheduled, ~max_rounds=max_rounds - 1);
@@ -118,13 +119,12 @@ let rec drain_scheduled =
 
 let linear_contents = (agent: Agent.Model.t, chat_id: Id.t): list(string) => {
   let chat = ChatSystem.Utils.find_chat(chat_id, agent.chat_system);
-  Chat.Utils.linearize(chat) |> List.map((m: Message.Model.t) => m.content);
+  Chat.Utils.linearize(chat)
+  |> List.map(~f=(m: Message.Model.t) => m.content);
 };
 
 let count_substring = (needle: string, haystack: list(string)): int =>
-  List.length(
-    List.filter(c => StringUtil.plain_search(needle, c, 0) >= 0, haystack),
-  );
+  List.count(haystack, ~f=c => StringUtil.plain_search(needle, c, 0) >= 0);
 
 let index_of_substring =
     (needle: string, haystack: list(string)): option(int) => {
@@ -165,11 +165,19 @@ let test_stop_sets_ignore_and_clears_awaiting = () => {
     "cancel message present",
     true,
     List.exists(
-      c => StringUtil.plain_search("Agent response cancelled", c, 0) >= 0,
+      ~f=c => StringUtil.plain_search("Agent response cancelled", c, 0) >= 0,
       cs,
     ),
   );
 };
+
+let is_agent = (m: Message.Model.t): bool =>
+  switch (m.role) {
+  | Agent(_) => true
+  | ToolResult(_)
+  | User
+  | System(_) => false
+  };
 
 let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let agent = with_busy_main(~seq=2, Agent.Utils.init());
@@ -178,17 +186,11 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
   let after_stop =
     run_update(Agent.Update.Action.StopAgenticLoop, agent, scheduled);
   let n_before =
-    List.length(
-      List.filter(
-        (m: Message.Model.t) =>
-          switch (m.role) {
-          | Message.Model.Agent(_) => true
-          | _ => false
-          },
-        Chat.Utils.linearize(
-          ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
-        ),
+    List.count(
+      Chat.Utils.linearize(
+        ChatSystem.Utils.find_chat(chat_id, after_stop.chat_system),
       ),
+      ~f=is_agent,
     );
   let late = mk_reply(~content="late_reply_should_not_appear", []);
   let scheduled2 = ref([]);
@@ -208,17 +210,7 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
     Chat.Utils.linearize(
       ChatSystem.Utils.find_chat(chat_id, after_late.chat_system),
     );
-  let n_after =
-    List.length(
-      List.filter(
-        (m: Message.Model.t) =>
-          switch (m.role) {
-          | Message.Model.Agent(_) => true
-          | _ => false
-          },
-        msgs,
-      ),
-    );
+  let n_after = List.count(msgs, ~f=is_agent);
   check(
     bool,
     "no new agent message from ignored flight",
@@ -231,9 +223,10 @@ let test_handle_llm_response_ignored_for_stopped_flight = () => {
     true,
     !
       List.exists(
-        c =>
-          StringUtil.plain_search("late_reply_should_not_appear", c, 0) >= 0,
-        List.map((m: Message.Model.t) => m.content, msgs),
+        ~f=
+          c =>
+            StringUtil.plain_search("late_reply_should_not_appear", c, 0) >= 0,
+        List.map(~f=(m: Message.Model.t) => m.content, msgs),
       ),
   );
 };
@@ -269,7 +262,7 @@ let test_api_error_main_ignored_for_stopped_flight = () => {
     true,
     !
       List.exists(
-        c => StringUtil.plain_search("should not append", c, 0) >= 0,
+        ~f=c => StringUtil.plain_search("should not append", c, 0) >= 0,
         cs,
       ),
   );
@@ -289,7 +282,11 @@ let test_stop_then_flush_queue_sends_user_after_cancel = () => {
     bool,
     "FlushPendingSend scheduled",
     true,
-    List.mem(Agent.Update.Action.FlushPendingSend(chat_id), scheduled^),
+    List.mem(
+      scheduled^,
+      Agent.Update.Action.FlushPendingSend(chat_id),
+      ~equal=Poly.equal,
+    ),
   );
   let after_drain = drain_scheduled(after_stop, scheduled, ~max_rounds=8);
   let chat = ChatSystem.Utils.find_chat(chat_id, after_drain.chat_system);
@@ -376,7 +373,11 @@ let test_send_appends_user_message_before_dispatch = () => {
     bool,
     "DispatchSend deferred",
     true,
-    List.mem(Agent.Update.Action.DispatchSend(chat_id), scheduled^),
+    List.mem(
+      scheduled^,
+      Agent.Update.Action.DispatchSend(chat_id),
+      ~equal=Poly.equal,
+    ),
   );
   check(
     bool,
@@ -457,7 +458,7 @@ let test_stop_during_dispatch_gap_cancels_send = () => {
     "cancel line present",
     true,
     List.exists(
-      c => StringUtil.plain_search("Agent response cancelled", c, 0) >= 0,
+      ~f=c => StringUtil.plain_search("Agent response cancelled", c, 0) >= 0,
       cs,
     ),
   );
@@ -482,10 +483,10 @@ let test_handle_compaction_reply_ignored_after_stop = () => {
     Option.is_none(after_stop.compaction_in_progress),
   );
   check(
-    bool,
+    option(int),
     "pending_ignore_compaction",
-    true,
-    after_stop.pending_ignore_compaction_reply_seq == Some(2),
+    Some(2),
+    after_stop.pending_ignore_compaction_reply_seq,
   );
   let summary = mk_reply(~content="phantom summary", []);
   let scheduled2 = ref([]);
@@ -508,7 +509,7 @@ let test_handle_compaction_reply_ignored_after_stop = () => {
     true,
     !
       List.exists(
-        c => StringUtil.plain_search("phantom summary", c, 0) >= 0,
+        ~f=c => StringUtil.plain_search("phantom summary", c, 0) >= 0,
         cs,
       ),
   );
@@ -731,9 +732,10 @@ let test_eval_gate_waits_while_pending = () => {
     "a retry DispatchSend was scheduled",
     true,
     List.exists(
-      fun
-      | Agent.Update.Action.DispatchSend(id) => id == chat_id
-      | _ => false,
+      ~f=
+        fun
+        | Agent.Update.Action.DispatchSend(id) => Id.equal(id, chat_id)
+        | _ => false,
       scheduled^,
     ),
   );
@@ -757,6 +759,10 @@ let test_eval_gate_gives_up_after_budget = () => {
 
 /* Settled evaluation: no wait, flag consumed on the first dispatch. */
 let test_eval_gate_settled_dispatches = () => {
+  /* The gate also waits for debounced statics, which an earlier test may have
+     left pending: its timer can't fire while the suite runs. */
+  CodeWithStatics.StaticsDebounce.timer_id := None;
+  CodeWithStatics.StaticsDebounce.force_on_next := false;
   Agent.Update.max_eval_wait_attempts := 3;
   let agent = with_pending_dispatch(Agent.Utils.init());
   let chat_id = agent.chat_system.current;
@@ -784,9 +790,10 @@ let test_eval_gate_settled_dispatches = () => {
     agent'.pending_dispatch_send == None
     && !
          List.exists(
-           fun
-           | Agent.Update.Action.DispatchSend(_) => true
-           | _ => false,
+           ~f=
+             fun
+             | Agent.Update.Action.DispatchSend(_) => true
+             | _ => false,
            scheduled^,
          ),
   );

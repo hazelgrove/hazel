@@ -15,9 +15,6 @@
 #top-bar .wrap:has(.nut-icon) {
   background-color: var(--primary-accent);
 }
-#top-bar .wrap:has(.nut-icon):hover {
-  outline: 0.6px solid var(--border-info);
-}
 #top-bar .wrap:has(#editor-mode) {
   height: 100%;
 }
@@ -38,6 +35,11 @@
   /* only slightly darker than the top bar background: legible if you look,
      invisible if you don't */
   color: oklch(from var(--ui-bkg) 82% c h);
+}
+/* In Exercises mode the score badge (test-panel.css) occupies the top bar's
+   right corner; keep the build info clear of it. */
+#page:has(#main > .test-percent) #top-bar #build-info {
+  padding-right: calc(var(--corner-score-width) + 2 * var(--corner-score-margin));
 }
 /* padding lives on the label (not the flex container) so the whole visual
    area is part of the selectable inline box */
@@ -98,11 +100,8 @@
   outline: 0.6px solid var(--menu-outline);
   box-shadow: 0px 10px 20px var(--menu-shadow);
 }
-/* Hovering opens the menu unless it has been dismissed: an item that
- * navigates away marks the enclosing .top-menu-item (NutMenu.dismiss), and
- * its mouseleave clears the mark. */
-#top-bar .nut-menu .top-menu-item:not(.dismissed) > .submenu-icon:hover + .submenu,
-#top-bar .nut-menu .top-menu-item:not(.dismissed) > .submenu-icon + .submenu:hover {
+#top-bar .nut-menu .top-menu-item > .submenu-icon:hover + .submenu,
+#top-bar .nut-menu .top-menu-item > .submenu-icon + .submenu:hover {
   display: flex;
 }
 
@@ -275,13 +274,6 @@
   border: solid 1px var(--border-soft);
 }
 
-#top-bar .nut-menu .toggle-switch.active {
-  background-color: var(--primary-accent);
-  border: solid 1px transparent;
-}
-#top-bar .nut-menu .toggle-switch.active .toggle-knob {
-  color: var(--primary-accent);
-}
 
 #top-bar #editor-mode {
   height: 100%;

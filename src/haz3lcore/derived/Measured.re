@@ -3,7 +3,7 @@ open Point;
 
 module Point = Point;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -13,6 +13,26 @@ let mk_measurement = (origin: Point.t, last: Point.t): measurement => {
   origin,
   last,
 };
+
+/* Internal comment newlines reset the column, unlike Point.add. Deferred
+   projector rows belong at the first newline and are included in m.last. */
+let point_in_token = (m: measurement, token: string, count: int): Point.t =>
+  if (!String.contains(token, '\n')) {
+    Point.add(
+      m.origin,
+      Point.mk(~row=0, ~col=Token.prefix_columns(token, count)),
+    );
+  } else {
+    let (prefix, _) = Token.split_nth(token, count);
+    let lines = String.split(prefix, ~on='\n');
+    let row = List.length(lines) - 1;
+    let extra = m.last.row - m.origin.row - StringUtil.num_linebreaks(token);
+    {
+      row: m.origin.row + row + (row == 0 ? 0 : max(0, extra)),
+      col:
+        (row == 0 ? m.origin.col : 0) + Token.columns(List.last_exn(lines)),
+    };
+  };
 
 module Rows = {
   include IntMap;
@@ -29,17 +49,19 @@ module Rows = {
 
   let min_content_start = (rs: list(row), map: t) =>
     rs
-    |> List.map(r => find(r, map).content_start)
-    |> List.fold_left(min, Int.max_int);
+    |> List.map(~f=r => find(r, map).content_start)
+    |> List.fold_left(~f=min, ~init=Int.max_value);
 
   let max_content_end = (rs: list(row), map: t) =>
-    rs |> List.map(r => find(r, map).content_end) |> List.fold_left(max, 0);
+    rs
+    |> List.map(~f=r => find(r, map).content_end)
+    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -50,7 +72,7 @@ module Shards = {
       switch (split_by_row(tl)) {
       | [] => [[hd]]
       | [row, ...rows] =>
-        snd(List.hd(row)).origin.row == snd(hd).origin.row
+        snd(List.hd_exn(row)).origin.row == snd(hd).origin.row
           ? [[hd, ...row], ...rows] : [[hd], row, ...rows]
       };
 };
@@ -77,29 +99,31 @@ let add_s = (id: Id.t, i: int, m, map) => {
   ...map,
   tiles:
     map.tiles
-    |> Id.Map.update(
+    |> Id.Map.change(
+         _,
          id,
-         fun
-         | None => Some([(i, m)])
-         | Some(ms) =>
-           Some(
-             [(i, m), ...ms]
-             |> List.sort(((i, _), (j, _)) => Int.compare(i, j)),
-           ),
+         ~f=
+           fun
+           | None => Some([(i, m)])
+           | Some(ms) =>
+             Some(
+               [(i, m), ...ms]
+               |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j)),
+             ),
        ),
 };
 
 let add_g = (g: Grout.t, m, map) => {
   ...map,
-  grout: map.grout |> Id.Map.add(g.id, m),
+  grout: map.grout |> Id.Map.set(~key=g.id, ~data=m),
 };
 let add_w = (w: Secondary.t, m, map) => {
   ...map,
-  secondary: map.secondary |> Id.Map.add(w.id, m),
+  secondary: map.secondary |> Id.Map.set(~key=w.id, ~data=m),
 };
 let add_pr = (p: Base.projector, m, map) => {
   ...map,
-  projectors: map.projectors |> Id.Map.add(p.id, m),
+  projectors: map.projectors |> Id.Map.set(~key=p.id, ~data=m),
 };
 
 let add_row = (row: int, shape: Rows.shape, map) => {
@@ -132,23 +156,23 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
 let find_shards = (~msg="", t: Tile.t, map) =>
-  try(Id.Map.find(t.id, map.tiles)) {
+  try(Id.Map.find_exn(map.tiles, t.id)) {
   | _ => failwith("find_shards: " ++ msg)
   };
 let find_w = (~msg="", w: Secondary.t, map): measurement =>
-  try(Id.Map.find(w.id, map.secondary)) {
+  try(Id.Map.find_exn(map.secondary, w.id)) {
   | _ => failwith("find_w: " ++ msg)
   };
 let find_g = (~msg="", g: Grout.t, map): measurement =>
-  try(Id.Map.find(g.id, map.grout)) {
+  try(Id.Map.find_exn(map.grout, g.id)) {
   | _ => failwith("find_g: " ++ msg)
   };
 let find_pr = (~msg="", p: Base.projector, map): measurement =>
-  try(Id.Map.find(p.id, map.projectors)) {
+  try(Id.Map.find_exn(map.projectors, p.id)) {
   | _ => failwith("find_g: " ++ msg)
   };
 let find_pr_opt = (p: Base.projector, map): option(measurement) =>
-  Id.Map.find_opt(p.id, map.projectors);
+  Id.Map.find(map.projectors, p.id);
 // returns the measurement spanning the whole tile
 let find_t = (t: Tile.t, map): measurement => {
   let shards = find_shards(t, map);
@@ -178,20 +202,24 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
-let find_by_id = (id: Id.t, map: t): option(measurement) => {
-  switch (Id.Map.find_opt(id, map.secondary)) {
+let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
+  switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
   | None =>
-    switch (Id.Map.find_opt(id, map.grout)) {
+    switch (Id.Map.find(map.grout, id)) {
     | Some(m) => Some(m)
     | None =>
-      switch (Id.Map.find_opt(id, map.tiles)) {
+      switch (Id.Map.find(map.tiles, id)) {
       | Some(shards) =>
         let first =
-          ListUtil.assoc_err(List.hd(shards) |> fst, shards, "find_by_id");
+          ListUtil.assoc_err(
+            List.hd_exn(shards) |> fst,
+            shards,
+            "find_by_id",
+          );
         let last =
           ListUtil.assoc_err(
-            ListUtil.last(shards) |> fst,
+            List.last_exn(shards) |> fst,
             shards,
             "find_by_id",
           );
@@ -199,19 +227,18 @@ let find_by_id = (id: Id.t, map: t): option(measurement) => {
           origin: first.origin,
           last: last.last,
         });
-      | None =>
-        switch (Id.Map.find_opt(id, map.projectors)) {
-        | Some(m) => Some(m)
-        | None =>
-          Printf.printf(
-            "Measured.WARNING: id %s not found",
-            Id.to_string(id),
-          );
-          None;
-        }
+      | None => Id.Map.find(map.projectors, id)
       }
     }
   };
+};
+
+let find_by_id = (id: Id.t, map: t): option(measurement) => {
+  let m = find_opt_by_id(id, map);
+  if (Option.is_none(m)) {
+    printf("Measured.WARNING: id %s not found", Id.to_string(id));
+  };
+  m;
 };
 
 /* Content bounds of the row currently being measured */
@@ -249,10 +276,7 @@ let update_row_content_ =
 
 let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
   content_start:
-    switch (rc.start_opt) {
-    | Some(c) => c
-    | None => max_col /* all whitespace row */
-    },
+    Option.value(rc.start_opt, ~default=max_col /* all whitespace row */),
   content_end: rc.end_col,
   max_col,
 };
@@ -407,14 +431,48 @@ let of_segment_inner =
         row_content: acc.row_content,
       };
     } else {
-      /* Comment or other secondary: counts as content */
-      let size = Point.mk(~row=0, ~col=Secondary.columns(w));
-      let (measure, map) = calc_inline(acc.pos, acc.map, size);
+      /* A comment contributes real content on every line it spans. Keep
+         the same piece in each row so row consumers can see the comment. */
+      let lines = String.split(Secondary.get_string(w.content), ~on='\n');
+      let rec add_lines = (acc: measure_acc, lines) =>
+        switch (lines) {
+        | [] => acc
+        | [line, ...rest] =>
+          let size = Point.mk(~row=0, ~col=Token.columns(line));
+          let pos = Point.add(acc.pos, size);
+          let row_content =
+            update_row_content_(acc.row_content, acc.pos, size);
+          let seg = [Piece.Secondary(w), ...acc.seg];
+          switch (rest) {
+          | [] => {
+              ...acc,
+              pos,
+              row_content,
+              seg,
+            }
+          | _ =>
+            let num_rows = DeferredLinebreaks.of_secondary();
+            let shape = shape_of_row_content_(row_content, pos.col);
+            let map =
+              acc.map
+              |> add_n_rows(pos, shape, num_rows)
+              |> add_piece_row(pos.row, seg)
+              |> add_n_empty_piece_rows(num_rows - 1);
+            add_lines(
+              {
+                seg: [],
+                pos: Point.mk(~row=pos.row + num_rows, ~col=0),
+                map,
+                row_content: empty_row_content_,
+              },
+              rest,
+            );
+          };
+        };
+      let result = add_lines(acc, lines);
       {
-        seg: [Piece.Secondary(w), ...acc.seg],
-        pos: measure.last,
-        map: add_w(w, measure, map),
-        row_content: update_row_content_(acc.row_content, acc.pos, size),
+        ...result,
+        map: add_w(w, mk_measurement(acc.pos, result.pos), result.map),
       };
     };
 
@@ -460,7 +518,7 @@ let of_segment_inner =
           (acc, seg) => add_shard(go(~top_level=false, acc, seg), t),
           Aba.mk(t.shards, t.children),
         );
-      switch (Id.Map.find_opt(t.id, refractor_rows)) {
+      switch (Id.Map.find(refractor_rows, t.id)) {
       | Some(n) =>
         DeferredLinebreaks.update(n) |> ignore;
         ();
@@ -477,22 +535,60 @@ let of_segment_inner =
   go(~top_level=true, initial_acc, seg).map;
 };
 
-let of_segment_memo = Core.Memo.general(of_segment_inner);
+/* Separate LRU caches so small, high-churn callers (ProbeProj sample
+   values, ProjectorView snippets, CodeViewable, Printer) cannot evict
+   the main editor's whole-program measurement. Each memo keys on all
+   three arguments: memoizing the curried of_segment_inner cached only
+   its partial application on the segment (and, unbounded, kept every
+   segment it saw alive), so every call measured again. */
+
+/* Generous bound for small callers: a probe-heavy program can render
+   dozens of distinct sample values and snippets on screen at once, so
+   a 16-entry cache thrashes every render. 256 keeps typical screens
+   warm while bounding memory across long editing sessions. */
+let small_cache_bound = 256;
+
+let of_segment_memo =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
+
+/* Dedicated small bound for whole-program measurements (CachedSyntax):
+   holds active editors (e.g. multi-cell exercises) and recent states
+   without retaining large maps indefinitely, and is isolated from
+   small-caller churn above. */
+let program_cache_bound = 16;
+
+let of_program_memo =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=program_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
+    of_segment_inner(seg, shape_map, refractor_rows)
+  );
 
 let of_segment =
     (
-      ~indent_level as _: Id.Map.t(int)=Id.Map.empty,
-      ~is_single_line as _: bool=false,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),
       refractor_rows: Id.Map.t(int),
     )
     : t =>
-  /* Note: ~indent_level and ~is_single_line are accepted for API
-   * compatibility with dev callers (ProjectorView, etc.) but are
-   * ignored here — canonical-completion manages indentation via
-   * real whitespace in the segment, not via an indent_level map. */
-  of_segment_memo(seg, shape_map, refractor_rows);
+  /* Indentation is real whitespace in the segment, so no indent map
+   * or single-line flag is needed here. */
+  of_segment_memo((seg, shape_map, refractor_rows));
+
+let of_program_segment =
+    (
+      seg: Segment.t,
+      shape_map: Id.Map.t(ProjectorCore.Shape.t),
+      refractor_rows: Id.Map.t(int),
+    )
+    : t =>
+  of_program_memo((seg, shape_map, refractor_rows));
 
 /* Width in characters of row at measurement.origin */
 let start_row_width = (measurement: measurement, measured: t): int =>

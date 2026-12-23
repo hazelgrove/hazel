@@ -20,14 +20,16 @@ How hazel.org and these previews are hosted (Cloudflare Pages and R2) is describ
 
 ### Short version
 
-If you already have `ocaml` version 5.2.0, at least version 2.0 of `opam`, and a recent version of `npm` installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
+If you already have an opam switch with `ocaml` version 5.4.1, at least version 2.1 of `opam`, and Node 22 or newer (with `npm`) installed, and you have your GitHub SSH keys set up, you can build Hazel by running the following commands.
 
 - `git clone git@github.com:hazelgrove/hazel.git`
 - `cd hazel`
 - `make deps`
 - `make dev`
 
-`make deps` also installs a pre-commit git hook that auto-formats your staged code on every commit. See [CONTRIBUTING.md](CONTRIBUTING.md#git-hooks) for details.
+To make that switch: `opam switch create hazel ocaml-base-compiler.5.4.1`, then `eval $(opam env --switch=hazel)`.
+
+`make deps` adds two opam repositories to the current switch (only): Jane Street's, for the `v0.18~preview` Bonsai/virtual_dom packages that js_of_ocaml 6 needs, and this repository's `opam-overlay/` (see [opam-overlay/README.md](opam-overlay/README.md)). It also installs a pre-commit git hook that auto-formats your staged code on every commit. See [CONTRIBUTING.md](CONTRIBUTING.md#git-hooks) for details.
 
 We also recommend installing the [GitHub CLI](https://cli.github.com/) (`gh`) and logging in with `gh auth login`: the build uses it to link the build label in the top bar to your branch's open PR. See [INSTALL.md](INSTALL.md#install-and-set-up-the-github-cli-gh).
 
@@ -38,19 +40,14 @@ If the above pre-requisites don't apply, please follow the step-by-step installa
 ### Build Warnings
 You may see the following harmless warnings when building.
 
-#### Ezjs_idb 
+#### missing-effects-backend
 ```
-Warning 58 [no-cmx-file]: no cmx file was found in path for module Ezjs_idb, and its interface was not compiled with -opaque
-```
-
-This is due to an [upstream library issue](https://github.com/hazelgrove/hazel/issues/1104) and can be ignored.
-
-#### joo_global_object
-```
-'joo_global_object' is being deprecated, please use `globalThis` instead
+Warning [missing-effects-backend]: your program contains effect handlers; you should probably run js_of_ocaml with option '--effects=cps'
 ```
 
-This is due various [upstream library issues](https://github.com/hazelgrove/hazel/issues/1796) and can be ignored. 
+Jane Street's `basement` library contains an effect handler, but Hazel's
+build patches it (see [opam-overlay/README.md](opam-overlay/README.md)) so
+that it is never used under js_of_ocaml. This warning can be ignored.
 
 ## Running Hazel
 
@@ -58,9 +55,11 @@ This is due various [upstream library issues](https://github.com/hazelgrove/haze
 To run Hazel, you have to serve it on localhost or at some other non-file URL (you can't run it from a `file:///` URL due to browser restrictions e.g. on web workers.) 
 
 If you have `python3` on your path, you can use the built in Python server via 
-`make serve`, then navigate to `http://0.0.0.0:8000/` in your browser.
+`make serve`, then navigate to `http://localhost:8000/` in your browser.
 
-Alternatively, if you would live hot reloading, you can use `make hot` instead of `make serve`.
+Alternatively, if you would like hot reloading, you can use `make hot` instead of `make serve`. It serves on the same port, so use the same URL.
+
+Always open Hazel via `localhost` (or `127.0.0.1`), not `0.0.0.0` or a LAN IP. Browsers only treat HTTPS and `localhost` origins as secure contexts, and some features, notably reading the clipboard for Paste, are unavailable otherwise. The same applies to `make serve2`, which serves on port 8001 (`http://localhost:8001/`).
 
 Otherwise, run `make echo-html-dir` which will echo the directory that needs 
 to be served using some other server of your choice.

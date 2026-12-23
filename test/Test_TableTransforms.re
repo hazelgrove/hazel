@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
+open Poly;
 
 let testable_exp =
   testable(
@@ -33,10 +34,13 @@ let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   IdTagged.FreshGrammar.Exp.(
     list_lit(
       List.map(
-        fields =>
-          parens(
-            tuple(List.map(((l, v)) => tup_label(label(l), v), fields)),
-          ),
+        ~f=
+          fields =>
+            parens(
+              tuple(
+                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
+              ),
+            ),
         rows,
       ),
     )
@@ -65,8 +69,18 @@ let parse_table_tests = {
             headers,
           );
           check(int, "row count", 2, List.length(rows));
-          check(int, "col count row 0", 2, List.length(List.nth(rows, 0)));
-          check(int, "col count row 1", 2, List.length(List.nth(rows, 1)));
+          check(
+            int,
+            "col count row 0",
+            2,
+            List.length(List.nth_exn(rows, 0)),
+          );
+          check(
+            int,
+            "col count row 1",
+            2,
+            List.length(List.nth_exn(rows, 1)),
+          );
         | None => fail("Expected Some table data")
         };
       },
@@ -290,7 +304,7 @@ let sort_tests = [
 
 let mk_list_ty = (cols: list((string, Typ.t))) =>
   IdTagged.FreshGrammar.Typ.(
-    list(prod(List.map(((l, t)) => tup_label(label(l), t), cols)))
+    list(prod(List.map(~f=((l, t)) => tup_label(label(l), t), cols)))
   );
 
 let type_utility_tests = {
@@ -529,6 +543,43 @@ let table_proj_error_tests = {
   ];
 };
 
+/* --- TableProj.placeholder tests --- */
+
+/* The columns of code the projector reserves for a one-row table. */
+let reserved_width = (cells: list((string, Exp.t))): int => {
+  let table = mk_table([cells]);
+  let model = TableProj.M.init(Exp(table)) |> Option.value_exn;
+  TableProj.M.placeholder(model, mk_info(Some(table))).horizontal;
+};
+
+let table_proj_width_tests = {
+  module G = IdTagged.FreshGrammar.Exp;
+  [
+    /* proj-table.css pads each cell by 1.6ch a side, at 0.9 of the code's
+       size: 2.9 columns, so a one-character column takes nearly 4 */
+    test_case(
+      "each column gets room for its padding",
+      `Quick,
+      () => {
+        let width = names =>
+          reserved_width(List.map(~f=name => (name, G.int(1)), names));
+        let two = width(["a", "b"]);
+        let eight = width(["a", "b", "c", "d", "e", "f", "g", "h"]);
+        check(bool, "six more columns", true, eight - two >= 6 * 4);
+      },
+    ),
+    /* one column's widest cell is its header, the other's its value */
+    test_case("each column gets room for its widest cell", `Quick, () =>
+      check(
+        int,
+        "as wide as two wide headers",
+        reserved_width([("quantity", G.int(1)), ("customer", G.int(1))]),
+        reserved_width([("quantity", G.int(1)), ("b", G.int(12345678))]),
+      )
+    ),
+  ];
+};
+
 /* --- packed_renderer round-trip tests --- */
 
 let packed_renderer_tests = {
@@ -537,11 +588,6 @@ let packed_renderer_tests = {
   let good_table = mk_table([[("x", G.int(1))]]);
   /* Round-trip a packed_model body through the renderer's sexp serializer
      to get back a typed TableRenderer.model. */
-  let extract_model = (pm: RichProbe.packed_model): TableRenderer.model =>
-    pm |> renderer.sexp_of_model_payload |> TableRenderer.model_of_sexp;
-  /* Build a packed_action targeting this renderer from a typed action. */
-  let pack_action = (a: TableRenderer.action): RichProbe.packed_action =>
-    a |> TableRenderer.sexp_of_action |> renderer.action_payload_of_sexp;
   [
     test_case("packed_renderer: id is preserved", `Quick, () =>
       check(string, "id", "table", renderer.id)
@@ -558,38 +604,6 @@ let packed_renderer_tests = {
         renderer.can_handle(Sort.Exp, G.int(42)),
       )
     ),
-    test_case(
-      "packed_renderer: ShowMenu then CloseMenu round-trip",
-      `Quick,
-      () => {
-        let m0 =
-          switch (renderer.init_model(Sort.Exp, good_table)) {
-          | Some(pm) => pm
-          | None => fail("init_model should succeed on a valid table")
-          };
-        check(
-          bool,
-          "initial menu_state is None",
-          true,
-          extract_model(m0).menu_state == None,
-        );
-        let m1 = renderer.update_model(m0, pack_action(ShowMenu(1)));
-        switch (extract_model(m1).menu_state) {
-        | Some((1, Some({selected_idx: 0, path: []}))) => ()
-        | _ =>
-          fail(
-            "Expected menu_state = Some((1, Menu.opened)) after ShowMenu(1)",
-          )
-        };
-        let m2 = renderer.update_model(m1, pack_action(CloseMenu));
-        check(
-          bool,
-          "menu_state is None after CloseMenu",
-          true,
-          extract_model(m2).menu_state == None,
-        );
-      },
-    ),
   ];
 };
 
@@ -600,5 +614,6 @@ let tests = (
   @ sort_tests
   @ type_utility_tests
   @ table_proj_error_tests
+  @ table_proj_width_tests
   @ packed_renderer_tests,
 );
