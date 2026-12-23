@@ -285,7 +285,11 @@ let update_all = (): unit => {
   let len = elements##.length;
   for (i in 0 to len - 1) {
     switch (elements##item(i) |> Js.Opt.to_option) {
-    | Some(el) => update_one(Js.Unsafe.coerce(el))
+    /* One that isn't displayed (a sample's menu in sticky mode, but for the
+     * focused sample's) has no place, and may be one of many. */
+    | Some(el) when el##getClientRects##.length > 0 =>
+      update_one(Js.Unsafe.coerce(el))
+    | Some(_)
     | None => ()
     };
   };

@@ -19,6 +19,7 @@ let make_page: Js.Unsafe.any =
         const set = new Set(classes);
         return Object.assign(new HTMLElement(), {parentNode, overflow, set,
           classList: {contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c)},
+          getClientRects: () => ({length: 1}),
           getBoundingClientRect: () => ({left, top, right, bottom})});
       };
       const main = el(null, [], [0, 0, 1000, 800], "auto");
@@ -29,7 +30,7 @@ let make_page: Js.Unsafe.any =
         "local-top": "0", "local-left": "3", "flip": "true"};
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
-      menu.style = {setProperty: () => {}};
+      menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
       return {main, menu, data};
     })|},
   );
@@ -42,7 +43,13 @@ type placed = {
 };
 
 let place =
-    (~box_bottom=800., ~menu_width=180, ~data=[], (left, top, right, bottom))
+    (
+      ~displayed=true,
+      ~box_bottom=800.,
+      ~menu_width=180,
+      ~data=[],
+      (left, top, right, bottom),
+    )
     : placed => {
   let page =
     Js.Unsafe.fun_call(
@@ -53,6 +60,15 @@ let place =
     );
   let menu = Js.Unsafe.get(page, "menu");
   Js.Unsafe.set(menu, "offsetWidth", menu_width);
+  if (!displayed) {
+    Js.Unsafe.set(
+      menu,
+      "getClientRects",
+      Js.wrap_callback(() =>
+        Js.Unsafe.obj([|("length", Js.Unsafe.inject(0))|])
+      ),
+    );
+  };
   List.iter(data, ~f=((name, value)) =>
     Js.Unsafe.set(
       Js.Unsafe.get(page, "data"),
@@ -193,6 +209,15 @@ let floating_tests = [
         false,
         at_caret(~x=50., ~y=710.).visible,
       );
+    },
+  ),
+  test_case(
+    "a menu that isn't displayed is left alone",
+    `Quick,
+    () => {
+      let hidden = place(~displayed=false, (100., 100., 150., 125.));
+      check(bool, "not shown", false, hidden.visible);
+      check(list(string), "opens to no side", [], hidden.side);
     },
   ),
   test_case(
