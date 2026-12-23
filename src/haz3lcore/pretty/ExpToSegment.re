@@ -3528,7 +3528,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
                 | [] => []
                 }
               )
-              |> PadIds.pad_ids(List.length(rest)),
+              |> PadIds.pad_ids(~base=app_id, List.length(rest)),
               rest,
               ~f=(comma_id, param) =>
               [mk_form(Comma, comma_id, [])] @ param

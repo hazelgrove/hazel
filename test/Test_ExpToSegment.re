@@ -2055,6 +2055,23 @@ let pad_ids_tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "comma ids differ across type functions of two parameters",
+      `Quick,
+      () => {
+        let src = "type F(a, b) = a in type G(a, b) = b in 0";
+        let ids =
+          switch (FastParse.of_text(~root=Exp, src)) {
+          | Some(seg) => tile_ids(seg)
+          | None => fail("failed to parse " ++ src)
+          };
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
   ],
 );
 
