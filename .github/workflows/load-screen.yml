@@ -4,9 +4,9 @@
 # page's corner. The home page only: Hazel has no URL parameter that opens a slide.
 name: Loading screen timeline
 on:
-  push:
-    branches: ["load-timeline*", "trial/lt-*"]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   Load:
     runs-on: ubuntu-latest
