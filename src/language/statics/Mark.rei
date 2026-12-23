@@ -61,9 +61,6 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  /* A label in the rest of a partial application's arguments that could move
-     one given before it: c in f(_, 2, _)(c=1, 3) */
-  | LateLabel(LabeledTuple.label)
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   | TypFreeTypeVariable(string)

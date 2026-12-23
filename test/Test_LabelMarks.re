@@ -262,8 +262,8 @@ let tests = [
       ),
       marked(
         "a label in the rest of a partial application's arguments",
-        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> x in f(_, 2, _)(⟦c⟧=1, 3)",
-        "Label c comes too late, as arguments without a label have their places. Write c=_ where it is left out",
+        "let f = fun (a=x : Int, b=y : Int, z : Int) -> x in f(_, 2, _)(1, ⟦b⟧=3)",
+        "Unexpected label b; expecting label a",
       ),
       marked(
         "a partial application's only label",

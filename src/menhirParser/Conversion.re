@@ -684,7 +684,7 @@ module rec Exp: {
     | Atom(c) => Atom(c)
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
-    | Deferral(InAp | InApLabeled) => Deferral
+    | Deferral(InAp | InApNth(_)) => Deferral
     | ListLit(l) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])

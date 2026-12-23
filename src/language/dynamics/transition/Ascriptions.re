@@ -108,7 +108,9 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | Ap(_, { term: Constructor(name, _), _ }, _) =>
     !String.is_prefix(name, ~prefix="$")
   /* a function's closure goes into the tuple whole */
-  | Closure(_, d) => is_value_of_field(field, d)
+  | Closure(_, d)
+  /* so does one that has its own type, as a partial application has */
+  | Asc(d, { term: Arrow(_), _ }) => is_value_of_field(field, d)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -184,6 +186,19 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = Typ.unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    /* At the type as written, as in statics: a recursive type that unrolls to
+       such a tuple would lift without end. The tuple is new, and the value
+       keeps its id as the entry's. */
+    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
+        when
+          Option.is_some(
+            LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, t),
+          )
+          && is_value_of_field(field, e) =>
+      Some(
+        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
+        |> DHExp.fresh,
+      )
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', t'), _) =>
       let* t'_unrolled = Typ.unroll(t');
@@ -215,19 +230,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
          is, not a fresh copy: its id is kept, as everywhere here, and an e
          that already has the type comes back as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
-    /* At the type as written, as in statics: a recursive type that unrolls to
-       such a tuple would lift without end. The tuple is new, and the value
-       keeps its id as the entry's. */
-    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
-        when
-          Option.is_some(
-            LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, t),
-          )
-          && is_value_of_field(field, e) =>
-      Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
-        |> DHExp.fresh,
-      )
     /* At the type as written too: unrolled, the function would be put into a
        tuple here, inside the closure, where nothing finds the tuple. */
     | (Closure(ce, d), _) =>

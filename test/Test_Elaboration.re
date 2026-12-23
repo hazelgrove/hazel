@@ -248,9 +248,12 @@ module PlainTests = {
     alco_check(
       "string_sub(\"hello\", 1, _)",
       Exp.(
-        deferred_ap(
-          var("string_sub"),
-          [string("hello"), int(1), deferral(InAp)],
+        asc(
+          deferred_ap(
+            var("string_sub"),
+            [string("hello"), int(1), deferral(InApNth(0))],
+          ),
+          Typ.(arrow(int(), string())),
         )
       ),
       dhexp_of_uexp(
@@ -269,9 +272,12 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            var("string_sub"),
-            [string("hello"), int(1), deferral(InAp)],
+          asc(
+            deferred_ap(
+              var("string_sub"),
+              [string("hello"), int(1), deferral(InApNth(0))],
+            ),
+            Typ.(arrow(int(), string())),
           ),
           int(2),
         )
@@ -296,9 +302,17 @@ module PlainTests = {
       Exp.(
         ap(
           Forward,
-          deferred_ap(
-            empty_hole(),
-            [deferral(InAp), deferral(InAp), int(3)],
+          asc(
+            deferred_ap(
+              empty_hole(),
+              [deferral(InApNth(0)), deferral(InApNth(1)), int(3)],
+            ),
+            Typ.(
+              arrow(
+                prod([unknown(Internal), unknown(Internal)]),
+                unknown(Internal),
+              )
+            ),
           ),
           tuple([float(1.), bool(true)]),
         )

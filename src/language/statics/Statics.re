@@ -68,48 +68,6 @@ let custom_statics_of_head =
   | Projector(_) => None
   };
 
-/* What is wrong with the labels in the rest of a partial application's
-   arguments, `rest`, that are its function's. In f(_, 2, _)(c=1, 3), c would
-   move 2 from b to a, and no type of f(_, 2, _) can say that. */
-let mark_labels_of_rest =
-    (ctx: Ctx.t, fn: Exp.t, rest: Exp.t, m: Map.t): Map.t =>
-  switch (Exp.strip_wrappers(fn).term, Exp.strip_wrappers(rest).term) {
-  | (DeferredAp(fn, given), Tuple(rest)) =>
-    let given =
-      List.filter(given, ~f=arg => !Exp.is_deferral(TupleEntry.value(arg)))
-      |> List.filter_map(~f=TupleEntry.known_label_name);
-    let parameters =
-      switch (Map.lookup_exp(Exp.rep_id(fn), m)) {
-      | Some(info) =>
-        MatchedTyp.arrow_tolerant(ctx, info.elab_syn_ty)
-        |> fst
-        |> LabeledTupleStaticsHelpers.labels_of_ana(ctx)
-        |> Option.value(~default=[])
-      | None => []
-      };
-    let is_free = name =>
-      List.mem(parameters, name, ~equal=String.equal)
-      && !List.mem(given, name, ~equal=String.equal);
-    let mark = (m, l, name) =>
-      switch (Map.lookup(Label.rep_id(l), m)) {
-      | Some(Info.InfoLabel({ marks: [InvalidLabel(_)], _ })) =>
-        set_marks_label(m, l, [LateLabel(name)])
-      /* Only what is wrong with the label's name is said otherwise. */
-      | _ => m
-      };
-    List.fold(rest, ~init=m, ~f=(m, entry) =>
-      switch (entry) {
-      | Labeled(_, { term: Label(name), _ } as l, _) when is_free(name) =>
-        mark(m, l, name)
-      | Labeled(_)
-      | Unlabeled(_) => m
-      }
-    );
-  /* Only a partial application says which of its function's arguments are given,
-     and only in a tuple written there can a label be marked. */
-  | _ => m
-  };
-
 /* Whether a branch of the ifs and cases that give `e`'s value is of unknown
    type, given the infos `e` was synthesized with. */
 let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
@@ -695,7 +653,7 @@ and uexp_to_info_map =
       let (elab_term, marks: list(Mark.t), message: option(Message.t)) =
         switch (position) {
         | InAp
-        | InApLabeled => (
+        | InApNth(_) => (
             Deferral(position) |> rewrap,
             [],
             Some(Exp(AnaDeferralConsistent(ana))),
@@ -1719,7 +1677,6 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
-          let m = mark_labels_of_rest(ctx, fn.user_term, arg.user_term, m);
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -1869,16 +1826,6 @@ and uexp_to_info_map =
                 fields,
                 args,
               );
-            /* Where the arguments are not as the function's type has them, by
-               their order or by a wrong label, it is cast, so that it takes
-               them as it would at once. */
-            let as_typed =
-              List.for_all2_exn(fields, partial.placed, ~f=(field, (_, arg)) =>
-                TupleEntry.may_line_up(
-                  Typ.label_claim(field),
-                  TupleEntry.term_claim(arg),
-                )
-              );
             let (fields, args) = List.unzip(partial.placed);
             let arg_values = List.map(args, ~f=TupleEntry.value);
             let ty_ins = List.map(fields, ~f=TupleEntry.value);
@@ -1902,19 +1849,18 @@ and uexp_to_info_map =
               | (None, _) => false
               };
             let misplaced =
-              partial.is_out_of_order
-              || List.exists2_exn(fields, args, ~f=(field, arg) =>
-                   switch (
-                     TupleEntry.line_up(
-                       Typ.label_claim(field),
-                       TupleEntry.term_claim(arg),
-                     )
-                   ) {
-                   | Differ => !marked_unexpected(arg)
-                   | Agree(_)
-                   | NotKnownYet(_) => false
-                   }
-                 );
+              List.exists2_exn(fields, args, ~f=(field, arg) =>
+                switch (
+                  TupleEntry.line_up(
+                    Typ.label_claim(field),
+                    TupleEntry.term_claim(arg),
+                  )
+                ) {
+                | Differ => !marked_unexpected(arg)
+                | Agree(_)
+                | NotKnownYet(_) => false
+                }
+              );
             /* A single argument is a tuple if it is labeled, if only with `_`,
                or has got its field's name, and otherwise a value by itself.
                It misfits as the argument of a full application would. */
@@ -1966,16 +1912,13 @@ and uexp_to_info_map =
               };
             add(
               ~elab_term=
-                LabeledTupleStaticsHelpers.elab_partial_application(
-                  ctx,
-                  ~annotation=uexp.annotation,
-                  ~ty_out,
-                  partial,
-                  as_typed && List.is_empty(marks)
-                    ? fn_elab
-                    : cast(ctx, fn_elab, Arrow(ty_in, ty_out) |> Typ.temp),
-                  TupleEntry.with_values(args, args_elabs),
-                ),
+                DeferredAp(fn_elab, TupleEntry.with_values(args, args_elabs))
+                |> rewrap
+                |> LabeledTupleStaticsHelpers.ascribe_partial_application(
+                     ctx,
+                     ~ty_out,
+                     partial,
+                   ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
               ~marks,
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),

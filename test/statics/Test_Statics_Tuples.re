@@ -169,15 +169,12 @@ module LetPatternLabels = {
       "Also where only one parameter is of unknown type",
       "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
     ),
-    marks(
-      "A label left that would move an argument given before",
+    no_marks(
+      "A label left goes to its place, and moves no argument given before",
       "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, 3)",
-      [
-        "Label c comes too late, as arguments without a label have their places. Write c=_ where it is left out",
-      ],
     ),
     no_marks(
-      "As the mark says to write it",
+      "Also written before",
       "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(c=1, 3)",
     ),
     no_marks(
@@ -185,9 +182,12 @@ module LetPatternLabels = {
       "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(1, b=3)",
     ),
     marks(
-      "No parameter's label is only unexpected",
+      "Another label is unexpected",
       "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
-      ["Unexpected label d; no labels were expected"],
+      [
+        "Missing label a; expecting labels a, c",
+        "Unexpected label d; expecting labels a, c",
+      ],
     ),
     no_marks(
       "Also on the only argument left",
@@ -198,19 +198,13 @@ module LetPatternLabels = {
       "let f = fun (a=x : Int, b=y : Int) -> x in let g = f(_, 2) in let h : Int -> Int = g in h",
       ["Expecting type Int -> Int but got inconsistent type (a=Int) -> Int"],
     ),
-    marks(
-      "And not if the arguments would then change places",
+    no_marks(
+      "Also if one without a label comes after the one that had it",
       "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
-      [
-        "Expecting type (Int, Int) -> Int but got inconsistent type (c=Int, Int) -> Int",
-      ],
     ),
-    marks(
-      "Arguments left in an order that their labels cannot say",
+    no_marks(
+      "The arguments left may come in an order that no label says",
       "let f = fun (a=x : Int, b=y : Int, z : Int, c=w : Int) -> x in f(_=_, _, _, 5)",
-      [
-        "Expecting type (a=Int, b=Int, Int, c=Int) but got inconsistent type (a=?, b=?, _=?, c=Int)",
-      ],
     ),
     marks(
       "A `_` for an argument left that has a label, as in a call",
@@ -347,12 +341,12 @@ module LetPatternLabels = {
     ),
     marks(
       "A _ with a _ for its label is a tuple",
-      "let f = fun (x : Int) -> x in f(_=_)(1)",
+      "let f = fun (x : Int) -> x in f(_=_)(_=1)",
       ["Expecting type Int but got inconsistent type (_=Int)"],
     ),
     marks(
       "A _ with a hole for its label is a tuple",
-      "let f = fun (x : Int) -> x in f(?=_)(1)",
+      "let f = fun (x : Int) -> x in f(?=_)",
       ["Expecting type Int but got inconsistent type (?=Int)"],
     ),
     /* What a dot marks, by what is known about its left side */

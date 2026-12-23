@@ -124,7 +124,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
-      LateLabel(_) |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
       TypFreeTypeVariable(_) |

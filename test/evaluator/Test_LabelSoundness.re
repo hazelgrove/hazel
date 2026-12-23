@@ -17,8 +17,10 @@
    - Casts and matches: a value of unknown type fits a type or a pattern exactly
      where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
-   - In part: a partial application applied to the rest is what its function is,
-     applied to all at once.
+   - In part: a partial application applied to the rest, written in the order of
+     the `_`s, by position or with their labels, is what its function is with the
+     `_`s filled in. It is the same applied where it is written and by a name, and
+     gives the same, or shows why not, where nothing is known of its type.
    - Without labels: a partial application where a function of arguments without
      labels is expected gives the same as without that type.
 
@@ -40,17 +42,10 @@
    - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
-   - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though a variable
-     would be put in that order when it is checked. The names say where each
-     entry goes.
-   - In part: `f(_, 2, _)(c=1, 3)` for parameters a, b and c is refused, with a mark
-     on c. At once c moves 2 from b to a, and no type of f(_, 2, _) can say that.
-   - In part: `f(_=_, _, _, 5)` for parameters a, b, one without a label, and c is
-     refused. What is written first goes last, and no label says so.
-   - In part: `f(_, b=_, _)(_=1, b=2, 3)` for parameters a, b and c is
-     accepted, and fails a cast at the call. At once it has an error. The type of
-     the rest has no label for a, as c could move it, and a type that has none
-     takes a `_` too.
+   - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though
+     `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error. Where
+     nothing says that the order is another one, the names say where each entry
+     goes.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value. */
 open Alcotest;
@@ -977,7 +972,7 @@ let raw_lift: Gen.t(string) = {
       Printf.sprintf("let f = fun (x : %s, y) -> %s in f(v, 2)", ty, body),
       Printf.sprintf("let f = fun (x : %s, y) -> %s in f(_, 2)(v)", ty, body),
       "let f = fun (a=p) -> p in f(v)",
-      "let f = fun (_=p) -> p in f(_=_)(v)",
+      "let f = fun (_=p) -> p in f(_=_)(_=v)",
       "let (a=p) = v in p",
       Printf.sprintf(
         "type T = + A(%s) in case A(v) | A(x) => %s end",
@@ -1433,16 +1428,12 @@ let cast_keeps_type = (src: string): verdict => {
 type two_ways = {
   in_part: string,
   at_once: string,
-  /* Whether the rest has labels, and one could move an argument that has none, as
-     c does in f(c=1, 2, 3), but the place of one was settled without it. No type
-     says that, so where the function's is known, the rest may be refused. */
-  may_be_refused: bool,
-  /* Whether a deferral is written with `_`, and others without a label. They may
-     be of an order that no type of the rest can say. */
-  may_be_out_of_order: bool,
-  /* Whether the rest has a `_` where the deferral has no label. Several of these
-     may have no type that says which label is missing. */
-  may_be_accepted: bool,
+  /* In part, where nothing is known of the partial application's type */
+  through_unknown: string,
+  /* The partial application applied to a rest with any labels, there and by a
+     name for it */
+  directly: string,
+  by_name: string,
   /* In part where the rest is expected without labels, if it has none */
   without_labels: option(string),
 };
@@ -1514,49 +1505,87 @@ let two_ways: Gen.t(two_ways) = {
       ? deferred : List.map(deferred, ~f=_ => true);
   let is_only = List.count(deferred, ~f=Fn.id) == 1;
   let* is_known = Gen.bool;
-  /* An argument's label is given with the argument, or before, or both. But a
-     single one without a label before is a value by itself, unless its parameter
-     is known to have the label. */
-  let* split =
+  let* args =
     Gen.flatten_list(
       List.map2_exn(args, deferred, ~f=((l, v), deferred) =>
+        weighted([(3, (l, v)), (deferred ? 1 : 0, ("", v))])
+      ),
+    );
+  let labels = List.map(args, ~f=fst);
+  /* The parameter's name each argument goes to: a name goes to its own, and the
+     others, in order, to those that are left. */
+  let places = {
+    let free =
+      List.filter(params, ~f=l =>
+        !(is_name(l) && List.mem(labels, l, ~equal=String.equal))
+      );
+    List.folding_map(labels, ~init=free, ~f=(free, l) =>
+      is_name(l) ? (free, l) : (List.drop(free, 1), List.hd_exn(free))
+    );
+  };
+  /* A `_` and a label that no parameter has may go elsewhere. */
+  let is_placed =
+    is_known
+    && List.for_all(labels, ~f=l =>
+         String.is_empty(l)
+         || is_name(l)
+         && List.mem(params, l, ~equal=String.equal)
+       );
+  /* A deferral's label may be written in the rest too, or only there if it is its
+     parameter's. But a single one without a name is a value by itself, unless it
+     is the only argument. */
+  let* split =
+    Gen.flatten_list(
+      List.map3_exn(args, deferred, places, ~f=((l, v), deferred, place) =>
         if (!deferred) {
           Gen.return(((l, v), None));
-        } else if (is_only) {
-          let is_parameter =
-            is_known
-            && is_name(l)
-            && List.mem(params, l, ~equal=String.equal);
-          weighted([
-            (3, ((l, "_"), Some(("", v)))),
-            (is_parameter ? 1 : 0, (("", "_"), Some((l, v)))),
-            (is_name(l) ? 1 : 0, ((l, "_"), Some((l, v)))),
-          ]);
         } else {
-          pick([
-            ((l, "_"), Some(("", v))),
-            (("", "_"), Some((l, v))),
-            ((l, "_"), Some((l, v))),
-          ]);
+          let is_bare = is_only && n > 1;
+          let* l' =
+            weighted([
+              (n == 1 && String.equal(l, "_=") ? 0 : 3, ""),
+              (is_bare && !is_name(l) ? 0 : 2, l),
+              (
+                String.is_empty(l) && is_placed && is_name(place) ? 3 : 0,
+                place,
+              ),
+              (
+                String.is_empty(l)
+                && is_placed
+                && String.is_empty(place)
+                && !is_only
+                  ? 1 : 0,
+                "_=",
+              ),
+            ]);
+          Gen.return(((l, "_"), Some((l', v))));
         }
       ),
     );
   let (first, rest) = List.unzip(split);
+  let args =
+    List.map(split, ~f=(((l, v), rest)) =>
+      switch (rest) {
+      | None => (l, v)
+      | Some(("", v)) => (l, v)
+      | Some(arg) => arg
+      }
+    );
   let rest = List.filter_opt(rest);
-  let named = List.for_all(rest, ~f=((l, _)) => is_name(l));
-  let* reversed = pick([true, false]);
-  /* Given by name on both sides, the order is free. */
-  let by_name =
-    named
-    && List.for_all(first, ~f=((l, v)) =>
-         !String.equal(v, "_") || is_name(l)
-       )
-    && !
-         List.contains_dup(rest, ~compare=((l, _), (l', _)) =>
-           String.compare(l, l')
-         );
-  let rest = by_name && reversed ? List.rev(rest) : rest;
-  let is_left = String.equal("_");
+  /* The rest with any labels, in any order */
+  let* any_rest =
+    Gen.flatten_list(
+      List.map(rest, ~f=((l, v)) =>
+        Gen.map(
+          l => (l, v),
+          weighted(
+            [(3, l), (2, ""), (1, "_=")]
+            @ List.map(params, ~f=l => (1, l)),
+          ),
+        )
+      ),
+    );
+  let* any_rest = Gen.shuffle_list(any_rest);
   let given = args =>
     switch (args) {
     | [("", v)] => "(" ++ v ++ ")"
@@ -1564,21 +1593,13 @@ let two_ways: Gen.t(two_ways) = {
     };
   let bind = Printf.sprintf("let f%s = %s in ", is_known ? "" : " : ?", f);
   let is_labeled = ((l, _)) => !String.is_empty(l);
+  let* through_unknown =
+    pick([
+      Printf.sprintf("let g : ? = f%s in g%s"),
+      Printf.sprintf("let g : ? = f%s in let v : ? = %s in g(v)"),
+      (f, x) => Printf.sprintf("(fun h -> h%s)(f%s)", x, f),
+    ]);
   Gen.return({
-    may_be_refused:
-      List.exists(rest, ~f=is_labeled)
-      && List.exists(first, ~f=((l, v)) =>
-           is_labeled((l, v)) || !is_left(v)
-         ),
-    may_be_out_of_order:
-      List.mem(first, ("_=", "_"), ~equal=Poly.equal)
-      && List.mem(first, ("", "_"), ~equal=Poly.equal),
-    may_be_accepted:
-      List.exists(split, ~f=(((l, _), rest)) =>
-        String.is_empty(l)
-        && Option.exists(rest, ~f=((l, _)) => String.equal(l, "_="))
-      )
-      && List.count(first, ~f=Poly.equal(("", "_"))) > 1,
     without_labels:
       Option.some_if(
         !List.exists(rest, ~f=is_labeled),
@@ -1591,24 +1612,27 @@ let two_ways: Gen.t(two_ways) = {
         ),
       ),
     in_part: bind ++ "f" ++ given(first) ++ given(rest),
+    through_unknown:
+      Printf.sprintf(
+        "%s%s",
+        bind,
+        through_unknown(given(first), given(rest)),
+      ),
+    directly: bind ++ "f" ++ given(first) ++ given(any_rest),
+    by_name:
+      Printf.sprintf(
+        "%slet g = f%s in g%s",
+        bind,
+        given(first),
+        given(any_rest),
+      ),
     at_once: bind ++ "f" ++ given(args),
   });
 };
 
-/* Both have an error or neither, the same type, and the same finished value, if
-   any. What is refused only in part has a mark on a label that says so. */
-let same_in_part =
-    (
-      {
-        in_part,
-        at_once,
-        may_be_refused,
-        may_be_out_of_order,
-        may_be_accepted,
-        _,
-      }: two_ways,
-    )
-    : verdict => {
+/* Both have an error or neither, the same type, and, without one, the same
+   finished value, if any. */
+let same_program = (src: string, src': string): verdict => {
   let look = src => {
     let exp = parse_exp(src);
     let (map, elab) = statics(exp);
@@ -1620,44 +1644,29 @@ let same_in_part =
       v,
     );
   };
-  let (marks, ty, v, d) = look(in_part);
-  let (marks', ty', v', d') = look(at_once);
+  let (marks, ty, v, d) = look(src);
+  let (marks', ty', v', d') = look(src');
   let errs = !List.is_empty(marks);
   let errs' = !List.is_empty(marks');
-  let on_a_label =
-    List.exists(marks, ~f=((_, marks)) =>
-      List.exists(marks, ~f=mark =>
-        switch (mark) {
-        | Mark.LateLabel(_)
-        | InvalidLabel(_) => true
-        /* only these are looked for */
-        | _ => false
-        }
-      )
-    );
   let fails = why =>
     Fails(
       Printf.sprintf(
         "%s:\n  `%s` gives %s : %s\n  `%s` gives %s : %s",
         why,
-        in_part,
+        src,
         show(d),
         Option.value_map(ty, ~default="-", ~f=Typ.pretty_print),
-        at_once,
+        src',
         show(d'),
         Option.value_map(ty', ~default="-", ~f=Typ.pretty_print),
       ),
     );
-  if (errs && !errs' && (may_be_refused || may_be_out_of_order)) {
-    on_a_label || may_be_out_of_order
-      ? SaysNothing : fails("Refused in part without a mark on a label");
-  } else if (errs' && !errs && may_be_accepted) {
-    Option.is_none(v)
-      ? SaysNothing : fails("Only in part is accepted, and gives a value");
-  } else if (!Bool.equal(errs, errs')) {
-    fails(errs ? "Only in part has errors" : "Only at once has errors");
+  if (!Bool.equal(errs, errs')) {
+    fails(errs ? "Only the first has errors" : "Only the second has errors");
   } else if (!Option.equal(Typ.equal, ty, ty')) {
     fails("The types differ");
+  } else if (errs) {
+    Holds;
   } else {
     switch (v, v') {
     | (None, None) => Holds
@@ -1667,11 +1676,37 @@ let same_in_part =
       | Some(false)
       | None => fails("The values differ")
       }
-    | (Some(_), None) => fails("Only in part gives a value")
-    | (None, Some(_)) => fails("Only at once gives a value")
+    | (Some(_), None) => fails("Only the first gives a value")
+    | (None, Some(_)) => fails("Only the second gives a value")
     };
   };
 };
+
+/* Where nothing is known of the partial application's type, it gives the same, or
+   shows why not. */
+let same_through_unknown = ({ in_part, through_unknown, _ }): verdict =>
+  switch (result(in_part), result(through_unknown)) {
+  | (None, _)
+  | (_, None) => SaysNothing
+  | (Some(v), Some(v')) =>
+    switch (same_value(~holes=false, v', v)) {
+    | Some(true) => Holds
+    | None
+        when shows_why(v') || Option.is_none(same_value(~holes=false, v, v)) =>
+      Holds
+    | Some(false)
+    | None =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` gives %s",
+          in_part,
+          show(v),
+          through_unknown,
+          show(v'),
+        ),
+      )
+    }
+  };
 
 /* The type that is expected of a partial application decides whether the program
    is accepted, but not what it gives. */
@@ -2150,7 +2185,25 @@ let tests = (
       ~enough=500,
       ~print=({ in_part, at_once, _ }) => in_part ++ " and " ++ at_once,
       two_ways,
-      same_in_part,
+      ({ in_part, at_once, _ }) => same_program(in_part, at_once),
+    ),
+    law(
+      "It is the same applied where it is written and by a name",
+      ~count=600,
+      ~enough=500,
+      ~print=({ directly, by_name, _ }) => directly ++ " and " ++ by_name,
+      two_ways,
+      ({ directly, by_name, _ }) => same_program(directly, by_name),
+    ),
+    law(
+      "And gives the same, or shows why not, where its type is unknown",
+      ~count=600,
+      ~enough=200,
+      ~print=
+        ({ in_part, through_unknown, _ }) =>
+          in_part ++ " and " ++ through_unknown,
+      two_ways,
+      same_through_unknown,
     ),
     law(
       "And gives the same where its arguments are expected without labels",
@@ -2595,11 +2648,90 @@ let tests = (
         "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in let call = fun h -> (h(10), h(20)) in call(g)",
       )
     ),
-    holds(
-      "And in a partially applied one, at a `_` that its type cannot refuse",
-      () =>
-      soundness(
-        "let f = fun (a=x : Int, b=y, c=z) -> x in f(_, b=_, _)(_=1, b=2, 3)",
+    /* 2782/F128, F132, F135, F138, F139 */
+    test_case(
+      "The rest of the arguments goes by the type that is left", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, 2, _)(c=1, 3)",
+            "(3, 2, 1)",
+          ),
+          (
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g = f(_, 2, _) in g(c=1, 3)",
+            "(3, 2, 1)",
+          ),
+          (
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(_, b=_, _)(1, b=2, c=3)",
+            "(1, 2, 3)",
+          ),
+          (
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in f(c=_, _, _)(c=3, b=2, a=1)",
+            "(1, 2, 3)",
+          ),
+          (
+            "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> (x, y, z) in let g : (Int, Int) -> (Int, Int, Int) = f(c=_, 2, _) in g(3, 1)",
+            "(2, 1, 3)",
+          ),
+          (
+            "let f = fun (a=x : Int, y : Int, z : Int) -> x*100+y*10+z in f(_=_, _, _)(1, 2, 3)",
+            "213",
+          ),
+          (
+            "type S = +Pt(x=Int, y=Int) in case Pt(y=_, x=1)(2) | Pt(p) => fst(p) end",
+            "1",
+          ),
+          (
+            "type S = +Pt(x=Int, y=Int) in Pt(y=_, x=1)(2) == Pt(y=2, x=1)",
+            "true",
+          ),
+          (
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : (Int, Int) -> Int = sub(_, _) in g(_=10, _=3)",
+            "7",
+          ),
+          (
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : (Int, Int) -> Int = sub(b=_, a=_) in g(_=10, _=3)",
+            "-7",
+          ),
+          (
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let call = fun (g : (Int, Int) -> Int) -> g(_=10, _=3) in call(sub(_, _))",
+            "7",
+          ),
+          (
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = sub(_, 3) in map([10, 20], g)",
+            "[7, 17]",
+          ),
+          (
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub(_, 3) in let h : ? -> Int = g in h(10)",
+            "7",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          option(string),
+          src,
+          Some(expected),
+          result(src) |> Option.map(~f=show),
+        )
+      )
+    ),
+    /* 2782/F129: these gave -7, or stopped without a word */
+    test_case(
+      "Arguments of unknown type show the labels they lack", `Quick, () =>
+      List.iter(
+        [
+          "let g : ? = sub(b=_, a=_) in let v : ? = (10, 3) in g(v)",
+          "let g : ? = sub(_, _) in g(10, 3)",
+          "map([(10, 3)], sub(_, _))",
+        ],
+        ~f=src =>
+        switch (
+          result("let sub = fun (a=x : Int, b=y : Int) -> x - y in " ++ src)
+        ) {
+        | None => failf("`%s` has errors", src)
+        | Some(v) =>
+          check(bool, src ++ " gives " ++ show(v), true, shows_why(v))
+        }
       )
     ),
     stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
