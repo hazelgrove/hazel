@@ -672,6 +672,37 @@ let g = fun (y : T) -> y in
         );
       },
     ),
+    /* 2254/F218. The cast is kept in the body until the type is applied:
+       before, `b` could be any type. */
+    test_case(
+      "a value cast to a type variable is cast to what it becomes", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 3 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Int>",
+            "3",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(printed),
+          );
+        },
+      )
+    ),
     /* An ill-kinded type stands for `?`, which holds the type for its
        constructors (Typ.ill_kinded). Nothing is checked against the type it
        holds, so a result must not show that one. */

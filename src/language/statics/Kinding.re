@@ -3,8 +3,17 @@
 
 /* The kind of [ty] in [ctx]. A free type variable has the unknown kind,
    so `L(a)` with `L` unbound gets only the free-variable mark, not also
-   one for applying it. */
-let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
+   one for applying it. [judge_operand]: what is done to the operand of a
+   projection before the projection is reduced to find its kind, as only
+   well-kinded types are reduced (erase_kind_errors). */
+let rec kind_with =
+        (~judge_operand: (Ctx.t, Typ.t) => Typ.t, ctx: Ctx.t, ty: Typ.t)
+        : TypKind.t => {
+  let kind_of_typ = kind_with(~judge_operand);
+  let slot_kinds = (ctx, arg) =>
+    List.map(TypDeferral.slots(arg), ~f=slot =>
+      TypDeferral.is_deferral(slot) ? None : Some(kind_of_typ(ctx, slot))
+    );
   let type_ = TypKind.Type;
   switch (ty.term) {
   | Unknown(_) => TypKind.Unknown
@@ -20,11 +29,18 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     }
   | Parens(t)
   | Projector(_, t) => kind_of_typ(ctx, t)
-  | ProdProjection(_) =>
+  | ProdProjection(operand, label) =>
     /* `M.T`: resolve through the module's labeled-tuple exports so
        a parameterized export reports its full `(Type, …) -> Type`
        kind. Same path `weak_head_normalize` follows. */
-    let resolved = Typ.weak_head_normalize(ctx, ty);
+    let resolved =
+      Typ.weak_head_normalize(
+        ctx,
+        {
+          ...ty,
+          term: ProdProjection(judge_operand(ctx, operand), label),
+        },
+      );
     switch (resolved.term) {
     | ProdProjection(_) => type_
     | Unknown(_)
@@ -76,29 +92,15 @@ let rec kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t => {
     let body_ctx = Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, param);
     kind_of_typ(body_ctx, body);
   };
-}
-/* The kinds of the argument slots of a type application's argument
-   [arg], None for a deferred slot (`_`). */
-and slot_kinds = (ctx, arg: Typ.t): list(option(TypKind.t)) =>
-  List.map(TypDeferral.slots(arg), ~f=slot =>
-    TypDeferral.is_deferral(slot) ? None : Some(kind_of_typ(ctx, slot))
-  );
+};
 
-/* Whether the type application `fn(arg)` is well kinded: the callee is a
-   type function (or of unknown kind, already marked as free) and takes as
-   many arguments as given, supplied or deferred, of matching kinds. Unless
-   [any_kind], it must also return a proper type, so it defers no slot. */
-let well_kinded_ap =
-    (~any_kind=false, ctx: Ctx.t, fn: Typ.t, arg: Typ.t): bool =>
-  switch (TypKind.apply_slots(kind_of_typ(ctx, fn), slot_kinds(ctx, arg))) {
-  | Some(result) => any_kind || TypKind.consistent(result, TypKind.Type)
-  | None => false
-  };
+let kind_of_judged = kind_with(~judge_operand=(_, ty) => ty);
 
 /* The type function [ty] names, at `?` for each of its arguments, whatever
-   arguments [ty] gives it: `Either(?, ?)` for `Either` and `Either(Int)`.
-   None if [ty] names no type function. */
-let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
+   arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
+   by a `?` (Typ.ill_kinded). A plain `?` if [ty] names no type function. [ty]
+   is judged. */
+let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let rec callee = (ty: Typ.t): Typ.t =>
     switch (ty.term) {
     | Parens(ty)
@@ -139,10 +141,10 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
     | Unknown => ty
     };
   let fn = callee(ty);
-  switch (kind_of_typ(ctx, fn)) {
-  | Arrow(_) as kind => Some(apply(fn, kind))
+  switch (kind_of_judged(ctx, fn)) {
+  | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
   | Type
-  | Unknown => None
+  | Unknown => Unknown(Internal) |> Typ.temp
   };
 };
 
@@ -155,92 +157,109 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) => {
    a well-kinded application is a type function, with ill-kinded parts of
    its own: `Result(Option, _)(Int)` is `?(Int)`, which is `?`. Those parts
    already carry a kind mark, so analyzing against `?` there keeps that
-   mark from cascading into a mismatch on the annotated term. With [hold],
-   the `?` holds the type function that was written (Typ.ill_kinded), so
-   that its constructors are known: a module's are in no context. With
-   [any_kind], [ty] is an alias definition, which may itself be a type
-   function (`abs a -> …`, `Result(String)`). */
-let rec erase_kind_errors =
-        (~any_kind=false, ~hold=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let erase_kind_errors = erase_kind_errors(~hold);
+   mark from cascading into a mismatch on the annotated term. The `?` holds
+   the type function that was written (Typ.ill_kinded), so that its
+   constructors are known: a module's are in no context. With [any_kind],
+   [ty] is an alias definition, which may itself be a type function
+   (`abs a -> …`, `Result(String)`).
+
+   INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
+   no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
+   step. So no part of a type may be passed over here. A signature is replaced
+   by the tuple type it stands for, whose entries are judged as any other's,
+   and a projection or an extension is of types already judged, as its own kind
+   is found by reducing it. */
+let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let (judged, kind) = judge(ctx, ty);
+  switch (kind) {
+  | TypKind.Arrow(_) when !any_kind =>
+    /* [judged] and not [ty], as what the `?` holds is normalized with it. */
+    at_unknown_args(ctx, judged)
+  | TypKind.Arrow(_)
+  | TypKind.Type
+  | TypKind.Unknown => judged
+  };
+}
+/* [ty], of whatever kind, with its ill-kinded parts replaced, and the kind it
+   has as written. Both at once, as finding the kind of a projection takes the
+   other. */
+and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
   let go = erase_kind_errors(~any_kind=false, ctx);
-  let unknown = () =>
-    (hold ? at_unknown_args(ctx, ty) : None)
-    |> Option.value_map(
-         ~default=(Unknown(Internal): Typ.term) |> Typ.temp,
-         ~f=Typ.ill_kinded,
-       );
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
     term,
   };
-  let kind = kind_of_typ(ctx, ty);
-  switch (kind) {
-  | TypKind.Arrow(_) when !any_kind => unknown()
-  | TypKind.Arrow(_)
-  | TypKind.Type
-  | TypKind.Unknown =>
-    switch (ty.term) {
-    | TypParamAp(fn, arg) when !well_kinded_ap(~any_kind, ctx, fn, arg) =>
-      unknown()
-    | TypParamAp(fn, arg) =>
-      let arg =
-        switch (TypDeferral.group(arg)) {
-        | Some(args) => {
-            ...arg,
-            term: (TypTuple(List.map(~f=go, args)): Typ.term),
-          }
-        | None => go(arg)
-        };
-      rewrap(TypParamAp(erase_kind_errors(~any_kind=true, ctx, fn), arg));
-    | Parens(t) => rewrap(Parens(erase_kind_errors(~any_kind, ctx, t)))
-    | Projector(p, t) =>
-      rewrap(Projector(p, erase_kind_errors(~any_kind, ctx, t)))
-    | TypAbs(tp, body) =>
-      rewrap(
-        TypAbs(
-          tp,
-          erase_kind_errors(~any_kind=true, Typ.bind_apart(ctx, tp), body),
-        ),
-      )
-    | Arrow(t1, t2) => rewrap(Arrow(go(t1), go(t2)))
-    | Prod(ts) => rewrap(Prod(List.map(~f=go, ts)))
-    | List(t) => rewrap(List(go(t)))
-    | TupLabel(l, t) => rewrap(TupLabel(l, go(t)))
-    | Sum(variants) =>
-      rewrap(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
-    | Poly(tp, body) =>
-      rewrap(
-        Poly(
-          tp,
-          erase_kind_errors(~any_kind=false, Typ.bind_apart(ctx, tp), body),
-        ),
-      )
-    /* A recursive type's name has the kind of the type. A signature's type
-       member `type L(a) = ... L(a) ...` is a `rec` of a type function by the
-       time it is judged (Typ.desugar_sig). */
-    | Rec(tp, body) =>
-      rewrap(
-        Rec(
-          tp,
-          erase_kind_errors(
-            ~any_kind,
-            Typ.bind_apart(~typ_kind=kind, ctx, tp),
-            body,
-          ),
-        ),
-      )
-    | TypTuple(ts) => rewrap(TypTuple(List.map(~f=go, ts)))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Var(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | ProofOf(_)
-    | Sig(_) => ty
-    }
+  let proper = (term: Typ.term) => (rewrap(term), TypKind.Type);
+  let reduced = (term: Typ.term) => {
+    let ty = rewrap(term);
+    (ty, kind_of_judged(ctx, ty));
   };
-};
+  switch (ty.term) {
+  | TypParamAp(fn, arg) =>
+    let (fn, fn_kind) = judge(ctx, fn);
+    let slots =
+      List.map(TypDeferral.slots(arg), ~f=slot =>
+        TypDeferral.is_deferral(slot)
+          ? (slot, None)
+          : {
+            let (slot, kind) = judge(ctx, slot);
+            (slot, Some(kind));
+          }
+      );
+    let slot_kinds = List.map(slots, ~f=snd);
+    let ap =
+      switch (List.map(slots, ~f=fst), TypDeferral.group(arg)) {
+      | ([arg], None) => rewrap(TypParamAp(fn, arg))
+      | (slots, _) =>
+        rewrap(
+          TypParamAp(
+            fn,
+            {
+              ...arg,
+              term: TypTuple(slots),
+            },
+          ),
+        )
+      };
+    (
+      Option.is_some(TypKind.apply_slots(fn_kind, slot_kinds))
+        ? ap : at_unknown_args(ctx, ap),
+      TypKind.apply_slots_kind(fn_kind, slot_kinds),
+    );
+  | Parens(t) =>
+    let (t, kind) = judge(ctx, t);
+    (rewrap(Parens(t)), kind);
+  | Projector(_, t) => judge(ctx, t)
+  | TypAbs(tp, body) =>
+    let (body, kind) = judge(Typ.bind_apart(ctx, tp), body);
+    let params = List.map(TPat.binders_of(tp), ~f=_ => TypKind.Type);
+    (rewrap(TypAbs(tp, body)), TypKind.arrows(params, kind));
+  | Arrow(t1, t2) => proper(Arrow(go(t1), go(t2)))
+  | Prod(ts) => proper(Prod(List.map(~f=go, ts)))
+  | List(t) => proper(List(go(t)))
+  | TupLabel(l, t) => proper(TupLabel(l, go(t)))
+  | Sum(variants) =>
+    proper(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
+  | Poly(tp, body) =>
+    proper(Poly(tp, erase_kind_errors(Typ.bind_apart(ctx, tp), body)))
+  /* A recursive type's name has the kind of the type. */
+  | Rec(tp, body) =>
+    let kind = kind_of_typ(ctx, ty);
+    let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
+    (rewrap(Rec(tp, erase_kind_errors(~any_kind=true, ctx, body))), kind);
+  | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
+  | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
+  | ProdProjection(t, label) => reduced(ProdProjection(go(t), label))
+  | ProdExtension(t1, t2) => reduced(ProdExtension(go(t1), go(t2)))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Var(_)
+  | ProofOf(_) => (ty, kind_of_judged(ctx, ty))
+  };
+}
+/* Its own operand is all that judging a projection adds, so this ends. */
+and kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t =>
+  kind_with(~judge_operand=erase_kind_errors(~any_kind=false), ctx, ty);

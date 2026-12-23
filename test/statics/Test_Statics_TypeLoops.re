@@ -35,7 +35,6 @@ let rec typ = (~vars, ~count, fuel, rs): string => {
 };
 
 type chain = {
-  count: int,
   aliases: string,
   left: string,
   right: string,
@@ -54,51 +53,20 @@ let chain: QCheck.Gen.t(chain) = rs => {
     |> String.concat;
   let closed = typ(~vars=["Bool"], ~count, 2);
   {
-    count,
     aliases,
     left: closed(rs),
     right: closed(rs),
   };
 };
 
-let source = ({ count, aliases, left, right }) =>
+let source = ({ aliases, left, right }) =>
   Printf.sprintf(
     "%slet x : (%s) = ? in 0",
     aliases,
-    [left, right, "Int", "Bool", "String"]
-    /* each alias where neither, the first and the second argument differ */
-    @ List.concat_map(List.init(count, ~f=alias), ~f=a =>
-        [a ++ "(Int, Int)", a ++ "(Bool, Int)", a ++ "(Int, Bool)"]
-      )
-    |> String.concat(~sep=", "),
+    [left, right, "Int", "Bool", "String"] |> String.concat(~sep=", "),
   );
 
-/* Two applications of one recursive family are compared by their arguments
-   (the family is taken to be injective; see [Typ.meet]), and other types by
-   what they unroll to. The two agree on families that are injective: a
-   difference in either argument shows in the unrolling. */
-let injective = (ctx: Ctx.t, probes: list(Typ.t)): bool =>
-  switch (probes) {
-  | [same, ...others]
-      when
-        Option.is_some(
-          Typ.recursive_head(Typ.weak_head_normalize(ctx, same)),
-        ) =>
-    List.for_all(others, ~f=other =>
-      switch (
-        Typ.unfold_recursive(ctx, same),
-        Typ.unfold_recursive(ctx, other),
-      ) {
-      | (Some(ty1), Some(ty2)) => !Typ.is_consistent(ctx, ty1, ty2)
-      | (Some(_) | None, _) => true
-      }
-    )
-  /* Without probes, or if the alias is not a recursive family, no arguments
-     are compared, so there is nothing to disagree on. */
-  | _ => true
-  };
-
-let make = (~only_injective=false, name, prop) =>
+let make = (name, prop) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
     QCheck.Test.make(
@@ -116,17 +84,119 @@ let make = (~only_injective=false, name, prop) =>
             | _ => false,
           );
         switch (Typ.weak_head_normalize(ctx, ana).term) {
-        | Prod([left, right, int, bool, string, ...probes]) =>
-          QCheck.assume(
-            !only_injective
-            || List.for_all(
-                 List.chunks_of(probes, ~length=3),
-                 ~f=injective(ctx),
-               ),
-          );
-          prop(ctx, left, right, [int, bool, string]);
+        | Prod([left, right, int, bool, string]) =>
+          prop(ctx, left, right, [int, bool, string])
         /* The program annotates a tuple, so any other type is a failure. */
         | _ => QCheck.Test.fail_report("the annotation is a tuple")
+        };
+      },
+    ),
+  );
+
+/* How a type is seen through recursion (Typ.unfold_recursive), over chains of
+   aliases that take their arguments in every way there is, and name entries of
+   recursive tuples. */
+type style =
+  /* `type A(t, u) = …` */
+  | Together
+  /* `type A = abs t -> abs u -> …` */
+  | Curried
+  /* `type A = B(…)` or `B(…, _)`, which lacks the last argument. */
+  | Partial;
+
+let seen_through: QCheck.Gen.t(string) = rs => {
+  open QCheck.Gen;
+  let pick = xs => oneof_list(xs, rs);
+  let use = ((name, style), x, y) =>
+    switch (style) {
+    | Together => Printf.sprintf("%s(%s, %s)", name, x(), y())
+    | Curried => Printf.sprintf("%s(%s)(%s)", name, x(), y())
+    | Partial => Printf.sprintf("%s(%s)", name, y())
+    };
+  let rec typ = (~vars, ~aliases, fuel): string => {
+    let sub = () => typ(~vars, ~aliases, fuel - 1);
+    switch (fuel == 0 ? 0 : int_bound(7, rs)) {
+    | 0
+    | 1 => pick(["Int", ...vars])
+    | 2 => "[" ++ sub() ++ "]"
+    | 3 => Printf.sprintf("(l=%s, m=%s)", sub(), sub())
+    | 4 => Printf.sprintf("(%s).%s", sub(), pick(["l", "m"]))
+    | _ => List.is_empty(aliases) ? "Int" : use(pick(aliases), sub, sub)
+    };
+  };
+  let rec chain = (aliases, n) => {
+    let name = alias(n);
+    let partial =
+      List.filter(aliases, ~f=((_, style)) => !Poly.equal(style, Partial));
+    let style =
+      pick([Together, Curried, ...List.is_empty(partial) ? [] : [Partial]]);
+    let here = [(name, style), ...aliases];
+    let body = vars => typ(~vars, ~aliases=here, 2);
+    let def =
+      switch (style) {
+      | Together => Printf.sprintf("%s(t, u) = %s", name, body(["t", "u"]))
+      | Curried =>
+        Printf.sprintf("%s = abs t -> abs u -> %s", name, body(["t", "u"]))
+      | Partial =>
+        switch (pick(partial)) {
+        | (of_, Together) =>
+          Printf.sprintf("%s = %s(%s, _)", name, of_, body([]))
+        | (of_, Curried | Partial) =>
+          Printf.sprintf("%s = %s(%s)", name, of_, body([]))
+        }
+      };
+    Printf.sprintf("type %s in ", def)
+    ++ (
+      n == 0
+        ? Printf.sprintf(
+            "let x : (%s) = ? in 0",
+            typ(~vars=[], ~aliases=here, 3),
+          )
+        : chain(here, n - 1)
+    );
+  };
+  chain([], int_range(0, 3, rs));
+};
+
+let annotation = (src: string): (Ctx.t, Typ.t) => {
+  let { ctx, ana, _ }: Info.exp =
+    info_where(
+      statics(parse_menhir_exp(src)),
+      fun
+      | EmptyHole => true
+      /* Only the hole is sought. */
+      | _ => false,
+    );
+  (ctx, ana);
+};
+
+let exposed =
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="a type seen through recursion is not recursive, and is reduced",
+      ~count=500,
+      QCheck.make(seen_through, ~print=Fn.id),
+      src => {
+        let (ctx, ty) = annotation(src);
+        /* It ends, which it would not if a projection were unfolded within
+           the type it projects from. */
+        ignore(Typ.normalize(ctx, ty): Typ.t);
+        switch (Typ.unfold_recursive(ctx, ty)) {
+        | None => Option.is_some(Typ.non_contractive(ctx, ty))
+        | Some(shape) =>
+          Option.is_none(Typ.recursive_head(shape))
+          && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
+          && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
+          && (
+            switch (Typ.term_of(shape)) {
+            | TypParamAp(_)
+            | ProdProjection(_)
+            | ProdExtension(_) => false
+            /* Any form that does not reduce is a shape. */
+            | _ => true
+            }
+          )
         };
       },
     ),
@@ -185,6 +255,7 @@ let tests = (
       (ctx, left, _, bases) =>
       List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
     ),
+    exposed,
     make(
       "a loop has no unrolling, and any other type has one", (ctx, left, _, _) =>
       Bool.equal(
@@ -192,17 +263,13 @@ let tests = (
         Option.is_none(Typ.unfold_recursive(ctx, left)),
       )
     ),
-    make(
-      ~only_injective=true, "consistency is symmetric", (ctx, left, right, _) =>
+    make("consistency is symmetric", (ctx, left, right, _) =>
       Bool.equal(
         Typ.is_consistent(ctx, left, right),
         Typ.is_consistent(ctx, right, left),
       )
     ),
-    make(
-      ~only_injective=true,
-      "consistency agrees with normal forms",
-      (ctx, left, right, bases) =>
+    make("consistency agrees with normal forms", (ctx, left, right, bases) =>
       List.for_all([right, ...bases], ~f=other =>
         Bool.equal(
           Typ.is_consistent(ctx, left, other),

@@ -1,17 +1,16 @@
 /*
    Matched type judgements (▷): extract expected shapes from types after WHNF,
-   with a recursive type unrolled so that its shape is its unrolling's.
+   with a recursive type unfolded until its shape shows (unfold_recursive).
    Prefer these over ad hoc `Typ.term_of` switches — parens, unknowns, SynSwitch.
  */
 
 open Typ;
 
+/* A loop has no shape, and stays the type it is. */
 let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  switch (unfold(ctx, ty)) {
-  | Unfolded(ty) => weak_head_normalize(ctx, ty)
-  | Loop(ty)
-  | NotRecursive(ty) => ty
-  };
+  Option.value_or_thunk(unfold_recursive(ctx, ty), ~default=() =>
+    weak_head_normalize(ctx, ty)
+  );
 
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {

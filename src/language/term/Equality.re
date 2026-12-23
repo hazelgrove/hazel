@@ -710,6 +710,13 @@ let equality =
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    // One object, with the same variables in scope for both.
+    | _
+        when
+          phys_equal(t1, t2)
+          && List.is_empty(alphas_exp)
+          && List.is_empty(alphas_typ) =>
+      true
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
         when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>

@@ -111,7 +111,6 @@ type step_kind =
   | TypFunAp
   | FunAp
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -184,7 +183,6 @@ let provenance_of_kind: step_kind => provenance =
   | RecordTheorem
   | RemoveParens => Administrative({ may_delegate: false })
   | Ascription
-  | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
 type rule =
@@ -1378,7 +1376,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap => !settings.show_fixpoints
@@ -1429,7 +1426,6 @@ let stepper_justification: step_kind => string =
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => "ascription transition"
   | FixClosure => "fixpoint closure"

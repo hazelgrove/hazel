@@ -19,7 +19,13 @@ type var_entry = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable: no other in scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). The two differ where
+     statics renamed the binder apart from one in scope; and the name in a term
+     may itself be a renaming, where elaboration made the term. */
+  in_term: TyVar.t,
   id: Util.Id.t,
   kind,
   typ_kind: TypKind.t,
@@ -51,6 +57,10 @@ let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
    for a type function). */
 let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
+/* The type variable that [x], a name in the term being read, refers to: the
+   innermost whose binder has that very name in the term, under the name
+   statics gave it. None when no binder in scope has. */
+let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);

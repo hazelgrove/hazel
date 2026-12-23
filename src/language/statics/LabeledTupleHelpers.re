@@ -157,34 +157,3 @@ let derive_label_inference_info = (original_labels, new_labels) => {
     introduced_labels,
   });
 };
-
-/* Lift a pattern into a singleton labeled tuple and preserve original status,
-   as [recorded_info] gives it once [analyze] has been through the lifted
-   pattern. To analyze the original by itself as well would double the work at
-   each level of a nested pattern. */
-let autolabel_singleton_pat =
-    (~analyze, ~recorded_info, ~store_info, upat: Pat.t, ~label, m) => {
-  let (term, rewrap) = Pat.unwrap(upat);
-  let original_pattern = Pat.fresh(term);
-  let lifted_pat =
-    rewrap(
-      Tuple([
-        TupLabel(Label(label) |> Pat.fresh, original_pattern) |> Pat.fresh,
-      ]),
-    );
-  let (info: Info.pat, elab, m) = analyze(lifted_pat, m);
-  let original_info =
-    Option.value(recorded_info(original_pattern, m), ~default=info);
-  let info = {
-    ...info,
-    message: original_info.message,
-    label_inference:
-      Some(
-        SingletonLabelInference({
-          label,
-          pre_labeled_info: original_info,
-        }),
-      ),
-  };
-  (info, elab, store_info(lifted_pat, info, m));
-};
