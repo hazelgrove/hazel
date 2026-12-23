@@ -246,6 +246,37 @@ let cls_of: t => Cls.t =
   | InfoLabel({ cls, _ })
   | Secondary({ cls, _ }) => cls;
 
+/* Whether [name], where [info] is, is a type variable, and not the name of a
+   type. What a `rec` binds is one, though it stands for the `rec`: that is then
+   around it, as no definition of an alias is. */
+let is_type_variable = ({ ctx, ancestors, _ }: typ, name: TyVar.t): bool =>
+  switch (Ctx.lookup_tvar(ctx, name)) {
+  | Some(Abstract) => true
+  | Some(Singleton({ term: Rec(_), _ } as def)) =>
+    List.mem(ancestors, Typ.rep_id(def), ~equal=Id.equal)
+  | Some(Singleton(_))
+  | None => false
+  };
+
+/* Whether a name bound as a type is a parameter (of `poly`, `typfun`, `abs`,
+   `rec` or an alias's head), and not an alias. */
+let is_type_parameter = ({ message, marks, _ }: tpat): bool =>
+  switch (message) {
+  | Some(TPatOk(TypeParameter(_))) => true
+  /* Only parameters are bound in lists, where one can repeat. */
+  | None =>
+    List.exists(
+      marks,
+      ~f=
+        fun
+        | Mark.DuplicateVar(_) => true
+        /* Only that mark is sought. */
+        | _ => false,
+    )
+  | Some(TPatOk(TypeAlias(_) | Empty | Default) | Exp(_) | Pat(_) | TypOk(_)) =>
+    false
+  };
+
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
    so UnOp labels come from the elaborated op. A type variable pattern
@@ -257,20 +288,9 @@ let cls_label = (info: t): string =>
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
     }
-  | (TPat(Var) as cls, InfoTPat({ message, marks, _ })) =>
+  | (TPat(Var), InfoTPat(tpat)) when is_type_parameter(tpat) => "Type parameter"
+  | (TPat(Var) as cls, InfoTPat({ message, _ })) =>
     switch (message) {
-    | Some(TPatOk(TypeParameter(_))) => "Type parameter"
-    /* Only parameters are bound in lists, where one can repeat. */
-    | None
-        when
-          List.exists(
-            marks,
-            ~f=
-              fun
-              | Mark.DuplicateVar(_) => true
-              /* Only that mark is sought. */
-              | _ => false,
-          ) => "Type parameter"
     | Some(TPatOk(TypeAlias(_))) => "Type alias"
     /* Only a type parameter or alias is named by its role; any other status
        keeps the class name. */

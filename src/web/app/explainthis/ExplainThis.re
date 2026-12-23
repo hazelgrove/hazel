@@ -1786,7 +1786,13 @@ let decide =
       }
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
-    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
+    | Var(v) =>
+      get_message(
+        TerminalTyp.var(
+          ~is_variable=Info.is_type_variable(typ_info, v),
+          TyVar.written(v),
+        ),
+      )
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) => get_message(DotTyp.dot)
@@ -1845,7 +1851,13 @@ let decide =
       );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
+    | Var(v) =>
+      get_message(
+        VarTPat.var_typ_pats(
+          ~is_variable=Info.is_type_parameter(info),
+          TyVar.written(v),
+        ),
+      )
     | Param(head, params) =>
       get_message(
         ParamTPat.param_tpats(

@@ -720,6 +720,59 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
   ),
 ];
 
+/* What the sidebar says about the type names of a program, where they are bound
+   and where they are used. */
+let texts_of_type_names = (src: string): list(string) =>
+  Id.Map.data(info_map_of(src))
+  |> List.filter_map(~f=(info: Info.t) =>
+       switch (info) {
+       /* a constructor of a sum */
+       | InfoTyp(typ) when Info.typ_is_constructor_expected(typ) => None
+       | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+       | InfoTyp({ user_term: { term: Var(_), _ }, _ }) =>
+         switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+         | Doc(d) => Some(d.explanation)
+         | Prose(_)
+         | Markdown(_)
+         | NoDoc
+         | DrvSyntax(_) => None
+         }
+       /* Only names of types are of interest. */
+       | _ => None
+       }
+     )
+  |> List.dedup_and_sort(~compare=String.compare);
+
+let alias_texts = ["`T` is the name of a type.", "`T` names a type."];
+let variable_texts = [
+  "`a` binds a type variable.",
+  "`a` is a type variable.",
+];
+
+let type_name_cases =
+  List.map(
+    [
+      ("type T = Int in let x : T = 1 in x", alias_texts),
+      ("type T = + A + B(T) in let x : T = A in x", alias_texts),
+      ("typfun a -> fun x : a -> x", variable_texts),
+      ("let x : poly a -> a = ? in x", variable_texts),
+      ("let x : rec a -> [a] = ? in x", variable_texts),
+      (
+        "type T = abs a -> [a] in let x : T(Int) = [] in x",
+        alias_texts @ variable_texts,
+      ),
+      (
+        "type T(a) = [a] in let x : T(Int) = [] in x",
+        alias_texts @ variable_texts,
+      ),
+      ("typfun a, a -> 1", ["`a` binds a type variable."]),
+    ],
+    ~f=((src, texts)) =>
+    Alcotest.test_case("type names in " ++ src, `Quick, () =>
+      Alcotest.(check(list(string)))(src, texts, texts_of_type_names(src))
+    )
+  );
+
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
    guards the docs it visits, so the reached set is asserted exactly: losing
    coverage fails rather than going quiet, and "not covered" stays
@@ -1672,6 +1725,6 @@ let tests = (
     coverage_case,
     pairing_case,
     parameterized_types_vdom_case,
-    ...List.map(~f=golden_case, corpus),
+    ...type_name_cases @ List.map(~f=golden_case, corpus),
   ],
 );
