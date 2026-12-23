@@ -356,7 +356,6 @@ let core_mark_err_view =
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
     | ModuleMissingMembers(_)
-    | ModuleExtraMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
@@ -378,6 +377,7 @@ let core_mark_err_view =
     | ModuleTypeMemberNotFound(_)
     | TypWantModule(_)
     | TypFreePathRoot(_)
+    | TypAbstractMemberOfSignature(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
@@ -605,6 +605,13 @@ let underdetermined_typ_view =
       view_type(left),
       text("is not a known module or tuple type"),
     ]
+  | AbstractMemberOfSignature(name) => [
+      label_view(name),
+      text(
+        "is hidden by this signature and no module is named here; a module M of this signature names it as M."
+        ++ name,
+      ),
+    ]
   };
 };
 
@@ -667,6 +674,10 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       view_type(unnormalized),
       text("is equal to"),
       view_type(whnormalized),
+    ]
+  | PathAbstract(ty) => [
+      view_type(ty),
+      text("is a type of its own: the signature hides its definition"),
     ]
   | Kind(kind) => [text("has kind "), code(TypKind.to_string(kind))]
   | TypeFunction(ty, kind) => [
@@ -750,6 +761,13 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypParseFailure => [text("Parse failure")]
   | TypWantProduct(ty) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
+  | TypAbstractMemberOfSignature(name) => [
+      label_view(name),
+      text(
+        "is hidden by the signature, so only a module has it; name it through a module of that signature, as M."
+        ++ name,
+      ),
+    ]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -809,7 +827,6 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -896,7 +913,6 @@ let exp_mark_err_view =
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
           ModuleMissingMembers(_) |
-          ModuleExtraMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
@@ -928,6 +944,7 @@ let exp_mark_err_view =
           ModuleTypeMemberNotFound(_) |
           TypWantModule(_) |
           TypFreePathRoot(_) |
+          TypAbstractMemberOfSignature(_) |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
@@ -1071,13 +1088,6 @@ let exp_mark_err_view =
         Haz3lcore.ErrorPrint.module_member_is_type_parts(name),
       ),
     )
-  | ModuleExtraMembers(names) =>
-    div_err(
-      parts_view(
-        ~view_type,
-        Haz3lcore.ErrorPrint.module_extra_members_parts(names),
-      ),
-    )
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     div_err(
       parts_view(
@@ -1107,6 +1117,7 @@ let exp_mark_err_view =
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -1439,7 +1450,6 @@ let mod_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -1471,6 +1481,7 @@ let mod_view =
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -1628,13 +1639,16 @@ let sig_view =
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
     | Some(TypeManifest(name, ty)) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
+    | Some(TypeAbstract(name, _)) =>
+      div_ok([code(name), text("is hidden")])
     | None => div_ok([text(cls |> Cls.show)])
     }
   | Some(SigDuplicateMember(member)) =>
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
-      | TypeManifest(name, _) => ("Type member ", name)
+      | TypeManifest(name, _)
+      | TypeAbstract(name, _) => ("Type member ", name)
       };
     div_err([
       text(kind),
@@ -1653,7 +1667,6 @@ let sig_view =
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
       ModuleMissingMembers(_) |
-      ModuleExtraMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
@@ -1683,6 +1696,7 @@ let sig_view =
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
+      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |

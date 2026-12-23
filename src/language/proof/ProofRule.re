@@ -17,7 +17,7 @@ let rec exp_to_rule = (exp: Exp.t): t =>
   | Forall(p, e) =>
     let bindings' =
       ProofHacks.dhpat_extend_ctx(p, Typ.temp(Unknown(Internal)), Ctx.empty)
-      |> Option.map(~f=(x: Ctx.t) => x.entries)
+      |> Option.map(~f=Ctx.entries)
       |> Option.value_or_thunk(~default=() => []);
     let { bindings, conclusion } = exp_to_rule(e);
     {
@@ -131,6 +131,6 @@ let get_coctx = (ctx: Ctx.t, ana: Typ.t, rule: t): CoCtx.t => {
   let root_id = Exp.rep_id(c_exp);
   let inner_coctx =
     Statics.Map.lookup_exp(root_id, statics)
-    |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
+    |> Option.value_map(~default=CoCtx.empty, ~f=Info.exp_co_ctx);
   CoCtx.mk(ctx, full_ctx, inner_coctx);
 };

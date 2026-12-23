@@ -43,6 +43,12 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
+  /* the current slide's editor; None on a derivation slide */
+  let current_editor: t => option(CellEditor.Model.t);
+  let map_code: ((string, Scratchpad.code) => Scratchpad.code, t) => t;
+  /* the slides with the incremental caches, statics and runs of [from]'s
+     editors for the same slides */
+  let with_caches_of: (~from: t, t) => t;
 };
 module Persist: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -179,7 +185,7 @@ module View: {
     Virtual_dom.Vdom.Node.t;
   let top_bar:
     (
-      ~globals: 'a,
+      ~globals: Globals.t,
       ~is_documentation: bool,
       ~inject: Update.t => Virtual_dom__.Effect.t(unit),
       Model.t

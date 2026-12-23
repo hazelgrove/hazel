@@ -100,6 +100,9 @@ let graph = ty => {
              switch (m) {
              | Val(n, t) => ("value:" ++ n, t)
              | TypeManifest(n, t) => ("type:" ++ n, t)
+             /* No signature here hides a type. */
+             | TypeAbstract(n, _) =>
+               failwith("A hidden type has no graph: " ++ n)
              }
            )
         |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b));

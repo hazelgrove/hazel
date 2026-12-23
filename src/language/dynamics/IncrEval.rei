@@ -87,3 +87,7 @@ let reuse_check:
     ~id: Util.Id.t
   ) =>
   option(entry('state));
+
+/* Whether a co_ctx name is one evaluation depends on: `$hole` is a
+   statics-only sentinel for unused-variable warnings. */
+let is_runtime_dependency: string => bool;

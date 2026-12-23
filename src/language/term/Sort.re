@@ -1,4 +1,6 @@
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+/* [enumerate] gives [all]: every sort, including each Drv sort. Tests that
+   check a property "at every sort" range over it */
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Drv(DrvSort.t)
   | Any
@@ -34,5 +36,17 @@ let is_drv =
   | Sig
   | MPat => false;
 
-let all =
-  (DrvSort.all |> List.map(~f=s => Drv(s))) @ [Any, Pat, Typ, Rul, Exp, TPat];
+/* a sort whose level is a member list: a module's body, or a
+   signature's */
+let is_member_list =
+  fun
+  | Mod
+  | Sig => true
+  | Drv(Jdmt | Ctx | Prop | Exp | Pat | Typ | TPat)
+  | Any
+  | Pat
+  | Typ
+  | TPat
+  | Rul
+  | Exp
+  | MPat => false;

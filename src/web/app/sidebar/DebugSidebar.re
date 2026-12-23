@@ -255,7 +255,7 @@ let ctx_entry_node = (~globals, entry: Ctx.entry): Node.t =>
   };
 
 let ctx_view_rendered = (~globals, ctx: Ctx.t): Node.t =>
-  switch (ctx.entries) {
+  switch (Ctx.entries(ctx)) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
   | entries =>
     div_c("debug-ctx", List.map(~f=ctx_entry_node(~globals), entries))
@@ -280,14 +280,14 @@ let co_ctx_entry_node =
 };
 
 let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
-  switch (co_ctx) {
+  switch (CoCtx.to_list(co_ctx)) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
-  | _ =>
+  | pairs =>
     div_c(
       "debug-coctx",
       List.map(
         ~f=((name, entries)) => co_ctx_entry_node(~globals, name, entries),
-        co_ctx,
+        pairs,
       ),
     )
   };
@@ -313,15 +313,15 @@ let ctx_entry_text = (entry: Ctx.entry): string =>
   };
 
 let ctx_to_text = (ctx: Ctx.t): string =>
-  switch (ctx.entries) {
+  switch (Ctx.entries(ctx)) {
   | [] => "(empty)"
   | entries => String.concat(~sep="\n", List.map(~f=ctx_entry_text, entries))
   };
 
 let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
-  switch (co_ctx) {
+  switch (CoCtx.to_list(co_ctx)) {
   | [] => "(empty)"
-  | _ =>
+  | pairs =>
     String.concat(
       ~sep="\n",
       List.map(
@@ -338,7 +338,7 @@ let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
                    entries,
                  ),
                ),
-        co_ctx,
+        pairs,
       ),
     )
   };

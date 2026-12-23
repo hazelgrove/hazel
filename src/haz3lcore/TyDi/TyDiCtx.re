@@ -21,7 +21,7 @@ let free_variables =
           };
         | Some(_) => None
         },
-    co_ctx,
+    CoCtx.to_list(co_ctx),
   );
 };
 
@@ -37,7 +37,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           strategy: Exp(Common(FromCtx(typ))),
         })
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
@@ -51,7 +51,7 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Where a constructor is suggested: the strategy its suggestion carries, and
@@ -102,7 +102,7 @@ let bound_constructors =
       | VarEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
@@ -124,7 +124,7 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           });
         }
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* `C(` is suggested only when applying `C` is what yields the expected type:
@@ -156,7 +156,7 @@ let bound_constructor_aps =
       | VarEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* The named fields of a labeled tuple type or the value members of a
@@ -170,7 +170,8 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))
-         | TypeManifest(_) => None
+         | TypeManifest(_)
+         | TypeAbstract(_) => None
          }
        )
   | Unknown(_)
@@ -239,7 +240,7 @@ let bound_qualified =
                : None
            )
       | _ => [],
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Like bound_qualified but for arrow-typed fields: suggest Name.label(
@@ -292,7 +293,7 @@ let bound_qualified_aps =
              }
            )
       | _ => [],
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 /* Suggest the type variables and aliases in ctx, each by the kind it has and
@@ -332,12 +333,12 @@ let bound_types =
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 };
 
 /* NOTE(perf): suggest_variable and suggest_lookahead_variable each iterate
- * over ctx.entries multiple times (currently ~7 passes in suggest_variable,
+ * over the entries multiple times (currently ~7 passes in suggest_variable,
  * up to ~33 in lookahead worst case for Bool). At typical context sizes
  * (<500 entries) this is negligible. If it becomes a bottleneck, the main
  * optimization is a single-pass refactor that classifies entries into

@@ -233,8 +233,17 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       {
         ...current^,
         segment_tokens: List.length(syntax.segment),
-        tiles: Haz3lcore.Id.Map.length(syntax.measured.tiles),
-        rows: Haz3lcore.Measured.Rows.cardinal(syntax.measured.rows),
+        /* chunked Measured: tiles live per chunk (a split tile in two),
+           rows are the cached total */
+        tiles:
+          Array.fold(
+            syntax.measured.chunks,
+            ~init=0,
+            ~f=(n, ch: Haz3lcore.Measured.chunk) =>
+            n + Haz3lcore.Id.Map.length(ch.c_flat.tiles)
+          )
+          - Haz3lcore.Id.Map.length(syntax.measured.split),
+        rows: Haz3lcore.Measured.num_rows(syntax.measured),
         projectors: List.length(syntax.projector_list),
       };
     live :=

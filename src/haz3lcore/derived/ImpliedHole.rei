@@ -1,2 +1,8 @@
 let at_caret:
-  (~statics: CachedStatics.t, Zipper.t) => option(Language.Info.t);
+  (
+    ~root: Sort.t,
+    ~syntax: CachedSyntax.t=?,
+    ~statics: CachedStatics.t,
+    Zipper.t
+  ) =>
+  option(Language.Info.t);

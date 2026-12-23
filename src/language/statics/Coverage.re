@@ -457,10 +457,12 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Sig(_)
     | TypeMember(_)
+    /* In a normal form, the path of a hidden type (`m.T`): opaque, like a
+       variable. */
+    | ProdProjection(_)
     | Var(_) => unseen_pattern
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
     | ProdExtension(_)
     | ExplicitNonlabel
     | Label(_) =>
@@ -599,10 +601,10 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Sig(_)
     | TypeMember(_)
+    | ProdProjection(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
     | ProdExtension(_)
     | ExplicitNonlabel
     | Label(_) =>
@@ -668,10 +670,10 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Sig(_)
     | TypeMember(_)
+    | ProdProjection(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
     | ProdExtension(_)
     | ExplicitNonlabel
     | Label(_) =>

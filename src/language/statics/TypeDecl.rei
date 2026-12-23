@@ -19,6 +19,10 @@ type t = {
   typ: Typ.t,
 };
 
+/* `abs params -> body`, the type function a type declared with these
+   parameters is; [body] itself when there are none. */
+let type_function: (list(TPat.t), Typ.t) => Typ.t;
+
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);

@@ -212,6 +212,7 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | MultiHole(l) => list(any, acc, l)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
+  | SigTypeAbstract(tp) => tpat(acc, tp)
   | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
@@ -276,7 +277,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
   };
 
-let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
+let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, Ctx.entries(ctx));
 
 let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
   let init = {

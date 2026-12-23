@@ -12,3 +12,4 @@ type list_item =
 let type_binding: (Ctx.t, TPat.t, Typ.t) => list(list_item);
 let rec_type: (Ctx.t, TPat.t, Typ.t) => list(list_item);
 let var_is_unused: (CoCtx.t, string) => list(list_item);
+let pat_is_unused: (CoCtx.t, Pat.t) => list(list_item);

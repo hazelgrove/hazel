@@ -485,6 +485,46 @@ let breadcrumb_tests = [
   ),
 ];
 
+/* the picker's crumbs, as Documentation draws them with the Perf folder
+   hidden (no Benchmarks setting) */
+let picker_tests = [
+  test_case(
+    "a crumb offers what [shown] allows, and the current path",
+    `Quick,
+    () => {
+      let paths =
+        paths_of(["Basic Reference", "Perf / Mega 1k", "Perf / Mega 2k"]);
+      let html = current =>
+        EditorModeView.indicator_select(
+          ~signal=_ => Virtual_dom.Vdom.Effect.Ignore,
+          ~shown=i => i == 0,
+          current,
+          paths,
+        )
+        |> List.map(~f=Test_ChunkViews.serialize(~inner=false))
+        |> String.concat(~sep="");
+      check(
+        bool,
+        "no Perf folder from a reference slide",
+        false,
+        CorpusUtil.contains("Perf", html(0)),
+      );
+      check(
+        bool,
+        "the current slide's folder",
+        true,
+        CorpusUtil.contains("Perf", html(2)),
+      );
+      check(
+        bool,
+        "a hidden sibling",
+        false,
+        CorpusUtil.contains("Mega 1k", html(2)),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("SlidePath.of_string", of_string_tests),
   ("SlidePath.mk", mk_tests),
@@ -497,4 +537,5 @@ let tests = [
   ("SlidePath.step_in_folder", step_in_folder_tests),
   ("SlidePath folder traversal", traversal_tests),
   ("SlidePath.breadcrumb", breadcrumb_tests),
+  ("SlidePath picker", picker_tests),
 ];

@@ -156,6 +156,27 @@ let rec has_hole_binder = (pat: t): bool =>
   | Constructor(_) => false
   };
 
+let rec is_annotated = (pat: t): bool =>
+  switch (pat.term) {
+  | Asc(_) => true
+  | Parens(pat)
+  | Projector(_, pat)
+  | TupLabel(_, pat)
+  | Ap(_, pat) => is_annotated(pat)
+  | Tuple(pats)
+  | ListLit(pats) => List.exists(~f=is_annotated, pats)
+  | Cons(p1, p2) => is_annotated(p1) || is_annotated(p2)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Var(_)
+  | Atom(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Constructor(_) => false
+  };
+
 let rec is_var = (pat: t): option(Var.t) => {
   switch (pat.term) {
   | Parens(pat)

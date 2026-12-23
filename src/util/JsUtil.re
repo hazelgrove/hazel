@@ -179,7 +179,7 @@ let focus_active_editor = () =>
 let active_cell_id = "active-code-editor";
 
 /* Focus the active cell without scrolling it into view — scroll is handled
-   separately (scroll_cursor_into_view_if_needed), and the browser's default
+   separately (CaretReveal), and the browser's default
    focus scroll would fight it. */
 let focus_active_cell = (): bool =>
   switch (get_elem_by_id_opt(active_cell_id)) {
@@ -319,33 +319,32 @@ let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
   Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
   |> Js.to_string;
 
-/* The nearest ancestor that overflows vertically and that the user can
- * scroll that way. Overflow alone isn't enough: an `overflow: visible` or
- * `clip` element reports the scrollHeight of what spills out of it, and
- * nobody scrolls an `overflow-y: hidden` one (a cell's code box). */
+/* Whether el overflows vertically and the user can scroll it that way.
+ * Overflow alone isn't enough: an `overflow: visible` or `clip` element
+ * reports the scrollHeight of what spills out of it, and nobody scrolls an
+ * `overflow-y: hidden` one (a cell's code box). A pixel's overflow is
+ * rounding. */
+let scrolls_vertically = (el: Js.t(Dom_html.element)): bool =>
+  el##.scrollHeight
+  -
+  el##.clientHeight > 1
+  && (
+    switch (computed_overflow(el, "Y")) {
+    | "auto"
+    | "scroll" => true
+    | _ => false
+    }
+  );
+
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
   | None => None
   | Some(parent_node) =>
     switch (Dom_html.CoerceTo.element(parent_node) |> Js.Opt.to_option) {
-    | Some(parent_element) =>
-      let scroll_height = parent_element##.scrollHeight;
-      let client_height = parent_element##.clientHeight;
-      if (scroll_height
-          - client_height > 1
-          && (
-            switch (computed_overflow(parent_element, "Y")) {
-            | "auto"
-            | "scroll" => true
-            | _ => false
-            }
-          )) {
-        Some(parent_element);
-      } else {
-        find_scroll_container_node(parent_node);
-      };
-    | None => find_scroll_container_node(parent_node)
+    | Some(parent_element) when scrolls_vertically(parent_element) =>
+      Some(parent_element)
+    | _ => find_scroll_container_node(parent_node)
     }
   };
 
@@ -464,24 +463,14 @@ module CodeScroll = {
     };
   };
 
-  /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
-   * for an element outside a code scroller. */
-  let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
-    switch (containing(el)) {
-    | None => ()
-    | Some(scroller) =>
-      let (left, right) = visible_x(scroller);
-      let el_rect = el##getBoundingClientRect;
-      scroll_by(
-        scroller,
-        reveal_delta(
-          ~left,
-          ~right,
-          ~el_left=Js.to_float(el_rect##.left),
-          ~el_right=Js.to_float(el_rect##.right),
-        ),
-      );
-    };
+  /* Scroll sideways so that what spans [el_left, el_right] in the viewport is
+   * visible, with a 10% margin. */
+  let reveal =
+      (scroller: Js.t(Dom_html.element), ~el_left: float, ~el_right: float)
+      : unit => {
+    let (left, right) = visible_x(scroller);
+    scroll_by(scroller, reveal_delta(~left, ~right, ~el_left, ~el_right));
+  };
 };
 
 /* Scroll vertically so that el_rect is visible within the container,
@@ -523,6 +512,32 @@ let scroll_vertically_into_view_ancestors =
   go(element_to_node(el));
 };
 
+/* find_scroll_container reads scrollHeight/clientHeight up the parent
+   chain, forcing layout on dirty frames after every action; reuse the
+   found container while it is connected, still an ancestor and still
+   scrolls */
+let scroll_container_cache: ref(option(Js.t(Dom_html.element))) =
+  ref(None);
+let connected = (el: Js.t(Dom_html.element)): bool =>
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
+let find_scroll_container_cached =
+    (element: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) => {
+  let valid = (el: Js.t(Dom_html.element)): bool =>
+    connected(el)
+    /* the caret may move to an editor in another scroll container */
+    && Js.to_bool(
+         Js.Unsafe.meth_call(el, "contains", [|Js.Unsafe.inject(element)|]),
+       )
+    && scrolls_vertically(el);
+  switch (scroll_container_cache^) {
+  | Some(el) when valid(el) => Some(el)
+  | _ =>
+    let found = find_scroll_container(element);
+    scroll_container_cache := found;
+    found;
+  };
+};
+
 /* Whether any of the caret shows in its scroll container (the viewport, if
  * it has none) and, sideways, in its code scroller. Read before a
  * re-render, this is what the user sees now, not what the coming layout
@@ -553,24 +568,6 @@ let caret_in_view = (): bool =>
       Js.to_float(rect##.bottom) > top && Js.to_float(rect##.top) < bottom
     )
     && in_code_scroll;
-  };
-
-let scroll_cursor_into_view_if_needed = () =>
-  try({
-    let caret_elem = get_elem_by_id("caret");
-    CodeScroll.scroll_into_view(caret_elem);
-    switch (find_scroll_container(caret_elem)) {
-    | Some(container) => scroll_vertically_into_view(container, caret_elem)
-    | None =>
-      caret_elem##scrollIntoView(
-        Js.Unsafe.obj([|
-          ("block", Js.Unsafe.inject(Js.string("nearest"))),
-          ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-        |]),
-      )
-    };
-  }) {
-  | Assert_failure(_) => ()
   };
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
@@ -655,6 +652,17 @@ let delay = (delay: float, callback: unit => unit) => {
     );
   ();
 };
+
+/* a live collection: the browser keeps it, so asking again costs nothing
+   while the DOM under [el] is unchanged */
+let by_class =
+    (el: Js.t(Dom_html.element), cls: string)
+    : Js.t(Dom.nodeList(Dom_html.element)) =>
+  Js.Unsafe.meth_call(
+    el,
+    "getElementsByClassName",
+    [|Js.Unsafe.inject(Js.string(cls))|],
+  );
 
 /* Scroll compensation for sample focus bar:
  * When the bar's height changes (appearing/disappearing), adjust #main's

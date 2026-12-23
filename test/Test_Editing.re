@@ -78,7 +78,7 @@ let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
     ~statics=Lazy.force(derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -241,8 +241,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -313,8 +313,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -3080,6 +3080,151 @@ let module_tests = [
   ),
 ];
 
+/* Cmd+D [n] times from ¦ in [init] at [root], with the statics
+   ModHarness.statics_of computes: the selection, or why the last press
+   failed */
+let select_term = (~root, ~n, init: string): string => {
+  let (before, after) =
+    switch (StringUtil.plain_split(init, caret_char)) {
+    | [before, after] => (before, after)
+    | _ => Alcotest.fail("one caret: " ++ init)
+    };
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
+  let statics = ModHarness.statics_of(~settings=default_settings, ~root, z);
+  let go = (z: Zipper.t, a: Action.t) =>
+    Perform.go(
+      ~settings=default_settings,
+      ~statics,
+      ~syntax=CachedSyntax.init(~root, z),
+      ~root,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+    );
+  let lines = Stdlib.String.split_on_char('\n', before);
+  let pt: Point.t = {
+    row: List.length(lines) - 1,
+    col: String.length(List.last_exn(lines)),
+  };
+  switch (
+    List.fold_left(
+      ~f=(z, a) => Stdlib.Result.bind(z, z => go(z, a)),
+      ~init=go(z, Move(Point(pt, None))),
+      List.init(n, ~f=_ => Action.Select(Term(Current))),
+    )
+  ) {
+  | Ok(z) => printer(z)
+  | Error(f) => Action.Failure.show(f)
+  };
+};
+
+let counter = (~root) =>
+  "module Counter = {\n  let start = 0;\n  let next = ¦start + 1;\n  let after = next + 1\n}"
+  ++ (Sort.equal(root, Sort.Mod) ? ";\n" : " in\n")
+  ++ "Counter.after";
+
+/* a member grows to its module, as a definition grows to its body; the
+   same under per-item (Scratch) and whole-program statics */
+let cmd_d = (~root, ~name, ~n, ~init, ~goal) =>
+  test_case(
+    name,
+    `Quick,
+    ModHarness.under_both(() =>
+      check(string, name, goal, select_term(~root, ~n, init))
+    ),
+  );
+
+let module_select_tests = [
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D: member to its module",
+    ~n=4,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦ in\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Exp,
+    ~name="Module Cmd+D: module to its definition",
+    ~n=5,
+    ~init=counter(~root=Exp),
+    ~goal=
+      "§module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n} in¦\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: member to its module",
+    ~n=4,
+    ~init=counter(~root=Mod),
+    ~goal=
+      "module Counter = §{\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n}¦;\nCounter.after",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Module Cmd+D at a Mod root: nothing encloses the program",
+    ~n=7,
+    ~init=counter(~root=Mod),
+    ~goal="Cant_select",
+  ),
+];
+
+/* ===== ABSTRACT SIGNATURE MEMBERS =====
+   In a signature `type` expands to the bare form `type T` (an abstract type
+   member). Typing `=` right after its type pattern upgrades the tile to the
+   manifest form `type T = ?` (Insert.upgrade_bare_sig_type); there is no
+   downgrade. In a module body `type` still expands to `type T = ?`. */
+let sig_abstract_tests = [
+  test_complete(
+    ~name="Sig abstract: bare type member typed left-to-right",
+    ~acts=
+      mk(
+        {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+      ),
+    ~goal=
+      {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m¦|},
+  ),
+  test_complete(
+    ~name="Sig abstract: = upgrades a bare member to a manifest one",
+    ~acts=
+      mk({|let m : { type T¦ } = 1 in m|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦ } = 1 in m|},
+  ),
+  /* The hole lands before the space, as it does when `=` is put down after
+     `type ` in a module body or an expression. */
+  test_complete(
+    ~name="Sig abstract: = after a hole type pattern",
+    ~acts=
+      mk({|let m : { type ¦ } = 1 in m|}) @ string_to_ltr_actions("= Int"),
+    ~goal={|let m : { type? = Int¦ } = 1 in m|},
+  ),
+  test(
+    ~name="Sig abstract: = typed before the closing brace",
+    ~acts=mk({|let m : { type T¦|}) @ string_to_ltr_actions(" = Int"),
+    ~goal={|let m : { type T = Int¦|},
+  ),
+  test(
+    ~name="Sig abstract: no upgrade across a semicolon",
+    ~acts=mk({|let m : { type T; ¦} = 1 in m|}) @ [Insert("=")],
+    ~goal={|let m : { type T;? =¦?} = 1 in m|},
+  ),
+  /* Term selection grows from the type pattern to the whole signature, as it
+     does from `Int` in a manifest `type T = Int` item. */
+  test(
+    ~name="Sig abstract Cmd+D: type pattern, then the signature",
+    ~acts=
+      mk({|let m : { type ¦T; let x : T } = 1 in m|})
+      @ [Select(Term(Current)), Select(Term(Current))],
+    ~goal={|let m : §{ type T; let x : T }¦ = 1 in m|},
+  ),
+  test_complete(
+    ~name="Mod: type in a module body still expands to a definition",
+    ~acts=mk({|{ type T = Int; let x = 1 }¦|}),
+    ~goal={|{ type T = Int; let x = 1 }¦|},
+  ),
+];
+
 /* ===== SHARD THEFT / PREPEND EDITING TESTS =====
    These test scenarios where typing new code directly before existing
    multi-delimiter forms (let/=/in, fun/->, if/then/else) causes delimiter
@@ -3522,10 +3667,10 @@ let module_obligation_tests = [
     ~owed=[["}"], ["="], ["in"]],
   ),
   test_owed(
-    ~name="Signature: type owes its =",
+    ~name="Signature: type is complete alone",
     ~acts=string_to_ltr_actions("let m : { type"),
     ~goal={|let m : { type¦?|},
-    ~owed=[["="], ["}"], ["="], ["in"]],
+    ~owed=[["}"], ["="], ["in"]],
   ),
   test_owed(
     ~name="Signature: module is complete alone",
@@ -6528,7 +6673,10 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          switch (Measured.row_shape(0, m)) {
+          | Some(sh) => sh.max_col
+          | None => 0
+          },
         );
       };
       /* `#a😀b#` is five clusters but six columns */
@@ -6801,7 +6949,8 @@ let tests = [
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
   ("Editing.Paste", paste_tests),
-  ("Editing.Module", module_tests),
+  ("Editing.Module", module_tests @ module_select_tests),
+  ("Editing.SigAbstract", sig_abstract_tests),
   ("Editing.ShardTheft", shard_theft_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),

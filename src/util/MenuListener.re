@@ -35,6 +35,9 @@ module type Config = {
 };
 
 module type S = {
+  /* set beforehand, [sync] attaches nothing: for tests, which have no
+     document */
+  let listener_attached: ref(bool);
   let sync:
     (
       ~menu_open: bool,

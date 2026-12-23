@@ -11,7 +11,6 @@ let member_not_found_parts:
 let type_member_mismatch_parts:
   (string, ~expected: Language.Typ.t, ~actual: Language.Typ.t) => list(part);
 let module_missing_members_parts: list(string) => list(part);
-let module_extra_members_parts: list(string) => list(part);
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts: (string, list(string)) => list(part);
 let dot_requires_module_or_tuple_parts: list(part);

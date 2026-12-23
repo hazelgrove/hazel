@@ -1,4 +1,14 @@
 include (module type of StaticsBase);
+
+/* What checking one item of a module alone needs of the rest of it: what the
+   signature expects of the members it exports, the names it exports, what the
+   items before it bind, and a hole standing for the items after it. */
+type mod_segment = {
+  seg_expected: ModuleHelpers.expected,
+  seg_exported: ModuleHelpers.exported,
+  seg_siblings: ModuleHelpers.siblings,
+  seg_tail: Exp.t,
+};
 let multi:
   (
     ~ctx: Ctx.t,
@@ -15,6 +25,8 @@ let uexp_to_info_map:
     ~is_in_filter: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
+    ~segment: option(mod_segment)=?,
+    ~fit: fit=?,
     Exp.t,
     Map.t
   ) =>
@@ -64,6 +76,29 @@ let mk:
     ~probe_ids: Util.Id.Map.t(unit)=?,
     CoreSettings.t,
     Ctx.t,
+    Exp.t
+  ) =>
+  (Map.t, Exp.t);
+
+/* [mk] bypassing its memo, for callers that cache for themselves. */
+let mk_unmemoized:
+  (
+    ~ana: Typ.t=?,
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    CoreSettings.t,
+    Ctx.t,
+    Exp.t
+  ) =>
+  (Map.t, Exp.t);
+
+/* A module literal of one item, checked as [segment] says its item is
+   checked in its whole module; unmemoized. */
+let mk_segment:
+  (
+    ~probe_ids: Util.Id.Map.t(unit)=?,
+    CoreSettings.t,
+    Ctx.t,
+    ~segment: mod_segment,
     Exp.t
   ) =>
   (Map.t, Exp.t);

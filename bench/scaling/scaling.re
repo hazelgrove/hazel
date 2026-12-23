@@ -117,11 +117,6 @@ let known: list(exception_) = {
         "nested parens",
       ],
     ),
-    /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
-       off the stack, and puts it back, for each one it adds. */
-    hold(2., MakeTerm, ["list", "tuple", "sum type"]),
-    hold(2., Syntax, ["list", "tuple", "sum type"]),
-    hold(2., Edit, ["list", "tuple", "sum type"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. It
        happens in "nested recursive" too, but does not show by depth 4. */
@@ -135,8 +130,9 @@ let known: list(exception_) = {
        over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
     hold(3.6, Statics, ["nested recursive"]),
     /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
-    hold(2., Edit, ["nested recursive"]),
+       depths: it fits as about 2.3, or 2.5 with coverage, and 4^depth would as
+       about 3.3 and 3.5. */
+    hold(2.2, Edit, ["nested recursive"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */
@@ -145,6 +141,7 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
+    hold(2., Edit, ["sum type"]),
     /* The ascription t : T compares the sum type with itself, pairing its
        constructors by search (ConstructorMap.venn_regions). */
     hold(2., Eval, ["sum type"]),
@@ -225,19 +222,23 @@ let point_after = (~sub: string, text: string): Util.Point.t => {
    there, as Move(Point(_)) walks: that took 2 s of the slowest family's 7. */
 let with_caret_at =
     (point: Util.Point.t, measured: Measured.t, zipper: Zipper.t): Zipper.t => {
-  let ends_there = (shards: Measured.Shards.t) =>
-    switch (shards) {
-    | [(_, { last, _ })] => Util.Point.equals(last, point)
-    | []
-    | [_, _, ..._] => false
+  let ends_there = id =>
+    switch (Measured.find_shards_by_id(id, measured)) {
+    | Some([(_, { last, _ })]) => Util.Point.equals(last, point)
+    | Some([] | [_, _, ..._])
+    | None => false
     };
+  let on_its_row = (chunk: Measured.chunk) =>
+    chunk.c_start <= point.row && point.row < chunk.c_start + chunk.c_height;
   let jumped = {
     open Util.OptUtil.Syntax;
-    let* (id, _) =
-      List.find_opt(
-        ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
-      );
+    let* id =
+      Array.to_list(measured.chunks)
+      |> List.filter(on_its_row)
+      |> List.concat_map((chunk: Measured.chunk) =>
+           List.map(fst, Id.Map.to_alist(chunk.c_flat.tiles))
+         )
+      |> List.find_opt(ends_there);
     Move.jump_to_side_of_id(Right, zipper, id);
   };
   switch (jumped) {

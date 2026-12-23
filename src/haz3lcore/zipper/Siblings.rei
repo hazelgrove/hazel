@@ -3,7 +3,7 @@ type t = (Segment.t, Segment.t);
 let zip: (~sel: Segment.t=?, t) => list(Base.piece);
 let prepend: (Util.Direction.t, Segment.t, t) => t;
 let concat: list(t) => t;
-let remold: (t, Sort.t) => t;
+let remold: (~owed: list(Token.t)=?, t, Sort.t) => t;
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let push: (Util.Direction.t, Piece.t, t) => t;
 let pop: (Util.Direction.t, t) => option((Piece.t, t));
@@ -21,8 +21,15 @@ let reassemble:
   Core.Tuple2.t(Tile.segment, Tile.segment) =>
   Core.Tuple2.t(Segment.t, Segment.t);
 let rescan: t => t;
+/* None when the rescan re-associated nothing */
+let rescan_opt: t => option(t);
 let regrout:
-  t =>
+  (
+    ~l_shape: Nib.Shape.t=?,
+    ~r_shape: Nib.Shape.t=?,
+    ~skip_clean: Piece.t => bool=?,
+    t
+  ) =>
   (
     (Segment.t, Nib.Shape.t, Segment.Trim.t),
     (Segment.Trim.t, Nib.Shape.t, Segment.t),

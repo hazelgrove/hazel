@@ -52,11 +52,12 @@ let m : { let x : Int; let y : Bool } = { let x = 1; let y = true }
 let m : { type T = Int; let x : T }   = { type T = Int; let x = 1 }
 type MSig = { let x : Int }
 let m : MSig = { let x = 1 }
+let m : { type T; let x : T }         = { type T = Int; let x = 1 }
 ```
 
 Signature items are `let name : Type` (value member), `type T = Type`
-(manifest type member) and `module Name : Signature` (sub-module member,
-which may be capitalized). Items scope sequentially: `let x : T` may mention
+(manifest type member), `type T` or `type T(a)` (hidden type member) and
+`module Name : Signature` (sub-module member, which may be capitalized). Items scope sequentially: `let x : T` may mention
 a `type T` declared earlier in the same signature. A member written `let x`
 or `module M` without a type has type `?`. A signature declares each member
 once: a later declaration of a name is an error (`SigDuplicateMember`) and
@@ -74,18 +75,44 @@ let outer : { let inner : { let x : Int } } = { let inner = { let x = 1 } }
 A module synthesizes `module Inner : { … }` for a `module Inner = …` item and
 `let inner : { … }` for a `let inner = { … }` item.
 
-A module analyzed against a signature must define exactly the members the
-signature declares, each value member must have the declared type (with the
-signature's own type members substituted) at its last definition — one a later
-item shadows is only synthesized — and each type member must be
-defined as the declared type. A member's type error is reported on its
-definition; missing members (`ModuleMissingMembers`) and extra members
-(`ModuleExtraMembers`) are reported on the module; a differing type member is
-reported on its definition type
-(`ModuleTypeMemberMismatch`). When one of the items is a hole (a hole item,
-or a binder with a hole where a member could be bound) it may still become the
-missing members, so they are assumed rather than reported and the module has
-the signature's type.
+A module analyzed against a signature must define the members the signature
+declares: each value member must have the declared type (with the signature's
+own type members substituted) at its last definition — one a later item
+shadows is only synthesized — and each type member must be defined as the
+declared type, or, where the signature hides it, be a type with as many
+parameters. A member's type error is reported on its definition; missing
+members (`ModuleMissingMembers`) are reported on the module; a differing type
+member is reported on its definition type (`ModuleTypeMemberMismatch`). When
+one of the items is a hole (a hole item, or a binder with a hole where a member
+could be bound) it may still become the missing members, so they are assumed
+rather than reported and the module has the signature's type.
+
+A signature written for a module **seals** it: `module A : S = e`,
+`let a : S = e` and `(e : S)` leave out the members of `e` that `S` does not
+have, and hide the types `S` hides. So does the signature expected of a module
+written out (`f({ let x = 1; let y = 2 })`). There is no subtyping: everywhere
+else two signatures have the same members, so a variable whose module has one
+more than a function's parameter needs an annotation, `f((m : S))`.
+
+### Hidden types
+
+```
+module A : { type T; let start : T; let read : T -> Int } =
+  { type T = Int; let start = 0; let read(n) = n } in
+A.read(A.start)       -- 0
+A.start + 1           -- error: A.T is not Int
+```
+
+`type T` without a definition hides the type: outside the module it is `A.T`,
+which equals only itself and is consistent with `?`. The path names the type,
+so what has no path has none:
+
+- Another name for the module gives the same type: after `module B = A`,
+  `B.T` is `A.T` (see Statics). `module B : S = A` hides it anew.
+- The hidden type of a module without a name is unknown: `f(A).start : ?`.
+- A hidden type goes out of scope with the last name of its module. If only
+  members of another module still name it, it becomes a type of the first of
+  them.
 
 ### Member Access and `module`
 
@@ -117,19 +144,14 @@ type S = { type T = Int } in let x : S.T = 1 in x
 ```
 
 `M.T` resolves through the type of the variable `M`: a variable whose type is
-a signature with a manifest type member `T`. Nested paths follow value
+a signature with a type member `T`. Nested paths follow value
 members (`M.P` is a module-typed member of `M`). A type alias whose
-definition is a signature also supports `S.T`. `P.x` on a labeled tuple
+definition is a signature also supports `S.T`, unless `S` hides `T`: `S` names
+no module, so `S.T` is an error (`TypAbstractMemberOfSignature`). `P.x` on a labeled tuple
 *type* alias still projects the label's type.
 
 ## Not Yet Supported
 
-- **Sealing.** A module must export exactly the members its signature
-  declares; extra members are an error. Planned: an ascription, annotated
-  binder or application argument seals the extras away. The runtime already
-  drops them (see Dynamics).
-- **Abstract type members.** Signatures cannot yet declare `type T` without a
-  definition, so there is no sealing of representations and no path types.
 - `open` / `include` (issues #2260, #2261).
 
 ## Architecture
@@ -140,7 +162,7 @@ Three sorts implement the surface syntax:
 
 - **Mod** (`Sort.Mod`): module items — `let x = 1`, `type T = Int`, bare
   expressions
-- **Sig** (`Sort.Sig`): signature items — `let x : Int`, `type T = Int`
+- **Sig** (`Sort.Sig`): signature items — `let x : Int`, `type T = Int`, `type T`
 - **MPat** (`Sort.MPat`): module name patterns — `M`, `M : { let x : Int }`
 
 ### Terms
@@ -151,7 +173,7 @@ dynamics-only `ModVal(name, exp)` — an evaluated binding — and
 `ModRenamed(labels, pat, exp)` — a `let` item with renamed binders.
 
 **Signature items** (`sig_term`): `SigLet(pat)` (the pattern carries the
-optional `: Type`), `SigType(tpat, typ)`, `SigModule(mpat)` (the module name
+optional `: Type`), `SigType(tpat, typ)`, `SigTypeAbstract(tpat)`, `SigModule(mpat)` (the module name
 pattern carries the optional `: Signature`), holes.
 
 **Expression level**: `Module(list(mod_t))`, `ModuleExp(mpat, exp, exp)`.
@@ -161,7 +183,8 @@ pattern carries the optional `: Signature`), holes.
 ### Signature types
 
 `Typ.Sig` is a first-class type, in one of two readings. `Sig.re` exposes a
-member view (`Sig.members`: `Val(x, τ)` / `TypeManifest(T, τ)`), skipping
+member view (`Sig.members`: `Val(x, τ)` / `TypeManifest(T, τ)` /
+`TypeAbstract(T, parameters)`), skipping
 holes and malformed items.
 
 - **Open** is a signature as written. Its items scope sequentially: a later
@@ -207,7 +230,18 @@ printing, id collection, counting.
 - `Typ.meet` on two signatures requires the same value-member names and the
   same type-member names (order-insensitive) and meets members pairwise. A
   signature is inconsistent with every other type constructor, including
-  `Prod`.
+  `Prod`. Before any member is compared, the hidden types of the two are
+  paired by name, also those of sub-modules, and each pair is one new abstract
+  type in both: never `?`, so that a member's type in terms of one is no other
+  type. A hidden type and a defined one do not meet.
+- A path to a hidden type (`Typ.hidden_path`) is a head normal form: a
+  `ProdProjection` that nothing reduces, in the canonical form of its module's
+  path, equal only to itself. Reading a signature's members without a path
+  (`Typ.sig_members` without `~self`) reads a hidden one as `?`.
+- `Typ.coerce(~from, to_)` is what sealing does to a type. The types `to_`
+  hides are first defined as the module defines them (`filled`); the module
+  must then have the members of that, compared as anywhere else. A recursive
+  type within is only compared.
 - `Typ.path_sig` resolves a module path (`Var(M)`, `M.P`) to its closed
   signature. A root is whichever of a type alias and a value variable of
   that name was bound later; a value counts only if its type is a
@@ -256,21 +290,46 @@ After checking:
   expansion, binder renaming, recursive unfolding and holes. A hole does not
   excuse an inconsistent part elsewhere in the definition. The type is unknown
   to the members after it, so none is marked for the same difference.
-- `ModuleHelpers.missing_items` / `extra_members` produce
-  `Mark.ModuleMissingMembers` / `Mark.ModuleExtraMembers` on the module node.
-  A hole in a binding position of the module stands in for the members it
-  lacks, and a hole item in the signature for the members it does not
-  declare; neither is reported.
+- `ModuleHelpers.missing_items` produces `Mark.ModuleMissingMembers` on the
+  module node. A hole in a binding position of the module stands in for the
+  members it lacks.
+- Within the body, a type the signature hides is the one the body defines
+  (`Typ.sig_in_body`), and unknown before it does.
 - A bare expression item shares its ids with its expression (`Mod.of_exp`,
   from both parsers): the expression's info is the item's, and its parent is
   the module.
+
+Whether an expression is sealed by its expected type is `StaticsBase.fit`,
+which `uexp_to_info_map` passes from an annotation through parentheses, the
+parts of a tuple, the results of blocks and the branches of an `if` or a `case`
+to where the module is, and not into arguments, functions or lists. `add` seals
+there (`Typ.coerce`): the node's type is the signature, and its elaboration is
+cast to it (`StaticsBase.coerced`). An item of a module written out that has no
+annotation of its own only loses members (`Narrow`): what the signature around
+it hides is hidden outside, and is known to the items after it.
+
+Another name for a module is the same module. A binding notes on the context
+entry of each variable it binds which module, by its path, the variable stands
+for (`Ctx.var_entry`'s `stands_for`, set by `ModuleNames.note`): `A` after
+`module B = A` or `let b = A`, `P.Inner` after `module I = P.Inner`, also in
+parentheses, at the end of a block and in the parts of a tuple, whether a
+`let` or the pattern of a `case` takes them apart. An annotation makes a module of its own, and so does what computes one: a call, an `if`, a
+`case`, an element of a list. The first name bound to a module that has gone
+out of scope (`let (b, c) = (module A = e in (A, A))`) is a module of its own,
+and the others stand for it. `Typ.canonical_path` brings a path through any of
+the names to the one path of the module. A module item bound to such a name is
+exported with the other's hidden types by their paths (`module Inner = A` has
+`type T = A.T`, `Typ.name_hidden`), and so is a module with a name checked
+against a signature that says `type T = A.T`.
 
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
 elaborates to that `Let`. Where a value binder's scope ends (a `let` body, a
 function's domain and codomain, a `case` arm), `Typ.leave_scope` reads a
 type path rooted at a module it binds as what the path denotes in the scope, so a
 path never outlives its root: `module M = { type T = Int } in let y : M.T =
-1 in y` has type `Int`. `Typ.meet` reduces a path on one side when the other
+1 in y` has type `Int`. A hidden type whose module goes becomes `type T` of the
+first module left in the type that has it, by whose path the others are
+written, or `?`. `Typ.meet` reduces a path on one side when the other
 is an abstract type variable, so `m.T` with `type T = a` meets `a`. `Dot(e, x)` on a signature-typed `e` is module
 member access, decided once from `e`'s type and sharing nothing with tuple
 projection after that: the label `x` is the member, at the member's type.
@@ -310,13 +369,23 @@ the member's label, and shows as `let (y=y') = e`.
 `Dot` on a module value returns the named binding. Ascribing a module value
 to a signature (`Ascriptions.re`) seals it: the signature's type members
 come first, then the module's other type items a hole item in the signature
-lets it keep, then the signature's value members in signature order, each
-ascribed to its declared type, then, when a hole item could declare them,
+lets it keep, then the signature's value members in signature order, each cast
+to its declared type, then, when a hole item could declare them,
 the module's other value members as they are. A type item sealing drops, one
 a later item of its name shadows or one the signature doesn't let it keep,
 is replaced by its definition in the items after it, so the sealed module
 mentions no type it doesn't bind. A module still evaluating leaves the
-ascription stuck. `ModVal` items compare equal to the literal binding they
+ascription stuck, and of two ascriptions the inner is done first.
+
+A hidden type is unknown at run time: elaboration writes it as `?`
+(`Typ.erase_hidden`), and `type T` as `type T = ?`. So a value of the wrong
+type, which can only come from one of unknown type, is not caught at `A.T`. It
+is caught by the module: where a signature hides types, the module is cast
+twice, to the signature with the module's own definitions, then to the hiding
+one. The first cast checks what `A.next` is given and gives, the second hides
+it. A member whose declared type has a `?` keeps that type beside its value
+(`ModVal(x, v : ty)`), so that a sealed module, printed and checked again,
+shows no more than it did. `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized
 name.
 Two module values compare under `==` and `!=` member by name
@@ -364,12 +433,13 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/term/ClosedSig.re`, `.rei` | Closed signature items, abstract                                  |
 | `src/language/term/Mod.re`              | Mod term utilities and evaluated-binding helpers                   |
 | `src/language/term/MPat.re`             | MPat term utilities                                                |
-| `src/language/term/Typ.re`              | `resolved_items`, `to_member_refs`, Sig meet and normalization, `path_sig`, `leave_scope`, `fun_in` |
+| `src/language/term/Typ.re`              | `resolved_items`, `to_member_refs`, Sig meet and normalization, `path_sig`, `leave_scope`, `hidden_path`, `coerce`, `erase_hidden`, `fun_in` |
 | `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
-| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
+| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing members |
+| `src/language/statics/ModuleNames.re`   | Which module a name stands for                                     |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
-| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
+| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `TypAbstractMemberOfSignature`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |
 | `src/language/dynamics/transition/Ascriptions.re` | Sealing a module value to a signature                    |
 | `src/language/dynamics/stepper/EvalCtx.re` | `ModuleItem`, `ModuleVal` evaluation contexts                   |
@@ -385,4 +455,5 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | -------------------------------------------- | --------------------------------------------- |
 | `hazel-programs/docs/reference/modules.hz`   | The Modules doc slide (construction, type access) |
 | `hazel-programs/docs/reference/module-signatures.hz` | The Module Signatures slide (signatures, signature errors) |
+| `hazel-programs/docs/reference/module-sealing.hz` | The Sealing and Hidden Types slide |
 | `src/web/app/explainthis/data/Sig*.re`, `Mod*.re`, `DotTyp.re`, `DotExp.re`, `LabelTerm.re` | Explain-this content: items, paths, member access and member labels |

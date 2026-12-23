@@ -554,6 +554,18 @@ let current_term =
   | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
       when defs_exclude_bodies =>
     current_tile(z)
+  /* Mod/Sig analog: a member `;`'s term is the whole module or signature
+     body (a whole-program shard walk); `in`-less defs are item-local, so
+     need no guard */
+  | Tile(t)
+      when
+        defs_exclude_bodies
+        && Tile.label(t) == [";"]
+        && (
+          Sort.equal(Tile.mold(t).out, Sort.Mod)
+          || Sort.equal(Tile.mold(t).out, Sort.Sig)
+        ) =>
+    current_tile(z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
   | _ =>
@@ -647,16 +659,23 @@ let indicated_token = (z: t) =>
   | _ => None
   };
 
+/* [id]'s parent term, by statics */
+let parent_id = (id: Id.t, info_map: Language.Statics.Map.t): option(Id.t) =>
+  Option.bind(
+    Language.Statics.Map.lookup(id, info_map),
+    ~f=Language.Info.parent_id_of,
+  );
+
 /* See `parent_of_indicated` */
 let def_body_indicated =
     (z: t, info_map: Language.Statics.Map.t): option(Id.t) => {
   let* id = Indicated.index(z);
-  let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
+  let* parent_id = parent_id(id, info_map);
   let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
   switch (ci_parent) {
   | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
     let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
+    Id.equal(id, body_id) ? Some(body_id) : None;
   | _ => None
   };
 };
@@ -686,8 +705,7 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
   };
   let parent_cls = (z: t, info_map) => {
     let* id = Indicated.index(z);
-    let* parent_id =
-      Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
+    let* parent_id = parent_id(id, info_map);
     let+ parent_statics = Language.Statics.Map.lookup(parent_id, info_map);
     Language.Statics.Info.cls_of(parent_statics);
   };
@@ -701,7 +719,7 @@ let parent_term_id = (z: t, info_map) => {
   let* base_id = Indicated.index(z);
   switch (parent_is_rule(z, info_map)) {
   | Some(id) => Some(id)
-  | None => Language.Statics.Map.ancestors_of(base_id, info_map) |> List.hd
+  | None => parent_id(base_id, info_map)
   };
 };
 
@@ -719,7 +737,7 @@ let is_def_body = (from_id, parent_id, info_map) =>
         _,
       }),
     ) =>
-    Language.IdTagged.rep_id(body) == from_id
+    Id.equal(Language.IdTagged.rep_id(body), from_id)
   | _ => false
   };
 
@@ -810,8 +828,7 @@ let select_enclosing_term =
           z'.selection.content == sel
         );
       if (sel_matches) {
-        let* info = Id.Map.find(info_map, root_id);
-        let* parent_id = Language.Info.ancestors_of(info) |> List.hd;
+        let* parent_id = parent_id(root_id, info_map);
         escalate_from_term(root_id, parent_id, z0, term_data, info_map);
       } else {
         /* Selection is partial or matches only def header:

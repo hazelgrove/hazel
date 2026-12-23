@@ -6,6 +6,10 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.VarMap.t_(list(entry));
 let empty: t;
+let to_list: t => list((Var.t, list(entry)));
+let lookup: (t, Var.t) => option(list(entry));
+let names: t => list(Var.t);
+let filter_names: (Var.t => bool, t) => t;
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;
 let singleton: (string, Util.Id.t, Typ.t) => t;

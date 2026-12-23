@@ -12,7 +12,7 @@ let tydi_suggest = (code: string): option(string) => {
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let ci = Indicated.ci_for_completion(z, info_map);
-  let* z = TyDi.set_buffer(~ci, z);
+  let* z = TyDi.set_buffer(~root=Exp, ~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
 
@@ -487,6 +487,12 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_test(
+      ~name="Qualified type: abstract type member completes",
+      ~code=
+        "module M : { type Thing; let x : Thing } = { type Thing = Int; let x = 1 } in let y : M.Th¦",
+      ~expect=Some("ing"),
+    ),
+    tydi_test(
       ~name="Qualified type: value members are not type members",
       ~code="module M = { type T = Int; let xylo = 1 } in let y : M.xy¦",
       ~expect=None,
@@ -636,6 +642,13 @@ let qualified_tests = (
       ~code="module Mm = {let val = 1} in let n : Int = Mm¦",
       ~expect=Some(".val"),
     ),
+    /* Suggestions are sorted, so a leaked `aaa` would win over `val` */
+    tydi_test(
+      ~name="Qualified: sealed-away member is not suggested",
+      ~code=
+        "module Mm : {let val : Int} = {let val = 1; let aaa = 2} in let n : Int = Mm¦",
+      ~expect=Some(".val"),
+    ),
     /* Module name that shadows a builtin type alias should not
      * cause the module itself to be suggested as an operand */
     tydi_test(
@@ -743,8 +756,13 @@ let prefix_pruning_is_exact = code => {
            String.is_prefix(content, ~prefix=tok)
          )
       |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    let all = kept(TyDi.suggest(~root=Exp, ci, z));
+    check(
+      list(string),
+      code,
+      all,
+      kept(TyDi.suggest(~root=Exp, ~prefix=tok, ci, z)),
+    );
     all;
   | _ => fail("no completion point in " ++ code)
   };
@@ -801,7 +819,7 @@ let completion_at = (code: string): (list(string), Ctx.t) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) => (
-      TyDi.suggest(ci, z)
+      TyDi.suggest(~root=Exp, ci, z)
       |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )

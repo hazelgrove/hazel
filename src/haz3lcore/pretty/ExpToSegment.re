@@ -3426,6 +3426,20 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
                  @ mpat_to_seg(~settings, mp),
                ),
              )
+           | SigTypeAbstract(tp) =>
+             let+ tp = tpat_to_pretty(~settings, tp);
+             wrap_item(
+               item,
+               [
+                 mk_form(
+                   ~sort=Sort.Sig,
+                   SigTypeAbstract,
+                   item |> Sig.rep_id,
+                   [],
+                 ),
+               ]
+               @ tp,
+             );
            | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
            | Invalid(s) =>
              p_just(
@@ -3538,7 +3552,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
                 | [] => []
                 }
               )
-              |> PadIds.pad_ids(List.length(rest)),
+              |> PadIds.pad_ids(~base=app_id, List.length(rest)),
               rest,
               ~f=(comma_id, param) =>
               [mk_form(Comma, comma_id, [])] @ param
@@ -3648,6 +3662,12 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
+  | SigTypeAbstract(tp) =>
+    let+ tp = tpat_to_pretty(~settings, tp);
+    wrap_item(
+      item,
+      [mk_form(SigTypeAbstract, item |> Sig.rep_id, [])] @ tp,
+    );
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(

@@ -30,7 +30,7 @@ let run_agent_action = (code: string, a: Action.Structural.t) => {
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     ~root=Exp,
     Structural(a),
     {
@@ -160,7 +160,7 @@ let apply_chain_render =
         Perform.go(
           ~settings=CoreSettings.on,
           ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
+          ~syntax=CachedSyntax.init(~root=Exp, z),
           Structural(a),
           {
             zipper: z,
@@ -1552,7 +1552,7 @@ let high_level_node_map_tests = (
           bool,
           "bare duplicate path is ambiguous",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "n") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "n")),
         );
         let id_n1 = HighLevelNodeMap.path_to_id(node_map, "n#1");
         let node = HighLevelNodeMap.find(node_map, id_n1);
@@ -1602,7 +1602,9 @@ let high_level_node_map_tests = (
           bool,
           "missing path returns None",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "nonexistent") == None,
+          Option.is_none(
+            HighLevelNodeMap.path_to_id_opt(node_map, "nonexistent"),
+          ),
         );
       },
     ),
@@ -1615,7 +1617,7 @@ let high_level_node_map_tests = (
           bool,
           "valid path returns Some",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "a") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "a")),
         );
       },
     ),
@@ -1655,7 +1657,7 @@ let high_level_node_map_tests = (
           bool,
           "top-level parent is None",
           true,
-          HighLevelNodeMap.parent_of(node_map, node_a) == None,
+          Option.is_none(HighLevelNodeMap.parent_of(node_map, node_a)),
         );
       },
     ),
@@ -1712,7 +1714,9 @@ let high_level_node_map_tests = (
           bool,
           "double/t absent for body-nested sibling chain",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "double/t") == None,
+          Option.is_none(
+            HighLevelNodeMap.path_to_id_opt(node_map, "double/t"),
+          ),
         );
       },
     ),
@@ -1729,7 +1733,7 @@ let high_level_node_map_tests = (
           bool,
           "bare t not in map when def-nested",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "t") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "t")),
         );
         let id_nt = HighLevelNodeMap.path_to_id(node_map, "double/t");
         check(
@@ -1761,13 +1765,15 @@ let high_level_node_map_tests = (
           bool,
           "initial_board is in node map",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "initial_board") != None,
+          Option.is_some(
+            HighLevelNodeMap.path_to_id_opt(node_map, "initial_board"),
+          ),
         );
         check(
           bool,
           "Board is also in node map",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "Board") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "Board")),
         );
       },
     ),
@@ -1799,7 +1805,7 @@ let high_level_node_map_tests = (
           bool,
           "no bindings => None",
           true,
-          HighLevelNodeMap.build(z, info_map) == None,
+          Option.is_none(HighLevelNodeMap.build(z, info_map)),
         );
       },
     ),
@@ -2579,7 +2585,7 @@ let sequential_operations_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Definition, "b", "a + 1")),
             {
@@ -2601,6 +2607,51 @@ let sequential_operations_tests = (
         };
       },
     ),
+    /* Scratch's per-item statics stand in for the tool's initial pass */
+    test_case(
+      "an edit on a compositional editor's statics",
+      `Quick,
+      () => {
+        let z = mk_zipper("let a = 1 in let b = 2 in a + b");
+        let statics =
+          CachedStatics.init_compositional(
+            ~settings=CoreSettings.on,
+            ~stitch=Fn.id,
+            ~root=Exp,
+            z,
+          );
+        check(
+          bool,
+          "the tool path finds them",
+          true,
+          Option.is_some(
+            CachedStatics.for_zipper(~settings=CoreSettings.on, z, statics),
+          ),
+        );
+        switch (
+          Perform.go(
+            ~settings=CoreSettings.on,
+            ~statics,
+            ~syntax=CachedSyntax.init(~root=Exp, z),
+            ~root=Exp,
+            Structural(Update(Definition, "b", "a + 1")),
+            {
+              zipper: z,
+              col_target: None,
+            },
+          )
+        ) {
+        | Ok(z) =>
+          check_rendered(
+            "after update",
+            "let a = 1 in let b = a + 1 in a + b",
+            render_zipper(z),
+          )
+        | Error(err) =>
+          Alcotest.fail("Update failed: " ++ Action.Failure.show(err))
+        };
+      },
+    ),
     test_case(
       "update_definition then update_body",
       `Quick,
@@ -2618,7 +2669,7 @@ let sequential_operations_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Body, "b", "a * b")),
             {
@@ -2820,7 +2871,7 @@ let blast_amount(i: Item): Int =
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Insert(Before, "c", "let d = a * 2 in")),
             {
@@ -2862,7 +2913,7 @@ let blast_amount(i: Item): Int =
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
+            ~syntax=CachedSyntax.init(~root=Exp, z),
             ~root=Exp,
             Structural(Update(Definition, "x", "100")),
             {
@@ -3247,7 +3298,7 @@ let agent_context_tests = (
           bool,
           "path M resolves",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "M") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "M")),
         );
       },
     ),
@@ -3681,7 +3732,7 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
@@ -3713,7 +3764,7 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()
@@ -3809,7 +3860,7 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "v")) {
           | None => Alcotest.fail("expected path v")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
@@ -3835,7 +3886,7 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "rows")) {
           | None => Alcotest.fail("expected path rows")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()
@@ -3911,7 +3962,7 @@ let ascribed_binding_tests = (
           bool,
           "x present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "x") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "x")),
         );
       },
     ),
@@ -3924,13 +3975,13 @@ let ascribed_binding_tests = (
           bool,
           "x present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "x") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "x")),
         );
         check(
           bool,
           "T present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "T") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "T")),
         );
       },
     ),
@@ -3946,7 +3997,7 @@ let ascribed_binding_tests = (
           bool,
           "x present at end of type chain",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "x") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "x")),
         );
       },
     ),
@@ -3960,13 +4011,15 @@ let ascribed_binding_tests = (
           bool,
           "outer/inner present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "outer/inner") != None,
+          Option.is_some(
+            HighLevelNodeMap.path_to_id_opt(node_map, "outer/inner"),
+          ),
         );
         check(
           bool,
           "bare inner not ambiguously at top level",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "inner") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "inner")),
         );
       },
     ),
@@ -4148,37 +4201,43 @@ let ascribed_binding_tests = (
           bool,
           "Color present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "Color") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "Color")),
         );
         check(
           bool,
           "PieceType present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "PieceType") != None,
+          Option.is_some(
+            HighLevelNodeMap.path_to_id_opt(node_map, "PieceType"),
+          ),
         );
         check(
           bool,
           "Piece present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "Piece") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "Piece")),
         );
         check(
           bool,
           "Square present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "Square") != None,
+          Option.is_some(
+            HighLevelNodeMap.path_to_id_opt(node_map, "Square"),
+          ),
         );
         check(
           bool,
           "Board present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "Board") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "Board")),
         );
         check(
           bool,
           "initial_board present",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "initial_board") != None,
+          Option.is_some(
+            HighLevelNodeMap.path_to_id_opt(node_map, "initial_board"),
+          ),
         );
       },
     ),
@@ -4219,7 +4278,7 @@ let ascribed_binding_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(old_z),
+            ~syntax=CachedSyntax.init(~root=Exp, old_z),
             Structural(Delete(BindingClause, "Piece")),
             {
               zipper: old_z,
@@ -4231,7 +4290,7 @@ let ascribed_binding_tests = (
         | Error(e) =>
           Alcotest.fail("Delete itself failed: " ++ Action.Failure.show(e))
         | Ok(new_z) =>
-          let syntax = CachedSyntax.init(old_z);
+          let syntax = CachedSyntax.init(~root=Exp, old_z);
           let diff =
             CompositionGo.Local.get_diff(
               old_z,
@@ -4239,7 +4298,7 @@ let ascribed_binding_tests = (
               Delete(BindingClause, "Piece"),
               mk_statics,
               ~old_syntax=syntax,
-              ~new_syntax=CachedSyntax.init(new_z),
+              ~new_syntax=CachedSyntax.init(~root=Exp, new_z),
             );
           switch (diff) {
           | None => Alcotest.fail("get_diff returned None unexpectedly")
@@ -4248,7 +4307,7 @@ let ascribed_binding_tests = (
               bool,
               "new_segment is None for BindingClause delete",
               true,
-              new_seg == None,
+              Option.is_none(new_seg),
             )
           };
         };
@@ -4266,7 +4325,7 @@ let ascribed_binding_tests = (
           Perform.go(
             ~settings=CoreSettings.on,
             ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(old_z),
+            ~syntax=CachedSyntax.init(~root=Exp, old_z),
             Structural(Delete(BindingClause, "Piece")),
             {
               zipper: old_z,
@@ -4278,7 +4337,7 @@ let ascribed_binding_tests = (
         | Error(e) =>
           Alcotest.fail("Delete itself failed: " ++ Action.Failure.show(e))
         | Ok(new_z) =>
-          let syntax = CachedSyntax.init(old_z);
+          let syntax = CachedSyntax.init(~root=Exp, old_z);
           /* Before fix, this raised:
                Failure "Path \"Piece\" not found in node map ..."
              Now should return Some((old, None)). */
@@ -4289,9 +4348,14 @@ let ascribed_binding_tests = (
               Delete(BindingClause, "Piece"),
               mk_statics,
               ~old_syntax=syntax,
-              ~new_syntax=CachedSyntax.init(new_z),
+              ~new_syntax=CachedSyntax.init(~root=Exp, new_z),
             );
-          check(bool, "diff computation did not raise", true, diff != None);
+          check(
+            bool,
+            "diff computation did not raise",
+            true,
+            Option.is_some(diff),
+          );
         };
       },
     ),
@@ -4330,7 +4394,7 @@ fib(10)|};
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "fib")) {
           | None => Alcotest.fail("expected path fib to resolve")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             let info_map2 = mk_statics(z2);
             check(
@@ -4502,12 +4566,12 @@ let rename_and_path_safety_tests = (
           bool,
           "bare shadowed path is None",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "x") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "x")),
         );
         let id1 = HighLevelNodeMap.path_to_id_opt(node_map, "x#1");
         let id2 = HighLevelNodeMap.path_to_id_opt(node_map, "x#2");
-        check(bool, "x#1 resolves", true, id1 != None);
-        check(bool, "x#2 resolves", true, id2 != None);
+        check(bool, "x#1 resolves", true, Option.is_some(id1));
+        check(bool, "x#2 resolves", true, Option.is_some(id2));
         check(bool, "x#1 and x#2 differ", true, id1 != id2);
         switch (id1, id2) {
         | (Some(id1), Some(id2)) =>
@@ -4529,7 +4593,7 @@ let rename_and_path_safety_tests = (
           bool,
           "out-of-range occurrence is None",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "x#3") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "x#3")),
         );
       },
     ),
@@ -4571,7 +4635,7 @@ let rename_and_path_safety_tests = (
           bool,
           "unique path resolves",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "b") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "b")),
         );
       },
     ),
@@ -4778,21 +4842,21 @@ let fn_sugar_tests = (
           bool,
           "one-param path",
           true,
-          HighLevelNodeMap.path_to_id_opt(nm1, "inc") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(nm1, "inc")),
         );
         let nm0 = build_node_map("let f() = 3 in f()");
         check(
           bool,
           "zero-param path",
           true,
-          HighLevelNodeMap.path_to_id_opt(nm0, "f") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(nm0, "f")),
         );
         let nm_asc = build_node_map("let g(x): Int = x in g(1)");
         check(
           bool,
           "return-annotated path",
           true,
-          HighLevelNodeMap.path_to_id_opt(nm_asc, "g") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(nm_asc, "g")),
         );
       },
     ),
@@ -4805,19 +4869,19 @@ let fn_sugar_tests = (
           bool,
           "bare shared name is None",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "f") == None,
+          Option.is_none(HighLevelNodeMap.path_to_id_opt(node_map, "f")),
         );
         check(
           bool,
           "f#1 resolves",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "f#1") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "f#1")),
         );
         check(
           bool,
           "f#2 resolves",
           true,
-          HighLevelNodeMap.path_to_id_opt(node_map, "f#2") != None,
+          Option.is_some(HighLevelNodeMap.path_to_id_opt(node_map, "f#2")),
         );
         expect_failure_mentioning(
           "let f(x) = x in let f = 1 in f",
@@ -4994,7 +5058,7 @@ let fn_sugar_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "f")) {
           | None => Alcotest.fail("expected path f")
           | Some(id) =>
-            let syntax = CachedSyntax.init(z);
+            let syntax = CachedSyntax.init(~root=Exp, z);
             let z2 = ProbePerform.add_manual(~syntax, id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Manual(_) => ()

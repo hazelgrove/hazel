@@ -216,7 +216,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
-        List.exists(ctx.entries, ~f=entry =>
+        List.exists(Ctx.entries(ctx), ~f=entry =>
           switch (entry) {
           | TVarEntry({ name: x, _ }) =>
             String.equal(TyVar.written(x), name)
@@ -407,7 +407,7 @@ let module_path_links =
       check(int, "two distinct source bindings", 2, List.length(roots));
       let error = find(all, ~f=info => !List.is_empty(Info.marks_of(info)));
       let inner =
-        List.find_map(Info.ctx_of(error).entries, ~f=entry =>
+        List.find_map(Ctx.entries(Info.ctx_of(error)), ~f=entry =>
           switch (entry) {
           | VarEntry({ name, id, _ })
               when String.equal(TyVar.written(name), "M") =>
@@ -452,16 +452,16 @@ let tests = (
   "CursorInspector",
   [module_path_links, module_member_views, ...module_diagnostic_tests]
   @ [
-    /* A member mismatch beside missing or extra members reads as
+    /* A member mismatch beside missing members reads as
        ErrorPrint has it, joined by "; " (#2493/F37). */
     test_case(
-      "a module's missing and extra members read as one message",
+      "a module's members and member mismatch read as one message",
       `Quick,
       () => {
         let module_info =
           find(
             infos(
-              "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+              "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
             ),
             ~f=info =>
             switch (info) {
@@ -479,37 +479,6 @@ let tests = (
               (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
               true,
               String.is_substring(shown^, ~substring="signature: y ;")
-              && String.is_substring(shown^, ~substring="does not declare: z"),
-            );
-          },
-        );
-      },
-    ),
-    test_case(
-      "a module's members and member mismatch read as one message",
-      `Quick,
-      () => {
-        let module_info =
-          find(
-            infos(
-              "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
-            ),
-            ~f=info =>
-            switch (info) {
-            | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
-            | _ => false
-            }
-          );
-        List.iter(
-          [false, true],
-          ~f=sidebar => {
-            let shown = ref("");
-            ignore(inspect(~sidebar, ~text_out=shown, module_info));
-            check(
-              bool,
-              (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
-              true,
-              String.is_substring(shown^, ~substring="does not declare: z ;")
               && String.is_substring(
                    shown^,
                    ~substring="inconsistent with expected type",
@@ -1095,7 +1064,7 @@ let tests = (
           | Some(z) => z
           | None => fail("failed to parse M.L(Int) program")
           };
-        let syntax = CachedSyntax.init(z0);
+        let syntax = CachedSyntax.init(~root=Exp, z0);
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);

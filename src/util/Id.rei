@@ -59,6 +59,7 @@ module Set: {
   let is_subset: (t, ~of_: t) => bool;
   let is_empty: t => bool;
   let to_list: t => list(Key.t);
+  let union: (t, t) => t;
 };
 
 module Map: {

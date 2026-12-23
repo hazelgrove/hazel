@@ -295,7 +295,11 @@ let start = default_model => {
       () => {
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
-          JsUtil.scroll_cursor_into_view_if_needed();
+          /* before FloatingElement.update_all below: a cold reveal scrolls
+             in its AfterLayout read, and a pass runs reads in the order
+             they were scheduled, so floating menus read their rects after
+             the scroll, not one frame stale */
+          CaretReveal.reveal();
         } else {
           ();
         };
@@ -330,8 +334,9 @@ let start = default_model => {
         ProbeStagger.update(~font_metrics);
         ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
-        /* Update floating elements (probe menus) to viewport coordinates,
-           once what they hang from has its place */
+        /* Update floating elements (probe menus) to viewport coordinates.
+           Last, so that they read where what they hang from is after what
+           is above has scrolled (CaretReveal, SampleAnchor) */
         FloatingElement.setup_scroll_listener();
         FloatingElement.update_all();
         seed_visible_rows(model, ~dispatch=a =>

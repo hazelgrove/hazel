@@ -58,9 +58,23 @@ module CodeScroll: {
       zero if it already is. */
   let reveal_delta:
     (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
+  /** Scrolls the code scroller by that much. */
+  let reveal:
+    (
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
+      ~el_left: float,
+      ~el_right: float
+    ) =>
+    unit;
 };
 let caret_in_view: unit => bool;
-let scroll_cursor_into_view_if_needed: unit => unit;
+let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
+let find_scroll_container_cached:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+  option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let by_class:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));
 let main_scroll_top: unit => float;
 let set_main_scroll_top: float => unit;
 /** `when_browser_ready(boot)` hands `boot` to the browser check in

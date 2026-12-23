@@ -53,6 +53,40 @@ let text_of = (model: History.Model.t): string =>
   |> Haz3lcore.Zipper.zip
   |> Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* the current scratchpad's statics, and the model with every code slide's
+   statics set to [statics] (as after the typing debounce analyzes) */
+let statics_of = (model: History.Model.t): Haz3lcore.CachedStatics.t =>
+  Page.Update.get_editor(model.current).statics;
+let syntax_of = (model: History.Model.t): Haz3lcore.CachedSyntax.t =>
+  Page.Update.get_editor(model.current).editor.syntax;
+let with_statics =
+    (statics: Haz3lcore.CachedStatics.t, model: History.Model.t)
+    : History.Model.t => {
+  let set = (_, code: ScratchMode.Scratchpad.code) => {
+    ...code,
+    editor: {
+      ...code.editor,
+      editor: {
+        ...code.editor.editor,
+        statics,
+      },
+    },
+  };
+  switch (model.current.editors) {
+  | Scratch(sm) => {
+      ...model,
+      current: {
+        ...model.current,
+        editors: Scratch(ScratchMode.Model.map_code(set, sm)),
+      },
+    }
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => fail("the undo model starts in Scratch mode")
+  };
+};
+
 let undo_len = (model: History.Model.t) => List.length(model.undo_stack);
 let redo_len = (model: History.Model.t) => List.length(model.redo_stack);
 
@@ -158,12 +192,7 @@ let tests = (
         check(int, "edit pushed one undo entry", 1, undo_len(m1));
         let m2 = apply(m1, undo);
         check(string, "undo restores original text", t0, text_of(m2));
-        check(
-          bool,
-          "undo restores the exact pre-edit model",
-          true,
-          phys_equal(m2.current, m0.current),
-        );
+        /* compacted snapshots: text, not physical identity, is the contract */
         check(int, "undo stack is empty again", 0, undo_len(m2));
         check(int, "undone edit moved to redo stack", 1, redo_len(m2));
       },
@@ -199,6 +228,58 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo show the live statics and keep the live parse caches",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        /* a physically distinct statics, standing in for an analysis */
+        let analyzed = {
+          ...Haz3lcore.CachedStatics.empty,
+          warning_ids: [Haz3lcore.Id.mk()],
+        };
+        let m1 = apply(m0, insert("1")) |> with_statics(analyzed);
+        let m2 = apply(m1, undo);
+        check(
+          bool,
+          "the undone program shows the live statics until analyzed",
+          true,
+          phys_equal(statics_of(m2), analyzed),
+        );
+        check(
+          bool,
+          "the undone program parses with the live editor's cache",
+          true,
+          phys_equal(syntax_of(m2).t_cache, syntax_of(m1).t_cache),
+        );
+        check(
+          bool,
+          "the undone program measures with the live editor's cache",
+          true,
+          phys_equal(syntax_of(m2).m_cache, syntax_of(m1).m_cache),
+        );
+        switch (m2.redo_stack) {
+        | [{ model: snapshot, _ }, ..._] =>
+          check(
+            bool,
+            "the redo snapshot drops its statics (History.compact)",
+            true,
+            phys_equal(
+              Page.Update.get_editor(snapshot.state).statics,
+              Haz3lcore.CachedStatics.empty,
+            ),
+          )
+        | [] => fail("undo left no redo entry")
+        };
+        let m3 = apply(m2, redo);
+        check(
+          bool,
+          "the redone program shows the live statics until analyzed",
+          true,
+          phys_equal(statics_of(m3), analyzed),
+        );
+      },
+    ),
+    test_case(
       "undo with no history is rejected and changes nothing",
       `Quick,
       () => {
@@ -219,12 +300,6 @@ let tests = (
         let m2 = apply(m1, undo);
         let m3 = apply(m2, redo);
         check(string, "redo restores the edited text", t1, text_of(m3));
-        check(
-          bool,
-          "redo restores the exact post-edit model",
-          true,
-          phys_equal(m3.current, m1.current),
-        );
         check(int, "redo moved the entry back to undo", 1, undo_len(m3));
         check(int, "redo stack is empty again", 0, redo_len(m3));
         switch (apply(m3, redo)) {
@@ -426,6 +501,73 @@ let tests = (
           "undo reset the range",
           true,
           Option.is_none(m3.current.globals.visible_rows),
+        );
+      },
+    ),
+    test_case(
+      "carry over pairs slides that share a name in order",
+      `Quick,
+      () => {
+        /* share links can add a slide whose name is taken
+           (ScratchMode.integrate_share): the second slide of a name takes
+           the second live slide's statics, not the first's */
+        let sm =
+          switch (mk_model().current.editors) {
+          | Scratch(sm) => sm
+          | Documentation(_)
+          | Tutorial(_)
+          | Exercises(_)
+          | Config(_) => fail("the undo model starts in Scratch mode")
+          };
+        let errors = n => List.init(n, ~f=_ => Haz3lcore.Id.mk());
+        let slide = n => {
+          let sp =
+            List.nth_exn(
+              ScratchMode.Model.map_code(
+                (_, code: ScratchMode.Scratchpad.code) =>
+                  {
+                    ...code,
+                    editor: {
+                      ...code.editor,
+                      editor: {
+                        ...code.editor.editor,
+                        statics: {
+                          ...Haz3lcore.CachedStatics.empty,
+                          error_ids: errors(n),
+                        },
+                      },
+                    },
+                  },
+                sm,
+              ).
+                scratchpads,
+              sm.current,
+            );
+          {
+            ...sp,
+            name: "dup",
+          };
+        };
+        let model = (slides): ScratchMode.Model.t => {
+          current: 0,
+          scratchpads: slides,
+        };
+        let carried =
+          ScratchMode.Model.with_caches_of(
+            ~from=model([slide(1), slide(2)]),
+            model([slide(0), slide(0)]),
+          );
+        let error_count = (sp: ScratchMode.Scratchpad.t) =>
+          switch (sp.kind) {
+          | Code({ editor, _ }) =>
+            List.length(editor.editor.statics.error_ids)
+          | Drv(_) => fail("a code slide")
+          };
+        check(
+          list(int),
+          "each slide of the name keeps its own live statics",
+          [1, 2],
+          List.map(~f=error_count, carried.scratchpads),
         );
       },
     ),

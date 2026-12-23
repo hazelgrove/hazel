@@ -1,3 +1,5 @@
+/* a snapshot without its editors' caches and derived maps */
+let compact: Page.Model.t => Page.Model.t;
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;

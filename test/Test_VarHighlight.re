@@ -355,11 +355,13 @@ let find_ctr_refs =
   );
 
 /* Find the InfoTyp entry for a constructor definition (Var with
-   ConstructorExpected or VariantExpected) */
+   ConstructorExpected or VariantExpected), by the definition's own id: one that
+   takes an argument has an entry for each of its ids, in an order that varies
+   with how many ids earlier tests minted. */
 let find_ctr_def =
     (info_map: Statics.Map.t, name: string): option((Id.t, Info.t)) =>
   Id.Map.fold(
-    info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+    info_map, ~init=None, ~f=(~key as _, ~data as info: Info.t, acc) =>
     switch (acc) {
     | Some(_) => acc
     | None =>
@@ -370,7 +372,7 @@ let find_ctr_def =
           _,
         })
           when String.equal(TyVar.written(n), name) =>
-        Some((id, info))
+        Some((Info.id_of(info), info))
       | _ => None
       }
     }

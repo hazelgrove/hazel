@@ -52,7 +52,7 @@ module Local = {
           Select.term(
             ~defs_exclude_bodies=false,
             ~case_rules=false,
-            CachedSyntax.init(z).term_data,
+            CachedSyntax.init(~root, z).term_data,
             id,
             z,
           )
@@ -60,7 +60,7 @@ module Local = {
         | Some(z') =>
           switch (
             ProjectorPerform.go(
-              CachedSyntax.init(z').term_data,
+              CachedSyntax.init(~root, z').term_data,
               SetIndicated(Specific(Fold)),
               z',
               [],
@@ -100,7 +100,12 @@ module Local = {
         List.filter_map(
           ~f=
             id =>
-              if (!is_term_folded(CachedSyntax.init(z).term_data, id, z)) {
+              if (!
+                    is_term_folded(
+                      CachedSyntax.init(~root, z).term_data,
+                      id,
+                      z,
+                    )) {
                 Some(id);
               } else {
                 None;

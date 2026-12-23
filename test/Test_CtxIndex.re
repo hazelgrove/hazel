@@ -2,9 +2,9 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Ctx's lookups by name answer from an index once a scan reaches the builtin
-   tail. They must answer exactly as the plain
-   scan does: the same entry, not merely an equal one. */
+/* Ctx's look-ups answer from an index once a scan reaches the builtin tail.
+   They must answer exactly as the plain scan does: the same entry, not
+   merely an equal one. */
 
 let scan_tvar = (ctx: Ctx.t, name) =>
   List.find_map(
@@ -12,7 +12,7 @@ let scan_tvar = (ctx: Ctx.t, name) =>
       fun
       | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_var = (ctx: Ctx.t, name) =>
@@ -22,18 +22,7 @@ let scan_var = (ctx: Ctx.t, name) =>
       | Ctx.VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
         Some(v)
       | _ => None,
-    ctx.entries,
-  );
-
-let scan_ctr = (ctx: Ctx.t, name) =>
-  List.find_map(
-    ~f=
-      fun
-      | Ctx.ConstructorEntry(v)
-          when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
-      | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let scan_ctrs = (ctx: Ctx.t, name) =>
@@ -43,9 +32,35 @@ let scan_ctrs = (ctx: Ctx.t, name) =>
       | Ctx.ConstructorEntry(v)
           when String.equal(TyVar.written(v.name), name) =>
         Some(v)
-      /* Only a constructor entry declares a constructor. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
+  );
+
+/* The newest value or constructor written so, by its site. */
+let scan_var_or_ctr = (ctx: Ctx.t, name) =>
+  List.find_map(
+    ~f=
+      fun
+      | Ctx.ConstructorEntry(v)
+      | VarEntry(v) when String.equal(TyVar.written(v.name), name) =>
+        Some(v)
+      | _ => None,
+    Ctx.entries(ctx),
+  );
+
+/* The newest type, and the newest type or value, of that name in the
+   program, by the name each is bound as. A program's binder has the name it
+   is written with. */
+let scan_in_term = (~values, ctx: Ctx.t, name) =>
+  List.find_map(
+    ~f=
+      fun
+      | Ctx.TVarEntry(v) when String.equal(TyVar.written(v.in_term), name) =>
+        Some(v.name)
+      | VarEntry(v) when values && String.equal(TyVar.written(v.name), name) =>
+        Some(v.name)
+      | _ => None,
+    Ctx.entries(ctx),
   );
 
 /* The first type variable for which [f] holds. */
@@ -56,7 +71,7 @@ let scan_tvar_entry = (ctx: Ctx.t, f): option(Ctx.tvar_entry) =>
       | Ctx.TVarEntry(v) when f(v) => Some(v)
       /* Only this entry is of a type variable. */
       | _ => None,
-    ctx.entries,
+    Ctx.entries(ctx),
   );
 
 let same = (a, b) =>
@@ -78,7 +93,7 @@ let entry_name: Ctx.entry => string =
 let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
   List.map(written, ~f=TyVar.of_written)
   @ List.filter_map(
-      ctx.entries,
+      Ctx.entries(ctx),
       ~f=
         fun
         | TVarEntry({ name, _ }) => Some(name)
@@ -122,36 +137,34 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
       (i, ctx: Ctx.t) => {
         let names =
           ["NoSuchName", "no_such_name", "T", "Html", "HTML", "Int"]
-          @ List.map(ctx.entries, ~f=entry_name)
+          @ List.map(Ctx.entries(ctx), ~f=entry_name)
           |> List.dedup_and_sort(~compare=String.compare);
         List.iter(
           ~f=
             name => {
               incr(checked);
+              let ctrs = scan_ctrs(ctx, name);
               let x = TyVar.of_written(name);
-              /* A term calls a binder by what it is written as, whatever its
-                 site. A renaming is never written. */
-              let called =
-                scan_tvar_entry(ctx, v =>
-                  String.equal(TyVar.written(v.in_term), name)
-                  && (
-                    Option.is_some(TyVar.as_written(v.in_term))
-                    || Option.is_some(TyVar.site(v.in_term))
-                  )
-                );
+              let in_term = scan_in_term(~values=false, ctx, name);
+              let root = scan_in_term(~values=true, ctx, name);
               let ok =
-                Option.equal(
-                  TyVar.equal,
-                  Ctx.lookup_in_term(ctx, x),
-                  Option.map(called, ~f=v => v.name),
-                )
-                && List.equal(
-                     phys_equal,
-                     Ctx.lookup_ctrs(ctx, name),
-                     scan_ctrs(ctx, name),
+                same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
+                && same(Ctx.lookup_ctr(ctx, name), List.hd(ctrs))
+                && List.equal(phys_equal, Ctx.lookup_ctrs(ctx, name), ctrs)
+                && same(
+                     Ctx.newest_var_or_ctr(ctx, name)
+                     |> Option.map(
+                          ~f=
+                            fun
+                            | `Var(v)
+                            | `Ctr(v) => v,
+                        ),
+                     scan_var_or_ctr(ctx, name),
                    )
-                && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
-                && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
+                && same(Ctx.lookup_in_term(ctx, x), in_term)
+                && same(Ctx.newest_type_written(ctx, name), in_term)
+                && same(Ctx.lookup_root_in_term(ctx, x), root)
+                && same(Ctx.newest_type_or_value_written(ctx, name), root);
               if (!ok) {
                 fail(Printf.sprintf("%s: ctx %d, name %s", what, i, name));
               };

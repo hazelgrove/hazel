@@ -135,6 +135,10 @@ let ctx_of: t => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 let ancestors_of: t => ancestors;
+
+/* All of an info's ancestors: per-item statics records them up to the item's
+   root, and [info_map] has that root's. */
+let ancestors: (~info_map: Id.Map.t(t), t) => ancestors;
 let parent_id_of: t => option(Util.Id.t);
 let id_of: t => Util.Id.t;
 let marks_of: t => list(Mark.t);

@@ -14,6 +14,9 @@ module Model: {
     Editors.Model.t => option(TutorialReferencePanel.context);
   let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
 };
+/* a restored program with the live one's incremental caches, statics and
+   runs */
+let carry_over: (~from: Model.t, Model.t) => Model.t;
 module Store: {
   let load: unit => Model.t;
   let save: Model.t => unit;

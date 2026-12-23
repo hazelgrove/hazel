@@ -143,8 +143,9 @@ def theme_owned():
 def runtime_declared():
     """Names set on an element from OCaml rather than written in a stylesheet.
     They are declared, just not where rule 3 can see it, so reading the call
-    sites is what keeps a measured value like --main-scroll-width from looking
-    dangling. Only literal names count: the theme's own are passed as `"--" ++
+    sites is what keeps a measured value like --code-box-stripe-width from looking
+    dangling. Only literal names count, there or in a
+    constant called `…_var`: the theme's own are passed as `"--" ++
     var` and reach this lint through theme-generated.css instead."""
     names = set()
     for dp, _, ns in os.walk(SRC):
@@ -153,8 +154,8 @@ def runtime_declared():
                 continue
             src = strip(io.open(os.path.join(dp, n), encoding='utf-8').read())
             names |= set(re.findall(
-                r'set_(?:css_(?:custom_property|variable)\(|box_var\(\s*box,)'
-                r'\s*"--([\w-]+)"', src))
+                r'(?:set_css_(?:custom_property|variable)\(|set_box_var\(\s*box,'
+                r'|let \w+_var =)\s*"--([\w-]+)"', src))
     return names
 
 

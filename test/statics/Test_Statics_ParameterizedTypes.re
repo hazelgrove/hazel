@@ -1406,7 +1406,7 @@ A
             switch (info) {
             | Info.InfoExp({ ctx, _ }) =>
               alias_ty :=
-                List.find_map(ctx.entries, ~f=entry =>
+                List.find_map(Ctx.entries(ctx), ~f=entry =>
                   switch (entry) {
                   | TVarEntry({ name, kind: Singleton(t), _ })
                       when String.equal(TyVar.written(name), "MyEither") =>

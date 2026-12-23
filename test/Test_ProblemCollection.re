@@ -417,7 +417,8 @@ let error_arms = (src: string) => {
       ~simple_indication,
       ~font_metrics=Web.FontMetrics.init,
       ~syntax=editor.syntax,
-      ~completion=Web.Arms.lazy_completion(editor.state.zipper),
+      ~completion=
+        Web.Arms.lazy_completion(~root=editor.root, editor.state.zipper),
       id,
     );
   (measured_ids, unmeasured_ids, nodes);

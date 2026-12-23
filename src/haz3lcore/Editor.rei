@@ -30,6 +30,7 @@ module Update: {
   let clear_buffer:
     (
       ~settings: Language.CoreSettings.t,
+      ~root: Language.Sort.t,
       ~old_zipper: Zipper.t,
       ~old_statics: CachedStatics.t,
       ~old_dynamics: Language.Dynamics.Map.t,

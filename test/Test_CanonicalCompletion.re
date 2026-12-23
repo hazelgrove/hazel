@@ -1269,6 +1269,39 @@ let entry_experience_tests = [
   ),
 ];
 
+/* A mid-form keyword's prefix starting a line ends the definition above
+   unless a form there expects that keyword: `t` of `test` reads as `l`
+   does, `i` of `in` stays the pending `in` */
+let typed_after = (src, keys) =>
+  Test_Editing.mk(src) @ Test_Editing.string_to_ltr_actions(keys);
+let keyword_prefix_line_tests = [
+  edit_case(
+    ~name="`te` starting a line ends the definition above",
+    ~acts=typed_after("let a = 1 in\nlet b = a + 1¦", "\nte"),
+    ~expected="let a = 1 in\nlet b = a + 1in\nte",
+  ),
+  edit_case(
+    ~name="`l` starting a line ends the definition above",
+    ~acts=typed_after("let a = 1 in\nlet b = a + 1¦", "\nl"),
+    ~expected="let a = 1 in\nlet b = a + 1in\nl",
+  ),
+  edit_case(
+    ~name="`i` starting a line is the pending `in`",
+    ~acts=typed_after("let a = 1 in\nlet b = a + 1¦", "\ni"),
+    ~expected="let a = 1 in\nlet b = a + 1\nin?",
+  ),
+  edit_case(
+    ~name="`th` starting a line is the pending `then`",
+    ~acts=typed_after("let b = if true¦", "\nth"),
+    ~expected="let b = if true\nthen?else?in?",
+  ),
+  edit_case(
+    ~name="`+ 2` starting a line continues the definition above",
+    ~acts=typed_after("let a = 1 in\nlet b = a + 1¦", "\n+ 2"),
+    ~expected="let a = 1 in\nlet b = a + 1\n+ 2in?",
+  ),
+];
+
 /* === Leading witnesses: a >=2-char token at the opener position of
    a tile expecting that opener completes in place (the tile's
    surviving shards carry the expectation; no mold gate exists in
@@ -1491,7 +1524,7 @@ let probe_raw = (acts: list(Action.t)): string => {
           switch (pc) {
           | Tile(t) =>
             Some(
-              Printf.sprintf(
+              Stdlib.Printf.sprintf(
                 "%s[%s]",
                 String.concat(Tile.effective_label(t)),
                 String.concat(
@@ -1505,7 +1538,7 @@ let probe_raw = (acts: list(Action.t)): string => {
           },
       seg,
     );
-  Printf.sprintf(
+  Stdlib.Printf.sprintf(
     "%s | top: %s | inc: %d",
     print_seg(seg),
     String.concat(~sep=" ", tiles),
@@ -1609,7 +1642,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
     | Some(i) => "ci:" ++ (Language.Info.cls_of(i) |> Language.Cls.show)
     };
   let buf =
-    switch (TyDi.set_buffer(~ci, z)) {
+    switch (TyDi.set_buffer(~root=Exp, ~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
       "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
@@ -1705,7 +1738,7 @@ let move_r = Action.Move(Local(Right, ByChar));
    chunk through the normal pipeline. Output is the CARET-MARKED
    printer (¦), so these pin text, spacing, AND caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
-  CompletionQuery.tab_action(z)
+  CompletionQuery.tab_action(~root=Exp, z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
 
 let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
@@ -2020,13 +2053,15 @@ let clippable_guard_tests = {
     labels
     |> List.filter(~f=l =>
          Form.base_molds(l)
-         |> List.exists(~f=(m: Mold.t) => m.out == s || m.out == Sort.Any)
+         |> List.exists(~f=(m: Mold.t) =>
+              m.out == s || Sort.equal(m.out, Sort.Any)
+            )
        )
     |> List.length;
   let table =
     [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul]
     |> List.map(~f=s =>
-         Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
+         Stdlib.Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
        )
     |> String.concat(~sep=" | ");
   [
@@ -2045,7 +2080,7 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90, +1 at Exp/Pat/Typ/TPat: SigModule's `module` label. */
-        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
+        "Exp 69/91 | Pat 11/91 | Typ 18/91 | TPat 7/91 | Rul 1/91",
         table,
       )
     ),
@@ -2196,6 +2231,7 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ),
   ("CanonicalCompletion: case-repair (edit-derived)", case_repair_edit_tests),
   ("CanonicalCompletion: entry-experience", entry_experience_tests),
+  ("CanonicalCompletion: keyword-prefix lines", keyword_prefix_line_tests),
   ("CanonicalCompletion: leading-witness", leading_witness_tests),
   ("CanonicalCompletion: symbolic-witness", symbolic_witness_tests),
   ("CanonicalCompletion: opener-walls", opener_wall_tests),

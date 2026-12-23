@@ -14,7 +14,8 @@ let probed_str = (z: Zipper.t): string => {
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
-    let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+    let syntax =
+      CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, z);
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
@@ -48,7 +49,8 @@ let param_anchor_str = (z: Zipper.t): string => {
     switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
-      let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+      let syntax =
+        CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, z);
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
@@ -190,6 +192,27 @@ let tyalias_tests = [
     ~input="type T = ¦Int in x + 1",
     ~probed="<none>",
   ),
+  /* `use` and `theorem` are items too: the walk goes on below them */
+  auto(
+    ~name="cursor below a use probes its definition",
+    ~input="module M = { let a = 1 } in use M in let y = ¦a + 1 in y",
+    ~probed="a + 1",
+  ),
+  auto(
+    ~name="cursor below a theorem probes its definition",
+    ~input="theorem t = 1 in let y = ¦2 + 1 in y",
+    ~probed="2 + 1",
+  ),
+  auto(
+    ~name="cursor in a theorem probes its proof",
+    ~input="theorem t = ¦1 + 1 in t",
+    ~probed="1 + 1",
+  ),
+  auto(
+    ~name="cursor below a filter probes its definition",
+    ~input="eval 1 in let y = ¦2 + 1 in y",
+    ~probed="2 + 1",
+  ),
 ];
 
 /* fn-def sugar anchors the param pattern separately
@@ -239,7 +262,8 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, zipper);
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
@@ -342,7 +366,8 @@ let all_probed_strs = (program: string): list(string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(~root=Exp, ~info_map, ~dyn_map=Id.Map.empty, zipper);
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>
@@ -384,8 +409,34 @@ let all_mode_tests = [
   ),
 ];
 
+/* modules are walked into: a member's definition is picked as a
+   top-level one is */
+let module_tests = [
+  auto(
+    ~name="cursor in a member's def probes that def",
+    ~input="module M = {\nlet a = 1;\nlet b = ¦a + 1\n} in\nM.b",
+    ~probed="a + 1",
+  ),
+  auto(
+    ~name="cursor in an annotated member's def probes that def",
+    ~input="module M = {\ntype T = Int;\nlet c : T = ¦1\n} in\nM.c",
+    ~probed="1",
+  ),
+  auto(
+    ~name="cursor in a let-bound module literal's member probes its def",
+    ~input="let m = {\nlet a = 1;\nlet b = ¦2\n} in\nm.b",
+    ~probed="2",
+  ),
+  auto(
+    ~name="cursor in the body after a module probes the body",
+    ~input="module M = {\nlet a = 1\n} in\n¦M.a",
+    ~probed="M.a",
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
+  ("Autoprobe.Module", module_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),

@@ -1,4 +1,5 @@
-let documentation_slides: list((string, Haz3lcore.PersistentZipper.t));
+let documentation_slides:
+  list((string, Language.Sort.t, Haz3lcore.PersistentZipper.t));
 let startup: Core.Lazy.t(PersistentData.t);
 let find_documentation_slide: string => option(CellEditor.Model.persistent);
 let default_documentation_slide_name: string => CellEditor.Model.persistent;

@@ -17,14 +17,15 @@ let font_metrics: FontMetrics.t = {
 
 let chips_of = (input: string): list((int, int, string)) => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(input ++ "¦"));
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let engine_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let caret = Zipper.Caret.point(syntax.measured, z);
   QuiverDec.bubbles(
+    ~root=Exp,
     ~measured=syntax.measured,
     ~font_metrics,
     ~caret_pos=Some((caret.row, caret.col)),
-    ~owned=CompletionQuery.chips_at_caret(~seg=engine_seg, z),
+    ~owned=CompletionQuery.chips_at_caret(~root=Exp, ~seg=engine_seg, z),
     engine_seg,
   )
   |> List.map(~f=(c: QuiverDec.positioned_insertion) =>

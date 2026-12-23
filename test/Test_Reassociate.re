@@ -1006,7 +1006,8 @@ in
    * `let b = ` in the definition position and then a second `in` BELOW the
    * existing `in` should reassociate: the existing `in` closes the inner let
    * and the new `in` closes the outer. Regression: this raised
-   * Failure("Skel.push_output: split_kids: index out of bounds"). */
+   * Failure("Skel.push_output: split_kids: index out of bounds"), now
+   * Skel.Nonconvex_segment. */
   test_case(
     "Second in below nested incomplete let reassociates without crash",
     `Quick,

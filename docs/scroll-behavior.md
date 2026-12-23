@@ -86,20 +86,23 @@ from mouse position — do not scroll.** Everything else does:
 
 ### How scroll-to-caret works
 
-After rendering, the `after_display` hook in `Main.re` calls
-`JsUtil.scroll_cursor_into_view_if_needed`, which:
+When it renders, the caret publishes its row and its horizontal span to
+`CaretReveal`. The `after_display` hook in `Main.re` then calls
+`CaretReveal.reveal`, which:
 
-1. Finds the `#caret` SVG element in the DOM
-2. Scrolls the caret's code box sideways, if it has one, by the least that
-   brings the caret within the visible code (the box less its line numbers),
-   with a **margin** of 10% of that width on each side
-3. Finds the nearest ancestor that the user can scroll vertically (walks up
-   the DOM looking for an element with `scrollHeight > clientHeight` whose
-   `overflow-y` is `auto` or `scroll`)
-4. Computes a **margin** of 10% of the container height
-5. If the caret is above `container.top + margin`, scrolls up just enough
-   to place it at that boundary. If below `container.bottom - margin`,
-   scrolls down. Otherwise does nothing.
+1. Schedules a sideways reveal for after the layout: the caret's code box,
+   if it has one, scrolls by the least that brings the caret within the
+   visible code (the box less its line numbers), with a **margin** of 10% of
+   that width on each side
+2. After a pause in typing, schedules a reading of the caret's place in the
+   nearest ancestor that the user can scroll vertically (an element with
+   `scrollHeight > clientHeight` whose `overflow-y` is `auto` or `scroll`),
+   also for after the layout. If the caret is above the container's top plus
+   a **margin** of 10% of its height, it scrolls up just enough to place it
+   at that boundary; if below the bottom less the margin, it scrolls down
+3. Within a burst of typing, computes the same scroll from the published row
+   and the place read before, without reading the layout. A throttled check
+   after the layout corrects any drift
 
 The margin means the caret never ends up flush against the viewport edge —
 there's always context visible above or below. This is a one-shot
@@ -109,11 +112,12 @@ and doesn't continuously track.
 **Key files:**
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
-- `JsUtil.re` — `scroll_cursor_into_view_if_needed`,
-  `find_scroll_container`, `adjust_scroll`, `CodeScroll.scroll_into_view`
+- `CaretDec.re` — publishes the caret's row and span
+- `CaretReveal.re` — `reveal`, `band_delta`
+- `JsUtil.re` — `find_scroll_container`, `adjust_scroll`, `CodeScroll.reveal`
 
-**Tuning:** The margin is 10% both ways: in `scroll_vertically_into_view`,
-and in `CodeScroll.reveal_delta` for the code box. Increase for more context around the
+**Tuning:** The margin is 10% both ways: `CaretReveal.margin_ratio`, and
+in `CodeScroll.reveal_delta` for the code box. Increase for more context around the
 caret after scroll; decrease to allow the caret closer to the viewport
 edge before triggering.
 

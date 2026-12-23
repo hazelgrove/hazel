@@ -48,10 +48,56 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
   };
 };
 
+/* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
+let heads_member = (sort: Sort.t, t: Token.t): bool =>
+  switch (Form.Expansion.try_get(sort, t)) {
+  | Some((label, _)) => MemberLines.is_member_label(label)
+  | None => false
+  };
+
+/* the level of the line the caret's level starts on, mid-line: a tile's
+   line's, and a member list's its module's member level */
+let rec line_of = (ancestors: Ancestors.t): option(int) =>
+  switch (ancestors) {
+  | [] => None
+  | [(a, (pre, _)), ...rest] =>
+    let level =
+      MemberLines.level_at(
+        ~line=line_of(rest),
+        Array.of_list(pre),
+        List.length(pre),
+      );
+    Some(
+      MemberLines.at_members(Ancestor.sort(a))
+        ? MemberLines.member_level(level) : level,
+    );
+  };
+
+/* a member head typed where a member line starts, after a member not open
+   on the right, starts a member there, as after the member's `;`: the
+   member level's sort, not the expression's the line follows */
+let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
+  if (!heads_member(Sort.Mod, t) && !heads_member(Sort.Sig, t)) {
+    None;
+  } else {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.member_line_sort(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        fst(z.relatives.siblings),
+      )
+    ) {
+    | Some(sort) when heads_member(sort, t) => Some(sort)
+    | _ => None
+    };
+  };
+
 /* Determine the effective sort for insertion, considering both local and parent sorts.
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
+   - A member head at a member line takes the member level's sort
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
@@ -59,29 +105,29 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
-  if (String.equal(t, ";")
-      && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
+  if (t == ";" && MemberLines.at_members(parent_sort)) {
     parent_sort;
   } else {
-    /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
+    switch (member_head_sort(t, z, ~root)) {
+    | Some(sort) => sort
     | None =>
-      /* In Mod context, here or the parent's, try Exp since bare
-         expressions are valid module items. This mirrors remold_mod
-         which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
-      let local_mod = local_sort == Sort.Mod;
-      let parent_mod_no_expansion =
-        parent_sort == Sort.Mod
-        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
-      switch (
-        local_mod || parent_mod_no_expansion
-          ? Form.Expansion.try_get(Exp, t) : None
-      ) {
-      | Some(_) => Exp
-      | None => parent_sort
-      };
+      /* Default: local-first with parent fallback */
+      switch (Form.Expansion.try_get(local_sort, t)) {
+      | Some(_) => local_sort
+      | None =>
+        /* In Mod context, here or the parent's, try Exp since bare
+           expressions are valid module items. This mirrors remold_mod
+           which also falls back to Exp. With a Mod parent, Mod's own
+           expansions (`let`, `type`, `module`) still win over Exp's. */
+        let in_parent_mod =
+          Sort.equal(parent_sort, Sort.Mod)
+          && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+        let in_mod = Sort.equal(local_sort, Sort.Mod) || in_parent_mod;
+        switch (in_mod ? Form.Expansion.try_get(Exp, t) : None) {
+        | Some(_) => Exp
+        | None => parent_sort
+        };
+      }
     };
   };
 };
@@ -130,6 +176,60 @@ let insert_shard_core =
   };
 };
 
+/* `type T¦`, or `type T(a)¦`, in a signature followed by `=`: the bare abstract-member tile
+   (SigTypeAbstract, body TPat) becomes shard 0 of `type _ = _`. Its missing
+   `=` is then the nearest missing shard, so the ordinary put-down and
+   reassembly yield `type T = ¦` with T as the child. Only the left siblings
+   are touched. */
+let upgrade_bare_sig_type = (z: t): option(t) => {
+  let (l, r) = z.relatives.siblings;
+  let is_bare_operand = (t: Tile.t) =>
+    switch (Tile.label(t), t.shards) {
+    | ([_], [0]) =>
+      let out = Tile.mold(t).out;
+      out == Sort.TPat || out == Any;
+    | _ => false
+    };
+  let are_params = (t: Tile.t) =>
+    switch (Tile.label(t), t.shards) {
+    | (["(", ")"], [0, 1]) => true
+    | _ => false
+    };
+  /* What may still stand between `type` and the caret, right to left. */
+  let rec find = (~params, ~operand, acc, rev) =>
+    switch (rev) {
+    | [(Piece.Secondary(_) | Grout(_)) as p, ...rest] =>
+      find(~params, ~operand, [p, ...acc], rest)
+    | [Tile(t) as p, ...rest] when params && are_params(t) =>
+      find(~params=false, ~operand, [p, ...acc], rest)
+    | [Tile(t) as p, ...rest] when operand && is_bare_operand(t) =>
+      find(~params=false, ~operand=false, [p, ...acc], rest)
+    | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
+        when Tile.mold(t).out == Sig =>
+      Some((List.rev(rest), t, acc))
+    | _ => None
+    };
+  switch (find(~params=true, ~operand=true, [], List.rev(l))) {
+  | None => None
+  | Some((prefix, t, operand)) =>
+    let t' =
+      Tile.{
+        ...t,
+        form: Compound(ModType),
+        sort: Sig,
+        shards: [0],
+        children: [],
+      };
+    Some({
+      ...z,
+      relatives: {
+        ...z.relatives,
+        siblings: (prefix @ [Piece.Tile(t'), ...operand], r),
+      },
+    });
+  };
+};
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -140,7 +240,10 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let z =
+    String.equal(t, "=")
+      ? Option.value(upgrade_bare_sig_type(z), ~default=z) : z;
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -155,6 +258,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);

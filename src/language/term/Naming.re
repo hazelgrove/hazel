@@ -79,6 +79,13 @@ let definitions_in =
                ProdProjection(path, Label(label) |> Typ.temp) |> Typ.temp;
              switch (member) {
              | TypeManifest(label, def) => [(at(label), def)]
+             /* It is the one of the module that hides it, by whose path it
+                is known. */
+             | TypeAbstract(label, _) =>
+               let path = at(label);
+               Typ.hidden_path(ctx, path)
+               |> Option.map(~f=known_by => (path, known_by))
+               |> Option.to_list;
              | Val(label, typ) =>
                members_of(~depth=depth - 1, at(label), typ)
              };
@@ -86,7 +93,7 @@ let definitions_in =
       };
     };
   List.concat_map(
-    ctx.entries,
+    Ctx.entries(ctx),
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
@@ -106,16 +113,17 @@ let definitions_in =
    their definitions: that name, or that name at those arguments. That two
    types are equal does not make the name of one the name of the other.
 
-   This is the place for the names of a type that has no definition, one a
-   signature hides: it is called by the path that owns it, and here by the
-   others that are known to stand for that path. */
+   A type that a signature hides has no definition: it is known by the path that
+   owns it (Typ.hidden_path), and its names are that path and the paths of the
+   other names of its module. */
 let other_names =
     (
       definitions: Lazy.t(list((Typ.t, Typ.t))),
       ctx: Ctx.t,
       { name, args }: IdTagged.IdTag.called,
     )
-    : list(IdTagged.IdTag.called) =>
+    : list(IdTagged.IdTag.called) => {
+  let name = Typ.hidden_path(ctx, name) |> Option.value(~default=name);
   List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
     switch (written_name(def)) {
     | Some({ name: name', args: args' }) when Typ.fast_equal(name, name') =>
@@ -132,6 +140,7 @@ let other_names =
     | None => None
     }
   );
+};
 
 /* [arg] without the variables nothing binds here, unless the type it is an
    argument of has them as well. */
@@ -156,7 +165,8 @@ let rec is_abs = (ty: Typ.t): bool =>
 type declared = {
   label: string,
   var: option(TyVar.t),
-  typ: Typ.t,
+  /* None for a type it hides. */
+  typ: option(Typ.t),
 };
 
 /* A signature around a type, and what its items declare. */
@@ -173,12 +183,22 @@ let declared_by = (items: list(Sig.t)): list(declared) =>
          | (TypeManifest(label, typ), SigType(tp, _)) => {
              label,
              var: TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x),
-             typ,
+             typ: Some(typ),
+           }
+         | (TypeAbstract(label, _), SigTypeAbstract(tp)) => {
+             label,
+             var: TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x),
+             typ: None,
+           }
+         | (TypeAbstract(label, _), _) => {
+             label,
+             var: None,
+             typ: None,
            }
          | (TypeManifest(label, typ) | Val(label, typ), _) => {
              label,
              var: None,
-             typ,
+             typ: Some(typ),
            }
          }
        )
@@ -285,19 +305,25 @@ let rec called =
           );
         let mention =
           Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels));
-        if (hidden && fuel > 0) {
-          let definition =
+        let definition =
+          Option.map(typ, ~f=typ =>
             List.is_empty(labels)
-              ? typ : Typ.path_definition(ctx, Typ.project(typ, labels));
+              ? typ : Typ.path_definition(ctx, Typ.project(typ, labels))
+          )
+          |> Option.filter(~f=ty => !Typ.is_unknown(ty));
+        switch (definition) {
+        | Some(definition) when hidden && fuel > 0 =>
           called(
             ~fuel=fuel - 1,
             ~scopes,
             ~definitions,
             ctx,
             Typ.further_in(~by=up, definition),
-          );
-        } else {
-          Option.value(mention, ~default=as_written);
+          )
+        /* A type the signature hides has no other name in it: it shows with a
+           tag where a member further in has its own. */
+        | Some(_)
+        | None => Option.value(mention, ~default=as_written)
         };
       | None => as_written
       }
@@ -344,7 +370,8 @@ let rec called =
       let ctx =
         List.fold(items, ~init=ctx, ~f=(ctx, item) =>
           switch (item.term) {
-          | SigType(tp, _) =>
+          | SigType(tp, _)
+          | SigTypeAbstract(tp) =>
             TPat.alias_head(tp)
             |> Option.value_map(~default=ctx, ~f=((_, head, _)) =>
                  Typ.bind_shown(ctx, head)
@@ -375,7 +402,7 @@ let rec called =
               | Some(Val(name, typ)) =>
                 Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(item), ~typ, ())
                 |> fst
-              | Some(TypeManifest(_))
+              | Some(TypeManifest(_) | TypeAbstract(_))
               | None => ctx
               };
             let definitions = definitions_of(scopes, ctx);
@@ -419,7 +446,7 @@ let called_here = (ctx: Ctx.t): (Typ.t => Typ.t) => {
 /* ctx for showing the definition of the alias [name] in it, which is not to be
    shown as that alias, and where the name can still mean the type itself. */
 let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>
-  Ctx.lookup_tvar_named(ctx, name)
+  Ctx.lookup_tvar_entry(ctx, name)
   |> Option.value_map(~default=ctx, ~f=entry =>
        Ctx.extend_tvar(
          ctx,

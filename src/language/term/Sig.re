@@ -1,3 +1,5 @@
+open Util;
+
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
@@ -5,6 +7,7 @@ type cls =
   | MultiHole
   | SigLet
   | SigType
+  | SigTypeAbstract
   | SigModule;
 
 include TermBase.Sig;
@@ -29,6 +32,7 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
   | SigType(_, _) => SigType
+  | SigTypeAbstract(_) => SigTypeAbstract
   | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
@@ -38,6 +42,7 @@ let show_cls: cls => string =
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
   | SigType => "Type declaration"
+  | SigTypeAbstract => "Hidden type declaration"
   | SigModule => "Module declaration";
 
 let temp: term => t = term => {
@@ -49,14 +54,17 @@ let temp: term => t = term => {
    A signature type is a dependent record: later items may mention earlier
    type members by their bare name. Canonical items are
    `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var m, τ))` and
-   `SigType(Var T, τ)`; a `module m : S` member is a value member. In a
+   `SigType(Var T, τ)`, or `SigTypeAbstract(T)` for a type the signature
+   hides; a `module m : S` member is a value member. In a
    closed signature (TypeDecl.close) every item declares a member, and no two
    members share a name and kind. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
+  | TypeManifest(Var.t, TermBase.Typ.t)
+  /* A hidden type, with the parameters it is declared with. */
+  | TypeAbstract(Var.t, list(TermBase.TPat.t));
 
 /* The type a `let` item's pattern is written with: its annotation, under
    parentheses, projectors and labels. */
@@ -99,7 +107,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Asc(p, ty) =>
     switch (read_pat(p)) {
     | Member(Val(x, _)) => Member(Val(x, ty))
-    | (Member(TypeManifest(_)) | Incomplete | NotAName) as reading => reading
+    | (Member(TypeManifest(_) | TypeAbstract(_)) | Incomplete | NotAName) as reading => reading
     }
   | Var(x) => Member(Val(x, TempGrammar.Typ.unknown(Internal)))
   | EmptyHole
@@ -135,6 +143,12 @@ let read_item = (item: t): reading =>
   | SigModule(mp) => read_mpat(mp)
   | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
+  | SigTypeAbstract(tp) =>
+    switch (TPat.alias_head(tp)) {
+    | Some((name, _, params)) =>
+      Member(TypeAbstract(TyVar.written(name), params))
+    | None => Incomplete
+    }
   | SigType(_, _)
   | Invalid(_)
   | EmptyHole
@@ -158,6 +172,7 @@ let is_hole = (item: t): bool =>
   | MultiHole(_) => true
   | SigLet(_)
   | SigType(_)
+  | SigTypeAbstract(_)
   | SigModule(_)
   | Invalid(_) => false
   };
@@ -185,10 +200,22 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
   | Closed(items) => items
   };
 
+/* The kind of a type hidden with these parameters. */
+let hidden_kind = (params: list(TermBase.TPat.t)): TypKind.t =>
+  TypKind.arrows(List.map(params, ~f=_ => TypKind.Type), Type);
+
+let abstract_item = (head: TermBase.TPat.t, params: list(TermBase.TPat.t)): t =>
+  SigTypeAbstract(
+    List.is_empty(params) ? head : TPat.temp(Param(head, params)),
+  )
+  |> temp;
+
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => TempGrammar.(Sig.sig_let(Pat.asc(Pat.var(x), ty)))
   | TypeManifest(name, ty) => TempGrammar.(Sig.sig_type(TPat.var(name), ty))
+  | TypeAbstract(name, params) =>
+    abstract_item(TempGrammar.TPat.var(name), params)
   };
 
 let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
@@ -286,6 +313,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
       ...item,
       term: SigModule(mpat_map(mp)),
     }
+  | SigTypeAbstract(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => item
@@ -299,6 +327,7 @@ let typ_of_item = (item: t): option(TermBase.Typ.t) =>
   | SigType(_, ty) => Some(ty)
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
   | SigModule(_)
+  | SigTypeAbstract(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -309,7 +338,8 @@ let value_names = (ms: list(member)): list(Var.t) =>
     ~f=
       fun
       | Val(x, _) => Some(x)
-      | TypeManifest(_) => None,
+      | TypeManifest(_)
+      | TypeAbstract(_) => None,
     ms,
   );
 
@@ -317,7 +347,8 @@ let type_names = (ms: list(member)): list(Var.t) =>
   List.filter_map(
     ~f=
       fun
-      | TypeManifest(x, _) => Some(x)
+      | TypeManifest(x, _)
+      | TypeAbstract(x, _) => Some(x)
       | Val(_) => None,
     ms,
   );
@@ -327,9 +358,13 @@ let type_names = (ms: list(member)): list(Var.t) =>
 let same_kind = (a: member, b: member) =>
   switch (a, b) {
   | (Val(x, _), Val(y, _))
-  | (TypeManifest(x, _), TypeManifest(y, _)) => String.equal(x, y)
-  | (Val(_), TypeManifest(_))
-  | (TypeManifest(_), Val(_)) => false
+  | (
+      TypeManifest(x, _) | TypeAbstract(x, _),
+      TypeManifest(y, _) | TypeAbstract(y, _),
+    ) =>
+    String.equal(x, y)
+  | (Val(_), TypeManifest(_) | TypeAbstract(_))
+  | (TypeManifest(_) | TypeAbstract(_), Val(_)) => false
   };
 
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
@@ -338,7 +373,8 @@ let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
       fun
       | Val(x, ty) when String.equal(x, name) => Some(ty)
       | Val(_)
-      | TypeManifest(_) => None,
+      | TypeManifest(_)
+      | TypeAbstract(_) => None,
     ms,
   );
 
@@ -348,6 +384,24 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
       fun
       | TypeManifest(x, ty) when String.equal(x, name) => Some(ty)
       | Val(_)
-      | TypeManifest(_) => None,
+      | TypeManifest(_)
+      | TypeAbstract(_) => None,
     ms,
   );
+
+/* The parameters of the hidden type [name], if there is one. */
+let find_hidden_type =
+    (ms: list(member), name: Var.t): option(list(TermBase.TPat.t)) =>
+  List.find_map(
+    ~f=
+      fun
+      | TypeAbstract(x, params) when String.equal(x, name) => Some(params)
+      | Val(_)
+      | TypeManifest(_)
+      | TypeAbstract(_) => None,
+    ms,
+  );
+
+let has_type = (ms: list(member), name: Var.t): bool =>
+  Option.is_some(find_type_def(ms, name))
+  || Option.is_some(find_hidden_type(ms, name));

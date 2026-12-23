@@ -4,10 +4,30 @@ Stdlib.Printexc.register_printer(exn => {
   switch (exn) {
   | Language.EvaluatorError.Exception(msg) =>
     Some(Language.EvaluatorError.show(msg))
+  | DefStaticsCheck.Divergence(ds) =>
+    Some("DefStatics diverges: " ++ String.concat(~sep="; ", ds))
   /* Every other exception keeps the printer it has. */
   | _ => None
   }
 });
+
+/* alcotest's -q (--quick-tests) runs the quick tests without the per-edit
+   checks below; the full suite runs them on every edit. A test whose own
+   assertion is the statics check arms it itself (DefStaticsCheck.armed) */
+let quick =
+  Array.exists(
+    ~f=a => String.equal(a, "-q") || String.equal(a, "--quick-tests"),
+    Sys.get_argv(),
+  );
+
+if (!quick) {
+  /* every edit checks sparse normalization against the global pass */
+  NormalizeCheck.install();
+  /* and statics against a monolithic analysis, except when benchmarking */
+  if (!CorpusUtil.bench_enabled) {
+    DefStaticsCheck.install();
+  };
+};
 
 /* Set by run_node.sh when it splits the suite between processes. */
 let shard =
@@ -101,6 +121,18 @@ let suites =
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
+      Test_MegaCorpus.tests,
+      Test_MeasuredChunks.tests,
+      Test_ChunkViews.tests,
+      Test_MakeTermIncr.tests,
+      Test_ItemSpans.tests,
+      Test_EditLocality.tests,
+      Test_DefStaticsParity.tests,
+      Test_DefStaticsDelta.tests,
+      Test_ItemEdits.tests,
+      Test_StaticsAncestry.tests,
+      Test_ModRoot.tests,
+      Test_LevelSkels.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,
@@ -145,12 +177,14 @@ let suites =
     @ Test_QuiverDisplay.tests
     @ Test_TabDispatch.tests
     @ Test_ImpliedHole.tests
+    @ Test_FrameCompletion.tests
     @ Test_CaretPreserving.tests
     @ [Test_Coverage.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests
     @ [Test_TermData.tests]
+    @ [Test_CaretReveal.tests]
     @ [Test_CtorShadowing.tests]
     @ [Test_LivelitProj.tests]
     @ Test_Introduce.tests
@@ -207,7 +241,10 @@ let suites =
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
-    @ [Test_ExplainThis.tests, Test_RefractorShift.tests],
+    @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
+    @ [Test_CompletionItems.tests]
+    @ [Test_ModuleCompletion.tests]
+    @ Test_DefStaticsReads.tests,
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 

@@ -208,31 +208,119 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
   )
   |> (((by_item, _, _)) => by_item);
 
+type standing =
+  | Outside
+  | Exported(string)
+  | Local;
+
+type binding = {
+  name: TyVar.t,
+  is_type: bool,
+  standing,
+};
+
+let bound_by =
+    (~label: Var.t => Var.t, exported: exported, entries: list(Ctx.entry))
+    : list(binding) =>
+  List.folding_map(entries, ~init=[], ~f=(newer, entry) =>
+    switch (entry) {
+    | VarEntry({ name, _ }) =>
+      let x = TyVar.written(name);
+      let l = label(x);
+      let is_member =
+        List.mem(exported.values, l, ~equal=String.equal)
+        && !List.mem(newer, x, ~equal=String.equal);
+      (
+        [x, ...newer],
+        Some({
+          name,
+          is_type: false,
+          standing: is_member ? Exported(l) : Local,
+        }),
+      );
+    | TVarEntry({ name, _ }) =>
+      let x = TyVar.written(name);
+      let is_member = Option.exists(exported.type_, ~f=String.equal(x));
+      (
+        newer,
+        Some({
+          name,
+          is_type: true,
+          standing: is_member ? Exported(x) : Local,
+        }),
+      );
+    | ConstructorEntry(_)
+    | LivelitEntry(_) => (newer, None)
+    }
+  )
+  |> List.filter_opt;
+
+type siblings = {
+  standing: TyVar.t => standing,
+  member: (~is_type: bool, string) => option(TyVar.t),
+};
+
+let no_siblings = {
+  standing: _ => Outside,
+  member: (~is_type as _, _) => None,
+};
+
+let with_bound = (bound: list(binding), before: siblings): siblings => {
+  standing: x =>
+    switch (List.find(bound, ~f=b => TyVar.equal(b.name, x))) {
+    | Some({ standing, _ }) => standing
+    | None => before.standing(x)
+    },
+  member: (~is_type, label) =>
+    switch (
+      List.find(bound, ~f=b =>
+        Bool.equal(b.is_type, is_type)
+        && (
+          switch (b.standing) {
+          | Exported(l) => String.equal(l, label)
+          | Outside
+          | Local => false
+          }
+        )
+      )
+    ) {
+    | Some({ name, _ }) => Some(name)
+    | None => before.member(~is_type, label)
+    },
+};
+
 let exported_type =
-    (
-      ~inner: Ctx.t,
-      ~outer: Ctx.t,
-      ~siblings: list((TyVar.t, string)),
-      ty: Typ.t,
-    )
+    (~inner: Ctx.t, ~ctx: Ctx.t, ~standing: TyVar.t => standing, ty: Typ.t)
     : Typ.t => {
-  let keep = List.map(siblings, ~f=fst);
+  let own =
+    List.map(
+      bound_by(~label=Fn.id, exports_nothing, Ctx.added(inner, ctx)), ~f=b =>
+      b.name
+    );
+  let is_local = x =>
+    List.mem(own, x, ~equal=TyVar.equal)
+    || (
+      switch (standing(x)) {
+      | Local => true
+      | Outside
+      | Exported(_) => false
+      }
+    );
+  let is_local_value = x =>
+    is_local(x) && Option.is_some(Ctx.lookup_var_named(inner, x));
   let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
+    let ty = Typ.reduce_paths_from(is_local_value, ~inner, ty);
     let local =
       List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
+        is_local(x)
           /* Not Ctx.lookup_alias, for which a module that roots a path is
              an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
+          ? switch (Ctx.lookup_tvar(inner, x)) {
             | Some(Singleton(def)) => Some((x, def))
             | Some(Abstract)
             | None => None
             }
-          )
+          : None
       );
     switch (local) {
     /* An alias is defined by older ones, so this ends. */
@@ -240,7 +328,54 @@ let exported_type =
     | None => ty
     };
   };
-  Typ.to_member_refs(~siblings, spell_out(ty));
+  let ty = spell_out(ty);
+  let siblings =
+    List.filter_map(Typ.free_vars(ty), ~f=x =>
+      switch (standing(x)) {
+      | Exported(label) => Some((x, label))
+      | Outside
+      | Local => None
+      }
+    );
+  Typ.to_member_refs(~siblings, ty);
+};
+
+type expected = {
+  members: list(Sig.member),
+  awaited: list(Typ.awaited),
+};
+
+let expects_nothing = {
+  members: [],
+  awaited: [],
+};
+
+let expected_of = (ctx: Ctx.t, ana: Typ.t): option(expected) =>
+  Typ.sig_in_body(ctx, ana)
+  |> Option.map(~f=((items, awaited)) =>
+       {
+         members: Sig.members(items),
+         awaited,
+       }
+     );
+
+let expected_members =
+    (
+      ~ctx: Ctx.t,
+      ~siblings: siblings,
+      ~select: Sig.member => list(Sig.member),
+      { members, awaited }: expected,
+    )
+    : list(Sig.member) => {
+  let define = Typ.define_awaited(ctx, ~member=siblings.member, awaited);
+  List.concat_map(members, ~f=select)
+  |> List.map(~f=(m: Sig.member) =>
+       switch (m) {
+       | Val(x, ty) => Sig.Val(x, define(ty))
+       | TypeManifest(x, ty) => TypeManifest(x, define(ty))
+       | TypeAbstract(_) => m
+       }
+     );
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -368,6 +503,21 @@ let exports = (bound: list(Sig.t)): list(Sig.t) =>
     ),
   );
 
+let own_hidden =
+    (~inner: Ctx.t, ~outer: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+  switch (
+    Typ.own_hidden(
+      ~inner,
+      ~outer,
+      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp,
+    ).
+      term
+  ) {
+  | Sig(s) => ClosedSig.items(Sig.closed(s))
+  /* A signature stays one. */
+  | _ => items
+  };
+
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
@@ -376,27 +526,46 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_none(Sig.find_type_def(have, t))
+       | Some(TypeManifest(t, _) | TypeAbstract(t, _)) =>
+         !Sig.has_type(have, t)
        | None => false
        }
      );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
+/* A signature with what it hides unknown, also within its modules. A recursive
+   one stays as it is: it would have no end. */
+let unhidden = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  Typ.is_recursive(ctx, ty)
+    ? ty
+    : Typ.define_hidden(
+        ~define=
+          (~params, _) =>
+            Some(
+              TypeDecl.type_function(params, Typ.temp(Unknown(Internal))),
+            ),
+        ctx,
+        ty,
+      );
+
+let with_missing =
+    (~ctx: Ctx.t, ~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
   have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
-         Option.is_some(Sig.find_type_def(want, t))
-       | None => false
-       }
-     );
-};
+  @ (
+    missing_items(~ana_items, have)
+    |> List.map(~f=item =>
+         switch (Sig.member_of_item(item)) {
+         | Some(TypeAbstract(name, params)) =>
+           let unknown = Typ.temp(Unknown(Internal));
+           Sig.item_of_member(
+             TypeManifest(name, TypeDecl.type_function(params, unknown)),
+           );
+         | Some(Val(_)) => Sig.map_typ(unhidden(ctx), item)
+         | Some(TypeManifest(_))
+         | None => item
+         }
+       )
+  );
 
 /* Whether an item has a hole where a member could be bound: a hole item, a
    hole in a binding position of a `let` pattern, or a hole module or type
@@ -419,24 +588,6 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         },
     items,
   );
-
-/* Members the module exports that the analyzed signature does not declare;
-   none when a hole item in the signature could declare them. */
-let extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Var.t) =>
-  if (Sig.has_hole_item(ana_items)) {
-    [];
-  } else {
-    let have = Sig.members(have);
-    let want = Sig.members(ana_items);
-    let extra_values =
-      Sig.value_names(have)
-      |> List.filter(~f=x => Option.is_none(Sig.find_value(want, x)));
-    let extra_types =
-      Sig.type_names(have)
-      |> List.filter(~f=t => Option.is_none(Sig.find_type_def(want, t)));
-    extra_values @ extra_types;
-  };
 
 /* The module's type under the signature it is checked against: each
    member [checked] against the signature on its item at the type
@@ -461,8 +612,14 @@ let sealed =
     | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
-        let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
-        Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
+        switch (Typ.meet(ctx, expected, ty)) {
+        | Some(fixed) =>
+          Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item)
+        /* A module may have more than is expected of it. */
+        | None =>
+          Option.is_some(Typ.coerce(ctx, ~seal=false, ~from=ty, expected))
+            ? item : Sig.map_typ(_ => expected, item)
+        }
       | None => item
       }
     | Some(TypeManifest(name, _))
@@ -471,7 +628,7 @@ let sealed =
       | Some(expected) => Sig.map_typ(_ => expected, item)
       | None => item
       }
-    | Some(Val(_) | TypeManifest(_))
+    | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
     | None => item
     }
   );

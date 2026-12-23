@@ -7,6 +7,14 @@ let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
 let caret_to_start: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
+let restore_relatives: (Relatives.t, Relatives.t) => Relatives.t;
+/* times the sparse pass gave way to the global one: for tests */
+let sparse_fallbacks: ref(int);
+/* remold, then regrout only around what changed */
+let remold_regrout_sparse: (Util.Direction.t, t, ~root: Sort.t) => t;
+/* the test runner swaps in a check that also runs the global pass and
+   asserts they agree */
+let normalize_check: ref(option((Util.Direction.t, t, Sort.t) => t));
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let rescan_reassemble:
   (~with_parent: bool=?, Util.Direction.t, t, ~root: Sort.t) => t;

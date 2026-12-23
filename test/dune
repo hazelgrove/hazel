@@ -32,6 +32,7 @@
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
   ../src/web/www/style/theme-generated.css
+  (glob_files programs/*.hz)
   (source_tree ../hazel-programs)))
 
 (rule
