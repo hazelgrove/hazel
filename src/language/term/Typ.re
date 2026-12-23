@@ -1600,23 +1600,21 @@ let remove_duplicate_labels =
       tys: list(TupleEntry.t(t)),
     )
     : list(TupleEntry.t(t)) => {
+  let duplicate_labels = String.Set.of_list(duplicate_labels);
   let (_, rev_deduplicated) =
     List.fold(
       tys,
-      ~init=([], []),
+      ~init=(String.Set.empty, []),
       ~f=((seen_duplicates, rev_deduplicated_types), ty) => {
         let tup_label = match_tup_label(ty);
         switch (tup_label) {
         | Some((l, _))
-            when
-              List.mem(duplicate_labels, l, ~equal=String.equal)
-              && List.mem(seen_duplicates, l, ~equal=String.equal) => (
+            when Set.mem(duplicate_labels, l) && Set.mem(seen_duplicates, l) => (
             seen_duplicates,
             rev_deduplicated_types,
           )
-        | Some((l, _))
-            when List.mem(duplicate_labels, l, ~equal=String.equal) => (
-            [l, ...seen_duplicates],
+        | Some((l, _)) when Set.mem(duplicate_labels, l) => (
+            Set.add(seen_duplicates, l),
             [
               labeled_entry(l, Unknown(Internal) |> temp),
               ...rev_deduplicated_types,
