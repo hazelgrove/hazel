@@ -48,6 +48,7 @@ module IdTag: {
     nullary_ap: bool,
     leading_plus: bool,
   };
+  let annotation_entry_of: (~leading_plus: bool=?, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);

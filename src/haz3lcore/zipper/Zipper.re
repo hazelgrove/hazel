@@ -885,22 +885,25 @@ let local_missing_shards = (z: t): list(Tile.t) =>
 let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
-let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
-  if (Form.is_ambiguous_polymorph(tok)) {
-    /* Special case for ambiguous polymorphs. These tokens
-       occur both on their own as infix ops and as delimiters of
-       multi-delimiter forms. To give the singleton form a chance, we
-       only match these to incomplete tiles to form their multi forms
-       when they're on the top of the stack */
-    missing_shards_hd(z)
-    |> Option.map(~f=Tile.effective_label) == Some([tok])
-      ? missing_shards_hd(z) : None;
-  } else {
-    List.find_map(
-      ~f=t => Tile.effective_label(t) == [tok] ? Some(t) : None,
-      local_missing_shards(z),
-    );
-  };
+let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
+  /* These tokens can also start a form or stand alone: the `test` of
+     `hint … test … end`, the `->` of several forms. As a later delimiter of a
+     form they complete only the one on top of the stack, and otherwise start
+     their own.
+
+     That holds for a later delimiter only. A new opener starts where it
+     stands, whatever is unfinished before it. But a closer that waits for its
+     opener belongs to the last one open, so a retyped opener takes it back
+     past whatever else is missing. */
+  let can_start =
+    Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok);
+  local_missing_shards(z)
+  |> List.findi(~f=(depth, t) =>
+       Tile.effective_label(t) == [tok]
+       && (depth == 0 || Tile.l_shard(t) == 0 || !can_start)
+     )
+  |> Option.map(~f=snd);
+};
 
 let insert_segment = (z: t, seg: Segment.t, ~root): t =>
   z

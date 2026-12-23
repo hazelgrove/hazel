@@ -135,7 +135,7 @@ module IdTag = {
     leading_plus: bool,
   };
 
-  let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus=false, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((id, m: incomplete_mask)) =>

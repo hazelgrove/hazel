@@ -1678,7 +1678,7 @@ let rec drv_exp_to_pretty =
       and+ t = drv_typ_to_pretty(~settings, t);
       e @ [mk_form(Lte, id, [])] @ t;
     | Var(x) => text_to_pretty(id, Sort.Drv(sort), x)
-    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Int.to_string(n))
+    | NumLit(n) => text_to_pretty(id, Sort.Drv(Exp), Bigint.to_string(n))
     | Neg(e) =>
       let+ e = go(e, ~sort=Exp);
       [mk_form(UnaryMinus, id, [])] @ e;
