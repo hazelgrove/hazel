@@ -386,7 +386,7 @@ let applying = [
       );
       /* every mode's sidebar: the link opens it whichever mode it lands in */
       let all = (s: SidebarModel.Settings.t) =>
-        SidebarModel.Settings.[
+        [
           s.by_mode.tutorial,
           s.by_mode.scratch,
           s.by_mode.documentation,
@@ -397,13 +397,18 @@ let applying = [
         bool,
         "closed",
         true,
-        List.for_all(all(sidebar(Some(Closed))), ~f=st => !st.show),
+        List.for_all(
+          all(sidebar(Some(Closed))), ~f=(st: SidebarModel.Settings.panel_state) =>
+          !st.show
+        ),
       );
       check(
         bool,
         "open: that panel",
         true,
-        List.for_all(all(sidebar(Some(Open(Probes)))), ~f=st =>
+        List.for_all(
+          all(sidebar(Some(Open(Probes)))),
+          ~f=(st: SidebarModel.Settings.panel_state) =>
           st.show && Poly.equal(st.panel, Probes)
         ),
       );
