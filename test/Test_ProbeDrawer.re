@@ -826,18 +826,22 @@ let tests = (
       "tables on the page don't share column menu ids",
       `Quick,
       () => {
-        let button_ids = (info): list(string) =>
-          in_window(Many, () => drawer(info, model_of("table")))
-          |> H.select(~selector=".closure-nav-button")
-          |> List.filter_map(~f=attribute(_, "id"));
-        let info = probe([table(1), table(2)]);
+        let menu_id = (info: ProjectorBase.info, focus): string =>
+          with_menu(column_menu(~scope=string_of_int(focus), info), () =>
+            in_window(Many, () => drawer(info, model_of("table")))
+          )
+          |> H.select_first_exn(~selector=".column-menu")
+          |> attribute(_, "id")
+          |> Option.value_exn;
         let ids =
-          button_ids(info)
-          @ button_ids({
+          List.concat_map([0, 1], ~f=focus => {
+            let info = probe(~focus, [table(1), table(2)]);
+            let another = {
               ...info,
               id: Id.mk_str("another probe"),
-            });
-        check(int, "four buttons", 4, List.length(ids));
+            };
+            [menu_id(info, focus), menu_id(another, focus)];
+          });
         check(
           bool,
           "all different",
@@ -866,6 +870,12 @@ let tests = (
           "hangs from its header cell",
           Some("menu-open"),
           attribute(menu, "data-float-anchor-class"),
+        );
+        check(
+          option(string),
+          "opens where there is room, once it is on the page",
+          Some("true"),
+          attribute(menu, "data-float-flip"),
         );
       },
     ),

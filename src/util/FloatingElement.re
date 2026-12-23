@@ -75,6 +75,8 @@
          - data-float-local-top: local Y offset in pixels
          - data-float-local-left: local X offset in pixels
          - data-float-flip (optional): flip up/left when out of room
+         - data-float-local-above (optional): with flip, the Y offset above
+           which it goes when flipped up (a caret's line is in between)
          - style "position: fixed; visibility: hidden; top: 0; left: 0;"
 
       2. Call setup_scroll_listener() once at app startup
@@ -238,8 +240,19 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         switch (get_data_string(el, "flip")) {
         | None => (viewport_top, viewport_left)
         | Some(_) =>
-          let height = float_of_int(el##.offsetHeight) +. local_top;
-          let width = float_of_int(el##.offsetWidth) +. local_left;
+          /* From a point, the offsets say where it is; from an edge, how far
+           * the menu stands off it. */
+          let (gap_y, gap_x) =
+            Option.is_some(edge_y) ? (local_top, local_left) : (0., 0.);
+          let ((left, right), (top, bottom)) =
+            if (Option.is_some(edge_y)) {
+              ((left, right), (top, bottom));
+            } else {
+              let above = top +. get_data_float(el, "local-above");
+              ((viewport_left, viewport_left), (above, viewport_top));
+            };
+          let height = float_of_int(el##.offsetHeight) +. gap_y;
+          let width = float_of_int(el##.offsetWidth) +. gap_x;
           let dir =
             Menu.fit_direction(
               ~menu_height=height,

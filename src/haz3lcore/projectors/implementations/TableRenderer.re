@@ -363,16 +363,9 @@ let render =
       }
     );
   let menu_of = column_menu(info.id, ~scope);
-  let menu_button_id = i =>
-    Printf.sprintf(
-      "column-menu-button-%s-%d",
-      table_key(info.id, ~scope),
-      i,
-    );
   let make_menu_button = i =>
     Node.div(
       ~attrs=[
-        Attr.id(menu_button_id(i)),
         /* `menu-trigger` exempts the button from MenuListener's
          * click-outside detection so opening + closing both flow
          * through the toggle. */
@@ -437,40 +430,16 @@ let render =
                   ~items=items(),
                   menu_t,
                 );
-              let dir =
-                Menu.direction_from_id(
-                  ~menu_height=200.0,
-                  ~menu_width=180.0,
-                  menu_button_id(i),
-                );
-              let dir_class =
-                switch (dir) {
-                | { vertical: `Down, horizontal: `Right } => "cm-down-right"
-                | { vertical: `Down, horizontal: `Left } => "cm-down-left"
-                | { vertical: `Up, horizontal: `Right } => "cm-up-right"
-                | { vertical: `Up, horizontal: `Left } => "cm-up-left"
-                };
               /* A FloatingElement (position: fixed) at the corner of the
                * header cell it opens from, as the boxes around a table
                * clip: the box a cell's code scrolls in (cell.css) and a
-               * scrolling drawer. The .cm-* class translates the menu to
-               * open away from that corner. */
+               * scrolling drawer. `flip` opens it where there is room,
+               * measured after the render: before, a cell that the press
+               * selects isn't yet the selected one. */
               let float_attrs = [
                 Attr.create("data-float-anchor-class", "menu-open"),
-                Attr.create(
-                  "data-float-anchor-edge",
-                  switch (dir.vertical) {
-                  | `Down => "bottom"
-                  | `Up => "top"
-                  },
-                ),
-                Attr.create(
-                  "data-float-anchor-edge-x",
-                  switch (dir.horizontal) {
-                  | `Right => "left"
-                  | `Left => "right"
-                  },
-                ),
+                Attr.create("data-float-anchor-edge", "bottom"),
+                Attr.create("data-float-flip", "true"),
                 Attr.create("data-float-local-top", "0"),
                 Attr.create("data-float-local-left", "0"),
                 Attr.create(
@@ -487,7 +456,6 @@ let render =
                       "context-menu",
                       "column-menu",
                       "floating-fixed",
-                      dir_class,
                     ]),
                     ...float_attrs,
                   ],

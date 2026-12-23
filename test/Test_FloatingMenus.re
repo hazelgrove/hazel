@@ -30,7 +30,7 @@ let make_page: Js.Unsafe.any =
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
       menu.style = {setProperty: () => {}};
-      return {main, menu};
+      return {main, menu, data};
     })|},
   );
 
@@ -42,7 +42,13 @@ type placed = {
 };
 
 let place =
-    (~box_bottom=800., ~menu_width=180, (left, top, right, bottom)): placed => {
+    (
+      ~box_bottom=800.,
+      ~menu_width=180,
+      ~data=[],
+      (left, top, right, bottom),
+    )
+    : placed => {
   let page =
     Js.Unsafe.fun_call(
       make_page,
@@ -52,6 +58,13 @@ let place =
     );
   let menu = Js.Unsafe.get(page, "menu");
   Js.Unsafe.set(menu, "offsetWidth", menu_width);
+  List.iter(data, ~f=((name, value)) =>
+    Js.Unsafe.set(
+      Js.Unsafe.get(page, "data"),
+      Js.string(name),
+      value |> Option.map(~f=Js.string) |> Js.Opt.option,
+    )
+  );
   with_props(
     document(),
     [
@@ -152,6 +165,29 @@ let floating_tests = [
     |> check_place("wide", ~left=0., ~top=125., ~side="open-down-left")
   ),
   test_case(
+    "a menu at the caret opens below its line, or above it near the bottom",
+    `Quick,
+    () => {
+      /* the caret in code that starts at 100,100, on a line 25 tall */
+      let at_caret = (~x, ~y) =>
+        place(
+          ~data=[
+            ("anchor-edge", None),
+            ("local-left", Some(Float.to_string(x))),
+            ("local-top", Some(Float.to_string(y +. 25.))),
+            ("local-above", Some(Float.to_string(y))),
+          ],
+          (100., 100., 950., 790.),
+        );
+      at_caret(~x=50., ~y=50.)
+      |> check_place("top", ~left=150., ~top=175., ~side="open-down-right");
+      at_caret(~x=50., ~y=600.)
+      |> check_place("bottom", ~left=150., ~top=500., ~side="open-up-right");
+      at_caret(~x=800., ~y=600.)
+      |> check_place("corner", ~left=720., ~top=500., ~side="open-up-left");
+    },
+  ),
+  test_case(
     "a menu hangs from the part of its sample that shows",
     `Quick,
     () => {
@@ -164,77 +200,6 @@ let floating_tests = [
         place(~box_bottom=300., (100., 400., 150., 425.)).visible,
       );
     },
-  ),
-];
-
-/* Two cells of an exercise that draw one probe, each with an element of the
-   same id: `getElementById` gives the upper one's, and so does a selector that
-   doesn't name the selected cell, which is the lower one. */
-let in_lower_cell = (f: unit => 'a): 'a => {
-  let box = (top, bottom) =>
-    Js.Unsafe.fun_call(
-      Js.Unsafe.eval_string(
-        {|((top, bottom) => ({getBoundingClientRect: () => ({left: 0, right: 1000, top, bottom})}))|},
-      ),
-      [|
-        Js.Unsafe.inject(Js.float(top)),
-        Js.Unsafe.inject(Js.float(bottom)),
-      |],
-    );
-  let main = box(0., 800.);
-  let upper = box(100., 120.);
-  let lower = box(760., 780.);
-  with_props(
-    document(),
-    [
-      (
-        "getElementById",
-        Js.Unsafe.inject(
-          Js.wrap_callback(id =>
-            String.equal(Js.to_string(id), "main") ? main : upper
-          ),
-        ),
-      ),
-      (
-        "querySelector",
-        Js.Unsafe.inject(
-          Js.wrap_callback(selector =>
-            String.is_substring(
-              Js.to_string(selector),
-              ~substring=".code-editor.selected",
-            )
-              ? lower : upper
-          ),
-        ),
-      ),
-    ],
-    f,
-  );
-};
-
-let cell_tests = [
-  test_case(
-    "a menu opens the way there is room for in its own cell", `Quick, () =>
-    in_lower_cell(() => {
-      let up = (msg, dir: Util.Menu.open_direction) =>
-        check(
-          bool,
-          msg,
-          true,
-          switch (dir.vertical) {
-          | `Up => true
-          | `Down => false
-          },
-        );
-      up(
-        "a column's",
-        Util.Menu.direction_from_id(
-          ~menu_height=200.,
-          ~menu_width=180.,
-          "button",
-        ),
-      );
-    })
   ),
 ];
 
@@ -488,8 +453,19 @@ let open_menu_tests = [
             run(OpenMenu.close(other));
             run(OpenMenu.toggle(sample));
             shows("nor does it keep another closed", [true, false, false]);
-            /* the test page has no elements */
-            OpenMenu.close_undrawn();
+            /* the test page has no elements, but in a cell not selected */
+            with_props(
+              document(),
+              [
+                (
+                  "getElementById",
+                  Js.Unsafe.inject(
+                    Js.wrap_callback(_ => Js.some(Js.Unsafe.obj([||]))),
+                  ),
+                ),
+              ],
+              OpenMenu.close_undrawn,
+            );
             shows("left out by a render", [false, false, false]);
           },
         ~finally=() => OpenMenu.redraw := (() => Effect.Ignore),
@@ -554,5 +530,5 @@ let window_tests = [
 
 let tests = (
   "FloatingMenus",
-  floating_tests @ cell_tests @ listener_tests @ open_menu_tests @ window_tests,
+  floating_tests @ listener_tests @ open_menu_tests @ window_tests,
 );

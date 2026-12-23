@@ -512,39 +512,7 @@ let space_from =
   };
 };
 
-let direction_of =
-    (~menu_height: float, ~menu_width: float, space: available_space)
-    : open_direction => {
-  vertical: Float.(space.below >= menu_height) ? `Down : `Up,
-  horizontal: Float.(space.right >= menu_width) ? `Right : `Left,
-};
-
-let direction_from_elem =
-    (~menu_height: float, ~menu_width: float, elem: Js.t(Dom_html.element))
-    : open_direction => {
-  let rect = elem##getBoundingClientRect;
-  let space =
-    space_from(
-      ~anchor_top=Js.to_float(rect##.top),
-      ~anchor_bot=Js.to_float(rect##.bottom),
-      ~anchor_left=Js.to_float(rect##.left),
-      ~anchor_right=Js.to_float(rect##.right),
-    );
-  direction_of(~menu_height, ~menu_width, space);
-};
-
-let direction_from_id =
-    (~menu_height: float, ~menu_width: float, id): open_direction => {
-  switch (JsUtil.get_elem_in_selected_cell(id)) {
-  | Some(elem) => direction_from_elem(~menu_height, ~menu_width, elem)
-  | None => {
-      vertical: `Down,
-      horizontal: `Right,
-    }
-  };
-};
-
-/* For a menu measured after render: as direction_of, but flip only toward
+/* For a menu measured after render: flip only toward
  * the side with more room, so a menu too big for either side keeps opening
  * down and right. */
 let fit_direction =
@@ -558,8 +526,7 @@ let fit_direction =
       ? `Right : `Left,
 };
 
-/* The editor menu's direction classes (ContextMenu.direction_class), for
- * menus whose direction is set on the DOM after render, once measured. */
+/* For menus whose direction is set on the DOM after render, once measured. */
 let open_classes = [
   "open-down-right",
   "open-down-left",
