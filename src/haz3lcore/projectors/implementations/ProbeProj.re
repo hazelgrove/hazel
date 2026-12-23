@@ -1771,19 +1771,20 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
           /* Toggling moves the focusable .live-offside between DOM slots,
            * which drops focus; schedule a restore via after_display. An
            * open drawer keeps its chevron when the probe isn't indicated;
-           * closing it from there returns focus to the active editor, so
-           * typing goes on at the caret (the click alone would focus this
-           * probe's editor, which needn't be the active one). */
-          if (ctx.indicated) {
+           * closing it from there leaves focus with what has it: the
+           * editor, another probe, a text field. */
+          if (ctx.indicated || FocusEffect.has_focus(ctx.id)) {
             FocusEffect.schedule(ctx.id);
           } else {
-            FocusEffect.schedule_editor();
+            FocusEffect.schedule_stay();
           };
           Effect.Many([
             Effect.Stop_propagation,
             ctx.local(ToggleDrawerMode),
           ]);
         }),
+        /* The browser would focus this probe's editor */
+        Attr.on_mousedown_js_of_ocaml(_ => Effect.Prevent_default),
       ],
       [
         title(

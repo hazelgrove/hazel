@@ -85,7 +85,8 @@ type target =
   | Probe(Id.t)
   | TextArea(string, int, int, string)
   | EditorIfMissing(Id.t)
-  | Found(unit => option(Js.t(Dom_html.element)));
+  | Found(unit => option(Js.t(Dom_html.element)))
+  | Stay(Js.t(Dom_html.element));
 
 let scheduled: ref(option(target)) = ref(None);
 
@@ -116,6 +117,17 @@ let schedule_found = (find: unit => option(Js.t(Dom_html.element))): unit => {
   scheduled := Some(Found(find));
 };
 
+let has_focus = (probe_id: Id.t): bool =>
+  Js.Opt.to_option(Dom_html.document##.activeElement)
+  |> Option.exists(~f=el =>
+       Js.Opt.test(el##closest(Js.string("#" ++ Id.cls(probe_id))))
+     );
+
+let schedule_stay = (): unit =>
+  scheduled :=
+    Js.Opt.to_option(Dom_html.document##.activeElement)
+    |> Option.map(~f=el => Stay(el));
+
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
   | Some(EditorFocus) => schedule_editor()
@@ -132,6 +144,17 @@ let restore = (snapshot: option(snapshot)): unit =>
     )
   | None => ()
   };
+
+let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
+  Js.Unsafe.meth_call(
+    elem,
+    "focus",
+    [|
+      Js.Unsafe.inject(
+        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+      ),
+    |],
+  );
 
 let execute = (): bool =>
   switch (scheduled^) {
@@ -183,6 +206,16 @@ let execute = (): bool =>
       | None => false
       }
     | None => false
+    };
+  | Some(Stay(el)) =>
+    scheduled := None;
+    let active = Js.Opt.to_option(Dom_html.document##.activeElement);
+    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
+        && !Option.exists(active, ~f=phys_equal(el))) {
+      focus_no_scroll(el);
+      true;
+    } else {
+      false;
     };
   | None => false
   };
@@ -246,17 +279,6 @@ let install_press_tracking = (): unit => {
     );
   ();
 };
-
-let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
-  Js.Unsafe.meth_call(
-    elem,
-    "focus",
-    [|
-      Js.Unsafe.inject(
-        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-      ),
-    |],
-  );
 
 let remember_textarea = (id: Id.t): unit => {
   let area = WebUtil.TextArea.get(Id.cls(id));

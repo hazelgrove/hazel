@@ -11,8 +11,13 @@ type target =
   | Probe(Util.Id.t)
   | TextArea(string, int, int, string)
   | EditorIfMissing(Util.Id.t)
-  | Found(unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
+  | Found(unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)))
+  | Stay(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let schedule: Util.Id.t => unit;
+/* Keep focus where it is now, even if the render moves that element. */
+let schedule_stay: unit => unit;
+/* Whether focus is on this probe or in its drawer. */
+let has_focus: Util.Id.t => bool;
 let schedule_editor: unit => unit;
 let schedule_cell: unit => unit;
 let schedule_textarea: (Util.Id.t, int) => unit;

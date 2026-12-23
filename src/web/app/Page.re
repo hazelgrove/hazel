@@ -104,7 +104,9 @@ module Update = {
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {

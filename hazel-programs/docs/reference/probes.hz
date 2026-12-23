@@ -15,8 +15,8 @@
 # the values it takes on during evaluation. Sampled #
 # values are sorted by left-to-right by most-recent. #
 
-# When a sample is selected, you can hover over it to see #
-# relevant environment variables, and all /other/ samples #
+# You can right-click a sample to see relevant environment #
+# variables. When one is selected, all /other/ samples #
 # are decorated according to their relative position in #
 # the call stack relative to the selected sample. #
 
@@ -42,7 +42,7 @@ let mult = (1 + 2 * 3) in
 
 # Click the below cell (with value 140) to select it. #
 let score = ^^probe(chips * mult) in
-# Notice when you hover over a selected cell, it #
+# Now right-click the cell: the menu that opens #
 # shows the values of any contained variables. #
 
 # Probes only have cells if the are evaluated. #
@@ -208,13 +208,14 @@ b;
 
 
 # RICH PROBES: Domain-specific interfaces for probe samples             #
-# A probe sample's context menu offers "View as ..." entries that open  #
+# Right-click a probe sample for its menu: "View as ..." entries open   #
 # domain-specific interactive views of the sample's value. Today the    #
 # only one available is "View as table", which accepts any list of      #
-# labeled tuples. The sample below has it opened already — click the    #
-# probe sample to open its context menu and choose "Hide table" to      #
-# close the drawer. Inside the table you can drop columns, rename,      #
-# sort, filter, group by, etc.                                          #
+# labeled tuples. The probe below has it opened already, in its drawer. #
+# Click the × beside the table to see the value as text again, or the   #
+# chevron at the end of the probe's line (or press Cmd/Ctrl+↑) to close #
+# the drawer. Inside the table you can drop columns, rename, sort,      #
+# filter, group by, etc.                                                #
 
 let inventory = ^^table([
   (item="Apple",  qty=24, price=0.50),

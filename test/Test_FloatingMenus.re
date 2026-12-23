@@ -203,12 +203,15 @@ let with_listener = (f: listener => unit): unit => {
       [("now", clock)],
       () => {
         module Listener =
-          Util.MenuListener.Make({
-            let menu_class = "test-menu";
-            let supports_keys = true;
-            let scroll_into_view = false;
-            let close_on_scroll = false;
-          });
+          Util.MenuListener.Make(
+            Util.MenuListener.MkPage(),
+            {
+              let menu_class = "test-menu";
+              let supports_keys = true;
+              let scroll_into_view = false;
+              let close_on_scroll = false;
+            },
+          );
         let closed = ref(0);
         let keys = ref([]);
         f({

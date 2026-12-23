@@ -27,10 +27,16 @@ let shift:
   ) =>
   float;
 
-/* Call before each render, with what is about to be drawn: measures, if
-   drawers changed height, where the locus stands. */
+/* Call before each render, with the drawer rows about to be drawn, those of
+   the selected cell (`own`) and of all cells on the page: measures, if any
+   changed, where the locus stands. */
 let before_render:
-  (~editor_key: string, ~refractor_rows: Haz3lcore.Id.Map.t(int)) => unit;
+  (
+    ~editor_key: string,
+    ~own: Haz3lcore.Id.Map.t(int),
+    ~cells: list(Haz3lcore.Id.Map.t(int))
+  ) =>
+  unit;
 
 /* Call after each render, ahead of anything else that scrolls #main. */
 let update:
@@ -38,6 +44,7 @@ let update:
     ~editor_key: string,
     ~font_metrics: FontMetrics.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
+    ~cells: list(Haz3lcore.Id.Map.t(int)),
     Haz3lcore.Zipper.t
   ) =>
   unit;
