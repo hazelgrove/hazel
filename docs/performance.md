@@ -1,18 +1,33 @@
 # Performance
 
-Three things watch Hazel's performance in CI:
+Two kinds of test watch Hazel's performance in CI. The **performance tests**
+count work: the same build gives the same answer on every run, so they can block
+a merge without false alarms. Timings do not have that property, so they stay in
+the **performance report**, which only advises.
 
-- **The budgets** in `test/evaluator/Test_PerfBudgets.re`, part of the quick
-  suite and so of the required `Fast checks`. They hold the evaluator's work on
-  small benchmark programs (the steps it takes and the term nodes it builds) to
-  a ratchet. A count is the same on every run, so it can fail a build without
-  false alarms. See
-  the [test README](../test/README.md#performance-budgets).
-- **The scaling check** in `bench/scaling/`, also part of the quick suite, and
-  so a merge gate too. It fails when the work a stage does grows faster with
-  the size of the program than it should. See
-  [Scaling benchmarks](#scaling-benchmarks), below.
-- **The performance report**, below: wider and noisier, and advisory only.
+| | Budgets | Scaling check | Performance report |
+|---|---|---|---|
+| Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
+| Catches | the evaluator doing more work on a small fixed program | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
+| Measures | steps taken and term nodes built | how often each block of code ran | counts and wall time |
+| Blocks a merge | yes | yes | no |
+| Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
+| Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
+| To accept a deliberate change | raise the budget | add the stage to `known` in `scaling.re`, or raise its exponent there | nothing to do; explain it in the pull request |
+| Details | [test README](../test/README.md#performance-budgets) | [Scaling benchmarks](#scaling-benchmarks) | [below](#the-performance-report) |
+
+`make test-perf` (`dune build @test-perf`) runs the performance tests and nothing
+else, and `make test-quick` and `make test` leave them out. In CI they are the
+step **Performance tests** of the required `Fast checks`, which runs even when
+the quick tests failed. `make ci-quick` runs all of `Fast checks`' tests, and
+`make ci` the full suite and the performance tests.
+
+Both are ratchets, so they also fail when something improves by enough: lower
+the budget, or the entry in `known`, to record it. Give the reason for a raised
+budget or a new entry in the commit (and, in `known`, in a comment).
+
+A new test belongs with them if it counts work and gives the same answer on
+every run: attach it to the `test-perf` alias. A timing never does.
 
 This page is the one full description of the report. The files that make it
 up say what each is and point here; the thresholds are constants in the code,
@@ -33,16 +48,27 @@ tooling itself breaks.
 Click into the check (its job summary) for the tables. A **PR comment** appears
 only when something changed significantly. It is one comment, edited on later
 pushes: updated while the change persists, and marked resolved, with the old
-report collapsed, once a push no longer shows it. If a later push makes a
-change significant again, the resolved comment is replaced by a new one, so
-that it notifies. Converting the PR back to a draft marks a comment that shows
-a change as out of date until the PR is ready again. A run for a commit that is
-no longer the PR's head (a re-run of an old run) leaves the comment alone.
+report collapsed, once a push that compared everything no longer shows it. If a
+later push makes a change significant again, the resolved comment is replaced
+by a new one, so that it notifies. Converting the PR back to a draft marks a
+comment that shows a change as out of date until the PR is ready again. A run
+for a commit that is no longer the PR's head (a re-run of an old run) leaves
+the comment alone.
 
-Once the check has finished green, no comment means no significant change: a
-head whose harness crashes or hangs where the base's ran counts as
-significant. A red check means the tooling broke, and then nothing is
-commented. Forks get the check but not the comment.
+The report makes four comparisons: editor work, evaluator work, incremental
+re-evaluation and timings. One is not made when its harness fails on the base,
+cannot be built for one of the sides, or has nothing on the base to compare
+with. The report says so at the top, and why in that comparison's section. If
+nothing else is significant, the report is incomplete: a comment that shows a
+change keeps its earlier report and gets a note naming what was not compared,
+rather than being marked resolved. A head whose harness crashes or hangs where
+the base's ran counts as significant instead.
+
+An incomplete report posts no comment of its own. So once the check has
+finished green, no comment means nothing significant was found in what was
+compared; the job summary says whether that was everything. A red check means
+the tooling broke, and then nothing is commented. Forks get the check but not
+the comment.
 
 ### What it measures
 
@@ -61,14 +87,9 @@ Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
 either direction, or a missing head counter, trigger the advisory comment even if timing ranges
 overlap. Small variations in runtime bookkeeping are ignored. Compare
 like builds on the same Node version, since compiler inlining can change
-call counts. The raw field is separate from evaluator steps and their totals.
-When the fallback base harness predates counters, there is no comparison.
-
-A profiling failure leaves the other measurements as they are. On the head,
-where the base's ran, it is significant. On the base, editor work is not
-compared. If another measurement is significant, the new report replaces the
-comment as usual. Otherwise the report is marked incomplete: a comment showing
-a change keeps its previous report, gets a note and is not marked resolved.
+call counts. Editor work is not compared when the harness the base was measured
+with has no call counters, or when the evaluator's counts below did not finish
+on both sides. A profiling failure leaves the other measurements as they are.
 
 **Evaluator work** (deterministic, `bench/perf_work.re`). The steps the
 evaluator's trampoline takes (`Evaluator.evaluate_counting_work_limited`, the
@@ -84,8 +105,7 @@ least `WORK_MIN_STEPS` steps; or a program that finished on the base no longer
 does (over the limit, or an exception); or the head's work counter as a whole
 crashes or runs longer than `RUN_TIMEOUT_S` where the base's finished. Its last
 line of output, in the report, names the program it was on. If the base's work
-counter fails, the head's is not run: the work counts are unavailable for that
-base.
+counter fails, the head's is not run, as there is nothing to compare it with.
 
 **Incremental re-evaluation** (`bench/perf_incr.re`). Whether evaluating
 with the incremental cache after an edit beats evaluating from scratch, on
@@ -230,9 +250,8 @@ the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
 harnesses may then differ in what they measure). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
-measurement is reported as unavailable for this base, and the rest of the
-report still runs. Not being able to measure the base never turns the check
-red.
+measurement is reported as not compared, and the rest of the report still runs.
+Not being able to measure the base never turns the check red.
 
 Both sides are built with the head's toolchain and lock file, so **a PR that
 bumps a dependency** (OCaml, js_of_ocaml, a library) measures the new version
@@ -324,9 +343,10 @@ benchmark as JSON the same way.
 
 ## Scaling benchmarks
 
-A budget catches a slower constant on one program. The scaling check catches a
-wrong growth rate, such as nested `let`s taking 4^depth passes (#2603), which a
-small program can hide. It is the first slice of
+Part of the performance tests, and so a merge gate. A budget catches a slower
+constant on one program. The scaling check catches a wrong growth rate, such as
+nested `let`s taking 4^depth passes (#2603), which a small program can hide. It
+is the first slice of
 [#2771](https://github.com/hazelgrove/hazel/issues/2771).
 
 `bench/scaling/families.re` holds the program **families**, each a generator of
@@ -370,11 +390,13 @@ itself walks the whole program: a list lookup by index, a map rebuilt at each
 level of nesting, a definition analyzed more than once.
 
 If the growth cannot be avoided for now, add the stage to `known` in
-`scaling.re` with the exponent to hold it to (the lowest whole power that
-passes) and a comment saying why. `known` also lists what was already growing
-too fast when the check was added. When one of those improves by a whole power,
-the check fails until its entry is lowered, or deleted if the stage no longer
-needs one. That records the improvement and keeps it.
+`scaling.re` with the exponent to hold it to and a comment saying why. That is
+the lowest whole power that passes, or, for exponential growth, about what it
+fits as: rounded up to a whole power, the limit could let a worse base through.
+`known` also lists what was already growing too fast when the check was added.
+When one of those improves by a whole power, the check fails until its entry is
+lowered, or deleted if the stage no longer needs one. That records the
+improvement and keeps it.
 
 ### Adding a family
 

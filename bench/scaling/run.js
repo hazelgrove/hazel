@@ -40,7 +40,7 @@ async function main() {
   const families = named.length ? named : list.output.trim().split("\n");
   const results = new Array(families.length);
   let next = 0;
-  // Not one per core: the rest of the quick suite runs alongside.
+  // Not one per core: the budgets run alongside (`dune build @test-perf`).
   const workers = Math.min(3, availableParallelism());
   await Promise.all(
     Array.from({ length: workers }, async () => {
