@@ -1035,41 +1035,31 @@ let ignoring_ascriptions =
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
    for every sort. */
-let annotation_trace: Any.t => list(IdTagged.annotation_entry) = {
-  /* The part of the trace each type gives, by the object: found once for a
-     type that many casts and lists hold. */
-  let of_types: TypHash.table(list(IdTagged.annotation_entry)) =
-    TypHash.table();
+let annotation_trace: Any.t => IdTagged.annotation_trace = {
+  /* The trace of each type, by the object: found once for a type that many
+     casts, lists and other types hold. */
+  let of_types: TypHash.table(IdTagged.annotation_trace) = TypHash.table();
   any => {
-    let acc = ref([]);
+    let acc = ref(IdTagged.no_annotations);
     let f = (continue, t: IdTagged.t(_)) => {
-      acc := [IdTagged.annotation_entry_of(t), ...acc^];
+      acc := IdTagged.trace_node(acc^, t);
       continue(t);
     };
-    /* Only a whole type is kept, not the types in it. */
-    let in_type = ref(false);
-    let f_typ = (continue, ty: Typ.t) =>
-      if (in_type^) {
-        f(continue, ty);
-      } else {
-        let entries =
-          TypHash.find_or_add(
-            of_types,
-            ty,
-            () => {
-              let before = acc^;
-              acc := [];
-              in_type := true;
-              let _ = f(continue, ty);
-              in_type := false;
-              let entries = acc^;
-              acc := before;
-              entries;
-            },
-          );
-        acc := entries @ acc^;
-        ty;
-      };
+    let f_typ = (continue, ty: Typ.t) => {
+      let before = acc^;
+      let of_type =
+        TypHash.find_or_add(
+          of_types,
+          ty,
+          () => {
+            acc := IdTagged.no_annotations;
+            let _ = f(continue, ty);
+            acc^;
+          },
+        );
+      acc := IdTagged.append_trace(before, of_type);
+      ty;
+    };
     let f_any = (continue, a: Any.t) =>
       switch (a) {
       | Drv(d) =>

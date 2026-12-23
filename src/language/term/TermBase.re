@@ -36,6 +36,13 @@ let continue = x => x;
      specific kind of node, the map will simply continue at that node without
      any additional action.
 
+     Types are the exception: with neither `f_typ` nor `f_tpat`, the map passes
+     over a type that holds no expression (Typ.may_hold_exp) and leaves it as it
+     is. Elaborated terms hold a whole type at each cast and list, one object at
+     many of them, which can be far larger than the term. So an `f_typ` that
+     gives a type the same answer wherever it is should take each object once
+     (TypHash.once).
+
    - A fast_equal function that compares two terms for equality, it performs
      structural equality except for the case of closures, where it just compares
      the id of the closure.
@@ -86,6 +93,53 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
 
+let holds_exp_table: Util.WeakTable.t(typ_t, bool) = Util.WeakTable.create();
+let rec may_hold_exp = (ty: typ_t): bool =>
+  Util.WeakTable.find_or_add(holds_exp_table, ty, () => holds_exp(ty))
+and holds_exp = (ty: typ_t): bool =>
+  switch (ty.term) {
+  | ProofOf(_) => true
+  /* The terms in a hole and a signature's items aren't looked into. */
+  | Unknown(Hole(MultiHole(_)))
+  | Sig(_) => true
+  | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | ExplicitNonlabel
+  | Label(_) => false
+  | List(ty)
+  | Parens(ty)
+  | Projector(_, ty) => may_hold_exp(ty)
+  | Rec({ term: MultiHole(_), _ }, _)
+  | Poly({ term: MultiHole(_), _ }, _) => true
+  | Rec({ term: Invalid(_) | EmptyHole | Var(_), _ }, ty)
+  | Poly({ term: Invalid(_) | EmptyHole | Var(_), _ }, ty) =>
+    may_hold_exp(ty)
+  | Arrow(ty1, ty2)
+  | TupLabel(ty1, ty2)
+  | ProdProjection(ty1, ty2)
+  | ProdExtension(ty1, ty2) => may_hold_exp(ty1) || may_hold_exp(ty2)
+  | Prod(tys) => List.exists(tys, ~f=may_hold_exp)
+  | Sum(sm) =>
+    List.exists(sm, ~f=variant =>
+      switch (variant) {
+      | ConstructorMap.BadEntry(ty) => may_hold_exp(ty)
+      | Variant(_, _, ty) => Option.exists(ty, ~f=may_hold_exp)
+      }
+    )
+  };
+
+/* What a map does at types: see above. */
+let walk_typ = (~f_typ, ~f_tpat) =>
+  switch (f_typ, f_tpat) {
+  | (Some(f_typ), _) => f_typ
+  | (None, Some(_)) => continue
+  | (None, None) => (
+      (continue, ty) => may_hold_exp(ty) ? continue(ty) : ty
+    )
+  };
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;
@@ -112,8 +166,8 @@ module rec Any: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -121,6 +175,8 @@ module rec Any: {
         ~f_any=continue,
         x: any_t,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let rec_call = (y: any_t): any_t =>
       switch (y) {
       | Exp(x) =>
@@ -284,8 +340,8 @@ and Exp: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -293,6 +349,8 @@ and Exp: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let exp_map_term =
       Exp.map_term(
         ~f_exp,
@@ -515,8 +573,8 @@ and Pat: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -524,6 +582,8 @@ and Pat: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let pat_map_term =
       Pat.map_term(
         ~f_exp,
@@ -625,8 +685,8 @@ and Typ: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -634,6 +694,8 @@ and Typ: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let typ_map_term =
       Typ.map_term(
         ~f_exp,
@@ -802,8 +864,8 @@ and TPat: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -811,6 +873,8 @@ and TPat: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let any_map_term =
       Any.map_term(
         ~f_exp,
@@ -876,8 +940,8 @@ and Rul: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -885,6 +949,8 @@ and Rul: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let exp_map_term =
       Exp.map_term(
         ~f_exp,
@@ -974,8 +1040,8 @@ and Mod: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -983,6 +1049,8 @@ and Mod: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let exp_map_term =
       Exp.map_term(
         ~f_exp,
@@ -1105,8 +1173,8 @@ and Sig: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -1114,6 +1182,8 @@ and Sig: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let pat_map_term =
       Pat.map_term(
         ~f_exp,
@@ -1211,8 +1281,8 @@ and MPat: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
@@ -1220,6 +1290,8 @@ and MPat: {
         ~f_any=continue,
         x,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let _ = (f_exp, f_pat, f_typ, f_tpat, f_rul);
     let any_map_term =
       Any.map_term(
@@ -1302,14 +1374,16 @@ and StepperFilterKind: {
       (
         ~f_exp=continue,
         ~f_pat=continue,
-        ~f_typ=continue,
-        ~f_tpat=continue,
+        ~f_typ=?,
+        ~f_tpat=?,
         ~f_rul=continue,
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
         ~f_any=continue,
       ) => {
+    let f_typ = walk_typ(~f_typ, ~f_tpat);
+    let f_tpat = Option.value(f_tpat, ~default=continue);
     let exp_map_term =
       Exp.map_term(
         ~f_exp,

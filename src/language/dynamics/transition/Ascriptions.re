@@ -84,13 +84,29 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = Typ.unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
-    // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    /* Two casts are one where the outer type says all that the inner one
+       does. Otherwise the inner goes first: `([] : [Int]) : [?]` is a list
+       of `?`, and one cast to their meet would leave a list of `Int`. Unless
+       ~recursive, that is for the evaluator to do, which evaluates the
+       operand of a cast that is stuck here. */
     | (Asc(e', t'), _) =>
-      let* t' = Typ.unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+      let* t'_unrolled = Typ.unroll(t');
+      let* met = Typ.meet(Ctx.empty, t_unrolled, t'_unrolled);
+      if (Typ.fast_equal(met, t_unrolled)) {
+        Some(
+          recur(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              Asc(e', met) |> DHExp.fresh,
+            ),
+          ),
+        );
+      } else if (recursive) {
+        let+ e = transition(~recursive, e);
+        recur(Asc(e, t) |> DHExp.fresh);
+      } else {
+        None;
+      };
     | (_, Parens(t)) =>
       /* An impossible case: types are normalized before they come to
          transitions. e as it is, not a fresh copy: its id is kept, as

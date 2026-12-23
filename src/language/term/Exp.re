@@ -62,9 +62,7 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-type annotation_entry = IdTagged.annotation_entry;
-
-let annotation_trace = (e: t): list(annotation_entry) =>
+let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
@@ -642,24 +640,20 @@ let (replace_all_ids, replace_all_ids_typ) = {
          =
       (continue, x) =>
     reid(x) |> continue;
-  let rec f_exp = (continue, e: t): t =>
-    switch (e.term) {
-    /* A list keeps its element type as it is: nothing looks up the ids in
-       it, and it can be far larger than the list, a large sum say, which
-       every list in a value would copy. */
-    | ListLit((es, ty)) => {
-        ...reid(e),
-        term: ListLit((List.map(~f=replace_all_ids, es), ty)),
-      }
-    /* Intentionally a wildcard: every form gets fresh ids, and the shared
-       traversal gives them to its children, whichever form it is. */
-    | _ => f(continue, e)
-    }
-  and replace_all_ids = e =>
-    map_term(~f_exp, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, e);
+  /* A type that many casts and lists hold is one object at all of them, and is
+     still one with its fresh ids. */
+  let f_typ = () => TypHash.once(f);
   (
-    replace_all_ids,
-    Typ.map_term(~f_exp, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    e => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f_typ(), ~f_tpat=f, ~f_rul=f, e),
+    ty =>
+      Typ.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=f_typ(),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ty,
+      ),
   );
 };
 
@@ -911,11 +905,6 @@ let free_vars = (e: t): list(Var.t) => {
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
-    | ListLit((es, ty)) =>
-      under(bound, es);
-      ty
-      |> Option.filter(~f=Typ.may_hold_exp)
-      |> Option.iter(~f=go_typ(bound));
     | FixF(p, body, _) =>
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
@@ -951,6 +940,7 @@ let free_vars = (e: t): list(Var.t) => {
     | Atom(_)
     | DrvQuote(_)
     | Constructor(_)
+    | ListLit(_)
     | TypFun(_)
     | Tuple(_)
     | Label(_)

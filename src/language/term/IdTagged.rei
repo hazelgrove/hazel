@@ -67,11 +67,19 @@ let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
-type annotation_entry = IdTag.annotation_entry;
-let annotation_entry_of: t('a) => annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal.
+   `annotated` has those with a lexeme or a mask, the latest first, each with
+   the number of nodes before it. */
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, IdTag.annotation_entry)),
+};
+let no_annotations: annotation_trace;
+let trace_node: (annotation_trace, t('a)) => annotation_trace;
+/* The trace of what comes first, then of what comes after it. */
+let append_trace: (annotation_trace, annotation_trace) => annotation_trace;
 let with_annotation_trace:
-  (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
-  bool;
+  (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, 'a, 'a) => bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);

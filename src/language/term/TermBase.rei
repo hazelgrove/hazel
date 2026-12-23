@@ -43,6 +43,10 @@ type type_provenance = Grammar.type_provenance(IdTagged.IdTag.t);
 type filter = Grammar.filter(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type deferral_position_t = Grammar.deferral_position_t;
+/* Whether an expression, or anything else that is neither a type nor a type
+   pattern, may be somewhere in the type. */
+let may_hold_exp: typ_t => bool;
+
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = any_t;

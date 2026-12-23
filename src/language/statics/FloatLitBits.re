@@ -153,6 +153,9 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Asc(p, t) => typ(pat(acc, p), t)
   }
 and typ = (acc, t: TermBase.typ_t) =>
+  /* A float is in a type only as part of an expression. */
+  TermBase.may_hold_exp(t) ? typ_with_exp(acc, t) : acc
+and typ_with_exp = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)

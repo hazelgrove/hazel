@@ -925,6 +925,46 @@ let tests = (
       },
     ),
     test_case(
+      "A type object that holds an expression is not equal under other binders",
+      `Quick,
+      () => {
+        let ty = () =>
+          Language.Typ.fresh(
+            Prod([
+              Language.Typ.fresh(
+                Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+              ),
+            ]),
+          );
+        let (one, copy) = (ty(), ty());
+        let settings = {
+          ...Equality.syntactic_settings,
+          exp_alpha: true,
+        };
+        let eq = Equality.equality(settings);
+        check(bool, "a copy is equal", true, eq.typ(one, copy));
+        let fn = (x, ty) =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), ty), None, None);
+        let bound_and_free = (msg, ty1, ty2) =>
+          check(bool, msg, false, eq.exp(fn("x", ty1), fn("y", ty2)));
+        bound_and_free("one object", one, one);
+        bound_and_free("a type found equal before", one, copy);
+        let env = n => Some(Environment.of_list([("x", Exp.int(n))]));
+        let in_envs = (n1, n2) =>
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            env1: env(n1),
+            env2: env(n2),
+          }).
+            typ(
+            one,
+            one,
+          );
+        check(bool, "one object in equal environments", true, in_envs(1, 1));
+        check(bool, "one object in two environments", false, in_envs(1, 2));
+      },
+    ),
+    test_case(
       "Annotations of a type that a term holds many times",
       `Quick,
       () => {

@@ -77,10 +77,14 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
    included, which is harmless when picking a name apart from all of them. */
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
-  let collect = typ => {
-    vars := Typ.free_vars(typ) @ vars^;
-    typ;
-  };
+  let collect =
+    TypHash.once(
+      ((), typ) => {
+        vars := Typ.free_vars(typ) @ vars^;
+        typ;
+      },
+      (),
+    );
   let _: t =
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
@@ -100,8 +104,15 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
   | None => exp
   | Some(x) =>
     let free_in_s = Typ.free_vars(s);
+    let subst =
+      TypHash.once(
+        ((), typ) =>
+          List.mem(Typ.free_vars(typ), x, ~equal=TyVar.equal)
+            ? Typ.subst(s, tpat, typ) : typ,
+        (),
+      );
     Exp.map_term(
-      ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+      ~f_typ=(_, typ) => subst(typ),
       ~f_exp=
         (continue, exp) =>
           switch (term_of(exp)) {
@@ -126,8 +137,7 @@ let rec ty_subst = (s: Typ.t, tpat: TPat.t, exp: t): t => {
             | Some(_)
             | None => continue(exp)
             }
-          | Constructor(_) =>
-            continue(map_constructor_typ(Typ.subst(s, tpat), exp))
+          | Constructor(_) => continue(map_constructor_typ(subst, exp))
           | Asc(_)
           | FixF(_)
           | Fun(_)

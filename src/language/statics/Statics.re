@@ -587,6 +587,16 @@ and uexp_to_info_map =
           ctx,
           syn_tys,
         );
+      /* Elements that agree with the type a value carries need not agree with
+         each other: `[1, "a"]` is a list of `?` once both are cast to it. */
+      let meet_ty =
+        switch (meet_ty, elab_ty) {
+        | (None, Some(ty))
+            when List.for_all(syn_tys, ~f=Typ.is_consistent(ctx, ty)) =>
+          Some(ty)
+        | (None, _)
+        | (Some(_), _) => meet_ty
+        };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
          inconsistent with `t` keep their own meet, so the marks stay on
@@ -746,8 +756,18 @@ and uexp_to_info_map =
           m,
         );
       | Some(elem_ty) =>
+        /* Both are cast to the type of the whole, as the elements of a
+           literal are, so that the list they make carries it. */
+        let operand = (e: Info.exp, e_elab) =>
+          ascribe(
+            ctx,
+            e_elab,
+            e.elab_syn_ty,
+            Some(List(elem_ty) |> Typ.temp),
+          );
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=
+            ListConcat(operand(e1, e1_elab), operand(e2, e2_elab)) |> rewrap,
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -758,7 +778,7 @@ and uexp_to_info_map =
               e2.probe_targets,
             ]),
           m,
-        )
+        );
       };
     | Var(("$e" | "$v") as name) when is_in_filter =>
       /* Inside a filter, the meta-variables `$e` and `$v` stand for any
@@ -2671,7 +2691,8 @@ and uexp_to_info_map =
          binder: a label marked on the binder does not change it. Where a
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
-      let body_ana = fix_body_ana(ctx, m_pat, ana, p_elab);
+      let body_ana =
+        fix_body_ana(ctx, m_pat, ana, without_inserted_casts(p_elab));
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
@@ -3449,6 +3470,11 @@ and upat_to_info_map =
           refined_modes,
           m,
         );
+      let ps_elabs =
+        List.map(
+          ps_elabs,
+          ~f=cast_pat_unless_equal(ctx, _, mode, refined_mode),
+        );
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -3503,8 +3529,10 @@ and upat_to_info_map =
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. */
       let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
-      let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+      let tl_ty = List(refined_inner) |> Typ.fresh;
+      let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=tl_ty, tl, m);
+      /* The rest of a list has the type of the list. */
+      let tl_elab = cast_pat_unless_equal(ctx, tl_elab, ana, tl_ty);
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,

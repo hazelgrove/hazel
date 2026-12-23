@@ -1180,11 +1180,17 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), d2 => ListConcat2(d1, d2) |> wrap_ctx, d2);
       let-unbox (ds1, ty1) = (ListLit, d1');
       let-unbox (ds2, ty2) = (ListLit, d2');
+      /* The type all the elements were cast to. Elaboration casts both lists
+         to one; in a builtin's body, which is not elaborated, they can
+         differ, and a list of none has no element to be of another type. */
       let ty =
         switch (ty1, ty2) {
-        | (Some(ty1), Some(ty2)) => Typ.meet(Ctx.empty, ty1, ty2)
-        | (Some(ty), None)
-        | (None, Some(ty)) => Some(ty)
+        | (Some(ty), Some(ty')) when Typ.fast_equal(ty, ty') => Some(ty)
+        | (Some(ty), None) when List.is_empty(ds2) => Some(ty)
+        | (None, Some(ty)) when List.is_empty(ds1) => Some(ty)
+        | (Some(_), Some(_))
+        | (Some(_), None)
+        | (None, Some(_))
         | (None, None) => None
         };
       Step({

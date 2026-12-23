@@ -97,8 +97,8 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
 let contains_unknown: t => bool;
 
-/* False only if no expression is anywhere in the type, so that a traversal
-   after expressions can skip it. */
+/* False only if no expression is anywhere in the type, so that what goes
+   through a term after expressions can skip it, as map_term does. */
 let may_hold_exp: t => bool;
 
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
@@ -276,23 +276,16 @@ let remove_duplicate_labels:
 
 let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
 
-/* The normal forms that [normalize] has found, by the type object. */
-type normal_forms = TypHash.table(t);
-let new_normal_forms: unit => normal_forms;
 /* ~expand restricts which alias names get expanded (default: all). Used
    by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact.
-   ~forms keeps what is found, for later calls with the same type names in
-   scope (Ctx.type_scope) and the same ~expand. */
-let normalize:
-  (
-    ~rec_counter: int=?,
-    ~expand: TyVar.t => bool=?,
-    ~forms: normal_forms=?,
-    Ctx.t,
-    t
-  ) =>
-  t;
+   type escapes its scope, keeping global/builtin aliases compact. */
+let normalize: (~expand: TyVar.t => bool=?, Ctx.t, t) => t;
+
+/* [normalize], with what is found kept by the type object, for later calls
+   with the same type names in scope (Ctx.type_scope). */
+type normal_forms;
+let new_normal_forms: unit => normal_forms;
+let normal_form: (normal_forms, Ctx.t, t) => t;
 
 /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
    preserving Parens and everything else. Use this instead of normalize when

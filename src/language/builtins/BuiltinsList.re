@@ -6,6 +6,10 @@ open BuiltinsADT;
 // NOTE[Matt]: All Hazel builtin functions MUST BE FIXPOINTS even if they are not recursive
 // to ensure that the environments are handled correctly.
 
+/* A group of `group_on_key`: the key and its elements. A function, so each use
+   mints its own ids. */
+let group_typ = () => prod([unknown(Internal), list(unknown(Internal))]);
+
 let builtins =
   [
     {
@@ -3103,7 +3107,7 @@ let go: ([?], [?], [?]) -> [?] =
           list(unknown(Internal)),
           arrow(unknown(Internal), unknown(Internal)),
         ]),
-      ret: List(prod([unknown(Internal), list(unknown(Internal))])),
+      ret: List(group_typ()),
       imp: {
         Fresh.(
           Exp.(
@@ -3131,12 +3135,15 @@ let go: ([?], [?], [?]) -> [?] =
                             [
                               (
                                 Pat.list_lit([]),
-                                list_lit([
-                                  tuple([
-                                    var("key"),
-                                    list_lit([var("x")]),
-                                  ]),
-                                ]),
+                                list_lit(
+                                  ~ty=group_typ(),
+                                  [
+                                    tuple([
+                                      var("key"),
+                                      list_lit([var("x")]),
+                                    ]),
+                                  ],
+                                ),
                               ),
                               (
                                 Pat.cons(
@@ -3195,14 +3202,7 @@ let go: ([?], [?], [?]) -> [?] =
                         None,
                       ),
                     ),
-                    list_lit(
-                      ~ty=
-                        Typ.prod([
-                          Typ.unknown(Internal),
-                          Typ.list(Typ.unknown(Internal)),
-                        ]),
-                      [],
-                    ),
+                    list_lit(~ty=group_typ(), []),
                   ]),
                 ),
                 None,

@@ -1824,7 +1824,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+          List.map(
+            Exp.annotation_trace(e).annotated,
+            ~f=((_, x: IdTagged.IdTag.annotation_entry)) =>
             x.lexeme
           ),
           Some(l),
