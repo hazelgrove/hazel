@@ -70,7 +70,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
         TypExpectation.LabelProjectionExpected(Some(labels)) |
         TypExpectation.ModuleMemberExpected(
           _,
-          {listed: labels, unnameable: [], _},
+          { listed: labels, unnameable: [], _ },
         ),
       _,
     })
@@ -88,7 +88,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
      nothing names it there. */
   | InfoTyp({
       expects:
-        TypExpectation.ModuleMemberExpected(_, {listed, unnameable, _}),
+        TypExpectation.ModuleMemberExpected(_, { listed, unnameable, _ }),
       _,
     })
       when
@@ -104,14 +104,14 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
            strategy: Typ(FromCtx),
          }
        )
-  | InfoExp({label_sort: true, _})
-  | InfoPat({label_sort: true, _})
-  | InfoExp({cls: Exp(Label), _})
-  | InfoPat({cls: Pat(Label), _})
-  | InfoTyp({cls: Typ(Label), _})
-  | InfoExp({cls: Exp(TupLabel), _})
-  | InfoPat({cls: Pat(TupLabel), _})
-  | InfoTyp({cls: Typ(TupLabel), _}) => []
+  | InfoExp({ label_sort: true, _ })
+  | InfoPat({ label_sort: true, _ })
+  | InfoExp({ cls: Exp(Label), _ })
+  | InfoPat({ cls: Pat(Label), _ })
+  | InfoTyp({ cls: Typ(Label), _ })
+  | InfoExp({ cls: Exp(TupLabel), _ })
+  | InfoPat({ cls: Pat(TupLabel), _ })
+  | InfoTyp({ cls: Typ(TupLabel), _ }) => []
   | _ =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents

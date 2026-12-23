@@ -150,7 +150,7 @@ let upgrade_bare_sig_type = (z: t): option(t) => {
       find(~seen_operand, [p, ...acc], rest)
     | [Tile(t) as p, ...rest] when !seen_operand && is_bare_operand(t) =>
       find(~seen_operand=true, [p, ...acc], rest)
-    | [Tile({form: Compound(SigTypeAbstract), _} as t), ...rest]
+    | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
         when Tile.mold(t).out == Sig =>
       Some((List.rev(rest), t, acc))
     | _ => None

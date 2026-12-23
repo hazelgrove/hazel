@@ -774,7 +774,7 @@ let resolved_items =
                 (name, member),
                 ...List.Assoc.remove(sub, name, ~equal=String.equal),
               ];
-            | SigTypeAbstract({term: Var(name), _}) =>
+            | SigTypeAbstract({ term: Var(name), _ }) =>
               let name = TyVar.written(name);
               [
                 (name, abstract_member(name)),
@@ -1911,7 +1911,7 @@ let same_member_names = (a: list(Sig.member), b: list(Sig.member)): bool => {
    weak-head-normalized type. */
 let is_stuck_path_term = (ty: t): bool =>
   switch (term_of(ty)) {
-  | ProdProjection(_, {term: Label(_), _}) => true
+  | ProdProjection(_, { term: Label(_), _ }) => true
   | _ => false
   };
 
@@ -2353,7 +2353,7 @@ let strengthen = (ty: t, ~path: t): t =>
     let (_, rewrap) = unwrap(ty);
     let manifest = (item: Sig.t): Sig.t =>
       switch (item.term) {
-      | SigTypeAbstract({term: Var(name), _} as tp) => {
+      | SigTypeAbstract({ term: Var(name), _ } as tp) => {
           ...item,
           term:
             SigType(
@@ -2551,7 +2551,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(TyVar.t)) =>
   | SigType({ term: Var(name), _ } as tp, ty) =>
     let (ctx, bound, _) = bind_tvar(ctx, ~name, tp, Singleton(ty));
     (ctx, Some(bound));
-  | SigTypeAbstract({term: Var(name), _} as tp) =>
+  | SigTypeAbstract({ term: Var(name), _ } as tp) =>
     let (ctx, bound, _) = bind_tvar(ctx, ~name, tp, Abstract);
     (ctx, Some(bound));
   | SigLet(_)
@@ -2579,8 +2579,8 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): (Ctx.t, option(TyVar.t)) =>
 let rigid_member = (items: list(Sig.t), name: Var.t): t => {
   let bound_as = (item: Sig.t) =>
     switch (item.term) {
-    | SigType({term: Var(x), _} as tp, _)
-    | SigTypeAbstract({term: Var(x), _} as tp)
+    | SigType({ term: Var(x), _ } as tp, _)
+    | SigTypeAbstract({ term: Var(x), _ } as tp)
         when String.equal(TyVar.written(x), name) =>
       Some(named_at(x, TPat.rep_id(tp)))
     | SigType(_)

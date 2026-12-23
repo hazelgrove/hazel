@@ -104,9 +104,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Asc(p, ty) =>
     switch (read_pat(p)) {
     | Member(Val(x, _)) => Member(Val(x, ty))
-    | (
-        Member(TypeManifest(_) | TypeAbstract(_)) | Incomplete | NotAName
-      ) as reading => reading
+    | (Member(TypeManifest(_) | TypeAbstract(_)) | Incomplete | NotAName) as reading => reading
     }
   | Var(x) => Member(Val(x, TempGrammar.Typ.unknown(Internal)))
   | EmptyHole
@@ -142,7 +140,7 @@ let read_item = (item: t): reading =>
   | SigModule(mp) => read_mpat(mp)
   | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
-  | SigTypeAbstract({term: Var(name), _}) =>
+  | SigTypeAbstract({ term: Var(name), _ }) =>
     Member(TypeAbstract(TyVar.written(name)))
   | SigType(_, _)
   | SigTypeAbstract(_)

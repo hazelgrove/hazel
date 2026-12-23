@@ -58,7 +58,7 @@ let subexp_type_test =
         exp_infos_at(
           source,
           fun
-          | InfoExp({user_term, _}) => pred(user_term.term)
+          | InfoExp({ user_term, _ }) => pred(user_term.term)
           | _ => false,
         )
         |> List.fold_left(
@@ -1878,7 +1878,7 @@ let test_sealed_member_has_path_type =
     "A member of abstract type has the path type",
     sealed_m ++ {|M.x|},
     fun
-    | Dot(_, {term: Label("x"), _}) => true
+    | Dot(_, { term: Label("x"), _ }) => true
     | _ => false,
     path("M", "T"),
   );
@@ -2141,7 +2141,7 @@ let test_sealing_through_abstract_path =
     sealed_m
     ++ {|module N : { type U; let y : U } = { type U = M.T; let y = M.x } in N.y|},
     fun
-    | Dot(_, {term: Label("y"), _}) => true
+    | Dot(_, { term: Label("y"), _ }) => true
     | _ => false,
     path("N", "U"),
   );
@@ -2186,7 +2186,7 @@ let test_error_missing_member_through_alias =
     "A missing type member through an alias is still a missing member",
     {|type S = { type T; let x : T } in let y : S.Fake = 1 in y|},
     fun
-    | Language.Mark.ModuleTypeMemberNotFound(_, {name: "Fake", _}) => true
+    | Language.Mark.ModuleTypeMemberNotFound(_, { name: "Fake", _ }) => true
     | _ => false,
   );
 

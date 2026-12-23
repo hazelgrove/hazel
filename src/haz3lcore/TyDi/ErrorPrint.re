@@ -482,7 +482,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
       String.concat(~sep=", ", labels),
     )
   | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
-  | TypWantProduct({term: Atom(_), _} as ty) =>
+  | TypWantProduct({ term: Atom(_), _ } as ty) =>
     prn(
       "%s is a base type, not a module; a module with the name of a type cannot start a type path",
       Print.typ(ty),
