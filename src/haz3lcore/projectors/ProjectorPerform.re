@@ -498,16 +498,27 @@ let go =
         | None => ()
         };
         let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
-        /* pending_probe_cursor so sample focus follows the newly focused probe
-           (a click on one of its samples has captured that one just before,
-           and the request stays with its call) */
-        let z =
-          Zipper.update_refractors(z, r =>
-            {
-              ...r,
-              pending_probe_cursor: Some([id]),
-            }
+        /* The user's request that the sample focus follow, as
+           ProbePerform.set_pending_probe([id]) makes it; built here because
+           ProbePerform depends on this module. Not when the probe has the
+           focus: a click on a sample is a Capture as well as this. */
+        let has_focus =
+          Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
+            Id.equal(anchor.probe_id, id)
           );
+        let z =
+          has_focus
+            ? z
+            : Zipper.update_refractors(z, r =>
+                {
+                  ...r,
+                  pending_probe_cursor:
+                    Some({
+                      ids: [id],
+                      kind: Explicit,
+                    }),
+                }
+              );
         Ok(z);
       | Some(Right) =>
         let (module P) = ProjectorInit.to_module(kind);

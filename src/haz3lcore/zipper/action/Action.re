@@ -55,7 +55,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 
@@ -249,7 +249,25 @@ let is_edit: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
-  | Probe(_) => true;
+  | Probe(p) =>
+    switch (p) {
+    /* these change which probes there are, and so what is evaluated */
+    | ToggleManual
+    | ToggleAuto
+    | ToggleStatics
+    | RemoveAll => true
+    /* these the focus only; a probe that they add is seen to by the targets
+       (CodeWithStatics.calculate) */
+    | StepInto(_)
+    | Pin(_) => false
+    };
+
+/* An edit of the program itself, which gives the line edited the focus. */
+let is_program_edit: t => bool =
+  fun
+  | Probe(_) => false
+  /* is_edit tells the others apart, each by name */
+  | action => is_edit(action);
 
 /* Determines whether undo/redo skips action. CodeEditable.Update refines
  * two cases: pin_step makes SampleFocus historic when the pin changes, and

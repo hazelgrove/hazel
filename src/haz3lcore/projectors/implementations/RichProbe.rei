@@ -12,9 +12,15 @@ module type RichProbe = {
   let init: value => model;
   let empty: model;
   let drawer_rows: value => int;
+  /* Draws only in the drawer, at any height: for renderings whose controls
+     act on the value, since content in a sample chip is inert. */
+  let drawer_only: bool;
   let badge: Virtual_dom.Vdom.Node.t;
+  /* `scope` distinguishes this rendering's DOM ids from those of the probe's
+     other renderings (one per sample in Many mode). */
   let render:
     (
+      ~scope: string,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~value: value,
@@ -39,9 +45,11 @@ type packed_renderer = {
   empty_model: packed_model,
   update_model: (packed_model, packed_action) => packed_model,
   drawer_rows: (Language.Sort.t, Language.Exp.t) => option(int),
+  drawer_only: bool,
   render_model:
     (
       packed_model,
+      ~scope: string,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,
       ~view_seg: (Language.Sort.t, Segment.t) => Virtual_dom.Vdom.Node.t,

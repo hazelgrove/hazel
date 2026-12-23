@@ -39,7 +39,7 @@ type select =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Util.Id.t))
-  | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
+  | TogglePin(Language.CallStack.t)
   | SetIndex(int)
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -162,5 +162,7 @@ module Result: {
   type t('success) = Util.Result.t('success, Failure.t);
 };
 let is_edit: t => bool;
+/* An edit of the program itself, which the probe actions are not. */
+let is_program_edit: t => bool;
 let is_historic: t => bool;
 let should_animate: t => bool;

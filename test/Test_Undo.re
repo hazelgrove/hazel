@@ -68,7 +68,7 @@ let call_stack: Language.CallStack.t = [
     fn_def_id: None,
   },
 ];
-let pin: Page.Update.t = focus_action(TogglePin(call_stack, None));
+let pin: Page.Update.t = focus_action(TogglePin(call_stack));
 let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
   Page.Update.get_editor(model.current).editor.state.zipper.refractors.
     sample_focus;
@@ -467,7 +467,7 @@ let tests = (
           },
         ];
         let m2 = apply(m1, pin);
-        let m3 = apply(m2, focus_action(TogglePin(other, None)));
+        let m3 = apply(m2, focus_action(TogglePin(other)));
         check(int, "re-pin pushed an entry", 3, undo_len(m3));
         check(
           bool,
@@ -501,6 +501,7 @@ let tests = (
           time: 1.0,
           seq: 7,
           call_stack,
+          frame: None,
           step_start: 0,
           step_end: 1,
         };

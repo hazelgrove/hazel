@@ -106,10 +106,15 @@ module Focus: {
     step_range: option((int, int)),
     pending_focus: option(pending_focus),
     anchor: option(span_ref),
-    pinned_span: option(span_ref),
   };
   let init: t;
-  let effective_stack: t => CallStack.t;
+  let pinned_span: t => option(span_ref);
+  /* Where you are: the call whose lines are shown. The focus bar's position,
+     or the pinned call when that is deeper on the sightline. */
+  let shown_stack: t => CallStack.t;
+  /* The focus bar's position, or the clicked call when a call was clicked where it is
+     called. */
+  let focused_call: t => CallStack.t;
   type relative_level =
     | Above(int)
     | Below(int)
@@ -159,12 +164,28 @@ module Selection: {
       list(t)
     ) =>
     list(t);
+  /* The samples shown below the sightline, chosen once for all probes: the
+     first call of each function in execution order, and only inside calls
+     that are themselves shown. `root` is the stack where you are and `path`
+     the sightline alignment reads. */
+  let coordinated_below:
+    (~root: CallStack.t, ~path: CallStack.t, Util.Id.Map.t(list(t))) =>
+    Util.Id.Map.t(span_ref);
+  /* How a line with no sample on the sightline picks one: by its place in
+     the coordinated choice, or on its own, which is only for callers without
+     the whole program's samples. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type below =
+    | Coordinated(option(span_ref), CallStack.t)
+    | PerLine;
+  let below_of:
+    (~cursor: Focus.t, ~probe_id: Util.Id.t, Util.Id.Map.t(list(t))) => below;
   let most_aligned_index:
-    (~ap_id: option(Util.Id.t), Focus.t, list(t)) => option(int);
-  let most_aligned_by_tiers:
-    (~ap_id: option(Util.Id.t), Focus.t, list(t)) => option(int);
+    (~ap_id: option(Util.Id.t), ~below: below, Focus.t, list(t)) =>
+    option(int);
   let most_aligned_sample:
-    (~ap_id: option(Util.Id.t), ~cursor: Focus.t, list(t)) => option(t);
+    (~ap_id: option(Util.Id.t), ~below: below, ~cursor: Focus.t, list(t)) =>
+    option(t);
   let is_same_call: (t, t) => bool;
   let group_by_call: list(t) => list(list(t));
   let collate: list(t) => (int, list(list(t)));
@@ -175,6 +196,7 @@ module Selection: {
       ~ap_id: option(Util.Id.t),
       ~pinned: option(CallStack.t),
       ~pinned_interval: option((int, int))=?,
+      ~below: below,
       ~cursor: Focus.t,
       list(t)
     ) =>
@@ -188,6 +210,8 @@ module Capture: {
     time: float,
     seq: int,
     call_stack: CallStack.t,
+    /* the frame of the call the sample is of, if it is a call site's */
+    frame: option(CallStack.frame),
     step_start: int,
     step_end: int,
   };

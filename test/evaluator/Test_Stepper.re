@@ -2,6 +2,75 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
+
+let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
+  switch (
+    EvaluatorStep.get_status(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+    )
+  ) {
+  | AutoStep(step) => [step]
+  | AvailableSteps(steps) => steps
+  };
+
+/* A step saved with `persist` must be found again in the state that offered
+   it. */
+let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
+  check(
+    option(id_testable),
+    Transition.show_step_kind(EvaluatorStep.get_step_kind(step))
+    ++ " refreshes to itself",
+    Some(EvaluatorStep.get_step_id(step)),
+    EvaluatorStep.refresh_step(
+      ~settings=CoreSettings.on,
+      exp,
+      Environment.empty,
+      EvaluatorStep.persist(step),
+    )
+    |> Option.map(~f=((_, step)) => EvaluatorStep.get_step_id(step)),
+  );
+
+/* Steps `exp` to completion, always taking the first offered step, and calls
+   `on_state(exp, steps)` on every state reached (including the final one)
+   with the steps offered there. Returns the final state. */
+let step_through =
+    (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
+  let rec go = (fuel, exp) => {
+    let steps = offered_steps(exp);
+    on_state(exp, steps);
+    switch (steps) {
+    | [] => exp
+    | [step, ..._] =>
+      if (fuel == 0) {
+        Alcotest.fail("Step limit exceeded");
+      };
+      switch (EvaluatorStep.take_step(step)) {
+      | Some(exp) => go(fuel - 1, exp)
+      | None => Alcotest.fail("take_step failed")
+      };
+    };
+  };
+  go(100, exp);
+};
+
+/* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
+   `pause fac($v)` filter, so the filter sits directly around each redex
+   (#2331). */
+let pause_fac_program = (body: string): Exp.t =>
+  elaborate(
+    parse_exp(
+      {|let fac : Int -> Int =
+          fun n -> if n < 2 then 2 else n * fac(n - 1)
+        in
+        pause fac($v) in
+        |}
+      ++ body,
+    ),
+  );
+
 let tests = (
   "Evaluator.Stepper",
   [
@@ -63,5 +132,129 @@ let tests = (
         ),
       )
     }),
+    /* #2331: a `pause` filter directly around a redex made
+       EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
+       the stepper. Every step offered along the way must persist and
+       refresh back to itself. */
+    test_case(
+      "Steps under a pause filter persist and refresh (#2331)", `Quick, () => {
+      check(
+        dhexp_typ,
+        "fac(3) = 12",
+        parse_exp("12"),
+        step_through(
+          ~on_state=
+            (exp, steps) =>
+              List.iter(steps, ~f=check_refreshes_to_itself(exp)),
+          pause_fac_program("fac(3)"),
+        ),
+      )
+    }),
+    /* `nth_exp` must invert `exp_idx` for every subexpression, including
+       equal-up-to-wrapper occurrences (siblings, and a `pause` filter
+       directly around a redex, #2331). Checked on every state along the
+       evaluation of a program with a `pause` filter. */
+    test_case(
+      "nth_exp inverts exp_idx on every subexpression (#2331)",
+      `Quick,
+      () => {
+        let check_all = (e: Exp.t) => {
+          let subs = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (cont, sub) => {
+                  subs := [sub, ...subs^];
+                  cont(sub);
+                },
+              e,
+            );
+          List.iter(subs^, ~f=sub =>
+            check(
+              bool,
+              "nth_exp (exp_idx sub e) returns sub",
+              true,
+              switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
+              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => false
+              },
+            )
+          );
+        };
+        let _ =
+          step_through(
+            ~on_state=(exp, _) => check_all(exp),
+            pause_fac_program("fac(3) + fac(3)"),
+          );
+        ();
+      },
+    ),
+    /* Issue #2790: substituting into a mismatched annotation leaves the
+       copied term under an Asc wrapper that equals it up to ascriptions.
+       Every offered step must still persist and refresh to itself. */
+    test_case(
+      "Steps inside a substituted ascription persist",
+      `Quick,
+      () => {
+        let exp = elaborate(parse_exp("let x : Bool = 1 + 1 in x"));
+        let exp =
+          switch (
+            List.find(
+              ~f=
+                (step: EvaluatorStep.step) =>
+                  String.equal(
+                    Transition.stepper_justification(
+                      EvaluatorStep.get_step_kind(step),
+                    ),
+                    Transition.stepper_justification(LetBind("x")),
+                  ),
+              offered_steps(exp),
+            )
+            |> Option.bind(~f=EvaluatorStep.take_step)
+          ) {
+          | Some(exp) => exp
+          | None => fail("expected a LetBind(x) step")
+          };
+        let steps = offered_steps(exp);
+        check(bool, "steps are offered", false, List.is_empty(steps));
+        List.iter(steps, ~f=check_refreshes_to_itself(exp));
+      },
+    ),
+    /* exp_idx and nth_exp must stay inverse on nested occurrences: in
+       `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
+       all equal `1` up to ascriptions, and are indexed in pre-order. */
+    test_case(
+      "exp_idx and nth_exp round-trip on nested ascriptions",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let literal = Exp.int(1);
+        let inner = Exp.asc(literal, Typ.int());
+        let parens = Exp.parens(inner);
+        let root = Exp.asc(parens, Typ.int());
+        let pre_order = [root, parens, inner, literal];
+        let nth_id = i =>
+          ProofHacks.nth_exp(literal, i, root)
+          |> Option.map(~f=Language.Exp.rep_id);
+        List.iteri(
+          pre_order,
+          ~f=(i, node) => {
+            check(int, "exp_idx", i, ProofHacks.exp_idx(node, root));
+            check(
+              option(id_testable),
+              "nth_exp returns the same node",
+              Some(Language.Exp.rep_id(node)),
+              nth_id(i),
+            );
+          },
+        );
+        check(
+          option(id_testable),
+          "there are no other occurrences",
+          None,
+          nth_id(List.length(pre_order)),
+        );
+      },
+    ),
   ],
 );

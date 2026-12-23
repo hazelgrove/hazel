@@ -13,7 +13,7 @@ let same_for_history: (string, string) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
-  | ToggleModal(option(RichProbe.packed_model))
+  | ToggleRenderer(option(RichProbe.packed_model))
   | RendererAction(RichProbe.packed_action)
   | ToggleWindowMode
   | ToggleAutoRich
@@ -84,6 +84,8 @@ type probe_ctx = {
   rich_model: option(RichProbe.packed_model),
   auto_rich_on: bool,
   auto_unbounded: bool,
+  /* the parent editor's caret is on this probe's term */
+  indicated: bool,
   p_info: ProjectorBase.info,
 };
 module WindowState: {
@@ -100,6 +102,10 @@ module SampleLength: {
   let get: (Language.Sample.Window.mode, Language.Sample.t) => int;
   let set: (int, int) => unit;
 };
+/* The tallest rich content, in rows, drawn in a sample chip. */
+let inline_rows_cap: int;
+/* Whether rich content this many rows tall lives in the drawer instead. */
+let in_drawer: (RichProbe.packed_renderer, int) => bool;
 module DrawerHeight: {
   let max_rows: int;
   let row_count: Segment.t => int;
@@ -119,10 +125,18 @@ module Debug: {
   let stack: Language.CallStack.t => string;
   let str: (~ap_id: option(Language.Id.t), Language.Sample.t) => string;
 };
+/* The pin on the call that produced the sample, if any did. */
+let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
 let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
 module ValueState: {
   let mousedown:
     ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
+};
+/* The horizontal resize cursor over samples while Shift is held. */
+module ResizeCursor: {
+  /* Attaches the document listeners. Call once at startup; repeat calls are
+     ignored. */
+  let install: unit => unit;
 };
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
@@ -136,6 +150,10 @@ type offside_data = {
   is_cursor_aligned: bool,
   empty_status: option(Language.Sample.Selection.empty_status),
 };
+/* The samples shown, when Many mode shows more than one. */
+let many_samples:
+  (~settings: Settings.settings, ProjectorBase.info) =>
+  option(list(Language.Sample.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 module M: ProjectorBase.Projector;

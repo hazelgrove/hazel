@@ -29,13 +29,19 @@ let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
 let ids_of_stack = (cs: t): list(Id.t) =>
   List.map(~f=(f: frame) => f.id, cs);
 
-/* Prepend an application as a nameless frame — used for perspective
- * extension / pinning when looking at a call without having entered it. */
-let extend = (app_id: Id.t, stack: t): t => [
-  {
-    id: app_id,
-    name: None,
-    fn_def_id: None,
+/* Prepend an application's frame — used for perspective extension /
+ * pinning when looking at a call without having entered it. `callee` is the
+ * call's own frame when known (a call site's sample carries it), so the
+ * frame names its function; otherwise the frame is nameless. */
+let extend = (~callee: option(frame), app_id: Id.t, stack: t): t => [
+  switch (callee) {
+  | Some(f) when Id.equal(f.id, app_id) => f
+  | Some(_)
+  | None => {
+      id: app_id,
+      name: None,
+      fn_def_id: None,
+    }
   },
   ...stack,
 ];

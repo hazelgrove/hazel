@@ -77,7 +77,6 @@ let mk_cursor =
   step_range,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 /* Count how many samples Selection.select returns */
@@ -91,6 +90,7 @@ let select_count =
     : int => {
   let (selected, _) =
     Sample.Selection.select(
+      ~below=Sample.Selection.PerLine,
       ~mode,
       ~offset=0,
       ~ap_id,
@@ -112,6 +112,7 @@ let do_select =
     : list(Sample.t) => {
   let (selected, _) =
     Sample.Selection.select(
+      ~below=Sample.Selection.PerLine,
       ~mode,
       ~offset=0,
       ~ap_id,
@@ -495,6 +496,7 @@ let closest_tests = [
       let related = mk_sample(~seq=1, [frame(id_b), frame(id_a)]);
       let result =
         Sample.Selection.most_aligned_sample(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           ~cursor,
           [related, exact],
@@ -512,7 +514,12 @@ let closest_tests = [
       let cursor = mk_cursor([frame(id_a)]);
       let sample = mk_sample(~seq=42, [named_frame(id_a, "f")]);
       let result =
-        Sample.Selection.most_aligned_sample(~ap_id=None, ~cursor, [sample]);
+        Sample.Selection.most_aligned_sample(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          ~cursor,
+          [sample],
+        );
       switch (result) {
       | Some(s) => check(int, "should find the sample", 42, s.seq)
       | None => fail("should find a sample (was failing before fix)")
@@ -531,6 +538,7 @@ let closest_tests = [
       let s_none = mk_sample(~seq=2, [frame(id_d)]);
       let result =
         Sample.Selection.most_aligned_sample(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           ~cursor,
           [s_none, s_suffix],
@@ -607,7 +615,6 @@ let mk_cursor_at_index =
   step_range,
   pending_focus: None,
   anchor: None,
-  pinned_span: None,
 };
 
 let intent_preservation_tests = [
@@ -633,6 +640,7 @@ let intent_preservation_tests = [
       let cursor = mk_cursor_at_index(~index=0, [inner_1, outer_0]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -662,6 +670,7 @@ let intent_preservation_tests = [
       let cursor = mk_cursor([outer_0]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -692,6 +701,7 @@ let intent_preservation_tests = [
       let cursor = mk_cursor_at_index(~index=0, [inner_1, outer_0]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           outer_samples,
@@ -746,6 +756,7 @@ let intent_preservation_tests = [
       let cursor = mk_cursor_at_index(~index=0, [inner_1, outer_0]);
       let cursor_idx =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -802,7 +813,12 @@ let three_level_tests = [
        * [N0, M1, F] at index=0 (viewing top level) */
       let cursor = mk_cursor_at_index(~index=0, [n0, m1, f_frame]);
       let result =
-        Sample.Selection.most_aligned_index(~ap_id=None, cursor, mid_samples);
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          cursor,
+          mid_samples,
+        );
       check(
         option(int),
         "should find M1 at index 1 via intermediate match (not M0 at 0)",
@@ -827,6 +843,7 @@ let three_level_tests = [
       let cursor = mk_cursor_at_index(~index=0, [n0, m1, f_frame]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -855,7 +872,12 @@ let three_level_tests = [
       /* Cursor stack = [N0, M1, F] at index=0 */
       let cursor = mk_cursor_at_index(~index=0, [n0, m1, f_frame]);
       let result =
-        Sample.Selection.most_aligned_index(~ap_id=None, cursor, top_samples);
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          cursor,
+          top_samples,
+        );
       /* Intermediate: [F] is suffix of [N0,M1,F] → picks F at index 0 */
       check(option(int), "should find F at index 0", Some(0), result);
     },
@@ -881,6 +903,7 @@ let three_level_tests = [
       let cursor = mk_cursor_at_index(~index=2, [n0, m1, f_frame]);
       let result =
         Sample.Selection.most_aligned_sample(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           ~cursor,
           mid_samples,
@@ -913,12 +936,12 @@ let three_level_tests = [
         step_range: None,
         pending_focus: None,
         anchor: None,
-        pinned_span: None,
       };
       /* Step 1: navigate to mid level. capture with [M1, F] */
       let mid_data: Sample.Capture.t = {
         probe_id: Id.invalid,
         call_stack: [m1, f_frame],
+        frame: None,
         time: 0.,
         seq: 0,
         step_start: 0,
@@ -948,6 +971,7 @@ let three_level_tests = [
       let top_data: Sample.Capture.t = {
         probe_id: Id.invalid,
         call_stack: [f_frame],
+        frame: None,
         time: 0.,
         seq: 0,
         step_start: 0,
@@ -982,6 +1006,7 @@ let three_level_tests = [
       ];
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_top,
           mid_samples,
@@ -1039,7 +1064,12 @@ let recursive_tests = [
        * Read side should find x=4 (depth 2), not snap back to x=3. */
       let cursor = mk_cursor_at_index(~index=1, [f_rec, f_rec, f_rec]);
       let result =
-        Sample.Selection.most_aligned_index(~ap_id=None, cursor, rec_samples);
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          cursor,
+          rec_samples,
+        );
       check(
         option(int),
         "should find depth-2 sample at index 1 (x=4), not depth-3 at index 2 (x=3)",
@@ -1059,7 +1089,12 @@ let recursive_tests = [
       let cursor =
         mk_cursor_at_index(~index=0, [f_rec, f_rec, f_rec, f_rec]);
       let result =
-        Sample.Selection.most_aligned_index(~ap_id=None, cursor, rec_samples);
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          cursor,
+          rec_samples,
+        );
       check(
         option(int),
         "should find depth-1 sample at index 0 (x=5)",
@@ -1086,6 +1121,7 @@ let recursive_tests = [
       let cursor_at_x4 = mk_cursor_at_index(~index=1, [f_rec, f_rec, f_rec]);
       let idx_step1 =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_at_x4,
           rec_samples,
@@ -1102,6 +1138,7 @@ let recursive_tests = [
       let cursor_at_x5 = mk_cursor_at_index(~index=0, [f_rec, f_rec, f_rec]);
       let idx_step2 =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_at_x5,
           rec_samples,
@@ -1134,6 +1171,7 @@ let recursive_tests = [
         mk_cursor_at_index(~index=2, [f_rec, f_rec, f_rec, f_rec]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_back_at_x3,
           rec_samples,
@@ -1181,6 +1219,7 @@ let recursive_tests = [
       let cursor = mk_cursor_at_index(~index=1, [f_rec, f_rec, f_rec]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           other_rec_samples,
@@ -1210,6 +1249,7 @@ let recursive_tests = [
         mk_cursor_at_index(~index=-1, [f_rec, f_rec, f_rec]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_after_return,
           rec_samples,
@@ -1258,6 +1298,7 @@ let call_click_alignment_tests = [
       let cursor = mk_cursor(~indicated_call=Some(id_app_2), []);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -1307,6 +1348,7 @@ let call_click_alignment_tests = [
       let cursor_1 = mk_cursor(~indicated_call=Some(id_app_1), []);
       let result_1 =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_1,
           inner_samples,
@@ -1316,6 +1358,7 @@ let call_click_alignment_tests = [
       let cursor_2 = mk_cursor(~indicated_call=Some(id_app_2), []);
       let result_2 =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_2,
           inner_samples,
@@ -1325,6 +1368,7 @@ let call_click_alignment_tests = [
       let cursor_3 = mk_cursor(~indicated_call=Some(id_app_3), []);
       let result_3 =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor_3,
           inner_samples,
@@ -1352,6 +1396,7 @@ let call_click_alignment_tests = [
       let cursor = mk_cursor([]);
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -1391,6 +1436,7 @@ let perspective_extension_tests = [
       ];
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -1423,6 +1469,7 @@ let perspective_extension_tests = [
       ];
       let result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           cursor,
           inner_samples,
@@ -1449,12 +1496,14 @@ let perspective_extension_tests = [
       let navigate_cursor = mk_cursor_at_index(~index=0, [frame(id_a)]);
       let peek_result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           peek_cursor,
           samples,
         );
       let nav_result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           navigate_cursor,
           samples,
@@ -1487,7 +1536,12 @@ let perspective_extension_tests = [
         mk_sample(~seq=1, [named_frame(id_b, "fahrenheit")]),
       ];
       let result =
-        Sample.Selection.most_aligned_index(~ap_id=None, cursor, samples);
+        Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
+          ~ap_id=None,
+          cursor,
+          samples,
+        );
       check(
         option(int),
         "should pick celsius (index 0), not fahrenheit (index 1)",
@@ -1510,6 +1564,7 @@ let perspective_extension_tests = [
       let extended_cursor = mk_cursor_at_index(~index=-1, [frame(id_a)]);
       let ext_result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           extended_cursor,
           samples,
@@ -1518,6 +1573,7 @@ let perspective_extension_tests = [
       let navigated_cursor = mk_cursor_at_index(~index=0, [frame(id_a)]);
       let nav_result =
         Sample.Selection.most_aligned_index(
+          ~below=Sample.Selection.PerLine,
           ~ap_id=None,
           navigated_cursor,
           samples,
@@ -1601,6 +1657,135 @@ let mk_id_stability_tests = [
   ),
 ];
 
+/* --- ProbeProj.many_samples: the samples side by side in the drawer --- */
+
+let many_samples_tests = {
+  let int_exp = (n: int): Exp.t =>
+    switch (Haz3lcore.Parser.to_term(string_of_int(n), ~root=Sort.Exp)) {
+    | Some(e) => e
+    | None => failwith("parse")
+    };
+  /* Samples at distinct sequence points, each with its own value; they
+     share the (empty) call stack, so none is filtered out */
+  let sample_with = (n: int): Sample.t => {
+    ...mk_sample(~seq=n, ~step_start=n, ~step_end=n, []),
+    id: n,
+    value: int_exp(n),
+  };
+  let statics_of = (src: string): option(Statics.Info.t) => {
+    let term =
+      Haz3lcore.Parser.to_term(src, ~root=Sort.Exp) |> Option.value_exn;
+    let (info_map, _) =
+      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+    Statics.Map.lookup(Exp.rep_id(term), info_map);
+  };
+  let info_of =
+      (~dynamics=true, ~statics=true, n: int): Haz3lcore.ProjectorBase.info => {
+    id: Id.mk(),
+    syntax: [],
+    statics: statics ? statics_of("1") : None,
+    dynamics:
+      dynamics
+        ? Some({
+            samples: List.init(n, ~f=i => sample_with(i + 1)),
+            sample_focus: Sample.Focus.init,
+            pinned_interval: None,
+            below: PerLine,
+          })
+        : None,
+    elaborated: None,
+    utility: Haz3lcore.ProjectorInfo.utility,
+  };
+  let many = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Many,
+  };
+  let single = {
+    ...Haz3lcore.ProbeProj.Settings.init,
+    window: Single,
+  };
+  let values = (~settings=many, info) =>
+    Haz3lcore.ProbeProj.many_samples(~settings, info)
+    |> Option.map(~f=List.map(~f=(s: Sample.t) => Exp.show(s.value)));
+  [
+    test_case("many_samples: Single mode is None", `Quick, () =>
+      check(
+        option(list(string)),
+        "single",
+        None,
+        values(~settings=single, info_of(3)),
+      )
+    ),
+    test_case(
+      "many_samples: no dynamics or no statics is None",
+      `Quick,
+      () => {
+        check(
+          option(list(string)),
+          "no dynamics",
+          None,
+          values(info_of(~dynamics=false, 3)),
+        );
+        check(
+          option(list(string)),
+          "no statics",
+          None,
+          values(info_of(~statics=false, 3)),
+        );
+      },
+    ),
+    test_case(
+      "many_samples: fewer than two samples is None",
+      `Quick,
+      () => {
+        check(option(list(string)), "zero", None, values(info_of(0)));
+        check(option(list(string)), "one", None, values(info_of(1)));
+      },
+    ),
+    test_case(
+      "many_samples: two or more samples give every value",
+      `Quick,
+      () => {
+        check(
+          int,
+          "two",
+          2,
+          Option.value_exn(values(info_of(2))) |> List.length,
+        );
+        let got = Option.value_exn(values(info_of(3)));
+        check(
+          list(string),
+          "all values present",
+          List.sort(
+            ~compare=String.compare,
+            List.map([1, 2, 3], ~f=n => Exp.show(int_exp(n))),
+          ),
+          List.sort(~compare=String.compare, got),
+        );
+      },
+    ),
+    test_case(
+      "many_samples: the window holds at most max_samples",
+      `Quick,
+      () => {
+        let n = Sample.Window.max_samples(Many);
+        check(
+          int,
+          "at the cap",
+          n,
+          Option.value_exn(values(info_of(n))) |> List.length,
+        );
+        check(
+          int,
+          "over the cap",
+          n,
+          Option.value_exn(values(info_of(n + 5))) |> List.length,
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "SampleSelection",
   List.concat([
@@ -1616,6 +1801,7 @@ let tests = (
     recursive_tests,
     call_click_alignment_tests,
     perspective_extension_tests,
+    many_samples_tests,
     mk_id_stability_tests,
   ]),
 );

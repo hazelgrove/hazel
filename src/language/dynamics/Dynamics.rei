@@ -4,6 +4,8 @@ module Info: {
     samples: list(Sample.t),
     sample_focus: Sample.Focus.t,
     pinned_interval: option((int, int)),
+    /* how this line picks a sample when it has none on the sightline */
+    below: Sample.Selection.below,
   };
   let is_in: t => option(Sample.t);
   let most_aligned_sample: (option(Util.Id.t), t) => option(Sample.t);

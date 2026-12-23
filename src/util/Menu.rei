@@ -116,6 +116,15 @@ let space_from:
   available_space;
 let direction_of:
   (~menu_height: float, ~menu_width: float, available_space) => open_direction;
+/* For a menu measured after render: flips only toward the side with more
+   room, so a menu too big for either side keeps opening down and right. */
+let fit_direction:
+  (~menu_height: float, ~menu_width: float, available_space) => open_direction;
+/* Give the element the open-* class for the direction (None: no such
+   class). */
+let set_open_class:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), option(open_direction)) =>
+  unit;
 let direction_from_elem:
   (
     ~menu_height: float,

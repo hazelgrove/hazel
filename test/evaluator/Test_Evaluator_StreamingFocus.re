@@ -1,13 +1,13 @@
 open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
+open Test_Evaluator_ProbeFocus;
 
 /* Probe upkeep while an evaluation streams. The worker evaluates in slices,
  * and until the last one each probe's samples stop wherever the evaluator
- * has got to. Pins are judged on the finished result only, and the sample
- * focus on a finished or stopped one (a timeout or failure;
- * ProbeFocus.editor_effects ~run). These replay a real yielding
- * evaluation slice by slice, materialized as EvalResult does. */
+ * has got to. So pins, the focus and automatic requests are judged on a
+ * finished result only (the tables in ProbeFocus.re). These replay a real
+ * yielding evaluation slice by slice, materialized as EvalResult does. */
 
 type streamed = {
   z: Haz3lcore.Zipper.t,
@@ -86,7 +86,7 @@ let probes_by_depth = (s: streamed): list(Id.t) => {
 
 let upkeep = (~run, ~dynamics, s: streamed, z: Haz3lcore.Zipper.t) =>
   Haz3lcore.ProbeFocus.editor_effects(
-    ~is_edited=false,
+    ~autoprobe_mode=Off,
     ~run,
     ~syntax=s.syntax,
     ~info_map=s.info_map,
@@ -119,85 +119,38 @@ let frame_of = (ap_id: Id.t, sample: Sample.t): CallStack.frame => {
     Option.bind(sample.frame, ~f=(f: CallStack.frame) => f.fn_def_id),
 };
 
-let step_into = (s: streamed, ap_id: Id.t, sample: Sample.t) =>
-  switch (
-    Haz3lcore.ProbePerform.step_into_call_stack(
-      ~syntax=s.syntax,
-      ~call_stack=sample.call_stack,
-      ~frame=frame_of(ap_id, sample),
-      s.info_map,
-      s.z,
-    )
-  ) {
-  | Some(z) => z
-  | None => fail("step into failed")
-  };
-
 /* What a probe shows in One mode under z's focus and pin. */
-let shown = (dynamics, z: Haz3lcore.Zipper.t, id: Id.t): option(Sample.t) => {
-  let focus = z.refractors.sample_focus;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id=None,
-      ~pinned=focus.pinned_stack,
-      samples_of(dynamics, id),
-    );
-  Sample.Selection.most_aligned_index(~ap_id=None, focus, samples)
-  |> Option.map(~f=List.nth_exn(samples));
-};
+let shown = (s: streamed, z: Haz3lcore.Zipper.t, id: Id.t): option(Sample.t) =>
+  snd(
+    selection(
+      {
+        z,
+        syntax: s.syntax,
+        info_map: s.info_map,
+        dynamics: s.final,
+        targets: s.targets,
+      },
+      z,
+      id,
+    ),
+  );
+
+let step_into = (s: streamed, ap_id: Id.t, sample: Sample.t) =>
+  Haz3lcore.ProbePerform.go(
+    ~statics={
+      ...Haz3lcore.CachedStatics.empty,
+      info_map: s.info_map,
+    },
+    ~syntax=s.syntax,
+    StepInto(sample.call_stack, frame_of(ap_id, sample)),
+    s.z,
+  );
 
 let value_of = (sample: option(Sample.t)): string =>
   switch (sample) {
   | Some(s) => Test_Evaluator_Probes.format_sample_value(s.value)
   | None => "⊖"
   };
-
-/* A cell evaluated as on the page: calculate queues a worker request,
-   which `deliver` answers as the worker would. */
-let cell_calculate =
-    (
-      ~is_edited,
-      ~statics_mode=Web.StaticsMode.Normal,
-      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
-      ~queued,
-      cell: Web.CellEditor.Model.t,
-    ) =>
-  Web.CellEditor.Update.calculate(
-    ~settings=CoreSettings.on,
-    ~is_edited,
-    ~statics_mode,
-    ~autoprobe_mode,
-    ~queue_worker=Some(request => queued := [request, ...queued^]),
-    ~stitch=Fn.id,
-    cell,
-  );
-
-let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
-  let request =
-    switch (queued^) {
-    | [request, ..._] => request
-    | [] => fail("no evaluation was requested")
-    };
-  queued := [];
-  let result: ProgramResult.t(ProgramResult.inner) =
-    switch (WorkerServer.evaluate_sync(request)) {
-    | Ok((result, state)) =>
-      ResultOk({
-        result,
-        state,
-      })
-    | Error(e) => ResultFail(e)
-    };
-  Web.CellEditor.Update.update(
-    ~settings=Web.Settings.Model.init,
-    ResultAction(UpdateResult(result)),
-    cell,
-  ).
-    model;
-};
-
-let cell_zipper = (cell: Web.CellEditor.Model.t) =>
-  cell.editor.editor.state.zipper;
 
 let cell_samples = (cell: Web.CellEditor.Model.t, id: Id.t) =>
   samples_of(Web.EvalResult.Model.dynamics(cell.result), id);
@@ -511,8 +464,7 @@ let by_hand_cases = () => {
     (
       "Pinning the focused call",
       [
-        cell =>
-          Project(SampleFocus(TogglePin(focus_of(cell).call_stack, None))),
+        cell => Project(SampleFocus(TogglePin(focus_of(cell).call_stack))),
       ],
     ),
     (
@@ -624,8 +576,14 @@ late|},
           };
         let last = List.nth_exn(samples_of(s.final, call_id), 4);
         let pin_stack = [frame_of(call_id, last), ...last.call_stack];
+        /* the user goes to the call and pins it */
         let z =
-          Haz3lcore.SampleFocusPerform.toggle_pin_call(s.z, pin_stack, None);
+          Haz3lcore.SampleFocusPerform.capture(
+            s.z,
+            Sample.capture_of_sample(last),
+            Some(call_id),
+          )
+          |> Haz3lcore.SampleFocusPerform.toggle_pin_call(_, pin_stack);
         let partial = partial_without_pin(s, z);
         check(
           bool,
@@ -664,7 +622,7 @@ late|},
           string,
           "the body shows the pinned call",
           "50",
-          value_of(shown(s.final, z, body_id)),
+          value_of(shown(s, z, body_id)),
         );
       },
     ),
@@ -718,7 +676,7 @@ run(early, [30, 40, 50])|},
           string,
           "the body shows the stepped-into call",
           "73",
-          value_of(shown(s.final, z, body_id)),
+          value_of(shown(s, z, body_id)),
         );
       },
     ),
@@ -767,9 +725,9 @@ let early = run(0, [1, 2]) in
         );
         check(
           bool,
-          "after a timeout the request resolves on what streamed",
+          "after a timeout too: none that streamed is under the pin",
           true,
-          Option.is_none(
+          Option.is_some(
             upkeep(~run=Stopped, ~dynamics=partial, s, z').refractors.
               pending_probe_cursor,
           ),
@@ -785,12 +743,11 @@ let early = run(0, [1, 2]) in
           string,
           "the focus lands on a call inside the stepped-into run",
           "33",
-          value_of(shown(s.final, z', call_id)),
+          value_of(shown(s, z', call_id)),
         );
       },
     ),
-    /* Pins are judged only on a successfully finished run; the focus also
-       after a failure (a timeout), since nothing more is coming. */
+    /* What each may decide is in the tables at the top of ProbeFocus.re. */
     test_case(
       "The run that a result's dynamics come from",
       `Quick,
@@ -864,7 +821,6 @@ late|},
           Haz3lcore.SampleFocusPerform.toggle_pin_call(
             cell_zipper(cell),
             late.call_stack,
-            None,
           );
         let z =
           switch (
@@ -940,10 +896,9 @@ late|},
         );
       },
     ),
-    /* A failed run leaves the streamed dynamics as they were, so nothing but
-       the arrival of the result calls for the upkeep it allows. */
+    /* The samples of a run that stopped do not say that the call is gone. */
     test_case(
-      "A failed re-run's result still realigns a stale focus",
+      "A failed re-run's result leaves a focus that it did not reach",
       `Quick,
       () => {
         let queued = ref([]);
@@ -1018,8 +973,8 @@ late|},
           |> cell_calculate(~is_edited=false, ~queued);
         check(
           bool,
-          "on the failure it realigns",
-          false,
+          "on the failure it stays",
+          true,
           Poly.equal(focus(cell), stale),
         );
       },
@@ -1055,7 +1010,6 @@ late|},
                 fn_def_id: None,
               },
             ],
-            None,
           );
         let cell = {
           ...cell,
@@ -1066,6 +1020,8 @@ late|},
         };
         let cell =
           cell_calculate(~is_edited=true, ~statics_mode=Defer, ~queued, cell);
+        /* the refresh is still to come */
+        Web.CodeWithStatics.StaticsDebounce.force_on_next := true;
         let cell =
           cell
           |> deliver(~queued)
@@ -1076,6 +1032,7 @@ late|},
           true,
           Option.is_some(pinned(cell_zipper(cell))),
         );
+        Web.CodeWithStatics.StaticsDebounce.force_on_next := false;
         let cell =
           cell_calculate(
             ~is_edited=false,
@@ -1133,7 +1090,11 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
           Haz3lcore.Zipper.update_refractors(z, r =>
             {
               ...r,
-              pending_probe_cursor: Some([never_run]),
+              pending_probe_cursor:
+                Some({
+                  ids: [never_run],
+                  kind: Explicit,
+                }),
               sample_focus: {
                 ...r.sample_focus,
                 call_stack: stale,
@@ -1260,7 +1221,10 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
       })
     ),
     /* Statics find the new line only in the refresh, after the edit's pass. */
-    test_case("An edit that makes a new line focuses it", `Quick, () =>
+    test_case(
+      "An edit that makes a new line focuses it only if it is a gap",
+      `Quick,
+      () =>
       with_debounce(() => {
         let queued = ref([]);
         let perform = perform(~autoprobe_mode=All, ~queued);
@@ -1282,7 +1246,18 @@ first|},
           |> perform(Insert("1"))
           |> refresh(~autoprobe_mode=All, ~queued)
           |> finish(~autoprobe_mode=All, ~queued);
-        check(list(string), "the focus", ["91"], focused_values(cell));
+        check(
+          list(string),
+          "the new line shows its sample",
+          ["91"],
+          values(cell, probe_with_values(cell, ["91"])),
+        );
+        check(
+          list(string),
+          "the focus stays where the user put it",
+          ["200", "90"],
+          focused_values(cell),
+        );
         check(bool, "no request is left", false, has_request(cell));
       })
     ),

@@ -1,11 +1,25 @@
-let set_pending_probe: (list(Language.Id.t), Zipper.t) => Zipper.t;
+/* Request that the sample focus move to the first of these probes that gets
+   samples; by default an explicit request. An automatic one is dropped under a
+   pin or while an explicit one waits, and otherwise joins one that waits, with
+   its probes last, unless it is to ~replace it. */
+let set_pending_probe:
+  (
+    ~kind: Refractors.request_kind=?,
+    ~replace: bool=?,
+    list(Language.Id.t),
+    Zipper.t
+  ) =>
+  Zipper.t;
+/* Not under a pin. */
 let auto_focus: Zipper.t => bool;
+/* The Auto Probe line at the caret. */
+let caret_nearest_ephemeral:
+  (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
 let has_probe: (Language.Id.t, Zipper.t) => bool;
 let maybe_reset_cursor: Zipper.t => Zipper.t;
 let rm_multi:
   (
     ~drill: bool=?,
-    ~reset: bool=?,
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Language.Id.t,
@@ -25,15 +39,36 @@ let toggle_manual:
     Zipper.t
   ) =>
   Zipper.t;
+/* Exempt terms from auto-probing. */
+let add_suppression: (list(Language.Id.t), Zipper.t) => Zipper.t;
 let add_ids_from_multi_term:
   (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
+  Zipper.t;
+/* The Auto Probe lines not there before join an automatic request that
+   waits. */
+let new_lines_join_request:
+  (
+    ~syntax: CachedSyntax.t,
+    ~before: Language.Id.Map.t(Refractors.entry),
+    Zipper.t
+  ) =>
   Zipper.t;
 let add_multi:
   (
     Language.Id.t,
     ~drill: bool=?,
     ~set_pending_cursor: bool=?,
+    ~kind: Refractors.request_kind=?,
     ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
+    Zipper.t
+  ) =>
+  Zipper.t;
+/* The toggle at a term, whatever kind of probe it has now. */
+let toggle_probe:
+  (
+    ~syntax: CachedSyntax.t,
+    Language.Id.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t
   ) =>
@@ -50,15 +85,6 @@ let place_statics_at:
   Zipper.t;
 let remove_statics_at:
   (Language.Id.t, Language.Statics.Map.t, Zipper.t) => Zipper.t;
-let step_into_call_stack:
-  (
-    ~syntax: CachedSyntax.t,
-    ~call_stack: Language.CallStack.t,
-    ~frame: Language.CallStack.frame,
-    Language.Statics.Map.t,
-    Zipper.t
-  ) =>
-  option(Zipper.t);
 let go:
   (
     ~statics: CachedStatics.t,

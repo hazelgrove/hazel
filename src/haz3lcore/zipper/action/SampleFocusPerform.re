@@ -17,6 +17,20 @@ let update_pinned_call =
     }
   );
 
+let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
+  Zipper.update_refractors(z, r =>
+    {
+      ...r,
+      pending_probe_cursor: None,
+    }
+  );
+
+/* Every move of the focus by hand goes through this (and a pin does the same):
+ * it ends a request that still waits, which would later move the focus away
+ * from where the user has just put it. */
+let move_by_hand = (z: Zipper.t, f): Zipper.t =>
+  update(z, f) |> clear_pending_probe_cursor;
+
 /* Sightline write side: updates the sightline on click/navigation.
  *
  * Suffix preservation: when the new sample's stack is a suffix of the
@@ -29,7 +43,7 @@ let update_pinned_call =
  *
  * See Sample.Focus module comment and plans/sample-focus-sightline.md. */
 let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
-  update(z, sample_focus =>
+  move_by_hand(z, sample_focus =>
     {
       ...sample_focus,
       time: Some(data.time),
@@ -53,13 +67,27 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
              (we're stepping up an existing chain), preserve the full
              sightline so below-focus frames aren't lost — symmetric
              with the None branch below. */
-          let extended = CallStack.extend(ap_id, data.call_stack);
-          List.is_suffix(
-            sample_focus.call_stack,
-            ~suffix=extended,
-            ~equal=CallStack.equal_frame,
-          )
-            ? sample_focus.call_stack : extended;
+          let extended =
+            CallStack.extend(~callee=data.frame, ap_id, data.call_stack);
+          /* The full sightline is kept even when it runs on into a deeper
+             call of the clicked call's function (recursion): the clicked
+             call's lines still show that call, since alignment counts the
+             anchored call as where you are (Selection.alignment_path).
+             The overlap is refreshed, as below, so the clicked call's
+             frame names its function. */
+          if (List.is_suffix(
+                sample_focus.call_stack,
+                ~suffix=extended,
+                ~equal=CallStack.equal_frame,
+              )) {
+            List.take(
+              sample_focus.call_stack,
+              List.length(sample_focus.call_stack) - List.length(extended),
+            )
+            @ extended;
+          } else {
+            extended;
+          };
         | None =>
           /* When data.call_stack is a suffix of the current sightline,
              preserve below-focus frames from the old call_stack but
@@ -89,49 +117,29 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
-let toggle_pin_call =
-    (z: Zipper.t, call_stack, capture: option(Sample.Capture.t)): Zipper.t =>
-  update(z, sample_focus => {
-    switch (sample_focus.pinned_stack) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => {
-        ...sample_focus,
-        pinned_stack: None,
-        pinned_span: None,
-      }
-    | _ =>
-      /* Prefer the pinned sample's own identity (carried on the action
-       * by sites that have it in hand); fall back to decomposing the
-       * pin stack [probed_ap_frame, ...sample_stack] — identity without
-       * `opened`, ambiguous across iterations of the same site. */
-      let pinned_span: option(Sample.span_ref) =
-        switch (capture) {
-        | Some(c) =>
-          Some({
-            probe_id: c.probe_id,
-            stack: c.call_stack,
-            opened: Some(c.step_start),
-          })
-        | None =>
-          switch (call_stack) {
-          | [head, ...sample_stack] =>
-            Some({
-              probe_id: head.id,
-              stack: sample_stack,
-              opened: None,
-            })
-          | [] => None
-          }
-        };
+let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
+  switch (z.refractors.sample_focus.pinned_stack) {
+  | Some(existing) when CallStack.equal(call_stack, existing) =>
+    /* The focus may be on a call that a run since has not sampled, and no
+       other run need follow. */
+    Zipper.update_refractors(update_pinned_call(z, _ => None), r =>
       {
-        ...sample_focus,
-        pinned_stack: Some(call_stack),
-        pinned_span,
-      };
-    }
-  });
+        ...r,
+        pending_probe_cursor:
+          Some({
+            /* the caret's line, which the next pass can tell */
+            ids: [],
+            kind: If_lost,
+          }),
+      }
+    )
+  | Some(_)
+  | None =>
+    update_pinned_call(z, _ => Some(call_stack)) |> clear_pending_probe_cursor
+  };
 
 let reset = (z: Zipper.t): Zipper.t =>
-  update(z, _ => Language.Sample.Focus.init);
+  move_by_hand(z, _ => Language.Sample.Focus.init);
 
 /* Resolve pending focus after step-into by finding and focusing
    the sample that matches the target stack. Called from Probes
@@ -164,7 +172,7 @@ let resolve_pending_focus =
 };
 
 let set_index = (z: Zipper.t, i: int): Zipper.t =>
-  update(
+  move_by_hand(
     z,
     sample_focus => {
       let max_index = List.length(sample_focus.call_stack) - 1;
@@ -177,22 +185,10 @@ let set_index = (z: Zipper.t, i: int): Zipper.t =>
     },
   );
 
-/* See THE LIFE OF A REQUEST in ProbeFocus. */
-let end_request = (z: Zipper.t): Zipper.t =>
-  Zipper.update_refractors(z, r =>
-    {
-      ...r,
-      pending_probe_cursor: None,
-    }
-  );
-
-/* These are the user's own, so they end a request that is still waiting. */
-let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t => {
-  let z = end_request(z);
+let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
   switch (a) {
   | Capture(sample, id) => capture(z, sample, id)
-  | TogglePin(call_stack, capture) => toggle_pin_call(z, call_stack, capture)
+  | TogglePin(call_stack) => toggle_pin_call(z, call_stack)
   | SetIndex(i) => set_index(z, i)
   | Reset => reset(z)
   };
-};

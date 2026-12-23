@@ -178,7 +178,13 @@ module Update = {
       root,
       state: {
         ...state,
-        zipper,
+        zipper:
+          Zipper.update_refractors(zipper, r =>
+            {
+              ...r,
+              line_edited: Action.is_program_edit(a),
+            }
+          ),
       },
       syntax,
     };
@@ -225,12 +231,12 @@ module Update = {
         syntax,
       );
 
-    /* 3. Probe effects: collision cleanup, auto-probe regeneration,
+    /* 3. Probe effects: collision cleanup, auto-probe placement,
      *    step-into focus resolution, and cursor reset. May mutate
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~autoprobe_mode,
         ~run,
         ~syntax,
         ~info_map=statics.info_map,
@@ -238,7 +244,7 @@ module Update = {
         zipper,
       );
 
-    /* 4. Handle auto probe (Off/Caret/All — see AutoProbe.t). */
+    /* 4. Auto Probe turned off: its probes go only now, see clear_autoprobe. */
     let zipper =
       switch (autoprobe_mode) {
       | Off =>
@@ -248,23 +254,7 @@ module Update = {
           zipper,
         )
       | Caret
-      | All =>
-        let z =
-          AutoProbePerform.update_autoprobe(
-            ~mode=autoprobe_mode,
-            ~syntax,
-            ~info_map=statics.info_map,
-            zipper,
-          );
-        /* Resolve pending_probe_cursor again since update_autoprobe
-           may have set it after editor_effects already ran */
-        ProbeFocus.settle(
-          ~run,
-          ~dynamics=new_dynamics,
-          ~syntax,
-          ~info_map=statics.info_map,
-          z,
-        );
+      | All => zipper
       };
 
     Model.{
