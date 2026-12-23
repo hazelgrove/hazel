@@ -22,14 +22,14 @@ open MvuShape;
    foreign_new and foreign_set note the value here and foreign_get reads
    it; when the run ends, each ref in the model it yields is given its
    new value, so whoever keeps that model keeps the data. */
-let foreign_now: Hashtbl.t(string, DHExp.t) = Hashtbl.create(4);
+let foreign_now: Stdlib.Hashtbl.t(string, DHExp.t) = Stdlib.Hashtbl.create(4);
 
 /* ForeignRef((id, value)) ~> (id, value) */
 let foreign_ref = (r: DHExp.t): option((string, DHExp.t)) =>
   switch (of_constructor(r)) {
   | Some(("ForeignRef", body)) =>
     switch (of_tuple(body)) {
-    | Some([id, v]) => Option.map(id => (id, v), of_string(id))
+    | Some([id, v]) => Stdlib.Option.map(id => (id, v), of_string(id))
     | _ => None
     }
   | _ => None
@@ -43,14 +43,14 @@ let mk_foreign_ref = (id: string, v: DHExp.t): DHExp.t =>
 /* the model with each ref's value as this run left it (a ref's own value
    is not walked: it may be large) */
 let with_foreign = (m: DHExp.t): DHExp.t =>
-  Hashtbl.length(foreign_now) == 0
+  Stdlib.Hashtbl.length(foreign_now) == 0
     ? m
     : TermBase.Exp.map_term(
         ~f_exp=
           (continue, e: TermBase.Exp.t) =>
             switch (foreign_ref(e)) {
             | Some((id, _)) =>
-              switch (Hashtbl.find_opt(foreign_now, id)) {
+              switch (Stdlib.Hashtbl.find_opt(foreign_now, id)) {
               | Some(v) => mk_foreign_ref(id, v)
               | None => e
               }
@@ -131,7 +131,7 @@ let rec run_cmd =
     switch (of_tuple(body)) {
     | Some([v, k]) =>
       let id = Id.to_string(Id.mk());
-      Hashtbl.replace(foreign_now, id, v);
+      Stdlib.Hashtbl.replace(foreign_now, id, v);
       resume(~done_=[], k, mk_foreign_ref(id, v));
     | _ => Error("malformed foreign_new: expected a value and a continuation")
     }
@@ -144,7 +144,7 @@ let rec run_cmd =
       | Some([r, v]) =>
         switch (foreign_ref(r)) {
         | Some((id, _)) =>
-          Hashtbl.replace(foreign_now, id, v);
+          Stdlib.Hashtbl.replace(foreign_now, id, v);
           resume(~done_=[], k, Exp.tuple([]));
         | None => Error("foreign_set: expected a ForeignRef")
         }
@@ -163,7 +163,7 @@ let rec run_cmd =
         resume(
           ~done_=[],
           k,
-          Option.value(~default=v, Hashtbl.find_opt(foreign_now, id)),
+          Option.value(~default=v, Stdlib.Hashtbl.find_opt(foreign_now, id)),
         )
       | None => Error("foreign_get: expected a ForeignRef")
       }
@@ -188,13 +188,13 @@ and resume = (~done_, k: DHExp.t, x: DHExp.t) =>
 /* One command tree, run to its model: the foreign values noted on the way
    are written into the model's refs. */
 let run = (d: DHExp.t): result((DHExp.t, list(SpliceStore.effect)), string) => {
-  Hashtbl.reset(foreign_now);
+  Stdlib.Hashtbl.reset(foreign_now);
   let r =
     switch (run_cmd(d)) {
     | Ok((m, effects)) => Ok((with_foreign(m), effects))
     | Error(_) as e => e
     };
-  Hashtbl.reset(foreign_now);
+  Stdlib.Hashtbl.reset(foreign_now);
   r;
 };
 

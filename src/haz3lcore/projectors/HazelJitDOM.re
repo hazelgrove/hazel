@@ -538,7 +538,7 @@ let rec run = (types, cmd: any): any => {
    what the ref carries; at the end each ForeignRef in the model is given its new value (a ref's own value is not
    walked). A command it does not know (new_splice, set_splice) is Unsupported, and the update runs through Hazel. */
 let run_update = (cmd: any): any => {
-  let now: Hashtbl.t(string, any) = Hashtbl.create(2);
+  let now: Stdlib.Hashtbl.t(string, any) = Stdlib.Hashtbl.create(2);
   let call = (k, x) => Js.Unsafe.fun_call(fn(k), [|x|]);
   let unit: any = Js.Unsafe.inject(Js.array([||]));
   let rec go = (cmd: any): any => {
@@ -551,23 +551,23 @@ let run_update = (cmd: any): any => {
       go(
         call(
           at(body, 1),
-          Option.value(~default=value, Hashtbl.find_opt(now, id)),
+          Option.value(~default=value, Stdlib.Hashtbl.find_opt(now, id)),
         ),
       );
     | "SetForeign" =>
       let args = at(body, 0);
       let (id, _) = foreign_ref(at(args, 0));
-      Hashtbl.replace(now, id, at(args, 1));
+      Stdlib.Hashtbl.replace(now, id, at(args, 1));
       go(call(at(body, 1), unit));
     | n => unsupported("an update's command hazel-jit does not run: " ++ n)
     };
   };
   let model = go(cmd);
-  if (Hashtbl.length(now) == 0) {
+  if (Stdlib.Hashtbl.length(now) == 0) {
     model;
   } else {
     let table = Js.Unsafe.obj([||]);
-    Hashtbl.iter((id, v) => Js.Unsafe.set(table, Js.string(id), v), now);
+    Stdlib.Hashtbl.iter((id, v) => Js.Unsafe.set(table, Js.string(id), v), now);
     Js.Unsafe.fun_call(
       Js.Unsafe.js_expr(
         {|(function (model, now) {

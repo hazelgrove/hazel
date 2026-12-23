@@ -848,7 +848,7 @@ and exp_inner =
     /* (^ticket(1071)) a call of the builtin foreign_query, by name: the runtime's query, which keeps the answer for
        the period, this call site its own */
     | (Var("foreign_query"), Tuple([r, q, period]))
-        when !List.mem_assoc("foreign_query", lex) =>
+        when !Stdlib.List.mem_assoc("foreign_query", lex) =>
       "$R.query("
       ++ js_string(Id.to_string(Exp.rep_id(e)))
       ++ ", "
