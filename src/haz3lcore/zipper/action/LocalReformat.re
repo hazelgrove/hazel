@@ -362,20 +362,3 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
           |> follow_comments(~before=z);
     };
   };
-
-/* Bracket an edit with the completion trigger: snapshot incomplete
-   tiles, run the edit, re-indent what it completed. That changes only
-   whitespace, in which no form or sort can change. */
-let around =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => option(Zipper.t))
-    : option(Zipper.t) => {
-  let before = snapshot(~enabled, z);
-  f(z) |> Option.map(~f=go(~before));
-};
-
-let around_res =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => result(Zipper.t, 'e))
-    : result(Zipper.t, 'e) => {
-  let before = snapshot(~enabled, z);
-  f(z) |> Result.map(~f=go(~before));
-};

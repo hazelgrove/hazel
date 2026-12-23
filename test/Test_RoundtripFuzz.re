@@ -95,8 +95,24 @@ let action_of = (n: int): Action.t => {
   };
 };
 
-let print_g =
-  Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+/* The text without the spaces that holes owe (Grout.spaces). Those are what the
+   user typed where a hole stands now, for the editor to give back when the hole
+   goes: no part of the program, so a term has none, nor its print. */
+let print_g = (seg: Segment.t): string => {
+  let owes_none = (p: Piece.t) =>
+    switch (p) {
+    | Grout(g) =>
+      Piece.Grout({
+        ...g,
+        spaces: 0,
+      })
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => p
+    };
+  Segment.map_deep(List.map(~f=owes_none), seg)
+  |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+};
 
 let roundtrips = (seg: Segment.t): bool => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
@@ -186,6 +202,7 @@ let typed_regressions = (
   "Round-Trip: Edit-Derived",
   [
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
+    typed_case("a hole that owes a space", "1 x"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("stranded prefix minus on typ side", ": -"),

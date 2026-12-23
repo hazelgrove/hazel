@@ -1,11 +1,13 @@
 open Util;
 open OptUtil.Syntax;
 
-let buffer_clear = (z: Zipper.t, ~root): Zipper.t =>
+/* What it shows is not in the code. */
+let buffer_clear = (z: Zipper.t): Zipper.t =>
   switch (z.selection.mode) {
-  | Buffer(Unparsed) => Zipper.clear_unparsed_buffer(z)
-  | Buffer(Parsed) =>
-    z |> Zipper.destroy_selection(~root) |> Zipper.regrout(Left)
+  | Buffer(Unparsed | Parsed) => {
+      ...z,
+      selection: Selection.empty,
+    }
   | Normal => z
   };
 
@@ -15,12 +17,13 @@ let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
 let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   switch (
     {
-      /* Inside a token there is no place for it: what is selected stands
-         between two pieces. */
+      /* It is shown between two pieces, as what is selected. So there is no
+         place for it inside a token, nor where code is selected. */
       let* () =
-        switch (z.caret) {
-        | Outer => Some()
-        | Inner(_) => None
+        switch (z.caret, z.selection) {
+        | (Outer, { mode: Buffer(_), _ } | { content: [], _ }) => Some()
+        | (Outer, { mode: Normal, content: [_, ..._], _ })
+        | (Inner(_), _) => None
         };
       //TODO: Check for incomplete syntax, report errors
       let+ res =
@@ -34,10 +37,9 @@ let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
 
 let buffer_accept = (z: Zipper.t, ~root): option(Zipper.t) =>
   switch (z.selection.mode) {
-  | Normal => None
-  /* Until now it was only shown */
-  | Buffer(Parsed) =>
-    Some(Zipper.paste_segment(z, z.selection.content, ~root))
+  /* Perform pastes the text of the assistant's */
+  | Normal
+  | Buffer(Parsed) => None
   | Buffer(Unparsed) =>
     switch (TyDi.get_unparsed_buffer(z)) {
     | None => None
@@ -75,5 +77,5 @@ let go =
   | Accept =>
     buffer_accept(z, ~root)
     |> Result.of_option(~error=Action.Failure.CantAccept)
-  | Clear => Ok(buffer_clear(z, ~root))
+  | Clear => Ok(buffer_clear(z))
   };
