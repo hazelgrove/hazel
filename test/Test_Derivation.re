@@ -735,11 +735,77 @@ let test_number_rules = () => {
   check_incorrect(~msg="E_Neg, wrong sign", E_Neg, negated("5"), prems);
 };
 
+/* A side condition can only read what matching the conclusion and premises
+   bound. Matching each against itself binds exactly those names. */
+let test_side_conditions_are_bound = () => {
+  let unbound = rule => {
+    let { concl, prems, tests }: RuleSpec.t = RuleSpec.of_spec(rule);
+    let (bound, _) =
+      List.fold(
+        [concl, ...prems], ~init=(String.Map.empty, []), ~f=(acc, e) =>
+        RuleVerify.go_spec(acc, (Exp(e), Exp(e)))
+      );
+    List.concat_map(tests, ~f=RuleFormula.get_symbols)
+    |> List.filter(~f=name => !Map.mem(bound, name))
+    |> List.map(~f=name => Rule.show(rule) ++ ": " ++ name);
+  };
+  check(
+    list(string),
+    "side-condition variables that nothing binds",
+    [],
+    List.concat_map(Rule.all, ~f=unbound),
+  );
+};
+
+/* Synthesis for a pair let under gradual typing gives the body's type. */
+let test_gradual_let_pair = () => {
+  let typ = Drv.Typ.fresh;
+  let pat = x => Drv.Pat.fresh(Var(x));
+  let syn = (ctx, e, t) => d_entail(ctx, Drv.Exp.fresh(Syn(e, t)));
+  let num = typ(Num);
+  let bool = typ(Bool);
+  let has = (x, t) => Drv.Exp.fresh(HasType(d_var(x), t));
+  let gamma = d_ctx([]);
+  let inner = d_ctx(Drv.Exp.cons_ctx([has("x", num)], has("y", bool)));
+  let let_pair =
+    Drv.Exp.fresh(
+      Let(
+        Drv.Pat.fresh(Pair(pat("x"), pat("y"))),
+        d_var("p"),
+        d_var("x"),
+      ),
+    );
+  let pair = typ(Prod(num, bool));
+  let prems = [
+    syn(gamma, d_var("p"), pair),
+    Drv.Exp.fresh(MatchedProd(pair, pair)),
+    syn(inner, d_var("x"), num),
+  ];
+  check_correct(
+    ~msg="the body's type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, num),
+    prems,
+  );
+  check_incorrect(
+    ~msg="another type",
+    S_LetPair_GT,
+    syn(gamma, let_pair, bool),
+    prems,
+  );
+};
+
 /* ----------------------- test registration ----------------------- */
 
 let tests = (
   "Derivation",
   [
+    test_case(
+      "side conditions read only bound variables",
+      `Quick,
+      test_side_conditions_are_bound,
+    ),
+    test_case("S_LetPair_GT", `Quick, test_gradual_let_pair),
     /* syntax */
     test_case("parse Truth", `Quick, test_parse_truth),
     test_case("parse Falsity", `Quick, test_parse_falsity),
