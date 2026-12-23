@@ -23,8 +23,21 @@ type value = v;
 /* Column menu items use the shared `Util.Menu` framework. */
 type menu_data = list(Menu.item(unit => Ui_effect.t(unit)));
 
+/* A drawer is drawn again for each letter typed, and in Many mode with up to
+ * 30 tables. What depends only on a table's value is done once for it. */
+let parsed: PhysMemo.t(Exp.t, option(v)) = PhysMemo.create();
+type columns = {
+  numeric: list(bool),
+  widths: Lazy.t(list(int)),
+};
+let columns: PhysMemo.t(list(list(Exp.t)), columns) = PhysMemo.create();
+/* By row: `parse` makes a list for each, so none is in two tables. */
+let cells: PhysMemo.t(list(Exp.t), list(Node.t)) = PhysMemo.create();
+let forget_cells = () => PhysMemo.clear(cells);
+
 /* Parse an expression into table structure */
-let parse = (_sort: Sort.t, exp: Exp.t) => parse_table(exp);
+let parse = (_sort: Sort.t, exp: Exp.t) =>
+  PhysMemo.find_or_add(parsed, exp, ~compute=() => parse_table(exp));
 
 /* Initialize table model from parsed value */
 let empty = ();
@@ -327,6 +340,7 @@ let column_menu = (probe: Id.t, ~scope: string, i: int): OpenMenu.owner => {
 let render =
     (
       ~scope: string,
+      ~drawn: option(DrawerWindow.range),
       ~editor_active: bool,
       ~info: info,
       ~exp: Exp.t,
@@ -341,7 +355,13 @@ let render =
     : Node.t => {
   let is_readonly = sort != Sort.Exp;
   let (headers, rows) = value;
-  let numeric = numeric_columns(rows);
+  let { numeric, widths } =
+    PhysMemo.find_or_add(columns, rows, ~compute=() =>
+      {
+        numeric: numeric_columns(rows),
+        widths: lazy(column_widths(info.utility, rows)),
+      }
+    );
   let menu_of = column_menu(info.id, ~scope);
   let menu_button_id = i =>
     Printf.sprintf(
@@ -513,18 +533,24 @@ let render =
       header_cells;
     };
 
-  table_view(
-    ~header_cells,
-    ~rows=
-      List.map(
-        ~f=
-          row => {
-            let cells = row_cells(~numeric, info.utility, view_seg, row);
-            is_readonly ? cells : cells @ [Node.td([])];
-          },
-        rows,
-      ),
-  );
+  let row = (row: list(Exp.t)): list(Node.t) => {
+    let cells =
+      PhysMemo.find_or_add(cells, row, ~compute=() =>
+        row_cells(~numeric, info.utility, view_seg, row)
+      );
+    is_readonly ? cells : cells @ [Node.td([])];
+  };
+  switch (drawn) {
+  | Some(drawn) =>
+    table_window(
+      ~drawn,
+      ~widths=Lazy.force(widths),
+      ~header_cells,
+      ~row,
+      rows,
+    )
+  | None => table_view(~header_cells, ~rows=List.map(~f=row, rows))
+  };
 };
 
 let update = ((): model, (): action): model => ();

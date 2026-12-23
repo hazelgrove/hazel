@@ -21,6 +21,9 @@ module type RichProbe = {
   let render:
     (
       ~scope: string,
+      /* For a view whose size grows with the value: draw only these rows
+         (without a header), and keep the size of the whole. None: all. */
+      ~drawn: option(Util.DrawerWindow.range),
       /* As in ProjectorBase.View.status: a menu shows only if so. */
       ~editor_active: bool,
       ~info: ProjectorBase.info,
@@ -52,6 +55,7 @@ type packed_renderer = {
     (
       packed_model,
       ~scope: string,
+      ~drawn: option(Util.DrawerWindow.range),
       ~editor_active: bool,
       ~info: ProjectorBase.info,
       ~exp: Language.Exp.t,

@@ -150,6 +150,9 @@ module View = {
       ~background: bool=?,
       ~classes: Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Sort.t,
       list(syntax)
     ) =>

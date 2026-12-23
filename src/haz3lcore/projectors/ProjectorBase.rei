@@ -74,6 +74,9 @@ module View: {
       ~background: bool=?,
       ~classes: Language.Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Language.Sort.t,
       list(syntax)
     ) =>

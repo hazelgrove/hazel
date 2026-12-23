@@ -7,3 +7,6 @@ include
 
 /* The menu of a column (by index) in this probe's table for `scope`. */
 let column_menu: (Language.Id.t, ~scope: string, int) => Util.OpenMenu.owner;
+
+/* Cells are kept once drawn. Call when the font's metrics change. */
+let forget_cells: unit => unit;

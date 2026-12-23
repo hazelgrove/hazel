@@ -57,7 +57,8 @@ there. The fields and what each is for:
   `view_seg` (renders embedded segments without recursive projector
   handling — use for cell contents, sub-expressions, etc.), `local`
   (dispatches your `action`), `parent` (dispatches into the surrounding
-  editor — most commonly `SetSyntax`).
+  editor — most commonly `SetSyntax`), `drawn` (the rows to
+  draw, see "What Many mode draws" below; a view of a fixed size ignores it).
 
 `TableRenderer.re` is the reference implementation; copy its skeleton
 when starting a new renderer.
@@ -89,6 +90,18 @@ registry. The flow:
 5. **Close.** The close-X dispatches `ToggleRenderer(None)`, as "Hide <id>"
    in the sample context menu does. Closing the drawer (∨, Escape, Cmd+↑)
    also drops a view that lives only there (`set_drawer_mode`).
+
+## What Many mode draws
+
+Many mode may have 30 samples with a table of any length each, of which a
+few tables and 15 rows show. `DrawerWindow` follows what shows, after each
+frame, and `ProbeProj` passes `render` the rows to draw of each sample as
+`~drawn`: those that show and a few more, none for a sample off the page, and
+all for the focused one once the focus has rested on it (for Cmd+F). A view
+must be as large as if it drew everything, or the drawer would jump while it
+scrolls: `TableCore.table_window` leaves out rows but keeps their height, and
+gets the column widths from `column_widths`. Outside Many mode `~drawn` is
+`None`: draw it all.
 
 ## Existential packs and `Type.Id.t`
 

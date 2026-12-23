@@ -376,13 +376,17 @@ body.sample-resizing * {
 }
 
 /* Color layer: background colors + coordinated depth shadow from scheme */
+/* `.value:is(.value.focus, .value.focus *)` is every value in a focused sample.
+ * `.sample:has(.value.focus) .value` says the same, but then the browser styles
+ * all values on the page again, each cell of a table being one, whenever
+ * anything on it changes. */
 .live-offside .sample:has(.value.related-after),
 .live-offside .sample:has(.value.tangent-after) {
   --depth-shadow: var(--sample-below-shadow);
   --bottom-border-clr: var(--sample-below-shadow);
 }
-.live-offside .sample:has(.value.related-after) .value,
-.live-offside .sample:has(.value.tangent-after) .value {
+.live-offside .sample .value:is(.value.related-after, .value.related-after *),
+.live-offside .sample .value:is(.value.tangent-after, .value.tangent-after *) {
   background-color: var(--sample-below-bg);
 }
 .live-offside .sample:has(.value.related-before),
@@ -390,15 +394,15 @@ body.sample-resizing * {
   --depth-shadow: var(--sample-above-shadow);
   --bottom-border-clr: var(--sample-above-shadow);
 }
-.live-offside .sample:has(.value.related-before) .value,
-.live-offside .sample:has(.value.tangent-before) .value {
+.live-offside .sample .value:is(.value.related-before, .value.related-before *),
+.live-offside .sample .value:is(.value.tangent-before, .value.tangent-before *) {
   background-color: var(--sample-above-bg);
 }
 .live-offside .sample:has(.value.off-focus) {
   --depth-shadow: var(--sample-off-shadow);
   --bottom-border-clr: var(--sample-off-shadow);
 }
-.live-offside .sample:has(.value.off-focus) .value {
+.live-offside .sample .value:is(.value.off-focus, .value.off-focus *) {
   background-color: var(--sample-off-bg);
 }
 .live-offside .sample:has(.value.focus) {
@@ -446,8 +450,11 @@ body.sample-resizing * {
   /* overflow: hidden; */
 }
 .live-offside.Many
-  .sample:has(.value.unrelated:not(.depth-above):not(.depth-below))
-  .value {
+  .sample
+  .value:is(
+    .value.unrelated:not(.depth-above):not(.depth-below),
+    .value.unrelated:not(.depth-above):not(.depth-below) *
+  ) {
   background-color: var(--sample-off-bg);
 }
 
@@ -536,7 +543,7 @@ body.sample-resizing * {
   animation: flash-border 1s infinite;
 }
 
-.live-offside .sample:has(.value.focus) .value {
+.live-offside .sample .value:is(.value.focus, .value.focus *) {
   background-color: var(--bkg);
 }
 
@@ -547,17 +554,17 @@ body.sample-resizing * {
 
 .projector.probe.indicated
   .live-offside:focus
-  .sample:has(.value.focus)
-  .value {
+  .sample
+  .value:is(.value.focus, .value.focus *) {
   outline: 1.5px solid var(--border-error);
   background-color: var(--sample-focus-keyboard-bg);
 }
-.projector.probe.indicated .live-offside .sample:has(.value.focus) .value {
+.projector.probe.indicated .live-offside .sample .value:is(.value.focus, .value.focus *) {
   outline: 1.5px solid var(--border-success);
 }
 
 /* inset on `.value` (outline-offset doesn't inherit) to clear the drawer/cell clippers */
-.below-wrapper .live-offside .sample:has(.value.focus) .value {
+.below-wrapper .live-offside .sample .value:is(.value.focus, .value.focus *) {
   outline-offset: -1.5px;
 }
 
@@ -841,16 +848,24 @@ body.sample-resizing * {
 }
 
 .below-wrapper .rich-drawer .rich-sample:not(.live) {
+  position: relative;
   opacity: 0.55;
-  cursor: pointer;
 }
 
 .below-wrapper .rich-drawer .rich-sample:not(.live):hover {
   opacity: 0.8;
 }
 
-.below-wrapper .rich-drawer .rich-sample:not(.live) > * {
-  pointer-events: none;
+/* A preview is covered, rather than given `pointer-events: none` and a cursor:
+ * its content would inherit those, so that each move of the focus would have
+ * the browser style two whole tables again. Above their sticky headers
+ * (proj-table.css). */
+.below-wrapper .rich-drawer .rich-sample:not(.live)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--projector-z) + 2);
+  cursor: pointer;
 }
 
 /* A preview's table controls (column ⋮ and the + column) do nothing, so
@@ -862,6 +877,21 @@ body.sample-resizing * {
 
 .below-wrapper .rich-drawer .rich-sample:not(.live) th.add-column-header {
   color: transparent;
+}
+
+/* Side by side, the column buttons go and come with each move of the focus.
+ * Fading them would paint the page anew for ten frames each time. */
+.below-wrapper .rich-drawer .rich-sample :is(.closure-nav-button, th.add-column-header) {
+  transition: none;
+}
+
+/* Rows that aren't drawn (TableCore.table_window), as tall as if they were. */
+.below-wrapper .rich-drawer .undrawn-rows {
+  height: calc(var(--undrawn-rows) * (var(--row-height-px) + var(--table-row-rule, 0px)));
+}
+/* A table has no rule below its last row. */
+.below-wrapper .rich-drawer tbody:last-child > .undrawn-rows {
+  height: calc(var(--undrawn-rows) * (var(--row-height-px) + var(--table-row-rule, 0px)) - var(--table-row-rule, 0px));
 }
 
 /* The column menu nested in a <th> takes back the size the card's header

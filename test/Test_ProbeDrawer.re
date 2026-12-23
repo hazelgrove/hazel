@@ -119,7 +119,14 @@ let view =
     local: _ => Ui_effect.Ignore,
     parent,
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, seg) =>
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        seg,
+      ) =>
       Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
     status: {
       kind: Probe,
@@ -529,6 +536,151 @@ let tests = (
         );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
+      },
+    ),
+    test_case(
+      "Many mode draws no more cells for longer tables and more samples",
+      `Quick,
+      () => {
+        let drawn = (~focus=0, samples, rows) => {
+          let info = probe(~focus, List.init(samples, ~f=_ => table(rows)));
+          in_window(Many, () => drawer(info, model_of("table")));
+        };
+        /* `table` has one column; the live table has one more, for its + */
+        let cells = drawer =>
+          H.select(drawer, ~selector="td .value")
+          |> List.count(~f=cell => !String.is_empty(H.inner_text(cell)));
+        let small = drawn(3, 3);
+        check(int, "3 x 3: all of them", 9, cells(small));
+        let large = drawn(30, 100);
+        check(int, "30 x 100: places", 30, count(large, ".rich-sample"));
+        let budget = 8 * 20;
+        check(bool, "30 x 100: cells", true, cells(large) <= budget);
+        check(
+          bool,
+          "30 x 100: with what keeps the place of the others",
+          true,
+          count(large, "td") <= 2 * budget,
+        );
+        check(
+          int,
+          "30 x 1000: no more",
+          cells(large),
+          cells(drawn(30, 1000)),
+        );
+        let far = drawn(~focus=25, 30, 100);
+        check(bool, "focus on 25: cells", true, cells(far) <= budget);
+        check(
+          bool,
+          "focus on 25: is drawn",
+          true,
+          cells(H.select_first_exn(far, ~selector=".rich-sample.live")) > 0,
+        );
+        let single =
+          in_window(Single, () =>
+            drawer(probe([table(100)]), model_of("table"))
+          );
+        check(int, "One mode: all rows", 100, cells(single));
+      },
+    ),
+    test_case(
+      "the drawer's window moves only when something else shows",
+      `Quick,
+      () => {
+        open Util.DrawerWindow;
+        let window = testable(pp_window, equal_window);
+        let range = testable(pp_range, equal_range);
+        let at = (first, past, top, bottom): window => {
+          samples: {
+            first,
+            past,
+          },
+          rows: {
+            first: top,
+            past: bottom,
+          },
+        };
+        let drawn = at(2, 9, 0, 20);
+        let same = (msg, shows) =>
+          check(window, msg, drawn, follow(~shows, drawn));
+        same("all of it", drawn);
+        same("less", at(4, 7, 3, 18));
+        same("off the page", at(0, 0, 3, 18));
+        check(
+          window,
+          "a sample to the left",
+          at(0, 6, 0, 24),
+          follow(~shows=at(1, 4, 3, 18), drawn),
+        );
+        check(
+          window,
+          "a row below",
+          at(2, 9, 34, 61),
+          follow(~shows=at(4, 7, 40, 55), drawn),
+        );
+        let rows = (~whole=None, ~focused=false, index) =>
+          rows_drawn(
+            {
+              window: drawn,
+              whole,
+            },
+            ~index,
+            ~sample=index,
+            ~focused,
+          );
+        check(range, "a sample that shows", drawn.rows, rows(2));
+        check(
+          range,
+          "one that doesn't",
+          {
+            first: 0,
+            past: 0,
+          },
+          rows(9),
+        );
+        check(range, "focused", drawn.rows, rows(~focused=true, 9));
+        check(
+          bool,
+          "whole",
+          true,
+          rows(~whole=Some(9), 9).past > 1_000_000,
+        );
+      },
+    ),
+    test_case(
+      "an evaluation that changes nothing keeps the samples' values",
+      `Quick,
+      () => {
+        let samples = values =>
+          (probe(values).dynamics |> Option.value_exn).samples;
+        let id = Id.mk_str("steady");
+        let of_values = values =>
+          ProbeProj.SteadyValues.of_samples(id, samples(values))
+          |> List.map(~f=(s: Sample.t) => s.value);
+        let first = table(3);
+        let kept = (msg, expected, value) =>
+          check(
+            bool,
+            msg,
+            expected,
+            phys_equal(first, List.hd_exn(of_values([value]))),
+          );
+        kept("the first", true, first);
+        /* with ids of its own, as after an evaluation */
+        kept("an equal one", true, table(3));
+        kept(
+          "one written another way",
+          false,
+          {
+            ...table(3),
+            annotation: {
+              ...first.annotation,
+              lexeme: Some("[ ]"),
+            },
+          },
+        );
+        ignore(of_values([first]));
+        kept("another", false, table(4));
       },
     ),
     test_case(

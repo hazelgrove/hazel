@@ -378,6 +378,11 @@ let start = default_model => {
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
         SampleAnchor.consume();
+        /* Once everything has scrolled */
+        if (DrawerWindow.update(~row_height=font_metrics.row_height)) {
+          app_inject(Globals(Redraw))
+          |> Bonsai.Effect.Expert.handle(~on_exn=raise);
+        };
         OpenMenu.close_undrawn();
         /* Update floating elements (probe menus) to viewport coordinates,
            once what they hang from has its place */

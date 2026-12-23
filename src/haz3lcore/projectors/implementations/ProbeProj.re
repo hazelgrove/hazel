@@ -839,6 +839,7 @@ let value_view =
         r.render_model(
           pm,
           ~scope=string_of_int(sample.id),
+          ~drawn=None,
           ~editor_active=ctx.editor_active,
           ~info=ctx.p_info,
           ~exp=sample.value,
@@ -2186,6 +2187,73 @@ let get_current = (~settings, info: info) => {
   };
 };
 
+/* A new evaluation makes every value anew, though most come out as they were.
+   This gives a probe's samples the values they had if those are equal, so that
+   what is kept for a value (TableRenderer) lasts beyond a letter typed. */
+module SteadyValues = {
+  let last: Hashtbl.t(Id.t, list((int, Exp.t))) =
+    Hashtbl.create((module Id.Key));
+  let steady: PhysMemo.t(Exp.t, Exp.t) = PhysMemo.create();
+
+  /* As Equality.syntactic_with_annotations, whose traces of all annotations
+     took ten times as long as the rest on a large table. The forms of a table
+     are gone through here; anything else is left to the traces. */
+  let rec same_annotations = (a: Exp.t, b: Exp.t): bool => {
+    let all = List.for_all2(~f=same_annotations);
+    let below =
+      switch (a.term, b.term) {
+      | (Atom(_), Atom(_)) => true
+      | (ListLit(xs), ListLit(ys))
+      | (Tuple(xs), Tuple(ys)) =>
+        switch (all(xs, ys)) {
+        | Ok(same) => same
+        | Unequal_lengths => false
+        }
+      | (Parens(x), Parens(y)) => same_annotations(x, y)
+      | (TupLabel(l, x), TupLabel(m, y)) =>
+        same_annotations(l, m) && same_annotations(x, y)
+      | (Label(_), Label(_)) => true
+      | _ =>
+        List.equal(
+          IdTagged.IdTag.equal_annotation_entry,
+          Exp.annotation_trace(a),
+          Exp.annotation_trace(b),
+        )
+      };
+    below
+    && IdTagged.IdTag.equal_annotation_entry(
+         IdTagged.annotation_entry_of(a),
+         IdTagged.annotation_entry_of(b),
+       );
+  };
+  let equal = (a: Exp.t, b: Exp.t): bool =>
+    Equality.syntactic.exp(a, b) && same_annotations(a, b);
+
+  let of_samples = (probe: Id.t, samples: list(Sample.t)): list(Sample.t) => {
+    let before = Hashtbl.find(last, probe) |> Option.value(~default=[]);
+    let samples =
+      List.map(samples, ~f=(sample: Sample.t) =>
+        {
+          ...sample,
+          value:
+            PhysMemo.find_or_add(steady, sample.value, ~compute=() =>
+              switch (List.Assoc.find(before, ~equal=Int.equal, sample.id)) {
+              | Some(value) when equal(value, sample.value) => value
+              | Some(_)
+              | None => sample.value
+              }
+            ),
+        }
+      );
+    Hashtbl.set(
+      last,
+      ~key=probe,
+      ~data=List.map(samples, ~f=s => (s.id, s.value)),
+    );
+    samples;
+  };
+};
+
 /* In Many mode with more than one sample, the drawer shows these samples
    side by side. */
 let many_samples = (~settings, info: info): option(list(Sample.t)) =>
@@ -2193,7 +2261,8 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
   | (Many, Some(di), Some(statics)) =>
     let ap_id = Sample.Focus.cur_var_ap(statics);
     switch (select_samples(~settings, ~id=info.id, ~ap_id, di)) {
-    | [_, _, ..._] as samples => Some(samples)
+    | [_, _, ..._] as samples =>
+      Some(SteadyValues.of_samples(info.id, samples))
     | []
     | [_] => None
     };
@@ -2211,6 +2280,7 @@ let rich_content =
       ~editor_active,
       ~exp=?,
       ~scope="",
+      ~drawn: option(DrawerWindow.range)=?,
       ~preview=false,
       model: probe_model,
       info: info,
@@ -2230,6 +2300,7 @@ let rich_content =
       renderer.render_model(
         preview ? renderer.empty_model : pm,
         ~scope,
+        ~drawn,
         ~editor_active,
         ~info,
         ~exp,
@@ -2540,26 +2611,29 @@ module M: Projector = {
       );
     /* In drawer mode an active rich renderer replaces the sample view in
      * the drawer itself; inline mode embeds small rich views in the chip. */
-    let rich_of = (~exp=?, ~scope=?, ~preview=?, ()) =>
+    let rich_of = (~exp=?, ~scope=?, ~drawn=?, ~preview=?, ()) =>
       rich_content(
         ~settings,
         ~editor_active=status.editor_active,
         ~exp?,
         ~scope?,
+        ~drawn?,
         ~preview?,
         model,
         info,
         ~local,
         ~parent,
-        ~view_seg,
+        ~view_seg=(sort, seg) => view_seg(~bare=true, sort, seg),
         ~sort,
       );
     /* Many mode: every sample side by side, those the renderer can't draw as
        they are without it. The indicated sample is live; the others are
        previews, and a click focuses their sample. None when it can draw none
-       of them: the drawer is then the one without a renderer. */
+       of them: the drawer is then the one without a renderer.
+       They are drawn as far as they show (DrawerWindow). */
     let rich_samples = (data: offside_data): option(Node.t) => {
-      let samples = List.concat(data.groups);
+      let samples =
+        SteadyValues.of_samples(info.id, List.concat(data.groups));
       let live_id =
         switch (indicated_sample(data.ctx)) {
         | Some(s) when List.exists(~f=(x: Sample.t) => x.id == s.id, samples) =>
@@ -2568,10 +2642,18 @@ module M: Projector = {
         | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
         };
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
-      let rich_view = (sample: Sample.t) =>
+      let drawn = DrawerWindow.get(info.id);
+      let rich_view = (i: int, sample: Sample.t) =>
         rich_of(
           ~exp=sample.value,
           ~scope=string_of_int(sample.id),
+          ~drawn=
+            DrawerWindow.rows_drawn(
+              drawn,
+              ~index=i,
+              ~sample=sample.id,
+              ~focused=is_live(sample),
+            ),
           ~preview=!is_live(sample),
           (),
         );
@@ -2610,11 +2692,14 @@ module M: Projector = {
             ];
         div(~attrs, [content]);
       };
-      let views = List.map(~f=s => (s, rich_view(s)), samples);
+      let views = List.mapi(~f=(i, s) => (s, rich_view(i, s)), samples);
       List.exists(~f=((_, view)) => Option.is_some(view), views)
         ? Some(
             div(
-              ~attrs=[Attr.classes(["rich-samples"])],
+              ~attrs=[
+                Attr.classes(["rich-samples"]),
+                DrawerWindow.attr(info.id),
+              ],
               List.map(
                 ~f=
                   ((sample, view)) =>
