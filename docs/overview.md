@@ -245,4 +245,4 @@ elaborates it with `Statics`, and calls `Evaluator.evaluate` directly.
 
 An earlier architecture diagram, from July 2024, is in
 [hazel-architecture-july-2024.png](hazel-architecture-july-2024.png) (source:
-`hazel-architecture-july-2024.tldr`).
+[hazel-architecture-july-2024.tldr](hazel-architecture-july-2024.tldr)).

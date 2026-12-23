@@ -126,6 +126,7 @@
  (deps
   (alias test-linkage)
   (alias test_slow_parse)
+  (alias ../scripts/test_check_docs)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.

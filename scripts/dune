@@ -20,6 +20,10 @@
     (run %{exe:gen_bisect_exclude.exe} %{deps})))))
 
 (executable
+ (name check_docs)
+ (modules check_docs))
+
+(executable
  (name check_test_linkage)
  (modules check_test_linkage))
 
@@ -33,4 +37,9 @@
   (:standard -linkall)))
 
 (cram
+ (applies_to test_check_docs)
+ (deps check_docs.exe))
+
+(cram
+ (applies_to test_check_test_linkage test_gen_bisect_exclude)
  (deps check_test_linkage.exe gen_bisect_exclude.exe show_ppx.exe))

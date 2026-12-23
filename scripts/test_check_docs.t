@@ -1,0 +1,234 @@
+Build a small valid repository fixture and verify check_docs passes on it.
+
+  $ mkdir -p docs src/util src/language/term src/slides_a src/slides_b src/web/www src/CLI src/ppx_fuse_fun
+
+  $ cat > src/util/dune <<'EOF'
+  > (library (name util) (libraries core ext_dep))
+  > EOF
+  $ cat > src/util/Id.re <<'EOF'
+  > type t = int;
+  > let mk = () => 0;
+  > EOF
+
+  $ cat > src/language/dune <<'EOF'
+  > (library (name language) (libraries core util))
+  > EOF
+  $ cat > src/language/term/TermBase.re <<'EOF'
+  > module Exp = {
+  >   type t = | Var(string) | Insert;
+  > };
+  > EOF
+  $ cat > src/language/term/Exp.re <<'EOF'
+  > include TermBase.Exp;
+  > EOF
+  $ cat > src/language/Evaluator.re <<'EOF'
+  > let evaluate = e => e;
+  > EOF
+  $ cat > src/language/ConstructorMap.re <<'EOF'
+  > type t = int;
+  > EOF
+
+  $ cat > src/slides_a/dune <<'EOF'
+  > (library (name slides_a) (libraries core language))
+  > EOF
+  $ cat > src/slides_b/dune <<'EOF'
+  > (library (name slides_b) (libraries core language))
+  > EOF
+
+  $ cat > src/web/dune <<'EOF'
+  > (library (name web) (libraries core util language slides_a slides_b))
+  > (executable (name main) (libraries web))
+  > EOF
+  $ cat > src/web/Page.re <<'EOF'
+  > module Model = { type t = int; };
+  > module Update = { let update = x => x; };
+  > module View = { let view = x => x; };
+  > EOF
+  $ cat > src/web/www/dune <<'EOF'
+  > (rule (copy ../main.bc.js hazel.js))
+  > EOF
+
+  $ cat > src/CLI/dune <<'EOF'
+  > (executable (name cli) (libraries core language web))
+  > EOF
+
+  $ cat > src/ppx_fuse_fun/dune <<'EOF'
+  > (library (name ppx_fuse_fun) (kind ppx_rewriter) (libraries ppxlib))
+  > EOF
+
+  $ cat > docs/topic.md <<'EOF'
+  > # Topic Doc
+  > 
+  > ## Details (`foo`)
+  > 
+  > ## Repeat
+  > 
+  > ## Repeat
+  > EOF
+
+  $ cat > CONTRIBUTING.md <<'EOF'
+  > # Contributing
+  > 
+  > See [the overview](docs/overview.md) and
+  > [topic details](docs/topic.md#details-foo) and
+  > [second repeat](docs/topic.md#repeat-1).
+  > 
+  > Inline code `[broken](missing.md)` and fenced blocks are ignored:
+  > 
+  > ```md
+  > [also broken](does-not-exist.md)
+  > ```
+  > EOF
+
+  $ cat > README.md <<'EOF'
+  > # Repo
+  > 
+  > See [contributing](CONTRIBUTING.md#contributing).
+  > EOF
+
+  $ cat > docs/overview.md <<'EOF'
+  > # Overview
+  > 
+  > ```mermaid
+  > flowchart LR
+  >   util --> language
+  >   language --> slides["slides_a / slides_b"]
+  >   language --> web
+  >   slides --> web
+  >   web --> CLI
+  > ```
+  > 
+  > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
+  > `src/CLI`, `src/ppx_fuse_fun`, `term/`, `www/`.
+  > 
+  > Names: `Id.mk`, `Exp.t`, `Language.Evaluator`, `Evaluator.evaluate`,
+  > `Constructor*`, `Insert`, `Model`, `Update`, `View`, `update`,
+  > `term/TermBase.re`, `Page.re`, `hazel.js`, `ext_dep`, `main`, `cli`,
+  > `ppx_fuse_fun`.
+  > 
+  > Docs: [topic.md](topic.md#details-foo), [CLI](../src/CLI/).
+  > EOF
+
+A valid repository passes silently.
+
+  $ ./check_docs.exe .
+
+A broken relative link and a broken heading anchor are reported with file and line.
+
+  $ cat > README.md <<'EOF'
+  > # Repo
+  > 
+  > Broken file: [gone](no-such-file.md).
+  > Broken anchor: [bad](docs/topic.md#no-such-heading).
+  > Same-file bad anchor: [self](#nope).
+  > EOF
+  $ ./check_docs.exe .
+  README.md:3: broken link `no-such-file.md` (`no-such-file.md` does not exist)
+  README.md:4: broken anchor `docs/topic.md#no-such-heading` (`#no-such-heading` not found in `docs/topic.md`)
+  README.md:5: broken anchor `#nope` (heading not found in `README.md`)
+  [1]
+
+Restore README.md.
+
+  $ cat > README.md <<'EOF'
+  > # Repo
+  > 
+  > See [contributing](CONTRIBUTING.md#contributing).
+  > EOF
+
+Wrong names in docs/overview.md are caught with exact line numbers: missing
+directory, file, module, member, library-qualified module, glob, and lowercase
+function name.
+
+  $ cp docs/overview.md overview.md.bak
+  $ cat >> docs/overview.md <<'EOF'
+  > 
+  > Bad dir: `missing_dir/`.
+  > Bad file: `Ghost.re`.
+  > Bad module: `NoSuchModule`.
+  > Bad member: `Evaluator.no_such_fn`.
+  > Bad lib module: `Language.Ghost`.
+  > Bad glob: `GhostPrefix*`.
+  > Bad name: `no_such_lower_fn`.
+  > EOF
+  $ ./check_docs.exe .
+  docs/overview.md:22: directory `missing_dir/` does not exist
+  docs/overview.md:23: file `Ghost.re` does not exist
+  docs/overview.md:24: module or constructor `NoSuchModule` not found in src/
+  docs/overview.md:25: `no_such_fn` in `Evaluator.no_such_fn` not found in `Evaluator`
+  docs/overview.md:26: module `Ghost` in `Language.Ghost` not found in `src/language`
+  docs/overview.md:27: no module in src/ matches `GhostPrefix*`
+  docs/overview.md:28: name `no_such_lower_fn` not found in src/
+  [1]
+  $ mv overview.md.bak docs/overview.md
+
+An unmentioned top-level src/ directory and an unlinked file in docs/ are caught.
+
+  $ mkdir src/extra
+  $ echo "# Extra" > docs/unlinked.md
+  $ ./check_docs.exe .
+  docs/overview.md:1: top-level directory `src/extra` is not mentioned
+  docs/overview.md:1: doc file `docs/unlinked.md` is not linked
+  [1]
+  $ rmdir src/extra
+  $ unlink docs/unlinked.md
+
+A wrong arrow, reversed arrow, and unknown library in the diagram are caught
+with their line numbers.
+
+  $ cp docs/overview.md overview.md.bak
+  $ cat > docs/overview.md <<'EOF'
+  > # Overview
+  > 
+  > ```mermaid
+  > flowchart LR
+  >   util --> language
+  >   language --> slides["slides_a / slides_b"]
+  >   language --> web
+  >   slides --> web
+  >   CLI --> web
+  >   util --> slides
+  >   util --> bogus
+  > ```
+  > 
+  > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
+  > `src/CLI`, `src/ppx_fuse_fun`.
+  > Docs: [topic.md](topic.md).
+  > EOF
+  $ ./check_docs.exe .
+  docs/overview.md:9: `web` does not depend on `CLI` in `src/web/dune`
+  docs/overview.md:10: `slides_a` does not depend on `util` in `src/slides_a/dune`
+  docs/overview.md:10: `slides_b` does not depend on `util` in `src/slides_b/dune`
+  docs/overview.md:11: unknown library `bogus` in dependency diagram
+  docs/overview.md:3: dependency `language --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
+  docs/overview.md:3: dependency `web --> CLI` (from `src/CLI/dune`) is missing from dependency diagram
+  [1]
+
+A missing non-transitive dependency in the diagram is caught (whereas a
+transitively-implied dune edge such as util --> web or language --> CLI is
+allowed to be omitted, as in the valid fixture above).
+
+  $ cat > docs/overview.md <<'EOF'
+  > # Overview
+  > 
+  > ```mermaid
+  > flowchart LR
+  >   util --> language
+  >   language --> slides["slides_a / slides_b"]
+  >   language --> web
+  >   web --> CLI
+  > ```
+  > 
+  > Dirs: `src/util`, `src/language`, `src/slides_a`, `src/slides_b`, `src/web`,
+  > `src/CLI`, `src/ppx_fuse_fun`.
+  > Docs: [topic.md](topic.md).
+  > EOF
+  $ ./check_docs.exe .
+  docs/overview.md:3: dependency `slides_a --> web` (from `src/web/dune`) is missing from dependency diagram
+  docs/overview.md:3: dependency `slides_b --> web` (from `src/web/dune`) is missing from dependency diagram
+  [1]
+
+Restore and confirm passing again.
+
+  $ mv overview.md.bak docs/overview.md
+  $ ./check_docs.exe .

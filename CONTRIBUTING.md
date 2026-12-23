@@ -172,7 +172,8 @@ checks that run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
-  are errors (under `dev` they are warnings).
+  are errors (under `dev` they are warnings), plus `scripts/check_docs.ml`
+  (relative links and `docs/overview.md` against `src/`).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), then the performance tests, which count work
   (`make test-perf`; see [docs/performance.md](docs/performance.md)), plus the
