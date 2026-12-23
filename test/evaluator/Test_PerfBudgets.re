@@ -170,15 +170,16 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
-     on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
-     counted (52 of them). 747 on 2026-12-14,
-     map_term's rebuilds counted: the re-run copies subtrees with
-     map_term, which the count missed (90 without, 2026-10-16) */
+  /* 233 nodes on 2026-12-23: two elaborations are compared part by part to
+     tell what to reuse, each part once (IncrEval.same_elab). 800 on
+     2026-12-20, after merging dev (#3011, as above). 799 on 2026-12-18, with
+     the nodes built through IdTagged.FreshGrammar counted (52 of them). 747
+     on 2026-12-14, map_term's rebuilds counted: the re-run copies subtrees
+     with map_term, which the count missed (90 without, 2026-10-16) */
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=880,
+    ~budget=256,
     rerun,
   );
 };

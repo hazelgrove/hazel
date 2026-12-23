@@ -130,13 +130,12 @@ let known: list(exception_) = {
        over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
     hold(3.6, Statics, ["nested recursive"]),
     /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, or 2.5 with coverage, and 4^depth would as
-       about 3.3 and 3.5. */
-    hold(2.2, Edit, ["nested recursive"]),
-    /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
-       fits as 2.6 to 2.7, too much for 2. */
-    hold(3., Statics, ["type chain"]),
+       depths: it fits as about 2.3, or 2.5 to 2.7 with coverage, and 4^depth
+       would as about 3.3 and 3.5. Statics has the larger part in it since a
+       ctx is indexed (Ctx.index), which is more work in a small one. */
+    hold(2.3, Edit, ["nested recursive"]),
+    /* Each T_i is looked up through the whole chain of aliases before it. */
+    hold(2., Statics, ["type chain"]),
     hold(2., Edit, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
