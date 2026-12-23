@@ -18,6 +18,7 @@ let shape_affix:
   (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
 let tiles_remolded: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {

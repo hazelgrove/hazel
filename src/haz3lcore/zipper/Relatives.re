@@ -66,24 +66,17 @@ let parent =
  * infix operators with heterogeneous child sorts (e.g. type
  * annotation ':' in patterns). This looks at the right nib
  * of the last tile to the left, which determines what sort
- * should come next - the same logic used by Segment.remold. */
-let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
-  let outer_sort = Ancestors.sort(root, ancestors);
-  let rec find_last_tile =
-    fun
-    | [] => None
-    | [p, ...rest] =>
-      switch (Piece.is_tile(p)) {
-      | Some(t) => Some(t)
-      | None => find_last_tile(rest)
-      };
-  switch (find_last_tile(List.rev(pre))) {
-  | None => outer_sort
-  | Some(t) =>
-    let (_, r) = Tile.nibs(t);
-    r.sort;
-  };
-};
+ * should come next - the same logic used by Segment.remold.
+ * As there, a tile that no sort has a form for has no say:
+ * the `rec` of `1 : ^w^ rec t -> t` is a type's. */
+let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t =>
+  List.rev(pre)
+  |> List.find_map(~f=p =>
+       Piece.is_tile(p)
+       |> Option.filter(~f=t => !Segment.is_unmolded(t))
+       |> Option.map(~f=t => snd(Tile.nibs(t)).sort)
+     )
+  |> Option.value_or_thunk(~default=() => Ancestors.sort(root, ancestors));
 
 /* Remold the immediate parent ancestor tile based on its
  * sibling context. This handles cases where completing a
