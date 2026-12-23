@@ -348,6 +348,28 @@ in
     },
   ),
   test_case(
+    "Back in a call that came to no line, a deeper call of its function is not shown",
+    `Quick,
+    () => {
+      let all =
+        get_probes_map(
+          "let f = fun n -> if n > 0 then f(n - 1) else ^^probe(n + 10) in ^^probe(f(1))",
+        );
+      let (line, sample) =
+        Id.Map.to_alist(all)
+        |> List.concat_map(~f=((id, ss)) => List.map(ss, ~f=s => (id, s)))
+        |> List.find_exn(~f=((_, s: Sample.t)) =>
+             List.length(s.call_stack) == 2
+           );
+      let shows = index => {
+        let focus = mk_focus(~index, sample.call_stack);
+        Option.is_some(pick(~focus, all, (line, [])));
+      };
+      check(bool, "in f(0)", true, shows(1));
+      check(bool, "back in f(1), which called it", false, shows(0));
+    },
+  ),
+  test_case(
     "Deep recursion: the outermost call is chosen, by one pass over the samples",
     `Quick,
     () => {
