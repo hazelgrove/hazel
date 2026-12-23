@@ -268,14 +268,14 @@ module Update = {
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
       ~on_timeout=
-        _ =>
+        (timeout, _) =>
           ignore(
             Tutorial.map_stitched(
               (pos, _) =>
                 schedule_action(
                   Editor(
                     pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                    ResultAction(timeout),
                   ),
                 ),
               model.cells,

@@ -30,6 +30,8 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
+    /* the number of the last request for this result (WorkerClient) */
+    asked: int,
     display,
     theorems: Theorems.Model.t,
   };
@@ -51,6 +53,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
+    asked: 0,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -78,6 +81,7 @@ module Model = {
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
+        asked: 0,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -128,6 +132,18 @@ module Model = {
   let pending_eval_ids = (model: t): list(Id.t) =>
     eval_is_pending(model) ? model.pending_eval_ids : [];
 
+  /* An answer can come to a state that did not ask for it: the page has gone
+     back to an earlier program meanwhile (undo), or on to a later one. An
+     answer may still be to a later request than this cell's own, as a theorem
+     exercise gives the lemmas' result to its prelude. */
+  let takes_answer = (request_id: int, model: t): bool =>
+    request_id >= model.asked && !WorkerClient.is_abandoned(request_id);
+
+  /* Its request will not be answered: undo has restored a state that was still
+     waiting. */
+  let must_ask_again = (model: t): bool =>
+    eval_is_pending(model) && WorkerClient.is_abandoned(model.asked);
+
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
 
@@ -152,9 +168,9 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    | UpdateResult(ProgramResult.t(ProgramResult.inner))
-    | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
-    | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | UpdateResult(int, ProgramResult.t(ProgramResult.inner))
+    | UpdateStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
+    | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
@@ -162,9 +178,9 @@ module Update = {
      purpose, so a new action has to be classified here. */
   let applies_to_read_only = (action: t): bool =>
     switch (action) {
-    | UpdateResult(_)
-    | UpdateStreamingEval(_)
-    | MergeStreamingEval(_) => true
+    | UpdateResult(_, _)
+    | UpdateStreamingEval(_, _)
+    | MergeStreamingEval(_, _) => true
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -210,7 +226,14 @@ module Update = {
         ...model,
         theorems,
       };
-    | (UpdateResult(result), _) =>
+    | (
+        UpdateResult(request_id, _) | UpdateStreamingEval(request_id, _) |
+        MergeStreamingEval(request_id, _),
+        _,
+      )
+        when !Model.takes_answer(request_id, model) =>
+      model |> Updated.return_quiet
+    | (UpdateResult(_, result), _) =>
       {
         ...model,
         result: Calc.NewValue(result),
@@ -222,7 +245,7 @@ module Update = {
           },
       }
       |> Updated.return_quiet
-    | (UpdateStreamingEval(stream), _) =>
+    | (UpdateStreamingEval(_, stream), _) =>
       /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
        * frozen debug tint; also seed the streaming outbox / pending worklist. */
       {
@@ -235,7 +258,7 @@ module Update = {
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
       }
       |> Updated.return_quiet
-    | (MergeStreamingEval(stream), _) =>
+    | (MergeStreamingEval(_, stream), _) =>
       let current =
         model.streaming_outbox
         |> Calc.get_saved(None)
@@ -269,16 +292,18 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          asked,
           display,
           theorems,
-        }: Model.t,
+        } as model: Model.t,
       ) => {
     // Check whether settings / elab / targets have changed
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
+      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -336,6 +361,18 @@ module Update = {
           | Error(e) => ProgramResult.ResultFail(e)
           }
         };
+      };
+
+    /* The request just queued is in the next one sent. */
+    let asked =
+      switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
+        WorkerClient.upcoming_request()
+      | NewValue(
+          ProgramResult.ResultPending(Evaluating) | ResultOk(_) |
+          ResultFail(_),
+        )
+      | OldValue(_) => asked
       };
 
     let streaming_outbox =
@@ -523,6 +560,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        asked,
         display,
         theorems,
       }: Model.t

@@ -876,8 +876,8 @@ late|},
           |> cell_calculate(~is_edited=false, ~queued);
         let cell =
           cell
-          |> receive(UpdateStreamingEval(IncrEval.empty_outbox))
-          |> receive(MergeStreamingEval(streamed));
+          |> receive(UpdateStreamingEval(this_request(), IncrEval.empty_outbox))
+          |> receive(MergeStreamingEval(this_request(), streamed));
         check(
           int,
           "the pinned call has not streamed",
@@ -966,7 +966,7 @@ late|},
         let cell =
           Web.CellEditor.Update.update(
             ~settings=Web.Settings.Model.init,
-            ResultAction(UpdateResult(ResultFail(Timeout))),
+            ResultAction(UpdateResult(this_request(), ResultFail(Timeout))),
             cell,
           ).
             model
@@ -1119,7 +1119,7 @@ let g = fun x -> ^^probe(x + 1) in g(1)|},
         let cell =
           Web.CellEditor.Update.update(
             ~settings=Web.Settings.Model.init,
-            ResultAction(UpdateStreamingEval(IncrEval.empty_outbox)),
+            ResultAction(UpdateStreamingEval(this_request(), IncrEval.empty_outbox)),
             cell,
           ).
             model
@@ -1318,7 +1318,7 @@ let last = double(100) in
       queued := [];
       Web.CellEditor.Update.update(
         ~settings=Web.Settings.Model.init,
-        ResultAction(UpdateResult(ResultFail(Timeout))),
+        ResultAction(UpdateResult(this_request(), ResultFail(Timeout))),
         cell,
       ).
         model

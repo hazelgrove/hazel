@@ -330,7 +330,7 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
-    | Editor(pos, ResultAction(UpdateResult(_)) as action) =>
+    | Editor(pos, ResultAction(UpdateResult(_, _)) as action) =>
       /* A result computed before a tree-shape edit may name a cell that is
          gone; drop it, as calculate re-evaluates the current cells. */
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
@@ -419,14 +419,14 @@ module Update = {
         (pos, action) =>
           schedule_action(Editor(pos, ResultAction(action))),
       ~on_timeout=
-        _ =>
+        (timeout, _) =>
           ignore(
             DerivationExercise.map_stitched(
               (pos, _) =>
                 schedule_action(
                   Editor(
                     pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
+                    ResultAction(timeout),
                   ),
                 ),
               model.cells,

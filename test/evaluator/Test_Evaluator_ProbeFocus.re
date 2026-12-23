@@ -346,6 +346,10 @@ let cell_calculate =
     cell,
   );
 
+/* The number of the cell's last request; these tests send none, so it stays
+   the next one that WorkerClient would. */
+let this_request = Web.WorkerClient.upcoming_request;
+
 let last_request = (~queued): WorkerServer.Request.value =>
   switch (queued^) {
   | [request, ..._] => request
@@ -372,7 +376,7 @@ let deliver = (~queued, cell: Web.CellEditor.Model.t) => {
       })
     | Error(e) => ResultFail(e)
     };
-  on_result(UpdateResult(result), cell);
+  on_result(UpdateResult(this_request(), result), cell);
 };
 
 let cell_zipper = (cell: Web.CellEditor.Model.t) =>
@@ -450,7 +454,7 @@ module Live = {
       ~is_edited=false,
       {
         queued,
-        cell: on_result(UpdateStreamingEval(update), cell),
+        cell: on_result(UpdateStreamingEval(this_request(), update), cell),
       },
     );
   };
@@ -462,7 +466,7 @@ module Live = {
       ~is_edited=false,
       {
         queued,
-        cell: on_result(UpdateResult(ResultFail(Timeout)), cell),
+        cell: on_result(UpdateResult(this_request(), ResultFail(Timeout)), cell),
       },
     );
   };

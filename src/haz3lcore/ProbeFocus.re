@@ -71,7 +71,8 @@
  * Only what changes the program is an edit (Action.is_program_edit): not
  * pinning, unpinning, stepping into a call or changing probes; and not undo
  * and redo. These restore the editor's whole state, so the focus, the pin and
- * a request still waiting are those of that state. */
+ * a request still waiting are those of that state. If its run had not ended, it
+ * starts anew (WorkerClient.cancel). */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>

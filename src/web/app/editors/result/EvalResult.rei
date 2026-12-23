@@ -21,6 +21,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
+    asked: int,
     display,
     theorems: Theorems.Model.t,
   };
@@ -40,6 +41,8 @@ module Model: {
   /* The run that `dynamics` come from. */
   let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => list(Language.Id.t);
+  /* Whether the answer to this request is of the program as it now is. */
+  let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
 };
@@ -49,11 +52,17 @@ module Update: {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
+    /* The worker's answers, each with the number of its request
+       (WorkerClient) */
+    | UpdateResult(
+        int,
+        Language.ProgramResult.t(Language.ProgramResult.inner),
+      )
     | UpdateStreamingEval(
+        int,
         Language.IncrEval.outbox(Language.EvaluatorState.t),
       )
-    | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    | MergeStreamingEval(int, Language.IncrEval.outbox(Language.EvaluatorState.t))
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);

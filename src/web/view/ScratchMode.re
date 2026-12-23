@@ -1039,10 +1039,8 @@ module Update = {
         worker_request^,
         ~pos_of_key=Fn.id,
         ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
+        ~on_timeout=timeout =>
+        List.iter(~f=((key, _)) => dispatch(key, timeout)),
       );
       let new_sp =
         ListUtil.put_nth(

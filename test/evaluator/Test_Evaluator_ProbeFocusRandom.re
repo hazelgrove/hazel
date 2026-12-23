@@ -5,8 +5,13 @@ open Test_Evaluator_ProbeFocus;
 /* Random sessions in a live cell, against the tables in ProbeFocus.re: the
  * user types, undoes, moves the caret, adds and removes probes, clicks
  * samples, pins and steps into calls, while statics are deferred and runs
- * stream, time out and finish at random moments. After each step the promises
- * of the tables are checked, by this file's own reading of them.
+ * stream, time out and finish at random moments, or are overtaken by the next
+ * edit's. After each step the promises of the tables are checked, by this
+ * file's own reading of them.
+ *
+ * There is one worker, as on the page: requests go through WorkerClient, and
+ * this file runs the evaluation and calls back with what the worker would
+ * post. What it posts reaches the cell at once or some steps later.
  *
  * A failure prints the program, the seed and the steps. */
 
@@ -28,12 +33,17 @@ type outlook = {
   unpinned: bool,
 };
 
-/* Everything undo restores. (The app gives the answer of a run that was under
- * way to whatever state undo restores; here each state has its own run.) */
+/* Everything undo restores. */
 type state = {
   cell: Web.CellEditor.Model.t,
-  queued: list(WorkerServer.Request.value),
   outlook,
+};
+
+/* The worker's evaluation of the last request. */
+type running = {
+  request: Web.WorkerClient.latest,
+  mutable evaluation: Evaluator.yielding_evaluation,
+  mutable steps_left: int,
 };
 
 type session = {
@@ -44,6 +54,9 @@ type session = {
   mutable steps: list(string),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
+  mutable worker: option(running),
+  /* the worker's answers that the page has yet to apply */
+  answers: Queue.t(Web.EvalResult.Update.t),
   rng: Random.State.t,
 };
 
@@ -60,7 +73,7 @@ type step =
   | Other;
 
 let live = (s: session): Live.t => {
-  queued: ref(s.now.queued),
+  queued: ref([]),
   cell: s.now.cell,
 };
 
@@ -125,6 +138,29 @@ let has_focus = (f: Sample.Focus.t) =>
 
 let with_focus = (z: Haz3lcore.Zipper.t, focus) =>
   Haz3lcore.SampleFocusPerform.update(z, _ => focus);
+
+let value = (cell: Web.CellEditor.Model.t) =>
+  Web.EvalResult.Model.get_value(cell.result);
+
+/* Evaluated here, all at once. */
+let value_of_program = (cell: Web.CellEditor.Model.t): option(Exp.t) => {
+  let statics = cell.editor.statics;
+  switch (
+    WorkerServer.evaluate_sync({
+      expr: statics.elaborated,
+      eval_info_map:
+        EvalInfo.of_info_map(
+          ~probe_all=probe_all^,
+          ~targets=statics.targets,
+          statics.info_map,
+        ),
+      prev: IncrEval.empty,
+    })
+  ) {
+  | Ok((value, _)) => Some(value)
+  | Error(_) => None
+  };
+};
 
 /* After a step from `before` to the state now. */
 let check_step = (s: session, step: step, before: state) => {
@@ -270,8 +306,28 @@ let check_step = (s: session, step: step, before: state) => {
   | Stopped =>
     promise(
       "a run that has ended is of the program as it now is",
-      List.is_empty(s.now.queued) && !outdated(s.now.cell),
+      Option.is_none(s.worker) && !outdated(s.now.cell),
     )
+  | Unsettled =>
+    promise(
+      "what is waited for is under way",
+      outdated(s.now.cell)
+      || Option.is_some(s.worker)
+      || !Queue.is_empty(s.answers),
+    )
+  };
+  switch (run) {
+  | Finished(_) when !phys_equal(value(s.now.cell), value(before.cell)) =>
+    promise(
+      "the result is the program's",
+      Option.equal(
+        Exp.fast_equal,
+        value(s.now.cell),
+        value_of_program(s.now.cell),
+      ),
+    )
+  | Finished(_)
+  | Stopped
   | Unsettled => ()
   };
 
@@ -488,17 +544,80 @@ let check_step = (s: session, step: step, before: state) => {
 let int = (s, n) => Random.State.int(s.rng, n);
 let pick = (s, l) => List.nth_exn(l, int(s, List.length(l)));
 
+/* More steps than any of these programs takes, unless an edit made it
+   endless. */
+let budget = 5000;
+
+/* Requests go out as the page sends them, and the worker drops what it was
+   doing for each. */
+let send = (s: session, request: WorkerServer.Request.value) => {
+  Web.EvalRequest.request(
+    [("", request)],
+    ~pos_of_key=Fn.id,
+    ~dispatch=(_, answer) => Queue.enqueue(s.answers, answer),
+    ~on_timeout=(timeout, _) =>
+    Queue.enqueue(s.answers, timeout)
+  );
+  let latest = Option.value_exn(Web.WorkerClient.latest_request^);
+  latest.callbacks.on_ack([
+    WorkerServer.predict_reuse_for_request(("", request)),
+  ]);
+  s.worker =
+    Some({
+      request: latest,
+      evaluation:
+        Evaluator.start_yielding_evaluation(
+          ~eval_info=request.eval_info_map,
+          ~env=Builtins.env_init,
+          request.expr,
+        ),
+      steps_left: budget,
+    });
+};
+
+let arrive = (s: session, { queued, cell }: Live.t) => {
+  List.iter(List.rev(queued^), ~f=send(s));
+  s.now = {
+    ...s.now,
+    cell,
+  };
+};
+
 let take = (s: session, step, name, f: Live.t => Live.t) => {
   let before = s.now;
   s.steps = [name, ...s.steps];
-  let { queued, cell }: Live.t = f(live(s));
-  s.now = {
-    ...s.now,
-    queued: queued^,
-    cell,
-  };
+  arrive(s, f(live(s)));
   check_step(s, step, before);
 };
+
+/* The page applies the worker's answers, one at a time. */
+let rec apply_answers = (s: session) =>
+  switch (Queue.dequeue(s.answers)) {
+  | None => ()
+  | Some(answer) =>
+    let name =
+      switch (answer) {
+      | UpdateResult(_, ResultFail(_)) => "a timeout"
+      | UpdateResult(_, _) => "a result"
+      | UpdateStreamingEval(_, _) => "a reuse plan"
+      | MergeStreamingEval(_, _) => "partial results"
+      | ToggleStepper
+      | StepperAction(_)
+      | EvalEditorAction(_)
+      | TheoremsAction(_) => fail("not an answer")
+      };
+    take(s, Other, "the page gets " ++ name, t =>
+      Live.calculate(
+        ~autoprobe_mode=s.mode,
+        ~is_edited=false,
+        {
+          ...t,
+          cell: on_result(answer, t.cell),
+        },
+      )
+    );
+    apply_answers(s);
+  };
 
 let act = (s: session, step, name, action: Haz3lcore.Action.t) => {
   let before = s.now;
@@ -537,18 +656,18 @@ let restore = (s: session, name, state, ~is_edit) => {
   s.steps = [name, ...s.steps];
   s.now = state;
   let before = s.now;
-  let { queued, cell }: Live.t =
+  /* as History does */
+  Web.WorkerClient.cancel();
+  s.worker = None;
+  arrive(
+    s,
     Live.calculate(
       ~autoprobe_mode=s.mode,
       ~statics_mode=is_edit ? Defer : Normal,
       ~is_edited=is_edit,
       live(s),
-    );
-  s.now = {
-    ...s.now,
-    queued: queued^,
-    cell,
-  };
+    ),
+  );
   check_step(s, Restore, before);
 };
 
@@ -566,37 +685,62 @@ let refresh = (s: session) =>
     );
   };
 
-/* More steps than any of these programs takes, unless an edit made it
-   endless. */
-let budget = 5000;
-
-let answer = (s: session, how) =>
-  switch (s.now.queued, how) {
-  | ([], _) => ()
-  | (_, `Stream) =>
-    let steps = 1 + int(s, 400);
-    take(
-      s,
-      Other,
-      Printf.sprintf("stream %d steps", steps),
-      Live.stream(~autoprobe_mode=s.mode, ~steps),
-    );
-  | (_, `Time_out) =>
-    take(s, Other, "time out", Live.time_out(~autoprobe_mode=s.mode))
-  | ([request, ..._], `Finish) =>
-    let evaluation =
-      Evaluator.start_yielding_evaluation(
-        ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
-        request.expr,
-      );
-    switch (Evaluator.run_yielding_slice(~step_budget=budget, evaluation)) {
-    | EvaluationCompleted(_) =>
-      take(s, Other, "finish", Live.finish(~autoprobe_mode=s.mode))
-    | EvaluationYielded(_) =>
-      take(s, Other, "too long", Live.time_out(~autoprobe_mode=s.mode))
+/* The worker goes on for a while; what it posts may wait for the page. */
+let answer = (s: session, how) => {
+  switch (s.worker) {
+  | None => ()
+  | Some({ request: { request, callbacks, _ }, _ } as running) =>
+    let ended = () => {
+      Web.WorkerClient.latest_request := None;
+      s.worker = None;
+    };
+    let time_out = () => {
+      ended();
+      callbacks.on_timeout(request.batch);
+    };
+    let run = steps =>
+      switch (
+        Evaluator.run_yielding_slice(~step_budget=steps, running.evaluation)
+      ) {
+      | EvaluationCompleted(value) =>
+        ended();
+        callbacks.on_result([("", Ok(value))]);
+      | EvaluationYielded(evaluation) =>
+        running.evaluation = evaluation;
+        running.steps_left = running.steps_left - steps;
+        if (running.steps_left <= 0) {
+          time_out();
+        } else {
+          callbacks.on_stream(
+            "",
+            Evaluator.drain_streaming_outbox(evaluation),
+          );
+        };
+      | exception _ =>
+        ended();
+        /* it fails again, and this puts it as the worker does */
+        callbacks.on_result(
+          List.map(request.batch, ~f=((key, value)) =>
+            (key, WorkerServer.evaluate_sync(value))
+          ),
+        );
+      };
+    switch (how) {
+    | `Stream =>
+      let steps = 1 + int(s, 400);
+      s.steps = [
+        Printf.sprintf("the worker runs %d steps", steps),
+        ...s.steps,
+      ];
+      run(steps);
+    | `Time_out => time_out()
+    | `Finish => run(running.steps_left)
     };
   };
+  if (int(s, 4) > 0) {
+    apply_answers(s);
+  };
+};
 
 let set_mode = (s: session) => {
   s.mode = pick(s, [Haz3lcore.AutoProbe.Off, Caret, All, All]);
@@ -841,9 +985,9 @@ let step = (s: session) => {
       s.undo = [(s.now, is_edit), ...s.undo];
       restore(s, "redo", state, ~is_edit);
     }
-  | n when n < 83 => answer(s, `Stream)
-  | n when n < 85 => answer(s, `Time_out)
-  | n when n < 90 => refresh(s)
+  | n when n < 86 => answer(s, `Stream)
+  | n when n < 88 => answer(s, `Time_out)
+  | n when n < 93 => refresh(s)
   | _ => answer(s, `Finish)
   };
 };
@@ -853,7 +997,6 @@ let session = (~seed, ~steps, code) => {
   let s = {
     now: {
       cell,
-      queued: [],
       outlook: {
         focus: cell_zipper(cell).refractors.sample_focus,
         lost: false,
@@ -868,6 +1011,8 @@ let session = (~seed, ~steps, code) => {
     redo: [],
     steps: [],
     mode: All,
+    worker: None,
+    answers: Queue.create(),
     rng: Random.State.make([|seed|]),
   };
   try(
@@ -875,8 +1020,22 @@ let session = (~seed, ~steps, code) => {
       for (_ in 1 to steps) {
         step(s);
       };
+      apply_answers(s);
       refresh(s);
       answer(s, `Finish);
+      apply_answers(s);
+      /* the promises of a finished or stopped run hold at the end */
+      check(
+        bool,
+        "the last run has ended",
+        true,
+        switch (run(s.now.cell)) {
+        | Finished(_)
+        | Stopped => true
+        | Unsettled => false
+        },
+      );
+      Web.WorkerClient.cancel();
     }
   ) {
   | exn =>

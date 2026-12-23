@@ -387,10 +387,12 @@ module Update = {
     | CellAction(a) =>
       switch (a) {
       | CellEditor.Update.ResultAction(
-          UpdateResult(ResultOk({ result, _ })),
+          UpdateResult(request_id, ResultOk({ result, _ })),
         ) =>
-        let (config_type, _) = Model.get_current_config(model);
-        perform_side_effect(~schedule_global, model, config_type, result);
+        let (config_type, ed) = Model.get_current_config(model);
+        if (EvalResult.Model.takes_answer(request_id, ed.result)) {
+          perform_side_effect(~schedule_global, model, config_type, result);
+        };
       // Continue with normal cell update
       | _ => ()
       };
@@ -488,10 +490,8 @@ module Update = {
       worker_request^,
       ~pos_of_key=Fn.id,
       ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
+      ~on_timeout=timeout =>
+        List.iter(~f=((key, _)) => dispatch(key, timeout)),
     );
     let model = {
       ...model,
