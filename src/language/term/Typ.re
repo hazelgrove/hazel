@@ -3387,9 +3387,9 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     ) {
     | (Parens(f), _) => coercion(ctx, ~from=f, ~to_)
     | (_, Parens(t)) => coercion(ctx, ~from, ~to_=t)
-    | (TupLabel({term: ExplicitNonlabel, _}, f), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, f), _) =>
       coercion(ctx, ~from=f, ~to_)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t)) =>
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t)) =>
       coercion(ctx, ~from, ~to_=t)
     | (Sig(Closed(f)), Sig(Closed(t))) =>
       sig_sub(ctx, ~from=f, ~to_=t) ? Some(to_) : None
@@ -3398,7 +3398,7 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     | (Prod(fs), Prod(ts)) when List.length(fs) == List.length(ts) =>
       let+ tys =
         List.map2_exn(~f=(f, t) => coercion(ctx, ~from=f, ~to_=t), fs, ts)
-        |> OptUtil.sequence;
+        |> Option.all;
       Prod(tys) |> temp;
     | (TupLabel(lf, f), TupLabel(lt, t)) =>
       let* l = meet(ctx, lt, lf);

@@ -1624,7 +1624,7 @@ let test_error_width_not_in_if_annotated =
         marks_at(
           {|let m : { let x : Int } = if true then { let x = 1 } else { let x = 1; let y = 2 } in m|},
           fun
-          | InfoExp({user_term: {term: Module(items), _}, _}) =>
+          | InfoExp({ user_term: { term: Module(items), _ }, _ }) =>
             List.length(items) == 2
           | _ => false,
         );
