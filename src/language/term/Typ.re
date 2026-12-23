@@ -3719,6 +3719,38 @@ let equal_calls = (c1: option(call), c2: option(call)) =>
   | (None, Some(_)) => false
   };
 
+/* Whether [side], one of two types, lists all that their meet [met] does, beside
+   the parts that both have: the entries of a sum, and how many types a `poly` or
+   an `abs` takes. A hole for them says less than the thing itself, and the meet
+   has what the other side says. The two are of one form, or this is not asked of
+   them: another form is met by what it reduces to. The entries of tuples need no
+   look, as there are as many on both sides. */
+let lists_all = (side: t, met: t): bool =>
+  switch (term_of(side), term_of(met)) {
+  | (Sum(entries), Sum(met)) =>
+    let names = sm =>
+      List.filter_map(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, _) => Some(c)
+          | BadEntry(_) => None,
+      );
+    let entries_named = names(entries);
+    List.for_all(names(met), ~f=c =>
+      List.mem(entries_named, c, ~equal=Constructor.equal)
+    )
+    && Bool.equal(
+         ConstructorMap.has_bad_entry(entries),
+         ConstructorMap.has_bad_entry(met),
+       );
+  | (Poly(tp, _), Poly(tp_met, _))
+  | (TypAbs(tp, _), TypAbs(tp_met, _)) =>
+    !TPat.binds_any_number(tp) || TPat.binds_any_number(tp_met)
+  /* No other form has more than its parts. */
+  | _ => true
+  };
+
 /* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown.
@@ -3883,16 +3915,33 @@ and meet_terms =
     met.ty;
   };
   /* [ty], made of the meets of the parts, or the one of the two that the meet
-     is, by the names it has there. */
+     is, by the names it has there. The parts say of a side whether it is the meet
+     in them ([note]). What else the meet has, a side has too or it is not the
+     meet: that is looked at here, for every form ([lists_all]). */
   let whole = (ty: t): met => {
-    ty: left^ ? ty1 : right^ ? ty2 : ty,
-    left: left^,
-    right: right^,
-    is1: is1^,
-    is2: is2^,
-    unmatched: unmatched^,
-    on: on^,
-    blocked: blocked^,
+    let (all1, all2) = (lists_all(ty1, ty), lists_all(ty2, ty));
+    if (!all1) {
+      left := false;
+      is1 := no;
+    };
+    if (!all2) {
+      right := false;
+      is2 := no;
+    };
+    if (!all1 || !all2) {
+      unmatched :=
+        union(among(bound, ty1), union(among(bound, ty2), unmatched^));
+    };
+    {
+      ty: left^ ? ty1 : right^ ? ty2 : ty,
+      left: left^,
+      right: right^,
+      is1: is1^,
+      is2: is2^,
+      unmatched: unmatched^,
+      on: on^,
+      blocked: blocked^,
+    };
   };
   let first = Some(is_first(ty1));
   let give_up = () => {
@@ -4517,6 +4566,12 @@ and meet_terms =
     | (Poly(tp1, body1), Poly(tp2, body2)) =>
       let* (tp, body1, body2) = shared_binders(ctx, tp1, body1, tp2, body2);
       let+ ty_body = part_under(tp, body1, body2);
+      /* Its variables are the same at any arguments of the definitions around
+         it, so they are none of theirs. */
+      unmatched :=
+        List.filter(unmatched^, ~f=x =>
+          !List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+        );
       whole(Poly(tp, ty_body) |> temp);
     | (TypAbs(tp1, body1), TypAbs(tp2, body2)) =>
       let* (tp, body1, body2) = shared_binders(ctx, tp1, body1, tp2, body2);
@@ -4565,19 +4620,6 @@ and meet_terms =
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
       let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
-      /* Entries that a bad entry on the other side stands for. */
-      let (all1, all2) = (
-        List.length(sm) == List.length(sm1),
-        List.length(sm) == List.length(sm2),
-      );
-      left := left^ && all1;
-      right := right^ && all2;
-      is1 := all1 ? is1^ : no;
-      is2 := all2 ? is2^ : no;
-      if (!all1 || !all2) {
-        unmatched :=
-          union(among(bound, ty1), union(among(bound, ty2), unmatched^));
-      };
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>

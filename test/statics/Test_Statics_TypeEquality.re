@@ -33,7 +33,16 @@ type typ =
   | Get(typ)
   /* `?`, written as an entry that mentions the type: `Box(…).x`, for
      `type Box(t) = (x = Drop(t, Box(t)))` and `type Drop(u, v) = ?`. */
-  | Dropped(typ);
+  | Dropped(typ)
+  /* A sum with a hole for other entries, `+ N + ?`. */
+  | Open(list((string, option(typ))))
+  /* `poly ? -> …`, which does not say how many types it takes, or `poly p -> …`
+     and `poly p, q -> …`, and these variables. */
+  | Poly(binders, typ)
+  | Bound(int)
+and binders =
+  | Any
+  | Named(int);
 
 /* The types a type is made of, and the type with [f] of each. */
 let parts = (ty: typ): list(typ) =>
@@ -41,8 +50,10 @@ let parts = (ty: typ): list(typ) =>
   | Int
   | Bool
   | Hole
+  | Bound(_)
   | Param(_) => []
   | List(ty)
+  | Poly(_, ty)
   | Written(_, ty)
   | Get(ty)
   | Dropped(ty) => [ty]
@@ -50,15 +61,18 @@ let parts = (ty: typ): list(typ) =>
   | Record(t1, t2) => [t1, t2]
   | Tuple(tys)
   | Use(_, tys) => tys
-  | Sum(entries) => List.filter_map(entries, ~f=snd)
+  | Sum(entries)
+  | Open(entries) => List.filter_map(entries, ~f=snd)
   };
 let map_parts = (f: typ => typ, ty: typ): typ =>
   switch (ty) {
   | Int
   | Bool
   | Hole
+  | Bound(_)
   | Param(_) => ty
   | List(ty) => List(f(ty))
+  | Poly(binders, ty) => Poly(binders, f(ty))
   | Written(way, ty) => Written(way, f(ty))
   | Get(ty) => Get(f(ty))
   | Dropped(ty) => Dropped(f(ty))
@@ -68,6 +82,8 @@ let map_parts = (f: typ => typ, ty: typ): typ =>
   | Use(i, tys) => Use(i, List.map(tys, ~f))
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Open(entries) =>
+    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   };
 
 type def = {
@@ -97,6 +113,16 @@ let rec print = (ty: typ): string => {
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
   | Tuple(tys) => "(" ++ commas(tys) ++ ")"
   | Sum(entries) => "(" ++ print_sum(entries) ++ ")"
+  | Open(entries) => "(" ++ print_sum(entries) ++ " + ?)"
+  | Poly(binders, ty) =>
+    let binders =
+      switch (binders) {
+      | Any => "?"
+      | Named(1) => "p"
+      | Named(_) => "p, q"
+      };
+    "(poly " ++ binders ++ " -> " ++ print(ty) ++ ")";
+  | Bound(i) => i == 0 ? "p" : "q"
   | Use(i, []) => "T" ++ Int.to_string(i)
   | Use(i, args) => Printf.sprintf("T%d(%s)", i, commas(args))
   | Written(Applied, ty) => "Id(" ++ print(ty) ++ ")"
@@ -139,6 +165,7 @@ let print_defs_for = (defs, tys: list(typ)): string => {
         : "(" ++ String.concat(~sep=", ", List.init(arity, ~f=param)) ++ ")",
       switch (body) {
       | Sum(entries) => print_sum(entries)
+      | Open(entries) => print_sum(entries) ++ " + ?"
       | _ => print(body)
       },
     );
@@ -214,8 +241,28 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
       | `Duplicate => ()
       };
     };
-  let sorted =
-    List.sort(~compare=((c1, _), (c2, _)) => String.compare(c1, c2));
+  /* An entry that one side lacks has to be one that its hole can stand for. */
+  let sums = (~open_l, ~open_r, ls, rs) => {
+    let find = (entries, c) =>
+      List.Assoc.find(entries, c, ~equal=String.equal);
+    let has_all = (entries, others) =>
+      List.for_all(others, ~f=((c, _)) =>
+        Option.is_some(find(entries, c))
+      );
+    (open_l || has_all(ls, rs))
+    && (open_r || has_all(rs, ls))
+    && List.for_all(ls, ~f=((c, l)) =>
+         switch (l, find(rs, c)) {
+         | (_, None)
+         | (None, Some(None)) => true
+         | (Some(l), Some(Some(r))) =>
+           add((l, r));
+           true;
+         | (Some(_), Some(None))
+         | (None, Some(Some(_))) => false
+         }
+       );
+  };
   let rec go = () =>
     switch (Queue.dequeue(pairs)) {
     | None => given_up^ ? Not_found : Same
@@ -247,20 +294,17 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
         | (Tuple(ls), Tuple(rs)) when List.length(ls) == List.length(rs) =>
           List.iter2_exn(ls, rs, ~f=(l, r) => add((l, r)));
           true;
-        | (Sum(ls), Sum(rs)) when List.length(ls) == List.length(rs) =>
-          List.for_all2_exn(sorted(ls), sorted(rs), ~f=((c1, l), (c2, r)) =>
-            String.equal(c1, c2)
-            && (
-              switch (l, r) {
-              | (None, None) => true
-              | (Some(l), Some(r)) =>
-                add((l, r));
-                true;
-              | (Some(_), None)
-              | (None, Some(_)) => false
-              }
-            )
-          )
+        | (Sum(ls), Sum(rs)) => sums(~open_l=false, ~open_r=false, ls, rs)
+        | (Open(ls), Sum(rs)) => sums(~open_l=true, ~open_r=false, ls, rs)
+        | (Sum(ls), Open(rs)) => sums(~open_l=false, ~open_r=true, ls, rs)
+        | (Open(ls), Open(rs)) => sums(~open_l=true, ~open_r=true, ls, rs)
+        | (Poly(Named(m), l), Poly(Named(n), r)) =>
+          add((l, r));
+          m == n;
+        | (Poly(_, l), Poly(_, r)) =>
+          add((l, r));
+          true;
+        | (Bound(i), Bound(j)) => i == j
         /* Any other two forms are of two types. */
         | _ => false
         };
@@ -272,7 +316,12 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 
 /* Whether [m] is the meet of [l] and [r]: each where the other is unknown, and
    both everywhere else, as far down as [limit] triples of small types go. */
+let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
+  let ctx =
+    List.fold([0, 1], ~init=ctx, ~f=(ctx, i) =>
+      Typ.bind_apart(ctx, Var(placeholder(i)) |> TPat.temp)
+    );
   let expose = ty =>
     Typ.unfold_recursive(ctx, ty) |> Option.value(~default=ty) |> Typ.term_of;
   let small = (ty: Typ.t) => {
@@ -303,16 +352,64 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
       );
       true;
     };
-  let payloads = sm =>
-    List.map(
-      sm,
-      ~f=
-        fun
-        | ConstructorMap.Variant(c, _, ty) => (c, ty)
-        | BadEntry(ty) => ("", Some(ty)),
-    )
-    |> List.sort(~compare=((c1, _), (c2, _)) => String.compare(c1, c2))
-    |> List.filter_map(~f=snd);
+  /* The entries of the meet are those of both, but for a side that has a hole
+     for them, and it has a hole if both do. */
+  let sums = (ls, rs, ms) => {
+    let is_open = ConstructorMap.has_bad_entry;
+    let named = sm =>
+      List.filter_map(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, ty) => Some((c, ty))
+          | BadEntry(_) => None,
+      );
+    let find = (sm, c) =>
+      List.Assoc.find(named(sm), c, ~equal=String.equal);
+    let has_all = (sm, others) =>
+      List.for_all(named(others), ~f=((c, _)) =>
+        Option.is_some(find(sm, c))
+      );
+    Bool.equal(is_open(ms), is_open(ls) && is_open(rs))
+    && has_all(ms, ls)
+    && has_all(ms, rs)
+    && List.for_all(named(ms), ~f=((c, m)) =>
+         switch (find(ls, c), find(rs, c), m) {
+         | (Some(Some(l)), Some(Some(r)), Some(m)) =>
+           add(l, r, m);
+           true;
+         | (Some(Some(ty)), None, Some(m)) =>
+           add(ty, ty, m);
+           is_open(rs);
+         | (None, Some(Some(ty)), Some(m)) =>
+           add(ty, ty, m);
+           is_open(ls);
+         | (Some(None), Some(None), None) => true
+         | (Some(None), None, None) => is_open(rs)
+         | (None, Some(None), None) => is_open(ls)
+         | _ => false
+         }
+       );
+  };
+  /* The body, with its variables by their place. */
+  let by_place = (tp, body) => {
+    let binders = TPat.binders_of(tp);
+    Typ.subst_many(
+      List.mapi(binders, ~f=(i, _): Typ.t =>
+        Var(placeholder(i)) |> Typ.temp
+      ),
+      binders,
+      body,
+    );
+  };
+  let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
+    let any = TPat.binds_any_number;
+    let count = tp => List.length(TPat.binders_of(tp));
+    add(by_place(tpl, l), by_place(tpr, r), by_place(tpm, m));
+    Bool.equal(any(tpm), any(tpl) && any(tpr))
+    && (any(tpl) || count(tpm) == count(tpl))
+    && (any(tpr) || count(tpm) == count(tpr));
+  };
   let rec go = () =>
     switch (Queue.dequeue(triples)) {
     | None => true
@@ -337,8 +434,9 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
         | (Prod(ls), Prod(rs), Prod(ms)) => all(ls, rs, ms)
         | (TupLabel(_, l), TupLabel(_, r), TupLabel(_, m)) =>
           all([l], [r], [m])
-        | (Sum(ls), Sum(rs), Sum(ms)) =>
-          all(payloads(ls), payloads(rs), payloads(ms))
+        | (Sum(ls), Sum(rs), Sum(ms)) => sums(ls, rs, ms)
+        | (Poly(tpl, l), Poly(tpr, r), Poly(tpm, m)) =>
+          polys((tpl, l), (tpr, r), (tpm, m))
         /* The generated types have no other form, and any other three are not
            of one type. */
         | _ => false
@@ -360,9 +458,29 @@ let rec typ = (~params, ~arities, fuel, rs): typ => {
   let sub = () => typ(~params, ~arities, fuel - 1, rs);
   let leaf = () =>
     pick([Int, Bool] @ List.init(params * 2, ~f=i => Param(i / 2)), rs);
-  switch (fuel <= 0 ? 0 : below(8, rs)) {
+  /* Its variables are not handed to a definition: they could get under another
+     `poly` there. */
+  let poly = () => {
+    let n = 1 + below(2, rs);
+    let one = () =>
+      switch (below(4, rs)) {
+      | 0 => leaf()
+      | 1 => List(Bound(below(n, rs)))
+      | _ => Bound(below(n, rs))
+      };
+    Poly(
+      Named(n),
+      switch (below(3, rs)) {
+      | 0 => one()
+      | 1 => Arrow(one(), one())
+      | _ => Tuple([one(), one()])
+      },
+    );
+  };
+  switch (fuel <= 0 ? 0 : below(9, rs)) {
   | 0
   | 1 => leaf()
+  | 8 => poly()
   | 2 => List(sub())
   | 3 => Tuple([sub(), sub()])
   | 4 => Arrow(sub(), sub())
@@ -497,8 +615,25 @@ let rec renumbered = (~name: int => int, ty: typ): typ =>
   };
 
 /* [ty] with `?` for some of its parts. */
+/* A sum that does not say all its entries, and a `poly` that does not say its
+   types. */
+let less_said = (ty: typ, rs): typ => {
+  let rec nameless = ty =>
+    switch (ty) {
+    | Bound(_) => Hole
+    | Poly(_) => ty
+    | _ => map_parts(nameless, ty)
+    };
+  switch (ty) {
+  | Sum(entries) when below(3, rs) == 0 =>
+    Open(List.filter(entries, ~f=_ => below(3, rs) > 0))
+  | Poly(_, body) when below(2, rs) == 0 => Poly(Any, nameless(body))
+  | _ => ty
+  };
+};
 let rec with_holes = (ty: typ, rs): typ =>
-  below(5, rs) == 0 ? Hole : map_parts(with_holes(_, rs), ty);
+  below(5, rs) == 0
+    ? Hole : less_said(map_parts(with_holes(_, rs), ty), rs);
 
 /* [ty] with some of its parts written as what reduces to them, `?` too. */
 let rec written_through = (ty: typ, rs): typ => {
@@ -512,6 +647,8 @@ let within_body = (f: typ => typ, body: typ): typ =>
   switch (body) {
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Open(entries) =>
+    Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   | Tuple(tys) => Tuple(List.map(tys, ~f))
   | List(ty) => List(f(ty))
   | Int
@@ -523,6 +660,8 @@ let within_body = (f: typ => typ, body: typ): typ =>
   | Written(_)
   | Record(_)
   | Get(_)
+  | Poly(_)
+  | Bound(_)
   | Dropped(_) => body
   };
 let case_written_through = ({ defs, left, right }, rs): case => {
@@ -629,7 +768,7 @@ let two_with_holes = (rs): case => {
       let holes = ty => with_holes(ty, rs);
       let renamed = renumbered(~name=i => i == shared ? name : i);
       /* The definition itself stays a type former. */
-      within_body(holes, renamed(last.body));
+      less_said(within_body(holes, renamed(last.body)), rs);
     },
   };
   let args =
@@ -1272,6 +1411,36 @@ let tests = (
       "T1((Int -> Int), (Int -> Bool))",
       "T3((Int -> Int), (Int -> Bool))",
       true,
+    ),
+    /* Neither has all that the meet has, though each has as many entries. */
+    test_case("a meet that is neither of the two, in both orders", `Quick, () =>
+      List.iter(
+        [
+          ("(+ A(Int) + ?)", "(+ A(Int) + B(Bool))"),
+          ("(+ A(Int) + ?)", "(+ B(Bool) + ?)"),
+          ("(+ A + B)", "(+ A + ?)"),
+          ("(poly ? -> Int)", "(poly a, b -> Int)"),
+          ("(poly ? -> Int)", "(poly a -> Int)"),
+          ("(poly ?, ? -> Int)", "(poly a, b -> Int)"),
+          ("[(poly ? -> ?)]", "[(poly a, b -> (a, b))]"),
+        ],
+        ~f=((left, right)) => {
+          let (ctx, l, r) =
+            pair_of(
+              Printf.sprintf("let x : (%s, %s) = ? in 0", left, right),
+            );
+          let met = (a, b) =>
+            Option.exists(Typ.meet(ctx, a, b), ~f=is_meet(ctx, l, r));
+          check(bool, left ++ " and " ++ right, true, met(l, r));
+          check(bool, "swapped", true, met(r, l));
+          check(
+            bool,
+            left ++ " says less",
+            is_meet(ctx, l, r, l),
+            Typ.is_more_precise(ctx, l, r),
+          );
+        },
+      )
     ),
     /* A `?` that is written as something else is one in either order. */
     compared(

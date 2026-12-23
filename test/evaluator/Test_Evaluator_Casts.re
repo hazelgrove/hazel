@@ -62,7 +62,9 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     | Arrow(t1, t2) =>
       let+ v = sub(t2);
       Fun(t1, v);
-    | Sum(entries) =>
+    | Open([]) => None
+    | Sum(entries)
+    | Open(entries) =>
       let (c, payload) = pick(entries, rs);
       switch (payload) {
       | None => Some(Constructor(c, None))
@@ -81,6 +83,8 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     | Written(_)
     | Record(_)
     | Get(_)
+    | Poly(_)
+    | Bound(_)
     | Dropped(_) => None
     };
   };
@@ -105,6 +109,15 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
     | (Some(Some(_)), None)
     | (Some(None), Some(_))
     | (None, _) => false
+    }
+  | (Constructor(c, payload), Open(entries)) =>
+    switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
+    | (Some(Some(ty)), Some(v)) => fits(~defs, v, ty)
+    | (Some(Some(_)), None)
+    | (Some(None), Some(_)) => false
+    /* It can be one of those not said. */
+    | (Some(None), None)
+    | (None, _) => true
     }
   /* A value of any other form than its type's. */
   | _ => false
@@ -394,8 +407,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
     && (
       switch (ConstructorMap.get_entry(c, entries)) {
       | Some(Some(ty)) => keeps_type(e, ty)
-      | Some(None)
-      | None => false
+      | Some(None) => false
+      | None => ConstructorMap.has_bad_entry(entries)
       }
     )
   | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))

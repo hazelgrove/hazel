@@ -337,7 +337,8 @@ let like = (ty: typ, rs): typ =>
   };
 let payload_of = (scope, ty: typ, c): option(typ) =>
   switch (unroll(scope.defs, ty)) {
-  | Sum(entries) =>
+  | Sum(entries)
+  | Open(entries) =>
     Option.join(List.Assoc.find(entries, c, ~equal=String.equal))
   | _ => None
   };
@@ -398,7 +399,15 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
       )
     | Tuple(tys) =>
       "(" ++ String.concat(~sep=", ", List.map(tys, ~f=ty => sub(ty))) ++ ")"
-    | Sum(entries) =>
+    | Open([]) => "?"
+    | Poly(Any, _) => "?"
+    | Poly(Named(n), _) =>
+      sp(
+        "(typfun %s -> ?)",
+        pick(n == 1 ? ["p", "?"] : ["p, q", "?, q", "?"], rs),
+      )
+    | Sum(entries)
+    | Open(entries) =>
       let (c, payload) = pick(entries, rs);
       switch (payload) {
       | None => c
@@ -411,6 +420,7 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     | Written(_)
     | Record(_)
     | Get(_)
+    | Bound(_)
     | Dropped(_) => "?"
     };
   if (fuel < (-2)) {
