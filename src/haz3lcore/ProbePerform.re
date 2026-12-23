@@ -760,8 +760,6 @@ let go =
       | Suppressed(_)
       | Non => promote_to_manual(ap_id, z)
       };
-    /* Pin actions carry no sample (the pinned CALL may not itself be
-     * probed); the span ref comes from stack decomposition, opened=None. */
     SampleFocusPerform.toggle_pin_call(z, call_stack);
   | RemoveAll =>
     z
