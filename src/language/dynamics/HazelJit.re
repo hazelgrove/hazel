@@ -361,14 +361,15 @@ let js_string = (s: string): string => {
   let b = Buffer.create(String.length(s) + 2);
   Buffer.add_char(b, '"');
   String.iter(s, ~f=c =>
-      switch (c) {
-      | '"' => Buffer.add_string(b, "\\\"")
-      | '\\' => Buffer.add_string(b, "\\\\")
-      | '\n' => Buffer.add_string(b, "\\n")
-      | c when Char.to_int(c) < 0x20 =>
-        Buffer.add_string(b, Printf.sprintf("\\u%04x", Char.to_int(c)))
-      | c => Buffer.add_char(b, c)
-      });
+    switch (c) {
+    | '"' => Buffer.add_string(b, "\\\"")
+    | '\\' => Buffer.add_string(b, "\\\\")
+    | '\n' => Buffer.add_string(b, "\\n")
+    | c when Char.to_int(c) < 0x20 =>
+      Buffer.add_string(b, Printf.sprintf("\\u%04x", Char.to_int(c)))
+    | c => Buffer.add_char(b, c)
+    }
+  );
   Buffer.add_char(b, '"');
   Buffer.contents(b);
 };
@@ -405,13 +406,14 @@ let js_int = (n: Bigint.t): string =>
 /* An identifier made from a Hazel name: letters, digits and _ kept, the rest as _ */
 let sanitize = (name: string): string =>
   String.map(name, ~f=c =>
-      switch (c) {
-      | 'a' .. 'z'
-      | 'A' .. 'Z'
-      | '0' .. '9'
-      | '_' => c
-      | _ => '_'
-      });
+    switch (c) {
+    | 'a' .. 'z'
+    | 'A' .. 'Z'
+    | '0' .. '9'
+    | '_' => c
+    | _ => '_'
+    }
+  );
 
 /* The compiler's state for one term: the builtins' environment (for free variables), a counter for fresh names, and the
    definitions compiled before the program's code (the Hazel-written builtins it uses), in the order they must run. */
@@ -474,7 +476,11 @@ let body_with_decls = (scope: scope, expr: string): string =>
   switch (scope.decls) {
   | [] => "return " ++ expr ++ ";"
   | ds =>
-    "let " ++ String.concat(~sep=", ", List.rev(ds)) ++ "; return " ++ expr ++ ";"
+    "let "
+    ++ String.concat(~sep=", ", List.rev(ds))
+    ++ "; return "
+    ++ expr
+    ++ ";"
   };
 
 /* (^ticket(765), found compiling hazeljs-oracles' I Ching, whose module Lines has a member named length) A label is a
@@ -485,7 +491,9 @@ let body_with_decls = (scope: scope, expr: string): string =>
 /* an operator's builtin (Operators.builtins: int_plus, float_lt, string_concat ...) as the Hazel function it is,
    fun (a, b) -> a op b */
 let op_fun = (name: string): option(Exp.t) =>
-  List.find(Operators.all_of_op_bin, ~f=(op: Operators.op_bin) => Operators.op_name(op) == name)
+  List.find(Operators.all_of_op_bin, ~f=(op: Operators.op_bin) =>
+    Operators.op_name(op) == name
+  )
   |> Option.map(~f=(op: Operators.op_bin) => {
        let (a, b) = ("op$a", "op$b");
        Exp.fresh(
@@ -582,7 +590,10 @@ let rec pat =
     let (t2, b2, lex) = pat(st, scope, lex, pt, v ++ ".t");
     ([v ++ " !== null"] @ t1 @ t2, b1 @ b2, lex);
   | Tuple(ps) =>
-    List.fold_left(ps, ~init=([], [], lex, 0), ~f=((tests, binds, lex, i), p: Pat.t) => {
+    List.fold_left(
+      ps,
+      ~init=([], [], lex, 0),
+      ~f=((tests, binds, lex, i), p: Pat.t) => {
         let (key, p) =
           switch (Pat.term_of(p)) {
           | TupLabel(l, p') when pat_is_nonlabel(l) => (
@@ -601,7 +612,8 @@ let rec pat =
           };
         let (t, b, lex) = pat(st, scope, lex, p, key);
         (tests @ t, binds @ b, lex, i + 1);
-      })
+      },
+    )
     |> (((t, b, lex, _)) => (t, b, lex))
   | TupLabel(l, p') when pat_is_nonlabel(l) =>
     pat(st, scope, lex, p', v ++ "[0]")
@@ -647,7 +659,8 @@ let survey: ref(option(Stdlib.Hashtbl.t(string, int))) = ref(None);
 let params_on: ref(bool) = ref(false);
 /* and, as it compiles, each livelit use's projector id with its model's parameter (both as Id.to_string), for the caller
    to give a projector's new model to the right parameter; a use whose model is not a literal has none */
-let param_of_projector: Stdlib.Hashtbl.t(string, string) = Stdlib.Hashtbl.create(64);
+let param_of_projector: Stdlib.Hashtbl.t(string, string) =
+  Stdlib.Hashtbl.create(64);
 let last_param: ref(option(string)) = ref(None);
 
 let rec model_literal = (e: Exp.t): bool =>
@@ -658,7 +671,7 @@ let rec model_literal = (e: Exp.t): bool =>
   | ListLit(es)
   | Tuple(es) => List.for_all(es, ~f=model_literal)
   | TupLabel(a, b) => model_literal(a) && model_literal(b)
-  | Ap(Forward, {term: Constructor(_), _}, arg) => model_literal(arg)
+  | Ap(Forward, { term: Constructor(_), _ }, arg) => model_literal(arg)
   | Parens(e)
   | Asc(e, _) => model_literal(e)
   | _ => false
@@ -672,7 +685,8 @@ let rec pat_is = (x: string, p: Pat.t): bool =>
   | _ => false
   };
 /* and, for each reason, the first term that gave it (Exp.show, cut short), for the CLI to print */
-let survey_examples: Stdlib.Hashtbl.t(string, string) = Stdlib.Hashtbl.create(8);
+let survey_examples: Stdlib.Hashtbl.t(string, string) =
+  Stdlib.Hashtbl.create(8);
 
 let rec exp =
         (st: state, scope: scope, lex: list((string, string)), e: Exp.t)
@@ -730,39 +744,50 @@ and exp_inner =
     | Some((j, depth)) =>
       /* the binding, counted from the oldest: a function that began after it captures it */
       List.iter(st.frames, ~f=((entry, caps)) =>
-          if (depth <= entry && !List.Assoc.mem(caps^, ~equal=String.equal, x)) {
-            caps := caps^ @ [(x, j)];
-          });
+        if (depth <= entry && !List.Assoc.mem(caps^, ~equal=String.equal, x)) {
+          caps := caps^ @ [(x, j)];
+        }
+      );
       j;
     | None => global(st, x)
     };
   | ListLit(es) =>
-    List.fold_right(es, ~f=(e, acc) => "{h: " ++ go(e) ++ ", t: " ++ acc ++ "}", ~init="null")
+    List.fold_right(
+      es,
+      ~f=(e, acc) => "{h: " ++ go(e) ++ ", t: " ++ acc ++ "}",
+      ~init="null",
+    )
   | Cons(h, t) => "{h: " ++ go(h) ++ ", t: " ++ go(t) ++ "}"
   | ListConcat(a, b) => "$R.append(" ++ go(a) ++ ", " ++ go(b) ++ ")"
   | Tuple(es) =>
     let parts =
       List.map(es, ~f=(e: Exp.t) =>
-          switch (Exp.term_of(e)) {
-          | TupLabel(l, e') when is_nonlabel(l) => (None, go(e'))
-          | TupLabel(l, e') =>
-            label_hole(l);
-            switch (label_of(l)) {
-            | Some(name) => (Some(name), go(e'))
-            | None => unsupported("a tuple label that is not a name")
-            };
-          | _ => (None, go(e))
-          });
-    let arr = "[" ++ String.concat(~sep=", ", List.map(parts, ~f=snd)) ++ "]";
+        switch (Exp.term_of(e)) {
+        | TupLabel(l, e') when is_nonlabel(l) => (None, go(e'))
+        | TupLabel(l, e') =>
+          label_hole(l);
+          switch (label_of(l)) {
+          | Some(name) => (Some(name), go(e'))
+          | None => unsupported("a tuple label that is not a name")
+          };
+        | _ => (None, go(e))
+        }
+      );
+    let arr =
+      "[" ++ String.concat(~sep=", ", List.map(parts, ~f=snd)) ++ "]";
     List.exists(parts, ~f=((l, _)) => l != None)
       ? "$R.tup("
         ++ arr
         ++ ", ["
-        ++ String.concat(~sep=", ", List.map(parts, ~f=((l, _)) =>
-                 switch (l) {
-                 | Some(name) => js_string(label_key(name))
-                 | None => "null"
-                 }))
+        ++ String.concat(
+             ~sep=", ",
+             List.map(parts, ~f=((l, _)) =>
+               switch (l) {
+               | Some(name) => js_string(label_key(name))
+               | None => "null"
+               }
+             ),
+           )
         ++ "])"
       : arr;
   | TupLabel(l, e') when is_nonlabel(l) => "[" ++ go(e') ++ "]"
@@ -841,7 +866,7 @@ and exp_inner =
       };
     switch (name_of(p)) {
     | Some(x) =>
-      let inner = {decls: []};
+      let inner = { decls: [] };
       let j = fresh(st, inner, x);
       let body = exp(st, inner, [(x, j), ...lex], body);
       "(() => { "
@@ -866,7 +891,8 @@ and exp_inner =
             ~f_exp=
               (cont, e: Exp.t) => {
                 switch (Exp.term_of(e)) {
-                | Var(x) when List.mem(xs, x, ~equal=String.equal) => found := true
+                | Var(x) when List.mem(xs, x, ~equal=String.equal) =>
+                  found := true
                 | _ => ()
                 };
                 cont(e);
@@ -880,12 +906,16 @@ and exp_inner =
           when
             List.length(xs) == List.length(es)
             && List.for_all(es, ~f=e => is_fun(e) || !names_any(xs, e)) =>
-        let inner = {decls: []};
+        let inner = { decls: [] };
         let js = List.map(xs, ~f=x => fresh(st, inner, x));
         let lex' =
-          List.fold2_exn(xs, js, ~init=lex, ~f=(lex, x, j) => [(x, j), ...lex]);
+          List.fold2_exn(xs, js, ~init=lex, ~f=(lex, x, j) =>
+            [(x, j), ...lex]
+          );
         let assigns =
-          List.map2_exn(js, es, ~f=(j, e) => j ++ " = " ++ exp(st, inner, lex', e));
+          List.map2_exn(js, es, ~f=(j, e) =>
+            j ++ " = " ++ exp(st, inner, lex', e)
+          );
         "(() => { "
         ++ body_with_decls(
              inner,
@@ -924,23 +954,34 @@ and exp_inner =
     let check =
       tests == [] ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"let\")"];
     "("
-    ++ String.concat(~sep=", ", [tmp ++ " = " ++ v1] @ check @ binds @ [exp(st, scope, lex', e2)])
+    ++ String.concat(
+         ~sep=", ",
+         [tmp ++ " = " ++ v1] @ check @ binds @ [exp(st, scope, lex', e2)],
+       )
     ++ ")";
   | If(c, a, b) => "(" ++ go(c) ++ " ? " ++ go(a) ++ " : " ++ go(b) ++ ")"
   | Seq(a, b) => "(" ++ go(a) ++ ", " ++ go(b) ++ ")"
   | Match(scrut, rules) =>
     let tmp = fresh(st, scope, "m");
     let arms =
-      List.fold_right(rules, ~f=((p, body), rest) => {
-          let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
-          let then_ =
-            "("
-            ++ String.concat(~sep=", ", binds @ [exp(st, scope, lex', body)])
-            ++ ")";
-          tests == []
-            ? then_
-            : "(" ++ conj(tests) ++ " ? " ++ then_ ++ " : " ++ rest ++ ")";
-        }, ~init="$R.nomatch(\"case\")");
+      List.fold_right(
+        rules,
+        ~f=
+          ((p, body), rest) => {
+            let (tests, binds, lex') = pat(st, scope, lex, p, tmp);
+            let then_ =
+              "("
+              ++ String.concat(
+                   ~sep=", ",
+                   binds @ [exp(st, scope, lex', body)],
+                 )
+              ++ ")";
+            tests == []
+              ? then_
+              : "(" ++ conj(tests) ++ " ? " ++ then_ ++ " : " ++ rest ++ ")";
+          },
+        ~init="$R.nomatch(\"case\")",
+      );
     "(" ++ tmp ++ " = " ++ go(scrut) ++ ", " ++ arms ++ ")";
   | UnOp(Int(Minus) | Nat(Minus), e) => "$R.ineg(" ++ go(e) ++ ")"
   | UnOp(SInt(Minus), e) => "$R.sneg(" ++ go(e) ++ ")"
@@ -1044,29 +1085,35 @@ and exp_inner =
     let ftmp = fresh(st, scope, "pf");
     let slots =
       List.map(args, ~f=(a: Exp.t) =>
-          switch (Exp.term_of(a)) {
-          | Deferral(_) => None
-          | TupLabel(_) =>
-            unsupported("a partial application with a labeled argument")
-          | _ => Some((fresh(st, scope, "pa"), go(a)))
-          });
+        switch (Exp.term_of(a)) {
+        | Deferral(_) => None
+        | TupLabel(_) =>
+          unsupported("a partial application with a labeled argument")
+        | _ => Some((fresh(st, scope, "pa"), go(a)))
+        }
+      );
     let deferred = List.length(List.filter(slots, ~f=Option.is_none));
     st.counter = st.counter + 1;
     let x = "d$" ++ string_of_int(st.counter);
     let next = ref(0);
     let elems =
       List.map(slots, ~f=slot =>
-          switch (slot) {
-          | Some((tmp, _)) => tmp
-          | None =>
-            let k = next^;
-            next := k + 1;
-            deferred == 1 ? x : x ++ "[" ++ string_of_int(k) ++ "]";
-          });
+        switch (slot) {
+        | Some((tmp, _)) => tmp
+        | None =>
+          let k = next^;
+          next := k + 1;
+          deferred == 1 ? x : x ++ "[" ++ string_of_int(k) ++ "]";
+        }
+      );
     let given =
-      List.filter_map(slots, ~f=slot => Option.map(slot, ~f=((tmp, code)) => tmp ++ " = " ++ code));
+      List.filter_map(slots, ~f=slot =>
+        Option.map(slot, ~f=((tmp, code)) => tmp ++ " = " ++ code)
+      );
     "("
-    ++ String.concat(~sep=", ", [ftmp ++ " = " ++ go(f), ...given]
+    ++ String.concat(
+         ~sep=", ",
+         [ftmp ++ " = " ++ go(f), ...given]
          @ [
            "(("
            ++ x
@@ -1075,10 +1122,12 @@ and exp_inner =
            ++ "("
            ++ (
              List.length(elems) == 1
-               ? List.hd_exn(elems) : "[" ++ String.concat(~sep=", ", elems) ++ "]"
+               ? List.hd_exn(elems)
+               : "[" ++ String.concat(~sep=", ", elems) ++ "]"
            )
            ++ "))",
-         ])
+         ],
+       )
     ++ ")";
   | Undefined => "$R.indet(\"undefined\")"
   /* (^ticket(761)) a label as a value, which the label builtins take: {lab: name} */
@@ -1090,7 +1139,7 @@ and exp_inner =
 }
 /* A function: its own JS function, its parameter matched against its pattern */
 and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
-  let inner = {decls: []};
+  let inner = { decls: [] };
   st.counter = st.counter + 1;
   let arg = "a$" ++ string_of_int(st.counter);
   let caps = ref([]);
@@ -1121,14 +1170,15 @@ and func = (st: state, lex, ~term: Exp.t, p: Pat.t, body: Exp.t): string => {
   ++ ", "
   ++ (
     caps^ == []
-      ? "null" : "[" ++ String.concat(~sep=", ", List.map(caps^, ~f=snd)) ++ "]"
+      ? "null"
+      : "[" ++ String.concat(~sep=", ", List.map(caps^, ~f=snd)) ++ "]"
   )
   ++ ")";
 }
 /* A module: its members, in order, each seeing the ones before it, gathered into one value whose properties are their
    names (as a labeled tuple's), so `M.x` is a property read. Types are erased. A name defined twice is its last. */
 and module_ = (st: state, lex, items: list(Mod.t)): string => {
-  let inner = {decls: []};
+  let inner = { decls: [] };
   let name_of_mpat = (mp: MPat.t) => {
     let rec go = (mp: MPat.t) =>
       switch (mp.term) {
@@ -1140,63 +1190,71 @@ and module_ = (st: state, lex, items: list(Mod.t)): string => {
   };
   /* steps: the JS assignments, in order; exports: each member's name and its JS variable, newest first */
   let (steps, exports, _) =
-    List.fold_left(items, ~init=([], [], lex), ~f=((steps, exports, lex), item: Mod.t) =>
-        switch (item.term) {
-        | ModLet(p, e) =>
-          let tmp = fresh(st, inner, "def");
-          /* a member with a form hazel-jit does not compile is a stub that says why if it is called: a view uses
-             some of its module's members, not all (a livelit's expand, say, may be a quotation) */
-          let v =
-            try(exp(st, inner, lex, e)) {
-            | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
-            };
-          let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
-          let check =
-            tests == []
-              ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
-          /* the names this member binds: the front of lex' that lex does not have */
-          let n = List.length(lex') - List.length(lex);
-          let bound = List.filteri(lex', ~f=(i, _) => i < n);
-          (
-            steps @ [tmp ++ " = " ++ v] @ check @ binds,
-            bound @ exports,
-            lex',
-          );
-        | ModVal(x, e) =>
-          let j = fresh(st, inner, x);
-          (
-            steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
-            [(x, j), ...exports],
-            [(x, j), ...lex],
-          );
-        | ModuleMod(mp, e) =>
-          let x = name_of_mpat(mp);
-          let j = fresh(st, inner, x);
-          (
-            steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
-            [(x, j), ...exports],
-            [(x, j), ...lex],
-          );
-        | ModType(tp, ty) =>
-          note_alias(st, tp, ty);
-          (steps, exports, lex);
-        /* (^ticket(761)) an expression as a member is evaluated and its value dropped, as the elaborated module's
-           let _ = e in ... (ModuleHelpers) */
-        | ModExp(e) =>
-          let tmp = fresh(st, inner, "exp");
-          (steps @ [tmp ++ " = " ++ exp(st, inner, lex, e)], exports, lex);
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => unsupported("a hole in a module")
-        });
+    List.fold_left(
+      items, ~init=([], [], lex), ~f=((steps, exports, lex), item: Mod.t) =>
+      switch (item.term) {
+      | ModLet(p, e) =>
+        let tmp = fresh(st, inner, "def");
+        /* a member with a form hazel-jit does not compile is a stub that says why if it is called: a view uses
+           some of its module's members, not all (a livelit's expand, say, may be a quotation) */
+        let v =
+          try(exp(st, inner, lex, e)) {
+          | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
+          };
+        let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
+        let check =
+          tests == []
+            ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
+        /* the names this member binds: the front of lex' that lex does not have */
+        let n = List.length(lex') - List.length(lex);
+        let bound = List.filteri(lex', ~f=(i, _) => i < n);
+        (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
+      | ModVal(x, e) =>
+        let j = fresh(st, inner, x);
+        (
+          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
+          [(x, j), ...exports],
+          [(x, j), ...lex],
+        );
+      | ModuleMod(mp, e) =>
+        let x = name_of_mpat(mp);
+        let j = fresh(st, inner, x);
+        (
+          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
+          [(x, j), ...exports],
+          [(x, j), ...lex],
+        );
+      | ModType(tp, ty) =>
+        note_alias(st, tp, ty);
+        (steps, exports, lex);
+      /* (^ticket(761)) an expression as a member is evaluated and its value dropped, as the elaborated module's
+         let _ = e in ... (ModuleHelpers) */
+      | ModExp(e) =>
+        let tmp = fresh(st, inner, "exp");
+        (steps @ [tmp ++ " = " ++ exp(st, inner, lex, e)], exports, lex);
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => unsupported("a hole in a module")
+      }
+    );
   /* each name once, at its newest definition, in the order first defined */
   let names =
-    List.fold_left(exports, ~init=[], ~f=(acc, (x, _)) => List.mem(acc, x, ~equal=String.equal) ? acc : [x, ...acc]);
+    List.fold_left(exports, ~init=[], ~f=(acc, (x, _)) =>
+      List.mem(acc, x, ~equal=String.equal) ? acc : [x, ...acc]
+    );
   let value =
     "$R.tup(["
-    ++ String.concat(~sep=", ", List.map(names, ~f=x => List.Assoc.find_exn(exports, ~equal=String.equal, x)))
+    ++ String.concat(
+         ~sep=", ",
+         List.map(names, ~f=x =>
+           List.Assoc.find_exn(exports, ~equal=String.equal, x)
+         ),
+       )
     ++ "], ["
-    ++ String.concat(~sep=", ", List.map(names, ~f=x => js_string(label_key(x))))
+    ++ String.concat(
+         ~sep=", ",
+         List.map(names, ~f=x => js_string(label_key(x))),
+       )
     ++ "])";
   "(() => { "
   ++ body_with_decls(
@@ -1217,7 +1275,8 @@ and global = (st: state, x: string): string =>
          function of a pair whose body is the operator, so it is the operator's own code */
       let d =
         switch (Exp.term_of(d)) {
-        | BuiltinFun(name) when !List.mem(Runtime.builtins, name, ~equal=String.equal) =>
+        | BuiltinFun(name)
+            when !List.mem(Runtime.builtins, name, ~equal=String.equal) =>
           switch (op_fun(name)) {
           | Some(f) => f
           | None => d
@@ -1226,13 +1285,14 @@ and global = (st: state, x: string): string =>
         };
       switch (Exp.term_of(d)) {
       | BuiltinFun(name) => builtin(name)
-      | _ when List.mem(Runtime.constants, x, ~equal=String.equal) => "$R.b." ++ x
+      | _ when List.mem(Runtime.constants, x, ~equal=String.equal) =>
+        "$R.b." ++ x
       | _ =>
         /* a builtin written in Hazel: compiled once, before the program's code; its name is known before its body is
            compiled, so a body that refers to it finds it */
         let j = "g$" ++ sanitize(x);
         Stdlib.Hashtbl.add(st.global_names, x, j);
-        let scope = {decls: []};
+        let scope = { decls: [] };
         /* a global is compiled on its own: the functions being compiled where it is first used do not capture its
            variables */
         let frames = st.frames;
@@ -1283,7 +1343,7 @@ let compile_full = (~env: Environment.t(Exp.t), e: Exp.t): compiled => {
     funs: Stdlib.Hashtbl.create(16),
     frames: [],
   };
-  let scope = {decls: []};
+  let scope = { decls: [] };
   let v = exp(st, scope, [], e);
   {
     src:

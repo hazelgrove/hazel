@@ -27,15 +27,44 @@ module V = HazelJitValue;
    BuiltinsADT.Event.mouse) */
 let mouse_event_value = (evt): DHExp.t =>
   IdTagged.FreshGrammar.Exp.tuple([
-    MvuShape.field("x", IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientX))),
-    MvuShape.field("y", IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientY))),
-    MvuShape.field("button", IdTagged.FreshGrammar.Exp.int(int_of_float(HazelDOM.js_num(evt##.button)))),
-    MvuShape.field("ctrl", IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.ctrlKey))),
-    MvuShape.field("shift", IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.shiftKey))),
-    MvuShape.field("alt", IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.altKey))),
-    MvuShape.field("meta", IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.metaKey))),
-    MvuShape.field("occurred", IdTagged.FreshGrammar.Exp.float(Js.Unsafe.coerce(evt)##.timeStamp)),
-    MvuShape.field("handled", IdTagged.FreshGrammar.Exp.float(Util.JsUtil.precise_timestamp())),
+    MvuShape.field(
+      "x",
+      IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientX)),
+    ),
+    MvuShape.field(
+      "y",
+      IdTagged.FreshGrammar.Exp.float(HazelDOM.js_num(evt##.clientY)),
+    ),
+    MvuShape.field(
+      "button",
+      IdTagged.FreshGrammar.Exp.int(
+        int_of_float(HazelDOM.js_num(evt##.button)),
+      ),
+    ),
+    MvuShape.field(
+      "ctrl",
+      IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.ctrlKey)),
+    ),
+    MvuShape.field(
+      "shift",
+      IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.shiftKey)),
+    ),
+    MvuShape.field(
+      "alt",
+      IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.altKey)),
+    ),
+    MvuShape.field(
+      "meta",
+      IdTagged.FreshGrammar.Exp.bool(Js.to_bool(evt##.metaKey)),
+    ),
+    MvuShape.field(
+      "occurred",
+      IdTagged.FreshGrammar.Exp.float(Js.Unsafe.coerce(evt)##.timeStamp),
+    ),
+    MvuShape.field(
+      "handled",
+      IdTagged.FreshGrammar.Exp.float(Util.JsUtil.precise_timestamp()),
+    ),
   ]);
 let wheel_value = (evt): DHExp.t => {
   let (x, y) = HazelDOM.relative_xy(evt);
@@ -251,24 +280,27 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
     state();
     let f = fn(body);
     Attr.on_wheel(evt =>
-      Effect.Many([
-        Effect.Prevent_default,
-        payload(f, wheel_value(evt)),
-      ])
+      Effect.Many([Effect.Prevent_default, payload(f, wheel_value(evt))])
     );
   /* keys, the payload a KeyEvent */
   | "OnKeyDown" =>
     state();
     let f = fn(body);
-    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
+    Attr.on_keydown(evt =>
+      payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt)))
+    );
   | "OnKeyUp" =>
     state();
     let f = fn(body);
-    Attr.on_keyup(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
+    Attr.on_keyup(evt =>
+      payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt)))
+    );
   | "OnKeyPress" =>
     state();
     let f = fn(body);
-    Attr.on_keypress(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
+    Attr.on_keypress(evt =>
+      payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt)))
+    );
   /* text, the payload a String: for a livelit, each input a preview
      (Transient), the change at release the commit (as HazelDOM) */
   | "OnInput" =>
@@ -372,7 +404,8 @@ let rec elem = (mvu: HazelDOM.t, types, v: any): Node.t => {
     let a = attrs(mvu, types, at(body, 0));
     let content = str(at(body, 1));
     Node.textarea(
-      ~attrs=a @ [Attr.value(content), Attr.string_property("value", content)],
+      ~attrs=
+        a @ [Attr.value(content), Attr.string_property("value", content)],
       [],
     );
   | "Option" =>
@@ -412,7 +445,11 @@ let obj = (c: string, v: option(any)): any =>
   };
 let pair = (a: any, b: any): any => Js.Unsafe.inject(Js.array([|a, b|]));
 let cons_list = (xs: list(any)): any =>
-  List.fold_right(xs, ~f=(h, t) => Js.Unsafe.obj([|("h", h), ("t", t)|]), ~init=Js.Unsafe.inject(Js.null));
+  List.fold_right(
+    xs,
+    ~f=(h, t) => Js.Unsafe.obj([|("h", h), ("t", t)|]),
+    ~init=Js.Unsafe.inject(Js.null),
+  );
 /* Div([Style([... min-width n ch ...])], [inner]): ViewCmdRunner.editor_html and result_html's frame */
 let sized = (n: int, inner: any): any =>
   obj(

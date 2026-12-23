@@ -5,7 +5,9 @@ exception Unsupported(string);
 let unsupported: string => 'a;
 
 /* The runtime ($R) compiled code calls, as JS source */
-module Runtime: {let source: string;};
+module Runtime: {
+  let source: string;
+};
 
 /* A number small enough to be a JS number exactly */
 let safe_int: Bigint.t => bool;
@@ -25,4 +27,5 @@ type compiled = {
 let compile_full: (~env: Environment.t(Exp.t), Exp.t) => compiled;
 let compile: (~env: Environment.t(Exp.t), Exp.t) => string;
 /* The same, or the reason it is not compiled */
-let try_compile: (~env: Environment.t(Exp.t), Exp.t) => result(string, string);
+let try_compile:
+  (~env: Environment.t(Exp.t), Exp.t) => result(string, string);

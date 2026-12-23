@@ -998,7 +998,7 @@ module M: Projector = {
   let compiled_view =
       (def_elab: DHExp.t, model: DHExp.t)
       : option((HazelJitValue.view, Js_of_ocaml.Js.Unsafe.any)) =>
-    if (!HazelJitValue.enabled^) {
+    if (! HazelJitValue.enabled^) {
       None;
     } else {
       switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
@@ -1045,7 +1045,7 @@ module M: Projector = {
      Pure(new model): the new model, with no effects */
   let compiled_update =
       (def_elab: DHExp.t, model: DHExp.t, action: DHExp.t): option(DHExp.t) =>
-    if (!HazelJitValue.enabled^) {
+    if (! HazelJitValue.enabled^) {
       None;
     } else {
       switch (HazelJitValue.view_of_def(~env=Builtins.env_init, def_elab)) {
@@ -1621,36 +1621,40 @@ module M: Projector = {
       switch (from_js) {
       | Some(node) => ok(node)
       | None =>
-      let evaluated =
-        memo_view(~id, ~def_elab, ~view_model, () =>
-          switch (MvuShape.safe_evaluate_open(def_elab)) {
-          | Error(e) => Error("livelit definition error: " ++ e)
-          | Ok(record) =>
-            switch (record_field(record, "view")) {
-            | None => Error("livelit definition is missing view")
-            | Some(view_fn) =>
-              switch (eval_view(ap(Forward, view_fn, view_model))) {
-              | Error(e) => Error("livelit view error: " ++ e)
-              | Ok(html) => Ok(html)
+        let evaluated =
+          memo_view(~id, ~def_elab, ~view_model, () =>
+            switch (MvuShape.safe_evaluate_open(def_elab)) {
+            | Error(e) => Error("livelit definition error: " ++ e)
+            | Ok(record) =>
+              switch (record_field(record, "view")) {
+              | None => Error("livelit definition is missing view")
+              | Some(view_fn) =>
+                switch (eval_view(ap(Forward, view_fn, view_model))) {
+                | Error(e) => Error("livelit view error: " ++ e)
+                | Ok(html) => Ok(html)
+                }
               }
             }
-          }
-        );
-      switch (evaluated) {
-      /* (^ticket(620)) Not run yet, and the model holds a splice: in the
-         syntax a splice is only its code, and the run is what turns it
-         into the ref the view reads, so a view that reads one fails here
-         until then. On a big slide that is the first many seconds. That
-         is waiting, not an error. */
-      | Error(_) when Option.is_none(model_value) && has_splice(model) =>
-        err_or_pending()
-      | Error(e) => err(e)
-      | Ok(html) when MvuShape.is_html(html) =>
-        ok(
-          HazelDOM.go(~elide_errors=true, seed(~model, ~model_value), html),
-        )
-      | Ok(_) => err("livelit view did not produce HTML")
-      };
+          );
+        switch (evaluated) {
+        /* (^ticket(620)) Not run yet, and the model holds a splice: in the
+           syntax a splice is only its code, and the run is what turns it
+           into the ref the view reads, so a view that reads one fails here
+           until then. On a big slide that is the first many seconds. That
+           is waiting, not an error. */
+        | Error(_) when Option.is_none(model_value) && has_splice(model) =>
+          err_or_pending()
+        | Error(e) => err(e)
+        | Ok(html) when MvuShape.is_html(html) =>
+          ok(
+            HazelDOM.go(
+              ~elide_errors=true,
+              seed(~model, ~model_value),
+              html,
+            ),
+          )
+        | Ok(_) => err("livelit view did not produce HTML")
+        };
       };
     };
   };

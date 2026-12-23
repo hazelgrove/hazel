@@ -221,38 +221,46 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
   | Atom(Bool(b)) => inject(Js.bool(b))
   | Atom(String(s)) => jstr(s)
   | ListLit(vs) =>
-    List.fold_right(vs, ~f=(v, t) => cons(to_js(v), t), ~init=inject(Js.null))
+    List.fold_right(
+      vs,
+      ~f=(v, t) => cons(to_js(v), t),
+      ~init=inject(Js.null),
+    )
   | Cons(h, t) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
   | TupLabel(_) => tuple([v])
   | Constructor(name, _) => Js.Unsafe.obj([|("c", jstr(name))|])
-  | Ap(Forward, {term: Constructor(name, _), _}, arg) =>
+  | Ap(Forward, { term: Constructor(name, _), _ }, arg) =>
     Js.Unsafe.obj([|("c", jstr(name)), ("v", to_js(arg))|])
   | _ =>
     let s = Exp.show(v);
     unsupported(
       "a value hazel-jit does not carry into JS: "
-      ++ (String.length(s) > 80 ? String.sub(s, ~pos=0, ~len=80) ++ "..." : s),
+      ++ (
+        String.length(s) > 80 ? String.sub(s, ~pos=0, ~len=80) ++ "..." : s
+      ),
     );
   }
 and tuple = (vs: list(Exp.t)): Js.Unsafe.any => {
   let parts =
     List.map(vs, ~f=(v: Exp.t) =>
-        switch (Exp.match_tup_label(v), Exp.term_of(v)) {
-        | (Some((l, v)), _) => (Some(l), to_js(v))
-        /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself (HazelJit.is_nonlabel) */
-        | (None, TupLabel(l, v)) when HazelJit.is_nonlabel(l) => (
-            None,
-            to_js(v),
-          )
-        | (None, _) => (None, to_js(v))
-        });
+      switch (Exp.match_tup_label(v), Exp.term_of(v)) {
+      | (Some((l, v)), _) => (Some(l), to_js(v))
+      /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself (HazelJit.is_nonlabel) */
+      | (None, TupLabel(l, v)) when HazelJit.is_nonlabel(l) => (
+          None,
+          to_js(v),
+        )
+      | (None, _) => (None, to_js(v))
+      }
+    );
   let arr = Js.array(Array.of_list(List.map(parts, ~f=snd)));
   List.iter(parts, ~f=((l, js)) =>
-      switch (l) {
-      | Some(l) => Js.Unsafe.set(arr, Js.string(HazelJit.label_key(l)), js)
-      | None => ()
-      });
+    switch (l) {
+    | Some(l) => Js.Unsafe.set(arr, Js.string(HazelJit.label_key(l)), js)
+    | None => ()
+    }
+  );
   inject(arr);
 };
 
@@ -338,15 +346,11 @@ let rec of_js =
         is_null(caps)
           ? []
           : List.mapi(names, ~f=(i, x) =>
-                (
-                  x,
-                  of_js(
-                    ~seen=[v, ...seen],
-                    ts,
-                    None,
-                    Js.Unsafe.get(caps, i),
-                  ),
-                ));
+              (
+                x,
+                of_js(~seen=[v, ...seen], ts, None, Js.Unsafe.get(caps, i)),
+              )
+            );
       G.Exp.closure(Environment.of_bindings(values), term);
     };
   | "function" =>
@@ -362,7 +366,7 @@ let rec of_js =
     if (has(v, "v")) {
       let arg_ty =
         switch (Option.bind(t, ~f=shape(ts, 0))) {
-        | Some({term: Arrow(a, _), _}) => Some(a)
+        | Some({ term: Arrow(a, _), _ }) => Some(a)
         | _ => None
         };
       G.Exp.ap(
@@ -397,10 +401,11 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Prod(tys)) when List.length(tys) == n =>
       List.map(tys, ~f=(t: Typ.t) =>
-          switch (Typ.match_tup_label(t)) {
-          | Some((l, t)) => (Some(l), Some(t))
-          | None => (None, Some(t))
-          })
+        switch (Typ.match_tup_label(t)) {
+        | Some((l, t)) => (Some(l), Some(t))
+        | None => (None, Some(t))
+        }
+      )
     | _ =>
       let keys =
         Js.to_array(
@@ -415,26 +420,34 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
         /* (2026-11-07) a label is a key that is not an index; int_of_string_opt said so by raising and catching an
            exception for every label, about 4 us each under js_of_ocaml */
         |> List.filter(~f=k =>
-             k == "" || !String.for_all(k, ~f=c => c >= '0' && c <= '9'));
+             k == "" || !String.for_all(k, ~f=c => c >= '0' && c <= '9')
+           );
       let used = ref([]);
       List.map(List.range(0, n), ~f=i =>
         switch (
-          List.find(keys, ~f=k => !List.mem(used^, k, ~equal=String.equal) && Js.Unsafe.equals(get(v, k), at(i)))
+          List.find(keys, ~f=k =>
+            !List.mem(used^, k, ~equal=String.equal)
+            && Js.Unsafe.equals(get(v, k), at(i))
+          )
         ) {
         | Some(k) =>
           used := [k, ...used^];
           (Some(HazelJit.label_of_key(k)), None);
         | None => (None, None)
-        });
+        }
+      );
     };
   let comps =
-    List.mapi(fields, ~f=(i, (l, t)) => {
+    List.mapi(
+      fields,
+      ~f=(i, (l, t)) => {
         let e = of_js(~seen, ts, t, at(i));
         switch (l) {
         | Some(l) => G.Exp.tup_label(G.Exp.label(l), e)
         | None => e
         };
-      });
+      },
+    );
   G.Exp.tuple(comps);
 };
 
@@ -531,13 +544,16 @@ let rec patch =
       switch (Exp.term_of(old)) {
       | Parens(e)
       | Asc(e, _) => patch(ts, ty, e, d)
-      | Ap(Forward, {term: Constructor(name, _), _} as c, arg)
+      | Ap(Forward, { term: Constructor(name, _), _ } as c, arg)
           when has(d, "c") =>
         let arg_ty =
           switch (
-            Option.bind(Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name)), ~f=shape(ts, 0))
+            Option.bind(
+              Option.join(Stdlib.Hashtbl.find_opt(ts.ctors, name)),
+              ~f=shape(ts, 0),
+            )
           ) {
-          | Some({term: Arrow(a, _), _}) => Some(a)
+          | Some({ term: Arrow(a, _), _ }) => Some(a)
           | _ => None
           };
         G.Exp.ap(Forward, c, patch(ts, arg_ty, arg, get(d, "c")));
@@ -545,28 +561,31 @@ let rec patch =
         let changes =
           js_list(get(d, "t"))
           |> List.map(~f=p =>
-               (int_of(Js.Unsafe.get(p, 0)), Js.Unsafe.get(p, 1)));
+               (int_of(Js.Unsafe.get(p, 0)), Js.Unsafe.get(p, 1))
+             );
         let tys =
           switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
           | Some(Prod(tys)) when List.length(tys) == List.length(items) =>
             List.map(tys, ~f=(t: Typ.t) =>
-                switch (Typ.match_tup_label(t)) {
-                | Some((_, t)) => Some(t)
-                | None => Some(t)
-                })
+              switch (Typ.match_tup_label(t)) {
+              | Some((_, t)) => Some(t)
+              | None => Some(t)
+              }
+            )
           | _ => List.map(items, ~f=_ => None)
           };
         G.Exp.tuple(
           List.mapi(List.zip_exn(items, tys), ~f=(i, (e: Exp.t, t)) =>
-              switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
-              | None => e
-              | Some(di) =>
-                switch (Exp.term_of(e)) {
-                | TupLabel(l, inner) =>
-                  G.Exp.tup_label(l, patch(ts, t, inner, di))
-                | _ => patch(ts, t, e, di)
-                }
-              }),
+            switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
+            | None => e
+            | Some(di) =>
+              switch (Exp.term_of(e)) {
+              | TupLabel(l, inner) =>
+                G.Exp.tup_label(l, patch(ts, t, inner, di))
+              | _ => patch(ts, t, e, di)
+              }
+            }
+          ),
         );
       | ListLit(xs) when has(d, "l") =>
         let elt =
@@ -706,7 +725,8 @@ let compile_view =
 /* Each definition compiled once (eval_view's): the last few definitions, by their term, each with its compiled view or
    why it has none. A view whose answer once failed to come back is not tried again. */
 let cache: ref(list((Exp.t, result(view, string)))) = ref([]);
-let same_def = (a: Exp.t, b: Exp.t): bool => phys_equal(a, b) || Exp.fast_equal(a, b);
+let same_def = (a: Exp.t, b: Exp.t): bool =>
+  phys_equal(a, b) || Exp.fast_equal(a, b);
 let view_of_def =
     (~env: Environment.t(Exp.t), def: Exp.t): result(view, string) =>
   switch (List.find(cache^, ~f=((d, _)) => same_def(d, def))) {
@@ -718,7 +738,9 @@ let view_of_def =
   };
 let give_up = (def: Exp.t, why: string): unit =>
   cache :=
-    List.map(cache^, ~f=((d, r)) => same_def(d, def) ? (d, Error(why)) : (d, r));
+    List.map(cache^, ~f=((d, r)) =>
+      same_def(d, def) ? (d, Error(why)) : (d, r)
+    );
 
 /* (^ticket(714)) The two halves of run_view, apart: the compiled view called on the model, its answer left in JS (to draw
    straight from: HazelJitDOM); and that answer carried back as a Hazel value, when something asks for one */
@@ -783,7 +805,11 @@ let call_update =
             && Js.to_string(Js.Unsafe.coerce(get(cmd, "c"))) == "Pure"
             && has(cmd, "v")) {
           let ty =
-            Option.map(Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"), ~f=(t: Typ.t) => t);
+            Option.map(
+              Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
+              ~f=(t: Typ.t) =>
+              t
+            );
           patch(v.types, ty, model, diff(before, get(cmd, "v")));
         } else {
           unsupported("an update command other than Pure");
@@ -817,7 +843,10 @@ let with_budget = (f: unit => 'a): 'a => {
     Js.Unsafe.meth_call(
       r,
       "limit",
-      [|Js.Unsafe.inject(main_thread_fuel), Js.Unsafe.inject(main_thread_ms)|],
+      [|
+        Js.Unsafe.inject(main_thread_fuel),
+        Js.Unsafe.inject(main_thread_ms),
+      |],
     ),
   );
   switch (f()) {
