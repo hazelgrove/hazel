@@ -33,6 +33,10 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
      Where a value's type leaves a label or a size open, no cast asks for it.
+   - Soundness: `type T = + C(a=Int, b=Int) in map([(1, 2)], C)` gives
+     [C(1, 2)], without the labels, and does not say why. A function's argument is
+     cast when its call is stuck; a constructor's never is, and a cast of each one
+     would cost too much where nearly all have what they ask for.
    - Precision: `let x : (a=Int, b=Int) = (1, 2) in
      case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
      program runs, no type gives a tuple labels.
