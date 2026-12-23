@@ -3,7 +3,7 @@ open Haz3lcore;
 
 /* the numbers beside the lines of a program whose fold is three rows tall:
    the two rows it runs on into take none */
-let numbers = (~relative): list(string) => {
+let numbers = (~caret=Move.to_start, ~relative, ()): list(string) => {
   let z =
     PersistentZipper.parse_text(
       ~source="line numbers",
@@ -11,7 +11,7 @@ let numbers = (~relative): list(string) => {
       "let a = ^^fold(1) in\nlet b = 2 in\na",
     )
     |> Option.value_exn
-    |> Move.to_start;
+    |> caret;
   let editor = Editor.Model.mk(~root=Exp, z);
   let shapes =
     Id.Map.map(editor.syntax.projectors, ~f=_ =>
@@ -47,7 +47,7 @@ let tests = (
         list(string),
         "numbers",
         ["1", "", "", "2", "3", "4"],
-        numbers(~relative=false),
+        numbers(~relative=false, ()),
       )
     ),
     test_case("relative to the caret's line, which keeps its own", `Quick, () =>
@@ -55,7 +55,15 @@ let tests = (
         list(string),
         "numbers",
         ["1", "", "", "1", "2", "3"],
-        numbers(~relative=true),
+        numbers(~relative=true, ()),
+      )
+    ),
+    test_case("relative to a caret below the fold", `Quick, () =>
+      check(
+        list(string),
+        "numbers",
+        ["3", "", "", "2", "1", "4"],
+        numbers(~caret=Move.to_end, ~relative=true, ()),
       )
     ),
   ],
