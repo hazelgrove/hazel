@@ -1321,6 +1321,14 @@ let ex5 = list_of_mylist(x) in
         {|type S = { type T = Int; let x : Int } in 1|},
       ),
       menhir_maketerm_equivalent_test(
+        "Sig with module members",
+        {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with an unannotated module member",
+        {|type S = { module N; let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
         "Sig type unannotated member",
         {|let m : { let x } = { let x = 1 } in m|},
       ),

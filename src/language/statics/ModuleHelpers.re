@@ -299,7 +299,7 @@ let rec collect_type_exports =
      )
   |> (((_, _, acc)) => List.rev(acc));
 
-/* Ascribe a module `let` pattern with its expected type from the signature
+/* Ascribe the pattern of a module item with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
    name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
    would be read by `FunctionSugar.detect` as a return-type annotation. */
@@ -371,7 +371,7 @@ let wrap_item =
   | ModuleMod(mp, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(mpat_to_pat(mp), def, body)),
+      Exp.fresh(Let(modlet_pat(ana_labels, mpat_to_pat(mp)), def, body)),
     )
   | EmptyHole =>
     let e: Exp.t =

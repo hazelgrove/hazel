@@ -635,7 +635,19 @@ and mod_item =
 
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  /* `module name [: typ]`, with IDENT/CTR binders. */
+  | SigItemModule(
+      [@gen
+        QCheck.Gen.(
+          let* name = oneof([Var.gen, Constructor.gen]);
+          oneof([
+            return(VarPat(name)),
+            map(t => AscPat(VarPat(name), t), gen_typ_sized(n / 2)),
+          ])
+        )
+      ] pat,
+    );
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -2068,6 +2080,13 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
+        | SigItemModule(AscPat(name, t)) =>
+          return(SigItemModule(name))
+          <+> (
+            shrink_typ(t) >|= ((t: typ) => SigItemModule(AscPat(name, t)))
+          )
+        /* Its binder is a name or that name with a type. */
+        | SigItemModule(_) => empty
         }
       )
   );

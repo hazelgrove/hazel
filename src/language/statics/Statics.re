@@ -2577,8 +2577,18 @@ and uexp_to_info_map =
            );
       let (elab_term, m) =
         if (!requires_fixf) {
+          /* A module has its labels, but not where alignment looks for them:
+             it is `let`s around a tuple. */
           let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
+            (
+              Option.is_some(module_items)
+                ? def_elab
+                : LabeledTupleHelpers.align_exp_if_needed(
+                    ctx,
+                    p_syn.ty,
+                    def_elab,
+                  )
+            )
             |> Exp.add_name(Pat.get_var(p));
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
@@ -5062,6 +5072,7 @@ and resolved_utyp_to_info_map =
               switch (item.term) {
               | SigType(tp, t) => TypeDecl.bind_item(ctx, tp, t)
               | SigLet(_)
+              | SigModule(_)
               | Invalid(_)
               | EmptyHole
               | MultiHole(_) => ctx
@@ -5547,6 +5558,10 @@ and sig_to_info_map =
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
     let m = type_item_to_info_map(~ctx, ~ancestors, tp, t, m);
+    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+  | SigModule(mp) =>
+    let (_, _, m) =
+      any_to_info_map(~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }

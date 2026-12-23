@@ -1272,6 +1272,18 @@ and Sig: {
         ~f_mpat,
         ~f_any,
       );
+    let mpat_map_term =
+      MPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_any,
+      );
     let any_map_term =
       Any.map_term(
         ~f_exp,
@@ -1293,6 +1305,7 @@ and Sig: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
+        | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };
     let rec_call = node => {

@@ -1011,6 +1011,56 @@ let test_sig_items_do_not_name_types_below =
     {|type S = {let x : T; type T = Bool} in 1|},
   );
 
+/* `module M : S` in a signature: a field, as `let` declares one, whose name may
+   be capitalized. */
+let test_sig_module =
+  fully_consistent_typecheck(
+    "A signature declares a module",
+    {|module M : { module N : { let x : Int }; let y : Bool } = { module N = { let x = 1 }; let y = true } in M.N|},
+    Some(prod([tup_label(label("x"), int())])),
+  );
+
+let test_sig_module_as_let =
+  Alcotest.test_case("A signature's module is read like a let", `Quick, () =>
+    List.iter(
+      [
+        ("module n : { let x : Int }", "let n : { let x : Int }"),
+        ("type T = Bool; module n : [T]", "type T = Bool; let n : [T]"),
+        ("module n : ?", "let n : ?"),
+        ("module n", "let n"),
+      ],
+      ~f=((module_, let_)) => {
+        let read = item =>
+          Language.Typ.normalize(
+            Language.Ctx.empty,
+            parse_typ("{ " ++ item ++ "; let y : Int }"),
+          );
+        Alcotest.check(testable_typ, module_, read(let_), read(module_));
+      },
+    )
+  );
+
+let test_sig_module_names_types_above =
+  reports_errors(
+    0,
+    "A signature's module names the types declared above it",
+    {|type T = Int in
+module M : {
+  type T = Bool;
+  module N : { let x : T; type T = String; let y : T }
+} = {
+  module N = { let x = true; let y = "" }
+} in
+(M.N.x && true, M.N.y ++ "")|},
+  );
+
+let test_sig_module_unknown =
+  reports_errors(
+    0,
+    "A module declared without a signature may be any",
+    {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1280,6 +1330,10 @@ let tests = (
     test_sig_type_members_by_definition,
     test_sig_items_name_types_above,
     test_sig_items_do_not_name_types_below,
+    test_sig_module,
+    test_sig_module_as_let,
+    test_sig_module_names_types_above,
+    test_sig_module_unknown,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
     test_nested_module_type_keeps_enclosing_item,

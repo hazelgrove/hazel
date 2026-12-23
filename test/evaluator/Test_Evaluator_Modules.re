@@ -128,6 +128,31 @@ let test_module_keyword_sig_annotated =
     )
   });
 
+let test_module_in_sig =
+  test_case("Module in a signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "42",
+      {|module M : { module N : { let x : Int } } = { module N = { let x = 42 } } in M.N.x|},
+    )
+  });
+
+/* Its one value is `x`, not a tuple to be labeled `x`. */
+let test_module_of_one_value =
+  test_case(
+    "Module of one value, bound with its signature",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let x : Int } = { let x = 42 } in m.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let n : { let x : Int }; let y : Int } = { let n = { let x = 42 }; let y = 1 } in m.n.x|},
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
@@ -159,5 +184,7 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
+    test_module_in_sig,
+    test_module_of_one_value,
   ],
 );

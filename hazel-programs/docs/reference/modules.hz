@@ -97,13 +97,23 @@ let bad : M.Fake = 1 in
 # C. MODULE SIGNATURES #
 
 # Signatures use curly-brace syntax in type position: #
-# { let name : Type; ... } #
+# { let name : Type; type T = Type; module Name : Signature } #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
 
 # 13. Empty signature #
 module M : {} = {} in
+
+# A module declared in a signature #
+module Outer : {
+  module Inner : {let x : Int};
+  let y : Int
+} = {
+  module Inner = {let x = 1};
+  let y = 2
+} in
+let v = Outer.Inner.x + Outer.y in
 
 # 14. Error: member type doesn't match signature #
 module M : {let x : Int} = {let x = true} in

@@ -916,6 +916,11 @@ let equality =
         (tp2, t2),
       )
     | (SigType(_, _), _) => None
+    | (SigModule(mp1), SigModule(mp2)) =>
+      mpat(~exp_alpha=false, alphas_exp, alphas_typ, mp1, mp2)
+      |> Option.is_some
+      |> binds_nothing
+    | (SigModule(_), _) => None
     };
   }
   and mpat =

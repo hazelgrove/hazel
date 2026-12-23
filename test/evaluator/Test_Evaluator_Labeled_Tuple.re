@@ -34,19 +34,10 @@ let tests = (
       )
     ),
     test_case(
-      "A module lifted into a singleton tuple runs as if labelled by hand",
-      `Quick,
-      () =>
-      evaluation_test(
-        "lifted module",
-        evaluate(
-          elaborate(
-            parse_exp({|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|}),
-          ),
-        ),
-        elaborate(
-          parse_exp({|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|}),
-        ),
+      "A module lifted into a singleton tuple keeps its labels", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
       )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {

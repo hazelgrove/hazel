@@ -658,4 +658,8 @@ modItem:
 sigItem:
     | LET; p = pat { SigItemLet(p) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
+    | MODULE; i = expIdent { SigItemModule(VarPat(i)) }
+    | MODULE; c = CONSTRUCTOR_IDENT { SigItemModule(VarPat(c)) }
+    | MODULE; i = expIdent; COLON; t = typ { SigItemModule(AscPat(VarPat(i), t)) }
+    | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ { SigItemModule(AscPat(VarPat(c), t)) }
 
