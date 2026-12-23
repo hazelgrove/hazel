@@ -16,8 +16,12 @@ let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
      is what gloms |/=> shards into rule tiles, and Zipper.init's
      trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
-  switch (Parser.to_segment(~root=Exp, s)) {
+     actually feeds completion. Character by character (~by_run=false),
+     as typing builds it: the whole-run load path regrouts once at the
+     end, and on incomplete text can seat a hole on the other side of a
+     space (`let x~ 1` for `let x ~1`), which moves where a junction drop
+     lands. These tests are about the drop, not that. */
+  switch (Parser.to_segment(~by_run=false, ~root=Exp, s)) {
   | exception _ => None
   | seg => seg
   };
