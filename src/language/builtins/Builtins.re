@@ -69,34 +69,87 @@ let ctx_entries = {
           },
       ctx_entries,
     );
-  /* Resolved, and closed: a builtin module's type (Html's) and the
-     Livelit signature are signatures, read as statics reads a written one. */
   let named_ctx = Ctx.of_entries(named);
-  let resolve = ty => Typ.close(named_ctx, Typ.resolve_vars(named_ctx, ty));
-  List.map(
-    ~f=
-      (entry: Ctx.entry) =>
-        switch (entry) {
-        | TVarEntry({ kind: Singleton(ty), _ } as e) =>
-          Ctx.TVarEntry({
-            ...e,
-            kind: Singleton(resolve(ty)),
-          })
-        | VarEntry(e) =>
-          VarEntry({
-            ...e,
-            typ: resolve(e.typ),
-          })
-        | ConstructorEntry(e) =>
-          ConstructorEntry({
-            ...e,
-            typ: resolve(e.typ),
-          })
-        | TVarEntry({ kind: Abstract, _ })
-        | LivelitEntry(_) => entry
-        },
-    named,
-  );
+  let resolve = Typ.resolve_vars(named_ctx);
+  let resolved =
+    List.map(
+      ~f=
+        (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+            Ctx.TVarEntry({
+              ...e,
+              kind: Singleton(resolve(ty)),
+            })
+          | VarEntry(e) =>
+            VarEntry({
+              ...e,
+              typ: resolve(e.typ),
+            })
+          | ConstructorEntry(e) =>
+            ConstructorEntry({
+              ...e,
+              typ: resolve(e.typ),
+            })
+          | TVarEntry({ kind: Abstract, _ })
+          | LivelitEntry(_) => entry
+          },
+      named,
+    );
+  /* A builtin module's type (Html's) and the Livelit signature are
+     signatures, closed as statics closes a written one. Closing reads the
+     paths in a signature (`Attr.T` in Html's) through the modules they are
+     rooted at, so each is closed once those are: a round closes every
+     signature whose paths reach closed ones, until none is left open. */
+  let open_sig = (ty: Typ.t) =>
+    switch (Typ.term_of(ty)) {
+    | Sig(Open(_)) => true
+    | _ => false
+    };
+  let rec close_round = (entries: list(Ctx.entry)): list(Ctx.entry) => {
+    let ctx = Ctx.of_entries(entries);
+    let close = (ty: Typ.t): option(Typ.t) =>
+      open_sig(ty)
+        ? switch (Typ.close(ctx, ty)) {
+          | closed => Some(closed)
+          | exception Sig.OpenSignature => None
+          }
+        : None;
+    let progress = ref(false);
+    let entries =
+      List.map(
+        ~f=
+          (entry: Ctx.entry) =>
+            switch (entry) {
+            | TVarEntry({ kind: Singleton(ty), _ } as e) =>
+              switch (close(ty)) {
+              | Some(ty) =>
+                progress := true;
+                Ctx.TVarEntry({
+                  ...e,
+                  kind: Singleton(ty),
+                });
+              | None => entry
+              }
+            | VarEntry(e) =>
+              switch (close(e.typ)) {
+              | Some(typ) =>
+                progress := true;
+                VarEntry({
+                  ...e,
+                  typ,
+                });
+              | None => entry
+              }
+            | ConstructorEntry(_)
+            | TVarEntry({ kind: Abstract, _ })
+            | LivelitEntry(_) => entry
+            },
+        entries,
+      );
+    progress^ ? close_round(entries) : entries;
+  };
+  close_round(resolved);
 };
 
 /* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
