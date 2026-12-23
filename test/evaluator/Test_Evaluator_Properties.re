@@ -290,6 +290,21 @@ let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
   };
 };
 
+/* Whether `let x : typ = e` quantifies `typ` over its free lowercase names, as
+   the ascription `e : typ` does not. */
+let is_quantified_by_let = (typ: Typ.t): bool =>
+  switch (
+    ImplicitQuantification.bound_here(
+      ~ctx=Ctx.empty,
+      ~def=None,
+      Pat.fresh(Asc(Pat.fresh(Var("x")), typ)),
+    )
+  ) {
+  | Annotation(_) => true
+  | Nothing
+  | Definition(_) => false
+  };
+
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -299,7 +314,7 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      if (!is_singleton_labeled_tuple(typ)) {
+      if (!is_singleton_labeled_tuple(typ) && !is_quantified_by_let(typ)) {
         check_pattern_equivalence(~require_comparison=false, e, typ);
       };
       true;
