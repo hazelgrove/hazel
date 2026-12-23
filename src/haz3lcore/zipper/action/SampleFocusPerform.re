@@ -118,14 +118,25 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
 };
 
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
-  update_pinned_call(z, existing =>
-    switch (existing) {
-    | Some(existing) when CallStack.equal(call_stack, existing) => None
-    | Some(_)
-    | None => Some(call_stack)
-    }
-  )
-  |> clear_pending_probe_cursor;
+  switch (z.refractors.sample_focus.pinned_stack) {
+  | Some(existing) when CallStack.equal(call_stack, existing) =>
+    /* The focus may be on a call that a run since has not sampled, and no
+       other run need follow. */
+    Zipper.update_refractors(update_pinned_call(z, _ => None), r =>
+      {
+        ...r,
+        pending_probe_cursor:
+          Some({
+            /* the caret's line, which the next pass can tell */
+            ids: [],
+            kind: If_lost,
+          }),
+      }
+    )
+  | Some(_)
+  | None =>
+    update_pinned_call(z, _ => Some(call_stack)) |> clear_pending_probe_cursor
+  };
 
 let reset = (z: Zipper.t): Zipper.t =>
   move_by_hand(z, _ => Language.Sample.Focus.init);

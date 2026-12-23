@@ -22,7 +22,9 @@ type request_kind =
   /* adding or focusing a probe: always captures */
   | Explicit
   /* automatic: moves the focus only if the probe would otherwise show ⊖ */
-  | Fill_gap;
+  | Fill_gap
+  /* unpinning: moves the focus only if its call has no sample */
+  | If_lost;
 /* A request to move the sample focus to the first of these probes that
    evaluation gives samples. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

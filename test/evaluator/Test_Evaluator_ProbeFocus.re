@@ -529,6 +529,17 @@ module Live = {
     targets: cell.editor.statics.targets,
   };
 
+  /* The page's focus of a probe, which follows a click on its sample too */
+  let focus_probe = (~autoprobe_mode=?, id, t) => {
+    let refractors =
+      Haz3lcore.ProjectorPerform.refractor_list(cell_zipper(t.cell));
+    switch (List.findi(refractors, ~f=(_, id') => Id.equal(id, id'))) {
+    | Some((idx, _)) =>
+      act(~autoprobe_mode?, Project(Focus(idx, Probe, None)), t)
+    | None => fail("no such probe")
+    };
+  };
+
   let click = (row, k, t) => {
     let ed = editor(t);
     let id = probe_on_row(ed, row);
@@ -542,7 +553,8 @@ module Live = {
         ),
       ),
       t,
-    );
+    )
+    |> focus_probe(id);
   };
 
   /* P on the k-th sample of a row: pin the call it was taken in */
@@ -2128,6 +2140,166 @@ let tests = (
       },
     ),
     test_case(
+      "After a run that timed out, unpinning puts a lost focus on the caret's line at once",
+      `Quick,
+      () => {
+        /* pin clamp(150), then delete it; the run comes only to clamp(-45) */
+        let t =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0)
+          |> Live.pin_enclosing_call(0, 0)
+          |> Live.retype(~row=7, ~from=0, ~until=10, "1")
+          |> Live.stream(~steps=1000)
+          |> Live.time_out;
+        check(
+          bool,
+          "a run that stopped ends no pin",
+          true,
+          Option.is_some(Live.focus(t).pinned_stack),
+        );
+        let t = Live.caret_to(4, 7, t);
+        let unpin = t =>
+          switch (Live.focus(t).pinned_stack) {
+          | Some(pinned) =>
+            Live.act(Project(SampleFocus(TogglePin(pinned))), t)
+          | None => fail("no pin")
+          };
+        let t = unpin(t);
+        Live.shows(t, [(0, "-45"), (4, "0"), (5, "⊖")]);
+        /* a focus that is not lost stays */
+        let t = t |> Live.click(0, 1) |> Live.pin_enclosing_call(0, 1);
+        let unpinned = unpin(t);
+        Live.shows(unpinned, [(0, "92"), (4, "⊖")]);
+        check(
+          bool,
+          "no request is left",
+          true,
+          Option.is_none(Live.request(unpinned)),
+        );
+      },
+    ),
+    test_case(
+      "A clicked sample stays while an edit waits, or a run streams, and the caret moves on",
+      `Quick,
+      () => {
+        let before =
+          Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
+        List.iter(
+          [Fn.id, Live.stream(~steps=120)],
+          ~f=part => {
+            let t =
+              before
+              |> Live.retype(~row=4, ~from=7, ~until=8, "7")
+              |> Live.click(0, 2)
+              |> part
+              |> Live.caret_to(4, 7);
+            check(
+              bool,
+              "no request",
+              true,
+              Option.is_none(Live.request(t)),
+            );
+            Live.shows(Live.finish(t), [(0, "92"), (4, "⊖")]);
+          },
+        );
+        /* the user's own request is for its line, not the caret's */
+        let ed = Live.editor(before);
+        let t =
+          before
+          |> Live.retype(~row=2, ~from=7, ~until=10, "120")
+          |> Live.focus_probe(probe_on_row(ed, 5))
+          |> Live.caret_to(4, 7)
+          |> Live.finish;
+        Live.shows(t, [(0, "92"), (4, "⊖")]);
+      },
+    ),
+    test_case(
+      "Auto Probe following a click to another definition leaves the focus on the click",
+      `Quick,
+      () => {
+        /* a probe of the user's on y in g, and the caret in f */
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let move = (row, col): Haz3lcore.Action.t =>
+          Move(Point(Live.point(row, col), None));
+        let pass = Live.calculate(~autoprobe_mode=caret, ~is_edited=false);
+        let act = Live.act(~autoprobe_mode=caret);
+        let t =
+          Live.load(two_calls_in_f)
+          |> act(move(1, 2))
+          |> act(Probe(ToggleManual))
+          |> act(move(4, 3))
+          |> Live.finish(~autoprobe_mode=caret)
+          |> pass;
+        let (y, _) = List.hd_exn(cell_zipper(t.cell).refractors.manuals);
+        let ed = Live.editor(t);
+        let sample = List.nth_exn(samples_of(ed, y), 2);
+        let clicked =
+          act(
+            Project(
+              SampleFocus(Capture(Sample.capture_of_sample(sample), None)),
+            ),
+            t,
+          );
+        let t = Live.focus_probe(~autoprobe_mode=caret, y, clicked);
+        check(
+          bool,
+          "Auto Probe has followed",
+          false,
+          List.equal(
+            Id.equal,
+            cell_zipper(clicked.cell).refractors.autoprobe_target,
+            cell_zipper(t.cell).refractors.autoprobe_target,
+          ),
+        );
+        check(bool, "no request", true, Option.is_none(Live.request(t)));
+        Live.same_focus("the click's focus", clicked, t);
+      },
+    ),
+    test_case(
+      "A line typed after Enter, before the statics, gets the focus",
+      `Quick,
+      () => {
+        /* with no focus, so that whichever line asks gets it */
+        let t =
+          List.fold(
+            [
+              "\n",
+              ...List.map(String.to_list("clamp(3);"), ~f=String.of_char),
+            ],
+            ~init=
+              Live.load(clamp)
+              |> Live.act(Project(SampleFocus(Reset)))
+              |> Live.caret_to(7, 11),
+            ~f=(t, c) =>
+            Live.act(~statics_mode=Defer, Insert(c), t)
+          )
+          |> Live.calculate(~statics_mode=Force, ~is_edited=false)
+          |> Live.finish;
+        Live.shows(t, [(0, "3"), (7, "100"), (8, "3")]);
+        /* Enter after the last line, whose own line is then still the
+           caret's */
+        let t =
+          List.fold(
+            ["\n", "+", "3"],
+            ~init=
+              Live.load(clamp)
+              |> Live.act(Project(SampleFocus(Reset)))
+              |> Live.caret_to(9, 9),
+            ~f=(t, c) =>
+            Live.act(~statics_mode=Defer, Insert(c), t)
+          )
+          |> Live.calculate(~statics_mode=Force, ~is_edited=false)
+          |> Live.finish;
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the focus is on the new line",
+          Some(probe_on_row(Live.editor(t), 10)),
+          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+        );
+      },
+    ),
+    test_case(
       "Auto Probe turned on while an edit waits: one run, with the new line",
       `Quick,
       () => {
@@ -2206,6 +2378,44 @@ let tests = (
         check(bool, "and run", false, List.is_empty(t.queued^));
       },
     ),
+    test_case(
+      "A request for a probe whose expression is gone ends, also when all is probed",
+      `Quick,
+      () => {
+      List.iter(
+        [false, true],
+        ~f=probe_all => {
+          let ed = load(clamp);
+          let gone = Id.mk();
+          let z =
+            ed.z
+            |> Haz3lcore.Zipper.add_manual(gone, Probe)
+            |> Haz3lcore.ProbePerform.set_pending_probe([gone]);
+          /* with probe_all the targets are the program's expressions */
+          let targets =
+            probe_all
+              ? ed.targets
+              : Id.Map.set(
+                  ed.targets,
+                  ~key=gone,
+                  ~data=snd(List.hd_exn(Id.Map.to_alist(ed.targets))),
+                );
+          let z =
+            Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
+              ~run=Finished(targets),
+              ~dynamics=ed.dynamics,
+              ~info_map=ed.info_map,
+              z,
+            );
+          check(
+            bool,
+            "ended",
+            true,
+            Option.is_none(z.refractors.pending_probe_cursor),
+          );
+        },
+      )
+    }),
     test_case(
       "Lines that statics find after an edit ask for the focus only while its request waits",
       `Quick,

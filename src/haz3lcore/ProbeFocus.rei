@@ -1,5 +1,7 @@
 /* Whether a focus request is pending that this run settles. */
-let request_due: (~run: Language.Dynamics.run, Zipper.t) => bool;
+let request_due:
+  (~run: Language.Dynamics.run, ~info_map: Language.Statics.Map.t, Zipper.t) =>
+  bool;
 let resolve_pending_probe_cursor:
   (
     ~run: Language.Dynamics.run,

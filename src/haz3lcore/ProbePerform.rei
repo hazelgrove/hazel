@@ -1,11 +1,11 @@
 /* Request that the sample focus move to the first of these probes that gets
    samples; by default an explicit request. An automatic one is dropped under a
    pin or while an explicit one waits, and otherwise joins one that waits, with
-   its probes last unless ~first. */
+   its probes last, unless it is to ~replace it. */
 let set_pending_probe:
   (
     ~kind: Refractors.request_kind=?,
-    ~first: bool=?,
+    ~replace: bool=?,
     list(Language.Id.t),
     Zipper.t
   ) =>

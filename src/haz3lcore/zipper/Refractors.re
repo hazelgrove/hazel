@@ -67,7 +67,9 @@ type request_kind =
   /* the automatic requests (post-edit alignment, new autoprobe lines,
      autoprobe re-anchoring): move the focus only to fill a gap, i.e. when
      the probe would otherwise show ⊖ */
-  | Fill_gap;
+  | Fill_gap
+  /* unpinning: moves the focus only if its call has no sample */
+  | If_lost;
 
 /* A request to move the sample focus to the first of these probes that
    evaluation gives samples. THE LIFE OF A REQUEST, in ProbeFocus.re, says

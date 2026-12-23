@@ -18,7 +18,7 @@ let has_probe = (id: Id.t, z: Zipper.t): bool =>
 let set_pending_probe =
     (
       ~kind: Refractors.request_kind=Explicit,
-      ~first: bool=false,
+      ~replace: bool=false,
       ids: list(Id.t),
       z: Zipper.t,
     )
@@ -38,12 +38,12 @@ let set_pending_probe =
   | (Explicit, _) => set(ids)
   | (Fill_gap, _) when !auto_focus(z) => z
   | (Fill_gap, Some({ kind: Explicit, _ })) => z
-  | (Fill_gap, None) => set(ids)
-  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) =>
+  | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) when !replace =>
     let waiting = List.filter(~f=id => has_probe(id, z), waiting);
-    let without = (ids, l) =>
-      List.filter(~f=id => !List.mem(ids, id, ~equal=Id.equal), l);
-    set(first ? ids @ without(ids, waiting) : waiting @ without(waiting, ids));
+    let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
+    set(waiting @ List.filter(~f=is_new, ids));
+  | (Fill_gap, Some({ kind: Fill_gap | If_lost, _ }) | None)
+  | (If_lost, _) => set(ids)
   };
 };
 
@@ -72,8 +72,8 @@ let caret_nearest_ephemeral =
        );
   };
 
-/* The order in which a request tries lines: the caret's, then the others from
- * the top. */
+/* The order in which an automatic request tries lines: the caret's, then the
+ * others from the top. */
 let request_order =
     (~syntax: CachedSyntax.t, z: Zipper.t, ids: list(Id.t)): list(Id.t) => {
   let sorted = sort_ids_lexically(~syntax, ids);
@@ -155,8 +155,8 @@ let rm_multi =
             ),
         },
       }
-    )
-;
+    );
+
   let still = lines(Id.Map.keys(z.refractors.multis.ids));
   let lost = id =>
     had_probe(id)
@@ -263,7 +263,7 @@ let add_manual_targets =
       target_ids,
     );
 
-  set_pending_probe(request_order(~syntax, z, target_ids), z);
+  set_pending_probe(sort_ids_lexically(~syntax, target_ids), z);
 };
 
 let add_manual =
@@ -408,7 +408,7 @@ let new_lines_join_request =
         z,
       )
     };
-  | Some({ kind: Explicit, _ })
+  | Some({ kind: Explicit | If_lost, _ })
   | None => z
   };
 
@@ -448,7 +448,13 @@ let add_multi =
     /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
     let ephemeral_ids =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
-    set_pending_probe(~kind, request_order(~syntax, z, ephemeral_ids), z);
+    let ids =
+      switch (kind) {
+      | Fill_gap => request_order(~syntax, z, ephemeral_ids)
+      | Explicit
+      | If_lost => sort_ids_lexically(~syntax, ephemeral_ids)
+      };
+    set_pending_probe(~kind, ids, z);
   } else {
     z;
   };

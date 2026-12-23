@@ -110,13 +110,7 @@ let clear_autoprobe =
     List.fold_left(
       ~f=
         (z, old_id) =>
-          ProbePerform.rm_multi(
-            ~drill=false,
-            ~syntax,
-            ~info_map,
-            old_id,
-            z,
-          ),
+          ProbePerform.rm_multi(~drill=false, ~syntax, ~info_map, old_id, z),
       ~init=z,
       old_ids,
     )
@@ -300,7 +294,14 @@ let update_autoprobe =
           },
         }
       );
-    let z = add_new(~set_pending_cursor=!same_code, without_prev);
+    /* A click on a sample brings the caret to its probe: the focus is where
+       the user has just put it. */
+    let at_focus =
+      Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
+        Option.exists(Indicated.index(z), ~f=Id.equal(anchor.probe_id))
+      );
+    let z =
+      add_new(~set_pending_cursor=!same_code && !at_focus, without_prev);
     Zipper.update_refractors(z, r =>
       {
         ...r,

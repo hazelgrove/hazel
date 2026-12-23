@@ -176,7 +176,11 @@ module Update = {
       );
     let needs_second_pass =
       has_pending_focus
-      || ProbeFocus.request_due(~run, editor.editor.state.zipper)
+      || ProbeFocus.request_due(
+           ~run,
+           ~info_map=editor.statics.info_map,
+           editor.editor.state.zipper,
+         )
       || dynamics_changed
       || result_arrived
       || is_refresh;

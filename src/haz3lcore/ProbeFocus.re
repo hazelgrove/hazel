@@ -19,44 +19,59 @@
  *
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
  * focus or removes the probe of the pinned call, when no probes are left, or
- * when a finished run has no sample of the pinned call. While it lasts, only its samples are shown, and
- * "where you are" is never above the pinned call (Sample.Focus.shown_stack).
+ * when a finished run has no sample of the pinned call. While it lasts, only
+ * its samples are shown, and "where you are" is never above the pinned call
+ * (Sample.Focus.shown_stack).
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
  *
  *               | automatic (Fill_gap)         | the user's (Explicit)
  *   ------------+------------------------------+--------------------------
- *   set by      | an edit, for Auto Probe's    | adding or focusing a
- *               | line at the caret; Auto      | probe, showing a hidden
- *               | Probe, when it is turned on  | one again
- *               | or follows the caret, for    |
+ *   set by      | an edit, for Auto Probe's    | adding a probe, showing a
+ *               | line at the caret; Auto      | hidden one again, focusing
+ *               | Probe, when it is turned on  | one that does not have the
+ *               | or follows the caret, for    | focus
  *               | its lines; a focus that      |
  *               | ended, for the caret's line  |
- *   asks for    | its lines in order, chosen when it is set, the caret's
- *               | first. Moving the caret later changes nothing.
+ *   asks for    | its lines, the caret's first,| its probes from the top
+ *               | then from the top            |
+ *               | in the order chosen when it is set: moving the caret later
+ *               | changes nothing
  *               | Lines that statics find      |
- *               | later, after an edit, join   |
- *               | it if it still waits, and    |
- *               | else ask for nothing.        |
+ *               | after an edit join it, if it |
+ *               | still waits, and else ask    |
+ *               | for nothing.                 |
  *   met by      | a finished run: its first    | any run, finished or
- *               | line with samples takes the  | stopped: its first line
+ *               | line with samples takes the  | stopped: its first probe
  *               | focus if it is a gap (⊖), or | with samples takes the
  *               | if there is no focus         | focus
  *   ends unmet  | with the first finished run that had all its probes; when
- *               | the user moves the focus or pins by hand;
- *               |                              | when no probe of it is left
+ *               | the user moves the focus or pins or unpins by hand;
+ *               |                              | when no probe of it is left,
+ *               |                              | or no expression of theirs
  *   under a pin | none is set                  | only the samples that the
  *               |                              | pin shows count
- *   a later one | joins it: an edit's line     | is dropped if automatic,
- *               | first, other lines last. The | and else replaces it
- *               | user's replaces it           |
+ *   a later one | an edit's or the user's      | is dropped if automatic,
+ *               | replaces it, others join it, | and else replaces it
+ *               | their lines last             |
+ *
+ * And a third (If_lost), set by unpinning, for the caret's line. The first
+ * run, finished or stopped, ends it, which is at once unless one is under
+ * way: no other run need follow an unpinning. The line takes the focus only
+ * if that run has no sample of the focused call. By hand it ends as the
+ * others do, and any later one replaces it.
+ *
+ * A click on a sample is a move by hand; that the click focuses its probe as
+ * well, and brings the caret and so Auto Probe there, asks for nothing more.
  *
  * A run counts only if it is of the program as it now is (Dynamics.run), not
- * while it is running or yet to start. One that stopped is not finished: a sample
- * missing from it says nothing.
+ * while it is running or yet to start. One that stopped is not finished: a
+ * sample missing from it says nothing, and it realigns no focus by itself.
  *
- * Undo and redo are no edits: they restore the editor's whole state, so the
- * focus, the pin and a request still waiting are those of that state. */
+ * Only what changes the program is an edit (Action.is_program_edit): not
+ * pinning, unpinning, stepping into a call or changing probes; and not undo
+ * and redo. These restore the editor's whole state, so the focus, the pin and
+ * a request still waiting are those of that state. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -108,163 +123,27 @@ let has_focus = (z: Zipper.t): bool =>
   Option.is_some(z.refractors.sample_focus.anchor)
   || !List.is_empty(z.refractors.sample_focus.call_stack);
 
+/* A probe that a run can still sample: a manual one is kept when its
+ * expression is deleted. */
+let is_left = (~info_map: Statics.Map.t, id: Id.t, z: Zipper.t): bool =>
+  ProbePerform.has_probe(id, z) && Id.Map.mem(info_map, id);
+
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
  * added, is in the next one. */
-let request_due = (~run: Dynamics.run, z: Zipper.t): bool =>
+let request_due =
+    (~run: Dynamics.run, ~info_map: Statics.Map.t, z: Zipper.t): bool =>
   switch (z.refractors.pending_probe_cursor, run) {
   | (None, _)
   | (Some(_), Unsettled) => false
-  | (Some({ kind: Explicit, _ }), Stopped) => true
+  | (Some({ kind: Explicit | If_lost, _ }), Stopped)
+  | (Some({ kind: If_lost, _ }), Finished(_)) => true
   | (Some({ kind: Fill_gap, _ }), Stopped) => false
-  | (Some({ ids, _ }), Finished(targets)) =>
+  | (Some({ kind: Explicit | Fill_gap, ids }), Finished(targets)) =>
     List.for_all(ids, ~f=id =>
-      Id.Map.mem(targets, id) || !ProbePerform.has_probe(id, z)
+      Id.Map.mem(targets, id) || !is_left(~info_map, id, z)
     )
   };
-
-/* Meet the pending request, or end it, if this run can; see THE LIFE OF A
- * REQUEST. */
-let resolve_pending_probe_cursor =
-    (
-      ~run: Dynamics.run,
-      ~dynamics: Dynamics.Map.t,
-      ~info_map: Statics.Map.t,
-      z: Zipper.t,
-    )
-    : Zipper.t => {
-  let clear = SampleFocusPerform.clear_pending_probe_cursor;
-  let sample_focus = z.refractors.sample_focus;
-  let ap_id_of = probe_id =>
-    Option.bind(
-      Statics.Map.lookup(probe_id, info_map),
-      ~f=Sample.Focus.cur_var_ap,
-    );
-  /* Under a pin, only samples inside the pinned call can take the focus:
-     capturing one outside it would leave the pinned lines with nothing to
-     show. */
-  let samples_shown = (probe_id): list(Sample.t) =>
-    Sample.Selection.filter_by_pin(
-      ~ap_id=ap_id_of(probe_id),
-      ~pinned=sample_focus.pinned_stack,
-      ~pinned_interval=
-        ProjectorInfo.pinned_interval(~sample_focus, dynamics),
-      Dynamics.Map.lookup(probe_id, dynamics) |> Option.value(~default=[]),
-    );
-  let capture = (probe_id, samples) =>
-    switch (
-      Sample.Selection.most_aligned_sample(
-        ~ap_id=ap_id_of(probe_id),
-        ~below=
-          Sample.Selection.below_of(
-            ~cursor=sample_focus,
-            ~probe_id,
-            dynamics,
-          ),
-        ~cursor=sample_focus,
-        samples,
-      )
-    ) {
-    | Some(sample) =>
-      SampleFocusPerform.capture(
-        z,
-        Sample.capture_of_sample(sample),
-        ap_id_of(probe_id),
-      )
-    | None => z
-    };
-  switch (z.refractors.pending_probe_cursor) {
-  | None => z
-  /* none of its probes is left. (An automatic one may still get the lines
-     that statics find.) */
-  | Some({ ids, kind: Explicit })
-      when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
-    clear(z)
-  | Some(_) when !request_due(~run, z) => z
-  | Some({ ids, kind }) =>
-    let first_with_samples =
-      List.find_map(ids, ~f=id =>
-        switch (samples_shown(id)) {
-        | [_, ..._] as samples when ProbePerform.has_probe(id, z) =>
-          Some((id, samples))
-        | _ => None
-        }
-      );
-    switch (first_with_samples, kind) {
-    | (Some((probe_id, samples)), Explicit) =>
-      capture(probe_id, samples) |> clear
-    | (Some((probe_id, samples)), Fill_gap) =>
-      let shows_sample =
-        shows_aligned_sample(
-          ~ap_id=ap_id_of(probe_id),
-          ~probe_id,
-          ~dynamics,
-          z,
-          samples,
-        );
-      (has_focus(z) && shows_sample ? z : capture(probe_id, samples))
-      |> clear;
-    | (None, _) =>
-      /* only a finished run says that none of them ran */
-      switch (run) {
-      | Finished(_) => clear(z)
-      | Stopped
-      | Unsettled => z
-      }
-    };
-  };
-};
-
-/* An automatic request for the caret's line. */
-let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
-  | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
-  | None => z
-  };
-
-/* An edit's request, for the line edited: Auto Probe's line at the caret. While
- * statics are deferred it may not be there yet; the request then waits with no
- * line, for those that the refresh finds. */
-let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  z.refractors.line_edited
-    ? z
-      |> ProbePerform.set_pending_probe(
-           ~kind=Fill_gap,
-           ~first=true,
-           Option.to_list(ProbePerform.caret_nearest_ephemeral(~syntax, z)),
-         )
-      |> Zipper.update_refractors(_, r =>
-           {
-             ...r,
-             line_edited: false,
-           }
-         )
-    : z;
-
-/* Auto Probe's lines, and what they request. */
-let update_auto_lines =
-    (
-      ~autoprobe_mode: AutoProbe.t,
-      ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
-      z: Zipper.t,
-    )
-    : Zipper.t =>
-  z
-  |> (
-    switch (autoprobe_mode) {
-    | Off => Fn.id
-    | (Caret | All) as mode =>
-      /* first, so that the lines of an anchor that is gone keep their state */
-      AutoProbePerform.update_autoprobe(~mode, ~syntax, ~info_map)
-    }
-  )
-  |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
-  |> request_edited_line(~syntax)
-  |> ProbePerform.new_lines_join_request(
-       ~syntax,
-       ~before=z.refractors.multis.ephemerals,
-     );
 
 /* How many of the outermost frames these stacks have in common, and whether
  * those are all of the sample's. */
@@ -319,8 +198,7 @@ let sampled_depth = (~dynamics: Dynamics.Map.t, path: CallStack.t): int => {
       is_result ? shared + 1 : shared;
     };
     let depth =
-      Id.Map.fold(
-        dynamics, ~init=0, ~f=(~key as _, ~data as samples, depth) =>
+      Id.Map.fold(dynamics, ~init=0, ~f=(~key as _, ~data as samples, depth) =>
         List.fold(samples, ~init=depth, ~f=(depth, s) =>
           max(depth, depth_by(s))
         )
@@ -330,6 +208,171 @@ let sampled_depth = (~dynamics: Dynamics.Map.t, path: CallStack.t): int => {
     depth;
   };
 };
+
+let is_focus_lost = (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
+  let focus = z.refractors.sample_focus;
+  /* the whole path is asked for because that is what is memoized */
+  sampled_depth(~dynamics, focus.call_stack)
+  < List.length(Sample.Focus.focused_call(focus));
+};
+
+/* Meet the pending request, or end it, if this run can; see THE LIFE OF A
+ * REQUEST. */
+let resolve_pending_probe_cursor =
+    (
+      ~run: Dynamics.run,
+      ~dynamics: Dynamics.Map.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let clear = SampleFocusPerform.clear_pending_probe_cursor;
+  let sample_focus = z.refractors.sample_focus;
+  let ap_id_of = probe_id =>
+    Option.bind(
+      Statics.Map.lookup(probe_id, info_map),
+      ~f=Sample.Focus.cur_var_ap,
+    );
+  /* Under a pin, only samples inside the pinned call can take the focus:
+     capturing one outside it would leave the pinned lines with nothing to
+     show. */
+  let samples_shown = (probe_id): list(Sample.t) =>
+    Sample.Selection.filter_by_pin(
+      ~ap_id=ap_id_of(probe_id),
+      ~pinned=sample_focus.pinned_stack,
+      ~pinned_interval=ProjectorInfo.pinned_interval(~sample_focus, dynamics),
+      Dynamics.Map.lookup(probe_id, dynamics) |> Option.value(~default=[]),
+    );
+  let capture = (probe_id, samples) =>
+    switch (
+      Sample.Selection.most_aligned_sample(
+        ~ap_id=ap_id_of(probe_id),
+        ~below=
+          Sample.Selection.below_of(
+            ~cursor=sample_focus,
+            ~probe_id,
+            dynamics,
+          ),
+        ~cursor=sample_focus,
+        samples,
+      )
+    ) {
+    | Some(sample) =>
+      SampleFocusPerform.capture(
+        z,
+        Sample.capture_of_sample(sample),
+        ap_id_of(probe_id),
+      )
+    | None => z
+    };
+  switch (z.refractors.pending_probe_cursor) {
+  | None => z
+  /* none of its probes is left. (An automatic one may still get the lines
+     that statics find.) */
+  | Some({ ids, kind: Explicit })
+      when !List.exists(~f=id => is_left(~info_map, id, z), ids) =>
+    clear(z)
+  | Some(_) when !request_due(~run, ~info_map, z) => z
+  | Some({ ids, kind }) =>
+    let first_with_samples =
+      List.find_map(ids, ~f=id =>
+        switch (samples_shown(id)) {
+        | [_, ..._] as samples when is_left(~info_map, id, z) =>
+          Some((id, samples))
+        | _ => None
+        }
+      );
+    switch (first_with_samples, kind) {
+    | (_, If_lost) when !has_focus(z) || !is_focus_lost(~dynamics, z) =>
+      clear(z)
+    | (None, If_lost) => SampleFocusPerform.reset(z)
+    | (Some((probe_id, samples)), Explicit | If_lost) =>
+      capture(probe_id, samples) |> clear
+    | (Some((probe_id, samples)), Fill_gap) =>
+      let shows_sample =
+        shows_aligned_sample(
+          ~ap_id=ap_id_of(probe_id),
+          ~probe_id,
+          ~dynamics,
+          z,
+          samples,
+        );
+      (has_focus(z) && shows_sample ? z : capture(probe_id, samples))
+      |> clear;
+    | (None, Explicit | Fill_gap) =>
+      /* only a finished run says that none of them ran */
+      switch (run) {
+      | Finished(_) => clear(z)
+      | Stopped
+      | Unsettled => z
+      }
+    };
+  };
+};
+
+/* An automatic request for the caret's line. */
+let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
+  | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
+  | None => z
+  };
+
+/* An edit's request, for the line edited: Auto Probe's line at the caret. While
+ * statics are deferred it may not be there yet; the request then waits with no
+ * line, for those that the refresh finds. */
+let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  z.refractors.line_edited
+    ? z
+      |> ProbePerform.set_pending_probe(
+           ~kind=Fill_gap,
+           ~replace=true,
+           Option.to_list(ProbePerform.caret_nearest_ephemeral(~syntax, z)),
+         )
+      |> Zipper.update_refractors(_, r =>
+           {
+             ...r,
+             line_edited: false,
+           }
+         )
+    : z;
+
+/* Unpinning's request, for the caret's line. */
+let request_if_lost = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
+  switch (z.refractors.pending_probe_cursor) {
+  | Some({ kind: If_lost, ids: [] }) =>
+    switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
+    | Some(id) => ProbePerform.set_pending_probe(~kind=If_lost, [id], z)
+    | None => z
+    }
+  | Some({ kind: If_lost | Explicit | Fill_gap, _ })
+  | None => z
+  };
+
+/* Auto Probe's lines, and what they request. */
+let update_auto_lines =
+    (
+      ~autoprobe_mode: AutoProbe.t,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  z
+  |> (
+    switch (autoprobe_mode) {
+    | Off => Fn.id
+    | (Caret | All) as mode =>
+      /* first, so that the lines of an anchor that is gone keep their state */
+      AutoProbePerform.update_autoprobe(~mode, ~syntax, ~info_map)
+    }
+  )
+  |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+  |> request_if_lost(~syntax)
+  |> request_edited_line(~syntax)
+  |> ProbePerform.new_lines_join_request(
+       ~syntax,
+       ~before=z.refractors.multis.ephemerals,
+     );
 
 /* See THE LIFE OF A PIN, above. A dead pin would darken every probe (⍟). */
 let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -407,8 +450,7 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
-  let resolve =
-    resolve_pending_probe_cursor(~run, ~dynamics, ~info_map);
+  let resolve = resolve_pending_probe_cursor(~run, ~dynamics, ~info_map);
   switch (run) {
   | Unsettled => z
   | Stopped => resolve(z)
