@@ -166,11 +166,7 @@ let type_string = (s: string): Zipper.t =>
      piece-level diff needed to attribute.
    And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
    are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`.
-   - 108: `:? ?(>` loses `(`.
-   - 110: `:[|l[` loses `|`.
-   - 116: `:1()l` loses `()`.
-   - 123: `:]` <- `[>` prints the same text with a different structure. */
+   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
@@ -744,8 +740,11 @@ let printed_programs =
     Written.arb,
     program => {
       let text = Written.text(program);
+      /* Not Parser.to_segment, which starts anew within a long text, also
+         before a `-`: a subtraction there reads as a negation. */
       let read = text =>
-        Option.value_exn(Parser.to_segment(text, ~root=Exp));
+        Option.value_exn(Parser.to_zipper(text, ~root=Exp))
+        |> Zipper.unselect_and_zip(~erase_buffer=true);
       let term = seg => MakeTerm.go(seg).term;
       let seg = read(text);
       /* A dropped operand leaves a hole that prints as an explicit one. */
