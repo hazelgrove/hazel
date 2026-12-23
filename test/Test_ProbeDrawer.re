@@ -927,6 +927,69 @@ let tests = (
       },
     ),
     test_case(
+      "the projector with the open menu is marked, in the active editor only",
+      `Quick,
+      () => {
+        let info = probe([table(1)]);
+        let marked = (~editor_active) => {
+          let (node, _) =
+            Web.ProjectorView.split_views(
+              _ => Ui_effect.Ignore,
+              Ui_effect.Ignore,
+              Web.FontMetrics.init,
+              ~core_settings=CoreSettings.on,
+              ~skip_inline=false,
+              {
+                p:
+                  ProjectorCore.mk(
+                    ~id=info.id,
+                    Probe,
+                    Piece.Secondary({
+                      id: Id.mk(),
+                      content: Whitespace(" "),
+                    }),
+                    Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
+                  ),
+                info,
+                measurement: {
+                  origin: Util.Point.zero,
+                  last: Util.Point.zero,
+                },
+                offside_base: 0,
+                status: {
+                  kind: Probe,
+                  sort: Exp,
+                  editor_active,
+                  indication: None,
+                  selected: false,
+                  error: false,
+                  warning: false,
+                },
+                statics_map: Statics.Map.empty,
+                dynamics_map: Dynamics.Map.empty,
+                sample_focus: Sample.Focus.init,
+                elaborated: None,
+              },
+              [info.id],
+            );
+          H.unsafe_convert_exn(node) |> H.has_class(~cls="has-open-menu");
+        };
+        check(bool, "no menu", false, marked(~editor_active=true));
+        with_menu(
+          column_menu(info),
+          () => {
+            check(bool, "its menu", true, marked(~editor_active=true));
+            check(
+              bool,
+              "another cell's menu",
+              false,
+              marked(~editor_active=false),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "samples show a resize cursor while Shift alone is held", `Quick, () =>
       with_keyboard(({ down, up, blur, type_in_field, resize_cursor }) => {
         let shows = (msg, expected) =>
