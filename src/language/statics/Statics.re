@@ -3107,8 +3107,8 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Match(scrut, rules) =>
-      let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+    | Match(written_scrut, rules) =>
+      let (scrut, scrut_elab, m) = go(~ana=syn, written_scrut, m);
       let (ps, es) = List.unzip(rules);
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let (ps', _) =
@@ -3128,7 +3128,16 @@ and uexp_to_info_map =
           m,
         );
 
-      let p_ctxs = List.map(~f=Info.pat_ctx, ps');
+      let p_ctxs =
+        List.map2_exn(ps, ps', ~f=(p, info) =>
+          ModuleNames.note(
+            m,
+            ~ctx,
+            ~scope=Info.pat_ctx(info),
+            p,
+            written_scrut,
+          )
+        );
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),

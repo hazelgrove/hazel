@@ -287,6 +287,49 @@ let same_module = [
     always(Value("1")),
   ),
   program(
+    "A part of a part of a tuple",
+    a ++ "let ((b, c), n) = (($A, 2), 1) in $A.read(b.start) + c + n",
+    always(Value("3")),
+  ),
+  program(
+    "A part of a tuple by its label",
+    a ++ "let (n=k, m=b) = (m=$A, n=1) in $A.read(b.start) + k",
+    always(Value("1")),
+  ),
+  program(
+    "A part of a tuple in parentheses",
+    a ++ "let ((b), n) = (($A), 1) in $A.read(b.start) + n",
+    always(Value("1")),
+  ),
+  program(
+    "A part of a tuple beside one with an annotation",
+    a ++ "let (b, n : Int) = ($A, 1) in $A.read(b.start) + n",
+    always(Value("1")),
+  ),
+  program(
+    "A part of a tuple at a type that says what the hidden type is",
+    a
+    ++ "let (b : { type T = $A.T; let start : T }, n) = ($A, 1) in $A.read(b.start) + n",
+    always(Value("1")),
+  ),
+  program(
+    "A part of a tuple in a case",
+    a ++ "case ($A, 1) | (b, 0) => 7 | (b, n) => $A.read(b.start) + n end",
+    always(Value("1")),
+  ),
+  program(
+    "A part of a part of a tuple in a case",
+    a
+    ++ o
+    ++ "case (($A, $O), 1) | ((b, c), n) => $A.read(b.start) + $O.read(c.start) + n end",
+    always(Value("6")),
+  ),
+  program(
+    "A module in a case",
+    a ++ "case $A | b => $A.read(b.start) end",
+    always(Value("0")),
+  ),
+  program(
     "A sub-module",
     a ++ "def $P = { module Inner = $A } in $A.read($P.Inner.start)",
     always(Value("0")),
@@ -342,6 +385,21 @@ let hidden = [
     "Two modules hide two types",
     a ++ o ++ "$A.read($O.start)",
     mismatch("$O.T", "$A.T"),
+  ),
+  program(
+    "A part of a tuple is that part",
+    a ++ o ++ "let (b, n) = ($O, $A) in $A.read(b.start)",
+    mismatch("b.T", "$A.T"),
+  ),
+  program(
+    "A part of a tuple in a case is that part",
+    a ++ o ++ "case ($O, $A) | (b, n) => $A.read(b.start) end",
+    mismatch("b.T", "$A.T"),
+  ),
+  program(
+    "An annotation in a tuple hides again",
+    a ++ "let (b : %Counter, n) = ($A, 1) in $A.read(b.start)",
+    always(Marked),
   ),
   program(
     "An annotation hides again",

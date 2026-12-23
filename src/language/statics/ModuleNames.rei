@@ -5,7 +5,8 @@
    A name for a module is a variable, a member of one (`P.Inner`), either in
    parentheses, and a block that ends in one. An annotation makes a module of
    its own, and so does whatever computes one: a call, an `if`, a `case`, an
-   element of a list. */
+   element of a list. It is bound by a `let`, by a `module` item or by the
+   pattern of a `case`. */
 
 /* The path of the module [e], analyzed into the map, is a name for, in
    canonical form (Typ.canonical_path); None if it is none. [at] is the context
@@ -13,7 +14,7 @@
 let path_of:
   (~at: (Ctx.t, Typ.t)=?, StaticsBase.Map.t, Exp.t) => option(Typ.t);
 
-/* [scope], the context [pat] was bound in over [ctx] by a binding to [def],
+/* [scope], the context [pat] was bound in over [ctx], matched with [def],
    analyzed into the map, with the module each variable stands for noted. The
    parts of a tuple are bound to those of the pattern.
 

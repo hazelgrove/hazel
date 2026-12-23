@@ -306,8 +306,8 @@ Another name for a module is the same module. A binding notes on the context
 entry of each variable it binds which module, by its path, the variable stands
 for (`Ctx.var_entry`'s `stands_for`, set by `ModuleNames.note`): `A` after
 `module B = A` or `let b = A`, `P.Inner` after `module I = P.Inner`, also in
-parentheses, at the end of a block and in the parts of a tuple. An annotation
-makes a module of its own, and so does what computes one: a call, an `if`, a
+parentheses, at the end of a block and in the parts of a tuple, whether a
+`let` or the pattern of a `case` takes them apart. An annotation makes a module of its own, and so does what computes one: a call, an `if`, a
 `case`, an element of a list. The first name bound to a module that has gone
 out of scope (`let (b, c) = (module A = e in (A, A))`) is a module of its own,
 and the others stand for it. `Typ.canonical_path` brings a path through any of
