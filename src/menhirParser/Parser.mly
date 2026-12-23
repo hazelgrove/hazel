@@ -274,7 +274,12 @@ sumTyp:
     | PLUS; s = sumTerm; { [s] } %prec SUM_TYP
     | PLUS; s = sumTerm; t = sumTyp { [s] @ t } 
     
-typ:
+/* Types that bind tighter than `:` (Precedence.asc) in the editor, plus
+   delimited forms (`(...)`, `[...]`, `{...}`, `{{{...}}}`, projector
+   invocations). Parameterized so `typ` inlines it directly (preserving the
+   automaton and conflict resolution with `TILDE`) while `tightTyp` restricts
+   recursive operands for `mpat` before a second `:`. */
+%inline tightTypOps(T):
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
@@ -289,27 +294,55 @@ typ:
     | UNKNOWN; INTERNAL { UnknownType(Internal) }
     | QUESTION { UnknownType(EmptyHole) }
     | UNIT { TupleType([]) }
-    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
-    | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
-    | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
-    | s = sumTyp; { SumTyp(s) }
-    (* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The bare-
-       constructor head is spelled out so LR can distinguish it from
-       TypVar by the PLUS lookahead. *)
-    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([Variant(c, None)] @ rest) }
-    (* General no-lead head (covers Ctor(args) + … ; the bare-ctor head
-       above stays explicit so LR distinguishes it from TypVar). *)
-    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([s1] @ rest) }
-    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
+    | t1 = T; DASH_ARROW; t2 = T { ArrowType(t1, t2) }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
     | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(LabelType(l), t)])) }
     | OPEN_PAREN; WILD; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(ExplicitNonlabelType, t)])) }
-    | t1 = typ; TUPLE_EXTENSION; t2 = typ { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
-    | t1 = typ; DOT; t2 = typ { ProdProjection(t1, t2) }
+    | t1 = T; TUPLE_EXTENSION; t2 = T { ProdExtension(t1, t2) } %prec TYP_AP_SYMBOL
+    | t1 = T; DOT; t2 = T { ProdProjection(t1, t2) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
+
+/* Types whose top-level form may not precede another `:` in mpat without
+   parentheses: leading `+`, bare sums, `poly`, `rec`, and `⧖`. The left
+   operand of `⧖` is `tightTyp | looseTyp` rather than `typ` so `mpatPrefix`
+   and `looseTyp` share `tightTyp` without reduce/reduce conflicts. */
+looseTyp:
+    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | t1 = tightTyp; CONCAVE_HOLE; t2 = looseTypOperand { BinHoleTyp(t1, t2) }
+    | t1 = looseTyp; CONCAVE_HOLE; t2 = looseTypOperand { BinHoleTyp(t1, t2) }
+    | s = sumTyp; { SumTyp(s) }
+    | t = bareSumTyp { t }
+    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
+
+looseTypOperand:
+    | t = tightTyp { t }
+    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | s = sumTyp; { SumTyp(s) }
+    | t = bareSumTyp { t }
+    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
+
+(* Sums WITHOUT the leading plus: `Nil + Cons(Int, T)`. The bare-
+   constructor head is spelled out so LR can distinguish it from
+   TypVar by the PLUS lookahead. *)
+bareSumTyp:
+    | c = CONSTRUCTOR_IDENT; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([Variant(c, None)] @ rest) }
+    (* General no-lead head (covers Ctor(args) + … ; the bare-ctor head
+       above stays explicit so LR distinguishes it from TypVar). *)
+    | s1 = sumTerm; PLUS; rest = separated_nonempty_list(PLUS, sumTerm) { SumTyp([s1] @ rest) }
+
+tightTyp:
+    | t = tightTypOps(tightTyp) { t }
+
+typ:
+    | t = tightTypOps(typ) { t }
+    | POLY; a = tpat; DASH_ARROW; t = typ { PolyType(a, t) } %prec BINDER_BODY
+    | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
+    | s = sumTyp; { SumTyp(s) }
+    | t = bareSumTyp { t }
+    | REC; c=tpat; DASH_ARROW; t = typ { RecType(c, t) } %prec BINDER_BODY
 
 tupPatEntry:
     | p = pat {p}
@@ -577,10 +610,9 @@ exp:
 modItemExp:
     | e = exp { e } %prec MOD_ITEM_EXP
 
-(* A module binder, MakeTerm's MPat sort: a name of either case (base-type
-   keywords included), a hole, or an ascription. MakeTerm reads `_` there as
-   an invalid token. *)
-mpat:
+/* A module binder whose trailing annotation (if any) binds tighter than
+   `:` in the editor, so another `:` may follow it. */
+mpatPrefix:
     | i = IDENT { VarMPat(i) }
     | c = CONSTRUCTOR_IDENT { VarMPat(c) }
     | INT_TYPE { VarMPat("Int") }
@@ -596,7 +628,14 @@ mpat:
     | WILD { InvalidMPat("_") }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
        MakeTerm. */
-    | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
+    | mp = mpatPrefix; COLON; t = tightTyp { AscMPat(mp, t) }
+
+(* A module binder, MakeTerm's MPat sort: a name of either case (base-type
+   keywords included), a hole, or an ascription. MakeTerm reads `_` there as
+   an invalid token. Only the final annotation before `=` may be a looseTyp. *)
+mpat:
+    | mp = mpatPrefix { mp }
+    | mp = mpatPrefix; COLON; t = looseTyp { AscMPat(mp, t) }
 
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
