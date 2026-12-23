@@ -40,13 +40,13 @@ module JsConvert = {
     Language.Secondary.secondary_content => FlatDoc.SecondaryContent.t =
     fun
     | Whitespace(s) =>
-      FlatDoc.SecondaryContent.create(~t=`L_s16_Whitespace, ~content=s, ())
+      FlatDoc.SecondaryContent.create(~t=`L_s23_Whitespace, ~content=s, ())
     | Comment(s) =>
       FlatDoc.SecondaryContent.create(~t=`L_s1_Comment, ~content=s, ());
 
   let of_grout = (grout: Grout.t): FlatDoc.Grout.t =>
     FlatDoc.Grout.create(
-      ~t=`L_s5_Grout,
+      ~t=`L_s12_Grout,
       ~id=Id.to_string(grout.id),
       ~shape=of_shape(grout.shape),
       (),
@@ -54,7 +54,7 @@ module JsConvert = {
 
   let of_secondary = (secondary: Secondary.t): FlatDoc.Secondary.t => {
     FlatDoc.Secondary.create(
-      ~t=`L_s11_Secondary,
+      ~t=`L_s18_Secondary,
       ~id=Id.to_string(secondary.id),
       ~content=of_secondary_content(secondary.content),
       (),
@@ -63,20 +63,22 @@ module JsConvert = {
 
   let of_sort: Sort.t => FlatDoc.Sort.t =
     fun
-    | Exp => `L_s4_Exp
-    | Pat => `L_s8_Pat
-    | Typ => `L_s15_Typ
-    | TPat => `L_s13_TPat
-    | Rul => `L_s10_Rul
-    | Mod => `L_s7_Mod
-    | Sig => `L_s12_Sig
-    | MPat => `L_s6_MPat
+    | Exp => `L_s11_Exp
+    | Pat => `L_s15_Pat
+    | Typ => `L_s22_Typ
+    | TPat => `L_s20_TPat
+    | Rul => `L_s17_Rul
+    | Mod => `L_s14_Mod
+    | Sig => `L_s19_Sig
+    | MPat => `L_s13_MPat
     | Any => `L_s0_Any
-    /* TODO: stubbed — see merge brief. The Patchwork iframe protocol
-       (FlatDoc.Sort) does not yet have a Drv variant. Mapping to Any so
-       Drv-sort tiles are visible to the parent but lose their derivation
-       sort. Update FlatDoc.mli + protocol when adding derivation support. */
-    | Drv(_) => `L_s0_Any;
+    | Drv(Jdmt) => `L_s6_DrvJdmt
+    | Drv(Ctx) => `L_s4_DrvCtx
+    | Drv(Prop) => `L_s8_DrvProp
+    | Drv(Exp) => `L_s5_DrvExp
+    | Drv(Pat) => `L_s7_DrvPat
+    | Drv(Typ) => `L_s10_DrvTyp
+    | Drv(TPat) => `L_s9_DrvTPat;
 
   let of_nib_shape: Nib.Shape.t => FlatDoc.NibShape.t =
     fun
@@ -162,7 +164,7 @@ module JsConvert = {
       ~children=tile.children,
     );
     FlatDoc.FlatTile.create(
-      ~t=`L_s14_Tile,
+      ~t=`L_s21_Tile,
       ~id=Id.to_string(tile.id),
       ~label=tile.label,
       ~mold=tile.mold |> of_mold,
@@ -175,7 +177,7 @@ module JsConvert = {
   let of_projector =
       (proj: FlatConvert.Flat.projector): FlatDoc.FlatProjector.t =>
     FlatDoc.FlatProjector.create(
-      ~t=`L_s9_Projector,
+      ~t=`L_s16_Projector,
       ~id=Id.to_string(proj.id),
       ~kind=proj.kind,
       ~syntax=Id.to_string(proj.syntax),
@@ -185,10 +187,10 @@ module JsConvert = {
 
   let of_flat_piece = (x: FlatConvert.Flat.piece): FlatDoc.FlatPiece.t => {
     switch (x) {
-    | Grout(grout) => `U_s5_Grout(of_grout(grout))
-    | Secondary(secondary) => `U_s11_Secondary(of_secondary(secondary))
-    | Tile(tile) => `U_s14_Tile(of_tile(tile))
-    | Projector(proj) => `U_s9_Projector(of_projector(proj))
+    | Grout(grout) => `U_s12_Grout(of_grout(grout))
+    | Secondary(secondary) => `U_s18_Secondary(of_secondary(secondary))
+    | Tile(tile) => `U_s21_Tile(of_tile(tile))
+    | Projector(proj) => `U_s16_Projector(of_projector(proj))
     };
   };
 
@@ -202,14 +204,21 @@ module JsConvert = {
     | `L_s2_Concave => Concave
   and to_sort: FlatDoc.Sort.t => Sort.t =
     fun
-    | `L_s4_Exp => Exp
-    | `L_s8_Pat => Pat
-    | `L_s15_Typ => Typ
-    | `L_s13_TPat => TPat
-    | `L_s10_Rul => Rul
-    | `L_s7_Mod => Mod
-    | `L_s12_Sig => Sig
-    | `L_s6_MPat => MPat
+    | `L_s11_Exp => Exp
+    | `L_s15_Pat => Pat
+    | `L_s22_Typ => Typ
+    | `L_s20_TPat => TPat
+    | `L_s17_Rul => Rul
+    | `L_s14_Mod => Mod
+    | `L_s19_Sig => Sig
+    | `L_s13_MPat => MPat
+    | `L_s6_DrvJdmt => Drv(Jdmt)
+    | `L_s4_DrvCtx => Drv(Ctx)
+    | `L_s8_DrvProp => Drv(Prop)
+    | `L_s5_DrvExp => Drv(Exp)
+    | `L_s7_DrvPat => Drv(Pat)
+    | `L_s10_DrvTyp => Drv(Typ)
+    | `L_s9_DrvTPat => Drv(TPat)
     | `L_s0_Any => Any
   and to_nib_shape: FlatDoc.NibShape.t => Nib.Shape.t =
     fun
@@ -257,7 +266,7 @@ module JsConvert = {
       : FlatDoc.SecondaryContent.t => Language.Secondary.secondary_content =
       x => {
     switch (FlatDoc.SecondaryContent.get_t(x)) {
-    | `L_s16_Whitespace =>
+    | `L_s23_Whitespace =>
       Whitespace(FlatDoc.SecondaryContent.get_content(x))
     | `L_s1_Comment => Comment(FlatDoc.SecondaryContent.get_content(x))
     };
@@ -282,10 +291,10 @@ module JsConvert = {
   }
   and to_flat_piece: FlatDoc.FlatPiece.t => FlatConvert.Flat.piece =
     fun
-    | `U_s5_Grout(grout) => Grout(to_grout(grout))
-    | `U_s11_Secondary(secondary) => Secondary(to_secondary(secondary))
-    | `U_s14_Tile(tile) => Tile(to_tile(tile))
-    | `U_s9_Projector(proj) => Projector(to_projector(proj));
+    | `U_s12_Grout(grout) => Grout(to_grout(grout))
+    | `U_s18_Secondary(secondary) => Secondary(to_secondary(secondary))
+    | `U_s21_Tile(tile) => Tile(to_tile(tile))
+    | `U_s16_Projector(proj) => Projector(to_projector(proj));
 
   let id_from_piece = (piece: FlatConvert.Flat.piece): Id.t => {
     switch (piece) {

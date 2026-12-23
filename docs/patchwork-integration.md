@@ -283,6 +283,7 @@ src/haz3lcore/patchwork/
 ├── FlatTypes.re           # Flat piece types and Doc module (breaks dependency cycle)
 ├── FlatDoc.mli            # OCaml types for flat document (generated)
 ├── PatchworkMessages.mli  # OCaml types for messages (generated)
+├── Ts2ocaml.re            # The one ts2ocaml library type the generated code uses
 └── dune                   # Build rules
 
 embed/
@@ -320,11 +321,42 @@ pnpm type:patchworkmessages # patchworkmessages.d.ts → patchwork/PatchworkMess
 pnpm type                   # Both at once
 ```
 
-After regenerating, update `PatchworkComm.re` if you added/removed/renamed fields (the `JsConvert` module has manual conversion code).
+Then run `make fmt` (the generated files are committed formatted) and `make`: `PatchworkComm.re` has the manual conversions (the `JsConvert` module), and the compiler points at each one that no longer fits.
+
+The generated files are never edited by hand. They open `Ts2ocaml`, which here is a small local module (`src/haz3lcore/patchwork/Ts2ocaml.re`) and not the `ts2ocaml-jsoo-stdlib` opam package: that package doesn't compile on OCaml 5.3 or later, and the generated code uses only its `intf` type. If a new kind of TypeScript type makes the generated code ask for something else, copy that one definition over; the comment in the file says from where.
+
+### Keeping the Types Current
+
+Nothing updates the wire types when Hazel's own types change, so check them when merging `dev`, or when changing anything in the left column:
+
+| If this changes in Hazel | Update | What tells you |
+| --- | --- | --- |
+| `Sort.t` (`src/language/term/Sort.re`), `DrvSort.t` | `Sort` in `flatdoc.d.ts`, `of_sort` / `to_sort` | Compile error in `of_sort` |
+| `Mold.t`, `Nib.t`, `Nib.Shape.t` | `Mold`, `Nib`, `NibShape` | Compile error in `JsConvert` |
+| `Grout.shape`, `Secondary.secondary_content` | `Shape`, `SecondaryContent` | Compile error in `JsConvert` |
+| `Base.piece`, or a field of `Base.tile` | `FlatPiece`, `FlatTile`; `FlatTypes.re`, `FlatConvert.re` | Compile error in `FlatConvert.re`; for a new `tile` field only in `doc_to_seg` |
+| `Form.t`, or rows in the form table | `form_of_label_mold` in `FlatConvert.re` | `Test_PatchworkWire` |
+| `ProjectorCore.t`, `ProjectorKind` names | `FlatProjector` (kinds are sent by name) | `Test_PatchworkWire` |
+| `Action.t` | `should_send_state` in `SyncReplace.re` | Compile error there |
+
+Steps:
+
+1. Merge or make the change, then build. Fix each compile error by extending the `.d.ts` file first and regenerating, not by mapping the new case onto an existing one: a stand-in such as "send it as `Any`" compiles, but loses the information on every sync.
+2. Regenerate even if nothing failed to compile. `pnpm type && make fmt` should leave `git status` clean; a diff means the `.mli` files and the `.d.ts` files had drifted apart.
+3. Run `Test_PatchworkWire` (part of `make test`). It sends every sort, every registered form, and every kind of piece and projector through a real message and checks that the same syntax comes back.
+4. If a field was added, removed or renamed (as opposed to a new value for an existing one), `patchwork-extra/hazel` has to change too: `applyTileDiff` in `tool.tsx` copies a tile's fields one by one, so a field it doesn't know is never updated. Documents already stored in Automerge lack a new field, so make it optional and handle its absence.
+
+New values are safe for stored documents. A Hazel build that predates them rejects a message that contains one, so everyone in a document needs a build at least that new.
+
+### Known gap: misplaced tiles
+
+A tile is stored as `(form, sort)`, but the wire carries `(label, mold)`. For a tile at a sort its form is registered for, that is the same information. A misplaced tile (for example a `case` rule outside a `case`, stored at `Any`) is sent with a fallback mold, so it comes back at that mold's sort, and a few forms that share a label come back as each other (`UnaryMinus` as `Minus`, `SumSingle` as `Plus`, `UnaryEntail` as `Entail`).
+
+The fix is an optional `sort` field on `FlatTile`, read in `form_of_label_mold`. It has to land together with a line for it in `applyTileDiff`: with only Hazel changed, an edited tile would keep its old `sort` next to its new `mold`.
 
 ### Variant Tag Maintenance
 
-**Known issue:** ts2ocaml generates variant names alphabetically (e.g., `U_s5_Grout`, `U_s7_Projector`). Adding a new type can shift all the tags, requiring updates throughout `PatchworkComm.re`.
+**Known issue:** ts2ocaml numbers variant names alphabetically within a file (e.g., `U_s12_Grout`, `U_s16_Projector`). Adding a new type or string value can shift all the numbers, requiring updates throughout `PatchworkComm.re`. Only the number changes, so rename by the part after it; the wire strings are not affected.
 
 **Alternative approach:** Instead of pattern matching on generated variants, match on the JS discriminator string directly:
 

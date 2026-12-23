@@ -81,7 +81,10 @@
   ppx_deriving_qcheck
   bignum
   csv
-  core))
+  core
+  ; bindings generated from embed/src/types (docs/patchwork-integration.md)
+  gen_js_api
+  ojs))
 
 ; After upgrading to opam 2.2 use with-dev https://opam.ocaml.org/blog/opam-2-2-0/
 

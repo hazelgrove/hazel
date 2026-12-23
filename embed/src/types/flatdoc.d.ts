@@ -26,8 +26,28 @@
 
 type UUID = string;
 
-/** Hazel syntactic sorts - the grammatical categories of the language */
-type Sort = "Exp" | "Pat" | "Typ" | "TPat" | "Rul" | "Mod" | "Sig" | "MPat" | "Any";
+/**
+ * Hazel syntactic sorts - the grammatical categories of the language.
+ * One entry per constructor of Sort.t (src/language/term/Sort.re); the Drv*
+ * entries are Drv(DrvSort.t) (src/language/derivation/DrvSort.re).
+ */
+type Sort =
+  | "Exp"
+  | "Pat"
+  | "Typ"
+  | "TPat"
+  | "Rul"
+  | "Mod"
+  | "Sig"
+  | "MPat"
+  | "Any"
+  | "DrvJdmt"
+  | "DrvCtx"
+  | "DrvProp"
+  | "DrvExp"
+  | "DrvPat"
+  | "DrvTyp"
+  | "DrvTPat";
 
 /** Shape of a grout piece (hole) */
 type Shape = "Convex" | "Concave";

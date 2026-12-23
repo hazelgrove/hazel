@@ -31,7 +31,7 @@ module SecondaryContent : sig
 
   val get_t :
     'tags this ->
-    ([ `L_s16_Whitespace [@js "Whitespace"] | `L_s1_Comment [@js "Comment"] ]
+    ([ `L_s1_Comment [@js "Comment"] | `L_s23_Whitespace [@js "Whitespace"] ]
     [@js.enum])
   [@@js.get "t"]
 
@@ -39,7 +39,7 @@ module SecondaryContent : sig
 
   val create :
     t:
-      ([ `L_s16_Whitespace [@js "Whitespace"] | `L_s1_Comment [@js "Comment"] ]
+      ([ `L_s1_Comment [@js "Comment"] | `L_s23_Whitespace [@js "Whitespace"] ]
       [@js.enum]) ->
     content:string ->
     unit ->
@@ -109,14 +109,14 @@ module Secondary : sig
   val t_0_to_js : t_0 -> Ojs.t
   val t_0_of_js : Ojs.t -> t_0
 
-  val get_t : 'tags this -> ([ `L_s11_Secondary [@js "Secondary"] ][@js.enum])
+  val get_t : 'tags this -> ([ `L_s18_Secondary [@js "Secondary"] ][@js.enum])
   [@@js.get "t"]
 
   val get_id : 'tags this -> UUID.t [@@js.get "id"]
   val get_content : 'tags this -> SecondaryContent.t [@@js.get "content"]
 
   val create :
-    t:([ `L_s11_Secondary [@js "Secondary"] ][@js.enum]) ->
+    t:([ `L_s18_Secondary [@js "Secondary"] ][@js.enum]) ->
     id:UUID.t ->
     content:SecondaryContent.t ->
     unit ->
@@ -164,14 +164,14 @@ module Grout : sig
   val t_0_to_js : t_0 -> Ojs.t
   val t_0_of_js : Ojs.t -> t_0
 
-  val get_t : 'tags this -> ([ `L_s5_Grout [@js "Grout"] ][@js.enum])
+  val get_t : 'tags this -> ([ `L_s12_Grout [@js "Grout"] ][@js.enum])
   [@@js.get "t"]
 
   val get_id : 'tags this -> UUID.t [@@js.get "id"]
   val get_shape : 'tags this -> Shape.t [@@js.get "shape"]
 
   val create :
-    t:([ `L_s5_Grout [@js "Grout"] ][@js.enum]) ->
+    t:([ `L_s12_Grout [@js "Grout"] ][@js.enum]) ->
     id:UUID.t ->
     shape:Shape.t ->
     unit ->
@@ -181,18 +181,27 @@ module Grout : sig
   val cast_from : 'tags this -> t [@@js.custom let cast_from = Obj.magic]
 end
 
-(** Hazel syntactic sorts - the grammatical categories of the language *)
+(** Hazel syntactic sorts - the grammatical categories of the language. One
+    entry per constructor of Sort.t (src/language/term/Sort.re); the Drv*
+    entries are Drv(DrvSort.t) (src/language/derivation/DrvSort.re). *)
 module Sort : sig
   type t =
     ([ `L_s0_Any [@js "Any"]
-     | `L_s10_Rul [@js "Rul"]
-     | `L_s12_Sig [@js "Sig"]
-     | `L_s13_TPat [@js "TPat"]
-     | `L_s15_Typ [@js "Typ"]
-     | `L_s4_Exp [@js "Exp"]
-     | `L_s6_MPat [@js "MPat"]
-     | `L_s7_Mod [@js "Mod"]
-     | `L_s8_Pat [@js "Pat"] ]
+     | `L_s10_DrvTyp [@js "DrvTyp"]
+     | `L_s11_Exp [@js "Exp"]
+     | `L_s13_MPat [@js "MPat"]
+     | `L_s14_Mod [@js "Mod"]
+     | `L_s15_Pat [@js "Pat"]
+     | `L_s17_Rul [@js "Rul"]
+     | `L_s19_Sig [@js "Sig"]
+     | `L_s20_TPat [@js "TPat"]
+     | `L_s22_Typ [@js "Typ"]
+     | `L_s4_DrvCtx [@js "DrvCtx"]
+     | `L_s5_DrvExp [@js "DrvExp"]
+     | `L_s6_DrvJdmt [@js "DrvJdmt"]
+     | `L_s7_DrvPat [@js "DrvPat"]
+     | `L_s8_DrvProp [@js "DrvProp"]
+     | `L_s9_DrvTPat [@js "DrvTPat"] ]
     [@js.enum])
 
   type t_0 = t
@@ -350,7 +359,7 @@ module FlatTile : sig
   val t_0_to_js : t_0 -> Ojs.t
   val t_0_of_js : Ojs.t -> t_0
 
-  val get_t : 'tags this -> ([ `L_s14_Tile [@js "Tile"] ][@js.enum])
+  val get_t : 'tags this -> ([ `L_s21_Tile [@js "Tile"] ][@js.enum])
   [@@js.get "t"]
 
   val get_id : 'tags this -> UUID.t [@@js.get "id"]
@@ -360,7 +369,7 @@ module FlatTile : sig
   val get_children : 'tags this -> UUID.t list list [@@js.get "children"]
 
   val create :
-    t:([ `L_s14_Tile [@js "Tile"] ][@js.enum]) ->
+    t:([ `L_s21_Tile [@js "Tile"] ][@js.enum]) ->
     id:UUID.t ->
     label:string list ->
     mold:Mold.t ->
@@ -408,7 +417,7 @@ module FlatProjector : sig
   val t_0_to_js : t_0 -> Ojs.t
   val t_0_of_js : Ojs.t -> t_0
 
-  val get_t : 'tags this -> ([ `L_s9_Projector [@js "Projector"] ][@js.enum])
+  val get_t : 'tags this -> ([ `L_s16_Projector [@js "Projector"] ][@js.enum])
   [@@js.get "t"]
 
   val get_id : 'tags this -> UUID.t [@@js.get "id"]
@@ -417,7 +426,7 @@ module FlatProjector : sig
   val get_model : 'tags this -> string [@@js.get "model"]
 
   val create :
-    t:([ `L_s9_Projector [@js "Projector"] ][@js.enum]) ->
+    t:([ `L_s16_Projector [@js "Projector"] ][@js.enum]) ->
     id:UUID.t ->
     kind:string ->
     syntax:UUID.t ->
@@ -433,10 +442,10 @@ end
 *)
 module FlatPiece : sig
   type t =
-    ([ `U_s5_Grout of Grout.t [@js "Grout"]
-     | `U_s9_Projector of FlatProjector.t [@js "Projector"]
-     | `U_s11_Secondary of Secondary.t [@js "Secondary"]
-     | `U_s14_Tile of FlatTile.t [@js "Tile"] ]
+    ([ `U_s12_Grout of Grout.t [@js "Grout"]
+     | `U_s16_Projector of FlatProjector.t [@js "Projector"]
+     | `U_s18_Secondary of Secondary.t [@js "Secondary"]
+     | `U_s21_Tile of FlatTile.t [@js "Tile"] ]
     [@js.union on_field "t"])
 
   type t_0 = t

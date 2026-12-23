@@ -4,7 +4,7 @@
  (name haz3lcore)
  (flags
   (:standard -open Core))
- (libraries core language menhirParser ts2ocaml-jsoo-stdlib)
+ (libraries core language menhirParser ojs)
  (js_of_ocaml)
  (instrumentation
   (backend bisect_ppx --exclusions scripts/bisect.exclude)

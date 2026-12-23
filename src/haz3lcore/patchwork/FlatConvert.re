@@ -44,14 +44,13 @@ let validate_tile =
 
 /* Since #2389 a tile's identity is (form, sort); the flat wire format
    still carries (label, mold), so recover the form by exact mold match
-   among the label's base candidates — the same information the old
-   record held. Fallback molds (pending-remold tiles stored at Any)
-   match no candidate and get re-classified.
-   TODO: the wire tile (FlatTypes.Flat.tile, embed/src/types/flatdoc.d.ts,
-   FlatDoc.mli via `pnpm type:flatdoc`, PatchworkComm.JsConvert) should
-   carry (form, sort) instead of (label, mold); until it does, a
-   pending-remold tile stored at Any can come back as a different family
-   (e.g. Ap -> Parens) after a sync_replace round trip. */
+   among the label's base candidates. That is exact for a tile at a sort its
+   form is registered for (checked by Test_PatchworkWire). A misplaced tile
+   (stored at Any, or at a sort its form has no row for) carries a fallback
+   mold, so it comes back at the sort of that mold's row, or re-classified.
+   TODO: the wire tile should also carry the stored sort. That needs a
+   change in patchwork-extra/hazel too; see "Known gap: misplaced tiles" in
+   docs/patchwork-integration.md. */
 let form_of_label_mold = (label: Label.t, mold: Mold.t): (Form.t, Sort.t) =>
   switch (
     List.find(Form.base_candidates(label), ~f=((_, m): (Form.t, Mold.t)) =>

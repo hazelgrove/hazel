@@ -10,8 +10,17 @@ type remote_caret = {
   side: option(Util.Direction.t),
 };
 let get_remote_carets: unit => list((string, remote_caret));
-/* Not used elsewhere yet; exported so they do not count as unused. */
+/* The conversions between flat documents and the messages' JS objects. */
 module JsConvert: {
+  let js_of_flatdoc:
+    (
+      ~deleted: list(Util.Id.t)=?,
+      ~before: FlatConvert.Doc.t=?,
+      FlatConvert.Doc.t
+    ) =>
+    Ojs.t;
+  let flatdoc_of_hazeldoc: PatchworkMessages.HazelDoc.t_0 => FlatConvert.Doc.t;
+  /* Not used elsewhere yet; exported so they do not count as unused. */
   type delta;
   let to_string: FlatDoc.Shape.t => string;
   let js_of_delta: delta => Ojs.t;
