@@ -70,8 +70,7 @@ let match_pattern =
     |> List.fold_left(~f=combine_result, ~init=Matches([]));
   | Parens(p)
   | Projector(_, p) => recur(p, d)
-  | Asc(p, t1) =>
-    recur(p, Ascriptions.transition_multiple(Asc(d, t1) |> DHExp.fresh))
+  | Asc(p, t1) => recur(p, Ascriptions.cast(d, t1))
   };
 
 /* Record a sample closure if this pattern is targeted and matched */

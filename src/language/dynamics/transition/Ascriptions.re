@@ -178,7 +178,9 @@ let add_cast =
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (meet_of_casts(t', t)) {
     | Some(met) when !overrides(~first, ~last) =>
-      recast(d, without_middle(met, d'), met)
+      let rest = without_middle(met, d');
+      Typ.fast_equal(met, t') && phys_equal(rest, d')
+        ? d : recast(d, rest, met);
     | Some(_)
     | None => apart()
     };
@@ -225,6 +227,16 @@ let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
   | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
   | Asc(d, _) => back_to(t, d)
   | _ => None
+  };
+
+/* Whether `d` is plainly a value of type `t` already: a literal, or a list
+   that carries the type, whose elements have been cast to it. */
+let has_type = (d: DHExp.t, t: Typ.t): bool =>
+  switch (DHExp.term_of(d), Typ.term_of(t)) {
+  | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
+  | (ListLit((_, Some(ty0))), List(ty)) => Typ.fast_equal(ty0, ty)
+  /* Not plain. */
+  | _ => false
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
@@ -281,13 +293,16 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          Fun(add_cast_pat(p, t1), add_cast_exp(body, t2), closure_ty, name)
-          |> DHExp.fresh,
-        ),
-      )
+      let p' = add_cast_pat(p, t1);
+      let body' = add_cast_exp(body, t2);
+      phys_equal(p', p) && phys_equal(body', body)
+        ? Some(e)
+        : Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              Fun(p', body', closure_ty, name) |> DHExp.fresh,
+            ),
+          );
     | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
@@ -311,26 +326,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         : Some(
             IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
           );
-    | (Atom(value), Atom(typ)) =>
-      switch (value, typ) {
-      | (Int(_), Int)
-      | (String(_), String)
-      | (Nat(_), Nat)
-      | (Float(_), Float)
-      | (SInt(_), SInt)
-      | (Bool(_), Bool) => Some(e)
-      | (Int(_), _)
-      | (String(_), _)
-      | (Nat(_), _)
-      | (Float(_), _)
-      | (SInt(_), _)
-      | (Bool(_), _) => None
-      }
+    | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
     /* A list's elements have been cast to the type it carries, and a cast to
        `?` leaves them as they are, so neither goes through them. Without
        ~recursive this is a step the stepper shows, on each element. */
-    | (ListLit((_, Some(ty0))), List(ty))
-        when recursive && Typ.fast_equal(ty0, ty) =>
+    | (ListLit(_), List(_)) when recursive && has_type(e, t_unrolled) =>
       Some(e)
     | (ListLit((ds, _)), List({ term: Unknown(_), _ } as ty))
         when recursive =>
@@ -555,3 +555,7 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   | None => d
   };
 };
+
+/* The value `d`, cast to `t`. */
+let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
+  has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
