@@ -9,6 +9,9 @@ type t = {
   error_ids: list(Id.t),
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
+  /* the probes placed in the program, which statics follows; not those that
+     [targets] has besides under probe_all */
+  probe_ids: Id.Map.t(unit),
   targets: Sample.targets /* Maps expr/pat IDs to capture specs for sampling */
 };
 
@@ -25,6 +28,7 @@ let empty: t = {
   error_ids: [],
   warning_ids: [],
   completion: None,
+  probe_ids: Id.Map.empty,
   targets: Sample.no_targets,
 };
 
@@ -130,6 +134,7 @@ let init_from_term =
     error_ids,
     warning_ids,
     completion: None,
+    probe_ids,
     targets,
   };
 };
@@ -143,6 +148,7 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
   {
     ...s,
+    probe_ids,
     targets,
   };
 };
@@ -263,6 +269,7 @@ let of_def_statics =
   info_map: ds.merged,
   error_ids: DefStatics.all_error_ids(ds),
   warning_ids: DefStatics.all_warning_ids(ds),
+  probe_ids,
   targets: compute_targets(~settings, ~info_map=ds.merged, ~probe_ids),
   completion: None,
 };

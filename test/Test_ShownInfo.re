@@ -92,9 +92,69 @@ let is_shown =
   );
 };
 
+/* [f]'s result, and how many times it ran the statics of a program */
+let counted = (f: unit => 'a): ('a, int) => {
+  let runs = ref(0);
+  let after_calc = DefStatics.after_calc^;
+  DefStatics.after_calc := Some((_, _) => incr(runs));
+  Fun.protect(
+    ~finally=() => DefStatics.after_calc := after_calc,
+    () => {
+      let a = f();
+      (a, runs^);
+    },
+  );
+};
+
+/* With everything probed, the caret moves without another run of statics, and
+   a probe placed by hand is one. */
+let moves_under_probe_all = () => {
+  let calculate = (~is_edited, model) =>
+    counted(() =>
+      Web.CodeWithStatics.Update.calculate(
+        ~settings={
+          ...S.settings.core,
+          probe_all: true,
+        },
+        ~is_edited,
+        ~statics_mode=is_edited ? Force : Normal,
+        ~compositional=true,
+        ~stitch=Fun.id,
+        ~dynamics=Dynamics.Map.empty,
+        ~is_dynamic_term=false,
+        model,
+      )
+    );
+  let then_ = (action, (model: Web.CodeWithStatics.Model.t, _)) =>
+    Web.CodeEditable.Update.update(
+      ~settings=S.settings,
+      Perform(action),
+      model,
+    ).
+      model
+    |> calculate(~is_edited=false);
+  let s = S.load(~root=Sort.Exp, "let a = 1 in let b = 2 in a + b");
+  let loaded = calculate(~is_edited=true, s.model);
+  let moved = then_(row_col(0, 9), loaded);
+  check(int, "runs for a move", 0, snd(moved));
+  let probed = then_(Probe(ToggleManual), moved);
+  check(bool, "a run for a probe", true, snd(probed) > 0);
+  check(
+    int,
+    "runs for a move, with a probe",
+    0,
+    snd(then_(row_col(0, 4), probed)),
+  );
+};
+
 let tests = (
   "ShownInfo",
   [
+    test_case(
+      "a move with everything probed runs no statics",
+      `Quick,
+      moves_under_probe_all,
+    ),
     test_case(
       "in a comment before an item that is not checked again",
       `Quick,

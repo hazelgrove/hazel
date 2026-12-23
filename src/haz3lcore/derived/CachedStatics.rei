@@ -6,6 +6,9 @@ type t = {
   error_ids: list(Language.Id.t),
   warning_ids: list(Language.Id.t),
   completion: option(MakeTerm.completion_snapshot),
+  /* the probes placed in the program, which statics follows; not those that
+     [targets] has besides under probe_all */
+  probe_ids: Language.Id.Map.t(unit),
   targets: Language.Sample.targets,
 };
 let empty: t;
