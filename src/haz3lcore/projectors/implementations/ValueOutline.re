@@ -887,7 +887,7 @@ let values: ref(list((Exp.t, seen))) = ref([]);
    values that share a fingerprint are still compared in full. */
 let fingerprint = (exp: Exp.t): int => {
   let acc = ref(0);
-  let add = (n: int) => acc := (acc^ * 31 + n) land 0x3fffffff;
+  let add = (n: int) => acc := (acc^ * 1_000_003 + n) land 0x3fffffff;
   let name = (s: string) => add(String.hash(s));
   let rec go = (e: Exp.t): unit => {
     /* a form's number, then its parts */
