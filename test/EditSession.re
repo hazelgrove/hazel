@@ -14,6 +14,8 @@ type item = {
 and form =
   | Value(Pat.t, Exp.t)
   | Alias(TPat.t, Typ.t)
+  /* a module by another name, or one that is computed */
+  | Named(MPat.t, Exp.t)
   | Module(MPat.t, IdTagged.IdTag.t, list(item));
 
 type program = {
@@ -33,6 +35,7 @@ let item = (text: string): item => {
       switch (e.term) {
       | Let(p, d, _) => Value(p, d)
       | TyAlias(tp, ty, _) => Alias(tp, ty)
+      | ModuleExp(mp, d, _) => Named(mp, d)
       | _ => failwith("EditSession: no item: " ++ text)
       },
   };
@@ -59,6 +62,7 @@ and member = ({ ids, form, _ }: item): Mod.t => {
     switch (form) {
     | Value(p, d) => ModLet(p, d)
     | Alias(tp, ty) => ModType(tp, ty)
+    | Named(mp, d) => ModuleMod(mp, d)
     | Module(mp, ids, items) => ModuleMod(mp, definition(ids, items))
     },
 };
@@ -73,6 +77,7 @@ let term = ({ items, tail: (_, tail) }: program): Exp.t =>
             switch (form) {
             | Value(p, d) => Let(p, d, body)
             | Alias(tp, ty) => TyAlias(tp, ty, body)
+            | Named(mp, d) => ModuleExp(mp, d, body)
             | Module(mp, ids, items) =>
               ModuleExp(mp, definition(ids, items), body)
             },
@@ -84,7 +89,8 @@ let term = ({ items, tail: (_, tail) }: program): Exp.t =>
 let rec show_item = ({ text, form, _ }: item): string =>
   switch (form) {
   | Value(_)
-  | Alias(_) => text
+  | Alias(_)
+  | Named(_) => text
   | Module(_, _, items) =>
     text
     ++ " = { "
@@ -130,6 +136,11 @@ let applied = (r: rand): string =>
       "F",
       "M.F",
       "{ type F(a) = a; let x : F(Int) }",
+      "{ type T; let x : T }",
+      "{ type T; let x : T } -> Int",
+      "S",
+      "M.S",
+      "S -> A",
     ],
   );
 /* what a family with the parameters a, and maybe b, stands for */
@@ -189,6 +200,8 @@ let plain = (r: rand): string =>
       "+K(Int)",
       "rec A -> (+K(A) + L)",
       "{ let x : A }",
+      "{ type T; let x : T }",
+      "{ type T = A; let x : T }",
       "proof_of x == 1 end",
     ],
   );
@@ -246,11 +259,37 @@ let expr = (r: rand): string =>
       "(let x : B = 1 in x)",
       "(type A = String in (x : A))",
       "if x then 1 else y",
+      /* what hidden types tell apart */
+      "(M.x : N.T)",
+      "(M.x : M.T)",
+      "(M.N.x : M.N.T)",
+      "(M.N.x : N.T)",
+      "[M.x, N.x]",
+      "[M.x, M.x]",
+      "M.x + 1",
+      "M.f(M.x)",
+      "M.f(N.x)",
+      "N.f(M.x)",
+      "(M : { type T; let x : T })",
+      "(M : S)",
+      "(M : { let x : A })",
+      "if true then M else N",
+      "[M, N]",
+      "(M, N)",
+      "fun (m : { type T; let x : T }) -> m.x",
+      "fun (m : S) -> (m.x : m.T)",
+      "fun (m : S) -> { module N = m; type T = m.T; let x = m.x }",
+      "fun (m : { type T; let x : T; let f : T -> Int }) -> m.f(m.x)",
+      "y(M)",
+      "x(M)",
+      "x(M.N)",
+      "x(M).x",
+      "(x(M).x : M.T)",
       "proof_object x == 1 end",
       "?",
     ],
   );
-let value = (r: rand): string => pick(r, ["x", "x", "y"]);
+let value = (r: rand): string => pick(r, ["x", "x", "x", "y", "y", "f"]);
 let definition_of = (r: rand): string =>
   "let "
   ++ value(r)
@@ -265,6 +304,40 @@ let family = (r: rand): string =>
 let alias = (r: rand): string =>
   Random.State.bool(r)
     ? family(r) : "type " ++ pick(r, ["A", "B", "T"]) ++ " = " ++ type_(r);
+let named_signature = (r: rand): string =>
+  "type S = "
+  ++ pick(
+       r,
+       [
+         "{ type T; let x : T }",
+         "{ type T = A; let x : T }",
+         "{ type T; let x : T; let f : T -> Int }",
+         "{ type T(a); let x : T(Int) }",
+         "{ module N : { type T; let x : T }; let x : N.T }",
+         "{ let x : Int }",
+       ],
+     );
+let module_named = (r: rand): string =>
+  "module "
+  ++ pick(r, ["M", "N"])
+  ++ pick(r, ["", "", "", " : S", " : { type T; let x : T }"])
+  ++ " = "
+  ++ pick(
+       r,
+       [
+         "M",
+         "N",
+         "M",
+         "N",
+         "M.N",
+         "N.N",
+         "(M : S)",
+         "(M : { type T; let x : T })",
+         "if true then M else N",
+         "x(M)",
+         "(let z = 1 in N)",
+       ],
+     );
 let binder = (r: rand): string =>
   pick(r, ["M", "N"])
   ++ (
@@ -284,6 +357,20 @@ let binder = (r: rand): string =>
                "{ type T = A; type L(a) = + Z + C(F(a), L(a)); let x : L(T) }",
                "{ type Box(a, b) = + E + K(a, Box(a, b)); let x : Box(Int, A) }",
                "{ type T = Int; module N : { type F(a) = (a, T); let x : F(T) } }",
+               "{ type T }",
+               "{ type T; let x : T }",
+               "{ type T; let x : T; let y : T -> Int }",
+               "{ type T = Int; let x : T }",
+               "{ type T; type A = (T, Int); let x : A }",
+               "{ type F(a); let x : F(Int) }",
+               "{ type T; type F(a); let x : F(T); let y : F(T) -> T }",
+               "{ type T; type L(a) = + Z + C(T, L(a)); let x : L(Int) }",
+               "{ module N : { type T; let x : T } }",
+               "{ module N : { type T; let x : T }; let x : N.T }",
+               "{ type T; module N : { let x : T }; let y : T }",
+               "{ type T; let x : T; let f : T -> Int }",
+               "S",
+               "S",
              ],
            )
   );
@@ -303,7 +390,13 @@ let rec new_item = (~depth=0, r: rand): item =>
   | 5 => item(alias(r))
   /* a module by another's name */
   | 6 =>
-    item("let " ++ pick(r, ["M", "N"]) ++ " = " ++ pick(r, ["M", "N"]))
+    item(
+      switch (Random.State.int(r, 5)) {
+      | 0 => "let " ++ pick(r, ["M", "N"]) ++ " = " ++ pick(r, ["M", "N"])
+      | 1 => named_signature(r)
+      | _ => module_named(r)
+      },
+    )
   | _ => item(definition_of(r))
   };
 
@@ -314,6 +407,23 @@ let tail = (r: rand): (string, Exp.t) => {
 let program = (r: rand): program => {
   items: List.init(3 + Random.State.int(r, 4), ~f=_ => new_item(r)),
   tail: tail(r),
+};
+
+/* a signature with one of its types hidden, or shown again */
+let hide_or_show = (text: string): option(string) => {
+  let swap = ((pattern, with_)) =>
+    String.is_substring(text, ~substring=pattern)
+      ? Some(String.substr_replace_first(text, ~pattern, ~with_)) : None;
+  List.find_map(
+    [
+      ("{ type T = Int;", "{ type T;"),
+      ("{ type T = A;", "{ type T;"),
+      ("{ type T;", "{ type T = Int;"),
+      ("{ type F(a) = Int;", "{ type F(a);"),
+      ("{ type F(a);", "{ type F(a) = Int;"),
+    ],
+    ~f=swap,
+  );
 };
 
 /* [i] with one part written anew, the others and all ids as they were */
@@ -342,12 +452,27 @@ let rewrite = (r: rand, i: item): item => {
         },
     };
   };
+  let hidden = Random.State.bool(r) ? hide_or_show(i.text) : None;
   switch (i.form) {
   | Value(_) => like(definition_of(r))
+  | Named(mp, _) =>
+    let j = like(module_named(r));
+    let head = text => List.hd_exn(String.split(text, ~on='='));
+    switch (j.form) {
+    | Named(_, d) when String.equal(head(i.text), head(j.text)) => {
+        ...j,
+        form: Named(mp, d),
+      }
+    | Named(_)
+    | Value(_)
+    | Alias(_)
+    | Module(_) => j
+    };
   | Alias(tp, _) =>
     let head = List.hd_exn(String.split(i.text, ~on='='));
     let body = String.mem(head, '(') ? family_body(r) : type_(r);
-    switch (item(head ++ "= " ++ body)) {
+    let text = Option.value(hidden, ~default=head ++ "= " ++ body);
+    switch (item(text)) {
     | { form: Alias(_, ty), text, _ } => {
         ...i,
         text,
@@ -356,7 +481,12 @@ let rewrite = (r: rand, i: item): item => {
     | j => j
     };
   | Module(_, ids, items) =>
-    let j = module_(binder(r), []);
+    let binder =
+      switch (hidden) {
+      | Some(text) => String.chop_prefix_exn(text, ~prefix="module ")
+      | None => binder(r)
+      };
+    let j = module_(binder, []);
     switch (j.form) {
     | Module(mp, _, _) => {
         ...i,
@@ -364,7 +494,8 @@ let rewrite = (r: rand, i: item): item => {
         form: Module(mp, ids, items),
       }
     | Value(_)
-    | Alias(_) => i
+    | Alias(_)
+    | Named(_) => i
     };
   };
 };
@@ -378,7 +509,8 @@ let rec edit_items = (~depth=0, r: rand, items: list(item)): list(item) => {
       switch (i.form) {
       | Module(mp, ids, items) => Some((k, mp, ids, items))
       | Value(_)
-      | Alias(_) => None
+      | Alias(_)
+      | Named(_) => None
       }
     );
   switch (Random.State.int(r, 14)) {
