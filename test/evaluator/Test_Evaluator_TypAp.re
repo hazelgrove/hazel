@@ -1,5 +1,42 @@
 open Alcotest;
+open Language;
 open Test_Evaluator_Prelude;
+
+/* Verify that a parameterized constructor applied at the expected type
+   evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
+   i.e. the polymorphic constructor's implicit TypAp wrapper is fully
+   reduced by the evaluator and the result carries a monomorphic type
+   ascription (no stuck `TypAp` wrapping, no free-constructor errors
+   when the result is re-analyzed). */
+let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => {
+  let exp = Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+  let (_info_map, elab) =
+    Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
+  let evaluated =
+    Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+  /* The result must hold a ctr of the expected name, and every one it holds
+     must be fully specialized. A stuck `TypAp` leaves its ctr at a `Poly`. */
+  let found = ref(false);
+  let unspecialized = ref(false);
+  Test_Statics_Prelude.iter_exp(
+    e =>
+      switch (e.term) {
+      | Constructor(c, ty) when String.equal(c, name) =>
+        switch (ty) {
+        | None
+        | Some(None)
+        | Some(Some({ term: Poly(_), _ })) => unspecialized := true
+        /* A type that is not a `Poly` is no longer quantified, so the
+           constructor is specialized. */
+        | Some(Some(_)) => found := true
+        }
+      /* Only a constructor of that name can count. */
+      | _ => ()
+      },
+    evaluated,
+  );
+  (found^ && ! unspecialized^, evaluated);
+};
 
 /* The program stepped to a value by substitution, as the stepper runs it. */
 let steps_to = (expected: string, program: string) =>
@@ -9,9 +46,145 @@ let steps_to = (expected: string, program: string) =>
   | StepLimitExceeded => fail("step limit exceeded: " ++ program)
   };
 
+/* The test results of a documentation slide, evaluated as the editor
+   runs it. */
+let slide_test_results = (name: string): TestResults.t => {
+  let slide =
+    List.Assoc.find_exn(
+      Docslides.Slides.all_slides,
+      name,
+      ~equal=String.equal,
+    );
+  let exp =
+    Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp) |> Option.value_exn;
+  let (_, elab) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Operators.default_mode)),
+      exp,
+    );
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  TestResults.mk_results(EvaluatorState.get_tests(state));
+};
+
+/* The slides documenting parameterized types (ADTs) and polymorphism
+   assert their claims with tests, all of which must pass. */
+let slide_tests_pass = (name: string) =>
+  test_case(
+    name ++ " slide passes all its tests",
+    `Quick,
+    () => {
+      let results = slide_test_results(name);
+      check(bool, "has tests", true, results.total > 0);
+      check(
+        int,
+        TestResults.test_summary_str(results),
+        results.total,
+        results.passing,
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.TypAp",
-  [
+  List.map(RecursiveFamilyEquality.cases, ~f=((name, src, expected)) =>
+    test_case("recursive equality: " ++ name, `Quick, () =>
+      switch (parse_and_evaluate(src).term, expected) {
+      | (Atom(Bool(actual)), Some(value)) =>
+        check(bool, src, value, actual)
+      | (BinOp(_), None) => ()
+      /* A case expects its boolean or, for incomparable values, a stuck
+         `BinOp`, so any other result is wrong. */
+      | _ => fail("Unexpected equality result for " ++ src)
+      }
+    )
+  )
+  @ [
+    /* A deferred type argument, `Result(String, _)`: the constructors
+       instantiate at the arguments supplied later, and evaluation sees
+       the same type as the full application. */
+    test_case(
+      "Deferred type argument: constructor value",
+      `Quick,
+      () => {
+        let result = "type Result = abs err, ok -> + Error(err) + Ok(ok) in ";
+        let (ok, _) =
+          evaluated_is_self_typed_ctr(
+            result
+            ++ "type StringResult = Result(String, _) in let r : StringResult(Int) = Ok(1) in r",
+            "Ok",
+          );
+        check(bool, "Ok specialized through the deferral", true, ok);
+        let (inline, _) =
+          evaluated_is_self_typed_ctr(
+            result ++ "let r : Result(String, _)(Int) = Error(\"bad\") in r",
+            "Error",
+          );
+        check(bool, "Error specialized inline", true, inline);
+      },
+    ),
+    test_case("Deferred type argument: case over the value", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|type Result(err, ok) = + Error(err) + Ok(ok) in
+type StringResult = Result(String, _) in
+let r : StringResult(Int) = Ok(1) in
+case r
+| Ok(n) => n + 1
+| Error(_) => 0
+end|},
+      )
+    ),
+    test_case("Deferred type argument: chained applications", `Quick, () =>
+      parse_and_evaluate_test(
+        "(1, true, \"s\")",
+        {|type Triple(a, b, c) = (a, b, c) in
+type Step1 = Triple(Int, _, _) in
+type Step2 = Step1(_, String) in
+let x : Step2(Bool) = (1, true, "s") in
+x|},
+      )
+    ),
+    /* 2254/F65: recursive types and deferred applications. */
+    test_case(
+      "Deferred type argument: recursive alias of a deferred application",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "5",
+          {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = L(L(R(5))) in
+case x
+| L(L(L(_))) => 0
+| L(L(R(n))) => n
+| L(R(n)) => n + 1
+| R(_) => 1
+end|},
+        );
+        let (specialized, _) =
+          evaluated_is_self_typed_ctr(
+            {|type Either(a, b) = + L(a) + R(b) in
+type T = Either(T(Int), _) in
+let x : T(Bool) = R(true) in x|},
+            "R",
+          );
+        check(bool, "R specialized", true, specialized);
+      },
+    ),
+    test_case("Deferred type argument: in a recursive occurrence", `Quick, () =>
+      parse_and_evaluate_test(
+        "\"a\"",
+        {|type Tree(a, b) = + Leaf(a) + Node(Tree(a, _)(b), b) in
+type IntTree = Tree(Int, _) in
+let x : IntTree(String) = Node(Node(Leaf(1), "a"), "hi") in
+case x
+| Node(Node(_, s), _) => s
+| Node(Leaf(_), s) => s
+| Leaf(_) => ""
+end|},
+      )
+    ),
     test_case("Explicit polymorphism with type alias", `Quick, () =>
       parse_and_evaluate_test(
         "[5, 3]",
@@ -25,6 +198,347 @@ in bs in
 
 map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
       )
+    ),
+    test_case("Multi-binder typfun with multi-arg @<>", `Quick, ()
+      /* `typfun a, b -> …` declares a single value-level type-
+         abstraction value with two binders (curried internally), and
+         `f@<Int, Bool>` applies both type arguments in one step via a
+         `TypTuple`. The example uses `pair = typfun a, b -> fun x, y
+         -> (x, y)` and then `pair@<Int, Bool>(3, true)` to build a
+         pair value. */
+      =>
+        parse_and_evaluate_test(
+          "(3, true)",
+          {|let pair : poly a, b -> a -> b -> (a, b) =
+  typfun a, b -> fun x : a -> fun y : b -> (x, y) in
+pair@<Int, Bool>(3)(true)|},
+        )
+      ),
+    /* Regression: a recursive polymorphic `map` with parenthesized
+       multi-binder polymorphism (`poly (a, b) -> …`, internal
+       `TPat.Tuple`) and `typfun (a, b) -> …` must fully evaluate the
+       resulting list — including any arithmetic inside the mapped
+       function's body. The bug had `[1 + 1, 2 + 1, 3 + 1]` left
+       unevaluated for the multi-binder form even though the curried
+       form (`poly a -> poly b -> …`, two single-binder Polys)
+       reduced to `[2, 3, 4]` correctly. */
+    test_case(
+      "Polymorphic map with multi-binder poly evaluates list arithmetic",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "[2, 3, 4]",
+        {|let emptylist : poly a -> [a] = typfun a -> [] in
+let map : poly (a, b) -> (a -> b, [a]) -> [b] =
+  typfun (a, b) -> fun (f : (a -> b), l : [a]) ->
+    case l
+    | h :: t => f(h)::map@<a, b>(f, t)
+    | _ => emptylist@<b>
+    end in
+map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
+      )
+    ),
+    /* Prelude `Option(a)` and `Either(a, b)` are now parameterized;
+       constructor uses without explicit `@<>` rely on auto-instantiation
+       with `?` for the missing type args (gradually-typed). */
+    test_case(
+      "Prelude Option: Some(3) evaluates without explicit type-arg",
+      `Quick,
+      () => {
+        let (ok, _) = evaluated_is_self_typed_ctr({|Some(3)|}, "Some");
+        check(
+          bool,
+          "Some specialized via auto-instantiation under ana=?",
+          true,
+          ok,
+        );
+      },
+    ),
+    test_case(
+      "Prelude Either: R(true) evaluates without explicit type-arg",
+      `Quick,
+      () => {
+        let (ok, _) = evaluated_is_self_typed_ctr({|R(true)|}, "R");
+        check(
+          bool,
+          "R specialized via auto-instantiation under ana=?",
+          true,
+          ok,
+        );
+      },
+    ),
+    test_case(
+      "Prelude option_map evaluates and returns a Some constructor",
+      `Quick,
+      () => {
+        let (ok, evaluated) =
+          evaluated_is_self_typed_ctr(
+            {|option_map((Some(1), fun x -> x + 1))|},
+            "Some",
+          );
+        check(
+          bool,
+          "option_map of Some(1) returns a Some constructor value",
+          true,
+          ok,
+        );
+        check(
+          bool,
+          "its value is Some(2)",
+          true,
+          switch (Exp.strip_wrappers(evaluated).term) {
+          | Ap(
+              Forward,
+              { term: Constructor("Some", _), _ },
+              { term: Atom(Int(n)), _ },
+            ) =>
+            Bigint.equal(n, Bigint.of_int(2))
+          /* Any other form is not that value. */
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* Constructors of a curried abs alias get a schema over both
+       parameters (Max's "D is not found" on #2254). */
+    test_case("curried abs alias constructors evaluate", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        {|(D(true), E("no"))|},
+        {|type PResult = abs err -> abs ok -> + E(err) + D(ok) in
+let x : PResult(String)(Bool) = D(true) in
+let y : PResult(String)(Bool) = E("no") in
+(x, y)|},
+      )
+    ),
+    /* `pair@<b, Int>` under a binder named `b`: the type arguments are
+       substituted simultaneously. */
+    test_case("multi-binder type application is simultaneous", `Quick, () =>
+      parse_and_evaluate_test(
+        {|(true, 1)|},
+        {|let pair : poly a, b -> a -> b -> (a, b) =
+  typfun a, b -> fun x -> fun y -> (x, y) in
+let g : poly b -> b -> (b, Int) = typfun b -> fun x -> pair@<b, Int>(x)(1) in
+g@<Bool>(true)|},
+      )
+    ),
+    /* A value of a parameterized recursive type carries the ascription
+       `(rec L -> abs a -> …)(Int)`; matching on it must see through
+       the family to its sum. */
+    test_case("case on a parameterized recursive type", `Quick, () =>
+      parse_and_evaluate_test(
+        {|2|},
+        {|type L(a) = + Nil + Cons(a, L(a)) in
+let len : L(Int) -> Int =
+  fun l -> case l | Nil => 0 | Cons(_, t) => 1 + len(t) end in
+len(Cons(1, Cons(2, Nil)))|},
+      )
+    ),
+    test_case("case on a curried recursive family", `Quick, () =>
+      parse_and_evaluate_test(
+        {|1|},
+        {|type R = abs a -> abs b -> + Nil + Cons(a, b, R(a)(b)) in let r : R(Int)(Bool) = Cons(1, true, Nil) in case r | Nil => 0 | Cons(n, _, _) => n end|},
+      )
+    ),
+    test_case("case on a non-uniform recursive type", `Quick, () =>
+      parse_and_evaluate_test(
+        {|(true, 1)|},
+        {|type N(a) = + Nil + Cons(a, N((Int, a))) in
+let x : N(Bool) = Cons(true, Cons((1, false), Nil)) in
+case x | Cons(b, Cons((n, _), _)) => (b, n) | _ => (false, 0) end|},
+      )
+    ),
+    /* 2254/F68: `T(Bool)` unfolds to `F(T(Int), Bool)`, a recursive
+       family once more; a value ascribed it exposes the sum statics
+       checked the match against, not a stuck ascription. */
+    test_case(
+      "case on a recursive alias of a recursive family",
+      `Quick,
+      () => {
+        let f_rec = "type F(a, b) = + End(b) + More(a, F(a, b)) in type T = F(T(Int), _) in ";
+        parse_and_evaluate_test(
+          {|true|},
+          f_rec
+          ++ {|let x : T(Bool) = End(true) in case x | End(b) => b | More(_) => false end|},
+        );
+        parse_and_evaluate_test(
+          {|(1, false)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(End(1), End(false)) in case x | More(End(n), End(b)) => (n, b) | _ => (0, true) end|},
+        );
+        parse_and_evaluate_test(
+          {|(5, true)|},
+          f_rec
+          ++ {|let x : T(Bool) = More(More(End(2), End(3)), End(true)) in case x | More(More(End(n), End(m)), End(b)) => (n + m, b) | _ => (0, false) end|},
+        );
+        parse_and_evaluate_test(
+          {|3|},
+          f_rec
+          ++ {|let count : T(Bool) -> Int = fun x -> case x | End(_) => 1 | More(_, rest) => 1 + count(rest) end in count(More(End(1), More(End(2), End(true))))|},
+        );
+      },
+    ),
+    /* A polymorphic constructor in synthetic position runs at unknown
+       type arguments. */
+    test_case("synthetic-position constructors evaluate", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        {|(Some(3), [Some(1), None], Some(2))|},
+        {|let a = Some(3) in
+let b = [Some(1), None] in
+let f = Some in
+(a, b, f(2))|},
+      )
+    ),
+    /* Type-level `abs a -> body` is the prefix-binder spelling
+       of `type T(a) = body`. End-to-end check: declare the alias
+       with the new syntax and use it through a polymorphic
+       constructor — `Some(3)` should evaluate to a fully-
+       specialized constructor (not stuck on a `TypAp` wrapper). */
+    test_case(
+      "type-level abs: type Option = abs a -> + None + Some(a)",
+      `Quick,
+      () => {
+        let (ok, _) =
+          evaluated_is_self_typed_ctr(
+            {|type Option = abs a -> + None + Some(a) in
+let x : Option(Int) = Some(3) in x|},
+            "Some",
+          );
+        check(
+          bool,
+          "Some specialized after evaluation under abs-body alias",
+          true,
+          ok,
+        );
+      },
+    ),
+    test_case(
+      "Parameterized Some(3) evaluates to self-typed constructor",
+      `Quick,
+      () => {
+        let (ok, _) =
+          evaluated_is_self_typed_ctr(
+            {|type Option(a) = + None + Some(a) in
+let x : Option(Int) = Some(3) in x|},
+            "Some",
+          );
+        check(bool, "Some is specialized after TypAp reduction", true, ok);
+      },
+    ),
+    test_case(
+      "Nested polymorphic constructors all specialize",
+      `Quick,
+      () => {
+        let (cons_ok, _) =
+          evaluated_is_self_typed_ctr(
+            {|type List(a) = + Nil + Cons(a, List(a)) in
+let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
+            "Cons",
+          );
+        check(
+          bool,
+          "Every Cons becomes self-typed after evaluation",
+          true,
+          cons_ok,
+        );
+        let (nil_ok, _) =
+          evaluated_is_self_typed_ctr(
+            {|type List(a) = + Nil + Cons(a, List(a)) in
+let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
+            "Nil",
+          );
+        check(bool, "Nil becomes self-typed after evaluation", true, nil_ok);
+      },
+    ),
+    test_case(
+      "Non-uniform recursive parameterized list evaluates and re-statics",
+      `Quick,
+      () => {
+        /* `List(a) = + Nil + Cons(a, List((Int, a)))` is non-uniform:
+           each recursive Cons sits at a different type instantiation
+           (List(Int) → List((Int, Int)) → List((Int, (Int, Int))) → …).
+           The evaluator must specialize each Cons's TypAp wrapper with
+           the right argument, and re-statics on the result must not
+           produce any marks even though the original alias is gone:
+           constructor annotations carry the canonical higher-kinded
+           form `TypParamAp(Rec(List, TypAbs(a, …)), arg)` so re-statics
+           can unfold one step on demand. */
+        let src = {|type List(a) =
+  + Nil
+  + Cons(a, List((Int, a))) in
+let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
+        let exp =
+          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let (_info_map, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Language.Builtins.ctx_init(Some(Int)),
+            exp,
+          );
+        let evaluated =
+          Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+        /* No stuck TypAps in the evaluated result: every TypAp wrapping
+           a Constructor should have been reduced. */
+        let stuck_typ_aps = ref(0);
+        Test_Statics_Prelude.iter_exp(
+          e =>
+            switch (e.term) {
+            | TypAp({ term: Constructor(_), _ }, _) => incr(stuck_typ_aps)
+            /* Only an application left on a constructor is stuck. */
+            | _ => ()
+            },
+          evaluated,
+        );
+        check(
+          int,
+          "no stuck TypAp(Constructor, _) in evaluated result",
+          0,
+          stuck_typ_aps^,
+        );
+        let (restatics_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Language.Builtins.ctx_init(Some(Int)),
+            evaluated,
+          );
+        check(
+          int,
+          "no marks on non-uniform recursive list result",
+          0,
+          List.length(Test_Statics_Prelude.errors(restatics_map)),
+        );
+      },
+    ),
+    test_case(
+      "Result of nested parameterized ctors re-statics without error marks",
+      `Quick,
+      () => {
+        let src = {|type List(a) = + Nil + Cons(a, List(a)) in
+let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
+        let exp =
+          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let (_info_map, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Language.Builtins.ctx_init(Some(Int)),
+            exp,
+          );
+        let evaluated =
+          Evaluator.evaluate(~env=Language.Builtins.env_init, elab) |> fst;
+        let (restatics_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Language.Builtins.ctx_init(Some(Int)),
+            evaluated,
+          );
+        check(
+          int,
+          "re-statics of the evaluated result produces no marks",
+          0,
+          List.length(Test_Statics_Prelude.errors(restatics_map)),
+        );
+      },
     ),
     /* Test_Statics_Polymorphism pins the type this result has to agree with. */
     /* The binder is another variable than the alias, though written alike. */
@@ -44,7 +558,6 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
-    /* Test_Statics_Modules pins the annotation this reads as `Int -> Int`. */
     test_case(
       "A poly binder named like an outer alias does not capture a path in its body",
       `Quick,
@@ -84,23 +597,71 @@ f@<Bool>(3)|},
         );
       },
     ),
-    /* The closure's `T` was the alias, which elaboration replaces by its
-       definition, so the closure mentions `Int` and the binder named `T`
-       prints as written rather than renamed apart from it. */
+    /* The closure records its parameter's type with the alias resolved
+       (StaticsBase.embedded_typ), so no other `T` is left in the result. */
     test_case(
-      "a result's closure over an alias names its definition, not the alias",
+      "a result names no alias, so a binder that shadows one prints as written",
       `Quick,
-      () =>
-      check(
-        string,
-        "printed",
-        "typfun T -> (fun (x:((Int))):(Int) -> x, (?:T))",
-        printed_with_ascriptions(
-          parse_and_evaluate(
-            {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+      () => {
+        let print = exp =>
+          Haz3lcore.ExpToSegment.(
+            exp_to_segment(
+              ~settings=
+                Settings.of_core(~inline=true, Language.CoreSettings.off),
+              exp,
+            )
+          )
+          |> EditingPrelude.print_seg;
+        check(
+          string,
+          "printed",
+          print(
+            parse_exp({|typfun T -> (fun (x : Int) : T -> x, (? : T))|}),
           ),
-        ),
-      )
+          print(
+            parse_and_evaluate(
+              {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
+            ),
+          ),
+        );
+      },
+    ),
+    /* A `T` from outside must not print as the binder's. */
+    test_case(
+      "a renamed binder prints apart from the name it shadows",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let settings = {
+          ...
+            Haz3lcore.ExpToSegment.Settings.of_core(
+              ~inline=true,
+              Language.CoreSettings.off,
+            ),
+          show_ascriptions: true,
+        };
+        let hole_of = name =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Language.Typ.temp(Var(name): Language.Typ.term),
+          );
+        let renamed = TyVar_Util.renamed("T", 1);
+        check(
+          string,
+          "printed",
+          "^^fold(typfun T1 -> (?:T, ?:T1))",
+          Exp.typ_fun(
+            Language.TPat.rename(renamed, TPat.var("T")),
+            Exp.tuple([
+              hole_of(Language.TyVar.of_written("T")),
+              hole_of(renamed),
+            ]),
+            None,
+          )
+          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> EditingPrelude.print_seg,
+        );
+      },
     ),
     /* Both aliases are bound outside the result, which names each by its
        definition: printed by name, both would read `T` (#2971), and printed
@@ -124,6 +685,60 @@ let g = fun (y : T) -> y in
 (f, g)|},
           ),
         ),
+      )
+    ),
+    /* 2254/F218. The cast is kept in the body until the type is applied:
+       before, `b` could be any type. */
+    test_case(
+      "a value cast to a type variable is cast to what it becomes", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 3 in let g : poly b -> b = f in g@<Bool>",
+            "3 : Bool",
+          ),
+          (
+            "let f : ? = typfun a -> 1 + 2 in let g : poly b -> b = f in g@<Int>",
+            "3",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(printed),
+          );
+        },
+      )
+    ),
+    /* An ill-kinded type stands for `?`, which holds the type for its
+       constructors (Typ.ill_kinded). Nothing is checked against the type it
+       holds, so a result must not show that one. */
+    test_case("a result prints an ill-kinded type as `?`", `Quick, () =>
+      List.iter(
+        [
+          "type R = Option(Int, Int) in let f : Int -> R = fun x -> x in f",
+          "let f : [Option(Int, Int)] -> [?] = fun x -> x in f",
+          "type R = Option in let g : R -> R = fun r -> r in g",
+        ],
+        ~f=src => {
+          let printed = printed_with_ascriptions(parse_and_evaluate(src));
+          check(
+            list(string),
+            src ++ " prints " ++ printed,
+            [],
+            List.filter(["Some", "None", "Option"], ~f=name =>
+              String.is_substring(printed, ~substring=name)
+            ),
+          );
+        },
       )
     ),
     /* Elaboration makes a type name nothing binds the unknown type
@@ -151,6 +766,68 @@ let g = fun (y : T) -> y in
       () =>
       steps_to("1", {|let f = fun (y : T) -> y in (typfun T -> f(1))@<Bool>|})
     ),
+    /* Regression (2254/F34): implicit polymorphic constructor instantiation
+       must normalize type arguments in elaboration so local type aliases
+       do not escape their TyAlias scope as unbound Var(...) references
+       and fool DHExp.ty_comparable. */
+    test_case(
+      "implicit polymorphic constructor instantiation normalizes local type aliases for dynamic comparability",
+      `Quick,
+      () => {
+        let check_matches_unaliased = (name, aliased_src, unaliased_src) => {
+          let aliased = parse_and_evaluate(aliased_src);
+          let unaliased = parse_and_evaluate(unaliased_src);
+          check(
+            testable_exp(~ignore_constructor_types=true, ()),
+            name ++ " matches unaliased Int -> Int",
+            unaliased,
+            aliased,
+          );
+          switch (aliased.term) {
+          | Atom(Bool(_)) =>
+            fail(
+              name
+              ++ ": unexpectedly reduced to a Bool instead of staying indeterminate",
+            )
+          /* Only reducing to a boolean is this failure; the comparison above
+             covers every other result. */
+          | _ => ()
+          };
+        };
+        check_matches_unaliased(
+          "Option(MyFn)",
+          {|type MyFn = Int -> Int in let x : Option(MyFn) = None in (x : ?) == (None : ?)|},
+          {|let x : Option(Int -> Int) = None in (x : ?) == (None : ?)|},
+        );
+        check_matches_unaliased(
+          "Either(MyFn, Int)",
+          {|type MyFn = Int -> Int in let x : Either(MyFn, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+        );
+        check_matches_unaliased(
+          "StringResult(MyFn) partial curried alias (2254/F36)",
+          {|type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in type StringResult = Result(String) in type MyFn = Int -> Int in let r : StringResult(MyFn) = Error("a") in (r : ?) == (Error("a") : ?)|},
+          {|type Result = abs err -> abs ok -> + Error(err) + Ok(ok) in let r : Result(String)(Int -> Int) = Error("a") in (r : ?) == (Error("a") : ?)|},
+        );
+        check_matches_unaliased(
+          "IntEither(MyFn) partial alias (2254/F36)",
+          {|type IntEither(b) = Either(Int, b) in type MyFn = Int -> Int in let x : IntEither(MyFn) = L(1) in (x : ?) == (L(1) : ?)|},
+          {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
+        );
+        check_matches_unaliased(
+          "Flip through two modules",
+          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Flip = M1.Flip } in type MyFn = Int -> Int in let x : M2.Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+        );
+        check_matches_unaliased(
+          "Flip(Int, MyFn) reordering alias (2254/F36)",
+          {|type Flip(a, b) = Either(b, a) in type MyFn = Int -> Int in let x : Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
+        );
+      },
+    ),
+    slide_tests_pass("ADTs"),
+    slide_tests_pass("Polymorphism"),
     /* A typfun's environment can't mention its binder, so type application
        must not walk it: when it did, each len@<A> rewrote both 200-element
        lists, and this took tens of seconds (2493/F26). */

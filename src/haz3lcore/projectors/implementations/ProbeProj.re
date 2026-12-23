@@ -98,7 +98,7 @@ let renderer_of_model_string = (model: string): option(string) =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
-  | ToggleModal(option(packed_model))
+  | ToggleRenderer(option(packed_model))
   | RendererAction(packed_action)
   | ToggleWindowMode
   | ToggleAutoRich
@@ -368,8 +368,7 @@ let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
 let pretty_seg_of_value =
     (utility: utility, ~width: int, exp: Exp.t): Segment.t => {
-  let seg =
-    utility.term_to_seg(~inline=false, Exp(exp |> DHExp.strip_ascriptions));
+  let seg = utility.exp_to_seg(~inline=false, exp |> DHExp.strip_ascriptions);
   PrettySegment.prettify(~width, seg);
 };
 
@@ -1001,7 +1000,7 @@ let rich_probe_action =
         =>
           Effect.Many([
             Effect.Stop_propagation,
-            ctx.local(ToggleModal(r.init_model(ctx.sort, sample.value))),
+            ctx.local(ToggleRenderer(r.init_model(ctx.sort, sample.value))),
           ])
         ),
     ],
@@ -1260,26 +1259,23 @@ let sample_context_sections =
 };
 
 let sample_context_menu =
-    (~show_env, ~drawer, ctx: probe_ctx, view_seg, sample: Sample.t)
-    : list(Node.t) => {
+    (~show_env, ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  /* In drawer mode `.below-wrapper`'s overflow would clip the menu, so promote it to a FloatingElement (position:fixed, tracked to its anchor). */
-  let floating = drawer && show_env;
-  let float_attrs =
-    floating
-      ? [
-        Attr.create("data-float-anchor-class", "sample"),
-        Attr.create("data-float-anchor-edge", "bottom"),
-        Attr.create("data-float-local-top", "0"),
-        Attr.create("data-float-local-left", "3"),
-        /* Start hidden; update_all() positions + reveals after measuring. */
-        Attr.create(
-          "style",
-          "position: fixed; visibility: hidden; top: 0; left: 0;",
-        ),
-      ]
-      : [];
+  /* A FloatingElement (position: fixed, tracked to its sample), as the
+   * boxes around a sample clip vertically: the box a cell's code scrolls
+   * in (cell.css) and, in drawer mode, `.below-wrapper`. */
+  let float_attrs = [
+    Attr.create("data-float-anchor-class", "sample"),
+    Attr.create("data-float-anchor-edge", "bottom"),
+    Attr.create("data-float-local-top", "0"),
+    Attr.create("data-float-local-left", "3"),
+    /* Start hidden; update_all() positions + reveals after measuring. */
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
   switch (nodes) {
   | [] => []
   | _ => [
@@ -1287,8 +1283,7 @@ let sample_context_menu =
         ~attrs=
           [
             Attr.classes(
-              ["sample-context-menu"]
-              @ (floating ? ["floating-fixed"] : [])
+              ["sample-context-menu", "floating-fixed"]
               @ (has_env || has_call ? [] : ["no-env"])
               @ (show_env ? ["dropdown-active"] : []),
             ),
@@ -1362,14 +1357,7 @@ let sample_view =
     @ pin_view(ctx, sample)
     @ (
       render_dropdown
-        ? sample_context_menu(
-            ~show_env,
-            ~drawer=display == Block,
-            ctx,
-            view_seg,
-            sample,
-          )
-        : []
+        ? sample_context_menu(~show_env, ctx, view_seg, sample) : []
     ),
   );
 };
@@ -1769,7 +1757,7 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.term_to_seg(~inline=true, Exp(sample.value));
+      let seg = ctx.utility.exp_to_seg(~inline=true, sample.value);
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));
@@ -2157,7 +2145,7 @@ let rich_drawer_view =
             ~attrs=[
               Attr.classes(["rich-drawer-close"]),
               Attr.title("Close"),
-              Attr.on_click_js_of_ocaml(_ => local(ToggleModal(None))),
+              Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
             ],
             [text("×")],
           ),
@@ -2314,7 +2302,7 @@ module M: Projector = {
       Settings.reset_mode();
       SampleLength.reset();
       model;
-    | ToggleModal(pm) =>
+    | ToggleRenderer(pm) =>
       /* activation: content taller than the inline cap opens the
          drawer (chevron / Cmd+ArrowUp toggles back) */
       let activate = () => {
@@ -2357,54 +2345,6 @@ module M: Projector = {
         }
       | _ => model
       }
-    };
-  };
-
-  let modal_overlay =
-      (
-        ~settings,
-        model,
-        info,
-        ~local: action => Ui_effect.t(unit),
-        ~parent,
-        ~view_seg,
-        ~sort,
-      )
-      : list(Node.t) => {
-    switch (
-      rich_content(~settings, model, info, ~local, ~parent, ~view_seg, ~sort)
-    ) {
-    | None => []
-    | Some(content) => [
-        div(
-          ~attrs=[Attr.classes(["modal-backdrop", "live-offside"])],
-          [
-            div(
-              ~attrs=[
-                Attr.classes(["modal"]),
-                Attr.on_click_js_of_ocaml(_ => Effect.Stop_propagation),
-              ],
-              (
-                Option.is_some(model.active_renderer)
-                  ? [
-                    div(
-                      ~attrs=[
-                        Attr.classes(["modal-close-btn"]),
-                        Attr.title("Close"),
-                        Attr.on_click_js_of_ocaml(_ =>
-                          local(ToggleModal(None))
-                        ),
-                      ],
-                      [text("×")],
-                    ),
-                  ]
-                  : []
-              )
-              @ [content],
-            ),
-          ],
-        ),
-      ]
     };
   };
 
@@ -2451,8 +2391,8 @@ module M: Projector = {
         }
       );
     /* In drawer mode an active rich renderer replaces the sample view in
-     * the drawer itself; the anchored modal overlay is inline-mode only
-     * (anchored to the nav-bar stub, it renders detached/clipped). */
+     * the drawer itself. Rich views that fit inline_rows_cap render in the
+     * sample chip instead (value_view). */
     let rich_drawer =
       drawer
       && Option.exists(rich_drawer_rows(model, info), ~f=n =>
@@ -2478,21 +2418,10 @@ module M: Projector = {
                )
              )
         : None;
-    /* the anchored modal is retired: small rich views replace the
-       offside row, big ones live in the drawer */
-    let modal_nodes = [];
-    let _unused_modal = modal_overlay;
-    /* Wrap in a div only when the modal is open, to avoid an extra DOM level
-     * around the positioned .live-offside otherwise. */
-    let offside_node =
-      switch (modal_nodes) {
-      | [] => offside_main
-      | _ => div([offside_main] @ modal_nodes)
-      };
     View.{
       inline: Node.div([]),
       overlay: None,
-      offside: Some(offside_node),
+      offside: Some(offside_main),
       below:
         switch (data_opt, drawer) {
         | (Some(data), true) =>

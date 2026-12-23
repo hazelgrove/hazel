@@ -3,7 +3,8 @@
    editor's origin in its scroll container and the scroll state need the
    DOM. A reveal after a pause reads them into mirrors; reveals within a
    burst are arithmetic plus a scrollTop write. A throttled check after
-   layout re-reads ground truth and heals drift. */
+   layout re-reads ground truth and heals drift. Sideways, a cell's code
+   scrolls in a box of its own: each reveal reads that after layout. */
 
 open Js_of_ocaml;
 
@@ -29,8 +30,12 @@ type geom = {
 };
 
 let published: ref(option((int, float))) = ref(None);
-let publish = (~row: int, ~row_height: float): unit =>
+/* the caret's x span, from the left of its code container */
+let published_x: ref((float, float)) = ref((0., 0.));
+let publish = (~row: int, ~row_height: float, ~x: (float, float)): unit => {
   published := Some((row, row_height));
+  published_x := x;
+};
 
 let geom: ref(option(geom)) = ref(None);
 let last_reveal_ms: ref(float) = ref(0.);
@@ -241,6 +246,40 @@ let schedule_cold = (): unit =>
     });
   };
 
+/* The caret made visible in its code box. From the published position: the
+   glide displaces its rect. The scroll happens in the read, as a cold
+   reveal's does. */
+let sideways_scheduled = ref(false);
+let schedule_sideways = (): unit =>
+  if (! sideways_scheduled^) {
+    sideways_scheduled := true;
+    AfterLayout.schedule(() => {
+      sideways_scheduled := false;
+      let caret = JsUtil.get_elem_by_id_opt("caret");
+      let code =
+        Option.bind(
+          caret,
+          ~f=JsUtil.find_ancestor_with_class(_, "code-container"),
+        );
+      Option.iter(
+        Option.both(
+          code,
+          Option.bind(caret, ~f=JsUtil.CodeScroll.containing),
+        ),
+        ~f=((code, scroller)) => {
+          let code_left = Js.to_float(code##getBoundingClientRect##.left);
+          let (left, right) = published_x^;
+          JsUtil.CodeScroll.reveal(
+            scroller,
+            ~el_left=code_left +. left,
+            ~el_right=code_left +. right,
+          );
+        },
+      );
+      () => ();
+    });
+  };
+
 let hooks_registered = ref(false);
 let register_hooks = (): unit =>
   if (! hooks_registered^) {
@@ -268,6 +307,7 @@ let reveal = (): unit => {
   /* no caret rendered yet, so none to reveal */
   | None => ()
   | Some((row, rh)) =>
+    schedule_sideways();
     /* getElementById is a lookup, not a layout read */
     let caret_now = JsUtil.get_elem_by_id_opt("caret");
     switch (geom^, caret_now) {

@@ -591,7 +591,41 @@ let tests =
       full_parser_test("Bool Literal", bool(true), "true"),
       full_parser_test("Empty Hole", empty_hole(), "?"),
       full_parser_test("Var", var("x"), "x"),
+      full_parser_test("Var with prime", var("x'"), "x'"),
+      full_parser_test("Var with double prime", var("x''"), "x''"),
+      full_parser_test(
+        "Constructor with prime",
+        constructor("Some'", None),
+        "Some'",
+      ),
+      full_parser_test(
+        "Type alias with prime",
+        ty_alias(
+          TPat.var("T'"),
+          Typ.int(),
+          let_(Pat.asc(Pat.var("x"), Typ.var("T'")), int(3), var("x")),
+        ),
+        "type T' = Int in let x : T' = 3 in x",
+      ),
       full_parser_test("Parens", parens(var("y")), "(y)"),
+      /* Value-level type abstraction: `typfun`. */
+      full_parser_test(
+        "typfun (value-level type abstraction)",
+        typ_fun(TPat.var("a"), var("x"), None),
+        "typfun a -> x",
+      ),
+      /* Type-level type function: `abs a -> body` builds a
+         `TypAbs(a, body)` and is the prefix-binder spelling of
+         `type T(a) = body`. */
+      full_parser_test(
+        "abs (type-level) used as alias body",
+        ty_alias(
+          TPat.var("T"),
+          Typ.typ_abs(TPat.var("a"), Typ.var("a")),
+          var("x"),
+        ),
+        "type T = abs a -> a in x",
+      ),
       full_parser_test(
         "bin_op",
         bin_op(Int(Plus), int(4), int(5)),
@@ -673,6 +707,11 @@ let tests =
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
       full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
+      full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),
         "[1, 2, 3]",
@@ -708,6 +747,76 @@ let tests =
         "Type Alias",
         ty_alias(TPat.var("x"), Typ.int(), int(1)),
         "type x = Int in 1",
+      ),
+      /* A deferred argument slot, `R(String, _)`, is an
+         `ExplicitNonlabel` in the argument group. */
+      full_parser_test(
+        "Deferred type argument",
+        ty_alias(
+          TPat.var("S"),
+          Typ.typ_param_ap(
+            Typ.var("R"),
+            Typ.typ_tuple([Typ.string(), Typ.explicit_non_label()]),
+          ),
+          int(1),
+        ),
+        "type S = R(String, _) in 1",
+      ),
+      full_parser_test(
+        "Deferred single type argument",
+        ty_alias(
+          TPat.var("B"),
+          Typ.typ_param_ap(Typ.var("F"), Typ.explicit_non_label()),
+          int(1),
+        ),
+        "type B = F(_) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred middle type argument",
+        "type T = Triple(_, Int, _) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred type argument applied inline",
+        "let r : Result(String, _)(Int) = ? in r",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Labeled type argument of a value",
+        "(f@<a=Int>, f@<Int, a=Bool>)",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Deferred type argument beside a labeled one",
+        "type T = F(_ = Int, _) in 1",
+      ),
+      menhir_maketerm_equivalent_test(
+        "Explicitly unlabeled tuple type item",
+        "let x : (_ = Int, a = Bool) = ? in x",
+      ),
+      menhir_roundtrip_test(
+        "Deferred type arguments round-trip",
+        "type S = R(String, _) in type T = F(_)(Int) in 1",
+      ),
+      full_parser_test(
+        "Parameterized type alias",
+        ty_alias(
+          TPat.param(TPat.var("Option"), [TPat.var("a")]),
+          Typ.sum([
+            Variant("None", ConstructorMap.empty_variant_ann, None),
+            Variant(
+              "Some",
+              ConstructorMap.empty_variant_ann,
+              Some(Typ.var("a")),
+            ),
+          ]),
+          let_(
+            Pat.asc(
+              Pat.var("x"),
+              Typ.typ_param_ap(Typ.var("Option"), Typ.int()),
+            ),
+            ap(Forward, constructor("Some", None), int(3)),
+            var("x"),
+          ),
+        ),
+        "type Option(a) = + None + Some(a) in let x : Option(Int) = Some(3) in x",
       ),
       full_parser_test(
         "Test",
@@ -1301,11 +1410,54 @@ let ex5 = list_of_mylist(x) in
         ),
         {|let x : (a=Int) = 1 in x|},
       ),
+      menhir_maketerm_equivalent_test(
+        "Labeled type arguments",
+        {|let x : Either(a=Int, b=Bool) = L(3) in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Explicitly unlabeled type argument",
+        {|let x : Either(_ = Int, b=Bool) = L(3) in x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Labeled entries of a constructor's payload",
+        {|type T = + C(a=Int, b=Bool) + D in 1|},
+      ),
       /* H.2 fix: capitalized name on RHS of dot converts to label */
       menhir_only_test(
         "Capitalized name in dot RHS",
         Fresh.Exp.(dot(var("m"), label("X"))),
         {|m.X|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module with bare empty hole and parameterized type aliases",
+        "{ ?; type c(e, k, s) = String; type r(q) = Float }",
+      ),
+      /* Type-position-only keywords (`abs`, `poly`, `rec`) parse as ordinary
+         variables and record labels in expressions and patterns on the
+         Menhir fast path (no SLOW PARSE fallback). */
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword abs as variable",
+        {|let abs = 3 in abs + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword poly as variable",
+        {|let poly = 3 in poly + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keyword rec as variable",
+        {|let rec = 3 in rec + 5|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keywords as record labels and dot access",
+        {|let r = (abs = 1, poly = 2, rec = 3) in r.abs + r.poly + r.rec|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Type-position keywords as labeled pattern and function param",
+        {|let (abs = x, poly = y) = (abs = 1, poly = 2) in let f = fun (rec = z) -> x + y + z in f(rec = 3)|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Calling unbound abs parses on Menhir fast path",
+        {|abs(0 - 3)|},
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
@@ -1319,6 +1471,8 @@ let concave_marker_group = (
 
 /* Menhir AST shrinkers, and converting core types to Menhir's AST. */
 let shrink_and_convert_group = {
+  let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
+  let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
   let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
   let of_core = (t: Typ.t) =>
     t
@@ -1329,9 +1483,231 @@ let shrink_and_convert_group = {
     shrink(x, y => shrunk := [y, ...shrunk^]);
     List.rev(shrunk^);
   };
+  let roundtrip = e => {
+    let exp = Conversion.Exp.of_menhir_ast(e);
+    menhir_matches(
+      Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), exp),
+      print_exp(exp),
+    );
+  };
   (
     "MenhirParser.ShrinkAndConvert",
     [
+      test_case(
+        "A right-nested extension keeps its grouping inside abs",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let body =
+            ProdExtension(TypVar("a"), ProdExtension(BoolType, FloatType));
+          roundtrip(TypAp(Var("f"), TypAbsType(VarTPat("a"), body)));
+        },
+      ),
+      test_case(
+        "Generated type abstractions and applications round-trip",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let rand = Stdlib.Random.State.make([|2254|]);
+          let sample = gen => QCheck.Gen.generate(~rand, ~n=512, gen);
+          let types = sample(gen_typ_sized(~minimal_idents=false, 7));
+          let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
+          let example = (name, xs, matches) =>
+            switch (List.find(xs, ~f=matches)) {
+            | Some(x) => x
+            | None => failf("generator missed %s", name)
+            };
+          let check_type = (name, matches) =>
+            roundtrip(TypAp(Var("f"), example(name, types, matches)));
+          check_type(
+            "abs a -> t",
+            fun
+            | TypAbsType(VarTPat(_), _) => true
+            /* The generator is searched for this shape alone. */
+            | _ => false,
+          );
+          check_type(
+            "F(A)",
+            fun
+            | TypParamAp(_, TypTuple(_)) => false
+            | TypParamAp(_) => true
+            /* Nothing else is a type application. */
+            | _ => false,
+          );
+          check_type(
+            "F(A, B)",
+            fun
+            | TypParamAp(_, TypTuple([_, _, ..._])) => true
+            /* The generator is searched for this shape alone. */
+            | _ => false,
+          );
+          check_type(
+            "F(_)",
+            fun
+            | TypParamAp(_, ExplicitNonlabelType) => true
+            /* The generator is searched for this shape alone. */
+            | _ => false,
+          );
+          check_type(
+            "F(A, _)",
+            fun
+            | TypParamAp(_, TypTuple(args)) =>
+              List.exists(args, ~f=equal_typ(ExplicitNonlabelType))
+              && List.exists(args, ~f=arg =>
+                   !equal_typ(arg, ExplicitNonlabelType)
+                 )
+            /* The generator is searched for this shape alone. */
+            | _ => false,
+          );
+          roundtrip(
+            example(
+              "e@<A, B>",
+              exprs,
+              fun
+              | TypAp(_, TypTuple([_, _, ..._])) => true
+              /* The generator is searched for this shape alone. */
+              | _ => false,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking @<> can drop an argument or simplify its abstraction",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let apply = arg => TypAp(Var("f"), arg);
+          let abs = TypAbsType(VarTPat("a"), TypVar("a"));
+          let pair =
+            TupleType([TupLabelType(LabelType("a"), IntType), BoolType]);
+          let candidates =
+            shrinks(shrink_exp, apply(TypTuple([abs, pair])));
+          List.iter(
+            [
+              pair,
+              TypTuple([TypVar("a"), pair]),
+              TypTuple([
+                abs,
+                TupleType([TupLabelType(LabelType("a"), IntType)]),
+              ]),
+            ],
+            ~f=arg =>
+            check(
+              bool,
+              show_typ(arg),
+              true,
+              List.mem(candidates, apply(arg), ~equal=equal_exp),
+            )
+          );
+          List.iter(candidates, ~f=roundtrip);
+        },
+      ),
+      test_case(
+        "Shrinking a type application keeps argument tuples in place",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let args = TypTuple([BoolType, StringType, FloatType]);
+          let candidates = shrinks(shrink_typ, TypParamAp(fn, args));
+          check(
+            bool,
+            "can drop the application",
+            true,
+            List.mem(candidates, fn, ~equal=equal_typ),
+          );
+          List.iter(
+            candidates,
+            ~f=
+              fun
+              | TypTuple(_) => fail("bare argument tuple")
+              | TypParamAp(_, TypTuple([] | [_])) =>
+                fail("short argument tuple")
+              /* Only a bare or undersized argument tuple is ill-formed, so any
+                 other candidate is acceptable. */
+              | _ => (),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking unwraps labeled arguments in type-application groups",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let labeled = TupLabelType(LabelType("a"), IntType);
+          let candidates =
+            shrinks(
+              shrink_typ,
+              TypParamAp(fn, TypTuple([labeled, BoolType])),
+            );
+          check(
+            bool,
+            "drops application to unwrapped label value",
+            true,
+            List.mem(candidates, IntType, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "shrinks group singleton to unwrapped label value",
+            true,
+            List.mem(candidates, TypParamAp(fn, IntType), ~equal=equal_typ),
+          );
+          List.iter(
+            candidates,
+            ~f=candidate => {
+              check(
+                bool,
+                "no bare labeled type",
+                false,
+                equal_typ(candidate, labeled),
+              );
+              check(
+                bool,
+                "no bare labeled application argument",
+                false,
+                equal_typ(candidate, TypParamAp(fn, labeled)),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "Shrinking never leaves a deferred type argument outside a slot",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let fn = TypVar("F");
+          let candidates =
+            shrinks(
+              shrink_typ,
+              TypParamAp(fn, TypTuple([ExplicitNonlabelType, BoolType])),
+            );
+          check(
+            bool,
+            "drops the application to the supplied argument",
+            true,
+            List.mem(candidates, BoolType, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "no bare deferral",
+            false,
+            List.mem(candidates, ExplicitNonlabelType, ~equal=equal_typ),
+          );
+          check(
+            bool,
+            "no deferral from the shrunk group alone",
+            true,
+            List.is_empty(
+              standalone_typs(TypTuple([ExplicitNonlabelType])),
+            ),
+          );
+          List.iter(candidates, ~f=candidate =>
+            roundtrip(TypAp(Var("f"), candidate))
+          );
+        },
+      ),
       /* A shrinker that yields its own input never stops shrinking. */
       test_case(
         "Shrinking ExplicitNonlabel ends",
@@ -1354,8 +1730,8 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_pat, ExplicitNonlabel: pat),
-              ExplicitNonlabel,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
             ),
           );
           check(
@@ -1364,8 +1740,142 @@ let shrink_and_convert_group = {
             false,
             List.mem(
               ~equal=Poly.equal,
-              shrinks(shrink_typ, ExplicitNonlabel: typ),
-              ExplicitNonlabel,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
+        },
+      ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          /* Each candidate once, and a labeled field never without its tuple. */
+          check(
+            list(exp),
+            "a tuple of one expression",
+            [TupleExp([]), Undefined, Test(Undefined)],
+            shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+          );
+          check(
+            list(exp),
+            "a tuple of one empty tuple expression",
+            [TupleExp([])],
+            shrinks(shrink_exp, TupleExp([TupleExp([])])),
+          );
+          check(
+            list(exp),
+            "a tuple of one labeled expression",
+            [
+              TupleExp([]),
+              Test(Undefined),
+              TupleExp([TupLabel(Label("x"), Undefined)]),
+            ],
+            shrinks(
+              shrink_exp,
+              TupleExp([TupLabel(Label("x"), Test(Undefined))]),
+            ),
+          );
+          check(
+            list(pat),
+            "a tuple of one pattern",
+            [TuplePat([]), WildPat, VarPat("x"), VarPat("y")],
+            shrinks(shrink_pat, TuplePat([VarPat("y")])),
+          );
+          check(
+            list(pat),
+            "a tuple of one empty tuple pattern",
+            [TuplePat([])],
+            shrinks(shrink_pat, TuplePat([TuplePat([])])),
+          );
+          check(
+            list(pat),
+            "a tuple of one labeled pattern",
+            [
+              TuplePat([]),
+              VarPat("y"),
+              TuplePat([TupLabelPat(LabelPat("x"), WildPat)]),
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("x"))]),
+            ],
+            shrinks(
+              shrink_pat,
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("y"))]),
+            ),
+          );
+          check(
+            list(typ),
+            "a tuple of one type",
+            [TupleType([]), VoidType, ArrayType(VoidType)],
+            shrinks(shrink_typ, TupleType([ArrayType(VoidType)])),
+          );
+          check(
+            list(typ),
+            "a tuple of one empty tuple type",
+            [TupleType([])],
+            shrinks(shrink_typ, TupleType([TupleType([])])),
+          );
+          check(
+            list(typ),
+            "a tuple of one labeled type",
+            [
+              TupleType([]),
+              ArrayType(VoidType),
+              TupleType([TupLabelType(LabelType("x"), VoidType)]),
+            ],
+            shrinks(
+              shrink_typ,
+              TupleType([
+                TupLabelType(LabelType("x"), ArrayType(VoidType)),
+              ]),
             ),
           );
         },
@@ -1427,6 +1937,19 @@ let shrink_and_convert_group = {
           shrinks(MenhirParser.AST.shrink_ident, "x"),
         )
       ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
+        )
+      ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
         check(
@@ -1442,6 +1965,28 @@ let shrink_and_convert_group = {
           "converts",
           InvalidTyp("@"),
           of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+      test_case(
+        "A converted alias head keeps its name through parentheses", `Quick, () =>
+        List.iter(
+          ~f=
+            head => {
+              let converted =
+                Test_Statics_Prelude.parse_exp(
+                  "type " ++ head ++ " = Int in 1",
+                )
+                |> Grammar.map_exp_annotation(_ => false)
+                |> Conversion.Exp.of_core;
+              switch (converted) {
+              | TyAlias(ParamTPat(name, _), _, _) =>
+                check(string, head, "T", name)
+              /* Every head here takes parameters, so any other shape is a
+                 failure. */
+              | _ => fail("not a parameterized alias: " ++ head)
+              };
+            },
+          ["T(a)", "(T)(a)", "((T))(a)", "T(a)(b)", "(T(a))(b)"],
         )
       ),
     ],

@@ -1,147 +1,156 @@
-/* Publishes #main's natural scroll width as `--main-scroll-width`, so the
- * cell's background and the drawer stripes stretch under absolutely-
- * positioned probe overlays and drawers, which CSS intrinsic sizing can't
- * see. The property doesn't inherit (cell.css): it is set on each element
- * that reads it, so a change restyles those few, not the page.
- *
- * A measure puts them back at their natural widths, reads scrollWidth once
- * the browser has laid that out (AfterLayout), then sets the value, so it
- * forces no layout. It runs only when an input changes. */
+/* Sizes a cell's code box (JsUtil.CodeScroll) and the probe displays in it,
+ * which, absolutely positioned inside the code, can neither size themselves
+ * to it nor make room for themselves. This runs on every animation frame
+ * (Main's after_display), so it also follows what comes without a re-render,
+ * a sidebar drag or a window resize, and what ProbeStagger moves after the
+ * frame it was read in. It reads after layout (AfterLayout), and only the
+ * boxes that hold a display or still have room for one. */
 
 open Js_of_ocaml;
-open Haz3lcore;
 
-let prop = Js.string("--main-scroll-width");
+/* The code editor in a cell's code box. */
+let code_editor =
+    (box: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
+  box##querySelector(Js.string(":scope > .code-editor")) |> Js.Opt.to_option;
 
-type key = (
-  Measured.t,
-  Id.Map.t(int),
-  int, /* ProbeProj.Settings.version */
-  Language.Sample.Focus.t,
-  FontMetrics.t,
-  int, /* #main's width changes */
-  option(Globals.VisibleRows.t) /* culling range: changes what renders */,
-);
-
-let last_key: ref(option(key)) = ref(None);
-
-/* the published value, for elements the view adds or restyles */
-let value: ref(option(string)) = ref(None);
-let measuring = ref(false);
-
-/* the elements whose CSS reads the property (cell.css, proj-probe.css).
-   Only these get it: a new reader elsewhere must be added here, or it
-   silently gets its CSS fallback */
-let set_all = (main: Js.t(Dom_html.element), v: string): unit => {
-  let v = Js.string(v);
-  let set = els =>
-    for (i in 0 to els##.length - 1) {
-      Js.Opt.iter(
-        els##item(i),
-        (el: Js.t(Dom_html.element)) => {
-          let style = Js.Unsafe.coerce(el##.style);
-          /* JS strings: `phys_equal` is JS's strict equality, which
-             compares primitive strings by value */
-          if (!phys_equal(style##getPropertyValue(prop), v)) {
-            style##setProperty(prop, v);
-          };
-        },
-      );
-    };
-  set(Util.JsUtil.by_class(main, "cell"));
-  set(
-    Dom_html.document##getElementsByClassName(Js.string("below-wrapper")),
-  );
+/* Set a CSS variable on a code box, for what is rendered inside it to
+ * inherit, and whether that changed it: written only then, so an idle frame
+ * stays clean. */
+let set_box_var =
+    (box: Js.t(Dom_html.element), name: string, px: float): bool => {
+  let name = Js.string(name);
+  let value = Js.string(Printf.sprintf("%.2fpx", px));
+  let changed = !Js.equals(box##.style##getPropertyValue(name), value);
+  if (changed) {
+    box##.style##setProperty(name, value, Js.undefined) |> ignore;
+  };
+  changed;
 };
 
-/* #main's content width changes: the viewport, the sidebars, zoom, its
-   scrollbar. A new #main is a change. Its own observer, not
-   AfterLayout.watch: a scrollbar changes the content box, not the border
-   box AfterLayout watches, and this reads only the entry. */
-let width_changes = ref(0);
-let watched:
-  ref(
-    option((Js.t(Dom_html.element), Js.t(ResizeObserver.resizeObserver))),
-  ) =
-  ref(None);
-let watch = (main: Js.t(Dom_html.element)): unit =>
-  switch (watched^) {
-  | Some((m, _)) when phys_equal(m, main) => ()
-  | old =>
-    Option.iter(~f=((_, o)) => o##disconnect, old);
-    let last = ref(-1.);
-    let o =
-      ResizeObserver.observe(
-        ~node=main,
-        ~f=
-          (entries, _) =>
-            for (i in 0 to entries##.length - 1) {
-              Js.Optdef.iter(Js.array_get(entries, i), e =>
-                Js.Optdef.iter(Js.array_get(e##.contentBoxSize, 0), s =>
-                  if (Float.(Js.to_float(s##.inlineSize) != last^)) {
-                    last := Js.to_float(s##.inlineSize);
-                    incr(width_changes);
-                  }
-                )
-              );
-            },
-        (),
-      );
-    watched := Some((main, o));
+/* A stripe reaches from its left edge to the right edge of the box's code
+ * editor: the box's, or a longer line's. Being absolutely positioned, it
+ * adds nothing to the editor's width, so one pass measures it; any wider
+ * content extends the stripe (width: max-content) and scrolls in the box.
+ * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
+ * they share one width, which a stripe drawn afresh inherits. */
+let stripe_width = (box: Js.t(Dom_html.element)): option(float) =>
+  switch (
+    code_editor(box),
+    box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
+  ) {
+  | (Some(editor), Some(stripe)) =>
+    Some(
+      Js.to_float(editor##getBoundingClientRect##.right)
+      -. Js.to_float(stripe##getBoundingClientRect##.left),
+    )
+  | (None, _)
+  | (_, None) => None
   };
 
-let update =
-    (
-      ~measured: Measured.t,
-      ~refractor_rows: Id.Map.t(int),
-      ~sample_focus: Language.Sample.Focus.t,
-      ~font_metrics: FontMetrics.t,
-      ~visible_rows: option(Globals.VisibleRows.t),
-    )
-    : unit =>
-  switch (Util.JsUtil.get_elem_by_id_opt("main")) {
-  | None => ()
-  | Some(main) =>
-    watch(main);
-    let version = ProbeProj.Settings.version^;
-    let stale =
-      switch (last_key^) {
-      | Some((m, rsm, v, sf, fm, w, vr)) =>
-        !phys_equal(m, measured)
-        || !phys_equal(rsm, refractor_rows)
-        || v != version
-        || !Language.Sample.Focus.equal(sf, sample_focus)
-        || !FontMetrics.equal(fm, font_metrics)
-        || w != width_changes^
-        || !Option.equal(Globals.VisibleRows.equal, vr, visible_rows)
-      | None => true
-      };
-    if (stale) {
-      last_key :=
-        Some((
-          measured,
-          refractor_rows,
-          version,
-          sample_focus,
-          font_metrics,
-          width_changes^,
-          visible_rows,
-        ));
-      set_all(main, "max-content");
-      if (! measuring^) {
-        measuring := true;
-        Util.AfterLayout.schedule(() => {
-          measuring := false;
-          let v = string_of_int(main##.scrollWidth) ++ "px";
+let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
+  let rect = el##getBoundingClientRect;
+  (Js.to_float(rect##.right), Js.to_float(rect##.bottom));
+};
+
+/* The largest right and bottom edge of the elements that match. */
+let extent =
+    (box: Js.t(Dom_html.element), selector: string): option((float, float)) => {
+  let els = box##querySelectorAll(Js.string(selector));
+  List.init(els##.length, ~f=i => Js.Opt.to_option(els##item(i)))
+  |> List.filter_opt
+  |> List.map(~f=right_and_bottom)
+  |> List.reduce(~f=((r1, b1), (r2, b2)) =>
+       (Float.max(r1, r2), Float.max(b1, b2))
+     );
+};
+
+/* Probe displays are absolutely positioned, so the code editor doesn't grow
+ * with them, and has to reserve their extent (cell.css). Height: where one
+ * ends below the code (a tall view near the last line, a drawer under it,
+ * for which Measured has no next line to push down), the box would cut it
+ * off. Width: the box scrolls to the end of a long sample, and the editor
+ * must reach as far, for its line numbers to stick to the box's edge and its
+ * rows to take clicks. A drawer's stripe is as wide as the editor, so its
+ * content counts instead, or the editor could never shrink again. */
+let displays_size = (box: Js.t(Dom_html.element)): option((float, float)) =>
+  Option.map(
+    code_editor(box),
+    ~f=editor => {
+      let rect = editor##getBoundingClientRect;
+      let width_and_height = selector =>
+        Option.value_map(
+          extent(box, selector), ~default=(0., 0.), ~f=((right, bottom)) =>
           (
-            () => {
-              value := Some(v);
-              set_all(main, v);
-            }
-          );
-        });
-      };
-    } else if (! measuring^) {
-      Option.iter(~f=set_all(main), value^);
+            right -. Js.to_float(rect##.left),
+            bottom -. Js.to_float(rect##.top),
+          )
+        );
+      let (width, height) = width_and_height(".offside-wrapper");
+      let (_, stripe_height) = width_and_height(".below-wrapper");
+      let (stripe_width, _) =
+        width_and_height(
+          ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
+        );
+      (Float.max(width, stripe_width), Float.max(height, stripe_height));
+    },
+  );
+
+let displays_width_var = "--code-box-displays-width";
+let displays_height_var = "--code-box-displays-height";
+
+/* Whether a box holds a display, or room for one that has gone. */
+let has_displays = (box: Js.t(Dom_html.element)): bool => {
+  let holds = cls => Util.JsUtil.by_class(box, cls)##.length > 0;
+  let has_room = name =>
+    switch (box##.style##getPropertyValue(Js.string(name)) |> Js.to_string) {
+    | ""
+    | "0.00px" => false
+    | _ => true
     };
+  holds("offside-wrapper")
+  || holds("below-wrapper")
+  || has_room(displays_width_var)
+  || has_room(displays_height_var);
+};
+
+/* Read what a box needs; the write gives it that. The stripes depend on the
+ * editor's width, so if room made for the displays changed that, their width
+ * is read again, at the cost of a layout. */
+let measure = (box: Js.t(Dom_html.element)): (unit => unit) => {
+  let displays = displays_size(box);
+  let stripe = stripe_width(box);
+  () => {
+    let changed =
+      Option.exists(
+        displays,
+        ~f=((width, height)) => {
+          let width_changed = set_box_var(box, displays_width_var, width);
+          let height_changed = set_box_var(box, displays_height_var, height);
+          width_changed || height_changed;
+        },
+      );
+    Option.iter(changed ? stripe_width(box) : stripe, ~f=width =>
+      ignore(set_box_var(box, "--code-box-stripe-width", width))
+    );
   };
+};
+
+let queued = ref(false);
+let fit_code_boxes = (): unit => {
+  let boxes =
+    Dom_html.document##getElementsByClassName(
+      Js.string(Util.JsUtil.CodeScroll.class_name),
+    );
+  let with_displays = () =>
+    List.init(boxes##.length, ~f=i => Js.Opt.to_option(boxes##item(i)))
+    |> List.filter_opt
+    |> List.filter(~f=has_displays);
+  if (! queued^ && !List.is_empty(with_displays())) {
+    queued := true;
+    Util.AfterLayout.schedule(() => {
+      queued := false;
+      let writes = List.map(with_displays(), ~f=measure);
+      () => List.iter(writes, ~f=write => write());
+    });
+  };
+};

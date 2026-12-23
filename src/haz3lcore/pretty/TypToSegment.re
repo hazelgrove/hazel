@@ -8,6 +8,7 @@ type t = {
 let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
+    |> Typ.apply_written_abs
     |> Typ.forget_tokens
     /* A fold is how the editor shows a written type: a type shown in the
        inspector or a message is the one it hides (#2177) */

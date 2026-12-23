@@ -2076,8 +2076,11 @@ let clippable_guard_tests = {
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
            clippable_sort stands.
-           88 -> 89, +1 at Exp/Pat/Typ/TPat: SigModule's `module` label. */
-        "Exp 68/89 | Pat 10/89 | Typ 16/89 | TPat 5/89 | Rul 1/89",
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`).
+           89 -> 90, +1 at Exp/Pat/Typ/TPat: SigModule's `module` label. */
+        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
         table,
       )
     ),

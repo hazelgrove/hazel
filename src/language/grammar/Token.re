@@ -271,9 +271,38 @@ let keywords = [
   "else",
   "hint",
   "module",
+  /* expression-level binder keywords that may be followed by a parenthesized
+     binder list (`typfun (a, b) -> …`); listing them keeps the space before
+     the `(` */
+  "typfun",
+  "forall",
 ];
 
+/* Keywords reserved only in type position: valid as variables and record
+   labels in expressions/patterns, so kept out of the global [keywords] list. */
+let typ_keywords = ["poly", "abs", "rec"];
+
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
+let is_typ_keyword =
+  match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
+
+let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
+  is_keyword(t)
+  || (
+    switch (sort) {
+    | Typ
+    | Drv(Typ) => is_typ_keyword(t)
+    | Any
+    | Pat
+    | TPat
+    | Rul
+    | Exp
+    | Mod
+    | Sig
+    | MPat
+    | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
+    }
+  );
 
 /* ASCII identifier-ish character classes (byte-based; a non-ASCII
  * leading byte counts as non-wordish) */
@@ -397,7 +426,7 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
 
 /* What may continue a name: every name character except the ASCII
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
- * allowed in vars but not constructors, matching the ASCII behaviour. What
+ * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
 let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
@@ -442,14 +471,17 @@ let is_var = str =>
   && !is_wild(str)
   && unicode_match(var_regexp, str);
 
+/* Constructor / module / type names accept trailing primes (`Result'`). */
 let capitalized_name_regexp =
-  unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
+  unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
 /* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). */
-let quote_label_when_necessary = (l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword(l) ? l : label_quote(l);
+   so they need the quotes too (#2512). Type-position-only keywords (`abs`,
+   `poly`, `rec`) only need quoting in `Typ` sort. */
+let quote_label_when_necessary = (~sort: Sort.t=Exp, l: string): string =>
+  (is_var(l) || is_ctr(l)) && !is_keyword_for_sort(sort, l)
+    ? l : label_quote(l);
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */
@@ -597,3 +629,66 @@ let mk_projector_invoke = (kind: ProjectorKind.t): string =>
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";
 let probe_end = "⟧";
+
+/* Whether ExpToSegment's auto-formatting puts a space between adjacent
+   tokens `s1` and `s2`; `left_sort` is the sort of the form `s1` opens.
+   Shared with Abbreviate, which charges exactly these spaces. */
+let should_add_space =
+    (~left_sort: Sort.t=Sort.Exp, s1: string, s2: string): bool =>
+  switch () {
+  | _ when String.is_suffix(s1, ~suffix="(") => false
+  | _ when String.is_suffix(s1, ~suffix="[") => false
+  | _ when String.is_prefix(s2, ~prefix=")") => false
+  | _ when String.is_prefix(s2, ~prefix="]") => false
+  | _ when String.is_prefix(s2, ~prefix=",") => false
+  | _ when String.is_prefix(s2, ~prefix=";") => false
+  | _ when String.is_prefix(s2, ~prefix=":") => false
+  | _ when String.is_suffix(s1, ~suffix="::") => true
+  | _ when String.is_suffix(s1, ~suffix=":") =>
+    /* After `:`, an operator character would lex into the same token (`:+`);
+       `$` also needs the gap. */
+    String.is_prefix(s2, ~prefix="$") || begins_with_potential_operator(s2)
+  | _ when String.is_suffix(s1, ~suffix=" ") => false
+  | _ when String.is_prefix(s2, ~prefix=" ") => false
+  | _ when String.is_suffix(s1, ~suffix="\n") => false
+  | _ when String.is_prefix(s2, ~prefix="\n") => false
+  | _
+      when
+        String.is_suffix(s1, ~suffix="PROJECTOR")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        String.is_suffix(s1, ~suffix=")")
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _
+      when
+        is_potential_operand(s1)
+        && !is_keyword_for_sort(left_sort, s1)
+        && String.is_prefix(s2, ~prefix="(") =>
+    false
+  | _ when String.is_suffix(s1, ~suffix="…") =>
+    /* Hack case for probe projector abbreviations */
+    false
+  | _
+      when
+        String.equal(s1, ".")
+        && (is_quoted_label(s2) || is_var(s2) || is_ctr(s2)) =>
+    false
+  | _
+      when
+        String.equal(s2, ".")
+        && (
+          is_quoted_label(s1)
+          || is_var(s1)
+          || is_ctr(s1)
+          || String.is_suffix(s1, ~suffix=")")
+          /* a module or signature literal projected: `{ let x = 1 }.x` */
+          || String.is_suffix(s1, ~suffix="}")
+        ) =>
+    false
+  /* A space is the default for any other pair, since gluing two tokens can
+     change how they lex. */
+  | _ => true
+  };

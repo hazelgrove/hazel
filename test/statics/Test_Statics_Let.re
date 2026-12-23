@@ -3,35 +3,17 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-/* fun x : Int -> let f1 = fun x : Int -> ... in f1(x):
-   n let-bound functions, each holding the next. Every let used to analyze
-   its definition up to four times, so this took 4^n passes. NAME names
-   the i-th function: helpers that all shadow one another (`go`) or a
-   builtin (`length`) are as fast. */
-let nested_function_lets = (~name=Printf.sprintf("f%d"), n) => {
-  let rec go = i =>
-    i > n
-      ? "x"
-      : Printf.sprintf(
-          "let %s = fun x : Int -> %s in %s(x)",
-          name(i),
-          go(i + 1),
-          name(i),
-        );
-  Printf.sprintf(
-    "let %s = fun x : Int -> %s in %s(1)",
-    name(0),
-    go(1),
-    name(0),
-  );
-};
-
-let nested_lets_are_fast = (~name=?, what) =>
+/* Twelve let-bound functions, each holding the next
+   (EditorWork.nested_functions, which the scaling check in bench/scaling
+   counts at several depths). Every let used to analyze its definition up to
+   four times, so this took 4^n passes. NAME names the i-th function: helpers
+   that all shadow one another (`go`) or a builtin (`length`) are as fast. */
+let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
   Alcotest.test_case(
     Printf.sprintf("twelve nested %s check in a few seconds", what),
     `Quick,
     () => {
-      let code = nested_function_lets(~name?, 12);
+      let code = EditorWork.nested_functions(~name, 12);
       let exp = parse_exp(code);
       let t0 = Stdlib.Sys.time();
       let s = statics(exp);

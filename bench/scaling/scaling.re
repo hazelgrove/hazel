@@ -1,0 +1,589 @@
+/* The scaling check: fails when the work a stage does grows faster with the
+   size of the program than it should. It looks at the growth rate only: a
+   constant factor is for the budgets (Test_PerfBudgets) and the performance
+   report. What it measures, how to read a failure and how to add a family:
+   docs/performance.md, "Scaling benchmarks".
+
+   run.js runs this, once for each family (scaling.bc.js [--verbose] FAMILY),
+   with count_work.js loaded first. */
+
+open Haz3lcore;
+open Language;
+
+/* --- Counting --- */
+
+/* The work done since the last call (count_work.js). */
+let take_work = (): int =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+
+/* The result of RUN, and the work it did, along with any done since the last
+   count: call skip_uncounted first unless one count follows another. Taking
+   the counts is slow enough not to do it twice for each. */
+let count = (run: unit => 'a): ('a, int) => {
+  let result = run();
+  (result, take_work());
+};
+let skip_uncounted = (): unit => ignore(take_work());
+
+/* --- Stages --- */
+
+type stage =
+  /* text to zipper, as when a slide loads */
+  | Parse
+  /* zipper to term */
+  | MakeTerm
+  /* term to info map and elaboration */
+  | Statics
+  /* zipper to CachedSyntax */
+  | Syntax
+  /* a cold evaluation, recording the incremental cache as the worker does */
+  | Eval
+  /* one digit typed into the middle of a program the editor has open: the
+     action, then statics and Editor.Update.calculate, which is what the
+     editor recomputes (CodeWithStatics.Update.calculate) */
+  | Edit;
+
+let stage_name = (stage: stage): string =>
+  switch (stage) {
+  | Parse => "parse"
+  | MakeTerm => "make term"
+  | Statics => "statics"
+  | Syntax => "syntax"
+  | Eval => "eval"
+  | Edit => "edit"
+  };
+
+/* The exponent k a stage should have, work growing like n^k. */
+let expected = (stage: stage): float =>
+  switch (stage) {
+  | Parse
+  | MakeTerm
+  | Statics
+  | Syntax
+  | Eval => 1.
+  /* KNOWN EXCEPTION for every family. An edit should cost about the same
+     whatever the size of the program (0, in #2771), but the editor redoes
+     statics and the syntax cache for the whole program after each one. Lower
+     this when it no longer does. */
+  | Edit => 1.
+  };
+
+/* Room above the expected exponent. n log n work, such as filling a map, fits
+   as about n^1.25 at these sizes, and linear work that is small next to its
+   fixed cost as up to n^1.4; quadratic work mostly fits as n^1.6 or more. */
+let tolerance = 0.45;
+
+/* --- Known exceptions --- */
+
+/* Stages that already grew faster than they should when this check was added
+   (2026-12-21), with what a CPU profile put it down to. Each is held to the
+   exponent given here instead, and comes down as the stage improves: an entry
+   a whole power higher than its stage needs fails the check (see `needed`).
+
+   Hold a stage to the lowest whole power that passes, both in a plain build
+   and in CI's, whose coverage counters shift the fits by up to 0.3; but hold
+   exponential growth, which is no power, to about what it fits as, or a worse
+   base could pass. An edit redoes the term, statics and the syntax cache, so
+   it is held wherever one of those makes it grow too fast, under the same
+   reason. */
+type exception_ = {
+  family: string,
+  stage,
+  exponent: float,
+};
+let known: list(exception_) = {
+  let hold = (exponent, stage, families) =>
+    List.map(
+      family =>
+        {
+          family,
+          stage,
+          exponent,
+        },
+      families,
+    );
+  List.concat([
+    /* Evaluator.eval_5_state_merge adds the cache entries of each expression
+       to its parent's one by one (IncrEval.add_stream), so an entry is added
+       again at every level it is nested, and a let's body is nested in it. */
+    hold(
+      2.,
+      Eval,
+      [
+        "let chain",
+        "function chain",
+        "type chain",
+        "nested lets",
+        "nested parens",
+      ],
+    ),
+    /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
+       off the stack, and puts it back, for each one it adds. */
+    hold(2., MakeTerm, ["list", "tuple", "sum type"]),
+    hold(2., Syntax, ["list", "tuple", "sum type"]),
+    hold(2., Edit, ["list", "tuple", "sum type"]),
+    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
+       and Segment.regrout goes through everything inside the level again. It
+       happens in "nested recursive" too, but does not show by depth 4. */
+    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
+    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
+    /* Statics' reuse_probe repairs the ctx of every info inside a
+       definition, at each level of nesting. What is left of #2603. */
+    hold(2., Statics, ["nested functions"]),
+    /* A let that calls itself still has its definition analyzed about three
+       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
+       over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
+    hold(3.6, Statics, ["nested recursive"]),
+    /* The same 3^depth, but still small next to the rest of an edit at these
+       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
+    hold(2., Edit, ["nested recursive"]),
+    /* Each T_i is looked up through the whole chain of aliases before it,
+       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
+       fits as 2.6 to 2.7, too much for 2. */
+    hold(3., Statics, ["type chain"]),
+    hold(2., Edit, ["type chain"]),
+    /* Checking a match for exhaustive and redundant rules goes through all of
+       them for each constructor (Coverage.check_matrix). */
+    hold(2., Statics, ["sum type"]),
+    /* The ascription t : T compares the sum type with itself, pairing its
+       constructors by search (ConstructorMap.venn_regions). */
+    hold(2., Eval, ["sum type"]),
+  ]);
+};
+
+/* --- Fitting --- */
+
+/* The k for which work = a + b * n^k passes through the last three points,
+   each at twice the size of the one before. Fitting the fixed cost a too is
+   what lets small programs show their growth: it would otherwise hide it.
+   Work that does not grow over the last doubling fits as 0. */
+let exponent = (works: list(int)): option(float) =>
+  switch (List.rev(works)) {
+  | [w4, w2, w1, ..._] =>
+    let (late, early) = (float_of_int(w4 - w2), float_of_int(w2 - w1));
+    Some(
+      late <= 0.01 *. float_of_int(w2)
+        ? 0. : Float.log2(late /. Float.max(early, 1.)),
+    );
+  | [_, _]
+  | [_]
+  | [] => None
+  };
+
+/* The exponent an entry of `known` needs to hold a stage to, when it holds it
+   to HELD and the stage fits as K: HELD, less every whole power the stage has
+   improved by, but no less than EXPECTED, which needs no entry. An entry above
+   this is stale. Left alone, it would let the stage slip back unnoticed.
+   Half the tolerance on top, so that a stage near the lower limit does not
+   flip between needing its entry and having to lower it. */
+let rec needed = (~expected: float, ~held: float, k: float): float => {
+  let lower = Float.max(expected, held -. 1.);
+  lower < held && k <= lower +. tolerance /. 2.
+    ? needed(~expected, ~held=lower, k) : held;
+};
+
+/* --- Measuring --- */
+
+let settings = EditorWork.settings;
+
+let calculate = (~is_edited, statics, model) =>
+  Editor.Update.calculate(
+    ~settings,
+    ~autoprobe_mode=Off,
+    ~is_edited,
+    statics,
+    Id.Map.empty,
+    model,
+  );
+
+let update = (action: Action.t, statics, model) =>
+  switch (
+    Editor.Update.update(~settings, action, statics, Id.Map.empty, model)
+  ) {
+  | Ok(model) => model
+  | Error(e) => failwith("scaling: " ++ Action.Failure.show(e))
+  };
+
+/* The position in TEXT right after the first SUB. */
+let point_after = (~sub: string, text: string): Util.Point.t => {
+  let len = String.length(sub);
+  let rec find = i =>
+    if (i + len > String.length(text)) {
+      failwith("scaling: no \"" ++ sub ++ "\" to edit after");
+    } else if (String.sub(text, i, len) == sub) {
+      i + len;
+    } else {
+      find(i + 1);
+    };
+  let before = String.sub(text, 0, find(0));
+  let lines = String.split_on_char('\n', before);
+  let row = List.length(lines) - 1;
+  Util.Point.mk(~row, ~col=String.length(List.nth(lines, row)));
+};
+
+/* The zipper with its caret at POINT, where a name or number ends. Straight
+   there, as Move(Point(_)) walks: that took 2 s of the slowest family's 7. */
+let with_caret_at =
+    (point: Util.Point.t, measured: Measured.t, zipper: Zipper.t): Zipper.t => {
+  let ends_there = id =>
+    switch (Measured.find_shards_by_id(id, measured)) {
+    | Some([(_, { last, _ })]) => Util.Point.equals(last, point)
+    | Some([] | [_, _, ..._])
+    | None => false
+    };
+  let on_its_row = (chunk: Measured.chunk) =>
+    chunk.c_start <= point.row && point.row < chunk.c_start + chunk.c_height;
+  let jumped = {
+    open Util.OptUtil.Syntax;
+    let* id =
+      Array.to_list(measured.chunks)
+      |> List.filter(on_its_row)
+      |> List.concat_map((chunk: Measured.chunk) =>
+           List.map(fst, Id.Map.to_alist(chunk.c_flat.tiles))
+         )
+      |> List.find_opt(ends_there);
+    Move.jump_to_side_of_id(Right, zipper, id);
+  };
+  switch (jumped) {
+  | Some(zipper) => zipper
+  | None => failwith("scaling: nothing ends at the point to edit")
+  };
+};
+
+/* The work of each stage on the family's program of size n. */
+let measure = (family: Families.t, n: int): list((stage, int)) => {
+  let text = family.text(n);
+  skip_uncounted();
+  let (zipper, parse) =
+    count(() =>
+      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+    );
+  let zipper = Option.get(zipper);
+  let (_, make_term) =
+    count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
+  /* EditorWork.statics makes the term again, which the memo table answers. */
+  let ((cached, eval_info), statics) =
+    count(() => {
+      let cached = EditorWork.statics(zipper);
+      (cached, StandaloneProgram.eval_info(cached.info_map));
+    });
+  let (_, eval) =
+    count(() =>
+      Evaluator.evaluate(
+        ~eval_info,
+        ~env=Builtins.env_init,
+        cached.elaborated,
+      )
+    );
+  let (syntax_cache, syntax) =
+    count(() => EditorWork.syntax(zipper, cached));
+
+  let caret = point_after(~sub=family.edit_after(n), text);
+  let model: Editor.Model.t = {
+    root: Exp,
+    state: {
+      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+      col_target: None,
+    },
+    syntax: syntax_cache,
+  };
+  let model = calculate(~is_edited=false, cached, model);
+  skip_uncounted();
+  let (_, edit) =
+    count(() => {
+      let model = update(Insert("1"), cached, model);
+      let statics = EditorWork.statics(model.state.zipper);
+      calculate(~is_edited=true, statics, model);
+    });
+  [
+    (Parse, parse),
+    (MakeTerm, make_term),
+    (Statics, statics),
+    (Syntax, syntax),
+    (Eval, eval),
+    (Edit, edit),
+  ];
+};
+
+/* --- Checking --- */
+
+type row = {
+  family: string,
+  stage,
+  /* n and the work at n, smallest first */
+  points: list((int, int)),
+};
+
+let known_exponent = (family: string, stage: stage): option(float) =>
+  List.find_opt(
+    (e: exception_) => e.family == family && e.stage == stage,
+    known,
+  )
+  |> Option.map((e: exception_) => e.exponent);
+
+let limit = (family: string, stage: stage): float =>
+  Option.value(known_exponent(family, stage), ~default=expected(stage))
+  +. tolerance;
+
+/* The smallest size measured. That makes five sizes for most families, more
+   than the fit needs: the small ones are there for `runaway` to stop on. */
+let smallest = (family: Families.t): int => max(1, family.largest / 16);
+
+/* The exponent of the last doubling alone, which a fixed cost can only
+   lower. */
+let last_doubling = (row: row): option(float) =>
+  switch (List.rev(row.points)) {
+  | [(_, w2), (_, w1), ..._] =>
+    Some(Float.log2(float_of_int(w2) /. float_of_int(w1)))
+  | [_]
+  | [] => None
+  };
+
+/* Growth so far past the limit that the next size could take hours, as the
+   4^depth of #2603 would. */
+let runaway = (row: row): bool =>
+  Option.fold(
+    ~none=false,
+    ~some=k => k > limit(row.family, row.stage) +. 1.,
+    last_doubling(row),
+  );
+
+let rec climb = (family: Families.t, n: int, rows: list(row)): list(row) =>
+  if (n > family.largest || List.exists(runaway, rows)) {
+    rows;
+  } else {
+    let works =
+      try(measure(family, n)) {
+      /* Wildcard on purpose, and re-raised: whatever went wrong (a stack
+         overflow, most likely), say on which program. */
+      | e =>
+        Printf.eprintf("scaling: %s failed at n = %d\n%!", family.name, n);
+        raise(e);
+      };
+    let rows =
+      switch (rows) {
+      | [] =>
+        List.map(
+          ((stage, work)) =>
+            {
+              family: family.name,
+              stage,
+              points: [(n, work)],
+            },
+          works,
+        )
+      | [_, ..._] =>
+        List.map(
+          row =>
+            {
+              ...row,
+              points: row.points @ [(n, List.assoc(row.stage, works))],
+            },
+          rows,
+        )
+      };
+    climb(family, 2 * n, rows);
+  };
+
+let fitted = (row: row): option(float) =>
+  exponent(List.map(snd, row.points));
+
+let show_exponent = (k: option(float)): string =>
+  switch (k) {
+  | Some(k) => Printf.sprintf("n^%.2f", k)
+  | None => "(too few sizes to fit)"
+  };
+
+let show_points = (row: row): string => {
+  let rec go = previous =>
+    fun
+    | [] => []
+    | [(n, work), ...rest] => [
+        Printf.sprintf(
+          "      n = %-4d %12d%s",
+          n,
+          work,
+          switch (previous) {
+          | None => ""
+          | Some(p) =>
+            Printf.sprintf("  x%.1f", float_of_int(work) /. float_of_int(p))
+          },
+        ),
+        ...go(Some(work), rest),
+      ];
+  String.concat("\n", go(None, row.points));
+};
+
+/* What is wrong with a row, if anything. */
+let problem = (row: row): option(string) => {
+  let limit = limit(row.family, row.stage);
+  let k = fitted(row);
+  /* A row with no fit belongs to a family another stage stopped early. */
+  let over =
+    runaway(row) || Option.fold(~none=false, ~some=k => k > limit, k);
+  /* What the row's entry in `known` holds it to and what it needs, if that
+     makes it stale. */
+  let stale = {
+    open Util.OptUtil.Syntax;
+    let* held = known_exponent(row.family, row.stage);
+    let* k = k;
+    let needed = needed(~expected=expected(row.stage), ~held, k);
+    needed < held ? Some((held, needed)) : None;
+  };
+  let report = (what: string, advice: string) =>
+    Some(
+      Printf.sprintf(
+        "  %s, %s: %s\n%s\n      %s\n",
+        row.family,
+        stage_name(row.stage),
+        what,
+        show_points(row),
+        advice,
+      ),
+    );
+  if (over) {
+    report(
+      runaway(row)
+        ? Printf.sprintf(
+            "stopped early: work grew like %s over the last doubling, and its limit is n^%.2f",
+            show_exponent(last_doubling(row)),
+            limit,
+          )
+        : Printf.sprintf(
+            "work grows like %s, over its limit of n^%.2f",
+            show_exponent(k),
+            limit,
+          ),
+      "Doubling the program should not multiply the work by this much.",
+    );
+  } else {
+    switch (stale) {
+    | None => None
+    | Some((held, needed)) =>
+      report(
+        Printf.sprintf(
+          "work now grows like %s, about a whole power or more below the n^%g it is held to",
+          show_exponent(k),
+          held,
+        ),
+        "An improvement: "
+        ++ (
+          needed <= expected(row.stage)
+            ? "delete its entry from"
+            : Printf.sprintf("hold it to %g instead in", needed)
+        )
+        ++ " `known` in bench/scaling/scaling.re.",
+      )
+    };
+  };
+};
+
+/* Checks the check: if V8 stopped counting loops, say, every stage would
+   look cheap and nothing would ever fail; and a stale entry would go unseen if
+   its rule were wrong. */
+let self_test = () => {
+  let fit = (work: int => unit) =>
+    exponent(
+      List.map(
+        n => {
+          skip_uncounted();
+          snd(count(() => work(n)));
+        },
+        [64, 128, 256],
+      ),
+    );
+  let linear = n =>
+    for (_ in 1 to n) {
+      ignore(Sys.opaque_identity(n));
+    };
+  let quadratic = n =>
+    for (_ in 1 to n) {
+      linear(n);
+    };
+  let near = (k, fit) =>
+    Option.fold(~none=false, ~some=fit => Float.abs(fit -. k) < 0.1, fit);
+  let (one, two) = (fit(linear), fit(quadratic));
+  if (!near(1., one) || !near(2., two)) {
+    Printf.eprintf(
+      "scaling: the work counter is broken: a loop to n fits as %s, two nested as %s\n",
+      show_exponent(one),
+      show_exponent(two),
+    );
+    exit(2);
+  };
+  /* The rule for stale entries: held to, fitted, needed. */
+  List.iter(
+    ((held, k, want)) => {
+      let got = needed(~expected=1., ~held, k);
+      if (Float.abs(got -. want) > 0.01) {
+        Printf.eprintf(
+          "scaling: an entry held to %g whose stage fits as %g should need %g, not %g\n",
+          held,
+          k,
+          want,
+          got,
+        );
+        exit(2);
+      };
+    },
+    [
+      /* as slow as ever, or not a whole power better */
+      (2., 1.5, 2.),
+      (3., 2.6, 3.),
+      (3.6, 3.56, 3.6),
+      /* one power better, but still growing too fast */
+      (3., 2.2, 2.),
+      (3.6, 2.7, 2.6),
+      /* fixed, from one power up and from two */
+      (2., 1.2, 1.),
+      (3., 1., 1.),
+    ],
+  );
+};
+
+let check = (~verbose: bool, name: string) => {
+  let family =
+    switch (List.find_opt((f: Families.t) => f.name == name, Families.all)) {
+    | Some(family) => family
+    | None =>
+      Printf.eprintf("scaling: no family named \"%s\"\n", name);
+      exit(2);
+    };
+  /* What the pipeline sets up on first use (the builtins' context, say)
+     should not count towards the smallest size. */
+  ignore(measure(family, 2));
+  let rows = climb(family, smallest(family), []);
+  if (verbose) {
+    List.iter(
+      row =>
+        Printf.printf(
+          "  %s, %s: %s (limit n^%.2f)\n%s\n",
+          row.family,
+          stage_name(row.stage),
+          show_exponent(fitted(row)),
+          limit(row.family, row.stage),
+          show_points(row),
+        ),
+      rows,
+    );
+  };
+  switch (List.filter_map(problem, rows)) {
+  | [] => ()
+  | [_, ..._] as problems =>
+    print_string(String.concat("", problems));
+    exit(1);
+  };
+};
+
+let () =
+  switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--list"] =>
+    self_test();
+    List.iter((f: Families.t) => print_endline(f.name), Families.all);
+  | ["--verbose", name] => check(~verbose=true, name)
+  | [name] => check(~verbose=false, name)
+  | []
+  | [_, _, ..._] =>
+    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    exit(2);
+  };

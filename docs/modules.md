@@ -41,6 +41,10 @@ name, the last binding is exported (`{ let x = 1; let x = 2 }.x` is `2`); a
 type member declared twice is exported once, and members defined between the
 two declarations see the earlier definition inlined.
 
+A type member may take parameters, `type Box(a) = (a, a)`: the member is the
+type function, used as `M.Box(Int)` outside the module
+(`docs/parameterized-types.md`).
+
 ### Signatures
 
 ```
@@ -164,31 +168,38 @@ holes and malformed items.
   earlier module member (`module P : S; let x : P.T`). The parser and
   `MakeTerm` produce only open signatures.
 - **Closed** is the reading statics works with. Each item's type is written
-  in terms of the context outside the signature, so the items are
-  independent of one another and of their order, and a member's name binds
-  nothing in its siblings. `ClosedSig.t` is abstract: building one asserts
-  that of its items.
+  in terms of the context outside the signature, except that it refers to an
+  earlier member by where it is, a `TypeMember` leaf (`Grammar.member_ref`):
+  how many signatures out the member's signature is, 0 for the item's own,
+  and the path to the member in it (`T`, or `I.T` through a sub-module). A
+  leaf is not a variable: no `Var` in a closed signature means a sibling, so
+  no substitution can capture one. `Typ.sig_members` reads the members
+  independently, each leaf replaced by its member's definition, or, with
+  `~self`, by the path to the member from the module `self` names.
+  `ClosedSig.t` is abstract: building one asserts that of its items.
 
-`Typ.close` closes a type where statics reads it from the syntax (an
+`TypeDecl.close` closes a type where statics reads it from the syntax (an
 annotation's `Info.typ.ty`, alias definitions, type arguments, module
-ascriptions). It substitutes earlier type members into later items, resolves
-paths rooted at earlier module members, and expands an outer alias named
-like a sibling type member. A type member's definition is read by
-`Typ.alias_def`, as a `type` alias's and a module's `type` item's are:
-closed with its own name abstract, then made recursive if it mentions
-itself. `Typ.sig_item_scopes` gives each written item the context it is
-read in, so closing and the cursor inspector's walk over the written items
-agree. Closing a closed signature closes each member alone, never
-re-reading it as mentioning a sibling. `utyp_to_info_map` builds each
-node's closed type from its children's, so a type is closed once, where it
-is read.
+ascriptions). The context a later item is read in binds each earlier member
+as a declaration of the program is bound, by its site, and closing replaces
+those names by leaves, so no context entry holds a leaf. A type member's
+definition is read by `TypeDecl.resolve`, as a `type` alias's and a module's
+`type` item's are: with its own name and its parameters abstract, then made
+recursive if it mentions itself. `TypeDecl.sig_item_scopes` gives each
+written item the context it is read in, so closing and the cursor
+inspector's walk over the written items agree. Closing a closed signature
+closes each member alone, never re-reading it as mentioning a sibling.
+`utyp_to_info_map` builds each node's closed type from its children's, so a
+type is closed once, where it is read.
 
 `Sig.closed` gives the items of a closed signature and raises
 `Sig.OpenSignature` on an open one. Every operation that reads a member's
-type (`has_fun`, `free_vars`, `count_unknowns`, `subst`, `normalize`,
-`meet`, `equal_up_to_aliases`, `fun_in`, `as_sig`, `path_sig`, path
-normalization and runtime sealing) goes through it, so an open signature
-reaching one is a bug in where the type was read, not a user error.
+type (`meet`, `equal_up_to_aliases`, `fun_in`, `as_sig`,
+`path_sig`, path normalization and runtime sealing) reads it through
+`Typ.sig_members` or `Typ.resolved_items`, which go through `Sig.closed`, so
+an open signature reaching one is a bug in where the type was read, not a
+user error. Structural walks (`free_vars`, `count_unknowns`, `subst`,
+`normalize`, closing) leave a leaf alone.
 `Sig.items` gives the items in either reading, for syntactic walks:
 printing, id collection, counting.
 
@@ -201,8 +212,12 @@ printing, id collection, counting.
   that name was bound later; a value counts only if its type is a
   signature. `weak_head_normalize` uses it for `ProdProjection`, falling
   back to the labeled-tuple projection.
-- A closed signature prints its members as they are: a written
-  `{ type T = Int; let x : T }` displays as `{ type T = Int; let x : Int }`.
+- A closed signature prints its members as they are, a leaf as its name: a
+  written `{ type T = Int; let x : T }` displays as written, and so does a
+  module's synthesized signature, `{ type T = Int; let x = 1 : T }` having
+  type `{ type T = Int; let x : T }`. A member before the body's last
+  declaration of a type name has that name expanded, since the signature's
+  member is the later declaration.
 
 ### Statics
 
@@ -211,9 +226,7 @@ The `Module(items)` case in `Statics.re` checks the body item by item. A
 `let_finish`, so recursion detection, pattern checking and exhaustiveness
 are the `let`'s; its marks (an inexhaustive pattern) land on the item.
 When the module is analyzed against a signature,
-`ModuleHelpers.expected_members` reads the signature's members in the
-body's context (an outer alias named like a type the body declares is
-expanded), and `ModuleHelpers.expected_pat_type` assembles from them the
+its members are read on their own, and `ModuleHelpers.expected_pat_type` assembles from them the
 expectation on each binder pattern with the names it holds to it: a
 component the signature says nothing about is left to synthesis, and where
 two expectations on one component cannot be met together the later names
@@ -228,7 +241,9 @@ After checking:
   the signature on its item takes the signature's type where the two
   disagree (the disagreement having been reported there); any other member
   keeps its own, so the module-level meet reports it. The exported
-  signature is closed: the body's own type names are expanded in it.
+  signature is closed (`ModuleHelpers.exported_type`): a type or module of the
+  body that is a member is referred to by where it is, and one a later item
+  shadows is spelled out.
 - A `type T = ...` item whose definition is inconsistent with the signature's
   is marked on the definition (`Mark.ModuleTypeMemberMismatch`). This uses
   `Typ.is_consistent`, as ordinary type checking does, including alias
@@ -244,10 +259,20 @@ After checking:
   the module.
 
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
-elaborates to that `Let`. `Dot(e, x)` on a signature-typed `e` is module
+elaborates to that `Let`. Where a value binder's scope ends (a `let` body, a
+function's domain and codomain, a `case` arm), `Typ.leave_scope` reads a
+type path rooted at a module it binds as what the path denotes in the scope, so a
+path never outlives its root: `module M = { type T = Int } in let y : M.T =
+1 in y` has type `Int`. `Typ.meet` reduces a path on one side when the other
+is an abstract type variable, so `m.T` with `type T = a` meets `a`. `Dot(e, x)` on a signature-typed `e` is module
 member access, decided once from `e`'s type and sharing nothing with tuple
-projection after that: the label `x` is the member, at the member's type;
-a member the signature lacks is reported on the label
+projection after that: the label `x` is the member, at the member's type.
+When `e` is a module path (a module variable, the newest binding of its
+name, or a member of one, `M.P`), the members are read through it, so a
+member declared with a type member's name is typed by the path:
+`module M = { type T = Bool; let x : T = true } in M.x` has type `M.T`,
+which means `Bool`. Any other `e` has its members spelled out. A member
+the signature lacks is reported on the label
 (`ModuleMemberNotFound`, or `ModuleMemberIsType` when `x` names a type
 member) while the dot carries the same as a message, the way `M.Fake` in a
 type reports on `Fake` (`ModuleTypeMemberNotFound`). A hole item in the
@@ -329,9 +354,10 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/term/ClosedSig.re`, `.rei` | Closed signature items, abstract                                  |
 | `src/language/term/Mod.re`              | Mod term utilities and evaluated-binding helpers                   |
 | `src/language/term/MPat.re`             | MPat term utilities                                                |
-| `src/language/term/Typ.re`              | `close`, `sig_item_scopes`, `alias_def`, `extend_ctx`, Sig meet and normalization, `path_sig`, `fun_in` |
+| `src/language/term/Typ.re`              | `resolved_items`, `to_member_refs`, Sig meet and normalization, `path_sig`, `leave_scope`, `fun_in` |
+| `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
-| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_members`, `expected_pat_type`), `sealed`, missing and extra members, module references in written types |
+| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
 | `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |

@@ -24,7 +24,18 @@ let right_associative = (level: t) => {
 
 let max: t = 0;
 
+// `M.T` qualified access (and expression-level `m.x` field access)
+// must bind tighter than the type-level postfix application `T(Int)`,
+// so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`.
+let dot = 10 |> left_associative;
+
 // ========== TYPES ==========
+/* A type path (`m.T`) binds tighter than every other type operator, as
+   the Menhir grammar's DOT does, so `m.T -> m.T` is a function type
+   between two paths. Not the expression `dot`, which is looser than all
+   of these. */
+let type_dot = 10 |> left_associative;
+// _____.T
 let type_sum_ap = 11;
 // _____ (Int)
 // + T1 + _____
@@ -42,14 +53,13 @@ let type_binder = 15;
 // ======= EXPRESSIONS =======
 
 // $_____
-let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____
-let asc = 24 |> left_associative;
-// _____ : T
 // - _____
-let neg = 25;
+let neg = 24;
+let asc = 25 |> left_associative;
+// _____ : T
 // _____ ** 2
 let power = 26 |> right_associative;
 // 2 ** _____

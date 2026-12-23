@@ -25,9 +25,17 @@ type var_entry = {
 };
 
 type tvar_entry = {
+  /* What statics calls the variable, by the site that binds it: no other in
+     scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). A program's binder has
+     the name written; one in a term that elaboration made has the name
+     statics gave it, or a renaming. */
+  in_term: TyVar.t,
   id: Id.t,
   kind,
+  typ_kind: TypKind.t,
 };
 
 [@deriving (sexp, yojson)]
@@ -55,8 +63,12 @@ let empty_post_elaboration: t;
 /* Bind names already resolved to their sites by Typ.bind_tvar/bind_var. */
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
-let extend_alias: (t, TyVar.t, Id.t, TermBase.Typ.t) => t;
-let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
+let extend_alias:
+  (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
+/* ctx extended with the constructors of alias NAME, whose parameters (one
+   list per curried group) quantify each constructor's schema. */
+let add_ctrs_with_params:
+  (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 
 /* Index the builtin entries, the tail every statics ctx ends in, so a
@@ -118,6 +130,16 @@ let questions: reads => list(question);
 let use_mode: t => option(Operators.mode);
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Id.t);
+/* The kind of the type variable or alias NAME (`Type`, or an arrow kind
+   for a type function). */
+let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
+/* The type variable that [x], a name in the term being read, refers to: the
+   innermost whose binder has that name in the term, under the name statics
+   gave it. None when no binder in scope has. */
+let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
+/* The same for the root of a path (`x` in `x.T`), which may be a value: the
+   newest of either. */
+let lookup_root_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;
@@ -144,13 +166,17 @@ let newest_tvar_or_var:
     ],
   );
 
-/* What a type variable, or a path's root, refers to where ctx is in scope:
-   as written, the newest binding of its name; else itself. */
-let lookup_written: (t, TyVar.t) => option(TyVar.t);
-let lookup_root: (t, TyVar.t) => option(TyVar.t);
+/* The newest type, or type or value, written so, by the name it is bound as:
+   what the name means to a reader of the program there. */
+let newest_type_written: (t, string) => option(TyVar.t);
+let newest_type_or_value_written: (t, string) => option(TyVar.t);
+/* Every constructor entry named NAME, innermost first, for callers that
+   disambiguate same-named constructors by the analysis type. */
+let lookup_ctrs: (t, string) => list(var_entry);
+/* The leftmost alias name of a constructor's result type, through
+   `poly`, arrow results, type applications and parentheses. */
+let result_head_name_of: TermBase.Typ.t => option(TyVar.t);
 
-/* The next level for opening a type binder in this context. */
-let open_level: t => int;
 let get_id: entry => Id.t;
 let get_var_entries: t => list(var_entry);
 let binding_of: (t, Var.t) => Binding.t;

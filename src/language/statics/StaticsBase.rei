@@ -10,6 +10,10 @@ module Map: {
   let warning_ids: t => list(Id.t);
   let refs_in: (t, Id.t) => Binding.s;
   let bound_in: (t, Id.t) => Binding.s;
+  /* Where the name INFO refers to is bound: Info.get_binding_site, or for
+     the label of a qualified type access `M.T`, the alias declaration in
+     the module, found through the map. */
+  let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
   let var_highlight_ids: (t, Info.t) => list(Id.t);
   let parent_ci_of: (t, Id.t) => option(Info.t);
@@ -35,15 +39,21 @@ let map_m2:
   (list('c), Map.t);
 let syn: Typ.t;
 let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let ana_skip_explicit_nonlabel: Typ.t => Typ.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 let syn_ana_ok_common: (Ctx.t, Typ.t, Typ.t) => Message.ok_common;
-let expectation_mismatch_mark: (Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+let expectation_mismatch_mark:
+  (~written_size: int=?, Ctx.t, Typ.t, Typ.t) => option(Mark.t);
+let mark_misfit_ascription:
+  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
@@ -104,6 +114,7 @@ module type ExpressionStatics = {
       ~dot_labels: list(string)=?,
       ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

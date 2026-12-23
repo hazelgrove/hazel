@@ -151,19 +151,42 @@ let op_lexeme = (ann: IdTagged.IdTag.t): option(string) =>
 /* Insertion-time sort context is unrecorded, so approximate: host
    sort, then Exp, then the undefined-token fallbacks. Residual sort
    drift is absorbed by equiv_mod_grout(~mold_sorts=false). */
-let op_tile_with =
-    (~shape_filter, ~fallback: (Form.t, Sort.t), id, sort, op): Piece.t => {
+let op_form_with =
+    (~shape_filter, ~fallback: (Form.t, Sort.t), sort, op): (Form.t, Sort.t) => {
   let cands =
     Form.base_candidates([op])
     |> List.filter(~f=((_, m): (Form.t, Mold.t)) => shape_filter(m));
   let at_sort = srt =>
     List.filter(~f=((_, m): (Form.t, Mold.t)) => m.out == srt, cands);
-  let (form, sort) =
-    switch (at_sort(sort), at_sort(Sort.Exp)) {
-    | ([(f, m), ..._], _)
-    | ([], [(f, m), ..._]) => (f, m.out)
-    | ([], []) => fallback
-    };
+  switch (at_sort(sort), at_sort(Sort.Exp)) {
+  | ([(f, m), ..._], _)
+  | ([], [(f, m), ..._]) => (f, m.out)
+  | ([], []) => fallback
+  };
+};
+
+let op_form = (sort, op): (Form.t, Sort.t) =>
+  op_form_with(
+    ~shape_filter=Mold.is_infix_op,
+    ~fallback=
+      Form.is_infix_delimiter_op_prefix(op)
+        ? (Form.TokInfix(op), sort) : (Form.Tok(op), Sort.Any),
+    sort,
+    op,
+  );
+
+/* Stranded prefix op (the unary - of `? : - ?` on the typ side) */
+let pre_op_form = (sort, op): (Form.t, Sort.t) =>
+  op_form_with(
+    ~shape_filter=Mold.is_prefix_op,
+    /* no (form, sort) spells a fallback PREFIX mold; Tok at Any is
+       the unmolded stand-in */
+    ~fallback=(Form.Tok(op), Sort.Any),
+    sort,
+    op,
+  );
+
+let op_tile_of = (id, (form, sort): (Form.t, Sort.t)): Piece.t =>
   Tile({
     id,
     form,
@@ -171,30 +194,40 @@ let op_tile_with =
     shards: [0],
     children: [],
   });
-};
 
-let op_tile = (id, sort, op): Piece.t =>
-  op_tile_with(
-    ~shape_filter=Mold.is_infix_op,
-    ~fallback=
-      Form.is_infix_delimiter_op_prefix(op)
-        ? (Form.TokInfix(op), sort) : (Form.Tok(op), Sort.Any),
-    id,
-    sort,
-    op,
-  );
+let op_tile = (id, sort, op): Piece.t => op_tile_of(id, op_form(sort, op));
 
-/* Stranded prefix op (the unary - of `? : - ?` on the typ side) */
 let pre_op_tile = (id, sort, op): Piece.t =>
-  op_tile_with(
-    ~shape_filter=Mold.is_prefix_op,
-    /* no (form, sort) spells a fallback PREFIX mold; Tok at Any is
-       the unmolded stand-in */
-    ~fallback=(Form.Tok(op), Sort.Any),
-    id,
-    sort,
-    op,
-  );
+  op_tile_of(id, pre_op_form(sort, op));
+
+/* The precedence at which the i-th operand of a MultiHole is
+   parenthesized: that of the operator printed next to it. A hole
+   carrying an operator lexeme (an unknown infix op, or a defined or
+   prefix op stranded at a foreign sort; see any_to_pretty) prints with
+   that op's tile, so its operands bind at the tile mold's nibs; every
+   other hole prints concave grout (`⧖`) between its operands. */
+let hole_operand_precedence =
+    (ann: IdTagged.IdTag.t, sort: Sort.t, xs: list('a))
+    : (int => Precedence.t) => {
+  /* Atoms sit at Precedence.max and never need parens, so an op molded
+     there (an unknown op, Form.unmolded_mold) or with no operand slot (a
+     fallback mold) wraps every compound operand but no atom */
+  let nib_precedence = (nib: Nib.t): Precedence.t =>
+    switch (nib.shape) {
+    | Concave(p) => Int.max(p, Precedence.max + 1)
+    | Convex => Precedence.max + 1
+    };
+  let nibs = ((form, sort)) => Form.mold_of(form, sort).nibs;
+  switch (op_lexeme(ann), xs) {
+  | (Some(op), [_]) =>
+    let (_, r) = nibs(pre_op_form(sort, op));
+    (_ => nib_precedence(r));
+  | (Some(op), [_, _]) =>
+    let (l, r) = nibs(op_form(sort, op));
+    (i => nib_precedence(i == 0 ? l : r));
+  | _ => (_ => Precedence.concave_grout)
+  };
+};
 
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
@@ -332,14 +365,17 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
+  | TypeMember(_)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
   | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
+  | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
+  | TypParamAp(_) => Precedence.type_sum_ap
+  | TypTuple(_) => Precedence.comma
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
@@ -360,6 +396,7 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Sum(_) => Precedence.min
   | Rec(_, _) => Precedence.let_
   | Poly(_, _) => Precedence.let_
+  | TypAbs(_, _) => Precedence.let_
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
   | Unknown(Hole(MultiHole(_))) => Precedence.min
@@ -450,6 +487,28 @@ let paren_typ_assoc_at =
   | Defensive =>
     external_precedence_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
+  };
+
+let paren_any_at =
+    (
+      ~parenthesization: Settings.parenthesization,
+      internal_precedence: Precedence.t,
+      any: Any.t,
+    )
+    : Any.t =>
+  switch (any) {
+  | Exp(e) => Exp(paren_at(~parenthesization, internal_precedence, e))
+  | Pat(p) => Pat(paren_pat_at(~parenthesization, internal_precedence, p))
+  | Typ(t) => Typ(paren_typ_at(~parenthesization, internal_precedence, t))
+  /* Sorts this pass keeps no precedence table for (external_precedence
+     covers only Exp, Pat and Typ), so their operands are left as is */
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Any(_) => any
   };
 
 let rec parenthesize =
@@ -732,13 +791,11 @@ let rec parenthesize =
     |> rewrap
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_hole_items(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        hole_operand_precedence(exp.annotation, Sort.Exp, xs),
         xs,
       ),
     )
@@ -840,13 +897,11 @@ and parenthesize_pat =
     |> rewrap
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_hole_items(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        hole_operand_precedence(pat.annotation, Sort.Pat, xs),
         xs,
       ),
     )
@@ -879,6 +934,7 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
+  | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
   | Unknown(Internal)
@@ -933,15 +989,17 @@ and parenthesize_typ =
     TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
     |> rewrap
   | ProdProjection(t1, t2) =>
+    /* Left-associative: `a.b.T` is `(a.b).T`, so the path on the left
+       needs no parentheses. */
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.dot),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.dot),
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_dot),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_dot),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.plus),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.plus),
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.ap),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.ap),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -968,6 +1026,42 @@ and parenthesize_typ =
       parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
     )
     |> rewrap
+  | TypAbs(tp, t) =>
+    TypAbs(
+      tp,
+      parenthesize_typ(t) |> paren_typ_assoc_at(Precedence.type_binder),
+    )
+    |> rewrap
+  | TypParamAp(t1, t2) =>
+    /* `T(_)` provides the argument's parens, except that a single tuple
+       argument keeps its own: `T((a, b))`, as `T(a, b)` is a two-argument
+       application. */
+    let tuple_arg = Option.is_some(Typ.tuple_elements(t2));
+    let t2 =
+      parenthesize_typ(~already_paren=true, t2)
+      |> paren_typ_at(Precedence.min);
+    TypParamAp(
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_sum_ap),
+      tuple_arg ? Parens(t2) |> Typ.fresh : t2,
+    )
+    |> rewrap;
+  | TypTuple(ts) =>
+    /* A tuple of one label is written bare, `T(a=Int, b)`: it reads as that
+       tuple without parentheses of its own (MakeTerm.typ_args). */
+    TypTuple(
+      List.map(
+        ~f=
+          t =>
+            switch (Typ.term_of(Typ.entry_of_arg(t))) {
+            | TupLabel(_) => parenthesize_typ(~already_paren=true, t)
+            /* Precedence decides for every type that is no entry, as in a
+               tuple. */
+            | _ => parenthesize_typ(t) |> paren_typ_at(Precedence.comma)
+            },
+        ts,
+      ),
+    )
+    |> rewrap
   | Sum(ts) =>
     /* A payload is printed as its constructor's argument, in the
        application's parentheses */
@@ -981,17 +1075,21 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
+  /* The `?` in place of an ill-kinded type (Typ.ill_kinded) prints as the
+     `?` it is, and not as the type it holds. A stranded prefix op is a
+     multihole of the same shape, which has the op for a lexeme. */
+  | Unknown(Hole(MultiHole([Typ(_)])))
+      when Option.is_none(op_lexeme(typ.annotation)) =>
+    Unknown(Internal) |> rewrap
   | Unknown(Hole(MultiHole(xs))) =>
     Unknown(
       Hole(
         MultiHole(
-          List.map(
-            ~f=
-              parenthesize_any(
-                ~parenthesization,
-                ~show_ascriptions,
-                ~show_filters,
-              ),
+          parenthesize_hole_items(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+            hole_operand_precedence(typ.annotation, Sort.Typ, xs),
             xs,
           ),
         ),
@@ -1023,19 +1121,20 @@ and parenthesize_tpat =
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
+  | Param(_)
+  | Tuple(_)
+  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
   // Other forms
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_hole_items(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        _ => Precedence.concave_grout,
         xs,
       ),
     )
@@ -1083,13 +1182,11 @@ and parenthesize_rul =
     |> rewrap
   | MultiHole(xs) =>
     MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
+      parenthesize_hole_items(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        _ => Precedence.concave_grout,
         xs,
       ),
     )
@@ -1152,6 +1249,26 @@ and parenthesize_mod =
   | ModVal(x, e) => ModVal(x, definition(e)) |> rewrap
   };
 }
+
+/* A MultiHole's items are the operands of the operator it prints
+   between them (concave grout, the `⧖` marker, or the operator lexeme it
+   carries; see hole_operand_precedence), so each is parenthesized like
+   the operand of a binary operator at that precedence. Otherwise e.g.
+   the parens of `(if a then b else c) ⧖ d` are dropped and the text
+   reparses with the hole inside the else branch (#2953). */
+and parenthesize_hole_items =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      operand_precedence: int => Precedence.t,
+      xs: list(Any.t),
+    )
+    : list(Any.t) =>
+  List.mapi(xs, ~f=(i, x) =>
+    parenthesize_any(~parenthesization, ~show_ascriptions, ~show_filters, x)
+    |> paren_any_at(~parenthesization, operand_precedence(i))
+  )
 and parenthesize_any =
     (
       ~parenthesization: Settings.parenthesization,
@@ -1228,65 +1345,7 @@ and parenthesize_any =
   | Any(_) => any
   };
 
-let should_add_space = (s1, s2) =>
-  switch () {
-  | _ when String.is_suffix(s1, ~suffix="(") => false
-  | _ when String.is_suffix(s1, ~suffix="[") => false
-  | _ when String.is_prefix(s2, ~prefix=")") => false
-  | _ when String.is_prefix(s2, ~prefix="]") => false
-  | _ when String.is_prefix(s2, ~prefix=",") => false
-  | _ when String.is_prefix(s2, ~prefix=";") => false
-  | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
-    /* After `:`, an operator character would lex into the same token (`:+`);
-       `$` also needs the gap. */
-    String.is_prefix(s2, ~prefix="$")
-    || Token.begins_with_potential_operator(s2)
-  | _ when String.is_suffix(s1, ~suffix=" ") => false
-  | _ when String.is_prefix(s2, ~prefix=" ") => false
-  | _ when String.is_suffix(s1, ~suffix="\n") => false
-  | _ when String.is_prefix(s2, ~prefix="\n") => false
-  | _
-      when
-        String.is_suffix(s1, ~suffix="PROJECTOR")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        String.is_suffix(s1, ~suffix=")")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        Token.is_potential_operand(s1)
-        && !Token.is_keyword(s1)
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
-  | _
-      when
-        String.equal(s1, ".")
-        && (
-          Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
-        ) =>
-    false
-  | _
-      when
-        String.equal(s2, ".")
-        && (
-          Token.is_quoted_label(s1)
-          || Token.is_var(s1)
-          || Token.is_ctr(s1)
-          || String.is_suffix(s1, ~suffix=")")
-          /* a module or signature literal projected: `{ let x = 1 }.x` */
-          || String.is_suffix(s1, ~suffix="}")
-        ) =>
-    false
-  | _ => true
-  };
+let should_add_space = Token.should_add_space;
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);
@@ -1361,7 +1420,12 @@ let mk_form =
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => {
-          let lspace = should_add_space(l, child |> Segment.first_string);
+          let lspace =
+            should_add_space(
+              ~left_sort=sort,
+              l,
+              child |> Segment.first_string,
+            );
           let rspace = should_add_space(child |> Segment.last_string, r);
           (lspace ? [Secondary(mk_space(Id.mk()))] : [])
           @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
@@ -3092,6 +3156,14 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, seg);
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
+  /* A sibling member reads as its path in the signature. */
+  | TypeMember(r) =>
+    go(
+      IdTagged.fast_copy(
+        Typ.rep_id(typ),
+        Typ.member_as_written(r) |> Typ.replace_temp,
+      ),
+    )
   | Atom(a) =>
     wrap(
       typ,
@@ -3233,6 +3305,34 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ t1 = go(t1)
     and+ t2 = go(t2);
     wrap(typ, t1 @ [mk_form(TypeArrow, id, [])] @ t2);
+  | TypAbs(tp, t) =>
+    let id = typ |> Typ.rep_id;
+    let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
+    and+ t = go(t);
+    wrap(typ, [mk_form(TypAbs, id, [tp])] @ t);
+  | TypParamAp(t1, t2) =>
+    let id = typ |> Typ.rep_id;
+    let+ t1 = go(t1)
+    and+ t2 = go(t2);
+    wrap(typ, t1 @ [mk_form(Ap, id, [t2])]);
+  | TypTuple([]) => wrap(typ, [])
+  | TypTuple([t, ...ts]) =>
+    /* The bare argument list of `T(a, b)`: its parens are the enclosing
+       application's. */
+    let+ t = go(t)
+    and+ ts = ts |> List.map(~f=go) |> all;
+    wrap(
+      typ,
+      t
+      @ List.concat(
+          List.map2_exn(
+            IdTagged.ids(typ) |> PadIds.pad_ids(List.length(ts)),
+            ts,
+            ~f=(id, t) =>
+            [mk_form(Comma, id, [])] @ t
+          ),
+        ),
+    );
   | Sum([]) =>
     wrap(
       typ,
@@ -3348,6 +3448,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
 and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
+  let (@) = concat_segment(~secondary=settings.secondary);
   switch (tpat |> IdTagged.term_of) {
   | Invalid(t) =>
     wrap(tpat, invalid_to_pretty(tpat |> TPat.rep_id, Sort.TPat, t))
@@ -3365,6 +3466,19 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
         ])
       };
     wrap(tpat, seg);
+  | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>
+    /* Stranded prefix op (see MakeTerm's Pre captures) */
+    let op = Option.value_exn(op_lexeme(tpat.annotation));
+    let+ x = any_to_pretty(~settings, x);
+    wrap(tpat, [pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), ...x]);
+  | MultiHole([l, r]) when Option.is_some(op_lexeme(tpat.annotation)) =>
+    /* Unknown infix operator in type-pattern position (see MakeTerm's
+       tpat Bin fallthrough) */
+    let op = Option.value_exn(op_lexeme(tpat.annotation));
+    let id = tpat |> TPat.rep_id;
+    let+ l = any_to_pretty(~settings, l)
+    and+ r = any_to_pretty(~settings, r);
+    wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
   | MultiHole(xs) =>
     let+ xs = xs |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
     /* Use IDs from the term for grout pieces, like Tuple uses for commas.
@@ -3394,6 +3508,59 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       tpat,
       text_to_pretty(tpat |> TPat.rep_id, Sort.TPat, TyVar.written(v)),
     )
+  | Param(head, params) =>
+    let app_id = tpat |> TPat.rep_id;
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ head = tpat_to_pretty(~settings: Settings.t, head)
+    and+ params =
+      params |> List.map(~f=tpat_to_pretty(~settings: Settings.t)) |> all;
+    let params =
+      switch (params) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(
+              /* the first id is the application's (`app_id`) */
+              (
+                switch (IdTagged.ids(tpat)) {
+                | [_, ...comma_ids] => comma_ids
+                | [] => []
+                }
+              )
+              |> PadIds.pad_ids(List.length(rest)),
+              rest,
+              ~f=(comma_id, param) =>
+              [mk_form(Comma, comma_id, [])] @ param
+            ),
+          )
+      };
+    wrap(tpat, head @ [mk_form(Ap, app_id, [params])]);
+  | Tuple(tps) =>
+    /* a binder list `a, b, c` */
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ tps =
+      tps |> List.map(~f=tpat_to_pretty(~settings: Settings.t)) |> all;
+    let seg =
+      switch (tps) {
+      | [] => []
+      | [first, ...rest] =>
+        first
+        @ List.concat(
+            List.map2_exn(
+              IdTagged.ids(tpat) |> PadIds.pad_ids(List.length(rest)),
+              rest,
+              ~f=(comma_id, tp) =>
+              [mk_form(Comma, comma_id, [])] @ tp
+            ),
+          )
+      };
+    wrap(tpat, seg);
+  | Parens(inner) =>
+    let id = tpat |> TPat.rep_id;
+    let mk_form = mk_form(~secondary=settings.secondary, ~sort=Sort.TPat);
+    let+ inner = tpat_to_pretty(~settings: Settings.t, inner);
+    wrap(tpat, [mk_form(Parens, id, [inner])]);
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
@@ -3583,7 +3750,7 @@ and label_to_pretty =
     | None =>
       if (label_only_position) {
         switch (label_format) {
-        | QuoteWhenNecessary => Token.quote_label_when_necessary(label)
+        | QuoteWhenNecessary => Token.quote_label_when_necessary(~sort, label)
         | AlwaysQuote => Token.label_quote(label)
         };
       } else {

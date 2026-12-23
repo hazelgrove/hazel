@@ -12,6 +12,18 @@ type deferral_position_t =
   | InAp
   | OutsideAp;
 
+/* A reference from an item of a closed signature to a member of a signature
+   around it, by where the member is: at [path] in the signature [up]
+   signatures out, 0 being the item's own. For the item of `y` in
+   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
+   `this.T` and `this.I.U`. A member is known by its label, so it means the
+   same in every copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  path: list(string),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type any_t('a) =
   | Exp(exp_t('a))
@@ -103,6 +115,13 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
+  | TypAbs(tpat_t('a), typ_t('a))
+  | TypParamAp(typ_t('a), typ_t('a))
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
+  | TypTuple(list(typ_t('a)))
   | Sum(ConstructorMap.t(typ_t('a)))
   | Prod(list(typ_t('a)))
   | ExplicitNonlabel
@@ -116,9 +135,12 @@ and typ_term('a) =
   | ProdProjection(typ_t('a), typ_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(signature('a))
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
-   may mention an earlier type member), or closed (Typ.close). */
+   may mention an earlier type member), or closed (TypeDecl.close). */
 and signature('a) =
   | Open(list(sig_t('a)))
   | Closed(ClosedSig.t(sig_t('a)))
@@ -127,6 +149,10 @@ and tpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
+  | Param(tpat_t('a), list(tpat_t('a)))
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
+  | Tuple(list(tpat_t('a)))
+  | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -372,6 +398,12 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | List(t) => List(map_typ_annotation(f, t))
       | Arrow(t1, t2) =>
         Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypAbs(tp, t) =>
+        TypAbs(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | TypParamAp(t1, t2) =>
+        TypParamAp(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypTuple(ts) =>
+        TypTuple(List.map(~f=x => map_typ_annotation(f, x), ts))
       | Parens(t) => Parens(map_typ_annotation(f, t))
       | Projector(data, t) => Projector(data, map_typ_annotation(f, t))
       | Rec(tp, t) =>
@@ -394,6 +426,7 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
         Sig(Open(List.map(~f=map_sig_annotation(f), items)))
       | Sig(Closed(items)) =>
         Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
+      | TypeMember(name) => TypeMember(name)
       },
     annotation: new_annotation,
   };
@@ -410,6 +443,13 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | Var(s) => Var(s)
+      | Param(head, params) =>
+        Param(
+          map_tpat_annotation(f, head),
+          List.map(~f=x => map_tpat_annotation(f, x), params),
+        )
+      | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
+      | Parens(tp) => Parens(map_tpat_annotation(f, tp))
       },
     annotation: new_annotation,
   };
@@ -918,12 +958,32 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Arrow(t1, t2),
       annotation: default_annotation(ann),
     };
+    let typ_abs = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
+      term: TypAbs(tp, t),
+      annotation: default_annotation(ann),
+    };
+    let typ_param_ap = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
+      term: TypParamAp(t1, t2),
+      annotation: default_annotation(ann),
+    };
+    let typ_tuple = (~ann=?, ts): typ_t(DefaultAnnotation.t) => {
+      term: TypTuple(ts),
+      annotation: default_annotation(ann),
+    };
     let sum = (~ann=?, m): typ_t(DefaultAnnotation.t) => {
       term: Sum(m),
       annotation: default_annotation(ann),
     };
     let prod = (~ann=?, l): typ_t(DefaultAnnotation.t) => {
       term: Prod(l),
+      annotation: default_annotation(ann),
+    };
+    let type_member = (~ann=?, ~up=0, path): typ_t(DefaultAnnotation.t) => {
+      term:
+        TypeMember({
+          up,
+          path,
+        }),
       annotation: default_annotation(ann),
     };
     let sig_ = (~ann=?, items): typ_t(DefaultAnnotation.t) => {
@@ -991,6 +1051,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let var = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
       term: Var(TyVar.of_written(s)),
+      annotation: default_annotation(ann),
+    };
+    let param = (~ann=?, head, params): tpat_t(DefaultAnnotation.t) => {
+      term: Param(head, params),
+      annotation: default_annotation(ann),
+    };
+    let tuple = (~ann=?, tps): tpat_t(DefaultAnnotation.t) => {
+      term: Tuple(tps),
+      annotation: default_annotation(ann),
+    };
+    let parens = (~ann=?, tp): tpat_t(DefaultAnnotation.t) => {
+      term: Parens(tp),
       annotation: default_annotation(ann),
     };
   };

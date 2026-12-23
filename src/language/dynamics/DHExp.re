@@ -72,6 +72,16 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
   | _ => exp
   };
 
+/* The same for the type stored on a constructor in a pattern. */
+let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
+  switch (Pat.term_of(pat)) {
+  | Constructor(c, Some(Some(ty))) =>
+    let (_, rewrap) = IdTagged.unwrap(pat);
+    (Constructor(c, Some(Some(f(ty)))): Pat.term) |> rewrap;
+  /* As in [map_constructor_typ]. */
+  | _ => pat
+  };
+
 /* The type variables free in some type embedded in [exp], including the
    types stored on constructors. Those bound by a `TypFun` in [exp] are
    included, which is harmless when picking a name apart from all of them. */
@@ -85,6 +95,8 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
       ~f_exp=(continue, exp) => continue(map_constructor_typ(collect, exp)),
+      ~f_pat=
+        (continue, pat) => continue(map_constructor_pat_typ(collect, pat)),
       exp,
     );
   vars^;
@@ -94,7 +106,8 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
    is renamed, here for `TypFun` and by `Typ.subst` inside embedded types.
    The types stored on constructors are substituted too: the comparability
    guard of `==` reads them, so a generic sum instantiated with a function
-   type must show that function type there.
+   type must show that function type there, and statics takes the type of a
+   pattern's variables from them when it checks a step.
 
    With [~into_closures], the values a closure holds in its environment are
    substituted into too: a closure over a value that mentions the variable
@@ -109,7 +122,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    let free_in_s = Typ.free_vars(s);
+    let free_in_s = lazy(Typ.free_vars(s));
     let envs = ref(Id.Map.empty);
     let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
       switch (env) {
@@ -128,9 +141,31 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
+        ~f_pat=
+          (continue, pat) =>
+            continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
         ~f_exp=
           (continue, exp) =>
             switch (term_of(exp)) {
+            | TypFun(utpat, body, name) =>
+              /* `utpat` may bind a tuple of names: any of them shadows `x`,
+                 and each one free in `s` is renamed. */
+              let bound = TPat.tyvars_of(utpat);
+              if (List.mem(bound, x, ~equal=TyVar.equal)) {
+                exp;
+              } else {
+                let (utpat, body) =
+                  Typ.avoid_capture(
+                    ~x=tpat,
+                    ~free_in_s,
+                    ~subst=ty_subst(~into_closures),
+                    ~free_vars=embedded_ty_vars,
+                    utpat,
+                    body,
+                  );
+                let (_, rewrap) = IdTagged.unwrap(exp);
+                continue((TypFun(utpat, body, name): term) |> rewrap);
+              };
             | Closure(env, body) =>
               continue({
                 ...exp,
@@ -141,35 +176,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
                 ...exp,
                 term: FixF(p, body, Option.map(env, ~f=in_env)),
               })
-            | TypFun(utpat, body, name) =>
-              switch (TPat.tyvar_of_utpat(utpat)) {
-              | Some(x') when TyVar.equal(x, x') => exp
-              | Some(x') when List.mem(free_in_s, x', ~equal=TyVar.equal) =>
-                let taken = [x, ...free_in_s] @ embedded_ty_vars(body);
-                let fresh =
-                  TyVar.fresh(
-                    ~taken=List.mem(taken, ~equal=TyVar.equal),
-                    x',
-                  );
-                let (_, rewrap) = IdTagged.unwrap(exp);
-                continue(
-                  (
-                    TypFun(
-                      TPat.rename(fresh, utpat),
-                      ty_subst(
-                        ~into_closures,
-                        Var(fresh) |> Typ.temp,
-                        utpat,
-                        body,
-                      ),
-                      name,
-                    ): term
-                  )
-                  |> rewrap,
-                );
-              | Some(_)
-              | None => continue(exp)
-              }
             | Constructor(_) =>
               continue(map_constructor_typ(Typ.subst(s, tpat), exp))
             | Asc(_)
@@ -220,6 +226,71 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
       );
     go(exp);
   };
+};
+
+/* Substitute a list of types for a corresponding list of binders all
+   at once. Used for reducing `TypAp(TypFun(TPat.Tuple([a, b, …]),
+   body, _), TypTuple([t1, t2, …]))` and the analogous `Poly` schema
+   specialization in a single step. The lists must have the same
+   length; the caller is expected to enforce that. */
+/* Simultaneous, as Typ.subst_many. */
+let ty_subst_many =
+    (~into_closures: bool, args: list(Typ.t), binders: list(TPat.t), exp: t)
+    : t => {
+  let ty_subst = ty_subst(~into_closures);
+  let names = List.filter_map(~f=TPat.tyvar_of_utpat, binders);
+  let subst_all = (binders, exp) =>
+    List.fold2_exn(args, binders, ~init=exp, ~f=(exp, arg, binder) =>
+      ty_subst(arg, binder, exp)
+    );
+  if (List.exists(
+        ~f=
+          arg =>
+            List.exists(
+              ~f=x => List.mem(names, x, ~equal=TyVar.equal),
+              Typ.free_vars(arg),
+            ),
+        args,
+      )) {
+    let taken_base =
+      names @ List.concat_map(args, ~f=Typ.free_vars) @ embedded_ty_vars(exp);
+    let (_, rev_renamed) =
+      List.fold_left(
+        binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) =>
+          let x' =
+            TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x', ...taken], [TPat.rename(x', b), ...acc]);
+        | None => (taken, [b, ...acc])
+        }
+      );
+    let renamed = List.rev(rev_renamed);
+    let exp =
+      List.fold2_exn(binders, renamed, ~init=exp, ~f=(exp, b, b') =>
+        switch (TPat.tyvar_of_utpat(b')) {
+        | Some(x') => ty_subst(Var(x') |> Typ.temp, b, exp)
+        | None => exp
+        }
+      );
+    subst_all(renamed, exp);
+  } else {
+    subst_all(binders, exp);
+  };
+};
+
+/* The type arguments of `e@<tau>` for the binders of [tpat]: one each
+   from a `TypTuple` of matching length, or `tau` itself for a single
+   binder. Any other arity is a type error (statics marks it); the
+   binders are then taken as unknown so evaluation can go on. */
+let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
+  let binders = TPat.binders_of(tpat);
+  let args = TypDeferral.slots(tau);
+  (
+    binders,
+    List.length(args) == List.length(binders)
+      ? args : List.map(~f=_ => Typ.temp(Unknown(Internal)), binders),
+  );
 };
 
 /* Atoms are comparable only within the same class. */

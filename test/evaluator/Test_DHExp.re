@@ -325,11 +325,8 @@ let ty_subst_tests = [
     "ty_subst avoids capture by binders inside embedded types",
     `Quick,
     () => {
-      /* (1 : forall b -> b -> a)[b/a]: the forall's own `b` refers to it by
-         number (TyVar.bound), not by name, so the free `b` substituted for
-         `a` sits beside it uncaptured, and no binder is renamed. */
-      let bound_b = () =>
-        (Var(TyVar.bound("b", 0)): Language.Typ.term) |> Language.Typ.temp;
+      /* (1 : poly b -> b -> a)[b/a]: the binder is renamed, so the free `b`
+         substituted for `a` stays free. */
       let result =
         DHExp.ty_subst(
           ~into_closures=false,
@@ -337,15 +334,15 @@ let ty_subst_tests = [
           tp_a(),
           Exp.asc(
             Exp.int(1),
-            Typ.poly(tp_b(), Typ.arrow(bound_b(), ty_a())),
+            Typ.poly(tp_b(), Typ.arrow(Typ.var("b"), ty_a())),
           ),
         );
       check(
         exp_type_alpha,
-        "the free b beside the bound one",
+        "binder renamed",
         Exp.asc(
           Exp.int(1),
-          Typ.poly(tp_b(), Typ.arrow(bound_b(), Typ.var("b"))),
+          Typ.poly(TPat.var("c"), Typ.arrow(Typ.var("c"), Typ.var("b"))),
         ),
         result,
       );
@@ -356,7 +353,7 @@ let ty_subst_tests = [
         Equality.syntactic.exp(
           Exp.asc(
             Exp.int(1),
-            Typ.poly(tp_b(), Typ.arrow(bound_b(), bound_b())),
+            Typ.poly(tp_b(), Typ.arrow(Typ.var("b"), Typ.var("b"))),
           ),
           result,
         ),
@@ -413,6 +410,40 @@ let ty_subst_tests = [
           b(),
           tp_a(),
           typfun(tp_b(), Typ.arrow(b1(), ty_a())),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "ty_subst avoids capture by one name of a multi-binder type function",
+    `Quick,
+    () => {
+      let b = () => Typ.var("b");
+      let typfun = (x, y, ty) =>
+        Exp.typ_fun(
+          TPat.parens(TPat.tuple([TPat.var(x), TPat.var(y)])),
+          Exp.asc(Exp.int(1), ty),
+          None,
+        );
+      check(
+        exp_type_alpha,
+        "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
+        typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
+        DHExp.ty_subst(
+          ~into_closures=false,
+          b(),
+          tp_a(),
+          typfun("b", "c", Typ.arrow(b(), ty_a())),
+        ),
+      );
+      let shadowing = typfun("c", "a", ty_a());
+      check(
+        Alcotest.bool,
+        "a later binder of the tuple shadows the variable",
+        true,
+        phys_equal(
+          shadowing,
+          DHExp.ty_subst(~into_closures=false, b(), tp_a(), shadowing),
         ),
       );
     },

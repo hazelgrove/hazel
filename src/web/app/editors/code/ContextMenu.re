@@ -40,13 +40,17 @@ let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
   row_height +. shadow;
 };
 
-let pos_style =
+/* Where the menu's corner goes, in pixels from the code container's
+ * origin. The menu is position: fixed (see FloatingElement): it usually
+ * extends past the code's top or bottom edge, where the box a cell's code
+ * scrolls in (cell.css) would clip it. */
+let pos_attrs =
     (
       point: Point.t,
       font_metrics: FontMetrics.t,
       direction: Menu.open_direction,
     )
-    : string => {
+    : list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
   let caret_top = Float.of_int(point.row) *. font_metrics.row_height;
   let caret_bottom = caret_top +. caret_bottom_offset(font_metrics);
@@ -55,7 +59,15 @@ let pos_style =
     | `Down => caret_bottom +. caret_menu_gap
     | `Up => caret_top -. caret_menu_gap
     };
-  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  [
+    Attr.create("data-float-anchor-class", "code-container"),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-left", Float.to_string(left)),
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
 };
 
 /* ============================================================
@@ -165,8 +177,9 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
+    (info_map: Language.Statics.Map.t, ci: option(Language.Info.t))
+    : list(Menu.item(command)) =>
+  switch (Option.bind(ci, ~f=Language.Statics.Map.binding_site_of(info_map))) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -437,7 +450,7 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(ci) @ select_current_term_data(),
+    jump_to_binding_data(info_map, ci) @ select_current_term_data(),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
@@ -580,12 +593,15 @@ let view =
   } else {
     let direction = get_direction(caret_point, font_metrics);
     let dir_class = direction_class(direction);
-    let style = pos_style(caret_point, font_metrics, direction);
-
     div(
       ~attrs=[
-        Attr.classes(["context-menu", "nut-menu", dir_class]),
-        Attr.create("style", style),
+        Attr.classes([
+          "context-menu",
+          "nut-menu",
+          "floating-fixed",
+          dir_class,
+        ]),
+        ...pos_attrs(caret_point, font_metrics, direction),
       ],
       [div_c("group", [div_c("contents", menu_items)])],
     );

@@ -349,12 +349,23 @@ module FreshGrammar: {
     let arrow:
       (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
+    let typ_abs:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let typ_param_ap:
+      (~ann: IdTag.t=?, Grammar.typ_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
+      Grammar.typ_t(IdTag.t);
+    let typ_tuple:
+      (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
+      Grammar.typ_t(IdTag.t);
     let sum:
       (~ann: IdTag.t=?, ConstructorMap.t(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
     let prod:
       (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
+    let type_member:
+      (~ann: IdTag.t=?, ~up: int=?, list(string)) => Grammar.typ_t(IdTag.t);
     let sig_:
       (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
@@ -391,6 +402,18 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
       Grammar.tpat_t(IdTag.t);
     let var: (~ann: IdTag.t=?, string) => Grammar.tpat_t(IdTag.t);
+    let param:
+      (
+        ~ann: IdTag.t=?,
+        Grammar.tpat_t(IdTag.t),
+        list(Grammar.tpat_t(IdTag.t))
+      ) =>
+      Grammar.tpat_t(IdTag.t);
+    let tuple:
+      (~ann: IdTag.t=?, list(Grammar.tpat_t(IdTag.t))) =>
+      Grammar.tpat_t(IdTag.t);
+    let parens:
+      (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t)) => Grammar.tpat_t(IdTag.t);
   };
   module Rul: {
     let rul_invalid: (~ann: IdTag.t=?, string) => Grammar.rul_t(IdTag.t);

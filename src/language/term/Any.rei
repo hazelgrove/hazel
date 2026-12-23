@@ -6,6 +6,7 @@ let annotation_trace: TermBase.Any.t => list(IdTagged.annotation_entry);
 let is_exp: t => option(TermBase.Exp.t);
 let is_pat: t => option(TermBase.Pat.t);
 let is_typ: t => option(TermBase.Typ.t);
+let is_tpat: t => option(TermBase.TPat.t);
 let is_drv_exp: t => option(DrvTermBase.Exp.t);
 let drv_hole: list(TermBase.Any.t) => DrvTermBase.type_hole;
 let is_mod: t => option(TermBase.Mod.t);

@@ -33,7 +33,7 @@ let members: list(t) => list(member);
 let is_hole: t => bool;
 let has_hole_item: list(t) => bool;
 /* An open signature reached an operation that reads its members' types.
-   Those read closed signatures only; Typ.close makes one where a type is
+   Those read closed signatures only; TypeDecl.close makes one where a type is
    read from the syntax, so an open one here is a bug in that reading. */
 exception OpenSignature;
 /* The items of a signature in either reading, for a syntactic walk that
@@ -41,10 +41,13 @@ exception OpenSignature;
 let items: TermBase.signature => list(t);
 /* The items of a closed signature, for an operation that reads their types. */
 let closed: TermBase.signature => ClosedSig.t(t);
-let closed_members: TermBase.signature => list(member);
 let item_of_member: member => t;
-/* `module m : ty` — a sub-module member. */
-let module_item: (string, TermBase.Typ.t) => t;
+/* `type name = ty`, the member that the binder with [id] declares, for
+   finding it from a path that names it. */
+let type_item: (~id: Id.t, string, TermBase.Typ.t) => t;
+/* `module m : ty` — a sub-module member, that the binder with [id] declares
+   if given. */
+let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed

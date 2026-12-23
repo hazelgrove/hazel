@@ -11,7 +11,8 @@ type node =
   | Leaf(Typ.t)
   | Shape(string, list(int))
   | Unordered(list(int))
-  | Forall(bool, int)
+  /* A `poly` or an `abs`, by its name, and whether it names a variable. */
+  | Forall(string, bool, int)
   | Bound(int);
 
 let graph = ty => {
@@ -46,9 +47,21 @@ let graph = ty => {
       Stdlib.Hashtbl.add(
         nodes,
         id,
-        Forall(Option.is_some(TPat.tyvar_of_utpat(tp)), body),
+        Forall("poly", Option.is_some(TPat.tyvar_of_utpat(tp)), body),
       );
       id;
+    | TypAbs(tp, body) =>
+      let id = alloc();
+      let body = build(bind(tp, Universal(id)), body);
+      Stdlib.Hashtbl.add(
+        nodes,
+        id,
+        Forall("abs", Option.is_some(TPat.tyvar_of_utpat(tp)), body),
+      );
+      id;
+    | TypParamAp(f, arg) =>
+      put(Shape("type application", [sub(f), sub(arg)]))
+    | TypTuple(ts) => put(Shape("type tuple", List.map(ts, ~f=sub)))
     | Var(n) =>
       switch (List.Assoc.find(env, n, ~equal=TyVar.equal)) {
       | Some(Recursive(id)) => put(Link(id))
@@ -82,7 +95,7 @@ let graph = ty => {
       )
     | Sig(s) =>
       let members =
-        Sig.closed_members(s)
+        Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(n, t) => ("value:" ++ n, t)
@@ -104,7 +117,8 @@ let graph = ty => {
     | DrvQuoteTy(_)
     | ExplicitNonlabel
     | Label(_)
-    | ProofOf(_) => put(Leaf(ty))
+    | ProofOf(_)
+    | TypeMember(_) => put(Leaf(ty))
     };
   };
   let root = build([], ty);
@@ -170,8 +184,9 @@ let equal = (a, b) => {
               )
             };
           match_all(xs, ys);
-        | (Forall(named_a, x), Forall(named_b, y)) =>
-          Bool.equal(named_a, named_b)
+        | (Forall(former_a, named_a, x), Forall(former_b, named_b, y)) =>
+          String.equal(former_a, former_b)
+          && Bool.equal(named_a, named_b)
           && {
             let bindings =
               [

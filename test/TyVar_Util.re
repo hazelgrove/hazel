@@ -25,40 +25,13 @@ let f_typ = (continue: Typ.t => Typ.t, ty: Typ.t): Typ.t =>
       ...ty,
       term: Var(as_written(x)),
     })
+  | TypeMember(r) => Typ.member_as_written(r)
   | _ => continue(ty)
   };
 
 let f_tpat = (continue: TPat.t => TPat.t, tp: TPat.t): TPat.t =>
-  continue(TPat.as_written(tp));
+  continue(TPat.to_written(tp));
 
-/* A type's own binders are named first (Typ.named): its references to
-   them are by number. */
-let typ_as_written = (ty: Typ.t): Typ.t =>
-  Typ.map_term(~f_typ, ~f_tpat, Typ.named(ty));
+let typ_as_written = (ty: Typ.t): Typ.t => Typ.map_term(~f_typ, ~f_tpat, ty);
 
-let exp_as_written = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_typ=(continue, ty) => f_typ(continue, Typ.named(ty)),
-    ~f_tpat,
-    e,
-  );
-
-/* FreshGrammar, building a type that binds (rec, poly) as statics holds
-   it: the body's references to the binder by number. For types handed
-   straight to Typ's functions, which statics hands only resolved types. */
-module Resolved = {
-  include IdTagged.FreshGrammar;
-  module Typ = {
-    include IdTagged.FreshGrammar.Typ;
-    let rec_ = (tp, body) =>
-      Language.Typ.resolve_vars(
-        Ctx.empty,
-        IdTagged.FreshGrammar.Typ.rec_(tp, body),
-      );
-    let poly = (tp, body) =>
-      Language.Typ.resolve_vars(
-        Ctx.empty,
-        IdTagged.FreshGrammar.Typ.poly(tp, body),
-      );
-  };
-};
+let exp_as_written = (e: Exp.t): Exp.t => Exp.map_term(~f_typ, ~f_tpat, e);

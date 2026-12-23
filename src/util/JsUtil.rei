@@ -41,6 +41,32 @@ let find_ancestor_with_class:
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let adjust_scroll:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+/** The computed `overflow-<axis>` of an element, axis "X" or "Y". */
+let computed_overflow:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) => string;
+module CodeScroll: {
+  let class_name: string;
+  let containing:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+    option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+  let visible_x:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => (float, float);
+  let scroll_by:
+    (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+  /** Pixels to scroll right (negative: left) to bring the element spanning
+      [el_left, el_right] within [left, right], less a 10% margin each side;
+      zero if it already is. */
+  let reveal_delta:
+    (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
+  /** Scrolls the code scroller by that much. */
+  let reveal:
+    (
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
+      ~el_left: float,
+      ~el_right: float
+    ) =>
+    unit;
+};
 let caret_in_view: unit => bool;
 let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
 let find_scroll_container_cached:
@@ -83,7 +109,8 @@ let on_dpr_change: (unit => unit) => unit;
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  let set_param: (string, string) => unit;
+  /* `None` removes the param */
+  let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:
   (

@@ -25,6 +25,12 @@ let hash = (ty: Typ.t): TypHash.t =>
   | None => fail("no hash")
   };
 
+/* [n] fields, then [last], then a tuple of [n] such fields again */
+let ends_in_own_start = (n, field: unit => Typ.t, last: Typ.t): Typ.t => {
+  let fields = () => List.init(n, ~f=_ => field());
+  t(Prod(fields() @ [last, t(Prod(fields()))]));
+};
+
 let same = (name, a, b) =>
   test_case(
     name,
@@ -91,7 +97,7 @@ let corpus_types =
                info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
                switch (info) {
                | InfoExp(e) => [e.syn_ty, e.ana, e.elab_syn_ty, ...acc]
-               | InfoPat(p) => [p.ty, p.ana, p.elab_syn_ty, ...acc]
+               | InfoPat(p) => [p.ty, p.ana, p.syn_ty, ...acc]
                | InfoTyp(t) => [t.user_term, ...acc]
                | _ => acc
                }
@@ -166,11 +172,11 @@ let remembered_is_direct =
         /* Closed, as a type reaching a runtime check always is: an open
            signature is written syntax only. */
         let ctx = Builtins.ctx_init(None);
-        let closed = ty => Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+        let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
         let (a, b) = (closed(a), closed(b));
         /* consistent_by_hash's question, asked with no memo */
         let direct = (x, y) =>
-          switch (Typ.unroll(y)) {
+          switch (Ascriptions.unroll(y)) {
           | Some(y) => Ascriptions.unrolled_consistent(x, y)
           | None => false
           };
@@ -183,9 +189,68 @@ let remembered_is_direct =
     ),
   );
 
+let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
+let variable = name => t(Var(TyVar.of_written(name)));
+let abs = p => t(TypAbs(p, variable("a")));
+let applied = arg => t(TypParamAp(variable("R"), arg));
+let family = arg => {
+  let body =
+    sum([
+      ("Nil", None),
+      ("Cons", Some(t(Prod([variable("a"), applied(variable("a"))])))),
+    ]);
+  let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
+  t(TypParamAp(head, arg));
+};
+
 let tests = (
   "TypHash",
   [
+    same("type abstraction", abs(binder("a")), abs(binder("a"))),
+    differ("application argument", applied(ty_int()), applied(ty_bool())),
+    differ(
+      "type argument order",
+      applied(t(TypTuple([ty_bool(), ty_int()]))),
+      applied(t(TypTuple([ty_int(), ty_bool()]))),
+    ),
+    differ(
+      "parameterized binder",
+      abs(TPat.fresh(Param(binder("R"), [binder("a")]))),
+      abs(TPat.fresh(Param(binder("R"), [binder("b")]))),
+    ),
+    differ(
+      "binder tuple",
+      abs(TPat.fresh(Tuple([binder("a"), binder("b")]))),
+      abs(TPat.fresh(Tuple([binder("b"), binder("a")]))),
+    ),
+    differ(
+      "parenthesized binder",
+      abs(TPat.fresh(Parens(binder("a")))),
+      abs(binder("a")),
+    ),
+    test_case(
+      "recursive family cache preserves argument distinctions", `Quick, () => {
+      for (_i in 1 to 2) {
+        check(
+          bool,
+          "same",
+          true,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_int()),
+          ),
+        );
+        check(
+          bool,
+          "different",
+          false,
+          Ascriptions.consistent_by_hash(
+            family(ty_int()),
+            family(ty_bool()),
+          ),
+        );
+      }
+    }),
     test_case("the corpus: one hash, one type", `Slow, census),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */
@@ -275,6 +340,51 @@ let tests = (
       labeled("y", ty_int()),
     ),
     differ("a list and its element", t(List(ty_int())), ty_int()),
+    /* strudelize's sound.hz: a pair's running hash met its own last
+       part, the same pair, and cancelled to zero */
+    differ(
+      "two tuples that end in a copy of their own first two parts",
+      t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
+      t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
+    ),
+    /* other shapes that cancelled to zero */
+    differ(
+      "an empty tuple in a tuple, and a field with a tuple of it",
+      t(Prod([t(Prod([]))])),
+      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+    ),
+    differ(
+      "a tuple's own start before its last field",
+      t(
+        Prod([
+          ty_int(),
+          ty_bool(),
+          t(Prod([ty_int(), ty_bool()])),
+          ty_int(),
+        ]),
+      ),
+      t(
+        Prod([
+          ty_bool(),
+          ty_int(),
+          t(Prod([ty_bool(), ty_int()])),
+          ty_int(),
+        ]),
+      ),
+    ),
+    /* a type with no parts is hashed from its tag alone, an int: 1026 for
+       Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
+       must not be confused with that part following them. */
+    differ(
+      "Unknown after 1026 fields, then a copy of them",
+      ends_in_own_start(1026, ty_int, t(Unknown(Internal))),
+      ends_in_own_start(1026, ty_bool, t(Unknown(Internal))),
+    ),
+    differ(
+      "ExplicitNonlabel after 9098 fields, then a copy of them",
+      ends_in_own_start(9098, ty_int, t(ExplicitNonlabel)),
+      ends_in_own_start(9098, ty_bool, t(ExplicitNonlabel)),
+    ),
     differ(
       "one more field",
       t(Prod([ty_int(), ty_bool()])),
@@ -325,6 +435,25 @@ let tests = (
           );
         }
       ),
+    test_case(
+      "a number of parts is not confused with another form's tag",
+      `Quick,
+      () => {
+        /* The tags 7 and 8 are the ints 7080 and 8089. If a number of parts
+           were hashed as its own int, form 7 with 8089 parts and form 8 with
+           7080 would start alike, and the second, placed in the first after
+           the parts they share, would cancel them. */
+        let parts = (n, x) => List.init(n, ~f=_ => TypHash.of_int(x));
+        let h = x => {
+          let shared = parts(7080, x);
+          TypHash.combine(
+            7,
+            shared @ [TypHash.combine(8, shared)] @ parts(1008, 3),
+          );
+        };
+        check(bool, "hash apart", false, Poly.equal(h(1), h(2)));
+      },
+    ),
     test_case(
       "a sum with a projector in it gets no hash, and is still answered",
       `Quick,

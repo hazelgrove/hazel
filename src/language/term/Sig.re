@@ -50,7 +50,7 @@ let temp: term => t = term => {
    type members by their bare name. Canonical items are
    `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var m, τ))` and
    `SigType(Var T, τ)`; a `module m : S` member is a value member. In a
-   closed signature (Typ.close) every item declares a member, and no two
+   closed signature (TypeDecl.close) every item declares a member, and no two
    members share a name and kind. */
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -166,7 +166,7 @@ let has_hole_item = (items: list(t)): bool =>
   List.exists(~f=is_hole, items);
 
 /* An open signature reached an operation that reads its members' types.
-   Those read closed signatures only; Typ.close makes one where a type is
+   Those read closed signatures only; TypeDecl.close makes one where a type is
    read from the syntax, so an open one here is a bug in that reading. */
 exception OpenSignature;
 
@@ -185,18 +185,26 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
   | Closed(items) => items
   };
 
-let closed_members = (s: TermBase.signature): list(member) =>
-  members(ClosedSig.items(closed(s)));
-
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => TempGrammar.(Sig.sig_let(Pat.asc(Pat.var(x), ty)))
   | TypeManifest(name, ty) => TempGrammar.(Sig.sig_type(TPat.var(name), ty))
   };
 
+let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
+  ...name,
+  annotation: {
+    ...name.annotation,
+    ids: [id],
+  },
+};
+
+let type_item = (~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
+  TempGrammar.(Sig.sig_type(named_by(id, TPat.var(name)), ty));
+
 /* `module m : ty` — a sub-module member. */
-let module_item = (name: Var.t, ty: TermBase.Typ.t): t =>
-  TempGrammar.(Sig.sig_module(MPat.asc(MPat.var(name), ty)));
+let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
+  TempGrammar.(Sig.sig_module(MPat.asc(named_by(id, MPat.var(name)), ty)));
 
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,

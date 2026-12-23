@@ -503,7 +503,7 @@ let recursive_equality_checks =
           ),
         );
       let signature = t =>
-        Typ.close(
+        TypeDecl.close(
           Ctx.empty,
           F.Typ.sig_([F.Sig.sig_type(F.TPat.var("T"), t)]),
         );

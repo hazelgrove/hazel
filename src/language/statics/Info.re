@@ -15,9 +15,13 @@ open OptUtil.Syntax;
    with it but says more (a hole expected to be an Int), elab_syn_ty stays as
    the rule built it: the elaboration is not ascribed for that.
 
-   A pattern's elab_syn_ty is not settled this way: it is what the pattern
-   demands on its own. A pattern also records ty, its elab syn type refined
-   by ana, which is the type of the value it matches.
+   A pattern has ana and syn_ty too, syn_ty being what it demands on its own.
+   Its ty is the type of the value it matches: the type its rule builds from
+   its children's ty, refined by ana, or ana where the two are inconsistent
+   (marked here, as for an expression). Parents build from ty. Unlike an
+   expression's elab syn type, it takes in what ana says: a variable's type
+   comes from ana alone, and the elaboration records it (a function's
+   parameter type).
    Marks on Info are statics errors; use marks_of for problem display.
 
    See Message.re for inspector payload types; statics computes marks/messages.
@@ -70,13 +74,12 @@ type pat = {
   co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
-  elab_syn_ty: Typ.t,
-  syn_ty: Typ.t,
+  syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
   message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
-  ty: Typ.t,
+  ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
   label_inference: option(label_inference(pat)),
   inferred_label: option(LabeledTuple.label),
@@ -86,10 +89,11 @@ type pat = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
-  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (Typ.close) */
+  ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
   expects: TypExpectation.t,
+  typ_kind: TypKind.t,
   cls: Cls.t,
   marks: list(Mark.t),
   message: option(Message.t), /* Some(TypOk(_)) when marks = [] */
@@ -234,12 +238,32 @@ let cls_of: t => Cls.t =
 
 /* Display label for a term's cls. The parser always builds numeric
    negation as the Int op; statics may re-kind it (replace_un_op_cls),
-   so UnOp labels come from the elaborated op. */
+   so UnOp labels come from the elaborated op. A type variable pattern
+   is a parameter or an alias according to its statics. */
 let cls_label = (info: t): string =>
   switch (cls_of(info), info) {
   | (Exp(UnOp(_)) as cls, InfoExp({ elab_term, _ })) =>
     switch (Exp.term_of(elab_term)) {
     | UnOp(op, _) => Operators.show_unop(op)
+    | _ => Cls.show(cls)
+    }
+  | (TPat(Var) as cls, InfoTPat({ message, marks, _ })) =>
+    switch (message) {
+    | Some(TPatOk(TypeParameter(_))) => "Type parameter"
+    /* Only parameters are bound in lists, where one can repeat. */
+    | None
+        when
+          List.exists(
+            marks,
+            ~f=
+              fun
+              | Mark.DuplicateVar(_) => true
+              /* Only that mark is sought. */
+              | _ => false,
+          ) => "Type parameter"
+    | Some(TPatOk(TypeAlias(_))) => "Type alias"
+    /* Only a type parameter or alias is named by its role; any other status
+       keeps the class name. */
     | _ => Cls.show(cls)
     }
   | (cls, _) => Cls.show(cls)
@@ -532,22 +556,47 @@ let typ_is_constructor_expected = t =>
   };
 
 /* If the info represents some kind of name binding which
-   exists in the context, return the id where the binding occurs */
+   exists in the context, return the id where the binding occurs.
+
+   `Var(name)` in `InfoTyp` is a type-variable reference only when the
+   typ is in `TypeExpected` position. In a constructor-declaration
+   position (`+ A(a)` / `+ B(b)` etc.) the `Var(name)` is the
+   constructor's name being introduced, not a tvar reference; we
+   return `None` there so the `var_highlight_ids` fallback uses the
+   declaration's own id as the binding site. */
 let get_binding_site = (info: t): option(Id.t) => {
+  /* Use the declaration selected by statics, including through aliases
+     and module projections. Capitalized module names bind as variables. */
+  let ctr_binding_id = (~ctx, ~ana, name) =>
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
+    | DeclaredInAna(id) => id
+    | NotInAna =>
+      switch (Ctx.lookup_ctr(ctx, name)) {
+      | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
+      | None
+      | Some(_) =>
+        let* entry = Ctx.lookup_var(ctx, name);
+        Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+      }
+    };
   switch (info) {
   | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* entry = Ctx.lookup_var(ctx, name);
     Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, _ })
-  | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, _ }) =>
-    switch (Ctx.lookup_ctr(ctx, name)) {
-    | Some(entry) when !Id.equal(entry.id, Id.invalid) => Some(entry.id)
-    | _ =>
-      /* Fallback: capitalized names (modules) parse as Constructor
-         but bind as VarEntry via the Constructor-to-Var fallback */
-      let* entry = Ctx.lookup_var(ctx, name);
-      Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
-    }
+  /* A capitalized name that statics found to be a variable, a module: its
+     class says so, whatever constructors share the name. */
+  | InfoExp({
+      cls: Exp(Var),
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      _,
+    }) =>
+    let* entry = Ctx.lookup_var(ctx, name);
+    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
+    ctr_binding_id(~ctx, ~ana, name)
+  | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
+    ctr_binding_id(~ctx, ~ana, name)
   /* A Var where a constructor is expected is that constructor's own
      binding site in a sum, not a reference to a type variable */
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)

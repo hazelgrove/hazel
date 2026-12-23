@@ -227,9 +227,7 @@ module M: Projector = {
 
   let set_binding = (info, ~parent, b: S.binding) =>
     parent(
-      SetSyntax(
-        info.utility.term_to_seg(~inline=true, Exp(S.exp_of_binding(b))),
-      ),
+      SetSyntax(info.utility.exp_to_seg(~inline=true, S.exp_of_binding(b))),
     );
 
   /* The physical key, normalised to what hotkeys-js expects. Modifier-only

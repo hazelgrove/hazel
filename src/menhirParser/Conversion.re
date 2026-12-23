@@ -571,11 +571,28 @@ and Typ: {
     | TupleType([t]) => of_menhir_ast(t)
     | TupleType(ts) => prod(List.map(~f=of_menhir_ast, ts))
     | LabelType(s) => label(s)
-    | ExplicitNonlabel => explicit_non_label()
+    | ExplicitNonlabelType => explicit_non_label()
     | TupLabelType(t1, t2) =>
       tup_label(of_menhir_ast(t1), of_menhir_ast(t2))
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | TypParamAp(t1, t2) =>
+      typ_param_ap(of_menhir_ast(t1), of_menhir_ast(t2))
+    /* A labeled argument is a tuple of one label (Typ.arg_of_entry). */
+    | TypTuple(ts) =>
+      typ_tuple(
+        List.map(
+          ~f=
+            fun
+            | AST.TupLabelType(ExplicitNonlabelType, _) as entry =>
+              of_menhir_ast(entry)
+            | TupLabelType(_) as entry => prod([of_menhir_ast(entry)])
+            /* `TupLabelType` is the form of an entry, so no other form is
+               one. */
+            | t => of_menhir_ast(t),
+          ts,
+        ),
+      )
     | BinHoleTyp(_) as t =>
       unknown(
         Hole(
@@ -590,6 +607,14 @@ and Typ: {
             ),
           ),
         ),
+      )
+    | ProdProjection(t1, TypParamAp(TypVar(s), args)) =>
+      /* `M.Box(Int)`: the constructor-headed application rule takes
+         `Box(Int)` whole, but the projection is the callee, as the editor
+         reads it: `(M.Box)(Int)`. */
+      typ_param_ap(
+        prod_projection(of_menhir_ast(t1), label(s)),
+        of_menhir_ast(args),
       )
     | ProdProjection(t1, t2) =>
       let t2 =
@@ -620,6 +645,8 @@ and Typ: {
         );
       sum(converted_terms);
     | PolyType(tp, t) => poly(TPat.of_menhir_ast(tp), of_menhir_ast(t))
+    | TypAbsType(tp, t) =>
+      typ_abs(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | RecType(tp, t) => rec_(TPat.of_menhir_ast(tp), of_menhir_ast(t))
     | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
@@ -642,9 +669,20 @@ and Typ: {
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    /* The syntax has no form for it: it reads as in the signature. */
+    | TypeMember({ path: [], _ }) => UnknownType(EmptyHole)
+    | TypeMember({ path: [root, ...path], _ }) =>
+      List.fold_left(path, ~init=AST.TypVar(root), ~f=(left, label) =>
+        AST.ProdProjection(left, TypVar(label))
+      )
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
+    | TypParamAp(t1, t2) => TypParamAp(of_core(t1), of_core(t2))
+    /* `TypTuple` is the multi-argument bundle in a type-level
+       application like `Either(a, b)`; round-trip it as the matching
+       Menhir AST node. */
+    | TypTuple(ts) => TypTuple(List.map(~f=of_core, ts))
     | Unknown(Hole(MultiHole(ts))) =>
       BinHoleChain.of_items(
         ~project=
@@ -662,11 +700,12 @@ and Typ: {
     | Unknown(Internal) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
+    | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
-    | ExplicitNonlabel => (ExplicitNonlabel: AST.typ)
+    | ExplicitNonlabel => (ExplicitNonlabelType: AST.typ)
     | TupLabel(t1, t2) => TupLabelType(of_core(t1), of_core(t2))
     | ProdProjection(t1, t2) => ProdProjection(of_core(t1), of_core(t2))
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
@@ -715,13 +754,36 @@ and TPat: {
       )
       |> multi_hole
     | VarTPat(s) => var(s)
+    | ParamTPat(name, params) =>
+      param(var(name), List.map(~f=of_menhir_ast, params))
+    | TupleTPat(tps) => tuple(List.map(~f=of_menhir_ast, tps))
+    | ParenTPat(tp) => parens(of_menhir_ast(tp))
     };
   };
+
+  /* The name of a parameterized head, looking through parens and inner
+     parameters as `TPat.head_name_of` does. */
+  let rec head_name = (head: IndicatedG.tpat): string =>
+    switch (head.term) {
+    | Var(x) => Language.TyVar.written(x)
+    | Invalid(s) => s
+    | Parens(inner)
+    /* The Menhir AST has no curried heads, so a `Param` head's own
+       parameters are dropped. */
+    | Param(inner, _) => head_name(inner)
+    | EmptyHole
+    | MultiHole(_)
+    | Tuple(_) => "?"
+    };
 
   let rec of_core = (tpat: IndicatedG.tpat): AST.tpat => {
     switch (tpat.term) {
     | EmptyHole => EmptyHoleTPat
     | Var(x) => VarTPat(Language.TyVar.written(x))
+    | Param(head, params) =>
+      ParamTPat(head_name(head), List.map(~f=of_core, params))
+    | Tuple(tps) => TupleTPat(List.map(~f=of_core, tps))
+    | Parens(inner) => ParenTPat(of_core(inner))
     | Invalid(i) => InvalidTPat(i)
     | MultiHole(ts) =>
       BinHoleChain.of_items(
@@ -774,7 +836,7 @@ and Pat: {
         annotation: true,
         term: of_menhir_ast(p).term,
       }
-    | ExplicitNonlabel => explicit_non_label()
+    | ExplicitNonlabelPat => explicit_non_label()
     };
   };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
@@ -804,7 +866,7 @@ and Pat: {
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
-    | ExplicitNonlabel => ExplicitNonlabel
+    | ExplicitNonlabel => ExplicitNonlabelPat
     | TupLabel(p1, p2) => TupLabelPat(of_core(p1), of_core(p2))
     | Projector(_, p) => of_core(p)
     };
@@ -821,9 +883,17 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    /* a bare hole in member position is a member hole, as the editor
-       reads it */
-    | ModItemExp(EmptyHole) => empty_hole()
+    | ModItemExp(EmptyHole) =>
+      /* A bare `?` at module-item position has a dedicated
+         `Mod.EmptyHole` term in the core grammar (used by MakeTerm).
+         The Menhir AST has no module-level empty-hole variant — it
+         sees the `?` as a plain expression and wraps it in
+         `ModItemExp` — so canonicalize on conversion to keep
+         round-tripping consistent. The `Mod.EmptyHole` core variant
+         is what `Statics`/`ExpandModule` expect for true bare-hole
+         items (vs the `let _ = ?` pattern that an `Exp.EmptyHole`
+         would receive via `wrap_item`'s `ModExp` branch). */
+      empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
     | ModItemModule(p, e) =>
       let mp = mpat_of_pat(Pat.of_menhir_ast(p));

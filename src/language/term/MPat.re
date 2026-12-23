@@ -44,6 +44,16 @@ let rec name = (mp: t): option(Var.t) =>
   | MultiHole(_) => None
   };
 
+/* The id of the name itself, without its annotation. */
+let rec name_id = (mp: t): option(Id.t) =>
+  switch (mp.term) {
+  | Var(_) => Some(rep_id(mp))
+  | Asc(inner, _) => name_id(inner)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
 /* Whether the name is a hole, which a module could still be bound by. */
 let rec has_hole = (mp: t): bool =>
   switch (mp.term) {

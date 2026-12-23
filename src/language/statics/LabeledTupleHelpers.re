@@ -12,7 +12,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
     }
   and go = (seen, expected_ty, exp: Exp.t): Result.t(Exp.t, Typ.t) => {
     let normalized = Typ.weak_head_normalize(ctx, expected_ty);
-    switch (Typ.term_of(MatchedTyp.head_of_whnf(ctx, normalized))) {
+    switch (Typ.term_of(MatchedTyp.head(ctx, expected_ty))) {
     | Prod(tys) =>
       let align_entry = (expected_entry, exp_entry) =>
         switch (Typ.match_tup_label(expected_entry)) {
@@ -72,33 +72,17 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
                 TupLabel(Label(label) |> Exp.fresh, inner) |> Exp.fresh,
               ])
               |> Exp.fresh;
-            switch (Typ.term_of(normalized)) {
-            | Rec(_) when List.exists(seen, ~f=Typ.equal(normalized)) =>
-              Error(normalized)
-            | Rec(_) =>
-              switch (go([normalized, ...seen], inner_ty, exp)) {
+            /* Arguments can grow at each visit, as in R(a) = (x=R([a])). */
+            switch (Typ.recursive_head(normalized)) {
+            | Some(head) when List.exists(seen, ~f=Typ.equal(head)) =>
+              Error(head)
+            | Some(head) =>
+              switch (go([head, ...seen], inner_ty, exp)) {
               | Ok(inner) => Ok(wrap(inner))
-              | Error(cycled) when Typ.equal(cycled, normalized) => Ok(exp)
+              | Error(cycled) when Typ.equal(cycled, head) => Ok(exp)
               | Error(_) as error => error
               }
-            | Unknown(_)
-            | Atom(_)
-            | DrvQuoteTy(_)
-            | Var(_)
-            | List(_)
-            | Arrow(_)
-            | Sum(_)
-            | Prod(_)
-            | ExplicitNonlabel
-            | Label(_)
-            | TupLabel(_)
-            | Parens(_)
-            | Projector(_)
-            | Poly(_)
-            | ProofOf(_)
-            | ProdProjection(_)
-            | ProdExtension(_)
-            | Sig(_) => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
+            | None => go(seen, inner_ty, exp) |> Result.map(~f=wrap)
             };
           | _ => Ok(exp)
           }
@@ -172,41 +156,4 @@ let derive_label_inference_info = (original_labels, new_labels) => {
     reordered,
     introduced_labels,
   });
-};
-
-/* Lift a pattern into a singleton labeled tuple and preserve original status. */
-let autolabel_singleton_pat =
-    (
-      ~analyze_original,
-      ~analyze_elaborated,
-      ~store_info,
-      upat: Pat.t,
-      ~inner_ty,
-      ~ana,
-      ~label,
-      m,
-    ) => {
-  let (term, rewrap) = Pat.unwrap(upat);
-  let original_pattern = Pat.fresh(term);
-  let (original_info: Info.pat, _, m) =
-    analyze_original(~ana=inner_ty, original_pattern, m);
-  let elaborated_pat =
-    rewrap(
-      Tuple([
-        TupLabel(Label(label) |> Pat.fresh, original_pattern) |> Pat.fresh,
-      ]),
-    );
-  let (info: Info.pat, _, m) = analyze_elaborated(~ana, elaborated_pat, m);
-  let info = {
-    ...info,
-    message: original_info.message,
-    label_inference:
-      Some(
-        SingletonLabelInference({
-          label,
-          pre_labeled_info: original_info,
-        }),
-      ),
-  };
-  (info, elaborated_pat, store_info(elaborated_pat, info, m));
 };

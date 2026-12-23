@@ -198,22 +198,31 @@ let member_not_found_string = (what, not_found) =>
 let type_member_mismatch_string = (name, ~expected, ~actual) =>
   string_of_parts(type_member_mismatch_parts(name, ~expected, ~actual));
 
+/* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
+   or else the two types. */
+let expectation_message =
+    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
+  switch (
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
+  ) {
+  | Some(message) => message
+  | None =>
+    let shown = Typ.show_vars_in(~ctx, [ana, syn]);
+    prn(
+      "Expecting type %s but got inconsistent type %s",
+      Print.typ_among(shown, ana),
+      Print.typ_among(shown, syn),
+    );
+  };
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let expectation = (ana: Typ.t, syn: Typ.t) =>
-    switch (
-      LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
-    ) {
-    | Some(message) => message
-    | None =>
-      let shown = Typ.show_vars_in(~ctx, [ana, syn]);
-      prn(
-        "Expecting type %s but got inconsistent type %s",
-        Print.typ_among(shown, ana),
-        Print.typ_among(shown, syn),
-      );
-    };
   switch (m) {
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -244,7 +253,8 @@ let core_mark_string =
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
-  | ExpectationMismatch({ ana, syn }) => expectation(ana, syn)
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
@@ -263,7 +273,9 @@ let core_mark_string =
     | None =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
-      | _ => expectation(ana, syn)
+      /* Only a label has a message of its own. The general one shows the
+         two types, whatever their forms. */
+      | _ => expectation_message(ctx, ~ana, ~syn)
       }
     };
   /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
@@ -292,7 +304,12 @@ let core_mark_string =
   | IsDeferral(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
@@ -331,6 +348,7 @@ let exp_mark_to_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
   | IsDeferral(InAp) => "(internal)"
@@ -389,7 +407,17 @@ let exp_mark_to_string =
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
+  | TypFunApplyArityMismatch({ expected, actual }) =>
+    prn(
+      "The polymorphic value takes %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_, _)
   | TypWantTypeFoundAp
@@ -403,6 +431,7 @@ let exp_mark_to_string =
   | TypParseFailure
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | SigDuplicateMember(_)
   | SigLetNotAName => "(internal)"
   | Redundant
@@ -441,8 +470,8 @@ let pat_marks_to_string =
     }
   };
 
-let typ_mark_string: Mark.t => string =
-  fun
+let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
+  switch (m) {
   | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
@@ -473,7 +502,66 @@ let typ_mark_string: Mark.t => string =
   | TypFreePathRoot(name) => string_of_parts(free_path_root_parts(name))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
     type_member_mismatch_string(name, ~expected, ~actual)
-  | _ => "(static error)";
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
+    prn(
+      "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
+      TypKind.to_string(actual),
+      TypKind.example_application(~name="T", actual),
+    )
+  | TypKindMismatch({ expected, actual }) =>
+    prn(
+      "Expected kind %s, found kind %s",
+      TypKind.to_string(expected),
+      TypKind.to_string(actual),
+    )
+  | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments"
+  | TypParamApplyArityMismatch({ expected, actual, _ }) =>
+    prn(
+      "The type function expects %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    expectation_message(~written_size?, ctx, ~ana, ~syn)
+  /* Not marks statics puts on a type. */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | BadLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFunApplyArityMismatch(_)
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti
+  | SigLetNotAName
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | DuplicateVar(_) => "(static error)"
+  };
 
 let sig_mark_string: Mark.t => string =
   fun
@@ -513,6 +601,11 @@ let sig_mark_string: Mark.t => string =
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | TypFreeTypeVariable(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
@@ -538,8 +631,15 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
+  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
+  | TPatParamNotAtAliasHead(name) =>
+    prn(
+      "%s(...) declares a parameterized type, which is only allowed as the name in a type alias",
+      name,
+    )
   | _ => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
@@ -563,12 +663,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     }
   | InfoPat({ ctx, ana, cls, _ }) =>
     pat_marks_to_string(~cls, ctx, ana, marks)
-  | InfoTyp(_) =>
+  | InfoTyp({ ctx, _ }) =>
     switch (marks) {
     | [] => "(static error)"
     | ms =>
       switch (Mark.highest(ms)) {
-      | Some(m) => typ_mark_string(m)
+      | Some(m) => typ_mark_string(ctx, m)
       | None => ""
       }
     }

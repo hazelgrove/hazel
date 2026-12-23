@@ -1,63 +1,42 @@
 type site =
   | Builtin
-  | Binder(Id.t)
-  | Opened(int);
+  | Binder(Id.t);
 
 type t =
   | Written(string)
   /* The [n]th renaming of a binder written as the string, n >= 1. */
   | Renamed(string, int)
   /* The binding written as the string at the site. */
-  | At(string, site)
-  /* The binder [n] of its type's binders out, written as the string. */
-  | Bound(string, int);
+  | At(string, site);
 
 let of_written = x => Written(x);
 
 let at = (x: string, site: site): t => At(x, site);
 
-let bound = (x: string, n: int): t => Bound(x, n);
-
 let written =
   fun
   | Written(x)
   | Renamed(x, _)
-  | At(x, _)
-  | Bound(x, _) => x;
+  | At(x, _) => x;
 
 let as_written =
   fun
   | Written(x) => Some(x)
   | Renamed(_)
-  | At(_)
-  | Bound(_) => None;
+  | At(_) => None;
 
 let site =
   fun
   | At(_, site) => Some(site)
   | Written(_)
-  | Renamed(_)
-  | Bound(_) => None;
-
-let index =
-  fun
-  | Bound(_, n) => Some(n)
-  | Written(_)
-  | Renamed(_)
-  | At(_) => None;
-
-let site_rank =
-  fun
-  | Builtin => 0
-  | Binder(_) => 1
-  | Opened(_) => 2;
+  | Renamed(_) => None;
 
 let compare_site = (s: site, t: site): int =>
   switch (s, t) {
   | (Binder(i), Binder(j)) => Id.compare(i, j)
-  | (Opened(n), Opened(m)) => Int.compare(n, m)
-  | (Builtin | Binder(_) | Opened(_), _) =>
-    Int.compare(site_rank(s), site_rank(t))
+  | (Builtin, Builtin) => 0
+  | (Builtin, Binder(_)) => (-1)
+  | (Binder(_), Builtin) => 1
   };
 
 let equal_site = (s: site, t: site): bool => compare_site(s, t) == 0;
@@ -76,20 +55,16 @@ let equal = (x: t, y: t): bool =>
   | (Renamed(x, n), Renamed(y, m)) =>
     String.equal(x, y) && Int.equal(n, m)
   | (At(x, s), At(y, t)) => String.equal(x, y) && equal_site(s, t)
-  /* which binder, whatever either is written as */
-  | (Bound(_, n), Bound(_, m)) => Int.equal(n, m)
-  | (Written(_), Renamed(_) | At(_) | Bound(_))
-  | (Renamed(_), Written(_) | At(_) | Bound(_))
-  | (At(_), Written(_) | Renamed(_) | Bound(_))
-  | (Bound(_), Written(_) | Renamed(_) | At(_)) => false
+  | (Written(_), Renamed(_) | At(_))
+  | (Renamed(_), Written(_) | At(_))
+  | (At(_), Written(_) | Renamed(_)) => false
   };
 
 let rank =
   fun
   | Written(_) => 0
   | Renamed(_) => 1
-  | At(_) => 2
-  | Bound(_) => 3;
+  | At(_) => 2;
 
 let compare = (x: t, y: t): int =>
   switch (x, y) {
@@ -104,9 +79,7 @@ let compare = (x: t, y: t): int =>
     | 0 => compare_site(s, t)
     | c => c
     }
-  | (Bound(_, n), Bound(_, m)) => Int.compare(n, m)
-  | (Written(_) | Renamed(_) | At(_) | Bound(_), _) =>
-    Int.compare(rank(x), rank(y))
+  | (Written(_) | Renamed(_) | At(_), _) => Int.compare(rank(x), rank(y))
   };
 
 /* Equal variables have the same written name, so they hash alike. */
@@ -141,8 +114,7 @@ let written_apart = (xs: list(t)): (t => string) => {
         | At(name, _) when clashes(x) => numbered(name, 1)
         | Written(_)
         | Renamed(_)
-        | At(_)
-        | Bound(_) => written(x)
+        | At(_) => written(x)
         };
       named := [(x, name), ...named^];
       name;
@@ -156,8 +128,6 @@ let pp = (fmt: Format.formatter, x: t): unit =>
   | Renamed(x, n) => Format.fprintf(fmt, "%s/%d", x, n)
   | At(x, Builtin) => Format.fprintf(fmt, "%s@builtin", x)
   | At(x, Binder(id)) => Format.fprintf(fmt, "%s@%s", x, Id.to_string(id))
-  | At(x, Opened(n)) => Format.fprintf(fmt, "%s@open%d", x, n)
-  | Bound(x, n) => Format.fprintf(fmt, "%s#%d", x, n)
   };
 
 let show = (x: t): string => Format.asprintf("%a", pp, x);
@@ -169,11 +139,7 @@ let sexp_of_t: t => Sexp.t =
   | Written(x) => Atom(x)
   | Renamed(x, n) => List([Atom(x), Atom(Int.to_string(n))])
   | At(x, Builtin) => List([Atom(x), Atom("at"), Atom("builtin")])
-  | At(x, Binder(id)) => List([Atom(x), Atom("at"), Id.sexp_of_t(id)])
-  | At(x, Opened(n)) =>
-    List([Atom(x), Atom("open"), Atom(Int.to_string(n))])
-  | Bound(x, n) =>
-    List([Atom(x), Atom("bound"), Atom(Int.to_string(n))]);
+  | At(x, Binder(id)) => List([Atom(x), Atom("at"), Id.sexp_of_t(id)]);
 
 let t_of_sexp: Sexp.t => t =
   fun
@@ -181,9 +147,6 @@ let t_of_sexp: Sexp.t => t =
   | List([Atom(x), Atom(n)]) => Renamed(x, Int.of_string(n))
   | List([Atom(x), Atom("at"), Atom("builtin")]) => At(x, Builtin)
   | List([Atom(x), Atom("at"), id]) => At(x, Binder(Id.t_of_sexp(id)))
-  | List([Atom(x), Atom("open"), Atom(n)]) =>
-    At(x, Opened(Int.of_string(n)))
-  | List([Atom(x), Atom("bound"), Atom(n)]) => Bound(x, Int.of_string(n))
   | sexp => raise(Sexp.Of_sexp_error(Failure("TyVar.t_of_sexp"), sexp));
 
 let yojson_of_t: t => Yojson.Safe.t =
@@ -191,17 +154,13 @@ let yojson_of_t: t => Yojson.Safe.t =
   | Written(x) => `String(x)
   | Renamed(x, n) => `List([`String(x), `Int(n)])
   | At(x, Builtin) => `List([`String(x), `String("builtin")])
-  | At(x, Binder(id)) => `List([`String(x), Id.yojson_of_t(id)])
-  | At(x, Opened(n)) => `List([`String(x), `String("open"), `Int(n)])
-  | Bound(x, n) => `List([`String(x), `String("bound"), `Int(n)]);
+  | At(x, Binder(id)) => `List([`String(x), Id.yojson_of_t(id)]);
 
 let t_of_yojson: Yojson.Safe.t => t =
   fun
   | `String(x) => Written(x)
   | `List([`String(x), `Int(n)]) => Renamed(x, n)
   | `List([`String(x), `String("builtin")]) => At(x, Builtin)
-  | `List([`String(x), `String("open"), `Int(n)]) => At(x, Opened(n))
-  | `List([`String(x), `String("bound"), `Int(n)]) => Bound(x, n)
   | `List([`String(x), id]) => At(x, Binder(Id.t_of_yojson(id)))
   | json =>
     raise(

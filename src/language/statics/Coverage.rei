@@ -55,7 +55,9 @@ module Ctr: {
     | Infinite
     | Finite(Map.t(arity));
   let arity_of: (t, all_ctrs) => arity;
-  let all_ctrs_of_typ: (~rec_count: int=?, Typ.t) => all_ctrs;
+  /* The constructors of a normalized type whose recursive structure is
+     exposed (Typ.unfold_recursive). */
+  let all_ctrs_of_typ: Typ.t => all_ctrs;
   let seen_all_ctrs: (Core.Set.t(M.t, 'a), all_ctrs) => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]

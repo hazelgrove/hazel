@@ -12,6 +12,8 @@ let hole: list(TermBase.Any.t) => TermBase.MPat.term;
 let cls_of_term: Grammar.mpat_term('a) => cls;
 /* The module name bound, if the pattern is well formed. */
 let name: t => option(Var.t);
+/* The id of the name itself, without its annotation. */
+let name_id: t => option(Id.t);
 /* Whether the name is a hole, which a module could still be bound by. */
 let has_hole: t => bool;
 let temp: term => t;

@@ -7,6 +7,7 @@ let abbreviate_exp: (~available: int=?, Exp.t) => (Exp.t, int);
 let abbreviate_pat: (~available: int=?, Pat.t) => (Pat.t, int);
 
 /* Exported for Test_Abbreviate. */
+let abbreviate_typ: (~available: int=?, Typ.t) => (Typ.t, int);
 module AbbrevBudget: {
   let split_evenly: (~total: int, ~parts: int) => list(int);
 };

@@ -1,64 +1,50 @@
 open Util;
 open OptUtil.Syntax;
 
-exception Found(Exp.t);
-
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
-// Given an expression e1 that appears in e2, count how many
-// times e1 appears with a different id before e1 in e2.
-let exp_idx = (e1: Exp.t, e2: Exp.t) => {
-  let n = ref(0);
-  switch (
+/* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
+   those inside it. A term equal to [e1] may hold others, and either can be the
+   one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
+   are a `pause` filter directly around a redex and the redex (#2331), or the
+   `e : t` that substitution into a mismatched annotation leaves around a copy
+   of `e` (#2790). */
+let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
+  let found = ref([]);
+  let _: Exp.t =
     Exp.map_term(
       ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
-            raise(Found(exp));
-          } else if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            n := n^ + 1;
-            exp;
-          } else {
-            cont(exp);
-          },
+        (cont, exp) => {
+          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+            found := [exp, ...found^];
+          };
+          cont(exp);
+        },
       e2,
+    );
+  List.rev(found^);
+};
+
+let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
+  let occurrences = occurrences(e1, e2);
+  switch (
+    List.findi(occurrences, ~f=(_, exp) =>
+      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
     )
   ) {
-  | exception (Found(_)) => n^
-  | _ =>
+  | Some((idx, _)) => idx
+  | None =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(n^)
+      ++ string_of_int(List.length(occurrences))
       ++ " matches)",
     )
   };
 };
 
-// Find the (n+1)th occurence of e1 in e2
-let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
-  let count = ref(0);
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            if (count^ == n) {
-              raise(Found(exp));
-            } else {
-              count := count^ + 1;
-              exp;
-            };
-          } else {
-            cont(exp);
-          },
-      e2,
-    )
-  ) {
-  | exception (Found(x)) => Some(x)
-  | _ => None
-  };
-};
+let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
+  List.nth(occurrences(e1, e2), n);
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(

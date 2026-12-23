@@ -1,12 +1,13 @@
 include (module type of StaticsBase);
 
-/* What checking one item of a module segment reads from the rest: the
-   module's declared types, the signature's expectations, the names the item
-   exports, and a hole standing for the items after it. */
+/* What checking one item of a module alone needs of the rest of it: what the
+   signature expects of the members it exports, the names it exports, what the
+   names its context has are to the module, and a hole standing for the items
+   after it. */
 type mod_segment = {
-  seg_declared: list(Var.t),
   seg_expected: list(Sig.member),
-  seg_exported: list(Var.t),
+  seg_exported: ModuleHelpers.exported,
+  seg_standing: TyVar.t => ModuleHelpers.standing,
   seg_tail: Exp.t,
 };
 let multi:
@@ -59,9 +60,12 @@ let utyp_to_info_map:
   (Info.typ, Map.t);
 let utpat_to_info_map:
   (
+    ~at_alias_head: bool=?,
+    ~alias_kind: TypKind.t=?,
     ~ctx: Ctx.t,
     ~ancestors: Info.ancestors,
     ~warnings: list(Warning.list_item)=?,
+    ~duplicate_binders: list(TyVar.t)=?,
     TPat.t,
     Map.t
   ) =>

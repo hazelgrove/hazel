@@ -158,17 +158,21 @@ and typ = (acc, t: TermBase.typ_t) =>
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
+  | TypeMember(_)
   | ExplicitNonlabel
   | Label(_) => acc
   | List(t)
   | Parens(t)
   | Projector(_, t) => typ(acc, t)
   | Arrow(t1, t2)
+  | TypParamAp(t1, t2)
   | TupLabel(t1, t2)
   | ProdProjection(t1, t2)
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
   | Sum(m) => list(variant, acc, m)
-  | Prod(l) => list(typ, acc, l)
+  | Prod(l)
+  | TypTuple(l) => list(typ, acc, l)
+  | TypAbs(tp, t)
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
   | ProofOf(e) => exp(acc, e)
@@ -185,6 +189,9 @@ and tpat = (acc, tp: TermBase.tpat_t) =>
   | EmptyHole
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
+  | Parens(tp) => tpat(acc, tp)
+  | Param(head, params) => list(tpat, tpat(acc, head), params)
+  | Tuple(l) => list(tpat, acc, l)
   }
 and mod_ = (acc, m: TermBase.mod_t) =>
   switch (m.term) {

@@ -67,7 +67,12 @@ let view =
   let origin = Zipper.Caret.point(measured, z);
   /* CaretReveal reads this instead of the caret's DOM rect (only the
      selected editor renders a caret) */
-  CaretReveal.publish(~row=origin.row, ~row_height=font_metrics.row_height);
+  let left = float_of_int(origin.col) *. font_metrics.col_width;
+  CaretReveal.publish(
+    ~row=origin.row,
+    ~row_height=font_metrics.row_height,
+    ~x=(left, left +. caret_width *. font_metrics.col_width),
+  );
   main(
     ~font_metrics,
     ~profile={

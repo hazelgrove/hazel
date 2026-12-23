@@ -1,13 +1,13 @@
 /* What a type variable refers to. As parsed, it is the name the user
-   wrote. Statics resolves each (Typ.resolve_vars) to the binding it means,
-   so that no later binding of the same written name can capture it:
-   - a binding of a context, by its written name and the site that binds
-     it (`at`);
-   - a binder of the type it is in, a rec or a forall, by number
-     (`bound`).
-   A renaming is for display only: where a type is shown and two of its
-   binders would print alike, one is numbered apart (Typ.named). Every
-   variable keeps the name it was written as, which is its text. */
+   wrote. Statics names each binding it puts in a context by the place in the
+   program that makes it, once, and every copy of the binding keeps that name;
+   it resolves each use (Typ.resolve_vars) to the binding it means, so no other
+   binding of the same written name is ever read for it, whatever is written
+   above or around it.
+
+   A binder inside a type (`poly`, `rec`, `abs`) keeps the name it was written
+   with. Substituting under one, or reading it where that name is already
+   bound, renames it, as does a second copy of one binder inside the first. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
@@ -21,33 +21,18 @@ let hash: t => int;
 /* A type variable as written. */
 let of_written: string => t;
 
-/* Where a binding is: a binder in the program, by its id; the builtins;
-   or a binder of a type being walked, by how many of them were open when
-   it was opened (see Typ.open_binder). */
+/* Where a binding is made: at a binder in the program, by its id, or in the
+   builtins. */
 type site =
   | Builtin
-  | Binder(Id.t)
-  | Opened(int);
+  | Binder(Id.t);
 
-/* The binding written as [x] at the site. Statics names every binding it
-   puts in a context this way, so two bindings of one written name are
-   different variables wherever they are read, and a type naming one is
-   never read as naming the other. */
+/* The binding written as [x] at the site: a different variable from any made
+   at another. */
 let at: (string, site) => t;
 
 /* The site of a binding named by `at`; None for any other variable. */
 let site: t => option(site);
-
-/* A reference, inside a type, to one of that type's own binders (rec,
-   forall): the one [n] of them out from the reference, 0 the innermost,
-   written as [x]. Which binder it is does not depend on any name, so
-   nothing can capture it, and two such references are equal when their
-   numbers are, whatever each is written as. */
-let bound: (string, int) => t;
-
-/* The number of a reference made by `bound`; None for any other
-   variable. */
-let index: t => option(int);
 
 /* The name the type variable was written as. */
 let written: t => string;

@@ -101,6 +101,7 @@ type family =
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -219,6 +220,7 @@ let label_of_family: family => Label.t =
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
   | TypFun => ["typfun", "->"]
+  | TypAbs => ["abs", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
   | Rec => ["rec", "->"]

@@ -365,14 +365,15 @@ let test_sealing_inlines_chained_local_aliases =
     )
   );
 
-/* A type the signature exposes is kept, and so is its name in values. */
-let test_sealing_keeps_exposed_type_name =
+/* Types are written out before the program runs, so a value names none of its
+   module's, whether the signature exposes it or not. */
+let test_sealing_writes_out_exposed_type =
   test_case(
-    "Sealing keeps the name of a type the signature exposes", `Quick, () =>
+    "A sealed value's types are written out, exposed or not", `Quick, () =>
     check(
       string,
       "f's annotation",
-      "T",
+      "Int",
       printed_annotation_of_f(
         printed_with_ascriptions(
           parse_and_evaluate(
@@ -710,6 +711,14 @@ let tests = (
     test_module_shorthand_under_signature,
     test_sequential_bindings,
     test_type_alias,
+    /* Elaborated at the later `B`'s type, the value would be cast to it. */
+    test_case(
+      "Constructors of a sum named again after they are reused", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case B(3) | A => 0 | B(n) => n end|},
+      )
+    ),
     test_pattern_binding,
     test_function_member_applied,
     test_member_rebound_after_stuck_item,
@@ -742,7 +751,7 @@ let tests = (
     test_sealing_leaves_outside_values,
     test_sealed_value_prints_shadowed_type_apart_from_member,
     test_sealing_inlines_chained_local_aliases,
-    test_sealing_keeps_exposed_type_name,
+    test_sealing_writes_out_exposed_type,
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ],

@@ -177,8 +177,10 @@ let derive_typ_tests = [
           ctx0,
           {
             name: TyVar.of_written("T"),
+            in_term: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
+            typ_kind: TypKind.Type,
           },
         );
       let ty = Var(TyVar.of_written("T")) |> Typ.temp;
@@ -468,6 +470,108 @@ let derive_typ_tests = [
       );
     },
   ),
+  test_case(
+    "Parens and Projector under VariantExpected/ConstructorExpected => WantConstructorFoundType",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Var(TyVar.of_written("Some")) |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Parens and Projector under LabelExpected/LabelProjectionExpected => WantLabel",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Label("a") |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Label) under LabelExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), parens_ty),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Label) under LabelProjectionExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(
+          ctx,
+          LabelProjectionExpected(Some(["a"])),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Label) under LabelExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), proj_ty),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Label) under LabelProjectionExpected",
+        ([Mark.TypWantLabel], None),
+        DeriveTypStatus.derive(
+          ctx,
+          LabelProjectionExpected(Some(["a"])),
+          proj_ty,
+        ),
+      );
+    },
+  ),
 ];
 
 let warned = item => Some(Warnings([item]));
@@ -477,13 +581,79 @@ let mismatch = (ana, syn) =>
       ExpectationMismatch({
         ana,
         syn,
+        written_size: None,
       }),
     ]),
   );
 
+/* The Info of every use of the variable [var] in [map]. */
+let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
+  let use = Exp.fresh(Var(var));
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp(info) when Equality.syntactic.exp(info.user_term, use) => [
+        info,
+        ...acc,
+      ]
+    | InfoExp(_)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => acc
+    }
+  );
+};
+
+/* [var] is used once, with a type written as the alias `T`, which in the
+   use's context stands for [expected]. */
+let check_alias_at_use = (map: Statics.Map.t, var: string, expected: Typ.t) => {
+  let uses = uses_of(map, var);
+  check(int, "number of uses of " ++ var, 1, List.length(uses));
+  let info = List.hd_exn(uses);
+  let ty = info.elab_syn_ty;
+  /* No variable here means the alias was already expanded. */
+  check(
+    option(string),
+    var ++ ": alias as written in " ++ Typ.show(ty),
+    Some("T"),
+    Option.map(~f=TyVar.written, Typ.var_of(ty)),
+  );
+  check(
+    testable_typ,
+    var ++ ": alias meaning at the use",
+    expected,
+    Typ.normalize(info.ctx, ty),
+  );
+};
+
 let tests = (
   "Statics.Types",
   [
+    /* A shadowing alias between binder and use is renamed (Typ.unshadow), so
+       the alias in a variable's type keeps the meaning it had at the binder,
+       while references after the second alias get the new meaning. */
+    test_case(
+      "a shadowed alias keeps its meaning",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              {|type T = Int in
+let x : T = 1 in
+type T = Bool in
+let y : T = true in
+(x, y)|},
+            ),
+          );
+        check_alias_at_use(map, "x", FTemp.Typ.int());
+        check_alias_at_use(map, "y", FTemp.Typ.bool());
+      },
+    ),
     fully_consistent_typecheck(
       "Type alias works for typfun variable",
       {|typfun a -> fun y ->
@@ -910,6 +1080,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -955,6 +1126,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -1263,20 +1435,28 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.int()),
     ),
     test_case(
-      "Type parse failure",
+      "Type application kind failure",
       `Quick,
       () => {
-        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics
+        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics.
+        // With type-level application syntax, it is now a kind error rather than a parse failure.
         let exp = parse_exp("type x = Int(Float) in let y : x =  1");
         let s = statics(exp);
-
-        let errors = errors(s) |> List.map(~f=((_, ms)) => Marks(ms));
+        let marks = errors(s) |> List.map(~f=snd) |> List.concat;
 
         check(
-          list(testable_issue),
-          "Has parse failure error",
-          [Marks([Mark.TypParseFailure])],
-          errors,
+          bool,
+          "Has kind error",
+          true,
+          List.exists(
+            ~f=
+              mark =>
+                equal_mark(
+                  mark,
+                  Mark.TypParamApplyNonArrowKind(TypKind.Type),
+                ),
+            marks,
+          ),
         );
       },
     ),

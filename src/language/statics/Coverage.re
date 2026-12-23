@@ -126,11 +126,8 @@ module Ctr = {
     };
   };
 
-  let rec all_ctrs_of_typ = (~rec_count=0, ty: Typ.t): all_ctrs => {
-    if (rec_count > 1000) {
-      failwith("Recursion limit exceeded in all_ctrs_of_typ");
-    };
-    let all_ctrs_of_typ = all_ctrs_of_typ(~rec_count=rec_count + 1);
+  /* [ty] normalized, with its recursive structure exposed. */
+  let all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
     switch (ty.term) {
     | Sum(map) =>
       Finite(
@@ -146,11 +143,6 @@ module Ctr = {
            )
         |> Map.of_list,
       )
-    | Rec(_) =>
-      switch (Typ.unroll(ty)) {
-      | None => Unknown
-      | Some(ty') => all_ctrs_of_typ(ty')
-      }
     | Prod(elts) =>
       Finite(Map.singleton(tuple_ctr(List.length(elts)), elts))
     | ProofOf(_) => Infinite
@@ -172,10 +164,15 @@ module Ctr = {
     | Atom(String)
     | DrvQuoteTy(_)
     | Arrow(_)
+    | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | Sig(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Var(_) => Infinite
     | Parens(_)
     | Projector(_)
@@ -328,8 +325,7 @@ module UnseenPatternList: UnseenPatternList = {
     // also resolves an edge case with ctr/col_type mismatch
     | _ when Ctr.compare(ctr, Ctr.default_ctr) == 0 =>
       cons_pat_t(wild(), unseen_pattern)
-    | Sum(_)
-    | Rec(_) =>
+    | Sum(_) =>
       let pat_ctr = constructor(ctr.ctr, None);
       if (Ctr.num_args_of(ctr) == 0) {
         cons_pat_t(pat_ctr, unseen_pattern);
@@ -452,10 +448,15 @@ module UnseenPatternList: UnseenPatternList = {
         unseen_pattern,
       )
     | Arrow(_)
+    | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Sig(_)
+    | TypeMember(_)
     | Var(_) => unseen_pattern
     | Parens(_)
     | Projector(_)
@@ -514,8 +515,7 @@ module UnseenPatternList: UnseenPatternList = {
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
-    | Rec(_) =>
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
@@ -590,10 +590,15 @@ module UnseenPatternList: UnseenPatternList = {
 
       cons_ctr(first_unused_str(""), col_type, unseen_pattern);
     | Arrow(_)
+    | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Sig(_)
+    | TypeMember(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
@@ -613,8 +618,7 @@ module UnseenPatternList: UnseenPatternList = {
     let pat_list = unseen_pattern.pat;
 
     switch (col_type.term) {
-    | Sum(_)
-    | Rec(_) =>
+    | Sum(_) =>
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(unseen_pattern)
@@ -655,10 +659,15 @@ module UnseenPatternList: UnseenPatternList = {
     | Atom(Float) => cons_wild(unseen_pattern)
     | Atom(String) => cons_wild(unseen_pattern)
     | Arrow(_)
+    | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Sig(_)
+    | TypeMember(_)
     | Var(_) => cons_wild(unseen_pattern)
     | Parens(_)
     | Projector(_)
@@ -1115,6 +1124,12 @@ module CheckMatrix: CheckMatrix = {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
+      /* A recursive type has the constructors of the type it unrolls to, and
+         the examples of missing cases are patterns of that type. A loop
+         unrolls to nothing, so nothing is known of its values. */
+      let first_col_ty =
+        Typ.unfold_recursive(Ctx.empty, first_col_ty)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
@@ -1206,7 +1221,7 @@ module CheckMatrix: CheckMatrix = {
           unseen_pattern,
           redundant_rows,
         };
-      }
+      };
     };
   };
 

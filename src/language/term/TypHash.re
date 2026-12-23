@@ -23,7 +23,7 @@
    all three lanes are derived from it (of_int). Names become leaves by
    interning (of_string), so source text cannot choose them.
 
-   A type holding an expression, a signature or projector data gets no hash
+   A type holding an expression, a signature as written or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
    wrong one. An Unknown's provenance does not count; callers whose answer
@@ -91,8 +91,18 @@ let of_tyvar = (x: TyVar.t): t =>
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
+/* The fold starts from the tag and the number of parts, so two arities are
+   apart before the first part. Otherwise a parent's running hash can equal
+   the hash of a child made of its first parts, and mixing the child in xors
+   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
+   offset by 2^29 to keep it from any tag or interned name: an arity equal
+   to the tag would start the fold at zero. */
 let combine = (n: int, parts: list(t)): t =>
-  List.fold(parts, ~init=tag(n), ~f=mix);
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
 /* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
    [hash] gives None and callers compute as if there were no cache. */
@@ -182,15 +192,111 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(15, [hp, ht]);
   | ProdProjection(a, b) => all(16, [a, b])
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypAbs(p, t) =>
+    let* hp = tpat(p);
+    let+ ht = hash(t);
+    combine(18, [hp, ht]);
+  | TypParamAp(a, b) => all(19, [a, b])
+  | TypTuple(ts) => all(20, ts)
+  | TypeMember({ up, path }) =>
+    Some(combine(27, [of_int(up), ...List.map(path, ~f=of_string)]))
+  | Sig(Closed(items)) =>
+    let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
+    combine(28, hs);
   | Projector(_)
   | ProofOf(_)
-  | Sig(_) => None
+  /* Not read yet: what its items refer to depends on their order. */
+  | Sig(Open(_)) => None
   };
 }
-and tpat = (p: TermBase.TPat.t): option(t) =>
-  switch (p.term) {
-  | Var(x) => Some(combine(21, [of_tyvar(x)]))
-  | EmptyHole => Some(tag(22))
-  | Invalid(s) => Some(combine(23, [of_string(s)]))
+/* An item of a closed signature: what it declares, whatever it is written as. */
+and sig_item = (item: TermBase.Sig.t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let rec value = (~ty=None, p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Var(x) => member(34, x, ty)
+    | Asc(p, ty) => value(~ty=Some(ty), p)
+    | Parens(p) => value(~ty, p)
+    /* Any other pattern declares no plain member. */
+    | _ => None
+    }
+  and member = (n, x, ty) =>
+    switch (ty) {
+    | None => Some(combine(n, [of_string(x)]))
+    | Some(ty) =>
+      let+ h = hash(ty);
+      combine(n, [of_string(x), h]);
+    };
+  switch (item.term) {
+  | SigLet(p) => value(p)
+  | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
+    member(35, x, Some(ty))
+  | SigType(p, ty) =>
+    let* hp = tpat(p);
+    let+ h = hash(ty);
+    combine(36, [hp, h]);
+  | EmptyHole => Some(tag(37))
+  /* Rare, and nothing is lost by not remembering them. */
+  | SigModule(_)
+  | Invalid(_)
   | MultiHole(_) => None
+  };
+}
+and tpat = (p: TermBase.TPat.t): option(t) => {
+  Util.OptUtil.Syntax.(
+    switch (p.term) {
+    | Var(x) => Some(combine(21, [of_tyvar(x)]))
+    | EmptyHole => Some(tag(22))
+    | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Param(head, ps) =>
+      let* hh = tpat(head);
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(24, [hh, ...hps]);
+    | Tuple(ps) =>
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(25, hps);
+    | Parens(p) =>
+      let+ hp = tpat(p);
+      combine(26, [hp]);
+    | MultiHole(_) => None
+    }
+  );
+};
+
+type table('a) = option(Js.Unsafe.any);
+
+let table = (): table('a) =>
+  on_js
+    ? Some(
+        Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]),
+      )
+    : None;
+
+let find = (table: table('a), ty: TermBase.Typ.t): option('a) =>
+  Option.bind(
+    table,
+    ~f=table => {
+      let found: Js.Optdef.t('a) =
+        Js.Unsafe.meth_call(table, "get", [|Js.Unsafe.inject(ty)|]);
+      Js.Optdef.to_option(found);
+    },
+  );
+let set = (table: table('a), ty: TermBase.Typ.t, a: 'a): unit =>
+  Option.iter(table, ~f=table =>
+    ignore(
+      Js.Unsafe.meth_call(
+        table,
+        "set",
+        [|Js.Unsafe.inject(ty), Js.Unsafe.inject(a)|],
+      ),
+    )
+  );
+let find_or_add =
+    (table: table('a), ty: TermBase.Typ.t, compute: unit => 'a): 'a =>
+  switch (find(table, ty)) {
+  | Some(a) => a
+  | None =>
+    let a = compute();
+    set(table, ty, a);
+    a;
   };

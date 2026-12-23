@@ -28,9 +28,17 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable, by the site that binds it: no other in
+     scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). A program's binder has
+     the name written; one in a term that elaboration made has the name
+     statics gave it, or a renaming. */
+  in_term: TyVar.t,
   id: Id.t,
   kind,
+  typ_kind: TypKind.t,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -44,36 +52,19 @@ type entry =
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), /* newest first */
-  size: int, /* the entries' length, so [added] is O(diff) */
-  /* how many binders of types being walked are open (see Typ.open_binder):
-     each is numbered by how many were open before it, so the newest has the
-     highest number */
-  level: int,
+  size: int /* the entries' length, so [added] is O(diff) */
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
-  level: 0,
 };
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
   entries: [entry, ...ctx.entries],
   size: ctx.size + 1,
-  level:
-    switch (entry) {
-    | TVarEntry({ name, _ }) =>
-      switch (TyVar.site(name)) {
-      | Some(Opened(n)) => n + 1
-      | Some(Builtin | Binder(_))
-      | None => ctx.level
-      }
-    | VarEntry(_)
-    | ConstructorEntry(_)
-    | LivelitEntry(_) => ctx.level
-    },
 };
 
 /* prepend a newest-first run of entries */
@@ -94,13 +85,23 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
 /* Raw: binds the name as given, so an alias bound here captures earlier
    types' references to that name. Bind only a name its binding site
    distinguishes, as Typ.bind_tvar does. */
-let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
+let extend_alias =
+    (
+      ctx: t,
+      name: TyVar.t,
+      id: Id.t,
+      ~typ_kind=TypKind.Type,
+      ty: TermBase.Typ.t,
+    )
+    : t =>
   extend_tvar(
     ctx,
     {
       name,
+      in_term: name,
       id,
       kind: Singleton(ty),
+      typ_kind,
     },
   );
 
@@ -108,7 +109,7 @@ let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
    one, and [ask] is the only way to answer it: that is what lets an item's
    check be reused while its questions have the answers they had (see
    [recording]). It is answered by the newest entry of the kinds [among]
-   that goes by the name. */
+   that goes by the name, or by every one of them, newest first. */
 [@deriving show({ with_path: false })]
 type among =
   | Types
@@ -124,10 +125,19 @@ type by =
   /* as a reference in the program does */
   | Written(string)
   /* the name a binding was given at its site, as a resolved type does */
-  | Bound(TyVar.t);
+  | Bound(TyVar.t)
+  /* the name its binder has in the term being read, as a type in that term
+     does before it is resolved ([refers_in_term]) */
+  | InTerm(TyVar.t);
+
+[@deriving show({ with_path: false })]
+type how_many =
+  | Newest
+  | Every;
 
 [@deriving show({ with_path: false })]
 type question = {
+  how_many,
   among,
   by,
 };
@@ -143,41 +153,94 @@ module Question = {
     | Livelits => 3
     | ValuesOrConstructors => 4
     | TypesOrValues => 5;
-  let compare = (a, b) =>
-    switch (Int.compare(rank(a.among), rank(b.among)), a.by, b.by) {
-    | (0, Written(a), Written(b)) => String.compare(a, b)
-    | (0, Bound(a), Bound(b)) => TyVar.compare(a, b)
-    | (0, Written(_), Bound(_)) => (-1)
-    | (0, Bound(_), Written(_)) => 1
-    | (c, _, _) => c
+  let rank_by =
+    fun
+    | Written(_) => 0
+    | Bound(_) => 1
+    | InTerm(_) => 2;
+  let rank_how_many =
+    fun
+    | Newest => 0
+    | Every => 1;
+  let compare_by = (a, b) =>
+    switch (a, b) {
+    | (Written(a), Written(b)) => String.compare(a, b)
+    | (Bound(a), Bound(b))
+    | (InTerm(a), InTerm(b)) => TyVar.compare(a, b)
+    | (Written(_) | Bound(_) | InTerm(_), _) =>
+      Int.compare(rank_by(a), rank_by(b))
     };
-  let hash = ({ among, by }) =>
-    8
+  let compare = (a, b) =>
+    switch (Int.compare(rank(a.among), rank(b.among))) {
+    | 0 =>
+      switch (
+        Int.compare(rank_how_many(a.how_many), rank_how_many(b.how_many))
+      ) {
+      | 0 => compare_by(a.by, b.by)
+      | c => c
+      }
+    | c => c
+    };
+  let hash = ({ how_many, among, by }) =>
+    36
     * (
       switch (by) {
       | Written(x) => String.hash(x)
-      | Bound(x) => TyVar.hash(x) + 1
+      | Bound(x)
+      | InTerm(x) => TyVar.hash(x)
       }
     )
+    + 6
+    * (2 * rank_by(by) + rank_how_many(how_many))
     + rank(among);
 };
 
-let answers = ({ among, by }: question, entry: entry): bool => {
-  let named = (name: TyVar.t) =>
+/* Whether [x], a name in the term being read, is one of [v]'s. A name as
+   written refers to a binder by what it is written as; a renaming, which only
+   a type that statics or elaboration made has, is not written, and is found
+   by itself, as is any other name that was given. */
+let refers_in_term = (x: TyVar.t, v: tvar_entry): bool =>
+  switch (TyVar.as_written(x)) {
+  | Some(written) =>
+    String.equal(TyVar.written(v.in_term), written)
+    && (
+      Option.is_some(TyVar.as_written(v.in_term))
+      || Option.is_some(TyVar.site(v.in_term))
+    )
+  | None => TyVar.equal(v.in_term, x) || TyVar.equal(v.name, x)
+  };
+
+/* The same for a value, whose binder has the name written in every term. */
+let value_refers_in_term = (x: TyVar.t, v: var_entry): bool =>
+  switch (TyVar.as_written(x)) {
+  | Some(written) => String.equal(TyVar.written(v.name), written)
+  | None => TyVar.equal(v.name, x)
+  };
+
+let answers = ({ among, by, how_many: _ }: question, entry: entry): bool => {
+  let var_named = (v: var_entry) =>
     switch (by) {
-    | Written(x) => String.equal(TyVar.written(name), x)
-    | Bound(x) => TyVar.equal(name, x)
+    | Written(x) => String.equal(TyVar.written(v.name), x)
+    | Bound(x) => TyVar.equal(v.name, x)
+    | InTerm(x) => value_refers_in_term(x, v)
+    };
+  let tvar_named = (v: tvar_entry) =>
+    switch (by) {
+    | Written(x) => String.equal(TyVar.written(v.name), x)
+    | Bound(x) => TyVar.equal(v.name, x)
+    | InTerm(x) => refers_in_term(x, v)
     };
   switch (entry, among) {
-  | (TVarEntry({ name, _ }), Types | TypesOrValues) => named(name)
-  | (VarEntry({ name, _ }), Values | ValuesOrConstructors | TypesOrValues) =>
-    named(name)
-  | (ConstructorEntry({ name, _ }), Constructors | ValuesOrConstructors) =>
-    named(name)
+  | (TVarEntry(v), Types | TypesOrValues) => tvar_named(v)
+  | (VarEntry(v), Values | ValuesOrConstructors | TypesOrValues) =>
+    var_named(v)
+  | (ConstructorEntry(v), Constructors | ValuesOrConstructors) =>
+    var_named(v)
   | (LivelitEntry({ name, _ }), Livelits) =>
     switch (by) {
     | Written(x) => String.equal(name, x)
-    | Bound(_) => false
+    | Bound(_)
+    | InTerm(_) => false
     }
   | (TVarEntry(_), Values | Constructors | Livelits | ValuesOrConstructors)
   | (VarEntry(_), Types | Constructors | Livelits)
@@ -193,8 +256,8 @@ let answers = ({ among, by }: question, entry: entry): bool => {
 /* An index of one shared tail of entries: the builtin ctx, which every
  * statics ctx is a user prefix consed onto (Builtins registers it). A
  * lookup scans the prefix and, on reaching that exact list, answers from
- * the index, which holds each name's FIRST entry of each kind, and where in
- * the list it is -- what the scan would have found. A ctx not ending in it
+ * the index, which holds each name's entries of each kind, newest first, and
+ * where in the list each is -- what the scan would have found. A ctx not ending in it
  * (Ctx.filter_shadowed builds one, say) is scanned to the end as before. A
  * name that misses (a lookup as a type variable, say, of what turns out to
  * be a variable) used to scan every builtin.
@@ -204,7 +267,7 @@ let answers = ({ among, by }: question, entry: entry): bool => {
  * recognizes it by physical equality. Anything that makes the builtin ctx
  * dynamic (per-project livelits, builtins defined in configuration) must
  * call index_tail again with the new list. */
-type by_written = Hashtbl.t(string, (int, entry));
+type by_written = Hashtbl.t(string, list((int, entry)));
 type tail_index = {
   tail: list(entry),
   types: by_written,
@@ -218,9 +281,10 @@ let tail_index: ref(option(tail_index)) = ref(None);
 let index_tail = (tail: list(entry)): unit => {
   let table = (): by_written => Hashtbl.create(~size=256, (module String));
   let (types, values, ctrs, livelits) = (table(), table(), table(), table());
-  List.iteri(
+  /* From the oldest, so each name's newest entry comes to be first. */
+  List.iter(
     ~f=
-      (i, entry) => {
+      ((i, entry)) => {
         let (tbl, key) =
           switch (entry) {
           | TVarEntry(v) => (types, TyVar.written(v.name))
@@ -228,10 +292,9 @@ let index_tail = (tail: list(entry)): unit => {
           | ConstructorEntry(v) => (ctrs, TyVar.written(v.name))
           | LivelitEntry(v) => (livelits, v.name)
           };
-        /* Core's add keeps an existing binding, so the first (newest) wins */
-        ignore(Hashtbl.add(tbl, ~key, ~data=(i, entry)));
+        Hashtbl.add_multi(tbl, ~key, ~data=(i, entry));
       },
-    tail,
+    List.rev(List.mapi(tail, ~f=(i, entry) => (i, entry))),
   );
   tail_index :=
     Some({
@@ -262,46 +325,56 @@ let ends_in_indexed_tail = (ctx: t): bool => {
   Option.is_some(tail_index^) && go(ctx.entries);
 };
 
-/* The first of the entries that answers the question. */
-let indexed = (ix: tail_index, q: question): option(entry) => {
+/* The entries of the indexed tail that answer the question, newest first. */
+let indexed = (ix: tail_index, q: question): list(entry) => {
   let written =
     switch (q.by) {
     | Written(x) => x
-    | Bound(x) => TyVar.written(x)
+    | Bound(x)
+    | InTerm(x) => TyVar.written(x)
     };
-  let find = tbl => Hashtbl.find(tbl, written);
-  let newest = (a, b) =>
-    switch (a, b) {
-    | (Some((i, _)), Some((j, _))) => i <= j ? a : b
-    | (Some(_), None) => a
-    | (None, _) => b
-    };
+  let find = tbl => Hashtbl.find_multi(tbl, written);
+  let merge = List.merge(~compare=((i, _), (j, _)) => Int.compare(i, j));
   let found =
     switch (q.among) {
     | Types => find(ix.types)
     | Values => find(ix.values)
     | Constructors => find(ix.ctrs)
     | Livelits => find(ix.livelits)
-    | ValuesOrConstructors => newest(find(ix.values), find(ix.ctrs))
-    | TypesOrValues => newest(find(ix.types), find(ix.values))
+    | ValuesOrConstructors => merge(find(ix.values), find(ix.ctrs))
+    | TypesOrValues => merge(find(ix.types), find(ix.values))
     };
-  switch (found) {
-  | None => None
-  | Some((_, e)) when answers(q, e) => Some(e)
-  /* written alike, but not the binding asked for: one may be behind it */
-  | Some(_) => List.find(ix.tail, ~f=answers(q))
+  let answer = ((_, e)) => answers(q, e) ? Some(e) : None;
+  switch (q.how_many) {
+  | Newest => Option.to_list(List.find_map(found, ~f=answer))
+  | Every => List.filter_map(found, ~f=answer)
   };
 };
-let rec newest = (q: question, entries: list(entry)): option(entry) =>
-  switch (tail_index^, entries) {
-  | (Some(ix), _) when phys_equal(entries, ix.tail) => indexed(ix, q)
-  | (_, []) => None
-  | (_, [e, ...rest]) => answers(q, e) ? Some(e) : newest(q, rest)
-  };
+
+/* The question's answer: the entries that answer it, newest first; at most
+   one if it asks for the newest. */
+let find = (q: question, entries: list(entry)): list(entry) => {
+  let rec go = (above, entries) =>
+    switch (tail_index^, entries) {
+    | (Some(ix), _) when phys_equal(entries, ix.tail) =>
+      List.rev_append(above, indexed(ix, q))
+    | (_, []) => List.rev(above)
+    | (_, [e, ...rest]) =>
+      switch (answers(q, e), q.how_many) {
+      | (true, Newest) => [e]
+      | (true, Every) => go([e, ...above], rest)
+      | (false, Newest | Every) => go(above, rest)
+      }
+    };
+  go([], entries);
+};
 
 /* Whether two entries are the same version of the same binding, which is
-   what an answer is compared by across an edit. A type is compared up to
-   ids: a recursive alias gets a fresh binder each analysis. */
+   what an answer is compared by across an edit: an item is reused where it
+   holds of every answer the item got. So whatever a look-up can tell of an
+   entry has to be compared here, or an edit that changes only that reuses a
+   check it should not. A type is compared up to ids: a recursive alias gets
+   a fresh binder each analysis. */
 let entry_equal = (a: entry, b: entry): bool => {
   let var_equal = (a: var_entry, b: var_entry) =>
     TyVar.equal(a.name, b.name)
@@ -329,11 +402,16 @@ let entry_equal = (a: entry, b: entry): bool => {
   phys_equal(a, b)
   || (
     switch (a, b) {
+    /* Whether a name stands for another module will be told by its entry,
+       and compared by [var_equal]: `module B = A` and a copy of A with the
+       same signature differ in nothing else. */
     | (VarEntry(a), VarEntry(b))
     | (ConstructorEntry(a), ConstructorEntry(b)) => var_equal(a, b)
     | (TVarEntry(a), TVarEntry(b)) =>
       TyVar.equal(a.name, b.name)
+      && TyVar.equal(a.in_term, b.in_term)
       && Id.equal(a.id, b.id)
+      && TypKind.equal(a.typ_kind, b.typ_kind)
       && (
         switch (a.kind, b.kind) {
         | (Singleton(a), Singleton(b)) => Equality.syntactic.typ(a, b)
@@ -351,13 +429,13 @@ let entry_equal = (a: entry, b: entry): bool => {
 };
 
 /* What a computation read of the ctx it started from: each question it
-   asked that its own bindings did not answer, with the answer then (None:
-   nothing went by the name, which an insertion can change). The mode and
-   the open binders it started under are read by all. */
+   asked that its own bindings did not answer, with the answer then ([]:
+   nothing went by the name, which an insertion can change). Of a question
+   for every entry, its own bindings answer a part, and the rest is here. The
+   mode it started under is read by all. */
 type reads = {
-  asked: list((question, option(entry))),
+  asked: list((question, list(entry))),
   from_mode: option(Operators.mode),
-  from_level: int,
   /* whether asking again tells if the answers are the same. Not when the
      computation read a whole ctx, or one the outside's entries were
      rebuilt into and that answers otherwise. */
@@ -366,7 +444,7 @@ type reads = {
 
 type trace = {
   base: t,
-  table: Hashtbl.t(question, option(entry)),
+  table: Hashtbl.t(question, list(entry)),
   mutable repeatable: bool,
   /* the entries last seen to extend [base], a shortcut for [extends] */
   mutable known: list(entry),
@@ -414,43 +492,71 @@ let has_outer = (tr: trace, entries: list(entry)): bool => {
   go(entries);
 };
 
-let ask_base = (tr: trace, q: question): option(entry) =>
-  Hashtbl.find_or_add(tr.table, q, ~default=() => newest(q, tr.base.entries));
+let ask_base = (tr: trace, q: question): list(entry) =>
+  Hashtbl.find_or_add(tr.table, q, ~default=() => find(q, tr.base.entries));
 
-/* The answer to a question in CTX. What the ctx being traced answers is
-   recorded; what was bound since is the computation's own. */
-let ask = (ctx: t, q: question): option(entry) =>
+/* The answer to a question in CTX, as [find] gives it. What the ctx being
+   traced answers is recorded; what was bound since is the computation's
+   own. */
+let ask = (ctx: t, q: question): list(entry) =>
   switch (active^) {
-  | None => newest(q, ctx.entries)
+  | None => find(q, ctx.entries)
   | Some(tr) =>
-    let same = (a, b) => Option.equal(phys_equal, a, b);
     /* CTX does not extend the base: built up from nothing or the builtins,
-       it says nothing of the outside, but entries of the outside in it do */
+       it says nothing of the outside, but entries of the outside in it do:
+       then the base has to give the same answer, behind the computation's
+       own entries if it asks for every one. */
     let elsewhere = found => {
       let outer =
-        switch (found) {
-        | Some(e) => has_outer(tr, [e])
-        | None => has_outer(tr, ctx.entries)
+        switch (q.how_many, found) {
+        | (Newest, [_, ..._]) => has_outer(tr, found)
+        | (Newest, [])
+        | (Every, _) => has_outer(tr, ctx.entries)
         };
-      if (outer && !same(ask_base(tr, q), found)) {
-        tr.repeatable = false;
+      if (outer) {
+        let base = ask_base(tr, q);
+        let own = List.length(found) - List.length(base);
+        let same =
+          switch (q.how_many) {
+          | Newest => own == 0
+          | Every => own >= 0
+          };
+        if (!(same && List.equal(phys_equal, List.drop(found, own), base))) {
+          tr.repeatable = false;
+        };
       };
       found;
     };
-    let rec go = entries =>
+    let rec go = (above, entries) =>
       if (phys_equal(entries, tr.base.entries)) {
-        ask_base(tr, q);
+        List.rev_append(above, ask_base(tr, q));
       } else {
         switch (entries) {
-        | [] => elsewhere(None)
-        | _ when is_indexed_tail(entries) => elsewhere(newest(q, entries))
-        | [e, ..._] when answers(q, e) =>
-          extends(tr, ctx) ? Some(e) : elsewhere(Some(e))
-        | [_, ...rest] => go(rest)
+        | [] => elsewhere(List.rev(above))
+        | _ when is_indexed_tail(entries) =>
+          elsewhere(List.rev_append(above, find(q, entries)))
+        | [e, ...rest] =>
+          switch (answers(q, e), q.how_many) {
+          | (true, Newest) => extends(tr, ctx) ? [e] : elsewhere([e])
+          | (true, Every) => go([e, ...above], rest)
+          | (false, Newest | Every) => go(above, rest)
+          }
         };
       };
-    go(ctx.entries);
+    go([], ctx.entries);
   };
+
+let ask_newest = (ctx: t, among: among, by: by): option(entry) =>
+  List.hd(
+    ask(
+      ctx,
+      {
+        how_many: Newest,
+        among,
+        by,
+      },
+    ),
+  );
 
 /* A read of everything in CTX. */
 let read_whole = (ctx: t): unit =>
@@ -475,7 +581,6 @@ let replay = (ctx: t, reads: reads): unit =>
 let no_reads: reads = {
   asked: [],
   from_mode: None,
-  from_level: 0,
   again: false,
 };
 
@@ -495,7 +600,6 @@ let recording = (ctx: t, f: unit => 'a): ('a, reads) => {
   let reads = () => {
     asked: Hashtbl.to_alist(tr.table),
     from_mode: ctx.use_mode,
-    from_level: ctx.level,
     again: tr.repeatable,
   };
   /* its reads are the enclosing computation's too, also of one that
@@ -515,18 +619,14 @@ let untraced = (f: unit => 'a): 'a => within(None, f);
 
 let same_answers = (ctx: t, reads: reads): bool =>
   reads.again
-  && reads.from_level == ctx.level
   && Poly.equal(reads.from_mode, ctx.use_mode)
   && List.for_all(reads.asked, ~f=((q, was)) =>
-       Option.equal(entry_equal, was, newest(q, ctx.entries))
+       List.equal(entry_equal, was, find(q, ctx.entries))
      );
 
 let answered_by = (reads: reads, entries: list(entry)): bool =>
   List.exists(reads.asked, ~f=((_, answer)) =>
-    switch (answer) {
-    | Some(e) => List.exists(entries, ~f=phys_equal(e))
-    | None => false
-    }
+    List.exists(answer, ~f=e => List.exists(entries, ~f=phys_equal(e)))
   );
 
 let questions = (reads: reads): list(question) =>
@@ -543,7 +643,7 @@ let poisoned = (ctx: t, reads: reads, ~decoys: list(string)): t => {
     custom_statics: None,
   };
   let answer =
-    List.filter_map(reads.asked, ~f=((q, _)) => newest(q, ctx.entries));
+    List.concat_map(reads.asked, ~f=((q, _)) => find(q, ctx.entries));
   let kept =
     List.map(ctx.entries, ~f=e =>
       List.exists(answer, ~f=phys_equal(e)) ? e : VarEntry(value("poison"))
@@ -555,8 +655,10 @@ let poisoned = (ctx: t, reads: reads, ~decoys: list(string)): t => {
         ConstructorEntry(value(x)),
         TVarEntry({
           name: at(x),
+          in_term: TyVar.of_written(x),
           id: Id.mk(),
           kind: Singleton(bad),
+          typ_kind: TypKind.Type,
         }),
       ]
     )
@@ -567,7 +669,6 @@ let poisoned = (ctx: t, reads: reads, ~decoys: list(string)): t => {
 };
 
 let use_mode = (ctx: t): option(Operators.mode) => ctx.use_mode;
-let open_level = (ctx: t): int => ctx.level;
 
 let as_tvar =
   fun
@@ -581,29 +682,18 @@ let as_var =
   | None => None;
 
 let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
-  ask(
-    ctx,
-    {
-      among: Types,
-      by: Bound(name),
-    },
-  )
-  |> as_tvar;
+  ask_newest(ctx, Types, Bound(name)) |> as_tvar;
 let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
   lookup_tvar_entry(ctx, name) |> Option.map(~f=(v: tvar_entry) => v.kind);
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   lookup_tvar_entry(ctx, name) |> Option.map(~f=(v: tvar_entry) => v.id);
 
+let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
+  lookup_tvar_entry(ctx, name)
+  |> Option.map(~f=(v: tvar_entry) => v.typ_kind);
+
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
-  switch (
-    ask(
-      ctx,
-      {
-        among: Livelits,
-        by: Written(name),
-      },
-    )
-  ) {
+  switch (ask_newest(ctx, Livelits, Written(name))) {
   | Some(LivelitEntry(v)) => Some(v)
   | Some(VarEntry(_) | ConstructorEntry(_) | TVarEntry(_))
   | None => None
@@ -618,36 +708,14 @@ let get_id: entry => Id.t =
 
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
-  ask(
-    ctx,
-    {
-      among: Values,
-      by: Written(name),
-    },
-  )
-  |> as_var;
+  ask_newest(ctx, Values, Written(name)) |> as_var;
 
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) =>
-  ask(
-    ctx,
-    {
-      among: Values,
-      by: Bound(name),
-    },
-  )
-  |> as_var;
+  ask_newest(ctx, Values, Bound(name)) |> as_var;
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
-  switch (
-    ask(
-      ctx,
-      {
-        among: Constructors,
-        by: Written(name),
-      },
-    )
-  ) {
+  switch (ask_newest(ctx, Constructors, Written(name))) {
   | Some(ConstructorEntry(v)) => Some(v)
   | Some(VarEntry(_) | TVarEntry(_) | LivelitEntry(_))
   | None => None
@@ -664,15 +732,7 @@ let newest_var_or_ctr =
           | `Ctr(var_entry)
         ],
       ) =>
-  switch (
-    ask(
-      ctx,
-      {
-        among: ValuesOrConstructors,
-        by: Written(name),
-      },
-    )
-  ) {
+  switch (ask_newest(ctx, ValuesOrConstructors, Written(name))) {
   | Some(VarEntry(v)) => Some(`Var(v))
   | Some(ConstructorEntry(c)) => Some(`Ctr(c))
   | Some(TVarEntry(_) | LivelitEntry(_))
@@ -691,61 +751,94 @@ let newest_tvar_or_var =
           | `Var(var_entry)
         ],
       ) =>
-  switch (
-    ask(
-      ctx,
-      {
-        among: TypesOrValues,
-        by: Bound(name),
-      },
-    )
-  ) {
+  switch (ask_newest(ctx, TypesOrValues, Bound(name))) {
   | Some(TVarEntry(v)) => Some(`TVar(v))
   | Some(VarEntry(v)) => Some(`Var(v))
   | Some(ConstructorEntry(_) | LivelitEntry(_))
   | None => None
   };
 
-/* The type variable that [x], written where ctx is in scope, refers to:
-   the latest one bound under that written name. A name that is not as
-   written, a binding's own or a renaming, refers to itself. None when
-   nothing in ctx is bound under [x]. */
-let lookup_written = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+let name_of_type_or_value = (entry: entry): option(TyVar.t) =>
+  switch (entry) {
+  | TVarEntry({ name, _ })
+  | VarEntry({ name, _ }) => Some(name)
+  | ConstructorEntry(_)
+  | LivelitEntry(_) => None
+  };
+
+let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  ask_newest(ctx, Types, InTerm(x)) |> Option.bind(~f=name_of_type_or_value);
+
+/* The newest type or value [x] may be as the root of a path. */
+let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  ask_newest(ctx, TypesOrValues, InTerm(x))
+  |> Option.bind(~f=name_of_type_or_value);
+
+let newest_type_written = (ctx: t, written: string): option(TyVar.t) =>
+  ask_newest(ctx, Types, Written(written))
+  |> Option.bind(~f=name_of_type_or_value);
+
+let newest_type_or_value_written = (ctx: t, written: string): option(TyVar.t) =>
+  ask_newest(ctx, TypesOrValues, Written(written))
+  |> Option.bind(~f=name_of_type_or_value);
+
+/* All constructor entries with a given name, innermost first.
+   Multiple sum types in scope can declare a constructor of the same
+   name — `lookup_ctr` returns just the innermost one (its OCaml-style
+   shadowing semantics), while this helper exposes every candidate so
+   higher-level code can disambiguate (typically by analysis type). */
+let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
   ask(
     ctx,
     {
-      among: Types,
-      by:
-        switch (TyVar.as_written(x)) {
-        | Some(written) => Written(written)
-        | None => Bound(x)
-        },
+      how_many: Every,
+      among: Constructors,
+      by: Written(name),
     },
   )
-  |> as_tvar
-  |> Option.map(~f=(v: tvar_entry) => v.name);
+  |> List.filter_map(
+       ~f=
+         fun
+         | ConstructorEntry(c) => Some(c)
+         | VarEntry(_)
+         | TVarEntry(_)
+         | LivelitEntry(_) => None,
+     );
 
-/* The binding that [x], written where ctx is in scope as the root of a
-   path (`x` in `x.T`), refers to: the newest type or value of its name,
-   as it is bound. None for a name nothing binds. A name that is not as
-   written refers to itself. */
-let lookup_root = (ctx: t, x: TyVar.t): option(TyVar.t) =>
-  switch (TyVar.as_written(x)) {
-  | None => Some(x)
-  | Some(written) =>
-    switch (
-      ask(
-        ctx,
-        {
-          among: TypesOrValues,
-          by: Written(written),
-        },
-      )
-    ) {
-    | Some(TVarEntry({ name, _ }) | VarEntry({ name, _ })) => Some(name)
-    | Some(ConstructorEntry(_) | LivelitEntry(_))
-    | None => None
-    }
+/* Walk `ty` past `Poly`, `Arrow` outputs, `TypParamAp` callees, and
+   `Parens` to the leftmost type-alias name. Used to align a
+   constructor schema's result-type head with an analysis target's
+   head for type-directed disambiguation. */
+let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
+  switch (ty.term) {
+  /* Look-through forms: walk towards the result-type's head. */
+  | Poly(_, body) => result_head_name_of(body)
+  | Arrow(_, out) => result_head_name_of(out)
+  | TypParamAp(callee, _) => result_head_name_of(callee)
+  | Parens(inner)
+  | Projector(_, inner) => result_head_name_of(inner)
+  | Rec(_, body) => result_head_name_of(body)
+  | TypAbs(_, body) => result_head_name_of(body)
+  /* The leftmost type-alias name — what we want. */
+  | Var(name) => Some(name)
+  /* Forms that have no head name. Listed explicitly (no `_` wildcard)
+     so adding a new `Typ.term` constructor in the future forces this
+     code to be revisited. */
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Sum(_)
+  | Prod(_)
+  | TypTuple(_)
+  | Label(_)
+  | TupLabel(_, _)
+  | ExplicitNonlabel
+  | ProdProjection(_, _)
+  | ProdExtension(_, _)
+  | ProofOf(_)
+  | Sig(_)
+  | TypeMember(_) => None
   };
 
 /* Physical identity of entry lists, for memo tables keyed by list cells.
@@ -775,8 +868,7 @@ module PhysEntries =
    once, so the rebuilt prefixes are memoized and shared: mapping them all
    costs the number of distinct prefix cells, not the sum of their lengths.
    The prefix's entries are the same objects, so they are as local to an
-   item as they were (see [ask]). FROM and ONTO have the same type binders
-   open. */
+   item as they were (see [ask]). */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
   let memo = PhysEntries.create(64);
   let rec go = (entries: list(entry)): option(list(entry)) =>
@@ -830,7 +922,56 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
     )
   };
 
-let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
+/* The type a constructor of alias `name` produces: the alias applied
+   to its parameters, one application per parameter group, so
+   `type Either(a, b) = …` gives `Either(a, b)` and the curried
+   `type R = abs e -> abs o -> …` gives `R(e)(o)`. A parameter
+   that is not a name (a hole) is applied as an unknown type. */
+let result_type_for_params =
+    (name: TyVar.t, param_groups: list(list(TermBase.TPat.t)))
+    : TermBase.Typ.t => {
+  let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
+  let arg = (param: TermBase.TPat.t) =>
+    switch (TermBase.TPat.tyvar_of_utpat(param)) {
+    | Some(param_name) => typ(Var(param_name))
+    | None => typ(Unknown(Internal))
+    };
+  List.fold_left(
+    ~f=
+      (head, group) =>
+        switch (group) {
+        | [] => head
+        | [param] => typ(TypParamAp(head, arg(param)))
+        | [_, _, ..._] =>
+          typ(TypParamAp(head, typ(TypTuple(List.map(~f=arg, group)))))
+        },
+    ~init=typ(Var(name)),
+    param_groups,
+  );
+};
+
+/* A constructor schema quantifies all of its alias's parameters at once
+   (`poly a, b -> …`), so one type application `C@<A, B>` instantiates it
+   whether the alias's parameters are one group or curried. */
+let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
+  switch (params) {
+  | [] => ty
+  | [param] => (Poly(param, ty): TermBase.Typ.term) |> IdTagged.fresh
+  | [_, _, ..._] =>
+    let tuple_binder: TermBase.TPat.t =
+      (Tuple(params): TermBase.TPat.term) |> IdTagged.fresh;
+    (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;
+  };
+
+let add_ctrs_with_params =
+    (
+      ctx: t,
+      name: TyVar.t,
+      param_groups: list(list(TermBase.TPat.t)),
+      ctrs: TermBase.Typ.sum_map,
+    )
+    : t => {
+  let result_ty = result_type_for_params(name, param_groups);
   prepend_entries(
     ctx,
     List.filter_map(
@@ -838,22 +979,17 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
         fun
         | ConstructorMap.Variant(ctr, ann, typ) => {
             let ctr_id = List.hd_exn(ann.ids);
+            let typ =
+              switch (typ) {
+              | None => result_ty
+              | Some(typ) =>
+                (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
+              };
             Some(
               ConstructorEntry({
                 name: TyVar.of_written(ctr),
                 id: ctr_id,
-                typ:
-                  switch (typ) {
-                  | None => (Var(name): TermBase.typ_term) |> IdTagged.fresh
-                  | Some(typ) =>
-                    (
-                      Arrow(
-                        typ,
-                        (Var(name): TermBase.typ_term) |> IdTagged.fresh,
-                      ): TermBase.typ_term
-                    )
-                    |> IdTagged.fresh
-                  },
+                typ: quantify_params(List.concat(param_groups), typ),
                 custom_statics: None,
               }),
             );
@@ -862,6 +998,7 @@ let add_ctrs = (ctx: t, name: TyVar.t, ctrs: TermBase.Typ.sum_map): t =>
       ctrs,
     ),
   );
+};
 
 let set_use_mode = (ctx: t, use_mode: option(Operators.mode)): t => {
   ...ctx,

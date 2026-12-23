@@ -84,5 +84,59 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a parameterized recursive alias's rec type is bound by the alias's head pattern",
+      `Quick,
+      () => {
+        let pairs =
+          rec_binder_ids(
+            "L",
+            "type L(a) = + Nil + Cons(a, L(a)) in fun (xs : L(Int)) -> xs",
+          );
+        check(
+          bool,
+          "the parameterized alias is in some context",
+          false,
+          List.is_empty(pairs),
+        );
+        List.iter(pairs, ~f=((rec_binder, alias)) =>
+          check(
+            string,
+            "the rec binder's id",
+            Id.to_string(alias),
+            Id.to_string(rec_binder),
+          )
+        );
+      },
+    ),
+    /* Under the `typfun`, `f@<Int>` is a `rec T` with the id of the alias T's
+       and another definition. Taken for the alias, its T would be the one that
+       U stands for. */
+    test_case(
+      "a recursive type is not the alias of its name once its definition has changed",
+      `Quick,
+      () => {
+        let errors = (first, second) =>
+          Printf.sprintf(
+            "let f = typfun a -> fun n : Int -> type T = + N + C(a, T) in type U = T in let l = [%s, %s] in (N : T) in f",
+            first,
+            second,
+          )
+          |> Test_Statics_FamilyMeet.errors
+          |> List.length;
+        let (at_int, written) = (
+          "f@<Int>(n)",
+          "(N : (rec X -> + N + C(Int, U)))",
+        );
+        check(int, "errors", 1, errors(at_int, written));
+        check(int, "errors, swapped", 1, errors(written, at_int));
+        check(
+          int,
+          "errors, without U",
+          0,
+          errors(at_int, "(N : (rec X -> + N + C(Int, X)))"),
+        );
+      },
+    ),
   ],
 );

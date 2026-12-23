@@ -190,11 +190,17 @@ let core_mark_err_view =
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
   let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let shape_mismatch = (~ana, ~syn) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
+  let shape_mismatch = (~written_size, ~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
     |> Option.map(~f=message => [text(message)]);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
+  let expectation_view =
+      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
     | (Some(message), _, _) => message
     | (None, Label(syn_l), Label(an_label)) => [
         code(syn_l),
@@ -276,7 +282,7 @@ let core_mark_err_view =
       switch (
         malformed_labels,
         duplicate_labels,
-        shape_mismatch(~ana, ~syn=typ),
+        shape_mismatch(~written_size=None, ~ana, ~syn=typ),
       ) {
       | ([], [], Some(message)) => message
       | _ =>
@@ -312,7 +318,8 @@ let core_mark_err_view =
       ]
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
-    | ExpectationMismatch({ ana, syn }) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size }) =>
+      expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
@@ -331,7 +338,9 @@ let core_mark_err_view =
       | None =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
-        | _ => expectation_view(~ana, ~syn)
+        /* Only a label has a message of its own. The general one shows the
+           two types, whatever their forms. */
+        | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
     | ExplicitNonlabel => [text("Type error")]
@@ -357,6 +366,10 @@ let core_mark_err_view =
     | Redundant
     | ExpectedConstructor
     | TypFreeTypeVariable(_)
+    | TypKindMismatch(_)
+    | TypParamApplyNonArrowKind(_)
+    | TypParamApplyArityMismatch(_)
+    | TypFunApplyArityMismatch(_)
     | TypDuplicateConstructor(_)
     | TypDuplicateLabels(_, _)
     | TypWantTypeFoundAp
@@ -370,6 +383,7 @@ let core_mark_err_view =
     | TypParseFailure
     | TPatShadowsType(_)
     | TPatNotAVar(_)
+    | TPatParamNotAtAliasHead(_)
     | SigDuplicateMember(_)
     | SigLetNotAName => [text("Type error")]
     }
@@ -597,7 +611,8 @@ let underdetermined_typ_view =
 let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
-  | EmptyLabel => []
+  | EmptyLabel
+  | Default => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
     [view_type(ty)]
@@ -627,9 +642,13 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
     | Projector(_)
     | Rec(_)
     | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => [
         view_type(path),
         text("is a module with signature"),
@@ -647,9 +666,15 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       text("is equal to"),
       view_type(whnormalized),
     ]
+  | Kind(kind) => [text("has kind "), code(TypKind.to_string(kind))]
+  | TypeFunction(ty, kind) => [
+      view_type(ty),
+      text("is a type function of kind "),
+      code(TypKind.to_string(kind)),
+    ]
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
-      text("is a sum type constuctor of type"),
+      text("is a sum type constructor of type"),
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
@@ -674,6 +699,34 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("not found"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) => [
+      text("Expected a type, found a type function of kind "),
+      code(TypKind.to_string(actual)),
+      text("; apply it to type arguments, e.g. "),
+      code(TypKind.example_application(~name="T", actual)),
+    ]
+  | TypKindMismatch({ expected, actual }) => [
+      text("Expected kind "),
+      code(TypKind.to_string(expected)),
+      text(", found "),
+      code(TypKind.to_string(actual)),
+    ]
+  | TypParamApplyNonArrowKind(_) => [
+      text("Only type functions take type arguments"),
+    ]
+  | TypParamApplyArityMismatch({ callee, expected, actual, _ }) => [
+      code(Typ.pretty_print(callee)),
+      text(" expects "),
+      code(string_of_int(expected)),
+      text(" argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ]
+  | TypFunApplyArityMismatch({ expected, actual }) => [
+      text("Type abstraction expects "),
+      code(string_of_int(expected)),
+      text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ]
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
@@ -707,7 +760,58 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | TypFreePathRoot(name) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.free_path_root_parts(name))
-  | _ => [text("Type error")]
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(
+        ~written_size?,
+        ctx,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(message) => [text(message)]
+    | None => [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+    }
+  /* Not marks statics puts on a type. */
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | BadLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti
+  | SigLetNotAName
+  | ModuleMissingMembers(_)
+  | ModuleExtraMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | DuplicateVar(_) => [text("Type error")]
   };
 };
 
@@ -767,6 +871,12 @@ let exp_mark_err_view =
       ),
     );
   switch (m) {
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
+    div_err([
+      code("abs"),
+      text("not found; for integer absolute value, use"),
+      code("abs_int"),
+    ])
   | Free(name) => div_err([code(name), text("not found")])
   | InexhaustiveMatch(inner_marks, example) =>
     let cls_str = Cls.show(cls);
@@ -802,7 +912,12 @@ let exp_mark_err_view =
           ExplicitNonlabel |
           TPatShadowsType(_) |
           TPatNotAVar(_) |
+          TPatParamNotAtAliasHead(_) |
           TypFreeTypeVariable(_) |
+          TypKindMismatch(_) |
+          TypParamApplyNonArrowKind(_) |
+          TypParamApplyArityMismatch(_) |
+          TypFunApplyArityMismatch(_) |
           TypDuplicateConstructor(_) |
           TypDuplicateLabels(_) |
           TypWantTypeFoundAp |
@@ -979,6 +1094,9 @@ let exp_mark_err_view =
       view_type(typ),
     ])
   | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
   | TypDuplicateLabels(_, _)
   | TypWantTypeFoundAp
@@ -992,9 +1110,17 @@ let exp_mark_err_view =
   | TypParseFailure
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | SigDuplicateMember(_)
   | SigLetNotAName =>
     div_err([text("(internal) typ/tpat/sig mark on expression")])
+  | TypFunApplyArityMismatch({ expected, actual }) =>
+    div_err([
+      text("Type abstraction expects "),
+      code(string_of_int(expected)),
+      text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ])
   | Redundant
   | ExpectedConstructor
   | CtrPatMissingArg(_) =>
@@ -1329,6 +1455,11 @@ let mod_view =
       ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypFreeTypeVariable(_) |
       TypDuplicateConstructor(_) |
       TypDuplicateLabels(_) |
@@ -1404,16 +1535,32 @@ let tpat_view =
     )
     : Node.t => {
   let view_type = view_type(~globals, ~ctx);
+  let kind_view = kind => [
+    text("has kind "),
+    code(TypKind.to_string(kind)),
+  ];
   switch (marks) {
   | [] =>
     switch (message) {
     | Some(TPatOk(Message.Empty)) =>
       div_ok([text("Fillable with a new alias")])
-    | Some(TPatOk(Var(name))) =>
+    | Some(TPatOk(Message.Default)) =>
+      warn_or_ok_view(~globals, warnings, [])
+    | Some(TPatOk(TypeAlias({ name, kind }))) =>
       warn_or_ok_view(
         ~globals,
         warnings,
-        [ContextInspector.alias_view(name)],
+        [ContextInspector.alias_view(name), ...kind_view(kind)],
+      )
+    | Some(TPatOk(TypeParameter({ name, kind }))) =>
+      warn_or_ok_view(
+        ~globals,
+        warnings,
+        [
+          ContextInspector.alias_view(name),
+          text("is a type parameter and "),
+          ...kind_view(kind),
+        ],
       )
     | Some(Pat(_) | Exp(_) | TypOk(_)) =>
       div_err([text("(internal) expected TPatOk")])
@@ -1426,6 +1573,11 @@ let tpat_view =
       switch (m) {
       | TPatNotAVar(NotCapitalized) =>
         div_err([text("Must begin with a capital letter")])
+      | TPatNotAVar(NotAParameter) =>
+        div_err([
+          text("Expected a type parameter, a name such as"),
+          code("a"),
+        ])
       | TPatNotAVar(Other) => div_err([text("Expected an alias")])
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
@@ -1442,6 +1594,12 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
+      | TPatParamNotAtAliasHead(_) =>
+        div_err([
+          text("This form is only allowed as the head of a type alias"),
+        ])
+      | DuplicateVar(name, _) =>
+        div_err([text("Duplicate type variable"), code(name)])
       | _ => div_err([text("Type pattern error")])
       }
     }
@@ -1507,6 +1665,11 @@ let sig_view =
       ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypFreeTypeVariable(_) |
       TypDuplicateConstructor(_) |
       TypDuplicateLabels(_) |

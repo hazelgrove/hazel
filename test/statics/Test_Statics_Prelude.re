@@ -17,7 +17,7 @@ let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
    type, its signatures closed. */
 let expected_typ = (ty: Typ.t): Typ.t => {
   let ctx = Builtins.ctx_init(Some(Int));
-  Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+  TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
 };
 
 [@deriving show({ with_path: false })]
@@ -95,10 +95,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
   | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (
-      ExpectationMismatch({ ana: a1, syn: s1 }),
-      ExpectationMismatch({ ana: a2, syn: s2 }),
+      ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
+      ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
     ) =>
-    typ_equal(a1, a2) && typ_equal(s1, s2)
+    typ_equal(a1, a2)
+    && typ_equal(s1, s2)
+    && Option.equal(Int.equal, w1, w2)
   | (Free(v1), Free(v2)) => Var.equal(v1, v2)
   | (InexhaustiveMatch(ms1, ex1), InexhaustiveMatch(ms2, ex2)) =>
     List.equal(equal_mark, ms1, ms2) && Any.fast_equal(ex1, ex2)
@@ -150,6 +152,13 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
+  | (
+      TypKindMismatch({ expected: e1, actual: a1 }),
+      TypKindMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    TypKind.equal(e1, e2) && TypKind.equal(a1, a2)
+  | (TypParamApplyNonArrowKind(a), TypParamApplyNonArrowKind(b)) =>
+    TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
   | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
@@ -164,8 +173,31 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
     String.equal(s1, s2) && src1 == src2
   | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
+  | (TPatParamNotAtAliasHead(s1), TPatParamNotAtAliasHead(s2)) => s1 == s2
+  | (
+      TypFunApplyArityMismatch({ expected: e1, actual: a1 }),
+      TypFunApplyArityMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    e1 == e2 && a1 == a2
+  | (
+      TypParamApplyArityMismatch({
+        callee: c1,
+        callee_kind: k1,
+        expected: e1,
+        actual: a1,
+      }),
+      TypParamApplyArityMismatch({
+        callee: c2,
+        callee_kind: k2,
+        expected: e2,
+        actual: a2,
+      }),
+    ) =>
+    typ_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
-     wildcard) so a new Mark.t constructor must be compared above. */
+     wildcard) so a new Mark.t constructor must be compared above. The right
+     side is ignored because each like pair is matched above, and marks of
+     different constructors are never equal. */
   | (
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -192,7 +224,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
       TypDuplicateLabels(_) |
       TypWantTypeFoundAp |
@@ -255,6 +292,19 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     }
   );
 
+/* Visit every expression in `exp`, at any depth. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
+  );
+
 /* The Info of an expression in `map` of the form `matches` picks out. */
 let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   switch (
@@ -275,6 +325,19 @@ let parse_exp = (s: string) => {
   | None => Alcotest.fail("Failed to parse expression: " ++ s)
   };
 };
+
+let parse_typ = (s: string): Typ.t =>
+  switch (
+    Haz3lcore.Parser.to_segment(s, ~root=Typ)
+    |> Option.bind(~f=Haz3lcore.MakeTerm.for_projection)
+  ) {
+  | Some(Typ(ty)) => ty
+  | Some(
+      Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Any(_),
+    )
+  | None => Alcotest.fail("Failed to parse type: " ++ s)
+  };
 
 let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
   Grammar.map_exp_annotation(
@@ -466,7 +529,7 @@ module FTemp =
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
 
-/* A signature is open as written, and statics closes it (Typ.close)
+/* A signature is open as written, and statics closes it (TypeDecl.close)
    wherever the type it is part of is well formed: no type statics uses,
    in the info map, its contexts or the elaborated term, is an open
    signature. Where a type is a sort error (a signature in a label's
@@ -522,6 +585,10 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | Rec(_)
             | Poly(_)
             | ProdProjection(_)
+            | TypeMember(_)
+            | TypAbs(_)
+            | TypParamAp(_)
+            | TypTuple(_)
             | ProdExtension(_) => continue(t)
             },
         ty,
@@ -543,8 +610,8 @@ let open_signatures_of = (term: Exp.t): list(string) => {
     | InfoExp({ ana, elab_syn_ty, syn_ty, ctx, _ }) =>
       List.iter(~f=check("expression"), [ana, elab_syn_ty, syn_ty]);
       check_ctx("expression", ctx);
-    | InfoPat({ ana, elab_syn_ty, syn_ty, ty, ctx, _ }) =>
-      List.iter(~f=check("pattern"), [ana, elab_syn_ty, syn_ty, ty]);
+    | InfoPat({ ana, syn_ty, ty, ctx, _ }) =>
+      List.iter(~f=check("pattern"), [ana, syn_ty, ty]);
       check_ctx("pattern", ctx);
     | InfoTyp({ ty, ctx, _ }) =>
       check("type", ty);
