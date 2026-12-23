@@ -722,12 +722,8 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* A constructor's cast to its own type (StaticsBase.ascribe_constructor) says
-     nothing that the constructor does not. */
-  | Asc(e, t)
-      when
-        Option.exists(DHExp.constructor_type(e), ~f=Typ.fast_equal(t))
-        && show_ascriptions =>
+  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
+  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
     parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(

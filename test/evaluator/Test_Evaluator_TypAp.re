@@ -806,6 +806,11 @@ let g = fun (y : T) -> y in
             "type T = + C(Int) + N in case (C : ?) | C(_) => 1 | N => 2 | _ => 3 end",
             "3",
           ),
+          /* It takes none, and matches no pattern with one. */
+          (
+            "type T = + N in case N(1) | N(x) => x | _ => 0 end",
+            "case N(1) | N(x) => x:Int | _ => 0 end",
+          ),
           /* Its cast to another type is shown. */
           ("type T = + C(Int) in (C : Int -> T)", "C"),
           ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
@@ -816,6 +821,21 @@ let g = fun (y : T) -> y in
             "(Some : poly a -> Bool -> Option(Int))",
             "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int)):Bool -> (None + Some(Int))",
           ),
+          (
+            "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
+            "Some",
+          ),
+          /* At `?` it was given a type, so this cast has failed. */
+          (
+            "let x : ? = Some in let f : poly b -> b -> ? = x in f",
+            "Some:(poly b -> b -> ?)",
+          ),
+          (
+            "type L = + Nil + Cons(Int, L) in let x : ? = Cons in let f : (Int, L) -> (+ Nil + Cons(Int, L)) = x in f",
+            "Cons",
+          ),
+          /* This one takes no argument, and has no cast of its own. */
+          ("type T = + N in fun x -> (N : T)", "fun x:(?) -> (N : (+ N))"),
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",

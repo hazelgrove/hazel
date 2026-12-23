@@ -19,5 +19,9 @@ let cast_function: DHExp.t => option((DHExp.t, Typ.t, Typ.t));
    them. */
 let cast_constructor: DHExp.t => option((DHExp.t, TPat.t, Typ.t));
 
+/* Whether a cast of an expression, a constructor that takes an argument or a type,
+   says nothing that the constructor does not. */
+let says_nothing_new: (DHExp.t, Typ.t) => bool;
+
 /* Whether an expression is a constructor that takes no argument. */
 let is_nullary: DHExp.t => bool;

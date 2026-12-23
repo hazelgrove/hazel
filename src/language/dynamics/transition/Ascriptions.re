@@ -203,6 +203,17 @@ let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
   | _ => None
   };
 
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    Typ.is_more_precise(Ctx.empty, own, ty)
+  | Some(_)
+  | None => false
+  };
+
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
     if (recursive) {
@@ -216,6 +227,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     | (Asc(e', t'), _) =>
       let* t' = unroll(t');
       let+ t = Typ.meet(Ctx.empty, t_unrolled, t');

@@ -524,34 +524,44 @@ mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
     ),
-    /* It casts its argument, which is no step that is shown. */
+    /* It casts its argument, which is no step that is shown. A type application is
+       one step of [all], those that are not shown among them. */
     test_case("the steps of a constructor called by a name", `Quick, () =>
       List.iter(
         [
           (
             "type T = + C(Int) in let f = C in f(1)",
+            false,
             [Transition.LetBind("f")],
           ),
           (
             "let x : poly a -> Option(a) = None in x@<Int>",
+            true,
             [LetBind("x"), TypFunAp],
           ),
           (
             "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
+            false,
+            [LetBind("f"), TypFunAp],
+          ),
+          (
+            "let f : poly a -> a -> Option(a) = Some in f@<Int>",
+            true,
             [LetBind("f"), TypFunAp],
           ),
         ],
-        ~f=((src, expected)) => {
+        ~f=((src, all, expected)) => {
           let shown = ref([]);
           let on_state = (_, steps) =>
             switch (steps) {
             | [step, ..._] =>
               let kind = EvaluatorStep.get_step_kind(step);
-              if (!
-                    Transition.should_hide_step_kind(
-                      ~settings=CoreSettings.on.evaluation,
-                      kind,
-                    )) {
+              if (all
+                  || !
+                       Transition.should_hide_step_kind(
+                         ~settings=CoreSettings.on.evaluation,
+                         kind,
+                       )) {
                 shown := [Transition.show_step_kind(kind), ...shown^];
               };
             | [] => ()
