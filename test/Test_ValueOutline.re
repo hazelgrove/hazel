@@ -873,6 +873,10 @@ let test_memo = () => {
     ~f=((name, code)) =>
     check(bool, name, true, same_layout(value(code), value(code)))
   );
+  let plus = s =>
+    value(sprintf("let f = typfun X -> 0 in ^^probe(fun _ -> f@<(%s)>)", s));
+  check_lines("bare", ["fun _ -> f@<(A + B)>"], show(plus("A + B")));
+  check_lines("plus", ["fun _ -> f@<(+ A + B)>"], show(plus("+ A + B")));
   check(
     bool,
     "another value, another layout",
@@ -1703,6 +1707,144 @@ let whole_line_is_printed =
     },
   );
 
+/* ===== What two values that print the same have in common ===== */
+
+/* Types whose text says more than their form, among other expressions. */
+let gen_noted: QCheck.Gen.t(Language.Exp.t) = {
+  open QCheck.Gen;
+  module T = Language.IdTagged.FreshGrammar.Typ;
+  module TP = Language.IdTagged.FreshGrammar.TPat;
+  let hole = map(() => E.empty_hole(), return());
+  let part =
+    oneof([
+      QCheck.gen(QCheck_Util.arb_exp_full(~size=4, ())),
+      hole,
+      map(E.int, 0 -- 9),
+    ]);
+  let no_argument = map(f => E.ap(Forward, f, E.tuple([])), part);
+  let multi =
+    map(
+      es => E.multi_hole(List.map(es, ~f=(e): Language.Any.t => Exp(e))),
+      list_size(1 -- 3, part),
+    );
+  let sum =
+    map(
+      names =>
+        T.sum(
+          List.map(names, ~f=c =>
+            Language.ConstructorMap.Variant(
+              c,
+              Language.ConstructorMap.empty_variant_ann,
+              None,
+            )
+          ),
+        ),
+      list_size(1 -- 3, oneof_list(["A", "B", "C"])),
+    );
+  let with_sum =
+    oneof([
+      map2(E.typ_ap, part, sum),
+      map2(t => E.ty_alias(TP.var("T"), t), sum, part),
+    ]);
+  let one = oneof([part, no_argument, multi, with_sum]);
+  oneof([one, map(E.list_lit, list_size(1 -- 3, one))]);
+};
+
+/* [e] afresh, with ids and notes on its n-th node that notes(n) picks. */
+let annotate = (~notes: int => int, e: Language.Exp.t): Language.Exp.t => {
+  let count = ref(0);
+  let mark = (~flag, continue, t: Language.IdTagged.t(_)) => {
+    let note = notes(count^);
+    incr(count);
+    let t: Language.IdTagged.t(_) = continue(t);
+    let ids =
+      flag && note mod 2 == 1
+        ? [Util.Id.nullary_ap_flag]
+        : List.init(1 + note mod 4, ~f=_ => Util.Id.mk());
+    let lexeme =
+      switch (note mod 7) {
+      | 1 => Some("?")
+      | 2 => Some("??")
+      | 3 => Some("@@")
+      | _ => None
+      };
+    let incomplete =
+      switch (note mod 11) {
+      | (1 | 2 | 3 | 4) as n => [
+          (
+            List.nth_exn(ids, min(List.length(ids), 1 + n / 3) - 1),
+            Language.IdTagged.IdTag.{
+              present: n == 4 ? [1] : [0],
+              prefixes: [
+                {
+                  shard: 1,
+                  len: 1,
+                  token_id: Util.Id.mk(),
+                  debris: n mod 2 == 0 ? Some(Util.Id.mk()) : None,
+                },
+              ],
+            },
+          ),
+        ]
+      | _ => []
+      };
+    {
+      ...t,
+      annotation: {
+        ...t.annotation,
+        ids,
+        lexeme,
+        incomplete,
+      },
+    };
+  };
+  let f = (continue, t) => mark(~flag=false, continue, t);
+  Language.Exp.map_term(
+    ~f_exp=
+      (continue, t) => {
+        let flag =
+          switch (Language.Exp.term_of(t)) {
+          | Tuple([]) => true
+          | _ => false
+          };
+        mark(~flag, continue, t);
+      },
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_mod=f,
+    ~f_sig=f,
+    ~f_mpat=f,
+    e,
+  );
+};
+
+let printed = (e): string =>
+  u.term_to_seg(~inline=true, Exp(drawn(e))) |> u.seg_to_string;
+
+let same_is_printed_alike =
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="values that print the same have one text, whatever their notes",
+      ~count=3000,
+      QCheck.make(
+        ~print=((e, _)) => printed(e),
+        QCheck.Gen.(pair(gen_noted, triple(0 -- 9999, 0 -- 12, 0 -- 9999))),
+      ),
+      ((e, (seed, at, other))) => {
+        /* two that differ in the notes of one node */
+        let notes = n => Hashtbl.hash((seed, n)) mod 10000;
+        let a = annotate(~notes, e);
+        let b = annotate(~notes=n => n == at ? other : notes(n), e);
+        let (text_a, text_b) = (printed(a), printed(b));
+        !prints_same(a, b)
+        || String.equal(text_a, text_b)
+        || QCheck.Test.fail_reportf("%s\n%s", text_a, text_b);
+      },
+    ),
+  );
+
 /* Opens every part there is, and those that this shows. */
 let rec open_all = (at: folds => out, folds: folds): out => {
   let o = at(folds);
@@ -1882,5 +2024,6 @@ let tests = (
     whole_line_is_printed,
     opened_is_printed,
     layout_is_total,
+    same_is_printed_alike,
   ],
 );

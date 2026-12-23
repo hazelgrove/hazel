@@ -47,6 +47,13 @@ let equal_constructor =
   | (Variant(_), BadEntry(_)) => false
   };
 
+/* Whether a sum type was written with a leading plus. Only the number of its
+   ids says so: that parse has one for each variant, a bare `A + B` one for each
+   separator, and an evaluated sum a single one. One variant alone always has
+   the plus. */
+let has_leading_plus = (~ids: list(Id.t), m: t('a)): bool =>
+  List.length(m) <= 1 || List.length(ids) >= List.length(m);
+
 let is_empty = (x: t('a)): bool =>
   List.for_all(
     ~f=

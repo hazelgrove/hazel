@@ -104,6 +104,14 @@ type settings = {
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
 
+let has_leading_plus = (t: Typ.t): bool =>
+  switch (t.term) {
+  | Sum(variants) =>
+    ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+  /* airtight: a leading plus is a sum type's */
+  | _ => false
+  };
+
 let equality =
     (
       {
@@ -738,11 +746,12 @@ let equality =
       /* Does not normalize the types. As a type, a sum is a set, but another
          order looks different, and so can a repeated constructor. */
       compare_annotations
-        ? List.equal(
-            ConstructorMap.equal_constructor(typ'),
-            variants1,
-            variants2,
-          )
+        ? Bool.equal(has_leading_plus(t1), has_leading_plus(t2))
+          && List.equal(
+               ConstructorMap.equal_constructor(typ'),
+               variants1,
+               variants2,
+             )
         : ConstructorMap.equal(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (TupLabel(label1, t1'), TupLabel(label2, t2')) =>
@@ -1020,8 +1029,8 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of the display-significant annotation fields (lexemes,
-   shard-provenance masks and the mark of `f()`) across every IdTagged node of any term sort.
+/* In-order trace of what printing reads of annotations
+   (IdTagged.annotation_entry) across every IdTagged node of any term sort.
    Paired with structural equality (which guarantees aligned structure),
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
@@ -1030,6 +1039,11 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
   let acc = ref([]);
   let f = (continue, t: IdTagged.t(_)) => {
     acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
+  let f_typ = (continue, t: Typ.t) => {
+    let leading_plus = has_leading_plus(t);
+    acc := [IdTagged.annotation_entry_of(~leading_plus, t), ...acc^];
     continue(t);
   };
   let f_any = (continue, a: Any.t) =>
@@ -1052,7 +1066,7 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     TermBase.Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      ~f_typ=f,
+      ~f_typ,
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
