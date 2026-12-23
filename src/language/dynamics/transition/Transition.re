@@ -726,13 +726,28 @@ module Transition = (EV: EV_MODE) => {
         DHExp.ty_subst_many(args, binders, body);
       };
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
+        Step({
+          expr:
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Under a cast that failed, and one more. */
       | (Some((d'', tpat, body)), _) =>
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
           expr:
             generated(
               Asc(
-                TypAp(d'', tau) |> rewrap,
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
                 Typ.subst_many(args, binders, body),
               ),
             ),
@@ -802,11 +817,17 @@ module Transition = (EV: EV_MODE) => {
       | Some((d1'', t1, t2)) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
