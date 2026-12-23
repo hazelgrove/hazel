@@ -1388,9 +1388,21 @@ let colour_tests = [
       );
       check(
         list(string),
-        "a name that has an ellipsis of its own keeps its backticks",
-        ["`aver…`", "b"],
-        labels_at(40, "aver…"),
+        "a name that needs backticks",
+        ["`my long name`", "b"],
+        labels_at(40, "my long name"),
+      );
+      check(
+        list(string),
+        "cut",
+        ["my l…", "b"],
+        labels_at(15, "my long name"),
+      );
+      check(
+        list(string),
+        "a name that ends as a cut one keeps its backticks",
+        ["`my l…`", "b"],
+        labels_at(40, "my l…"),
       );
     },
   ),

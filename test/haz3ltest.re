@@ -145,7 +145,7 @@ let suites =
     @ Test_TabDispatch.tests
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
-    @ [Test_Coverage.tests, Test_Unboxing.tests]
+    @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]
     @ Test_ProblemCollection.tests

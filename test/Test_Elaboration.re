@@ -1075,6 +1075,17 @@ in 1|},
       ~count=1000,
       QCheck_Util.arb_exp_full(),
     ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
+    test_case(
+      "A quoted label in a refutable let pattern elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
+    ),
   ];
 };
 module MenhirElaborationTests = {
