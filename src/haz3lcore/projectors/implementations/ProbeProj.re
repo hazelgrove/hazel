@@ -407,7 +407,6 @@ let shown_by = (~settings, info: info): shown =>
     }
   };
 
-let seg_of_exp = ProbeUtil.seg_of_exp;
 let abbreviated_seg_of = ProbeUtil.abbreviated_seg_of;
 
 /* rich content at most this many rows renders IN the offside row;
@@ -814,28 +813,6 @@ let focus_call = (ctx: probe_ctx) =>
   | None => Effect.Ignore
   };
 
-let find_best_budget = (width_at: int => int, target_width: int): int => {
-  let rec find_upper = (b: int): int =>
-    if (b > 500 || width_at(b) > target_width) {
-      b;
-    } else {
-      find_upper(b * 2 + 1);
-    };
-  let upper = find_upper(max(1, target_width));
-  let rec bisect = (lo: int, hi: int): int =>
-    if (lo >= hi) {
-      lo;
-    } else {
-      let mid = (lo + hi + 1) / 2;
-      if (width_at(mid) <= target_width) {
-        bisect(mid, hi);
-      } else {
-        bisect(lo, mid - 1);
-      };
-    };
-  bisect(target_width, upper);
-};
-
 module ValueState = {
   /* the shift-drag in progress: its undo step, and whose width it sets */
   let drag = ref(None: option((Id.t, DrawerWidth.owner)));
@@ -987,14 +964,16 @@ let value_view =
     ) {
     | (Some((step, owner)), Some(goal)) =>
       let target_width = max(1, goal.col);
-      /* Inline: width isn't linear in budget (Abbreviate is discrete), so
-       * bisect. Block: wrap width is target_width directly. */
       switch (display) {
       | Inline =>
-        let width_at = (b: int): int =>
-          abbreviated_seg_of(utility, b, sample.value) |> snd;
-        let budget = find_best_budget(width_at, target_width);
+        let budget =
+          ProbeUtil.budget_for_width(
+            utility,
+            ~width=target_width,
+            sample.value,
+          );
         local(ChangeLength(sample.id, budget));
+      /* the wrap width is target_width itself */
       | Block =>
         DragStep.within(step, () =>
           local(DrawerWidth.drag(ctx.model, owner, target_width))
@@ -1928,48 +1907,6 @@ let reset = (model: probe_model): probe_model => {
   };
 };
 
-let round_up = (ctx: probe_ctx, sample): int => {
-  let (_, cur) =
-    abbreviated_seg_of(
-      ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
-      sample.value,
-    );
-  let goal = cur + 1;
-  let (_, max_len) =
-    seg_of_exp(ctx.utility, DHExp.strip_ascriptions(sample.value));
-  let rec find_target = (target: int): int => {
-    let attempt_len =
-      abbreviated_seg_of(ctx.utility, target, sample.value) |> snd;
-    if (attempt_len < goal && target <= max_len) {
-      find_target(target + 1);
-    } else {
-      target;
-    };
-  };
-  find_target(goal);
-};
-
-let round_down = (ctx: probe_ctx, sample: Sample.t): int => {
-  let (_, cur) =
-    abbreviated_seg_of(
-      ctx.utility,
-      SampleLength.get(ctx.settings.window, sample),
-      sample.value,
-    );
-  let goal = max(1, cur - 1);
-  let rec find_target = (target: int): int => {
-    let attempt_len =
-      abbreviated_seg_of(ctx.utility, target, sample.value) |> snd;
-    if (attempt_len > goal && target > 0) {
-      find_target(target - 1);
-    } else {
-      target;
-    };
-  };
-  find_target(goal);
-};
-
 let key_handler =
     (
       ctx: probe_ctx,
@@ -2036,7 +1973,16 @@ let key_handler =
     let effect =
       switch (ctx.focused_sample) {
       | Some(sample) =>
-        local(ChangeLength(sample.id, round_up(ctx, sample)))
+        local(
+          ChangeLength(
+            sample.id,
+            ProbeUtil.wider_budget(
+              ctx.utility,
+              ~budget=SampleLength.get(ctx.settings.window, sample),
+              sample.value,
+            ),
+          ),
+        )
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
@@ -2044,7 +1990,16 @@ let key_handler =
     let effect =
       switch (ctx.focused_sample) {
       | Some(sample) =>
-        local(ChangeLength(sample.id, round_down(ctx, sample)))
+        local(
+          ChangeLength(
+            sample.id,
+            ProbeUtil.narrower_budget(
+              ctx.utility,
+              ~budget=SampleLength.get(ctx.settings.window, sample),
+              sample.value,
+            ),
+          ),
+        )
       | None => Ignore
       };
     Many([effect, Stop_propagation, Prevent_default]);
