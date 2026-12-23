@@ -280,91 +280,6 @@ module ExplicitlyUnlabeledTuples = {
     ),
   ];
 };
-
-/* What a dot marks, by what is known about its left side. */
-module DotMarks = {
-  /* `expected` lists the marks of each node that has any. */
-  let marks = (name, program, expected) =>
-    test_case(name, `Quick, () =>
-      Alcotest.check(
-        Alcotest.list(testable_issue),
-        program,
-        List.map(expected, ~f=ms => Marks(ms)),
-        List.map(errors(statics(parse_exp(program))), ~f=((_, ms)) =>
-          Marks(ms)
-        ),
-      )
-    );
-
-  /* The label `1`, which parses as a multihole */
-  let bad_label = [
-    Mark.IsMulti,
-    BadLabel(Exp(FTemp.Exp.(multi_hole([Exp(int(1))])))),
-  ];
-
-  let tests = [
-    marks("Known tuple, missing label", "(a=1).?", []),
-    marks("Unknown tuple, missing label", "fun r -> r.?", []),
-    marks("Unknown tuple, missing labels in a row", "fun r -> r.?.?", []),
-    marks(
-      "Alias of unknown, label name",
-      "type T = ? in fun (r : T) -> r.a",
-      [],
-    ),
-    marks(
-      "Alias of unknown, missing label",
-      "type T = ? in fun (r : T) -> r.?",
-      [],
-    ),
-    marks("Unknown tuple, malformed label", "fun r -> r.1", [bad_label]),
-    /* The outer name makes statics analyze the inner dot a second time */
-    marks(
-      "Unknown tuple, malformed label analyzed twice",
-      "fun r -> (r.1).a",
-      [bad_label],
-    ),
-    marks("Unknown rows, missing label", "fun (r : [?]) -> r.?", []),
-    marks("Unknown rows, label name", "fun (r : [?]) -> r.a", []),
-    marks(
-      "Unknown rows, malformed label",
-      "fun (r : [?]) -> r.1",
-      [bad_label],
-    ),
-    marks("Known rows, malformed label", "[(a=2)].1", [bad_label]),
-    marks(
-      "Known non-tuple, missing label",
-      "fun (r : Int) -> r.?",
-      [[DotOperatorRequiresTuple]],
-    ),
-    marks("Known non-tuple rows", "[2].a", [[DotOperatorRequiresTuple]]),
-    marks(
-      "Recursive record, label name",
-      "type T = (a=Int, b=[T]) in fun (r : T) -> r.a",
-      [],
-    ),
-    marks(
-      "Recursive record rows, label name",
-      "type T = (a=Int, b=[T]) in fun (r : T) -> r.b.a",
-      [],
-    ),
-    test_case("Known non-tuple, malformed label", `Quick, () =>
-      annotated_tree_test(
-        "Both the left side and the label are marked",
-        unknown(Internal),
-        FIError.(
-          Exp.(
-            dot(
-              ~ann=Some(Marks([DotOperatorRequiresTuple])),
-              bool(true),
-              multi_hole(~ann=Some(Marks(bad_label)), [Exp(int(1))]),
-            )
-          )
-        ),
-      )
-    ),
-  ];
-};
-
 let tests = (
   "Statics.Tuples",
   [
@@ -665,19 +580,14 @@ let tests = (
         FIError.(
           Exp.(
             dot(
+              ~ann=
+                Some(
+                  Marks([
+                    BadLabel(Exp(FTemp.Exp.(multi_hole([Exp(int(1))])))),
+                  ]),
+                ),
               tuple([int(1), int(2)]),
-              multi_hole(
-                ~ann=
-                  Some(
-                    Marks([
-                      IsMulti,
-                      BadLabel(
-                        Exp(FTemp.Exp.(multi_hole([Exp(int(1))]))),
-                      ),
-                    ]),
-                  ),
-                [Exp(int(1))],
-              ),
+              multi_hole(~ann=Some(Marks([IsMulti])), [Exp(int(1))]),
             )
           )
         ),
@@ -1161,6 +1071,5 @@ let tests = (
   @ TupleExtension.tests
   @ ProductProjection.tests
   @ ExplicitlyUnlabeledTuples.tests
-  @ ShapeMessages.tests
-  @ DotMarks.tests,
+  @ ShapeMessages.tests,
 );

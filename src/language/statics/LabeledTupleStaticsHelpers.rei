@@ -1,15 +1,6 @@
 module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 let decompose_label_mode: (Ctx.t, Typ.t) => (Typ.t, Typ.t);
-/* What an expression written as a label is. `Missing` is an empty hole. `_`
-   is `Malformed`: a labeled entry `_=e` is explicitly unlabeled and has a rule
-   of its own, and nowhere else can a `_` stand for a label. */
-type label_form =
-  | Name(string)
-  | Missing
-  | Malformed;
-let label_form: Exp.t => label_form;
-let malformed_label_elab: (~label: Exp.t, Exp.t) => Exp.t;
 let validate_label_name:
   (
     ~name: string,

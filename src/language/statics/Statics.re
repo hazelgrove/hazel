@@ -327,51 +327,9 @@ and uexp_to_info_map =
   };
   let go_pat =
     upat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, ~probe_ids);
-  /* The label of a labeled entry. An unexpected label is marked on its entry,
-     not on the label as well: its marks are returned for the entry. */
-  let go_label =
-      (~expected_labels, ~duplicate_labels, ~labmode, label: Exp.t, m) => {
-    let add_label = (~elab_syn_ty, ~marks, m) => {
-      let (_, _, m) =
-        add(
-          ~user_term=label,
-          ~elab_term=label,
-          ~ancestors=ancestors_inclusive,
-          ~ana=labmode,
-          ~elab_syn_ty,
-          ~marks,
-          ~co_ctx=CoCtx.empty,
-          ~label_sort=true,
-          m,
-        );
-      m;
-    };
-    switch (LabeledTupleStaticsHelpers.label_form(label)) {
-    | Name(name) =>
-      let (elab_syn_ty, marks, invalid) =
-        LabeledTupleStaticsHelpers.validate_label_name(
-          ~name,
-          ~expected_labels,
-          ~duplicate_labels,
-        );
-      let m = add_label(~elab_syn_ty, ~marks=invalid ? [] : marks, m);
-      (Some(name), label, invalid, invalid ? marks : [], m);
-    | Missing =>
-      let m = add_label(~elab_syn_ty=syn, ~marks=[], m);
-      (None, label, false, [], m);
-    | Malformed =>
-      let (_, label_elab, m) = go(~ana=labmode, label, m);
-      (
-        None,
-        LabeledTupleStaticsHelpers.malformed_label_elab(~label, label_elab),
-        false,
-        [],
-        m
-        |> append_mark_exp(_, label, [BadLabel(Exp(label))])
-        |> set_label_sort_exp(_, label, true),
-      );
-    };
-  };
+  /* Analyze an expression in label position. Adds info for the label
+     directly (like TupLabel does for its children) and returns
+     the label name if valid. Used by CustomStatics for builtin label args. */
   // This lifts an expression into a singleton labeled tuple by rewriting the syntax in the Statics Map.
   let autolabel_singleton_tuple = (uexp: Exp.t, inner_ty, l, m) => {
     let (term, rewrap) = Exp.unwrap(uexp);
@@ -1220,19 +1178,71 @@ and uexp_to_info_map =
                   LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
                 let (value_info, value_elab, m) =
                   go(~ana=val_mode, value, m);
-                let (lab_name, label_elab, label_invalid, entry_marks, m) =
-                  go_label(
-                    ~expected_labels,
-                    ~duplicate_labels,
-                    ~labmode,
-                    label,
-                    m,
-                  );
-                let label_is_empty_hole =
-                  Poly.equal(
-                    LabeledTupleStaticsHelpers.label_form(label),
-                    Missing,
-                  );
+                /* An unexpected label is marked on its entry, not on the
+                   label as well. */
+                let (lab_name, label_invalid, entry_marks, m) =
+                  switch (label.term) {
+                  | Label(name) =>
+                    let (label_syn, label_marks, label_invalid) =
+                      LabeledTupleStaticsHelpers.validate_label_name(
+                        ~name,
+                        ~expected_labels,
+                        ~duplicate_labels,
+                      );
+                    let (_, _, m) =
+                      add(
+                        ~user_term=label,
+                        ~ancestors=ancestors_inclusive,
+                        ~elab_term=label,
+                        ~ctx,
+                        ~ana=labmode,
+                        ~elab_syn_ty=label_syn,
+                        ~marks=label_invalid ? [] : label_marks,
+                        ~co_ctx=CoCtx.empty,
+                        ~label_inference=None,
+                        ~inferred_label=None,
+                        ~dot_labels=[],
+                        ~label_sort=true,
+                        ~warnings=[],
+                        m,
+                      );
+                    (
+                      Some(name),
+                      label_invalid,
+                      label_invalid ? label_marks : [],
+                      m,
+                    );
+                  | EmptyHole =>
+                    let (_, _, m) =
+                      add(
+                        ~user_term=label,
+                        ~ancestors=ancestors_inclusive,
+                        ~elab_term=label,
+                        ~ctx,
+                        ~ana=labmode,
+                        ~elab_syn_ty=Unknown(SynSwitch) |> Typ.temp,
+                        ~marks=[],
+                        ~co_ctx=CoCtx.empty,
+                        ~label_inference=None,
+                        ~inferred_label=None,
+                        ~dot_labels=[],
+                        ~label_sort=true,
+                        ~warnings=[],
+                        m,
+                      );
+                    (None, false, [], m);
+                  | _ =>
+                    let (_, _, m) = go(~ana=labmode, label, m);
+                    (
+                      None,
+                      false,
+                      [],
+                      m
+                      |> append_mark_exp(_, label, [BadLabel(Exp(label))])
+                      |> set_label_sort_exp(_, label, true),
+                    );
+                  };
+                let label_is_empty_hole = Poly.equal(label.term, EmptyHole);
                 let (syn_tl, cms_tl) =
                   LabeledTupleStaticsHelpers.tup_label_syn_type(
                     ~lab_name,
@@ -1253,7 +1263,7 @@ and uexp_to_info_map =
                 let (e_info, elab, m) =
                   add(
                     ~user_term=e,
-                    ~elab_term=TupLabel(label_elab, value_elab) |> e_rewrap,
+                    ~elab_term=TupLabel(label, value_elab) |> e_rewrap,
                     ~ctx,
                     ~ana,
                     ~ancestors=ancestors_inclusive,
@@ -1388,16 +1398,56 @@ and uexp_to_info_map =
       let (labmode, val_mode) =
         LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
       let (e, elab_child, m) = go(~ana=val_mode, e, m);
-      let (lab_name, label_elab, _, _, m) =
-        go_label(
-          ~expected_labels=None,
-          ~duplicate_labels=[],
-          ~labmode,
-          label,
-          m,
-        );
-      let label_is_empty_hole =
-        Poly.equal(LabeledTupleStaticsHelpers.label_form(label), Missing);
+      let (lab_name, m) =
+        switch (label.term) {
+        | Label(name) =>
+          let (_, _, m) =
+            add(
+              ~user_term=label,
+              ~elab_term=label,
+              ~ancestors=ancestors_inclusive,
+              ~ctx,
+              ~ana=labmode,
+              ~elab_syn_ty=Label(name) |> Typ.temp,
+              ~marks=[],
+              ~co_ctx=CoCtx.empty,
+              ~label_inference=None,
+              ~inferred_label=None,
+              ~dot_labels=[],
+              ~label_sort=true,
+              ~warnings=[],
+              m,
+            );
+          (Some(name), m);
+        | EmptyHole =>
+          let (_, _, m) =
+            add(
+              ~user_term=label,
+              ~elab_term=label,
+              ~ancestors=ancestors_inclusive,
+              ~ctx,
+              ~ana=labmode,
+              ~elab_syn_ty=Unknown(SynSwitch) |> Typ.temp,
+              ~marks=[],
+              ~co_ctx=CoCtx.empty,
+              ~label_inference=None,
+              ~inferred_label=None,
+              ~dot_labels=[],
+              ~label_sort=true,
+              ~warnings=[],
+              m,
+            );
+          (None, m);
+        | _ =>
+          let (_, _, m) = go(~ana=labmode, label, m);
+          (
+            None,
+            m
+            |> set_label_sort_exp(_, label, true)
+            |> append_mark_exp(_, label, [BadLabel(Exp(label))]),
+          );
+        };
+      let label_is_empty_hole = Poly.equal(label.term, EmptyHole);
       let (syn_tl, cms_tl) =
         LabeledTupleStaticsHelpers.standalone_tup_label_syn_type(
           ~lab_name,
@@ -1406,7 +1456,7 @@ and uexp_to_info_map =
           ~malformed_source=Exp(label),
         );
       add(
-        ~elab_term=TupLabel(label_elab, elab_child) |> rewrap,
+        ~elab_term=TupLabel(label, elab_child) |> rewrap,
         ~elab_syn_ty=
           LabeledTupleStaticsHelpers.tup_label_type(
             ~lab_name,
@@ -1467,59 +1517,39 @@ and uexp_to_info_map =
     | Dot(e1, e2) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
       /* Dot looks through one List level (column projection over a list
-         of labeled tuples), so the element head must be resolved too. A
-         recursive record has the fields of its unrolling. */
+         of labeled tuples), so the element head must be resolved too. */
       let whnf_dot = ty => {
-        let ty = MatchedTyp.head(ctx, ty);
+        let ty = Typ.weak_head_normalize(ctx, ty);
         switch (Typ.term_of(ty)) {
         | List(inner) =>
-          let inner' = MatchedTyp.head(ctx, inner);
+          let inner' = Typ.weak_head_normalize(ctx, inner);
           phys_equal(inner', inner)
             ? ty
             : {
               ...ty,
               term: List(inner'),
             };
-        /* The dot looks through lists alone, so any other type, whatever its
-           constructor, has no second head to resolve. */
         | _ => ty
         };
       };
-      let e1_ty = whnf_dot(info_e1.elab_syn_ty);
-      /* The fields to offer after the dot */
-      let available_labels =
-        switch (e1_ty.term) {
-        | Prod(ts)
+      let available_labels = {
+        let ty = whnf_dot(info_e1.elab_syn_ty);
+        switch (ty.term) {
+        | Prod(ts) =>
+          List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
         | List({ term: Prod(ts), _ }) =>
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-        | List(_)
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | Arrow(_)
-        | Sum(_)
-        | ExplicitNonlabel
-        | Label(_)
-        | TupLabel(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | ProofOf(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | Sig(_) => []
+        | _ => []
         };
+      };
 
       /* Analyze label child, then patch with label_sort, dot_labels,
          and correct self (Label produces UnexpectedLabelSort by default,
          but in dot position it should be Just(Label(name))) */
 
-      let label_form = LabeledTupleStaticsHelpers.label_form(e2);
       let (info_e2, elab_e2, m) =
-        switch (label_form) {
-        | Name(name) =>
+        switch (e2.term) {
+        | Label(name) =>
           add(
             ~user_term=e2,
             ~elab_term=e2,
@@ -1536,26 +1566,13 @@ and uexp_to_info_map =
             ~warnings=[],
             m,
           )
-        | Missing =>
+        | _ =>
+          /* Malformed label — analyze via go to cover sub-expression IDs */
           let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
           (
             info_e2,
             elab_e2,
             m
-            |> set_label_sort_exp(_, e2, true)
-            |> set_dot_labels_exp(_, e2, available_labels),
-          );
-        | Malformed =>
-          /* Analyzed via go to cover sub-expression IDs */
-          let (info_e2, elab_e2, m) = go(~ana=syn, e2, m);
-          (
-            info_e2,
-            LabeledTupleStaticsHelpers.malformed_label_elab(
-              ~label=e2,
-              elab_e2,
-            ),
-            m
-            |> append_mark_exp(_, e2, [BadLabel(Exp(e2))])
             |> set_label_sort_exp(_, e2, true)
             |> set_dot_labels_exp(_, e2, available_labels),
           );
@@ -1569,13 +1586,31 @@ and uexp_to_info_map =
           info_e2.probe_targets,
         ]);
 
-      switch (e1_ty.term) {
+      let (ty, m) = {
+        switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
+        | (Unknown(_), Label(name)) =>
+          // This is so that the statics will result in Unknown(Internal)
+          let ty =
+            Prod([
+              TupLabel(
+                Label(name) |> Typ.temp,
+                Unknown(Internal) |> Typ.temp,
+              )
+              |> Typ.temp,
+            ])
+            |> Typ.temp;
+          let (_, _, m) = go(~ana=ty, e1, m);
+          (ty, m);
+        | _ => (whnf_dot(info_e1.elab_syn_ty), m)
+        };
+      };
+      switch (ty.term) {
       | Prod(ts) =>
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
-        switch (label_form) {
-        | Name(name) =>
+        switch (e2.term) {
+        | Label(name) =>
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
@@ -1601,12 +1636,21 @@ and uexp_to_info_map =
               m,
             )
           };
-        | Missing
-        | Malformed =>
+        | EmptyHole =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
             ~marks=[],
+            ~dot_labels=available_labels,
+            ~co_ctx=dot_co_ctx,
+            ~probe_targets=dot_probe_targets,
+            m,
+          )
+        | _ =>
+          add(
+            ~elab_term=dot_elab,
+            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+            ~marks=[BadLabel(Exp(e2))],
             ~dot_labels=available_labels,
             ~co_ctx=dot_co_ctx,
             ~probe_targets=dot_probe_targets,
@@ -1617,8 +1661,8 @@ and uexp_to_info_map =
         let labels =
           List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst);
 
-        switch (label_form) {
-        | Name(name) =>
+        switch (e2.term) {
+        | Label(name) =>
           let element: option(Typ.t) =
             LabeledTuple.find_label(Typ.match_tup_label, ts, name);
           switch (element) {
@@ -1644,8 +1688,7 @@ and uexp_to_info_map =
               m,
             )
           };
-        | Missing
-        | Malformed =>
+        | EmptyHole =>
           add(
             ~elab_term=dot_elab,
             ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1655,34 +1698,17 @@ and uexp_to_info_map =
             ~probe_targets=dot_probe_targets,
             m,
           )
+        | _ =>
+          add(
+            ~elab_term=dot_elab,
+            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
+            ~marks=[BadLabel(Exp(e2))],
+            ~dot_labels=available_labels,
+            ~co_ctx=dot_co_ctx,
+            ~probe_targets=dot_probe_targets,
+            m,
+          )
         };
-      | Unknown(_) =>
-        /* An unknown type is consistent with a tuple, whatever the label. A
-           name also says which field, so e1 is analyzed again against a
-           tuple that has it. */
-        let m =
-          switch (label_form) {
-          | Name(name) =>
-            let field =
-              TupLabel(
-                Label(name) |> Typ.temp,
-                Unknown(Internal) |> Typ.temp,
-              )
-              |> Typ.temp;
-            let (_, _, m) = go(~ana=Prod([field]) |> Typ.temp, e1, m);
-            m;
-          | Missing
-          | Malformed => m
-          };
-        add(
-          ~elab_term=dot_elab,
-          ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-          ~marks=[],
-          ~dot_labels=available_labels,
-          ~co_ctx=dot_co_ctx,
-          ~probe_targets=dot_probe_targets,
-          m,
-        );
       | List({ term: Unknown(_), _ }) =>
         add(
           ~elab_term=dot_elab,
@@ -1693,25 +1719,7 @@ and uexp_to_info_map =
           ~probe_targets=dot_probe_targets,
           m,
         )
-      /* The other known types are no tuple. They are listed so that a new
-         type has to be placed here, as a tuple, an unknown or neither. */
-      | List(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | Arrow(_)
-      | Sum(_)
-      | ExplicitNonlabel
-      | Label(_)
-      | TupLabel(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | ProofOf(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Sig(_) =>
+      | _ =>
         add(
           ~elab_term=dot_elab,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -2074,7 +2082,7 @@ and uexp_to_info_map =
       switch (custom_statics) {
       | Some(kind) =>
         CustomStatics.custom_statics_deferred_ap(
-          ~annotation=uexp.annotation,
+          ~elab_term=DeferredAp(fn_elab, args) |> rewrap,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~fn_info=fn,
