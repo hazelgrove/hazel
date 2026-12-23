@@ -785,6 +785,45 @@ let raw_function_lift: Gen.t(string) = {
   );
 };
 
+/* A partial application whose arguments are given by place, some written with
+   `_`, of a function whose type may be unknown */
+let raw_partial_application: Gen.t(string) = {
+  let* (l1, l2) =
+    pick([("", ""), ("a=", "b="), ("a=", ""), ("_=", ""), ("", "b=")]);
+  let deferral = l => pick(["_", l ++ "_"]);
+  let* d1 = deferral(l1);
+  let* d2 = deferral(l2);
+  let arg = pick(["", "_=", "_="]);
+  let* m1 = arg;
+  let* m2 = arg;
+  let* f =
+    pick([
+      Printf.sprintf(
+        "((fun (%sp : Int, %sq : Int) -> p - q) : {(%sInt, %sInt) -> Int})",
+        l1,
+        l2,
+        l1,
+        l2,
+      ),
+      Printf.sprintf(
+        "((fun (t : (%sInt, %sInt)) -> case t | (%sp, %sq) => p - q | _ => 0 end) : {(%sInt, %sInt) -> Int})",
+        l1,
+        l2,
+        l1,
+        l2,
+        l1,
+        l2,
+      ),
+    ]);
+  let* call =
+    pick([
+      Printf.sprintf("f(%s, %s)(%s10, %s3)", d1, d2, m1, m2),
+      Printf.sprintf("f(%s, %s3)(%s10)", d1, l2, ""),
+      Printf.sprintf("(f(%s, %s) : ?)(%s10, %s3)", d1, d2, m1, m2),
+    ]);
+  Gen.return(Printf.sprintf("let f = %s in %s", f, call));
+};
+
 /* Two tuples of the same values' types that differ in what is written for a
    label, one of them a variable, as the branches of an if, and a use that
    tells labels apart */
@@ -1015,6 +1054,15 @@ let tests = (
       soundness,
     ),
     law(
+      "A partial application gives the same with the function's type unknown",
+      ~count=120,
+      ~enough=20,
+      ~print=Fn.id,
+      raw_partial_application,
+      raw =>
+      precision(raw)
+    ),
+    law(
       "An arm marked Redundant never runs",
       ~count=200,
       ~enough=20,
@@ -1151,6 +1199,23 @@ let tests = (
     holds("Nor for a match", () =>
       soundness(
         "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
+      )
+    ),
+    /* 2782/F110: these were stuck, and the last gave 0 */
+    holds("A `_` on an argument left does not keep it from a label", () =>
+      precision(
+        "let f = ((fun (a=x : Int, b=y : Int) -> x - y) : {(a=Int, b=Int) -> Int}) in f(_, _)(_=10, _=3)",
+      )
+    ),
+    holds("Nor beside a deferral that has its label", () =>
+      precision(
+        "let f = ((fun (a=x : Int, b=y : Int) -> x - y) : {(a=Int, b=Int) -> Int}) in f(a=_, _)(_=10, _=3)",
+      )
+    ),
+    holds("Arguments left are the same with a `_` and without", () =>
+      gives_the_same(
+        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(1, 2)",
+        "let f = fun (t : (?, ?)) -> case t | (a=u, b=v) => u | _ => 0 end in f(_, _)(_=1, 2)",
       )
     ),
     /* 2782/F87: these gave p by its place, or 0 */

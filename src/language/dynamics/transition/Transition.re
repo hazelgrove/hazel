@@ -890,7 +890,14 @@ module Transition = (EV: EV_MODE) => {
                 when is_deferral(entry) =>
               let filled =
                 switch (entry) {
-                | Grammar.Unlabeled(_) => arg
+                /* A `_` said that the argument has no label. In the call it
+                   would keep the parameter from giving it one. */
+                | Grammar.Unlabeled(_) =>
+                  switch (TupleEntry.label_status(arg)) {
+                  | NoLabel => Grammar.Unlabeled(TupleEntry.value(arg))
+                  | Named(_)
+                  | UnknownLabel => arg
+                  }
                 | Labeled(_) =>
                   TupleEntry.map(_ => TupleEntry.value(arg), entry)
                 };
