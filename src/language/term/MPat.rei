@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole

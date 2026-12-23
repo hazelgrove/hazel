@@ -79,7 +79,7 @@ let corpus_types =
            ) {
            | None => []
            | Some(z) =>
-             let Haz3lcore.MakeTerm.{term, _} =
+             let Haz3lcore.MakeTerm.{ term, _ } =
                Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
              let (info_map, _) =
                Statics.mk(
@@ -348,12 +348,7 @@ let tests = (
         let a = sum([("A", Some(folded)), ("B", None)]);
         let b = sum([("A", Some(ty_int())), ("B", None)]);
         check(bool, "None", true, Option.is_none(TypHash.hash(a)));
-        check(
-          bool,
-          "consistent, computed",
-          true,
-          by_hash(a, b),
-        );
+        check(bool, "consistent, computed", true, by_hash(a, b));
         check(
           bool,
           "inconsistent, computed",

@@ -64,7 +64,7 @@ let mk_data =
     )
     : list(ProjectorView.Model.projector_data) => {
   open Util.OptUtil.Syntax;
-  let {term_data, selection_ids, _}: CachedSyntax.t = syntax;
+  let { term_data, selection_ids, _ }: CachedSyntax.t = syntax;
   let measured = CachedSyntax.measured(syntax);
   let placement = (id: Id.t) =>
     switch (frame, CachedSyntax.splice_containing_id(id, syntax)) {

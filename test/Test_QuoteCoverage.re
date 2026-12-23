@@ -135,7 +135,7 @@ let parse = (~source, text): Exp.t =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | None => fail(source ++ " did not parse: " ++ text)
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     term;
   };
@@ -245,5 +245,6 @@ let tests = (
          | Sample(s) => check_form(cls, s)
          | Exempt(_) => ()
          }
-       )),
+       )
+     ),
 );

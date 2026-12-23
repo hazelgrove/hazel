@@ -74,22 +74,22 @@ let mk_splice_map =
     : Id.Map.t(splice) =>
   Segment.splices(segment)
   |> List.fold(~init=Id.Map.empty, ~f=(acc, s: Base.splice) =>
-         Id.Map.set(
-           acc,
-           ~key=s.id,
-           ~data={
-             segment: s.content,
-             measured:
-               Measured.of_segment(
-                 ~in_splice=true,
-                 s.content,
-                 shape_map,
-                 Id.Map.empty,
-               ),
-             projector_list: splice_projector_list(s.content),
-           },
-         )
-       );
+       Id.Map.set(
+         acc,
+         ~key=s.id,
+         ~data={
+           segment: s.content,
+           measured:
+             Measured.of_segment(
+               ~in_splice=true,
+               s.content,
+               shape_map,
+               Id.Map.empty,
+             ),
+           projector_list: splice_projector_list(s.content),
+         },
+       )
+     );
 
 /* fallback Secondary covers ids with no resolvable segment yet
  * (early frames before MakeTerm has populated term_data). */
@@ -155,7 +155,7 @@ let mk_refractor_rows =
 
 let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term: _, terms, projectors, projector_list, term_data} =
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
   let (projector_shapes, splice_layout, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
@@ -203,11 +203,10 @@ let mk = (~info_map, ~dyn_map, ~elaborated=None, z): t => {
 let init = (z: Zipper.t) =>
   mk(z, ~info_map=Id.Map.empty, ~dyn_map=Id.Map.empty);
 
-let mark_old: t => t =
-  old => {
-    ...old,
-    old: true,
-  };
+let mark_old: t => t = old => {
+  ...old,
+  old: true,
+};
 
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */

@@ -1,6 +1,6 @@
 type unboxed_tfun =
   | TypFun(TPat.t, Exp.t, option(string));
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type unboxed_fun =
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, Environment.t(Exp.t))
@@ -24,7 +24,7 @@ type unbox_request('a) =
   | LabeledTupleProjection(LabeledTuple.label): unbox_request(DHExp.t)
   | LabeledTupleEntries
       : unbox_request(list((option(LabeledTuple.label), DHExp.t)));
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type unboxed('a) =
   | DoesNotMatch
   | IndetMatch

@@ -1,7 +1,7 @@
 open Util;
 open Unboxing;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_result = unboxed(list(Environment.binding(Exp.t)));
 
 let ( let* ) = Unboxing.( let* );

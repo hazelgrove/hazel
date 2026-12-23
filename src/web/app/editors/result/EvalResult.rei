@@ -1,11 +1,11 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type display =
     | Evaluation(
         Util.Calc.saved(option((Language.Exp.t, CodeSelectable.Model.t))),
       )
     | Stepper(StepperView.Model.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
@@ -24,7 +24,7 @@ module Model: {
     display,
     theorems: Theorems.Model.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     stepper: option(StepperView.Model.persistent),
     theorems: Theorems.Model.persistent,
@@ -42,7 +42,7 @@ module Model: {
   let get_value: t => option(Language.Exp.t);
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
@@ -71,7 +71,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)

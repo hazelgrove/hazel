@@ -26,12 +26,12 @@ let subexp_marks =
   Language.Id.Map.fold(
     statics(parse_exp(source)),
     ~init=None,
-    ~f=(~key as _, ~data as (info: Language.Info.t), acc) =>
-      switch (acc, info) {
-      | (None, InfoExp({user_term, marks, _})) when pred(user_term.term) =>
-        Some(marks)
-      | _ => acc
-      },
+    ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+    switch (acc, info) {
+    | (None, InfoExp({ user_term, marks, _ })) when pred(user_term.term) =>
+      Some(marks)
+    | _ => acc
+    }
   )
   |> Option.value(~default=[]);
 
@@ -77,14 +77,18 @@ let test_member_not_found_on_label =
       Alcotest.(check(bool))(
         "label marked",
         true,
-        List.exists(subexp_marks(src, is_label("y")), ~f=fun
-          | Language.Mark.ModuleMemberNotFound({
-              name: "y",
-              members: ["x"],
-              type_member: false,
-            }) =>
-            true
-          | _ => false),
+        List.exists(
+          subexp_marks(src, is_label("y")),
+          ~f=
+            fun
+            | Language.Mark.ModuleMemberNotFound({
+                name: "y",
+                members: ["x"],
+                type_member: false,
+              }) =>
+              true
+            | _ => false,
+        ),
       );
       Alcotest.(check(bool))(
         "dot unmarked",
@@ -99,7 +103,7 @@ let test_type_member_as_value_mark =
     "Accessing a type member as a value says so",
     {|let m = { type T = Int } in m.T|},
     fun
-    | Language.Mark.ModuleMemberNotFound({name: "T", type_member: true, _}) =>
+    | Language.Mark.ModuleMemberNotFound({ name: "T", type_member: true, _ }) =>
       true
     | _ => false,
   );
@@ -132,7 +136,7 @@ let test_no_type_members_mark =
     "A module without type members says so",
     {|module E = {} in let bad : E.T = 1 in bad|},
     fun
-    | Language.Mark.ModuleTypeMemberNotFound({name: "T", members: [], _}) =>
+    | Language.Mark.ModuleTypeMemberNotFound({ name: "T", members: [], _ }) =>
       true
     | _ => false,
   );
@@ -156,7 +160,7 @@ let test_value_used_as_module_path_mark =
     "A value that is not a module cannot root a type path",
     {|let n = 1 in let y : n.T = 2 in y|},
     fun
-    | Language.Mark.TypWantModule({name: "n", _}) => true
+    | Language.Mark.TypWantModule({ name: "n", _ }) => true
     | _ => false,
   );
 
@@ -182,7 +186,7 @@ let test_type_member_mismatch_single_error =
     "A differing type member is the module's only error",
     {|module M : { type T = Int; let x : T } = { type T = Bool; let x = true } in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -192,12 +196,12 @@ let subtyp_marks =
   Language.Id.Map.fold(
     statics(parse_exp(source)),
     ~init=None,
-    ~f=(~key as _, ~data as (info: Language.Info.t), acc) =>
-      switch (acc, info) {
-      | (None, InfoTyp({user_term, marks, _})) when pred(user_term.term) =>
-        Some(marks)
-      | _ => acc
-      },
+    ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
+    switch (acc, info) {
+    | (None, InfoTyp({ user_term, marks, _ })) when pred(user_term.term) =>
+      Some(marks)
+    | _ => acc
+    }
   )
   |> Option.value(~default=[]);
 
@@ -216,9 +220,13 @@ let test_type_member_mismatch_on_the_definition =
       Alcotest.(check(bool))(
         "Bool marked",
         true,
-        List.exists(marks, ~f=fun
-          | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
-          | _ => false),
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
+            | _ => false,
+        ),
       );
     },
   );
@@ -240,12 +248,20 @@ let test_type_member_mismatch_with_wrong_definition =
       Alcotest.(check(bool))(
         "type member and definition",
         true,
-        List.exists(marks, ~f=fun
-          | Language.Mark.ModuleTypeMemberMismatch(_) => true
-          | _ => false)
-        && List.exists(marks, ~f=fun
-             | Language.Mark.ExpectationMismatch(_) => true
-             | _ => false),
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | Language.Mark.ModuleTypeMemberMismatch(_) => true
+            | _ => false,
+        )
+        && List.exists(
+             marks,
+             ~f=
+               fun
+               | Language.Mark.ExpectationMismatch(_) => true
+               | _ => false,
+           ),
       );
     },
   );
@@ -300,9 +316,13 @@ let test_error_non_binder_holes_do_not_assume =
     `Quick,
     () => {
       let missing_y = src =>
-        List.exists(statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd), ~f=fun
-          | Language.Mark.ModuleMissingMembers(["y"]) => true
-          | _ => false);
+        List.exists(
+          statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd),
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(["y"]) => true
+            | _ => false,
+        );
       Alcotest.(check(bool))(
         "definition hole",
         true,
@@ -326,7 +346,7 @@ let test_error_non_binder_holes_do_not_assume =
    destructuring patterns, so a problem is reported where it is. */
 let is_int_vs = (syn_cls, m: Language.Mark.t) =>
   switch (m) {
-  | ExpectationMismatch({ana, syn}) =>
+  | ExpectationMismatch({ ana, syn }) =>
     switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
     | (Atom(Int), Atom(c)) => Poly.equal(c, syn_cls)
     | _ => false
@@ -348,7 +368,7 @@ let test_nested_type_member_mismatch_localized =
     "A sub-module's differing type member is reported once, on its item",
     {|module M : { module Inner : { type T = Int } } = { module Inner = { type T = Bool } } in M|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -700,7 +720,8 @@ let test_item_types =
         switch (exp.term) {
         | Module(items) =>
           List.map(items, ~f=(item: Language.Mod.t) =>
-              Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s))
+            Language.Statics.Map.ty_of(Language.Mod.rep_id(item), s)
+          )
         | _ => []
         };
       Alcotest.check(
@@ -792,7 +813,7 @@ let test_type_member_mismatch_mark =
     "Differing type member is reported on the type item",
     {|let m : { type T = Int; let x : T } = { type T = Bool; let x = true } in m|},
     fun
-    | Language.Mark.ModuleTypeMemberMismatch({name: "T", _}) => true
+    | Language.Mark.ModuleTypeMemberMismatch({ name: "T", _ }) => true
     | _ => false,
   );
 
@@ -1106,9 +1127,13 @@ let test_error_width_not_in_if_annotated =
       Alcotest.(check(bool))(
         "wider branch marked",
         true,
-        List.exists(marks, ~f=fun
-          | Language.Mark.ExpectationMismatch(_) => true
-          | _ => false),
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | Language.Mark.ExpectationMismatch(_) => true
+            | _ => false,
+        ),
       );
     },
   );
@@ -1543,7 +1568,7 @@ let test_error_missing_member_through_alias =
     "A missing type member through an alias is still a missing member",
     {|type S = { type T; let x : T } in let y : S.Fake = 1 in y|},
     fun
-    | Language.Mark.ModuleTypeMemberNotFound({name: "Fake", _}) => true
+    | Language.Mark.ModuleTypeMemberNotFound({ name: "Fake", _ }) => true
     | _ => false,
   );
 
@@ -1862,7 +1887,7 @@ let test_shorthand_parameter_not_member =
     "A shorthand's parameter is not a member",
     {|{ let f(x: Int) = x }.x|},
     fun
-    | Language.Mark.ModuleMemberNotFound({name: "x", members: ["f"], _}) =>
+    | Language.Mark.ModuleMemberNotFound({ name: "x", members: ["f"], _ }) =>
       true
     | _ => false,
   );
@@ -1882,12 +1907,15 @@ let test_shorthand_member_mismatch_on_definition =
       Alcotest.(check(bool))(
         "definition marked",
         true,
-        List.exists(subexp_marks(
+        List.exists(
+          subexp_marks(
             src,
             fun
             | BinOp(_) => true
             | _ => false,
-          ), ~f=is_mismatch),
+          ),
+          ~f=is_mismatch,
+        ),
       );
       Alcotest.(check(bool))(
         "module unmarked",
@@ -1913,7 +1941,7 @@ let test_shorthand_member_mismatch_on_definition =
    is now an ordinary type error on the member that fails to match it. */
 let is_type_member_mismatch_on_t: Language.Mark.t => bool =
   fun
-  | ModuleTypeMemberMismatch({name: "T", _}) => true
+  | ModuleTypeMemberMismatch({ name: "T", _ }) => true
   | _ => false;
 
 let test_cyclic_member_path_let =

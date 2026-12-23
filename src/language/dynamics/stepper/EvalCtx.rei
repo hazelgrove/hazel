@@ -44,7 +44,7 @@ type term =
       t,
       (list((Pat.t, DHExp.t)), list((Pat.t, DHExp.t))),
     )
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and t =
   | Mark
   | Term({

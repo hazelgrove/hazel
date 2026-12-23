@@ -1,6 +1,6 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant_ann = {
   ids: list(Util.Id.t),
   secondary: secondary_runs,
@@ -8,11 +8,11 @@ type variant_ann = {
 let empty_variant_ann: variant_ann;
 let mk_variant_ann:
   (~ids: list(Util.Id.t), ~secondary: secondary_runs=?, unit) => variant_ann;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant('a) =
   | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
 let is_empty: t('a) => bool;

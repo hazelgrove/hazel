@@ -1,15 +1,15 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
   | ProbeAll
   | ProbeTargets(SubexpProbeTargets.t);
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   elab_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Util.Id.Map.t(entry),
   targets: Sample.targets,

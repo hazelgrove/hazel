@@ -50,15 +50,16 @@ let open_svg = {|<svg xmlns='http://www.w3.org/2000/svg' width='17' height='17' 
 let css_url = (svg: string): string => {
   let b = Buffer.create(String.length(svg) + 64);
   String.iter(svg, ~f=c =>
-      switch (c) {
-      | '%' => Buffer.add_string(b, "%25")
-      | '#' => Buffer.add_string(b, "%23")
-      | '<' => Buffer.add_string(b, "%3C")
-      | '>' => Buffer.add_string(b, "%3E")
-      | '"' => Buffer.add_string(b, "%22")
-      | '\n' => Buffer.add_string(b, "%0A")
-      | c => Buffer.add_char(b, c)
-      });
+    switch (c) {
+    | '%' => Buffer.add_string(b, "%25")
+    | '#' => Buffer.add_string(b, "%23")
+    | '<' => Buffer.add_string(b, "%3C")
+    | '>' => Buffer.add_string(b, "%3E")
+    | '"' => Buffer.add_string(b, "%22")
+    | '\n' => Buffer.add_string(b, "%0A")
+    | c => Buffer.add_char(b, c)
+    }
+  );
   "url(\"data:image/svg+xml," ++ Buffer.contents(b) ++ "\")";
 };
 

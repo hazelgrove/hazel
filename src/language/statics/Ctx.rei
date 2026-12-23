@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type custom_statics =
   | ToLvs
   | ProjectLabels
@@ -6,18 +6,18 @@ type custom_statics =
   | OmitAllLabels
   | GroupByLabel
   | SelectLabels;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
   | Abstract;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,
   id: Util.Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
   name: TyVar.t,
   id: Util.Id.t,
@@ -26,13 +26,13 @@ type tvar_entry = {
 type node_or_list =
   | Node(Virtual_dom.Vdom.Node.t)
   | List(list(Virtual_dom.Vdom.Node.t));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   use_mode: option(Operators.mode),
   entries: list(entry),

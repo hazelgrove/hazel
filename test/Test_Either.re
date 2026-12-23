@@ -9,10 +9,13 @@ open Language;
 
 let read = file => {
   let path =
-    List.find([
+    List.find(
+      [
         "hazel-programs/docs/livelits/either/" ++ file,
         "../../../hazel-programs/docs/livelits/either/" ++ file,
-      ], ~f=Stdlib.Sys.file_exists)
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
     |> Option.value(~default="hazel-programs/docs/livelits/either/" ++ file);
   let text = In_channel.read_all(path);
   text;
@@ -22,7 +25,7 @@ let load = (~source, text) =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | None => fail(source ++ " did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   };
@@ -41,7 +44,9 @@ let edited = (file, ~from, ~to_) => {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
+  String.sub(text, ~pos=0, ~len=i)
+  ++ to_
+  ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
@@ -146,7 +151,8 @@ let tests = (
         bool,
         "marked",
         true,
-        List.mem(messages(
+        List.mem(
+          messages(
             fst(
               load(
                 ~source="typed-direct",
@@ -157,7 +163,10 @@ let tests = (
                 ),
               ),
             ),
-          ), "^either takes a type argument: give it one with let ^name = ^either@<Type> in", ~equal=Poly.equal),
+          ),
+          "^either takes a type argument: give it one with let ^name = ^either@<Type> in",
+          ~equal=Poly.equal,
+        ),
       )
     ),
   ],

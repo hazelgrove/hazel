@@ -125,7 +125,9 @@ let tests = (
         /* This branch's newest slide, renamed after browsers had saved
            the list under its old name. */
         let stale =
-          List.filter(shipped, ~f=n => n != "Livelits / Dynamic Row or Column");
+          List.filter(shipped, ~f=n =>
+            n != "Livelits / Dynamic Row or Column"
+          );
         check(
           bool,
           "the stale list really is missing it",

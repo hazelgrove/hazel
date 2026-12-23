@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type all = {
   settings: string,
   explainThisModel: string,
@@ -8,7 +8,7 @@ type all = {
   documentation: string,
   log: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type all_public = {
   settings: string,
   scratch: string,

@@ -1,9 +1,9 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   id: Util.Id.t,
   expected_ty: Typ.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.VarMap.t_(list(entry));
 let empty: t;
 let mk: (Ctx.t, Ctx.t, t) => t;

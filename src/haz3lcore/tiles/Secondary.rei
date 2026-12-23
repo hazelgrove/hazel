@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = Language.Secondary.t;
 let mk_space: Util.Id.t => Language.Secondary.t;
 let mk_newline: Util.Id.t => Language.Secondary.t;

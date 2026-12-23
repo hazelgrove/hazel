@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type match_result = Unboxing.unboxed(list(Environment.binding(Exp.t)));
 let ( let* ):
   (Unboxing.unboxed('a), 'a => Unboxing.unboxed('b)) => Unboxing.unboxed('b);

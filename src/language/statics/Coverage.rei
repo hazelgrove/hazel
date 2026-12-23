@@ -1,5 +1,5 @@
 module Constraint: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Truth
     | Hole(option(t))
@@ -17,7 +17,7 @@ module Constraint: {
 };
 module Ctr: {
   module M: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       ctr: Constructor.t,
       num_args: int,
@@ -44,9 +44,9 @@ module Ctr: {
   let true_ctr: t;
   let false_ctr: t;
   let default_ctr: t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type arity = list(Typ.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type all_ctrs =
     | Unknown
     | Infinite
@@ -55,17 +55,17 @@ module Ctr: {
   let all_ctrs_of_typ: (~rec_count: int=?, Typ.t) => all_ctrs;
   let seen_all_ctrs: (Core.Set.t(M.t, 'a), all_ctrs) => bool;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type redundant_rows = list(int);
 module Matrix: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type col = Constraint.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type row = {
     idx: int,
     cols: list(col),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(row);
   let of_constraints: list(Constraint.t) => t;
   let contains_row: (int, t) => bool;
@@ -86,9 +86,9 @@ module Seen: {
   let init: t;
 };
 module type UnseenPatternList = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type pat_t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t;
   let empty: t;
   let is_empty: t => bool;
@@ -118,14 +118,14 @@ module Submatrices: {
     Ctr.Map.t(Matrix.t);
   let of_matrix: (Matrix.t, Ctr.all_ctrs) => t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {
   is_exhaustive: bool,
   unseen_pattern: UnseenPatternList.t,
   redundant_rows,
 };
 module type CheckMatrix = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exhaustiveness =
     | Exhaustive
     | Inexhaustive(Any.t);

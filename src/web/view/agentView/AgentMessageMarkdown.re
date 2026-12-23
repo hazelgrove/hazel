@@ -40,7 +40,7 @@ let rec translate_inline = (inline: Omd.inline(_)): list(Node.t) => {
   | Omd.Strong(_, d) => [strong(~attrs=[], translate_inline(d))]
   | Omd.Hard_break(_) => [br(~attrs=[], ())]
   | Omd.Soft_break(_) => [text(" ")]
-  | Omd.Link(_, {label, destination, title: _}) =>
+  | Omd.Link(_, { label, destination, title: _ }) =>
     let inner = translate_inline(label);
     switch (href_if_safe(destination)) {
     | Some(href) => [
@@ -56,7 +56,7 @@ let rec translate_inline = (inline: Omd.inline(_)): list(Node.t) => {
       ]
     | None => inner
     };
-  | Omd.Image(_, {label, destination, title}) =>
+  | Omd.Image(_, { label, destination, title }) =>
     switch (img_src_if_safe(destination)) {
     | Some(src) =>
       let attrs =

@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term =
   | Closure([@show.opaque] Environment.t(Exp.t), t)
   | Filter(TermBase.StepperFilterKind.t, t)
@@ -60,7 +60,7 @@ and t =
 let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
   switch (ctx) {
   | Mark => d
-  | Term({term, ids}) =>
+  | Term({ term, ids }) =>
     let wrap = DHExp.mk(ids);
     switch (term) {
     | Closure(env, ctx) =>
@@ -161,9 +161,7 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       Module(prefix @ [Mod.with_def(item, d)] @ suffix) |> wrap;
     | ModuleVal(items, ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      Module(
-        Mod.with_modval_defs(items, List.rev_append(ld, [d, ...rd])),
-      )
+      Module(Mod.with_modval_defs(items, List.rev_append(ld, [d, ...rd])))
       |> wrap;
     | Theorem(dp, d1, ctx) =>
       let d = compose(ctx, d);

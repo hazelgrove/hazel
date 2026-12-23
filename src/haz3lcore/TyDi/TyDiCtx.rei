@@ -14,18 +14,16 @@ let fields_memo:
 let suggest_variable:
   (
     ~prefix: string=?,
-    ~fields: (Language.Ctx.t, Language.Typ.t) =>
-             list((string, Language.Typ.t))
-             =?,
+    ~fields:
+      (Language.Ctx.t, Language.Typ.t) => list((string, Language.Typ.t))=?,
     Language.Info.t
   ) =>
   list(TyDiSuggestion.t);
 let suggest_lookahead_variable:
   (
     ~prefix: string=?,
-    ~fields: (Language.Ctx.t, Language.Typ.t) =>
-             list((string, Language.Typ.t))
-             =?,
+    ~fields:
+      (Language.Ctx.t, Language.Typ.t) => list((string, Language.Typ.t))=?,
     Language.Info.t
   ) =>
   list(TyDiSuggestion.t);

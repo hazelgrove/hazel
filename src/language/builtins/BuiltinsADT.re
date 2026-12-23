@@ -551,14 +551,14 @@ module Shortcut = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -704,7 +704,7 @@ module Color = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)
@@ -1047,7 +1047,12 @@ module Color = {
    the renderer and the MVU runtime need no change. */
 module HtmlModules = {
   let path = (m: string, t: string): Typ.t =>
-    Typ.fresh(ProdProjection(Typ.fresh(Var(TyVar.of_written(m))), Typ.fresh(Label(t))));
+    Typ.fresh(
+      ProdProjection(
+        Typ.fresh(Var(TyVar.of_written(m))),
+        Typ.fresh(Label(t)),
+      ),
+    );
 
   /* Where the old global aliases now live. */
   let homes = [
@@ -1065,11 +1070,16 @@ module HtmlModules = {
      Rec-bound occurrences (HTML inside Rec(HTML, ...)) are left alone by
      Typ.subst. */
   let qualify = (~self: string, ty: Typ.t): Typ.t =>
-    List.fold_left(homes, ~init=ty, ~f=(ty, (alias, (m, t))) => {
+    List.fold_left(
+      homes,
+      ~init=ty,
+      ~f=(ty, (alias, (m, t))) => {
         let target =
-          String.equal(alias, self) ? Typ.fresh(Var(TyVar.of_written("T"))) : path(m, t);
+          String.equal(alias, self)
+            ? Typ.fresh(Var(TyVar.of_written("T"))) : path(m, t);
         Typ.subst(target, Fresh.TPat.var(alias), ty);
-      });
+      },
+    );
 
   /* CmdNone -> none, OnClickAt -> on_click_at, H1 -> h1, Type -> type_ */
   let member_name = (ctr: string): string =>
@@ -1081,22 +1091,29 @@ module HtmlModules = {
     | "Type" => "type_"
     | _ =>
       let b = Buffer.create(16);
-      String.iteri(ctr, ~f=(i, c) => {
+      String.iteri(
+        ctr,
+        ~f=(i, c) => {
           if (i > 0
               && Char.equal(Char.uppercase(c), c)
               && !Char.equal(Char.lowercase(c), c)) {
             Buffer.add_char(b, '_');
           };
           Buffer.add_char(b, Char.lowercase(c));
-        });
+        },
+      );
       Buffer.contents(b);
     };
 
   let variants = (ty: Typ.t): list((string, option(Typ.t))) => {
     let of_sum = sm =>
-      List.filter_map(sm, ~f=fun
-        | ConstructorMap.Variant(c, _, t) => Some((c, t))
-        | _ => None);
+      List.filter_map(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, t) => Some((c, t))
+          | _ => None,
+      );
     switch (Typ.term_of(ty)) {
     | Sum(sm) => of_sum(sm)
     | Rec(_, body) =>
@@ -1185,14 +1202,15 @@ let builtin_module_member = (m: string, x: string): option(Exp.t) =>
       String.equal(c.name, m)
     )
   ) {
-  | Some({imp, _}) =>
+  | Some({ imp, _ }) =>
     switch (Exp.term_of(imp)) {
     | Module(items) =>
       List.fold_left(items, ~init=None, ~f=(acc, item: Mod.t) =>
-          switch (item.term) {
-          | ModVal(y, v) when String.equal(y, x) => Some(v)
-          | _ => acc
-          })
+        switch (item.term) {
+        | ModVal(y, v) when String.equal(y, x) => Some(v)
+        | _ => acc
+        }
+      )
     | _ => None
     }
   | None => None
@@ -1431,7 +1449,8 @@ let monad_of_typ = (ty: Typ.t): option((cmd_monad, Typ.t)) =>
            | Variant("Pure", _, Some(payload)) => Some((which, payload))
            | Variant(_, _, _)
            | BadEntry(_) => None
-           })
+           }
+         )
     | (_, _) => None
     };
   | _ => None
@@ -1713,10 +1732,11 @@ let fill_quote: BuiltinsUtil.fn = {
              as an antiquote of the value itself, for the final decoding. */
           let codes =
             List.map(fills, ~f=v =>
-                switch (code_of_exp_value(v)) {
-                | Some(code) => code
-                | None => IdTagged.FreshGrammar.Exp.unquote(v)
-                });
+              switch (code_of_exp_value(v)) {
+              | Some(code) => code
+              | None => IdTagged.FreshGrammar.Exp.unquote(v)
+              }
+            );
 
           let body =
             Exp.map_term(
@@ -1726,8 +1746,7 @@ let fill_quote: BuiltinsUtil.fn = {
                   | Var(x) =>
                     switch (
                       List.find(
-                        List.mapi(codes, ~f=(i, c) => (i, c)),
-                        ~f=((i, _)) =>
+                        List.mapi(codes, ~f=(i, c) => (i, c)), ~f=((i, _)) =>
                         String.equal(unquote_placeholder(i), x)
                       )
                     ) {
@@ -1804,7 +1823,8 @@ let constructors: Ctx.t = {
       (ctx, (name, typ)) => {
         /* Product aliases (Dim, LivelitShape, ...) have no constructors. */
         switch (Typ.term_of(typ)) {
-        | Sum(cons_map) => Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+        | Sum(cons_map) =>
+          Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
         | Rec(_, tbody) =>
           switch (Typ.term_of(tbody)) {
           | Sum(cons_map) =>
@@ -1812,7 +1832,7 @@ let constructors: Ctx.t = {
           | _ => ctx
           }
         | _ => ctx
-        };
+        }
       },
     ~init=Ctx.empty,
     type_aliases,

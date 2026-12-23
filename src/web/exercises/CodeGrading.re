@@ -293,7 +293,7 @@ module MutationTestingReport = {
         hidden_bugs_state,
       );
     let results = List.zip_exn(results, hints);
-    {results: results};
+    { results: results };
   };
 
   let percentage = (report: t): percentage => {

@@ -16,8 +16,7 @@ let init:
   ) =>
   option(Base.piece);
 let init_or_noop:
-  (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t) =>
-  Base.segment;
+  (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t) => Base.segment;
 let init_or_noop_from_str:
   (ProjectorCore.Kind.t, ProjectorBase.syntax, Language.Any.t, string) =>
   Base.segment;

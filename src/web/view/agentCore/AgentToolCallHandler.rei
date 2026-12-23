@@ -1,6 +1,6 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action = Haz3lcore.CompositionActions.action;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type result =
   | Success(AgentModel.Model.t, Updated.t(CellEditor.Model.t))
   | Failure(string);

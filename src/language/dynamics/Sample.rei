@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type capture_spec = {refs: Binding.s};
 let empty_capture_spec: capture_spec;
 type targets = Util.Id.Map.t(capture_spec);
@@ -11,14 +11,14 @@ let yojson_of_targets: targets => Yojson.Safe.t;
 let targets_of_yojson: Yojson.Safe.t => Util.Id.Map.t(capture_spec);
 let equal_targets: (targets, targets) => bool;
 module Env: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type elided_value = CallStack.elided_value;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type entry = {
     binding: Binding.t,
     value: elided_value,
   };
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = list(entry);
   let empty: list('a);
   let elide: (Environment.t(Exp.t), DHExp.t) => elided_value;
@@ -26,11 +26,11 @@ module Env: {
   let filter: (Environment.t(Exp.t), Binding.s) => list(entry);
   let remove_opaques: list(entry) => list(entry);
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
   | Print;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int,
   syntax_id: Util.Id.t,
@@ -59,10 +59,10 @@ let mk:
     capture_spec
   ) =>
   t;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 module Map: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Util.Id.Map.t(list(sample));
   let empty: Util.Id.Map.t('c);
   let lookup: (Util.Id.Key.t, Util.Id.Map.t(list('a))) => option(list('a));
@@ -72,7 +72,7 @@ module Map: {
   let dominated: (sample, t) => bool;
 };
 module Window: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
     | Single
     | Many;
@@ -81,7 +81,7 @@ module Window: {
     (~cursor_idx: int, ~current_offset: int, ~max_samples: int, ~total: int) =>
     int;
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type span_ref = {
   probe_id: Util.Id.t,
   stack: CallStack.t,
@@ -90,12 +90,12 @@ type span_ref = {
 let ref_of_sample: t => span_ref;
 let ref_matches: (span_ref, t) => bool;
 module Focus: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type pending_focus = {
     probe_id: Util.Id.t,
     target_stack: CallStack.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     call_stack: CallStack.t,
     index: int,
@@ -142,7 +142,7 @@ module Focus: {
 };
 module Selection: {
   let is_reachable_pinned: (~cursor: Focus.t, list(sample)) => bool;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type empty_status =
     | NoSamplesExist
     | HiddenByPin
@@ -182,7 +182,7 @@ module Selection: {
 };
 module Cursor = Focus;
 module Capture: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     probe_id: Util.Id.t,
     time: float,

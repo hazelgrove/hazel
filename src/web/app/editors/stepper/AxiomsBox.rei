@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     filter: Util.Calc.t(string),
     all_rules: Util.Calc.saved(Language.ProofCtx.t),
@@ -8,7 +8,7 @@ module Model: {
   let init: t;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFilter(string);
   let update: (~settings: 'a, t, Model.t) => Updated.t(Model.t);
@@ -22,7 +22,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
   let get_cursor_info: (~selection: t, Model.t) => Cursor.cursor(Update.t);
 };

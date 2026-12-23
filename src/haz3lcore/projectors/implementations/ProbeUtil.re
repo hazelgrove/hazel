@@ -44,10 +44,7 @@ let abbreviated_seg_of =
           abbreviated_seg_of_uncached(utility, available),
         );
       abbreviated_memos :=
-        [
-          (utility, available, f),
-          ...List.take(abbreviated_memos^, 31),
-        ];
+        [(utility, available, f), ...List.take(abbreviated_memos^, 31)];
       f;
     };
   f(exp);

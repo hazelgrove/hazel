@@ -115,7 +115,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
  * and timers for superseded requests are dropped. */
 let with_latest = (request_id, f) =>
   switch (latest_request^) {
-  | Some({request: {request_id: latest_id, _}, _} as latest)
+  | Some({ request: { request_id: latest_id, _ }, _ } as latest)
       when request_id == latest_id =>
     f(latest)
   | Some(_)
@@ -211,7 +211,7 @@ let setup_worker_message_handler = worker => {
       let handle = (msg: ServerMessage.t) =>
         switch (msg) {
         | ServerMessage.Shared(_) => () /* unshared before here */
-        | ServerMessage.Resend({request_id}) =>
+        | ServerMessage.Resend({ request_id }) =>
           with_latest(
             request_id,
             latest => {
@@ -219,12 +219,12 @@ let setup_worker_message_handler = worker => {
               post_evaluate(worker, latest.request);
             },
           )
-        | ServerMessage.Ack({request_id}) =>
+        | ServerMessage.Ack({ request_id }) =>
           /* Liveness only — reuse tinting arrives next via ReusePlan. */
           with_latest(request_id, _ => clear_timer(ack_timeout_id))
-        | ServerMessage.ReusePlan({request_id, initial}) =>
+        | ServerMessage.ReusePlan({ request_id, initial }) =>
           with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-        | ServerMessage.Stream({request_id, key, update}) =>
+        | ServerMessage.Stream({ request_id, key, update }) =>
           with_latest(request_id, latest =>
             latest.callbacks.on_stream(key, update)
           )
@@ -266,12 +266,13 @@ let setup_worker_message_handler = worker => {
     });
 };
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
-  () => {
-    let worker = Worker.create(name);
-    setup_worker_message_handler(worker);
-    worker;
-  };
+let init_worker
+    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+    () => {
+  let worker = Worker.create(name);
+  setup_worker_message_handler(worker);
+  worker;
+};
 
 /* Main starts the worker at page load (see there); get_worker also creates
    it on first use if nothing has yet. Not at module init: the test binary
@@ -380,7 +381,9 @@ let supersede =
              split them by key along with the response. */
           on_result: (~final_streams, items) => {
             let (old_s, fresh_s) =
-              List.partition_tf(final_streams, ~f=((key, _)) => is_old(key));
+              List.partition_tf(final_streams, ~f=((key, _)) =>
+                is_old(key)
+              );
             let (old, fresh) =
               List.partition_tf(items, ~f=((key, _)) => is_old(key));
             if (!List.is_empty(old)) {

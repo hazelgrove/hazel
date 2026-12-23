@@ -1,5 +1,5 @@
 module Settings: {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -10,7 +10,7 @@ module Settings: {
     | TaskReference
     | DebugInfo
     | Settings;
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;
@@ -22,7 +22,7 @@ module Settings: {
   let category_badge_label: problem_category => string;
   let category_row_cls: problem_category => string;
   let category_section_cls: problem_category => string;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_settings = {
     collapsed: list((string, problem_category)),
     collapsed_editors: list(string),
@@ -37,13 +37,13 @@ module Settings: {
     (string, problems_settings) => problems_settings;
   let is_expanded: (Util.Id.t, problems_settings) => bool;
   let toggle_expanded: (Util.Id.t, problems_settings) => problems_settings;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type problems_action =
     | ToggleCollapsed(string, problem_category)
     | ToggleEditorCollapsed(string)
     | ToggleFlat
     | ToggleExpanded(Util.Id.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     show: bool,
     panel,
@@ -59,7 +59,7 @@ module Settings: {
   let toggle_settings_folded: (string, t) => t;
   let is_encoding_enabled: (WorkerServer.encoding, t) => bool;
   let toggle_encoding: (WorkerServer.encoding, t) => t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleShow
     | SwitchPanel(panel)

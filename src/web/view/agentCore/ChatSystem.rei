@@ -1,20 +1,20 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type active_screen =
     | Chat
     | History;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_menu_state = {
     filter: string,
     selected_index: int,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type ui = {
     active_screen,
     current_text_box_content: string,
     slash_menu: option(slash_menu_state),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     chat_map: Haz3lcore.Id.Map.t(Chat.Model.t),
     current: Haz3lcore.Id.t,
@@ -36,7 +36,7 @@ module Utils: {
 };
 module Update: {
   module Action: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
       | SwitchChat(Haz3lcore.Id.t)
       | NewChat(string, string)

@@ -75,7 +75,7 @@ let syn_marks_ctr =
     | Some(ty) => (ty, [])
     | None =>
       switch (Ctx.lookup_ctr(ctx, name)) {
-      | Some({typ, _}) => (typ, [])
+      | Some({ typ, _ }) => (typ, [])
       | None => (
           free_constructor_syn_ty(name),
           [Mark.FreeConstructor(name)],
@@ -155,14 +155,14 @@ let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let return_type_name =
     switch (Typ.term_of(ty)) {
     | Var(name) => Some(name)
-    | Arrow(_, {term: Var(name), _}) => Some(name)
+    | Arrow(_, { term: Var(name), _ }) => Some(name)
     | _ => None
     };
   /* A path into a builtin module, `Html.T`, is compact in the same way a
      builtin alias is: the module is a builtin variable (id Id.invalid). */
   let is_builtin_path = (t: Typ.t) =>
     switch (Typ.term_of(t)) {
-    | ProdProjection({term: Var(m), _}, {term: Label(_), _}) =>
+    | ProdProjection({ term: Var(m), _ }, { term: Label(_), _ }) =>
       TyVar.as_written(m)
       |> Option.bind(~f=Ctx.lookup_var(ctx))
       |> Option.map(~f=(v: Ctx.var_entry) => Id.equal(v.id, Id.invalid))

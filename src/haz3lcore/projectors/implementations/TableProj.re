@@ -64,7 +64,8 @@ let header_input =
             Js_of_ocaml.(
               {
                 Js.Opt.iter(evt##.target, target =>
-                  Js.Opt.iter(Dom_html.CoerceTo.input(Js.Unsafe.coerce(target)), input =>
+                  Js.Opt.iter(
+                    Dom_html.CoerceTo.input(Js.Unsafe.coerce(target)), input =>
                     input##.value := Js.string(h)
                   )
                 );
@@ -113,15 +114,14 @@ let table =
         ]);
   table_view(
     ~header_cells=List.map(~f=header_cell, headers),
-    ~rows=
-      List.map(~f=row_cells(info.utility, view_seg, ~splice_cell), rows),
+    ~rows=List.map(~f=row_cells(info.utility, view_seg, ~splice_cell), rows),
   );
 };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = (any: Any.t, seg: Base.segment) =>
@@ -268,7 +268,7 @@ module M: Projector = {
   let error = (_, info) =>
     switch (get(info)) {
     | Some(_) => None
-    | None => Some(ProjectorBase.{message: error_message})
+    | None => Some(ProjectorBase.{ message: error_message })
     };
 
   /* A fresh column label colliding with neither the syntactic labels
@@ -284,7 +284,8 @@ module M: Projector = {
       );
     let rec go = n => {
       let candidate = "col" ++ string_of_int(n);
-      List.mem(taken, candidate, ~equal=String.equal) ? go(n + 1) : candidate;
+      List.mem(taken, candidate, ~equal=String.equal)
+        ? go(n + 1) : candidate;
     };
     go(1);
   };
@@ -295,7 +296,7 @@ module M: Projector = {
   let context_actions = ((), info: info, ~splice: Id.t) =>
     switch (TableCore.find_cell(info.syntax, splice)) {
     | None => []
-    | Some({row, col, n_rows, n_cols}) =>
+    | Some({ row, col, n_rows, n_cols }) =>
       let mk = (label, result: option(Base.segment)) =>
         switch (result) {
         | Some(seg) => [
@@ -342,7 +343,7 @@ module M: Projector = {
 
   let view =
       (
-        {info, parent, view_seg, splice_view, splices, _}:
+        { info, parent, view_seg, splice_view, splices, _ }:
           View.args(model, action),
       )
       : View.t =>

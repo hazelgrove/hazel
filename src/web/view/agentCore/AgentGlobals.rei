@@ -1,14 +1,14 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type screen =
     | MainMenu
     | AgentChatInterface;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type session_mode =
     | Converse
     | Edit
     | Plan;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
     api_key: option(string),
@@ -30,7 +30,7 @@ let effective_context_meter_limit: int => int;
 let context_meter_limit_for_active: Model.t => option(int);
 let active_supports_reasoning: Model.t => bool;
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetApiKey(string)
     | SetActiveLlm(Util.OpenRouter.AvailableLLMs.Model.llm_info)

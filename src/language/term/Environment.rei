@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type binding('a) = (Var.t, 'a);
 type t('a) =
   | Empty
@@ -8,7 +8,7 @@ type t('a) =
       prev_env: t('a),
       cached_search_tree: Util.Maps.StringMap.t('a),
     });
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type serialized_t'('a, 'b) =
   | EmptyS
   | ES({
@@ -17,7 +17,7 @@ type serialized_t'('a, 'b) =
       prev_env: 'b,
     });
 let extend: (~id: Util.Id.t=?, t('a), (Var.t, 'a)) => t('a);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type serialized_t('a) =
   | A(serialized_t'('a, serialized_t('a)));
 let pp: ((Format.formatter, 'a) => unit, Format.formatter, t('a)) => unit;

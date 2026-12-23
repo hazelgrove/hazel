@@ -45,20 +45,18 @@ let compact_cell = (c: CellEditor.Model.t): CellEditor.Model.t => {
 let compact_scratch = (m: ScratchMode.Model.t): ScratchMode.Model.t => {
   ...m,
   scratchpads:
-    List.map(
-      m.scratchpads,
-      ~f=(sp: ScratchMode.Scratchpad.t) =>
-        switch (sp.kind) {
-        | Code({editor, _} as code) => {
-            ...sp,
-            kind:
-              Code({
-                ...code,
-                editor: compact_cell(editor),
-              }),
-          }
-        | Drv(_) => sp
-        },
+    List.map(m.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
+      switch (sp.kind) {
+      | Code({ editor, _ } as code) => {
+          ...sp,
+          kind:
+            Code({
+              ...code,
+              editor: compact_cell(editor),
+            }),
+        }
+      | Drv(_) => sp
+      }
     ),
 };
 
@@ -73,16 +71,16 @@ let compact = (m: Page.Model.t): Page.Model.t => {
 };
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: state,
     undo_stack: list(Updated.t(entry)),
@@ -157,10 +155,10 @@ module Update = {
       };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
         ~import_log,

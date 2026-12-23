@@ -124,20 +124,13 @@ let case = (~slide, ~from, ~to_, ~nth=0, ()) => {
 let no_errors = (slide, ()) => {
   let path = playground ++ slide ++ ".hz";
   let path = Stdlib.Sys.file_exists(path) ? path : "../" ++ path;
-  let (_, map, _) =
-    elab_of(In_channel.read_all(path));
+  let (_, map, _) = elab_of(In_channel.read_all(path));
   let marks =
-    Id.Map.fold(
-      map,
-      ~init=[],
-      ~f=(~key as _, ~data as info, acc) =>
-        switch (Info.marks_of(info)) {
-        | [] => acc
-        | marks => [
-            Haz3lcore.ErrorPrint.string_of_marks(info, marks),
-            ...acc,
-          ]
-        },
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch (Info.marks_of(info)) {
+      | [] => acc
+      | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
+      }
     )
     |> List.dedup_and_sort(~compare=String.compare);
   check(list(string), slide ++ ": no static errors", [], marks);
@@ -145,7 +138,8 @@ let no_errors = (slide, ()) => {
 
 let tests = (
   "IncrSlides",
-  List.map([
+  List.map(
+    [
       "hair",
       "shoes",
       "arms",
@@ -155,8 +149,10 @@ let tests = (
       "full-body",
       "witch",
       "scenes",
-    ], ~f=slide =>
-      test_case(slide ++ ": no static errors", `Quick, no_errors(slide)))
+    ],
+    ~f=slide =>
+    test_case(slide ++ ": no static errors", `Quick, no_errors(slide))
+  )
   @ [
     /* each slide's first ^choice is an inline use with a type
        argument, Drawing.^choice@<T>, whose type application's result

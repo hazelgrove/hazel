@@ -9,15 +9,10 @@ let init:
   option(Base.piece);
 let unsplice_segment: Base.segment => Base.segment;
 let term_to_segment:
-  (
-    ~original_syntax: Base.segment,
-    ~preserve_splices: bool,
-    Language.Any.t
-  ) =>
+  (~original_syntax: Base.segment, ~preserve_splices: bool, Language.Any.t) =>
   Base.segment;
 let update:
-  (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) =>
-  ZipperBase.t;
+  (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) => ZipperBase.t;
 let laid_out_for_pane: Base.segment => Base.segment;
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:

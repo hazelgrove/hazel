@@ -69,7 +69,8 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
        (
          "Livelits / " ++ name,
          Haz3lcore.PersistentZipper.of_slide_text(text),
-       ));
+       )
+     );
 
 /* Livelit Playground: its own deck, after Livelits. Where Livelits
  * explains the idea a slide at a time, these are livelits made for the
@@ -97,4 +98,5 @@ let playground_slides: list((string, Haz3lcore.PersistentZipper.t)) =
        (
          "Livelit Playground / " ++ name,
          Haz3lcore.PersistentZipper.of_slide_text(text),
-       ));
+       )
+     );

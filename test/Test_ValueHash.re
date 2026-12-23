@@ -13,7 +13,7 @@ let elab = text =>
   switch (PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
   | None => fail("did not parse")
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
   };
 

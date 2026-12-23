@@ -20,7 +20,7 @@ module S = Language.BuiltinsADT.Shortcut;
    can ship with these projectors already attached (see
    ShortcutConfiguration), which needs the serialized model up front. */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     /* what the syntax holds */
     committed: S.binding,
@@ -42,7 +42,7 @@ let model_string = (b: S.binding): string =>
 module M: Projector = {
   module S = S;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     Model.t = {
       committed: S.binding,
@@ -50,7 +50,7 @@ module M: Projector = {
       isRecording: bool,
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | StartRecording
     /* A key was pressed during capture. Held in the MODEL rather than
@@ -146,9 +146,7 @@ module M: Projector = {
      like F12 pushed the clear button onto a second line. */
   let cap_specs = (b: S.binding): list((string, string, string)) =>
     switch (b) {
-    | Unbound => [
-        ({js|–|js}, "kbd-none", "No shortcut. Click to set one."),
-      ]
+    | Unbound => [({js|–|js}, "kbd-none", "No shortcut. Click to set one.")]
     | Bound(mods, key) =>
       List.map(
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
@@ -350,7 +348,7 @@ module M: Projector = {
       }
     };
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let binding = shown_binding(model, info);
     let recording = model.isRecording;
     /* Show the chord as it is captured, so you can see what you pressed
@@ -359,8 +357,7 @@ module M: Projector = {
       switch (recording, model.pending) {
       | (true, None) => [cap(({js|press…|js}, "kbd-rec", ""))]
       | (true, Some(b)) =>
-        caps_of_binding(b)
-        @ [cap(({js|↩|js}, "kbd-rec", "Esc to finish"))]
+        caps_of_binding(b) @ [cap(({js|↩|js}, "kbd-rec", "Esc to finish"))]
       | (false, _) => caps_of_binding(binding)
       };
     /* Always rendered for a bound shortcut rather than revealed on hover, so

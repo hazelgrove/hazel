@@ -55,19 +55,17 @@ let replace = Js_of_ocaml.Regexp.global_replace;
 
 let search = Js_of_ocaml.Regexp.search;
 
-let plain_split: (string, string) => list(string) =
-  (str, sep) =>
-    Js_of_ocaml.Regexp.split(Js_of_ocaml.Regexp.regexp_string(sep), str);
+let plain_split: (string, string) => list(string) = (str, sep) =>
+  Js_of_ocaml.Regexp.split(Js_of_ocaml.Regexp.regexp_string(sep), str);
 
 /* a LITERAL substring search: the needle is quoted, not compiled as a
    pattern — the insert tools search for the code they were given, and
    `let count : [Monster] -> Int =` as a regexp is a syntax error */
-let plain_search: (string, string, int) => int =
-  (needle, str, idx) =>
-    switch (search(Js_of_ocaml.Regexp.regexp_string(needle), str, idx)) {
-    | Some((idx, _)) => idx
-    | None => (-1)
-    };
+let plain_search: (string, string, int) => int = (needle, str, idx) =>
+  switch (search(Js_of_ocaml.Regexp.regexp_string(needle), str, idx)) {
+  | Some((idx, _)) => idx
+  | None => (-1)
+  };
 
 let to_lines = s => String.split(s, ~on='\n');
 

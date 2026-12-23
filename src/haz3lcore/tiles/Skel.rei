@@ -3,17 +3,17 @@ type t =
   | Pre(root, t)
   | Post(t, root)
   | Bin(t, root, t)
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and root = Util.Aba.t(int, t);
 let root: t => root;
 exception Input_contains_secondary;
 exception Nonconvex_segment;
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type ip = (int, Piece.t);
 module Stacks: {
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type skel = t;
-  [@deriving show({with_path: false})]
+  [@deriving show({ with_path: false })]
   type t = {
     output: list(skel),
     shunted: list(ip),

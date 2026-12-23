@@ -8,7 +8,7 @@ let tydi_suggest = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let ci = Indicated.ci_for_completion(z, info_map);
@@ -646,7 +646,7 @@ let base_typ_suppression_tests = (
 let ci_sort = (code: string): option(Sort.t) => {
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   Indicated.ci_of(z, info_map) |> Option.map(~f=Info.sort_of);
@@ -691,17 +691,17 @@ let ci_sort_tests = (
 let prefix_pruning_is_exact = code => {
   let actions = Test_Editing.mk(code);
   let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) =>
     let kept = l =>
       l
-      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )
-      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content);
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
     let all = kept(TyDi.suggest(ci, z));
     check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
     all;
@@ -755,16 +755,16 @@ let prefix_pruning_tests = (
    would offer a bare `foo` (a type error after `x +`). */
 let completion_at = (code: string): (list(string), Ctx.t) => {
   let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) => (
       TyDi.suggest(ci, z)
-      |> List.filter(~f=({content, _}: TyDiSuggestion.t) =>
+      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
            String.is_prefix(content, ~prefix=tok)
          )
-      |> List.map(~f=({content, _}: TyDiSuggestion.t) => content),
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content),
       Info.ctx_of(ci),
     )
   | _ => fail("no completion point in " ++ code)
@@ -814,7 +814,6 @@ let renamed_type_name_tests = (
       ~name="An alias shadowing a type variable completes as written",
       ~code="typfun Tee -> type Tee = Int in let x : Te¦ = 1 in x",
       ~expect=Some("e"),
-
     ),
   ],
 );
@@ -864,19 +863,17 @@ let named_fields_tests = (
       `Quick,
       () => {
         let ctx = Builtins.ctx_init(Some(Int));
-        List.iter(
-          ["Html", "Attr", "Cmd", "Sub"],
-          ~f=name =>
-            switch (Ctx.lookup_var(ctx, name)) {
-            | Some({typ, _}) =>
-              check(
-                bool,
-                name ++ " has members",
-                true,
-                same_fields(name, ctx, typ) > 0,
-              )
-            | None => fail("no builtin " ++ name)
-            },
+        List.iter(["Html", "Attr", "Cmd", "Sub"], ~f=name =>
+          switch (Ctx.lookup_var(ctx, name)) {
+          | Some({ typ, _ }) =>
+            check(
+              bool,
+              name ++ " has members",
+              true,
+              same_fields(name, ctx, typ) > 0,
+            )
+          | None => fail("no builtin " ++ name)
+          }
         );
       },
     ),
@@ -887,14 +884,14 @@ let named_fields_tests = (
         let sig_of = code => {
           let actions = Test_Editing.mk(code ++ "¦");
           let z = Test_Editing.perform(Zipper.init(), actions);
-          let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
           let (info_map, _) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
           switch (Indicated.ci_for_completion(z, info_map)) {
           | Some(ci) =>
             let ctx = Info.ctx_of(ci);
             switch (Ctx.lookup_var(ctx, "m")) {
-            | Some({typ, _}) => (ctx, typ)
+            | Some({ typ, _ }) => (ctx, typ)
             | None => fail("no m in " ++ code)
             };
           | None => fail("no completion point in " ++ code)

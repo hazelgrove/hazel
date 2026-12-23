@@ -34,7 +34,7 @@ type token = {
 
 let token: testable(token) =
   testable(
-    (fmt, {text, jumps_to, tag}) =>
+    (fmt, { text, jumps_to, tag }) =>
       Format.fprintf(
         fmt,
         "%s (jumps to %s, tag %s)",
@@ -69,7 +69,7 @@ let inspect = (info: Info.t): list(token) => {
     };
   let view =
     switch (info) {
-    | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
         ~globals,
         ~ctx,
@@ -78,7 +78,7 @@ let inspect = (info: Info.t): list(token) => {
         ~message,
         ~warnings,
       )
-    | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
+    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.tpat_view(
         ~globals,
         ~ctx,
@@ -122,7 +122,7 @@ let inspect = (info: Info.t): list(token) => {
     switch (node) {
     | Text(_)
     | Widget => []
-    | Element({children, _}) =>
+    | Element({ children, _ }) =>
       let link =
         H.has_class(node, ~cls="binding-link")
           ? Some(jumps_to(node)) : link;
@@ -155,13 +155,14 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
     switch (info) {
     /* The branch's statics tells a binder with a definition apart as
        `Alias`, for the inspector's full view (#2674). */
-    | InfoTPat({message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _})
+    | InfoTPat({ message: Some(TPatOk(Var(n) | Alias(n, _))), ctx, _ })
         when String.equal(n, name) =>
       Bool.equal(
         shadows,
         List.exists(ctx.entries, ~f=entry =>
           switch (entry) {
-          | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+          | TVarEntry({ name: x, _ }) =>
+            String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => false
@@ -195,7 +196,7 @@ let tests = (
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -229,7 +230,7 @@ let tests = (
             ),
             ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -263,7 +264,7 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(name, _))), _}) =>
+            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
               String.equal(TyVar.written(name), "U")
             | _ => false
             }
@@ -284,7 +285,7 @@ let tests = (
         plain("Foo"),
         find(infos(shadowed_foo), ~f=info =>
           switch (info) {
-          | InfoTyp({message: Some(TypOk(Variant("Foo", _))), _}) => true
+          | InfoTyp({ message: Some(TypOk(Variant("Foo", _))), _ }) => true
           | _ => false
           }
         )
@@ -321,7 +322,7 @@ let tests = (
         plain("T"),
         find(infos("type T = Int in type T = T in 1"), ~f=info =>
           switch (info) {
-          | InfoTPat({warnings: [_, ..._], _}) => true
+          | InfoTPat({ warnings: [_, ..._], _ }) => true
           | _ => false
           }
         )
@@ -344,7 +345,7 @@ let tests = (
           },
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({message: Some(TypOk(TypeAlias(_))), _}) => true
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
             | _ => false
             }
           )

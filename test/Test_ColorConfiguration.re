@@ -627,7 +627,9 @@ let source_with_reveal = (ctor: string) =>
   );
 
 let reveal_of = vars =>
-  List.filter(vars, ~f=((n, _)) => List.mem(CC.reveal_targets, n, ~equal=String.equal))
+  List.filter(vars, ~f=((n, _)) =>
+    List.mem(CC.reveal_targets, n, ~equal=String.equal)
+  )
   |> List.sort(~compare=Poly.compare);
 
 let triangle_reveals = () => {
@@ -710,7 +712,9 @@ let unfold_choices = () => {
     Some("always"),
     List.Assoc.find(committed, ~equal=String.equal, CC.gamma_unfold_target),
   );
-  List.iter([("OnHover", "hover"), ("RightClick", "right-click")], ~f=((ctor, published)) => {
+  List.iter(
+    [("OnHover", "hover"), ("RightClick", "right-click")],
+    ~f=((ctor, published)) => {
       let text =
         switch (
           split_on_string(~needle=unfold_literal, CC.source.backup_text)
@@ -745,12 +749,17 @@ let unfold_choices = () => {
       check(
         list(pair(string, string)),
         ctor ++ ": every other property as committed",
-        List.filter(committed, ~f=((n, _)) => !String.equal(n, CC.gamma_unfold_target))
+        List.filter(committed, ~f=((n, _)) =>
+          !String.equal(n, CC.gamma_unfold_target)
+        )
         |> List.sort(~compare=Poly.compare),
-        List.filter(vars, ~f=((n, _)) => !String.equal(n, CC.gamma_unfold_target))
+        List.filter(vars, ~f=((n, _)) =>
+          !String.equal(n, CC.gamma_unfold_target)
+        )
         |> List.sort(~compare=Poly.compare),
       );
-    });
+    },
+  );
 };
 
 let chevron_reveals = () => {
@@ -793,8 +802,7 @@ let nut_reveals = () => {
   let get = n => List.Assoc.find_exn(vars, ~equal=String.equal, n);
   let prefix = "url(\"data:image/svg+xml,";
   let is_image = v =>
-    String.length(v) > String.length(prefix)
-    && String.is_prefix(v, ~prefix);
+    String.length(v) > String.length(prefix) && String.is_prefix(v, ~prefix);
   check(
     bool,
     "shut is an image",
@@ -818,11 +826,12 @@ let nut_reveals = () => {
     "nothing a url(\"...\") cannot carry",
     false,
     List.exists(['"', '#', '<', '>', '\n'], ~f=c =>
-        String.contains(
-          get(CC.reveal_open_target)
-          |> (v => String.sub(v, ~pos=5, ~len=String.length(v) - 7)),
-          c,
-        )),
+      String.contains(
+        get(CC.reveal_open_target)
+        |> (v => String.sub(v, ~pos=5, ~len=String.length(v) - 7)),
+        c,
+      )
+    ),
   );
 };
 

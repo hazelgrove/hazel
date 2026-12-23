@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type node = {
   info: Language.Statics.Info.t,
   path: list(Language.Id.t),
@@ -7,5 +7,5 @@ type node = {
   sibling_idx: int,
   name: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Language.Id.Map.t(node);

@@ -8,7 +8,7 @@
    compare unequal, which costs only a cache miss. Unions are expected to be
    disjoint. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a);
 
 let empty: t('a);

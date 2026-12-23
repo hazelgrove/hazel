@@ -3,7 +3,7 @@ open Point;
 
 module Point = Point;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -59,9 +59,9 @@ module Rows = {
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -82,7 +82,7 @@ module Shards = {
  * the bounding box of that content. Pieces inside the splice are stored
  * in the top-level [t] maps with their splice-local coordinates (piece
  * ids are globally unique so this does not collide with outer pieces). */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type splice_info = {size: Point.t};
 
 type t = {
@@ -587,7 +587,7 @@ let of_segment_inner =
       };
       {
         ...acc,
-        map: add_splice_info(s, {size: size}, map),
+        map: add_splice_info(s, { size: size }, map),
       };
     | Splice(s) =>
       /* A Splice appearing directly in the outer segment (not inside a
@@ -647,24 +647,22 @@ let of_segment_inner =
       let right = acc.pos.col + size.col;
       let map =
         List.init(size.row, ~f=i => i)
-        |> List.fold(
-             ~init=map,
-             ~f=(map, i) =>
-               add_row(
-                 acc.pos.row + i,
-                 i == 0
-                   ? {
-                     ...row_shape,
-                     content_end: max(row_shape.content_end, right),
-                     max_col: right,
-                   }
-                   : {
-                     content_start: acc.pos.col,
-                     content_end: right,
-                     max_col: right,
-                   },
-                 map,
-               ),
+        |> List.fold(~init=map, ~f=(map, i) =>
+             add_row(
+               acc.pos.row + i,
+               i == 0
+                 ? {
+                   ...row_shape,
+                   content_end: max(row_shape.content_end, right),
+                   max_col: right,
+                 }
+                 : {
+                   content_start: acc.pos.col,
+                   content_end: right,
+                   max_col: right,
+                 },
+               map,
+             )
            );
       let map =
         add_piece_row(acc.pos.row, [Piece.Projector(pr), ...acc.seg], map);
@@ -682,7 +680,7 @@ let of_segment_inner =
    * measurements and the splice's intrinsic size. */
   and measure_splice = (s: Base.splice, outer: t): t => {
     incr(splice_depth);
-    let {pos: last, map: inner, _} =
+    let { pos: last, map: inner, _ } =
       go(~top_level=false, initial_acc, s.content);
     decr(splice_depth);
     let outer = merge_inner(inner, outer);
@@ -702,7 +700,7 @@ let of_segment_inner =
             max(acc, shape.max_col)
           ),
       };
-    add_splice_info(s, {size: size}, outer);
+    add_splice_info(s, { size: size }, outer);
   }
   /* Scan a projector's syntax for Splice children and measure each.
    * Splices may sit inside tile children (e.g. a list literal whose
@@ -737,8 +735,10 @@ let of_segment_inner =
 let small_cache_bound = 256;
 
 let of_segment_memo =
-  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(~in_splice=false, seg, shape_map, refractor_rows)
   );
 
@@ -749,15 +749,17 @@ let of_segment_memo =
 let program_cache_bound = 16;
 
 let of_program_memo =
-  Core.Memo.general(~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=program_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(~in_splice=false, seg, shape_map, refractor_rows)
   );
 
 let of_segment =
+    /* [seg] is a splice's content, measured in its own frame
+       (CachedSyntax.mk_splice_map): a splice nested in it is inline. */
     (
-      /* [seg] is a splice's content, measured in its own frame
-         (CachedSyntax.mk_splice_map): a splice nested in it is inline. */
       ~in_splice=false,
       seg: Segment.t,
       shape_map: Id.Map.t(ProjectorCore.Shape.t),

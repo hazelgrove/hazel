@@ -3,13 +3,13 @@ open Util;
 /* MARK.re — error marks from statics (unified Mark.t).
    Statics passes elab_syn_ty + list(t); principal type is elab_syn_ty, not carried on marks. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type meet_type =
   | Id
   | List
   | PolyEq;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_partial_ap =
   | NoDeferredArgs
   | ArityMismatch({
@@ -17,7 +17,7 @@ type error_partial_ap =
       actual: int,
     });
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error_builtin =
   | ToLvsMissingLabelsOnTuple(Typ.t)
   | ProjectLabelsMissingLabels(list(string))
@@ -28,7 +28,7 @@ type error_builtin =
   | AtLeast2Arguments
   | Exactly2Arguments;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type livelit_def_error =
   /* All that is left of the livelit-specific family. A definition that is
      not a module cannot be analyzed against the `Livelit` signature at
@@ -38,13 +38,13 @@ type livelit_def_error =
      ModuleMissingMembers, or an ordinary inconsistency at the member. */
   | DefNotModule;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
   | TyVar;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
   | NotCapitalized;
@@ -54,7 +54,7 @@ type tpat_var_err =
    the type its code has, to the declared Expansion; this says which part
    of that it fails, so the message can be about Expansion itself and not
    the arrow the check is phrased with. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type macro_expansion_problem =
   /* Fewer parameters than splices: the code is not a function of them. */
   | TooFewParameters
@@ -75,7 +75,7 @@ type macro_expansion_problem =
    `Variants.to_rank` (derived by ppx_variants_conv), which returns the
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
-[@deriving (show({with_path: false}), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)
   | Free(Var.t)

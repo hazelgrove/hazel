@@ -2,7 +2,7 @@ type callbacks = {
   on_result:
     (
       ~final_streams:
-         list((WorkerServer.key, WorkerServer.ServerMessage.stream_update)),
+        list((WorkerServer.key, WorkerServer.ServerMessage.stream_update)),
       WorkerServer.Response.t
     ) =>
     unit,
@@ -45,14 +45,12 @@ let request:
   (
     WorkerServer.Request.batch,
     ~on_result:
-       (
-         ~final_streams:
-            list(
-              (WorkerServer.key, WorkerServer.ServerMessage.stream_update),
-            ),
-         WorkerServer.Response.t
-       ) =>
-       unit,
+      (
+        ~final_streams:
+          list((WorkerServer.key, WorkerServer.ServerMessage.stream_update)),
+        WorkerServer.Response.t
+      ) =>
+      unit,
     ~on_timeout: WorkerServer.Request.batch => unit,
     ~on_ack: WorkerServer.ServerMessage.reuse_predictions => unit,
     ~on_stream:

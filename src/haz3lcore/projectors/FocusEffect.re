@@ -5,7 +5,7 @@ open Util;
 open Js_of_ocaml;
 
 /* UI history metadata, separate from the program and projector provenance. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
   | TextAreaFocus(string, int, int, string);

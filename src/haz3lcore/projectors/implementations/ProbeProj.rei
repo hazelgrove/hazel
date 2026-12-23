@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
@@ -10,7 +10,7 @@ let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 /* Equal up to dropdown_redraw, which only forces a repaint. */
 let same_for_history: (string, string) => bool;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
   | ToggleModal(option(RichProbe.packed_model))
@@ -26,15 +26,15 @@ type sample_display =
   | Inline
   | Block;
 module Settings: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type sample_base =
     | Calls
     | Hybrid
     | StepRange
     | Simple;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type drawer_settings = {width: int};
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type settings = {
     window: Language.Sample.Window.mode,
     sample_base,
@@ -136,6 +136,6 @@ type offside_data = {
   is_cursor_aligned: bool,
   empty_status: option(Language.Sample.Selection.empty_status),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 module M: ProjectorBase.Projector;

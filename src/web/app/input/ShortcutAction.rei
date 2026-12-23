@@ -13,7 +13,7 @@ type section =
   | Diagnostics
   | Settings;
 let section_label: section => string;
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   | Undo
   | Redo

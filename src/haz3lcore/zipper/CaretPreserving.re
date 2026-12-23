@@ -42,9 +42,9 @@ let tile_ancs = (ancestors: Ancestors.t): list(Ancestor.tile_anc) =>
 let get_selection_anchor_info =
     (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) =>
   switch (z.selection) {
-  | {content: [], _} => None
-  | {mode: Buffer(_), _} => None
-  | {focus, content: [first_piece, ..._] as content, mode: Normal, _} =>
+  | { content: [], _ } => None
+  | { mode: Buffer(_), _ } => None
+  | { focus, content: [first_piece, ..._] as content, mode: Normal, _ } =>
     Some({
       focus,
       first: endpoint_of(first_piece),
@@ -80,7 +80,7 @@ let get_selection_edge_piece =
    grows rightward to the last piece. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
-  let {focus: focus_init, first, last, cursor_edge} = anchor_info;
+  let { focus: focus_init, first, last, cursor_edge } = anchor_info;
   let (grow_direction, target) =
     switch (cursor_edge) {
     | Right => (Direction.Left, first)

@@ -40,7 +40,7 @@ open Poly;
  *         |> Target.descend(Target.nthTile(["|", "=>"], i), ~child=0);
  */
 module Target = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type selector =
     | /* The n-th (0-based) direct tile piece whose label matches. Nested
        * tiles inside children are ignored. */ NthTile(
@@ -48,7 +48,7 @@ module Target = {
         int,
       );
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type bound =
     | Start
     | End
@@ -60,13 +60,13 @@ module Target = {
       )
     | After(selector);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type step =
     | /* Enter the i-th mold child of the current tile. */ IntoChild(int) /* Among the current segment's direct pieces, select a tile and
      * enter its i-th mold child. */
     | IntoSelected(selector, int);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     anchor: Id.t,
     steps: list(step),
@@ -195,23 +195,25 @@ module Target = {
    * the whole splice. */
   let rec find_anchor = (id: Id.t, seg: Segment.t): option(cursor) =>
     List.fold_left(seg, ~init=None, ~f=(found, p: Piece.t) =>
-        switch (found) {
-        | Some(_) => found
-        | None =>
-          switch (p) {
-          | Tile(tile) =>
-            tile.id == id
-              ? Some(AtTile(tile))
-              : List.fold_left(tile.children, ~init=None, ~f=(found, child) =>
-                    found == None ? find_anchor(id, child) : found)
-          | Splice(s) =>
-            s.id == id
-              ? Some(AtSegment(s.content)) : find_anchor(id, s.content)
-          | Projector(pr) => find_anchor(id, pr.syntax)
-          | Grout(_)
-          | Secondary(_) => None
-          }
-        });
+      switch (found) {
+      | Some(_) => found
+      | None =>
+        switch (p) {
+        | Tile(tile) =>
+          tile.id == id
+            ? Some(AtTile(tile))
+            : List.fold_left(tile.children, ~init=None, ~f=(found, child) =>
+                found == None ? find_anchor(id, child) : found
+              )
+        | Splice(s) =>
+          s.id == id
+            ? Some(AtSegment(s.content)) : find_anchor(id, s.content)
+        | Projector(pr) => find_anchor(id, pr.syntax)
+        | Grout(_)
+        | Secondary(_) => None
+        }
+      }
+    );
 
   let apply_step = (cur: cursor, step: step): option(cursor) => {
     OptUtil.Syntax.(
@@ -236,10 +238,14 @@ module Target = {
     open OptUtil.Syntax;
     let* anchor = find_anchor(target.anchor, root);
     let* cur =
-      List.fold_left(target.steps, ~init=Some(anchor), ~f=(cur, step) => {
+      List.fold_left(
+        target.steps,
+        ~init=Some(anchor),
+        ~f=(cur, step) => {
           let* cur = cur;
           apply_step(cur, step);
-        });
+        },
+      );
     switch (cur) {
     | AtSegment(seg) => slice(seg, ~from=target.from, ~until=target.until)
     | AtTile(_) => None
@@ -463,7 +469,8 @@ let caret_point = (sub: t, z: Zipper.t): option(Point.t) =>
            Point.{
              row: m.origin.row,
              col: m.origin.col + Zipper.Caret.offset(z),
-           })
+           }
+         )
     | (Some(l), _) =>
       Measured.find_by_id(Piece.id(l), sub.splice.measured)
       |> Option.map(~f=(m: Measured.measurement) => m.last)

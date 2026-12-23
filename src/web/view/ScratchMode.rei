@@ -1,29 +1,29 @@
 module Scratchpad: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type code = {
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind =
     | Code(code)
     | Drv(DerivationExerciseMode.Model.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     name: string,
     kind,
     dormant: bool,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type code_persistent = {
     editor: option(CellEditor.Model.persistent),
     agent: Agent.Persistent.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind_persistent =
     | CodePersist(code_persistent)
     | DrvPersist(DerivationExerciseMode.Model.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     name: string,
     kind: kind_persistent,
@@ -35,17 +35,17 @@ module Scratchpad: {
   let blank_drv: (~settings: 'a, string) => t;
 };
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     scratchpads: list(Scratchpad.t),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
 };
 module Persist: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
     current: int,
     names: list(string),
@@ -82,7 +82,7 @@ module Persist: {
 };
 let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | RefreshStatics
@@ -107,7 +107,7 @@ module Update: {
       string
     ) =>
     Core.Option.t(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =
     | NewCode
     | NewDrv;
@@ -139,7 +139,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | Drv(DerivationExerciseMode.Selection.t)

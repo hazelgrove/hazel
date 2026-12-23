@@ -1,10 +1,10 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tree('a) = Util.Tree.p('a);
 module Abbr: {
   type p('a) =
     | Just('a)
     | Abbr(option(index))
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   and index = int;
   let get_just: p('a) => 'a;
   let get_just_opt: p('a) => option('a);
@@ -12,9 +12,9 @@ module Abbr: {
   let update_before_add: (int, p('a)) => p('a);
   let update_after_del: (int, p('a)) => p('a);
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr('a) = Abbr.p('a);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type abbr_trees('a) = list(tree(abbr('a)));
 type p('code) = {
   id: Haz3lcore.Id.t,
@@ -27,12 +27,12 @@ type p('code) = {
   rule_set: Language.RuleImage.rule_set,
   trees: abbr_trees(deduction('code)),
 }
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and deduction('code) = {
   jdmt: 'code,
   rule: option(Language.RuleImage.t),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
   | Prelude
   | Setup
@@ -58,18 +58,18 @@ let switch_rule:
   p(Haz3lcore.Editor.Model.t);
 let switch_abbr: (p('a), ~pos: pos, ~index: option(Abbr.index)) => p('a);
 let all_abbrs: pos => list(option(int));
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type hint = string;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Haz3lcore.Zipper.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
 let farthest_pos: (pos, p('a)) => pos;
 let map: (p('a), 'a => 'b) => p('b);
 let mapi: (p('a), (pos, 'a) => 'b) => p('b);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Haz3lcore.Editor.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
@@ -87,7 +87,7 @@ module TermItem: {
 module StaticsItem: {
   type t = Haz3lcore.CachedStatics.t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stitched('a) = {
   prelude: 'a,
   setup: 'a,
@@ -104,6 +104,6 @@ let export_module: state => string;
 let export_doc_slide_module: eds => string;
 let export_transitionary_module: ('a, state) => string;
 let blank_spec: (~title: string, ~module_name: string) => spec;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(Haz3lcore.PersistentZipper.t);
 let of_persistent: persistent_state => spec;

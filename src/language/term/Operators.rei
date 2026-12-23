@@ -1,21 +1,21 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mode =
   | Nat
   | Int
   | SInt
   | Float;
 let default_mode: mode;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_bool =
   | Not;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_num =
   | Minus;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_bool =
   | And
   | Or;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_num =
   | Plus
   | Minus
@@ -26,7 +26,7 @@ type op_bin_num =
   | LessThanOrEqual
   | GreaterThan
   | GreaterThanOrEqual;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_float =
   | Plus
   | Minus
@@ -39,21 +39,21 @@ type op_bin_float =
   | GreaterThanOrEqual
   | Equals
   | NotEquals;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_string =
   | Concat;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_poly =
   | Equals
   | NotEquals;
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un =
   | Int(op_un_num)
   | Nat(op_un_num)
   | SInt(op_un_num)
   | Float(op_un_num)
   | Bool(op_un_bool);
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin =
   | Int(op_bin_num)
   | SInt(op_bin_num)
@@ -63,7 +63,7 @@ type op_bin =
   | String(op_bin_string)
   | Poly(op_bin_poly);
 let numeric_bin_op: (Atom.cls, op_bin_num) => option(op_bin);
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type ap_direction =
   | Forward
   | Reverse;

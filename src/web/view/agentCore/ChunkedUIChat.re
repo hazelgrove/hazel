@@ -4,13 +4,13 @@ open Haz3lcore;
 // A dynamic, runtime converter of our chat messages to a UI-friendly format
 // This converts a linear log of messages into something more digestible for the user
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type user_message = {
     content: string,
     origin_id: Id.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type agent_response_chunk = {
     content: list(Message.Model.t),
     agent_reasoning: list(string),
@@ -18,13 +18,13 @@ module Model = {
     // add workbench info
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type compaction_notice = {
     method: string,
     content: string,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type chunk =
     | UserMessage(user_message)
     | AgentResponseChunk(agent_response_chunk)
@@ -39,7 +39,7 @@ module Model = {
         Message.Model.slash_command_payload,
       );
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     prompt: string,
     developer_notes: string,

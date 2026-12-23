@@ -50,16 +50,18 @@ let vars_of: Exp.t => list(Var.t) =
 
 /* An id-free form of a value, for comparing by structure: every id the
    same, every closure its body and the values of its body's variables. */
-let anon: 'a. IdTagged.t('a) => IdTagged.t('a) =
-  t => {
-    ...t,
-    annotation: IdTagged.IdTag.mk_internal([Id.invalid]),
-  };
-let anon_f:
-  'a.
-  (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
- =
-  (continue, t) => anon(continue(t));
+let anon: 'a. IdTagged.t('a) => IdTagged.t('a) = t => {
+  ...t,
+  annotation: IdTagged.IdTag.mk_internal([Id.invalid]),
+};
+let anon_f
+    :
+        'a.
+        (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+        IdTagged.t('a)
+       =
+    (continue, t) =>
+  anon(continue(t));
 
 /* Each node's form is remembered by the node's identity, not only a whole
    value's: a recursive helper walking a list is called on each of its
@@ -119,10 +121,11 @@ and values = (env: Environment.t(Exp.t), body: Exp.t): Exp.t => {
   let term: TermBase.Exp.term =
     Grammar.Tuple(
       List.map(vars_of(body), ~f=x =>
-          switch (Environment.lookup(env, x)) {
-          | Some(v) => norm(v)
-          | None => IdTagged.mk_internal([Id.invalid], undefined)
-          }),
+        switch (Environment.lookup(env, x)) {
+        | Some(v) => norm(v)
+        | None => IdTagged.mk_internal([Id.invalid], undefined)
+        }
+      ),
     );
   IdTagged.mk_internal([Id.invalid], term);
 };
@@ -224,7 +227,8 @@ let record =
       };
     let old =
       switch (IdentityTable.find_opt(memo.entries, body)) {
-      | Some(es) => List.filter(es, ~f=(e: entry) => !ValueHash.same(e.key, k))
+      | Some(es) =>
+        List.filter(es, ~f=(e: entry) => !ValueHash.same(e.key, k))
       | None => []
       };
     IdentityTable.replace(

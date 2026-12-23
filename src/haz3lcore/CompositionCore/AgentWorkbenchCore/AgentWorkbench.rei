@@ -1,37 +1,37 @@
 module Model: {
   module UI: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type active_view =
       | Chat
       | Todos;
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type subtask_ui = {expanded: bool};
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task_ui = {expanded: bool};
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type t = {
       active_view,
       display_task: option(string),
       show_archive: bool,
     };
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type completion_status =
     | Completed
     | Failed;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type completion_info = {
     summary: string,
     elapsed_time: float,
     status: completion_status,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type metadata = {
     began_at: float,
     completed_at: option(float),
     last_updated_at: float,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type subtask = {
     title: string,
     description: string,
@@ -40,7 +40,7 @@ module Model: {
     subtask_ui: UI.subtask_ui,
     metadata,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type task = {
     title: string,
     description: string,
@@ -51,9 +51,9 @@ module Model: {
     task_ui: UI.task_ui,
     metadata,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type task_dict = Util.Maps.StringMap.t(task);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_task: option(string),
     task_dict,
@@ -71,7 +71,7 @@ module Utils: {
     let json_to_subtask: Util.API.Json.t => Model.subtask;
   };
   module TaskUtils: {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task = Model.task;
     let ordered_subtasks_of: task => list(Model.subtask);
     let get_incompleted_subtasks: task => list(Model.subtask);
@@ -106,7 +106,7 @@ module Utils: {
       let assert_all_subtasks_from_map_referenced_in_ordering:
         (~task: TaskUtils.task) => unit;
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type task_write_result =
       | Success(Model.t)
       | Failure(string);
@@ -117,7 +117,7 @@ module Utils: {
 module Update: {
   module Action: {
     module UIAction: {
-      [@deriving (show({with_path: false}), sexp, yojson)]
+      [@deriving (show({ with_path: false }), sexp, yojson)]
       type action =
         | SwitchView(Model.UI.active_view)
         | ToggleShowTaskDictionary
@@ -127,7 +127,7 @@ module Update: {
         | AddToolResultToActiveSubtask(AgentToolResult.tool_result);
     };
     module BackendAction: {
-      [@deriving (show({with_path: false}), sexp, yojson)]
+      [@deriving (show({ with_path: false }), sexp, yojson)]
       type action =
         | CreateNewTask(Model.task)
         | UnsetActiveTask
@@ -147,11 +147,11 @@ module Update: {
         | DeleteTask(string)
         | DeleteSubtask(string);
     };
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type action =
       | UIAction(UIAction.action)
       | BackendAction(BackendAction.action);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type result =
       | Success(Model.t)
       | Failure(string);

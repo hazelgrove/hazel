@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type filter_action =
   | Pause
   | Debug
@@ -6,7 +6,7 @@ type filter_action =
   | Eval;
 let gen_filter_action: QCheck.Gen.t(filter_action);
 let arb_filter_action: QCheck.arbitrary(filter_action);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_float =
   | Plus
   | Minus
@@ -21,13 +21,13 @@ type op_bin_float =
   | NotEquals;
 let gen_op_bin_float: QCheck.Gen.t(op_bin_float);
 let arb_op_bin_float: QCheck.arbitrary(op_bin_float);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_bool =
   | And
   | Or;
 let gen_op_bin_bool: QCheck.Gen.t(op_bin_bool);
 let arb_op_bin_bool: QCheck.arbitrary(op_bin_bool);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_int =
   | Plus
   | Minus
@@ -40,18 +40,18 @@ type op_bin_int =
   | GreaterThanOrEqual;
 let gen_op_bin_int: QCheck.Gen.t(op_bin_int);
 let arb_op_bin_int: QCheck.arbitrary(op_bin_int);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_string =
   | Concat;
 let gen_op_bin_string: QCheck.Gen.t(op_bin_string);
 let arb_op_bin_string: QCheck.arbitrary(op_bin_string);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_bin_poly =
   | Equals
   | NotEquals;
 let gen_op_bin_poly: QCheck.Gen.t(op_bin_poly);
 let arb_op_bin_poly: QCheck.arbitrary(op_bin_poly);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type bin_op =
   | IntOp(op_bin_int)
   | FloatOp(op_bin_float)
@@ -60,29 +60,29 @@ type bin_op =
   | PolyOp(op_bin_poly);
 let gen_bin_op: QCheck.Gen.t(bin_op);
 let arb_bin_op: QCheck.arbitrary(bin_op);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_un_int =
   | Minus;
 let gen_op_un_int: QCheck.Gen.t(op_un_int);
 let arb_op_un_int: QCheck.arbitrary(op_un_int);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_un_bool =
   | Not;
 let gen_op_un_bool: QCheck.Gen.t(op_un_bool);
 let arb_op_un_bool: QCheck.arbitrary(op_un_bool);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type op_un =
   | Int(op_un_int)
   | Bool(op_un_bool);
 let gen_op_un: QCheck.Gen.t(op_un);
 let arb_op_un: QCheck.arbitrary(op_un);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type typ_provenance =
   | Internal
   | EmptyHole;
 let gen_typ_provenance: QCheck.Gen.t(typ_provenance);
 let arb_typ_provenance: QCheck.arbitrary(typ_provenance);
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
@@ -191,7 +191,7 @@ and mod_item =
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
   | ModItemModule(pat, exp)
-[@deriving (show({with_path: false}), sexp, eq)]
+[@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
   | SigItemType(tpat, typ)

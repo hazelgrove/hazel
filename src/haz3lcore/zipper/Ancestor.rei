@@ -1,7 +1,7 @@
 exception Empty_shard_affix;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = int;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tile_anc = {
   id: Util.Id.t,
   form: Form.t,
@@ -9,7 +9,7 @@ type tile_anc = {
   shards: (list(int), list(int)),
   children: (list(Segment.t), list(Segment.t)),
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type proj_anc = {
   id: Util.Id.t,
   kind: ProjectorCore.Kind.t,
@@ -19,12 +19,12 @@ type proj_anc = {
   before: Segment.t,
   after: Segment.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type splice_anc = {
   id: Util.Id.t,
   sort: Sort.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Tile(tile_anc)
   | Projector(proj_anc)

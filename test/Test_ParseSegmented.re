@@ -20,9 +20,10 @@ let read = file => {
 let hole = Haz3lcore.MarkerParse.default_implicit_hole;
 let printed = (z: option(Haz3lcore.Zipper.t)) =>
   Option.map(z, ~f=z =>
-      Haz3lcore.MarkerParse.to_text(
-        Haz3lcore.MarkerParse.strip_implicit_holes(~implicit_hole=hole, z),
-      ));
+    Haz3lcore.MarkerParse.to_text(
+      Haz3lcore.MarkerParse.strip_implicit_holes(~implicit_hole=hole, z),
+    )
+  );
 
 let same_as_to_zipper = text => {
   let by_char = printed(Haz3lcore.Parser.to_zipper(~root=Exp, text));

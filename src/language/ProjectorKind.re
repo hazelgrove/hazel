@@ -5,7 +5,7 @@
 /* The different kinds of projector. New projector
  * types need to be registered here in order to be
  * able to create and update their instances */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Fold
   | Probe

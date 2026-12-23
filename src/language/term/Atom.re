@@ -2,7 +2,7 @@ open Util;
 
 /* ========== DEFINITIONS ========== */
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Int
   | SInt
@@ -21,7 +21,7 @@ type kind('a) =
   | Bool: kind(bool)
   | String: kind(string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Int(Bigint.t)
   | SInt(int)

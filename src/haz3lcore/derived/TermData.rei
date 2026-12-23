@@ -1,11 +1,11 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type data = {
   skel: Skel.t,
   sort: Sort.t,
   base_seg: Segment.t,
   root_piece: Piece.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.Id.Map.t(data);
 let empty: t;
 let mk: (Piece.t, Sort.t, Skel.t, Segment.t) => data;

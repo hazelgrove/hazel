@@ -25,7 +25,7 @@ module Handles = {
 };
 
 module Entry = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     source_result: DHExp.t, // program eval result this entry derives from
     model: DHExp.t, // THE state
@@ -140,15 +140,16 @@ let init =
   Id.Map.set(
     store,
     ~key=id,
-    ~data=Entry.{
-      source_result,
-      model,
-      update_fn,
-      view_fn,
-      subs_fn,
-      html,
-      sub_handles,
-    },
+    ~data=
+      Entry.{
+        source_result,
+        model,
+        update_fn,
+        view_fn,
+        subs_fn,
+        html,
+        sub_handles,
+      },
   );
 };
 

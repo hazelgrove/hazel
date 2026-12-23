@@ -55,11 +55,11 @@ module OnStartup = {
     let%sub startup_completed = Bonsai.toggle'(~default_model=false, ());
     let%sub after_display = {
       switch%sub (startup_completed) {
-      | {state: false, set_state, _} =>
+      | { state: false, set_state, _ } =>
         let%arr effect = effect
         and set_state = set_state;
         Bonsai.Effect.Many([set_state(true), effect]);
-      | {state: true, _} => Bonsai.const(Ui_effect.Ignore)
+      | { state: true, _ } => Bonsai.const(Ui_effect.Ignore)
       };
     };
     Edge.after_display(after_display);

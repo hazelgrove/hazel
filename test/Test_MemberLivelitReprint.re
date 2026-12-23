@@ -62,7 +62,11 @@ let swap = (a, b, s) =>
   | Some(i) =>
     String.sub(s, ~pos=0, ~len=i)
     ++ b
-    ++ String.sub(s, ~pos=i + String.length(a), ~len=String.length(s) - i - String.length(a))
+    ++ String.sub(
+         s,
+         ~pos=i + String.length(a),
+         ~len=String.length(s) - i - String.length(a),
+       )
   | None => fail("no " ++ a ++ " in the slide")
   };
 
@@ -76,7 +80,9 @@ let tests = (
   "MemberLivelitReprint",
   [
     test_case("a module's livelit re-prints unspaced", `Quick, () =>
-      List.iter(uses, ~f=use => {
+      List.iter(
+        uses,
+        ~f=use => {
           let out = reprint(use);
           let head = List.hd_exn(String.split(use, ~on='('));
           let head = List.hd_exn(String.split(head, ~on='@'));
@@ -86,7 +92,8 @@ let tests = (
             true,
             Option.is_some(find(head, out)),
           );
-        })
+        },
+      )
     ),
     test_case(
       "the Scenes slide with its uses re-printed still has no errors",
@@ -95,7 +102,9 @@ let tests = (
         let shipped = read("scenes.hz");
         check(list(string), "the shipped slide", [], errors(shipped));
         let reprinted =
-          List.fold_left(uses, ~init=shipped, ~f=(s, u) => swap(u, reprint(u), s));
+          List.fold_left(uses, ~init=shipped, ~f=(s, u) =>
+            swap(u, reprint(u), s)
+          );
         check(
           list(string),
           "with three uses re-printed",

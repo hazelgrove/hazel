@@ -161,7 +161,8 @@ let rec run = (ctx: context, cmd: DHExp.t): Ui_effect.t(unit) => {
       () => {
         let draw = Js_of_ocaml.Js.to_float(Js_of_ocaml.Js.math##random);
         switch (safe_evaluate(Exp.ap(Forward, handler, Exp.float(draw)))) {
-        | Ok(msg) => Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
+        | Ok(msg) =>
+          Bonsai.Effect.Expert.handle(~on_exn=raise, ctx.inject(msg))
         | Error(err) =>
           prerr_endline("CmdRunner: Random handler error: " ++ err)
         };

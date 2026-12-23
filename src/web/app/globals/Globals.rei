@@ -1,5 +1,5 @@
 module VisibleRows: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     first: int,
     last: int,
@@ -16,7 +16,7 @@ module VisibleRows: {
   let changed: (option(t), t) => bool;
 };
 module Action: {
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImport(option(string))
@@ -24,7 +24,7 @@ module Action: {
     | SkipLog
     | ToggleReplay
     | ClearLog;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SetFontMetrics(FontMetrics.t)
     | Set(Settings.Update.t)
@@ -57,7 +57,7 @@ module Action: {
     | RestoreLastKnownGood;
 };
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     settings: Settings.t,
     font_metrics: FontMetrics.t,

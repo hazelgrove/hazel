@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   pattern: CodeEditable.Model.t,
   elab_pattern: Util.Calc.saved(Language.Pat.t),
@@ -9,16 +9,16 @@ type model'('stepper) = {
   hypotheses: Util.Calc.saved(list((Language.Binding.t, Language.Exp.t))),
   constraint_: Util.Calc.saved(option(Language.Coverage.Constraint.t)),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   pattern: CodeEditable.Model.persistent,
   stepper: 'stepper,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('stepper) =
   | PatternUpdate(CodeEditable.Update.t)
   | StepUpdate('stepper);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('stepper) =
   | Pattern(CodeSelectable.Selection.t)
   | Stepper('stepper);

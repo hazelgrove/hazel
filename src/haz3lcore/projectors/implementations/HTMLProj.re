@@ -66,7 +66,9 @@ let drag_cursor_classes = [
 
 let set_drag_cursor = (cls: option(string)): unit => {
   let body = Js_of_ocaml.Dom_html.document##.body;
-  List.iter(drag_cursor_classes, ~f=c => body##.classList##remove(Js_of_ocaml.Js.string(c)));
+  List.iter(drag_cursor_classes, ~f=c =>
+    body##.classList##remove(Js_of_ocaml.Js.string(c))
+  );
   switch (cls) {
   | Some(c) => body##.classList##add(Js_of_ocaml.Js.string(c))
   | None => ()
@@ -75,8 +77,8 @@ let set_drag_cursor = (cls: option(string)): unit => {
 
 let drag_cursor_class = (axes: resize_axes): string =>
   switch (axes) {
-  | {horizontal: true, vertical: true} => "html-proj-resizing-xy"
-  | {horizontal: true, vertical: false} => "html-proj-resizing-x"
+  | { horizontal: true, vertical: true } => "html-proj-resizing-xy"
+  | { horizontal: true, vertical: false } => "html-proj-resizing-x"
   | _ => "html-proj-resizing-y"
   };
 
@@ -165,17 +167,18 @@ let schedule_checkpoint =
 let live_value = (info: ProjectorBase.info): option(DHExp.t) =>
   switch (info.dynamics) {
   | None => None
-  | Some({samples, _}) =>
+  | Some({ samples, _ }) =>
     List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) =>
-        switch (acc) {
-        | Some(best: Sample.t) when best.seq >= s.seq => acc
-        | _ => Some(s)
-        })
+      switch (acc) {
+      | Some(best: Sample.t) when best.seq >= s.seq => acc
+      | _ => Some(s)
+      }
+    )
     |> Option.map(~f=(s: Sample.t) => MvuShape.strip_wrappers(s.value))
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type ui_state = {
     cols: int,
     rows: int,
@@ -196,7 +199,7 @@ module M: Projector = {
     | _ => default_ui
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   /* GUI state only. The projected expression is NOT kept here: it already
      lives in the projector's syntax, and a copy would go stale (nothing
      updates it) and would embed ids, which stops the projector round-tripping
@@ -210,7 +213,7 @@ module M: Projector = {
     checkpoint: option(string),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetDimensions(int, int)
     | ResetSize
@@ -230,15 +233,15 @@ module M: Projector = {
       ));
     switch (any) {
     // HTML constructor applied to arguments: Div(...), Button(...), etc.
-    | Exp({term: Ap(_, {term: Constructor(name, _), _}, _), _})
+    | Exp({ term: Ap(_, { term: Constructor(name, _), _ }, _), _ })
         when MvuShape.is_html_constructor(name) => accept
     // Nullary HTML constructor: Br
-    | Exp({term: Constructor("Br", _), _}) => accept
+    | Exp({ term: Constructor("Br", _), _ }) => accept
     // A literal 4-tuple, or an expression whose value we can't know yet
-    | Exp({term: Tuple([_, _, _, _]), _})
-    | Exp({term: Parens({term: Tuple([_, _, _, _]), _}), _})
-    | Exp({term: Var(_), _})
-    | Exp({term: Ap(_), _}) => accept
+    | Exp({ term: Tuple([_, _, _, _]), _ })
+    | Exp({ term: Parens({ term: Tuple([_, _, _, _]), _ }), _ })
+    | Exp({ term: Var(_), _ })
+    | Exp({ term: Ap(_), _ }) => accept
     | _ => None
     };
   };
@@ -330,7 +333,7 @@ module M: Projector = {
         | Ok(result) =>
           switch (MvuShape.strip_wrappers(result).term) {
           | Tuple([new_exp, cmd]) =>
-            let cmd_ctx: CmdRunner.context = {inject: inject_msg};
+            let cmd_ctx: CmdRunner.context = { inject: inject_msg };
             Effect.Many([set_syntax(new_exp), CmdRunner.run(cmd_ctx, cmd)]);
           | _ => set_syntax(result)
           }
@@ -469,8 +472,7 @@ module M: Projector = {
       Node.div(
         ~attrs=[
           Attr.classes(["html-proj-resize", ...clss]),
-          Attr.on_pointerdown(
-            evt => {
+          Attr.on_pointerdown(evt => {
             let target = target_of(evt);
             JsUtil.setPointerCapture(target, pointer_id(evt));
             let (x, y) = client_pos(evt);

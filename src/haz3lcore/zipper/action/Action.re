@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type chunkiness =
   | ByChar
   | ByToken
@@ -9,19 +9,19 @@ type chunkiness =
    * for Select(Resize(Local | Vertical)) and Point-based selection. */
   | BySmart;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type goal =
   | Hole(Direction.t)
   | NextProblem(Direction.t)
   | TileId([@equal (_, _) => true] Id.t)
   | BindingSiteOfIndicatedVar;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type vertical =
   | Up
   | Down;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type move =
   | Start
   | End
@@ -42,12 +42,12 @@ type move =
   | SplicePoint([@equal (_, _) => true] Id.t, Point.t)
   | Goal(goal);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type rel =
   | Current
   | Id([@equal (_, _) => true] Id.t, Direction.t);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type select =
   | All
   | PointToPoint((Point.t, Point.t))
@@ -58,14 +58,14 @@ type select =
   | ToggleFocus
   | SetFocus(Direction.t);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type sample_focus =
   | Capture(Language.Sample.Capture.t, option(Id.t))
   | TogglePin(Language.CallStack.t, option(Language.Sample.Capture.t))
   | SetIndex(int) /* Navigate to a specific depth in the call stack */
   | Reset;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type chooser =
   | Specific(ProjectorCore.Kind.t)
   | ChooseLivelit;
@@ -74,7 +74,7 @@ type chooser =
  * projectors,as distinguished from external_action,
  * which defines the actions available internally to all projectors,
  * and from each projector's own internal action type */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
@@ -94,32 +94,32 @@ type project =
   | Escape(int, Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type completion_source =
   | TyDi
   | LLM(string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type buffer =
   | Set(completion_source)
   | Clear
   | Accept;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type paste = string;
 
 module Structural = {
   /* A path identifies a let/type-alias binding by name, using `/` to
      address nested bindings (e.g. "a", "a/inner"). Resolved against
      the HighLevelNodeMap. */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type path = string;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type code = string;
 
   /* Which sub-expression of a binding to target */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type target =
     | Definition /* RHS of `=`, before `in` */
     | Body /* expression after `in` */
@@ -127,20 +127,20 @@ module Structural = {
     | BindingClause; /* entire `let ... = ... in` / `type ... = ... in` */
 
   /* Where to insert relative to the target binding */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type insert_target =
     | After /* insert within body (after target binding) */
     | Before; /* insert before target binding (wrapping around it) */
 
   /* Targeted structural edits on bindings identified by path */
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Update(target, path, code)
     | Delete(target, path)
     | Insert(insert_target, path, code);
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =
   | ToggleManual
   | ToggleAuto
@@ -149,7 +149,7 @@ type probe =
   | Pin(Language.CallStack.t, Id.t)
   | RemoveAll;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
   | Local(Direction.t, chunkiness)
   | Line(Direction.t);
@@ -158,12 +158,12 @@ type destruct =
    boundary, falling through to plain backspace elsewhere (a held
    shift during ordinary corrections must not dedent); Cmd+[/] are
    position-independent. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type indent_gate =
   | Always
   | AtBoundary;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
   | Indent
   /* re-indent + canonicalize within-line spacing */
@@ -172,13 +172,13 @@ type format =
   /* the cmd+S binding: resolved by CoreSettings.format_shortcut */
   | Preferred;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
   | All
   | One(Id.t)
   | Next;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Reparse
   | Buffer(buffer)
@@ -204,7 +204,7 @@ type t =
   | Structural(Structural.t);
 
 module Failure = {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Cant_move
     | Cant_insert
@@ -276,7 +276,7 @@ let is_edit: t => bool =
  * import flow through SetSyntax instead. Layout edits still rebuild
  * CachedSyntax (a projector's placeholder shape can depend on its model)
  * but reuse the previous CachedStatics and trigger no re-evaluation. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type recompute_level =
   | Full
   | Layout;

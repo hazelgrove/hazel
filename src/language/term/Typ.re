@@ -1,7 +1,7 @@
 open Util;
 open OptUtil.Syntax;
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Atom(Atom.cls)
   | DrvQuoteTy
@@ -36,32 +36,36 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 let fresh_atom: Atom.cls => t = cls => fresh(Atom(cls));
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 let all_ids_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) =>
-      {
-        term: exp.term,
-        annotation: IdTagged.IdTag.temp(),
-      }
-      |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    {
+      term: exp.term,
+      annotation: IdTagged.IdTag.temp(),
+    }
+    |> continue;
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
 let replace_temp = {
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, exp) => IdTagged.replace_temp(exp) |> continue;
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, exp) =>
+    IdTagged.replace_temp(exp) |> continue;
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
 };
 
@@ -80,18 +84,20 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
-  let f:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (cont, node) =>
-      cont({
-        ...node,
-        annotation: {
-          ...node.annotation,
-          ids: List.map(~f=distinct, node.annotation.ids),
-        },
-      });
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (cont, node) =>
+    cont({
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids: List.map(~f=distinct, node.annotation.ids),
+      },
+    });
   let ty = map_term(~f_typ=f, ~f_tpat=f, ty);
   (ty, replaced^);
 };
@@ -219,7 +225,6 @@ let rec has_fun = (typ: t) =>
     )
   };
 
-
 /* Whether the type is itself a signature (not looking through parens). */
 let is_sig = (typ: t): bool =>
   switch (typ.term) {
@@ -248,13 +253,13 @@ let is_sig = (typ: t): bool =>
 let is_void = (typ: t) =>
   switch (typ.term) {
   | Sum(ctrs) => ConstructorMap.is_empty(ctrs)
-  | Rec(_, {term: Sum(ctrs), _}) => ConstructorMap.is_empty(ctrs)
+  | Rec(_, { term: Sum(ctrs), _ }) => ConstructorMap.is_empty(ctrs)
   | _ => false
   };
 
 /* Functions below this point assume that types have been through the to_typ function above */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type source = {
   id: Id.t,
   ty: t,
@@ -378,9 +383,7 @@ let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
   | Sig(items) =>
     /* Type members bind their name for the items that follow. */
     items
-    |> List.fold_left(
-         ~init=(bound, []),
-         ~f=((bound, acc), item) =>
+    |> List.fold_left(~init=(bound, []), ~f=((bound, acc), item) =>
          switch (Sig.member_of_item(item)) {
          | Some(Val(_, ty)) => (bound, acc @ free_vars(~bound, ty))
          | Some(TypeManifest(name, ty)) => (
@@ -517,8 +520,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
               ...rest,
             ]
           | Some(TypeManifest(n, _) | TypeAbstract(n))
-              when
-                List.mem(fv_s, TyVar.of_written(n), ~equal=TyVar.equal) => [
+              when List.mem(fv_s, TyVar.of_written(n), ~equal=TyVar.equal) => [
               item',
               ...List.map(
                    ~f=Sig.map_typ(subst(Unknown(Internal) |> temp, x)),
@@ -541,7 +543,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | Parens(ty)
     | Projector(_, ty)
     | Splice(ty)
-    | TupLabel({term: ExplicitNonlabel, _}, ty) => go(bound, ty)
+    | TupLabel({ term: ExplicitNonlabel, _ }, ty) => go(bound, ty)
     | Rec(tp, body) =>
       let named =
         TPat.tyvar_of_utpat(tp)
@@ -774,7 +776,7 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({name, _}) when refers_to(name) => Some(name)
+      | Ctx.TVarEntry({ name, _ }) when refers_to(name) => Some(name)
       | TVarEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
@@ -973,7 +975,7 @@ let show_vars_in =
   let site_tag = {
     let tagged =
       List.concat_map(tys, ~f=occurrences(ctx))
-      |> List.filter_map(~f=({var, bound_at, shadowed, _}) =>
+      |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
              Some((TyVar.written(var), id))
@@ -1001,8 +1003,8 @@ let show_vars_in =
   let show =
       (~site: Id.t => option(Id.t), occurrences: list(var_occurrence))
       : list((Id.t, shown_var)) => {
-    let site_of = ({bound_at, _}) => Option.bind(bound_at, ~f=site);
-    let binding = ({var, bound_at, _}) => (var, bound_at);
+    let site_of = ({ bound_at, _ }) => Option.bind(bound_at, ~f=site);
+    let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
     /* The tag of each shadowed binding with no site. */
@@ -1053,17 +1055,19 @@ let show_vars_in =
   };
   ty => {
     let minted = ref(Id.Set.empty);
-    let f:
-      'a.
-      (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-     =
-      (continue, node) => {
-        let replaced = IdTagged.replace_temp(node);
-        if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
-          minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
-        };
-        continue(replaced);
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, node) => {
+      let replaced = IdTagged.replace_temp(node);
+      if (List.equal(Id.equal, IdTagged.ids(node), [Id.invalid])) {
+        minted := Id.Set.add(minted^, IdTagged.rep_id(replaced));
       };
+      continue(replaced);
+    };
     let (ty, repeats) =
       map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty)
       |> uniquify_ids;
@@ -1519,29 +1523,26 @@ let sig_members_closed =
     (~self=?, ~keep_local=_ => false, items: list(Sig.t))
     : list((Sig.member, t)) => {
   let (_, rev) =
-    List.fold_left(
-      items,
-      ~init=([], []),
-      ~f=((sigma, acc), item) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(Val(_, ty) as m) => (
+    List.fold_left(items, ~init=([], []), ~f=((sigma, acc), item) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(Val(_, ty) as m) => (
+          sigma,
+          [(m, apply_sig_subst(sigma, ty)), ...acc],
+        )
+      | Some(TypeManifest(name, def) as m) =>
+        let def = apply_sig_subst(sigma, def);
+        let sigma = keep_local(name) ? sigma : [(name, def), ...sigma];
+        (sigma, [(m, def), ...acc]);
+      | Some(TypeAbstract(name) as m) =>
+        switch (abstract_replacement(~self, ~keep_local, name)) {
+        | Some(ty) => ([(name, ty), ...sigma], [(m, ty), ...acc])
+        | None => (
             sigma,
-            [(m, apply_sig_subst(sigma, ty)), ...acc],
+            [(m, Var(TyVar.of_written(name)) |> temp), ...acc],
           )
-        | Some(TypeManifest(name, def) as m) =>
-          let def = apply_sig_subst(sigma, def);
-          let sigma = keep_local(name) ? sigma : [(name, def), ...sigma];
-          (sigma, [(m, def), ...acc]);
-        | Some(TypeAbstract(name) as m) =>
-          switch (abstract_replacement(~self, ~keep_local, name)) {
-          | Some(ty) => ([(name, ty), ...sigma], [(m, ty), ...acc])
-          | None => (
-              sigma,
-              [(m, Var(TyVar.of_written(name)) |> temp), ...acc],
-            )
-          }
-        | None => (sigma, acc)
-        },
+        }
+      | None => (sigma, acc)
+      }
     );
   List.rev(rev);
 };
@@ -1559,27 +1560,24 @@ let sig_project_value =
     (~self=?, ~keep_local=_ => false, items: list(Sig.t), name: Var.t)
     : option(t) => {
   let (_, found) =
-    List.fold_left(
-      items,
-      ~init=([], None),
-      ~f=((sigma, found), item) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(Val(x, ty)) when String.equal(x, name) => (
-            sigma,
-            Some(apply_sig_subst(sigma, ty)),
-          )
-        | Some(Val(_)) => (sigma, found)
-        | Some(TypeManifest(n, def)) =>
-          let def = apply_sig_subst(sigma, def);
-          let sigma = keep_local(n) ? sigma : [(n, def), ...sigma];
-          (sigma, found);
-        | Some(TypeAbstract(n)) =>
-          switch (abstract_replacement(~self, ~keep_local, n)) {
-          | Some(ty) => ([(n, ty), ...sigma], found)
-          | None => (sigma, found)
-          }
+    List.fold_left(items, ~init=([], None), ~f=((sigma, found), item) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(Val(x, ty)) when String.equal(x, name) => (
+          sigma,
+          Some(apply_sig_subst(sigma, ty)),
+        )
+      | Some(Val(_)) => (sigma, found)
+      | Some(TypeManifest(n, def)) =>
+        let def = apply_sig_subst(sigma, def);
+        let sigma = keep_local(n) ? sigma : [(n, def), ...sigma];
+        (sigma, found);
+      | Some(TypeAbstract(n)) =>
+        switch (abstract_replacement(~self, ~keep_local, n)) {
+        | Some(ty) => ([(n, ty), ...sigma], found)
         | None => (sigma, found)
-        },
+        }
+      | None => (sigma, found)
+      }
     );
   found;
 };
@@ -1592,30 +1590,27 @@ let sig_project_type_member_uncached =
     (~self=?, ~keep_local=_ => false, items: list(Sig.t), name: Var.t)
     : option((Sig.member, t)) => {
   let (_, found) =
-    List.fold_left(
-      items,
-      ~init=([], None),
-      ~f=((sigma, found), item) =>
-        switch (Sig.member_of_item(item)) {
-        | Some(TypeManifest(n, def) as m) =>
-          let def = apply_sig_subst(sigma, def);
-          let sigma = keep_local(n) ? sigma : [(n, def), ...sigma];
-          (sigma, String.equal(n, name) ? Some((m, def)) : found);
-        | Some(TypeAbstract(n) as m) =>
-          switch (abstract_replacement(~self, ~keep_local, n)) {
-          | Some(ty) => (
-              [(n, ty), ...sigma],
-              String.equal(n, name) ? Some((m, ty)) : found,
-            )
-          | None => (
-              sigma,
-              String.equal(n, name)
-                ? Some((m, Var(TyVar.of_written(n)) |> temp)) : found,
-            )
-          }
-        | Some(Val(_))
-        | None => (sigma, found)
-        },
+    List.fold_left(items, ~init=([], None), ~f=((sigma, found), item) =>
+      switch (Sig.member_of_item(item)) {
+      | Some(TypeManifest(n, def) as m) =>
+        let def = apply_sig_subst(sigma, def);
+        let sigma = keep_local(n) ? sigma : [(n, def), ...sigma];
+        (sigma, String.equal(n, name) ? Some((m, def)) : found);
+      | Some(TypeAbstract(n) as m) =>
+        switch (abstract_replacement(~self, ~keep_local, n)) {
+        | Some(ty) => (
+            [(n, ty), ...sigma],
+            String.equal(n, name) ? Some((m, ty)) : found,
+          )
+        | None => (
+            sigma,
+            String.equal(n, name)
+              ? Some((m, Var(TyVar.of_written(n)) |> temp)) : found,
+          )
+        }
+      | Some(Val(_))
+      | None => (sigma, found)
+      }
     );
   found;
 };
@@ -1643,7 +1638,8 @@ let sig_project_type_member =
       | (None, None) => true
       /* self is rebuilt on every call (path_sig makes `Var(n)` afresh),
          so it is compared by structure; it is a short path. */
-      | (Some(a), Some(b)) => phys_equal(a, b) || Equality.semantic.typ(a, b)
+      | (Some(a), Some(b)) =>
+        phys_equal(a, b) || Equality.semantic.typ(a, b)
       | _ => false
       };
     switch (
@@ -1673,7 +1669,7 @@ let sig_project_type =
    weak-head-normalized type. */
 let is_stuck_path_term = (ty: t): bool =>
   switch (term_of(ty)) {
-  | ProdProjection(_, {term: Label(_), _}) => true
+  | ProdProjection(_, { term: Label(_), _ }) => true
   | _ => false
   };
 
@@ -1775,7 +1771,7 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t =>
       | Some(ty) => weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
       | None => ty
       }
-    | TupLabel({term: ExplicitNonlabel, _}, ty) =>
+    | TupLabel({ term: ExplicitNonlabel, _ }, ty) =>
       weak_head_normalize(~rec_counter=rec_counter + 1, ctx, ty)
     | ProdProjection(t, label) =>
       let (_, rewrap) = unwrap(ty);
@@ -1853,13 +1849,13 @@ and path_sig =
       | Some(Abstract) => None
       | None =>
         switch (Option.bind(TyVar.as_written(n), ~f=Ctx.lookup_var(ctx))) {
-        | Some({typ, _}) =>
+        | Some({ typ, _ }) =>
           as_sig(~rec_counter, ctx, typ)
           |> Option.map(~f=items => (items, Some(Var(n) |> temp)))
         | None => None
         }
       }
-    | ProdProjection(p, {term: Label(l), _} as label) =>
+    | ProdProjection(p, { term: Label(l), _ } as label) =>
       switch (path_sig(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some((items, Some(self))) =>
         switch (sig_project_value(~self, items, l)) {
@@ -1913,7 +1909,7 @@ let strengthen = (ctx: Ctx.t, ty: t, ~path: t): t => {
         ~f=
           (item: Sig.t) =>
             switch (item.term) {
-            | SigTypeAbstract({term: Var(name), _} as tp) => {
+            | SigTypeAbstract({ term: Var(name), _ } as tp) => {
                 ...item,
                 term: (
                   SigType(
@@ -2035,7 +2031,7 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
     let w = weak_head_normalize(ctx, ty);
     is_stuck_path_term(w) ? w : normalize(ctx, w);
   | ProdExtension(_) => weak_head_normalize(ctx, ty) |> normalize(ctx)
-  | TupLabel({term: ExplicitNonlabel, _}, ty) => normalize(ctx, ty)
+  | TupLabel({ term: ExplicitNonlabel, _ }, ty) => normalize(ctx, ty)
   | TupLabel(label, t) =>
     let label' = normalize(ctx, label);
     let t' = normalize(ctx, t);
@@ -2058,23 +2054,20 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
        extended with the type members declared before it. Malformed items
        (holes, non-variable patterns) are dropped from the normal form. */
     let (_, rev) =
-      List.fold_left(
-        items,
-        ~init=(ctx, []),
-        ~f=((ctx, acc), item: Sig.t) =>
-          switch (Sig.member_of_item(item)) {
-          | Some(Val(_)) =>
-            let item' = Sig.map_typ(normalize(ctx), item);
-            (Ctx.extend_sig_item(ctx, item'), [item', ...acc]);
-          | Some(TypeManifest(_)) =>
-            let item' = Sig.map_typ(normalize(ctx), item);
-            (Ctx.extend_sig_item(ctx, item'), [item', ...acc]);
-          | Some(TypeAbstract(_)) => (
-              Ctx.extend_sig_item(ctx, item),
-              [item, ...acc],
-            )
-          | None => (ctx, acc)
-          },
+      List.fold_left(items, ~init=(ctx, []), ~f=((ctx, acc), item: Sig.t) =>
+        switch (Sig.member_of_item(item)) {
+        | Some(Val(_)) =>
+          let item' = Sig.map_typ(normalize(ctx), item);
+          (Ctx.extend_sig_item(ctx, item'), [item', ...acc]);
+        | Some(TypeManifest(_)) =>
+          let item' = Sig.map_typ(normalize(ctx), item);
+          (Ctx.extend_sig_item(ctx, item'), [item', ...acc]);
+        | Some(TypeAbstract(_)) => (
+            Ctx.extend_sig_item(ctx, item),
+            [item, ...acc],
+          )
+        | None => (ctx, acc)
+        }
       );
     Sig(List.rev(rev)) |> rewrap;
   };
@@ -2170,8 +2163,7 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
         | Sig(items) =>
           items
           |> List.fold_left(
-               ~init=(ctx, false),
-               ~f=((ctx, found), item: Sig.t) =>
+               ~init=(ctx, false), ~f=((ctx, found), item: Sig.t) =>
                switch (Sig.member_of_item(item)) {
                | Some(Val(_, t)) => (
                    ctx,
@@ -2278,7 +2270,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
   go(~depth=0, ctx, a, b);
 };
 
-[@deriving show({with_path: false})]
+[@deriving show({ with_path: false })]
 type alias_def =
   | Plain
   | Recursive(t);
@@ -2327,8 +2319,8 @@ and meet_body =
   | (Parens(ty1), _)
   | (Projector(_, ty1), _)
   | (Splice(ty1), _) => meet'(ty1, ty2)
-  | (TupLabel({term: ExplicitNonlabel, _}, ty1'), _) => meet'(ty1', ty2)
-  | (_, TupLabel({term: ExplicitNonlabel, _}, ty2')) => meet'(ty1, ty2')
+  | (TupLabel({ term: ExplicitNonlabel, _ }, ty1'), _) => meet'(ty1', ty2)
+  | (_, TupLabel({ term: ExplicitNonlabel, _ }, ty2')) => meet'(ty1, ty2')
   | (Unknown(p1), Unknown(p2)) =>
     Some(Unknown(meet_type_provenance(p1, p2)) |> temp)
   | (Unknown(_), _) => Some(ty2)
@@ -2538,9 +2530,9 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     ) {
     | (Parens(f), _) => coercion(ctx, ~from=f, ~to_)
     | (_, Parens(t)) => coercion(ctx, ~from, ~to_=t)
-    | (TupLabel({term: ExplicitNonlabel, _}, f), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, f), _) =>
       coercion(ctx, ~from=f, ~to_)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t)) =>
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t)) =>
       coercion(ctx, ~from, ~to_=t)
     | (Sig(f), Sig(t)) => sig_sub(ctx, ~from=f, ~to_=t) ? Some(to_) : None
     /* forall a. F coerces to forall b. T when F does to T, b renamed to
@@ -2573,39 +2565,34 @@ and sig_sub = (ctx: Ctx.t, ~from: list(Sig.t), ~to_: list(Sig.t)): bool => {
      with `to_`'s; references inside its member types follow the renaming. */
   let (ctx, sigma) =
     List.fold_left(
-      from_members,
-      ~init=(ctx, []),
-      ~f=((ctx, sigma), m: Sig.member) =>
-        switch (m) {
-        | TypeManifest(name, def) =>
-          let f =
-            TyVar.fresh(~taken=is_bound(ctx), TyVar.of_written(name));
-          (
-            Ctx.extend_alias(ctx, f, Id.invalid, apply_sig_subst(sigma, def)),
-            [(name, Var(f) |> temp), ...sigma],
-          );
-        | TypeAbstract(name) =>
-          /* An abstract member of syn is an opaque type: only itself and
-             an abstract ana member fit it. */
-          let f =
-            TyVar.fresh(~taken=is_bound(ctx), TyVar.of_written(name));
-          (
-            Ctx.extend_tvar(
-              ctx,
-              {
-                name: f,
-                id: Id.invalid,
-                kind: Abstract,
-              },
-            ),
-            [(name, Var(f) |> temp), ...sigma],
-          );
-        | Val(_) => (ctx, sigma)
-        },
+      from_members, ~init=(ctx, []), ~f=((ctx, sigma), m: Sig.member) =>
+      switch (m) {
+      | TypeManifest(name, def) =>
+        let f = TyVar.fresh(~taken=is_bound(ctx), TyVar.of_written(name));
+        (
+          Ctx.extend_alias(ctx, f, Id.invalid, apply_sig_subst(sigma, def)),
+          [(name, Var(f) |> temp), ...sigma],
+        );
+      | TypeAbstract(name) =>
+        /* An abstract member of syn is an opaque type: only itself and
+           an abstract ana member fit it. */
+        let f = TyVar.fresh(~taken=is_bound(ctx), TyVar.of_written(name));
+        (
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name: f,
+              id: Id.invalid,
+              kind: Abstract,
+            },
+          ),
+          [(name, Var(f) |> temp), ...sigma],
+        );
+      | Val(_) => (ctx, sigma)
+      }
     );
   let from_value = x =>
-    Sig.find_value(from_members, x)
-    |> Option.map(~f=apply_sig_subst(sigma));
+    Sig.find_value(from_members, x) |> Option.map(~f=apply_sig_subst(sigma));
   /* What `from`'s type member [t] stands for: its (renamed) definition when
      manifest, its opaque fresh name when abstract. */
   let from_type = t =>
@@ -2642,7 +2629,10 @@ and sig_sub = (ctx: Ctx.t, ~from: list(Sig.t), ~to_: list(Sig.t)): bool => {
       switch (from_type(t)) {
       | Some(d_from) =>
         Option.is_some(meet(ctx, d_to, d_from))
-        && go(Ctx.extend_alias(ctx, TyVar.of_written(t), Id.invalid, d_to), ms)
+        && go(
+             Ctx.extend_alias(ctx, TyVar.of_written(t), Id.invalid, d_to),
+             ms,
+           )
       | None => false
       }
     | [Sig.TypeAbstract(t), ...ms] =>
@@ -3012,7 +3002,7 @@ let abstract_rec_types =
     ~f_typ=
       (continue, t) =>
         switch (t.term) {
-        | Rec({term: Var(name), _}, _) => {
+        | Rec({ term: Var(name), _ }, _) => {
             ...t,
             term: Var(name),
           }

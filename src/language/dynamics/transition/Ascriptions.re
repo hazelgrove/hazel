@@ -167,7 +167,7 @@ let set_ctx = (ctx: Ctx.t) => {
 };
 let resolve = (ctx: Ctx.t, t: Typ.t): Typ.t =>
   switch (Typ.term_of(t)) {
-  | ProdProjection({term: Var(m), _}, {term: Label(l), _}) =>
+  | ProdProjection({ term: Var(m), _ }, { term: Label(l), _ }) =>
     switch (Stdlib.Hashtbl.find_opt(path_memo, (m, l))) {
     | Some(r) => r
     | None =>
@@ -247,7 +247,7 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({term: ExplicitNonlabel, _}, inner), _) =>
+    | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
       // TODO Figure out what to do if the labels don't match
@@ -392,7 +392,10 @@ and step = (~recursive: bool, d: DHExp.t): option(DHExp.t) => {
     | (
         Ap(
           Forward,
-          {term: Constructor(c, Some(Some({term: Arrow(_, sumt), _}))), _} as con,
+          {
+            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            _,
+          } as con,
           payload,
         ),
         Sum(m) as sumt',

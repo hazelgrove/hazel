@@ -4,25 +4,25 @@ open ProjectorBase;
 open Language;
 open CardTypes;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type mode =
   | Show
   | Choose(int)
   | Flipped;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model = {mode};
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | SetMode(mode);
 
 let model_of_sexp = (sexp: Sexplib.Sexp.t): model =>
   switch (model_of_sexp(sexp)) {
-  | exception _ => {mode: Show}
+  | exception _ => { mode: Show }
   | m => m
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type update =
   | ReplaceCard(card)
   | ReplaceCardInHand(int, card);
@@ -267,15 +267,15 @@ module Hand = {
     );
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type m = model;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = m;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = a;
   let focusable = Focusable.non;
   let dynamics = false;
@@ -283,7 +283,7 @@ module M: Projector = {
 
   let init = (info: TermBase.Any.t, _) =>
     Option.is_some(SyntaxTerm.get_opt(info))
-      ? Some(({mode: Show}, None)) : None;
+      ? Some(({ mode: Show }, None)) : None;
 
   let placeholder = (_, info, _splice_size): ProjectorCore.Shape.t => {
     horizontal: SyntaxTerm.width_of_any(info),
@@ -293,14 +293,14 @@ module M: Projector = {
   let splice_rows = (_, _, _) => Id.Map.empty;
   let update = (_model, _, action) =>
     switch (action) {
-    | SetMode(mode) => {mode: mode}
+    | SetMode(mode) => { mode: mode }
     };
 
   let error = (_, _): option(ProjectorBase.error) => None;
   let context_actions = (_, _, ~splice as _) => [];
 
   let view =
-      ({model, info, local, parent, _}: View.args(model, action)): View.t => {
+      ({ model, info, local, parent, _ }: View.args(model, action)): View.t => {
     inline:
       switch (SyntaxTerm.get(info)) {
       | (sort, Card(card)) =>

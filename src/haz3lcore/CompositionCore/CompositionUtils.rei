@@ -1,10 +1,10 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action_wrapper =
   | Action(CompositionActions.action)
   | DocsRequest(string)
   | Failure(string);
 module Local: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(Util.API.Json.t);
   let docs_tools: list(Util.API.Json.t);
   let tools: list(Util.API.Json.t);

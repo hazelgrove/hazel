@@ -20,7 +20,7 @@ type item = {
   src: string,
 };
 
-let item_to_summary = (name, {max, percentage, src}) =>
+let item_to_summary = (name, { max, percentage, src }) =>
   sprintf(
     "%s: %.1f/%.1f\n\n",
     name,
@@ -63,7 +63,7 @@ let gen_code_grading_report = (exercise): report => {
   let zipper_pp = Printer.of_zipper;
   let terms =
     stitch_term(exercise.eds)
-    |> map_stitched((_, {term, _}: TermItem.t) => term);
+    |> map_stitched((_, { term, _ }: TermItem.t) => term);
   let stitched_tests =
     map_stitched(
       (_, term) => {
@@ -127,7 +127,7 @@ let grade_code_exercise = (spec, persistent_state): report => {
   let spec = unpersist(persistent_state, ~spec, ~instructor_mode=true);
   let zipper_spec: p(ZipperBase.t) =
     Web.CodeExercise.map(spec.eds, e => e.state.zipper, e => e.state.zipper);
-  {eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on)}
+  { eds: zipper_spec |> eds_of_spec(~settings=CoreSettings.on) }
   |> gen_code_grading_report;
 };
 
@@ -253,8 +253,7 @@ let render_report = (sections: chapter): string => {
       let (earned, maximum) = section.report.overall;
       total_earned := total_earned^ +. earned;
       total_max := total_max^ +. maximum;
-      let header =
-        sprintf("%s  —  %.1f/%.1f", section.name, earned, maximum);
+      let header = sprintf("%s  —  %.1f/%.1f", section.name, earned, maximum);
       let underline = String.make(utf8_length(header), '=');
       Buffer.add_string(buf, header);
       Buffer.add_char(buf, '\n');

@@ -61,7 +61,7 @@ let spliced = (syntax: syntax): syntax =>
 
 let unspliced = (syntax: syntax): syntax =>
   switch (syntax) {
-  | [Splice({content, _})] => content
+  | [Splice({ content, _ })] => content
   | _ => syntax
   };
 

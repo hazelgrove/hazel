@@ -202,14 +202,15 @@ let action = (): option(Action.t) =>
 let slug = (s: string): string => {
   let out = Buffer.create(String.length(s));
   String.iter(s, ~f=c =>
-      switch (Char.lowercase(c)) {
-      | ('a' .. 'z' | '0' .. '9') as c => Buffer.add_char(out, c)
-      | _ =>
-        if (Buffer.length(out) > 0
-            && Buffer.nth(out, Buffer.length(out) - 1) != '-') {
-          Buffer.add_char(out, '-');
-        }
-      });
+    switch (Char.lowercase(c)) {
+    | ('a' .. 'z' | '0' .. '9') as c => Buffer.add_char(out, c)
+    | _ =>
+      if (Buffer.length(out) > 0
+          && Buffer.nth(out, Buffer.length(out) - 1) != '-') {
+        Buffer.add_char(out, '-');
+      }
+    }
+  );
   let out = Buffer.contents(out);
   /* A trailing separator comes from trailing punctuation, and says nothing. */
   String.length(out) > 0 && out.[String.length(out) - 1] == '-'

@@ -11,10 +11,13 @@ let file = "parameters.hz";
 
 let read = () => {
   let path =
-    List.find([
+    List.find(
+      [
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ], ~f=Stdlib.Sys.file_exists)
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let text = In_channel.read_all(path);
   text;
@@ -24,7 +27,7 @@ let load = (~source, text) =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | None => fail(source ++ " did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   };
@@ -43,28 +46,27 @@ let edited = (~from, ~to_) => {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
+  String.sub(text, ~pos=0, ~len=i)
+  ++ to_
+  ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
 
 /* The livelit entry for ^name, from any expression that has it in scope. */
 let entry = (m: Statics.Map.t, name) =>
-  Id.Map.fold(
-    m,
-    ~init=None,
-    ~f=(~key as _, ~data as info, acc) =>
-      switch (acc) {
-      | Some(_) => acc
-      | None => Ctx.lookup_livelit(Info.ctx_of(info), name)
-      },
+  Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+    switch (acc) {
+    | Some(_) => acc
+    | None => Ctx.lookup_livelit(Info.ctx_of(info), name)
+    }
   );
 
 /* What a new use of ^name starts with: its init, performed as the editor
    performs it when you type ^name then a space. */
 let init_of = (m, name) =>
   switch (entry(m, name)) {
-  | Some({user_def: Some(def), _}) =>
+  | Some({ user_def: Some(def), _ }) =>
     switch (Haz3lcore.UpdateCmdRunner.init_model(def)) {
     | Ok(model) => model
     | Error(e) => fail("init of ^" ++ name ++ " failed: " ++ e)

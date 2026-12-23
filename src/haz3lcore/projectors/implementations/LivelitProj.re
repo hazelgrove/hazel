@@ -85,7 +85,7 @@ let as_parens = (p: Base.piece): option((Base.tile, Base.segment)) =>
   switch (p) {
   /* The Parens family is op-shaped (convex both sides) by construction;
      the application family that shares its label is a distinct family. */
-  | Tile({form: Form.Compound(Parens), children: [inner], _} as t) =>
+  | Tile({ form: Form.Compound(Parens), children: [inner], _ } as t) =>
     Some((t, inner))
   | _ => None
   };
@@ -114,10 +114,11 @@ let wrap_parens = (seg: Base.segment): option(Base.segment) => {
     | Tile(t) =>
       let (l, r) = Tile.mold(t).nibs;
       List.exists([l, r], ~f=(n: Nib.t) =>
-          switch (n.shape) {
-          | Concave(prec) => prec > Precedence.asc
-          | Convex => false
-          });
+        switch (n.shape) {
+        | Concave(prec) => prec > Precedence.asc
+        | Convex => false
+        }
+      );
     | _ => false
     };
   let rec last_colon = (i, found, ps: Base.segment) =>
@@ -162,7 +163,7 @@ let wrap_parens = (seg: Base.segment): option(Base.segment) => {
 
 let as_list_lit = (p: Base.piece): option((Base.tile, Base.segment)) =>
   switch (p) {
-  | Tile({children: [inner], _} as t)
+  | Tile({ children: [inner], _ } as t)
       when Poly.equal(Tile.label(t), ["[", "]"]) =>
     Some((t, inner))
   | _ => None
@@ -221,7 +222,7 @@ let wrap_ctor_args = (arg: Base.segment): option(Base.segment) => {
     && Char.equal(Char.uppercase(c.[0]), c.[0])
     && !Char.equal(Char.lowercase(c.[0]), c.[0]);
   switch (core) {
-  | [Base.Tile(c_t) as ctor, Base.Tile({children: [inner], _} as ap)]
+  | [Base.Tile(c_t) as ctor, Base.Tile({ children: [inner], _ } as ap)]
       when
         Tile.arity(c_t) == 1
         && is_ctor(Tile.token(c_t, 0))
@@ -312,17 +313,18 @@ let splice_marked_fields = (seg: Base.segment): option(Base.segment) => {
     };
   let seg' =
     List.map(seg, ~f=(p: Base.piece) =>
-        switch (p) {
-        | Tile({children: [arg], _} as t)
-            when
-              Poly.equal(Tile.label(t), ["(", ")"])
-              && Option.is_none(as_parens(p)) =>
-          Base.Tile({
-            ...t,
-            children: [rewrite_arg(arg)],
-          })
-        | _ => p
-        });
+      switch (p) {
+      | Tile({ children: [arg], _ } as t)
+          when
+            Poly.equal(Tile.label(t), ["(", ")"])
+            && Option.is_none(as_parens(p)) =>
+        Base.Tile({
+          ...t,
+          children: [rewrite_arg(arg)],
+        })
+      | _ => p
+      }
+    );
   wrapped^ > 0 ? Some(seg') : None;
 };
 
@@ -337,10 +339,10 @@ module Shape = {
   let rec livelit_app =
           (term: TermBase.Exp.term): option((string, TermBase.Exp.t)) =>
     switch (term) {
-    | Ap(_dir, {term: LivelitName(llname), _}, model) =>
+    | Ap(_dir, { term: LivelitName(llname), _ }, model) =>
       Some((llname, model))
-    | Parens({term, _})
-    | Projector(_, {term, _}) => livelit_app(term)
+    | Parens({ term, _ })
+    | Projector(_, { term, _ }) => livelit_app(term)
     | _ => None
     };
 
@@ -350,7 +352,7 @@ module Shape = {
           (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
           : option(TermBase.Exp.t) =>
     switch (exp.term) {
-    | Ap(dir, {term: LivelitName(_), _} as name, _model) =>
+    | Ap(dir, { term: LivelitName(_), _ } as name, _model) =>
       Some({
         ...exp,
         term: Ap(dir, name, updated_model_term),
@@ -411,9 +413,9 @@ module Shape = {
 let toggle_cols = 2;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   /* The statics at the projector's id describe the Projector node itself,
@@ -421,10 +423,10 @@ module M: Projector = {
      both to find the application. */
   let rec strip_wrappers = (term: TermBase.Exp.term): TermBase.Exp.term =>
     switch (term) {
-    | Parens({term, _})
+    | Parens({ term, _ })
     /* A use showing its syntax holds it as one splice (show_syntax). */
-    | Splice({term, _})
-    | Projector(_, {term, _}) => strip_wrappers(term)
+    | Splice({ term, _ })
+    | Projector(_, { term, _ }) => strip_wrappers(term)
     | term => term
     };
 
@@ -433,12 +435,18 @@ module M: Projector = {
      its model. */
   let get_use = (info: info) =>
     switch (info.statics) {
-    | Some(InfoExp({user_term, elab_term, _})) =>
+    | Some(InfoExp({ user_term, elab_term, _ })) =>
       /* The name is the head's key: `^f` is "f", a module member
          `Lib.^f` is "Lib.f" (UserLivelit.head_key). */
       switch (strip_wrappers(user_term.term)) {
-      | Ap(_dir, head, model) when Option.is_some(UserLivelit.head_key(head)) =>
-        Some((Option.value_exn(UserLivelit.head_key(head)), None, None, model))
+      | Ap(_dir, head, model)
+          when Option.is_some(UserLivelit.head_key(head)) =>
+        Some((
+          Option.value_exn(UserLivelit.head_key(head)),
+          None,
+          None,
+          model,
+        ))
       | Ap(_dir, fn, model) =>
         let fn = {
           ...fn,
@@ -484,12 +492,14 @@ module M: Projector = {
           |> Exp.fresh
         | None => UserLivelit.runtime_ref(ll)
         };
-      Option.bind(UserLivelit.at_type(
+      Option.bind(
+        UserLivelit.at_type(
           ~name=llname,
           ~id=ll.id,
           ~ty=Option.map(ty, ~f=Typ.normalize(ctx)),
           ll,
-        ), ~f=ll =>
+        ),
+        ~f=ll =>
         UserLivelit.apply_args(
           ~name=llname,
           ~id=ll.id,
@@ -497,7 +507,8 @@ module M: Projector = {
           ~runtime=
             IdTagged.FreshGrammar.Exp.ap(Operators.Forward, head, args),
           ll,
-        ));
+        )
+      );
     | (None, _) => None
     };
 
@@ -630,10 +641,11 @@ module M: Projector = {
       | None => None
       | Some(samples) =>
         List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) =>
-            switch (acc) {
-            | Some(best: Sample.t) when best.seq >= s.seq => acc
-            | _ => Some(s)
-            })
+          switch (acc) {
+          | Some(best: Sample.t) when best.seq >= s.seq => acc
+          | _ => Some(s)
+          }
+        )
       };
     switch (latest) {
     | None => None
@@ -679,7 +691,7 @@ module M: Projector = {
     switch (get_use(info), info.statics) {
     | (Some((llname, ty, args, _)), Some(InfoExp(exp))) =>
       switch (lookup_use(exp.ctx, llname, ty, args)) {
-      | Some({user_def: Some(def_elab), _}) =>
+      | Some({ user_def: Some(def_elab), _ }) =>
         switch (MvuShape.safe_evaluate_open(def_elab)) {
         | Ok(record) =>
           Option.is_some(
@@ -810,16 +822,18 @@ module M: Projector = {
         })
       | Parens(inner) =>
         Option.map(replace(inner), ~f=inner =>
-            {
-              ...e,
-              term: (Parens(inner): TermBase.Exp.term),
-            })
+          {
+            ...e,
+            term: (Parens(inner): TermBase.Exp.term),
+          }
+        )
       | Splice(inner) =>
         Option.map(replace(inner), ~f=inner =>
-            {
-              ...e,
-              term: (Splice(inner): TermBase.Exp.term),
-            })
+          {
+            ...e,
+            term: (Splice(inner): TermBase.Exp.term),
+          }
+        )
       | _ => None
       };
     switch (start_term) {
@@ -928,8 +942,11 @@ module M: Projector = {
   let live_html = (info: ProjectorBase.info): option(TermBase.Exp.t) =>
     switch (info.dynamics) {
     | None => None
-    | Some({samples, _}) =>
-      List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) => {
+    | Some({ samples, _ }) =>
+      List.fold_left(
+        samples,
+        ~init=None,
+        ~f=(acc, s: Sample.t) => {
           let v = MvuShape.close_value(s.value);
           /* The fold-in samples `view(model)`, which is a ViewCmd now, so
              a sample has to be RUN before it can be recognised as Html.
@@ -949,7 +966,8 @@ module M: Projector = {
           } else {
             acc;
           };
-        })
+        },
+      )
       |> Option.map(~f=snd)
     };
 
@@ -976,10 +994,11 @@ module M: Projector = {
   /* The latest sampled value at some id (e.g. the model argument) */
   let latest_value = (samples: list(Sample.t)): option(TermBase.Exp.t) =>
     List.fold_left(samples, ~init=None, ~f=(acc, s: Sample.t) =>
-        switch (acc) {
-        | Some((best, _)) when best >= s.seq => acc
-        | _ => Some((s.seq, s.value))
-        })
+      switch (acc) {
+      | Some((best, _)) when best >= s.seq => acc
+      | _ => Some((s.seq, s.value))
+      }
+    )
     |> Option.map(~f=((_, v)) => MvuShape.close_value(v));
 
   /* An action from a handler. With the model's live value in hand, commit
@@ -1034,7 +1053,8 @@ module M: Projector = {
 
   /* One console warning per projector id: an unserializable model is a
      standing property of the definition, not per-event news. */
-  let warned_ephemeral: Stdlib.Hashtbl.t(Id.t, unit) = Stdlib.Hashtbl.create(4);
+  let warned_ephemeral: Stdlib.Hashtbl.t(Id.t, unit) =
+    Stdlib.Hashtbl.create(4);
   let warn_ephemeral = (~id: Id.t, ~ll_name: string) =>
     if (!Stdlib.Hashtbl.mem(warned_ephemeral, id)) {
       Stdlib.Hashtbl.add(warned_ephemeral, id, ());
@@ -1133,7 +1153,8 @@ module M: Projector = {
                 | None => 0
                 },
               opt_dirty:
-                Option.is_none(committed) || Poly.equal(gesture, HazelDOM.Transient),
+                Option.is_none(committed)
+                || Poly.equal(gesture, HazelDOM.Transient),
               opt_ephemeral: Option.is_none(committed),
             },
           );
@@ -1169,7 +1190,8 @@ module M: Projector = {
             }
           ) {
           | Error(e) => `Error("update error: " ++ e)
-          | Ok((new_model, _)) when Poly.equal(commit_decision(new_model), `Ephemeral) =>
+          | Ok((new_model, _))
+              when Poly.equal(commit_decision(new_model), `Ephemeral) =>
             /* The model carries a closure, so it cannot live in the
                syntax tree. Degrade gracefully instead of wedging: keep
                the widget running off the optimistic entry and skip the
@@ -1192,7 +1214,8 @@ module M: Projector = {
               | Some(e) => e.opt_dirty
               | None => false
               };
-            if (unchanged && (Poly.equal(gesture, HazelDOM.Transient) || !dirty_prior)) {
+            if (unchanged
+                && (Poly.equal(gesture, HazelDOM.Transient) || !dirty_prior)) {
               `Skip;
             } else {
               /* What goes in the syntax is the performed update's VALUE.
@@ -1682,7 +1705,8 @@ module M: Projector = {
         | None => ""
         | Some(a) =>
           let p = print_term(a);
-          String.length(p) > 0 && Char.equal(p.[0], '(') ? p : "(" ++ p ++ ")";
+          String.length(p) > 0 && Char.equal(p.[0], '(')
+            ? p : "(" ++ p ++ ")";
         }
       );
     /* a typed head: `^f`, `^f(args)`, or `^f@<T>(args)` */
@@ -1881,7 +1905,9 @@ module M: Projector = {
                       let target = Js_of_ocaml.Js.Unsafe.get(ev, "target");
                       let focused: bool =
                         phys_equal(
-                          Js_of_ocaml.Js.Unsafe.js_expr("document.activeElement"),
+                          Js_of_ocaml.Js.Unsafe.js_expr(
+                            "document.activeElement",
+                          ),
                           target,
                         );
                       if (focused && params_ok(typed)) {
@@ -2005,13 +2031,16 @@ module M: Projector = {
         };
 
         switch (ll) {
-        | Some({user_def: Some(def_elab), _}) =>
+        | Some({ user_def: Some(def_elab), _ }) =>
           let view_term = term =>
             Exp(term)
             |> info.utility.term_to_seg(~inline=true)
             |> view_seg(~background=false, Exp);
           let model_value =
-            Option.bind(info.dynamics_at(Exp.rep_id(model)), ~f=latest_value);
+            Option.bind(
+              info.dynamics_at(Exp.rep_id(model)),
+              ~f=latest_value,
+            );
           /* Model terms contain no projectors or refractors, so trivial
              handlers suffice (the real ones live above this module in the
              dependency order). */

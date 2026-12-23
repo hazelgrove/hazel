@@ -20,14 +20,11 @@ open Language;
 
 /* Every error message statics reports, as the editor prints them. */
 let messages = (m: Statics.Map.t): list(string) =>
-  Id.Map.fold(
-    m,
-    ~init=[],
-    ~f=(~key as _, ~data as info, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
-      },
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
+    }
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
@@ -35,26 +32,27 @@ let messages = (m: Statics.Map.t): list(string) =>
    over several ids, and the editor's ^^livelit(...) wrapper carries the
    mark too, so count the livelit applications, ^name(...), themselves. */
 let marked_uses = (m: Statics.Map.t): int =>
-  Id.Map.fold(
-    m,
-    ~init=Id.Set.empty,
-    ~f=(~key as _, ~data as info, acc) =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, user_term, _})
-          when
-            (
-              switch (user_term.term) {
-              | Ap(_, {term: LivelitName(_), _}, _) => true
-              | _ => false
-              }
-            )
-            && List.exists(marks, ~f=fun
+  Id.Map.fold(m, ~init=Id.Set.empty, ~f=(~key as _, ~data as info, acc) =>
+    switch ((info: Info.t)) {
+    | InfoExp({ marks, user_term, _ })
+        when
+          (
+            switch (user_term.term) {
+            | Ap(_, { term: LivelitName(_), _ }, _) => true
+            | _ => false
+            }
+          )
+          && List.exists(
+               marks,
+               ~f=
+                 fun
                  | Mark.BadMacroExpansion(_)
                  | Mark.BadLivelitExpansion(_) => true
-                 | _ => false) =>
-        Id.Set.add(acc, Exp.rep_id(user_term))
-      | _ => acc
-      },
+                 | _ => false,
+             ) =>
+      Id.Set.add(acc, Exp.rep_id(user_term))
+    | _ => acc
+    }
   )
   |> Id.Set.to_list
   |> List.length;

@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {probe_ids: Util.MerkleSet.t(Util.Id.t)};
 let empty: t;
 let union_all: list(t) => t;

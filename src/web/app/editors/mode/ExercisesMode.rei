@@ -1,22 +1,22 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise =
     | Code(CodeExerciseMode.Model.t)
     | Derivation(DerivationExerciseMode.Model.t)
     | Theorem(TheoremExerciseMode.Model.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     exercises: list(exercise),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_spec = Exercise.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_exercise =
     | PCode(CodeExerciseMode.Model.persistent)
     | PDerivation(DerivationExerciseMode.Model.persistent)
     | PTheorem(TheoremExerciseMode.Model.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     cur_exercise: Haz3lcore.Id.t,
     exercise_data: list((Haz3lcore.Id.t, persistent_exercise)),
@@ -78,7 +78,7 @@ module Store: {
     ) =>
     Model.persistent_exercise;
   let save: (Model.t, ~instructor_mode: bool) => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
@@ -93,7 +93,7 @@ module Store: {
   let reset: (~settings: 'a, ~instructor_mode: bool) => unit;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchExercise(int)
     | Exercise(CodeExerciseMode.Update.t)
@@ -119,7 +119,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Code(CodeExerciseMode.Selection.t)
     | Derivation(DerivationExerciseMode.Selection.t)

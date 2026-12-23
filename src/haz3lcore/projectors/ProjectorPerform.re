@@ -152,7 +152,8 @@ let update =
 let inside_projector = (id: Id.t, z: Zipper.t): bool =>
   List.exists(z.relatives.ancestors, ~f=((ancestor, _)) =>
     switch (ancestor) {
-    | Ancestor.Projector({id: projector_id, _}) => Id.equal(projector_id, id)
+    | Ancestor.Projector({ id: projector_id, _ }) =>
+      Id.equal(projector_id, id)
     | _ => false
     }
   );
@@ -160,7 +161,7 @@ let inside_projector = (id: Id.t, z: Zipper.t): bool =>
 let containing_projector = (z: Zipper.t): option(Id.t) =>
   List.find_map(z.relatives.ancestors, ~f=((ancestor, _)) =>
     switch (ancestor) {
-    | Ancestor.Projector({id, _}) => Some(id)
+    | Ancestor.Projector({ id, _ }) => Some(id)
     | _ => None
     }
   );
@@ -260,7 +261,7 @@ let string_range = (z: Zipper.t) => {
     | _ => None
     };
   switch (candidate) {
-  | Some((Tile({form: Tok(token), _} as tile), start, finish))
+  | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
       when Token.is_string(token) =>
     let body = Token.strip_quotes(token);
     if (start >= 0 && finish <= Token.length(body)) {
@@ -432,7 +433,7 @@ let go =
         | (Some(z), Some(d)) => Some((Direction.toggle(d), z))
         | _ =>
           switch (Indicated.for_index(z)) {
-          | Some({piece: Projector(_), side, _}) =>
+          | Some({ piece: Projector(_), side, _ }) =>
             let focus = Direction.toggle(side);
             let+ z = Select.local(focus, z);
             (focus, z);
@@ -500,7 +501,7 @@ let go =
    * should stay exactly where it was. */
   let indicated_projector = (z: Zipper.t): option(Base.projector) =>
     switch (Indicated.for_index(z)) {
-    | Some({piece: Projector(pr), _}) => Some(pr)
+    | Some({ piece: Projector(pr), _ }) => Some(pr)
     | _ =>
       switch (z.selection.content) {
       | [Projector(pr)] => Some(pr)
@@ -596,7 +597,7 @@ let go =
     let removed_from_root = {
       let indicated_projector =
         switch (Indicated.for_index(z)) {
-        | Some({piece: Projector({id, _}), _}) => Some(id)
+        | Some({ piece: Projector({ id, _ }), _ }) => Some(id)
         | _ => None
         };
       let projector_id =
@@ -680,8 +681,7 @@ let go =
            Syntax that stood bare in its place may stand bare again; one
            that came in parens keeps them. */
         let f = (p: Base.projector) => {
-          let bare =
-            Poly.equal(Segment.unparenthesize(p.syntax), p.syntax);
+          let bare = Poly.equal(Segment.unparenthesize(p.syntax), p.syntax);
           {
             ...p,
             syntax: bare ? trimmed_seg : [parenthesized_piece],
@@ -718,7 +718,7 @@ let go =
         if (p.show_syntax) {
           let term: Language.Any.t =
             switch (term) {
-            | Exp({term: Splice(inner), _}) => Exp(inner)
+            | Exp({ term: Splice(inner), _ }) => Exp(inner)
             | other => other
             };
           {

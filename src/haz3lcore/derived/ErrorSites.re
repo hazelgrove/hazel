@@ -26,7 +26,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(parent, info_map)) {
     | Some(
         InfoExp({
-          user_term: {term: Parens({term: Tuple(_), _} as tuple), _},
+          user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
           _,
         }),
       )
@@ -34,7 +34,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
       Some(parent)
     | Some(
         InfoPat({
-          user_term: {term: Parens({term: Tuple(_), _} as tuple), _},
+          user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
           _,
         }),
       )

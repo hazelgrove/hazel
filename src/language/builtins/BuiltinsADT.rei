@@ -38,13 +38,13 @@ module Shortcut: {
   let key_mod_typ: Typ.t;
   let chord_typ: Typ.t;
   let typ: Typ.t;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -62,7 +62,7 @@ module Shortcut: {
 module Color: {
   let self: Typ.t;
   let typ: Typ.t;
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)

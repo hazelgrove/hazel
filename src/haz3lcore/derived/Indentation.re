@@ -12,7 +12,7 @@ let trim_non_content: Segment.t => Segment.t =
   List.filter_map(
     ~f=
       fun
-      | Piece.Grout({shape: Concave, _}) => None
+      | Piece.Grout({ shape: Concave, _ }) => None
       | Secondary(s) when Secondary.is_space(s) => None
       | p => Some(p),
   );
@@ -166,7 +166,7 @@ let has_content = (seg: Segment.t): bool =>
  * we expect the next rule at the same level, not more body content. */
 let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   switch (p) {
-  | Tile({shards, children, _} as t) when Tile.is_case_rule(t) =>
+  | Tile({ shards, children, _ } as t) when Tile.is_case_rule(t) =>
     /* Complete = has both shards [0, 1] */
     shards == [0, 1]
     /* Body is children[1], check if it has content */

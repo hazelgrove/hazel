@@ -1,5 +1,5 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_prompt: bool,
@@ -10,7 +10,7 @@ module Model: {
     editing_syntax_rep: bool,
   };
   let editing_flags_false: editing_flags;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: CodeExercise.spec,
     editors: CodeExercise.p(Haz3lcore.Editor.t),
@@ -24,7 +24,7 @@ module Model: {
       CodeExercise.p(Haz3lcore.Zipper.t)
     ) =>
     t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
   let persist: (t, ~instructor_mode: bool) => CodeExercise.persistent_state;
   let unpersist:
@@ -39,7 +39,7 @@ module Model: {
     list((option(string), list(CodeEditable.Model.t)));
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingPrompt
@@ -57,7 +57,7 @@ module Update: {
     | UpdateImplGrdRep(int, list(string))
     | UpdateSyntaxRep(list(string))
     | UpdateModuleName(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
@@ -80,7 +80,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CodeExercise.pos, CellEditor.Selection.t)
     | TextBox;

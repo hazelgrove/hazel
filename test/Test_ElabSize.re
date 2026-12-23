@@ -10,7 +10,7 @@ let elab = text =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
   | None => fail("did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
   };
@@ -46,14 +46,15 @@ let by_path = () => {
   let e = elab(builder);
   let html_list =
     List.exists(ascribed(e), ~f=(t: Typ.t) =>
-        switch (Typ.term_of(t)) {
-        | List(inner) =>
-          switch (Typ.term_of(inner)) {
-          | ProdProjection(_) => true
-          | _ => false
-          }
+      switch (Typ.term_of(t)) {
+      | List(inner) =>
+        switch (Typ.term_of(inner)) {
+        | ProdProjection(_) => true
         | _ => false
-        });
+        }
+      | _ => false
+      }
+    );
   check(bool, "[] is ascribed [Html.T]", true, html_list);
 };
 
@@ -76,16 +77,18 @@ let commented = "# a comment #\nlet x =   # another #\n  1 + 2 in\n\n# and one m
 let no_secondary = () => {
   let e = elab(commented);
   let with_secondary = ref(0);
-  let count:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, x) => {
-      if (x.annotation.secondary != IdTagged.IdTag.empty_secondary) {
-        incr(with_secondary);
-      };
-      continue(x);
+  let count
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, x) => {
+    if (x.annotation.secondary != IdTagged.IdTag.empty_secondary) {
+      incr(with_secondary);
     };
+    continue(x);
+  };
   let _ = Exp.map_term(~f_exp=count, ~f_pat=count, e);
 
   check(int, "no expression or pattern keeps secondary", 0, with_secondary^);

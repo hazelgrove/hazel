@@ -47,19 +47,19 @@ let uncommented_text = (seg: Segment.t): string => {
   let (_, parts) =
     List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
       switch (p) {
-      | Secondary({content: Language.Secondary.Comment(text), _}) => (
+      | Secondary({ content: Language.Secondary.Comment(text), _ }) => (
           false,
           dedent_rows(
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
         )
-      | Secondary({content: Whitespace(ws), _})
+      | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (
           true,
           ws,
         )
-      | Secondary({content: Whitespace(_), _}) when row_start => (true, "")
-      | Secondary({content: Whitespace(ws), _}) => (false, ws)
+      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
+      | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
       | Projector(_)

@@ -167,7 +167,7 @@ let extract_field = (name: string, exp: Exp.t): option(Exp.t) => {
       | [] => None
       | [field, ...rest] =>
         switch (Haz3lcore.MvuShape.strip_wrappers(field).term) {
-        | TupLabel({term: Label(label), _}, value) when label == name =>
+        | TupLabel({ term: Label(label), _ }, value) when label == name =>
           Some(Haz3lcore.MvuShape.strip_wrappers(value))
         | _ => find(rest)
         }
@@ -287,8 +287,13 @@ let svg_tag_routing =
     `Quick,
     () => {
       let is_svg = Haz3lcore.HazelDOM.is_svg_tag;
-      List.iter(["svg", "circle", "path", "text", "g", "linearGradient"], ~f=t => check(bool, t ++ " routes to SVG namespace", true, is_svg(t)));
-      List.iter(["div", "span", "a", "script", "style", "canvas"], ~f=t => check(bool, t ++ " stays Html.T", false, is_svg(t)));
+      List.iter(
+        ["svg", "circle", "path", "text", "g", "linearGradient"], ~f=t =>
+        check(bool, t ++ " routes to SVG namespace", true, is_svg(t))
+      );
+      List.iter(["div", "span", "a", "script", "style", "canvas"], ~f=t =>
+        check(bool, t ++ " stays Html.T", false, is_svg(t))
+      );
     },
   );
 
@@ -790,7 +795,9 @@ let cmd_cmdbatch_has_list_body =
               2,
               List.length(items),
             );
-            List.iter(items, ~f=item => assert_constructor("CmdBatch item", "Log", item));
+            List.iter(items, ~f=item =>
+              assert_constructor("CmdBatch item", "Log", item)
+            );
           | _ => fail("CmdBatch body is not a list")
           }
         | _ => fail("expected CmdBatch constructor")
@@ -1501,7 +1508,8 @@ let checkpoint_function_model_accepted =
     () => {
       let (init_model, _, view_fn, _) = app_of(function_model_program);
       assert_roundtrips("function model", init_model);
-      let s = Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
+      let s =
+        Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
       switch (Haz3lcore.MvuShape.restore_model(~view_fn, s)) {
       | None => fail("checkpoint should be restored")
       | Some((model, html)) =>
@@ -1615,14 +1623,16 @@ let checkpoint_captured_env_rejected =
     () => {
       let env = Environment.of_list([("y", Exp.int(3))]);
       let body = Exp.fn(Pat.var("x"), Exp.var("y"), None, None);
-      List.iter([
+      List.iter(
+        [
           ("Closure", Exp.closure(env, body)),
           ("FixF with env", Exp.fix_f(Pat.var("f"), body, Some(env))),
           (
             "nested Closure",
             Exp.tuple([Exp.int(1), Exp.closure(env, body)]),
           ),
-        ], ~f=((label, e)) => {
+        ],
+        ~f=((label, e)) => {
           check(
             Alcotest.bool,
             label ++ ": not checkpointable",
@@ -1635,7 +1645,8 @@ let checkpoint_captured_env_rejected =
             true,
             Haz3lcore.MvuShape.serialize_model(e) == None,
           );
-        });
+        },
+      );
     },
   );
 
@@ -1663,7 +1674,8 @@ let checkpoint_restore_accepted =
     `Quick,
     () => {
       let (init_model, _, view_fn, _) = app_of(checkpoint_program);
-      let s = Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
+      let s =
+        Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
       switch (Haz3lcore.MvuShape.restore_model(~view_fn, s)) {
       | None => fail("checkpoint should be restored")
       | Some((model, html)) =>
@@ -1680,7 +1692,8 @@ let checkpoint_restore_rejected_by_changed_view =
     () => {
       let (init_model, _, _, _) = app_of(checkpoint_program);
       let (_, _, view_fn_v2, _) = app_of(checkpoint_program_v2);
-      let s = Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
+      let s =
+        Option.value_exn(Haz3lcore.MvuShape.serialize_model(init_model));
       check(
         Alcotest.bool,
         "discarded",

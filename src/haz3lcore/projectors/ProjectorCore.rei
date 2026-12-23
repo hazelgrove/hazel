@@ -1,6 +1,6 @@
 module Kind = Language.ProjectorKind;
 module Placement = Language.ProjectorPlacement;
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('syntax) = {
   id: Util.Id.t,
   kind: Kind.t,

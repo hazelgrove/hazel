@@ -115,7 +115,7 @@ module ServerMessage = {
 /* Candidate encodings for the worker payloads; `Marshal` is active (see
  * `Active`), the rest are benchmarked against it (WorkerMetrics). Strings and
  * `all_of_encoding` are ppx-derived — no hand-maintained name lists. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type encoding =
   | Direct
   | Marshal
@@ -181,11 +181,10 @@ module DirectEncoding: ENCODING = {
            return total;
          })|},
     );
-  let size: 'a. 'a => Core.Byte_units.t =
-    x =>
-      Core.Byte_units.of_bytes_int(
-        Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
-      );
+  let size: 'a. 'a => Core.Byte_units.t = x =>
+    Core.Byte_units.of_bytes_int(
+      Js.Unsafe.fun_call(size_fn, [|Js.Unsafe.inject(x)|]),
+    );
   let size_request = (r: request) => size(r);
   let size_response = (r: response) => size(r);
 };
@@ -251,7 +250,7 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{expr, eval_info_map, prev, _} = req_value;
+  let Request.{ expr, eval_info_map, prev, _ } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -390,7 +389,7 @@ let planned_reuse:
   ref([]);
 
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{expr, eval_info_map, prev, _} = req_value;
+  let Request.{ expr, eval_info_map, prev, _ } = req_value;
   let stream =
     if (!wants_incremental(req_value)) {
       Language.IncrEval.empty;
@@ -428,15 +427,14 @@ let take_planned_reuse =
  * against the slice itself. */
 let eval_total = ref(Core.Time_ns.Span.zero);
 
-let timed_eval: 'a. (unit => 'a) => 'a =
-  f => {
-    let (span, x) = TimeUtil.timed(f);
-    eval_total := Core.Time_ns.Span.(eval_total^ + span);
-    x;
-  };
+let timed_eval: 'a. (unit => 'a) => 'a = f => {
+  let (span, x) = TimeUtil.timed(f);
+  eval_total := Core.Time_ns.Span.(eval_total^ + span);
+  x;
+};
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{expr, eval_info_map, prev, _} = req_value;
+  let Request.{ expr, eval_info_map, prev, _ } = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
@@ -454,7 +452,7 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
 
 let is_latest = (model, request_id) =>
   switch (model.latest_request) {
-  | Some({request_id: latest_request_id, _}) =>
+  | Some({ request_id: latest_request_id, _ }) =>
     request_id == latest_request_id
   | None => false
   };
@@ -499,9 +497,8 @@ let held_final_streams: ref(list(ServerMessage.stream)) = ref([]);
 
 let post_batch_result = (model, request_id, completed) => {
   let final_streams =
-    List.filter(
-      List.rev(held_final_streams^),
-      ~f=(s: ServerMessage.stream) => s.request_id == request_id,
+    List.filter(List.rev(held_final_streams^), ~f=(s: ServerMessage.stream) =>
+      s.request_id == request_id
     );
   held_final_streams := [];
   if (is_latest(model, request_id)) {
@@ -577,7 +574,7 @@ let hold_final_stream = (model, request_id, key, evaluation) => {
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request: Request.t) =>
-  post_message(ServerMessage.Ack({request_id: request.request_id}));
+  post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
 let post_reuse_plan = (model, request: Request.t) =>
   if (is_latest(model, request.request_id)) {
@@ -606,9 +603,7 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
-    List.iter(
-      List.rev(held_final_streams^),
-      ~f=(st: ServerMessage.stream) =>
+    List.iter(List.rev(held_final_streams^), ~f=(st: ServerMessage.stream) =>
       if (is_latest(model, st.request_id)) {
         post_message(ServerMessage.Stream(st));
       }
@@ -643,7 +638,7 @@ and begin_latest_batch = model =>
       ...model,
       runtime: Idle,
     }
-  | Some({request_id, batch}) =>
+  | Some({ request_id, batch }) =>
     evaluate_next_batch_item(model, request_id, [], batch)
   }
 and finish_current_item = (model, running, response) =>
@@ -793,7 +788,9 @@ let install_message_handler = () => {
       | request => start(request)
       | exception _ =>
         Util.ShareCodec.Worker.reset();
-        post_message(ServerMessage.Resend({request_id: request.request_id}));
+        post_message(
+          ServerMessage.Resend({ request_id: request.request_id }),
+        );
       };
     | ClientMessage.ResetResponses => response_reset := true
     };

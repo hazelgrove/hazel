@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   out: Sort.t,
   in_: list(Sort.t),

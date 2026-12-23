@@ -31,10 +31,11 @@ let row_cells =
     )
     : list(Node.t) =>
   List.map(row, ~f=e =>
-      switch (splice_cell(e)) {
-      | Some(cell) => Node.td([cell])
-      | None => Node.td([value_view(utility, view_seg, e)])
-      });
+    switch (splice_cell(e)) {
+    | Some(cell) => Node.td([cell])
+    | None => Node.td([value_view(utility, view_seg, e)])
+    }
+  );
 
 let table_view =
     (~header_cells: list(Node.t), ~rows: list(list(Node.t))): Node.t =>
@@ -113,7 +114,7 @@ let map_comma_groups =
 let wrap_row_cells = (row: Base.segment): option(Base.segment) => {
   let (lead, core, trail) = split_outer_secondary(row);
   switch (core) {
-  | [Tile({children: [tuple_child], _} as t)]
+  | [Tile({ children: [tuple_child], _ } as t)]
       when Tile.label(t) == ["(", ")"] =>
     let tuple_child = map_comma_groups(wrap_cell_value, tuple_child);
     Some(
@@ -137,7 +138,8 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
   open Util.OptUtil.Syntax;
   let (lead, core, trail) = split_outer_secondary(seg);
   switch (core) {
-  | [Tile({children: [child], _} as t)] when Tile.label(t) == ["(", ")"] =>
+  | [Tile({ children: [child], _ } as t)]
+      when Tile.label(t) == ["(", ")"] =>
     let+ child = splice_table_cells(child);
     lead
     @ [
@@ -147,7 +149,8 @@ let rec splice_table_cells = (seg: Base.segment): option(Base.segment) => {
       }),
     ]
     @ trail;
-  | [Tile({children: [items], _} as t)] when Tile.label(t) == ["[", "]"] =>
+  | [Tile({ children: [items], _ } as t)]
+      when Tile.label(t) == ["[", "]"] =>
     let (rows, commas) = Segment.split_at_commas(items);
     let+ rows = Util.OptUtil.traverse(wrap_row_cells, rows);
     let items =
@@ -205,16 +208,17 @@ let hole_splice = (): Base.piece =>
 let fresh_lead_secondary = (group: Base.segment): Base.segment => {
   let (lead, _, _) = split_outer_secondary(group);
   List.filter_map(lead, ~f=(p: Base.piece) =>
-      switch (p) {
-      | Secondary(w) =>
-        Some(
-          Base.Secondary({
-            ...w,
-            id: Id.mk(),
-          }),
-        )
-      | _ => None
-      });
+    switch (p) {
+    | Secondary(w) =>
+      Some(
+        Base.Secondary({
+          ...w,
+          id: Id.mk(),
+        }),
+      )
+    | _ => None
+    }
+  );
 };
 
 /* The items segment of the (possibly parenthesized) list tile at the
@@ -222,9 +226,11 @@ let fresh_lead_secondary = (group: Base.segment): Base.segment => {
 let rec list_items = (seg: Base.segment): option(Base.segment) => {
   let (_, core, _) = split_outer_secondary(seg);
   switch (core) {
-  | [Tile({children: [child], _} as t)] when Tile.label(t) == ["(", ")"] =>
+  | [Tile({ children: [child], _ } as t)]
+      when Tile.label(t) == ["(", ")"] =>
     list_items(child)
-  | [Tile({children: [items], _} as t)] when Tile.label(t) == ["[", "]"] =>
+  | [Tile({ children: [items], _ } as t)]
+      when Tile.label(t) == ["[", "]"] =>
     Some(items)
   | _ => None
   };
@@ -237,7 +243,8 @@ let rec map_list_items =
   open Util.OptUtil.Syntax;
   let (lead, core, trail) = split_outer_secondary(seg);
   switch (core) {
-  | [Tile({children: [child], _} as t)] when Tile.label(t) == ["(", ")"] =>
+  | [Tile({ children: [child], _ } as t)]
+      when Tile.label(t) == ["(", ")"] =>
     let+ child = map_list_items(f, child);
     lead
     @ [
@@ -247,7 +254,8 @@ let rec map_list_items =
       }),
     ]
     @ trail;
-  | [Tile({children: [items], _} as t)] when Tile.label(t) == ["[", "]"] =>
+  | [Tile({ children: [items], _ } as t)]
+      when Tile.label(t) == ["[", "]"] =>
     let+ items = f(items);
     lead
     @ [
@@ -265,7 +273,7 @@ let rec map_list_items =
  * each cell's surrounding secondary. */
 let row_cell_segs = (row: Base.segment): option(list(Base.segment)) =>
   switch (split_outer_secondary(row)) {
-  | (_, [Tile({children: [tuple_child], _} as t)], _)
+  | (_, [Tile({ children: [tuple_child], _ } as t)], _)
       when Tile.label(t) == ["(", ")"] =>
     Some(Segment.split_at_commas(tuple_child) |> Aba.get_as)
   | _ => None
@@ -275,7 +283,7 @@ let row_cell_segs = (row: Base.segment): option(list(Base.segment)) =>
 let rebuild_row =
     (row: Base.segment, cells: list(Base.segment)): option(Base.segment) =>
   switch (split_outer_secondary(row)) {
-  | (lead, [Tile({children: [_], _} as t)], trail)
+  | (lead, [Tile({ children: [_], _ } as t)], trail)
       when Tile.label(t) == ["(", ")"] =>
     let (_, commas) = Segment.split_at_commas(t.children |> List.hd_exn);
     let n_commas = List.length(cells) - 1;
@@ -303,12 +311,13 @@ let cell_label = (cell: Base.segment): option(string) => {
   open Util.OptUtil.Syntax;
   let* (prefix, _) = split_at_label_sep(cell);
   List.find_map(prefix, ~f=(p: Base.piece) =>
-      switch (p) {
-      | Tile({children: [], _} as t)
-          when Tile.arity(t) == 1 && Tile.token(t, 0) != "=" =>
-        Some(Tile.token(t, 0))
-      | _ => None
-      });
+    switch (p) {
+    | Tile({ children: [], _ } as t)
+        when Tile.arity(t) == 1 && Tile.token(t, 0) != "=" =>
+      Some(Tile.token(t, 0))
+    | _ => None
+    }
+  );
 };
 
 /* The splice id of a cell's value, if the value is a single splice. */
@@ -352,7 +361,8 @@ let find_cell = (seg: Base.segment, splice_id: Id.t): option(cell_pos) => {
        let+ j =
          List.mapi(cells, ~f=(j, cell) => (j, cell))
          |> List.find_map(~f=((j, cell)) =>
-              cell_splice(cell) == Some(splice_id) ? Some(j) : None);
+              cell_splice(cell) == Some(splice_id) ? Some(j) : None
+            );
        {
          row: i,
          col: j,
@@ -390,7 +400,8 @@ let insert_row =
       let n = List.length(rows);
       let* template_row = List.nth(rows, min(template, n - 1));
       let* labels =
-        row_cell_segs(template_row) |> Option.map(~f=List.map(~f=cell_label));
+        row_cell_segs(template_row)
+        |> Option.map(~f=List.map(~f=cell_label));
       let lead =
         switch (List.nth(rows, min(at, n - 1))) {
         | Some(row) => fresh_lead_secondary(row)
@@ -526,7 +537,8 @@ let renameable_labels = (seg: Base.segment): list(string) => {
     let row_label_lists =
       rows
       |> List.map(~f=row =>
-           row_cell_segs(row) |> Option.map(~f=List.map(~f=cell_label)));
+           row_cell_segs(row) |> Option.map(~f=List.map(~f=cell_label))
+         );
     switch (row_label_lists) {
     | [] => []
     | [first, ..._] =>
@@ -537,9 +549,13 @@ let renameable_labels = (seg: Base.segment): list(string) => {
       |> List.filter_map(~f=Fn.id)
       |> List.filter(~f=l =>
            row_label_lists
-           |> List.for_all(~f=fun
-                | Some(labels) => count(l, labels) == 1
-                | None => false));
+           |> List.for_all(
+                ~f=
+                  fun
+                  | Some(labels) => count(l, labels) == 1
+                  | None => false,
+              )
+         );
     };
   };
 };
@@ -565,7 +581,7 @@ let rename_label =
               prefix
               |> List.map(~f=(p: Base.piece) =>
                    switch (p) {
-                   | Tile({children: [], _} as t)
+                   | Tile({ children: [], _ } as t)
                        when Tile.arity(t) == 1 && Tile.token(t, 0) == from =>
                      /* a token tile's text is its form */
                      Base.Tile({
@@ -573,7 +589,8 @@ let rename_label =
                        form: Form.Tok(to_),
                      })
                    | p => p
-                   });
+                   }
+                 );
             prefix @ value;
           | _ => cell
           };
@@ -624,8 +641,8 @@ type table_data = (list(option(string)), list(list(Exp.t)));
 let rec extract_entry = (e: Exp.t): option((option(string), Exp.t)) =>
   switch (e.term) {
   | Parens(inner) => extract_entry(inner)
-  | TupLabel({term: Label(l), _}, v) => Some((Some(l), v))
-  | TupLabel({term: EmptyHole, _}, v) => Some((None, v))
+  | TupLabel({ term: Label(l), _ }, v) => Some((Some(l), v))
+  | TupLabel({ term: EmptyHole, _ }, v) => Some((None, v))
   | _ => None
   };
 

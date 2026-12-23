@@ -251,7 +251,7 @@ let collect_malformed_labels =
     ~f=
       (acc, info) =>
         switch (has_tup_label(info), Mark.highest(get_marks(info))) {
-        | (true, Some(Mark.TupleLabelError({malformed_labels, _}))) =>
+        | (true, Some(Mark.TupleLabelError({ malformed_labels, _ }))) =>
           acc @ malformed_labels
         | _ => acc
         },

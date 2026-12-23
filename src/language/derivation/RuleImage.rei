@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type t =
   | C_Refl
   | C_UnkL
@@ -131,7 +131,7 @@ type t =
   | Truth_I
   | Falsity_E;
 let repr: t => string;
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type rule_set =
   | PropositionalLogic
   | AL
@@ -144,7 +144,7 @@ type rule_set =
 let rule_set_of_string: string => rule_set;
 let to_rule: (rule_set, t) => option(Rule.t);
 let all_rules_of_rule_set: rule_set => list(t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | TypeConsistency
   | TypeMatched
@@ -156,7 +156,7 @@ type kind =
   | Evaluation
   | PropositionalLogic;
 let of_kind: t => kind;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sort =
   | TypeConsistency
   | TypeMatched

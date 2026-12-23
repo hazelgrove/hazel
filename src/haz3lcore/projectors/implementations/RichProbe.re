@@ -12,11 +12,11 @@ module Sexp = Sexplib.Sexp;
      editor-level effects (syntax edits, focus) through its `~parent`
      callback (external_action). */
 module type RichProbe = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type value;
 
   let update: (model, action) => model;

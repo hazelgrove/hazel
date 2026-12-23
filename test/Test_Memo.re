@@ -164,7 +164,10 @@ let tests = (
           bool,
           "whole-program entry survives small-caller churn",
           true,
-          phys_equal(first_program, CachedSyntax.measured(mk_syntax(moved))),
+          phys_equal(
+            first_program,
+            CachedSyntax.measured(mk_syntax(moved)),
+          ),
         );
       },
     ),

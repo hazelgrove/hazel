@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -47,11 +47,10 @@ let show_cls: cls => string =
   | ModuleMod => "Module declaration"
   | ModVal => "Module binding";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 /* ==================== Evaluated bindings (dynamics) ====================
    A module evaluates item by item; each evaluated binding becomes a ModVal
@@ -96,7 +95,7 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
   let rec go = (prefix: list(t), items: list(t)) =>
     switch (items) {
     | [] => (List.rev(prefix), None)
-    | [{term: ModVal(_, _), _} as item, ...rest] =>
+    | [{ term: ModVal(_, _), _ } as item, ...rest] =>
       go([item, ...prefix], rest)
     | [item, ...rest] => (List.rev(prefix), Some((item, rest)))
     };
@@ -116,7 +115,7 @@ let with_modval_defs =
     (items: list(t), defs: list(TermBase.Exp.t)): list(t) => {
   let rec go = (items: list(t), defs: list(TermBase.Exp.t)) =>
     switch (items, defs) {
-    | ([{term: ModVal(x, _), _} as item, ...items], [d, ...defs]) => [
+    | ([{ term: ModVal(x, _), _ } as item, ...items], [d, ...defs]) => [
         {
           ...item,
           term: (ModVal(x, d): term),

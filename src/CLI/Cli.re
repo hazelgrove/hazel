@@ -75,7 +75,11 @@ let report_pass_counts =
       counts: Stdlib.Hashtbl.t(Util.Id.t, (int, Language.Exp.t)),
     ) => {
   let entries =
-    Stdlib.Hashtbl.fold((id, (n, _), acc) => [(id, n), ...acc], counts, []);
+    Stdlib.Hashtbl.fold(
+      (id, (n, _), acc) => [(id, n), ...acc],
+      counts,
+      [],
+    );
   let distinct = List.length(entries);
   let total = List.fold(entries, ~init=0, ~f=(acc, (_, n)) => acc + n);
   Printf.printf(
@@ -93,7 +97,9 @@ let report_pass_counts =
     )
   );
   Stdlib.Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
-  |> List.sort(~compare=Tuple2.compare(~cmp1=Int.compare, ~cmp2=Int.compare))
+  |> List.sort(
+       ~compare=Tuple2.compare(~cmp1=Int.compare, ~cmp2=Int.compare),
+     )
   |> List.iter(~f=((n, k)) =>
        Printf.printf("  analyzed %4dx: %6d expressions\n", n, k)
      );
@@ -109,23 +115,21 @@ let report_pass_counts =
   /* Several ids share a line; show each line once, at its largest count. */
   let seen = Stdlib.Hashtbl.create(16);
   let shown =
-    List.filter_map(
-      top,
-      ~f=((id, n)) =>
-        switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-        | Some({origin, _}) when !Stdlib.Hashtbl.mem(seen, origin.row) =>
-          Stdlib.Hashtbl.add(seen, origin.row, ());
-          let text =
-            origin.row < Array.length(lines)
-              ? String.strip(lines[origin.row]) : "";
-          let text =
-            String.length(text) > 70
-              ? String.sub(text, ~pos=0, ~len=70) ++ "..." : text;
-          Some(
-            Printf.sprintf("  %4dx  line %4d  %s", n, origin.row + 1, text),
-          );
-        | _ => None
-        },
+    List.filter_map(top, ~f=((id, n)) =>
+      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+      | Some({ origin, _ }) when !Stdlib.Hashtbl.mem(seen, origin.row) =>
+        Stdlib.Hashtbl.add(seen, origin.row, ());
+        let text =
+          origin.row < Array.length(lines)
+            ? String.strip(lines[origin.row]) : "";
+        let text =
+          String.length(text) > 70
+            ? String.sub(text, ~pos=0, ~len=70) ++ "..." : text;
+        Some(
+          Printf.sprintf("  %4dx  line %4d  %s", n, origin.row + 1, text),
+        );
+      | _ => None
+      }
     );
   if (!List.is_empty(shown)) {
     print_endline("most analyzed (one per line):");
@@ -273,7 +277,7 @@ let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
       if (origin.row == last.row) {
@@ -309,7 +313,7 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{hint, _}, ..._] when hint != "No hint available." => Some(hint)
+    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
     | _ => None
     };
 
@@ -327,7 +331,7 @@ let format_test_result =
     /* Get line number */
     let location =
       switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({origin, _}) => "line " ++ string_of_int(origin.row + 1)
+      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
 

@@ -1,5 +1,5 @@
 exception Exception;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type label = string;
 let equal_label: (string, string) => bool;
 let has_same_labels: (option((label, 'a)), option((label, 'b))) => bool;

@@ -1,14 +1,14 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type config_type =
     | ColorScheme
     | Shortcuts;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
     configs: list((config_type, CellEditor.Model.t)),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = (
     int,
     list((string, option(CellEditor.Model.persistent))),
@@ -49,7 +49,7 @@ let encode_theme: (~key: string, list((string, string))) => string;
 let decode_theme: string => option((string, list((string, string))));
 let apply_theme_at_startup: unit => unit;
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
     | SwitchConfig(int)
@@ -77,7 +77,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CellEditor.Selection.t)
     | TextBox;

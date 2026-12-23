@@ -371,7 +371,7 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
       Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
@@ -393,7 +393,7 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
@@ -409,7 +409,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -545,10 +545,13 @@ let full_view_tests = (
             bool,
             "no member is broken at its = (each fits), " ++ show,
             true,
-            List.for_all(lines, ~f=l => {
-              let t = String.strip(l);
-              !String.equal(t, "=") && !String.is_prefix(t, ~prefix="= ");
-            })
+            List.for_all(
+              lines,
+              ~f=l => {
+                let t = String.strip(l);
+                !String.equal(t, "=") && !String.is_prefix(t, ~prefix="= ");
+              },
+            )
             && List.for_all(members, ~f=l =>
                  !String.is_prefix(String.strip(l), ~prefix="type ")
                  || String.contains(l, '=')
@@ -598,7 +601,7 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
     Id.Map.find(shown, id)
-    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )
   );

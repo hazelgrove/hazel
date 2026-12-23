@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax = Base.segment;
 type external_action =
   | SampleFocus(Action.sample_focus)
@@ -12,7 +12,7 @@ type external_action =
   | Unproject(Base.segment)
   | JoinTextLines(int, int, Util.Direction.t)
   | FocusById(Util.Id.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type utility = {
   seg_to_term: Base.segment => option(Language.Any.t),
   term_to_seg: (~inline: bool, Language.Any.t) => Base.segment,
@@ -29,23 +29,22 @@ type utility = {
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
     option(Base.segment),
   lift_term:
-    (Language.Any.t => Language.Any.t, Base.segment) =>
-    option(Language.Any.t),
+    (Language.Any.t => Language.Any.t, Base.segment) => option(Language.Any.t),
   string_to_exp: string => option(Language.Exp.t),
 };
 module Focusable: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_keyboard = (Language.Id.t, Util.Direction.t) => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus_pointer = Language.Id.t => unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     pointer: option(focus_pointer),
     keyboard: option(focus_keyboard),
   };
   let non: t;
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type info = {
   id: Language.Id.t,
   syntax: Base.segment,
@@ -60,7 +59,7 @@ type context_action = {
   label: string,
   action: external_action,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type init_override =
   | Term(Language.Any.t)
   | Syntax(Base.segment);
@@ -72,7 +71,7 @@ module View: {
     below: option(Virtual_dom.Vdom.Node.t),
     error: bool,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Language.Sort.t,
@@ -82,7 +81,7 @@ module View: {
     warning: bool,
     placement: ProjectorCore.Placement.t,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type seg =
     (
       ~background: bool=?,
@@ -92,11 +91,11 @@ module View: {
       Base.segment
     ) =>
     Virtual_dom.Vdom.Node.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type splice_view = Language.Id.t => Virtual_dom.Vdom.Node.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type splice_size = Language.Id.t => Util.Point.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
     info,
@@ -123,20 +122,18 @@ module View: {
     t;
 };
 module type Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
   let init:
-    (Language.Any.t, Base.segment) =>
-    option((model, option(init_override)));
+    (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
   let dynamics: bool;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
   let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
-  let splice_rows:
-    (model, info, View.splice_size) => Language.Id.Map.t(int);
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
   let context_actions:
@@ -158,15 +155,13 @@ module type Cooked = {
   let yojson_of_action: action => Ppx_yojson_conv_lib.Yojson.Safe.t;
   let action_of_yojson: Ppx_yojson_conv_lib.Yojson.Safe.t => action;
   let init:
-    (Language.Any.t, Base.segment) =>
-    option((model, option(init_override)));
+    (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
   let dynamics: bool;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
   let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
-  let splice_rows:
-    (model, info, View.splice_size) => Language.Id.Map.t(int);
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
   let context_actions:

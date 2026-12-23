@@ -30,7 +30,7 @@ let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _})
+      | Ctx.VarEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty_expect, typ) =>
         Some({
           content: name,
@@ -44,7 +44,7 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.LivelitEntry({expansion_t, name, _})
+      | Ctx.LivelitEntry({ expansion_t, name, _ })
           when Typ.is_consistent(ctx, ty_expect, expansion_t) =>
         Some({
           content: "^" ++ name,
@@ -61,7 +61,7 @@ let bound_constructors =
   List.filter_map(
     ~f=
       fun
-      | Ctx.ConstructorEntry({typ, name, _})
+      | Ctx.ConstructorEntry({ typ, name, _ })
           when Typ.is_consistent(ctx, ty, typ) =>
         Some({
           content: name,
@@ -76,7 +76,11 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ: {term: Arrow(_, ty_out), _} as ty_arr, name, _})
+      | Ctx.VarEntry({
+          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
+          name,
+          _,
+        })
           when
             Typ.is_consistent(ctx, ty_expect, ty_out)
             && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
@@ -95,7 +99,7 @@ let bound_constructor_aps =
     ~f=
       fun
       | Ctx.ConstructorEntry({
-          typ: {term: Arrow(_, ty_out), _} as ty_arr,
+          typ: { term: Arrow(_, ty_out), _ } as ty_arr,
           name,
           _,
         })
@@ -124,10 +128,7 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
      * declaration of each value wins, as in sig_project_value. */
     let closed = Typ.sig_members_closed(items);
     let closed_value = label =>
-      List.fold(
-        closed,
-        ~init=None,
-        ~f=(found, (m: Sig.member, ty)) =>
+      List.fold(closed, ~init=None, ~f=(found, (m: Sig.member, ty)) =>
         switch (m) {
         | Val(x, _) when String.equal(x, label) => Some(ty)
         | _ => found
@@ -201,7 +202,7 @@ let bound_qualified =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _}) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
         fields(ctx, typ)
         |> List.filter_map(~f=((label, field_ty)) =>
              Typ.is_consistent(ctx, ty_expect, field_ty)
@@ -227,7 +228,7 @@ let bound_qualified_aps =
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({typ, name, _}) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
         fields(ctx, typ)
         |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
              switch (field_ty.term) {
@@ -253,7 +254,7 @@ let typ_context_entries = (ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
-      | Ctx.TVarEntry({kind: Singleton(_), name, _}) =>
+      | Ctx.TVarEntry({ kind: Singleton(_), name, _ }) =>
         Some({
           content: TyVar.written(name),
           strategy: Typ(FromCtx),
@@ -274,7 +275,7 @@ let suggest_variable =
   let ctx = Info.ctx_of(ci);
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
-  | InfoExp({ana, _}) =>
+  | InfoExp({ ana, _ }) =>
     bound_variables(ana, ctx)
     @ bound_livelits(ana, ctx)
     @ bound_aps(ana, ctx)
@@ -282,7 +283,7 @@ let suggest_variable =
     @ bound_qualified_aps(~prefix?, ~fields?, ana, ctx)
     @ bound_constructors(x => Exp(Common(x)), ana, ctx)
     @ bound_constructor_aps(x => Exp(Common(x)), ana, ctx)
-  | InfoPat({ana, co_ctx, _}) =>
+  | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(ana, ctx, co_ctx)
     @ bound_constructors(x => Pat(Common(x)), ana, ctx)
     @ bound_constructor_aps(x => Pat(Common(x)), ana, ctx)
@@ -315,14 +316,14 @@ let suggest_variable =
 
 let suggest_lookahead_variable =
     (~prefix=?, ~fields=?, ci: Info.t): list(TyDiSuggestion.t) => {
-  let restrategize = (suffix, {content, strategy}) => {
+  let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
   };
   let ctx = Info.ctx_of(ci);
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
-  | InfoExp({ana, _}) =>
+  | InfoExp({ ana, _ }) =>
     let exp_refs = ty =>
       bound_variables(ty, ctx)
       @ bound_qualified(~prefix?, ~fields?, ty, ctx)
@@ -352,7 +353,7 @@ let suggest_lookahead_variable =
       @ exp_aps(Atom(String) |> Typ.fresh)
     | _ => []
     };
-  | InfoPat({ana, co_ctx, _}) =>
+  | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
       free_variables(ty, ctx, co_ctx)
       @ bound_constructors(x => Pat(Common(x)), ty, ctx);

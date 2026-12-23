@@ -1,9 +1,9 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type diff = {
   old_text: string,
   new_text: option(string),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tool_result = {
   tool_call: Util.OpenRouter.Reply.Model.tool_call,
   success: bool,

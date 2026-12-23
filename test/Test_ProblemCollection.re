@@ -290,7 +290,7 @@ let nearest_measured_id_inside_fold = () => {
     "resolved exp is a Fold projector",
     true,
     switch (Language.Exp.term_of(resolved_exp)) {
-    | Projector({kind: Fold, _}, _) => true
+    | Projector({ kind: Fold, _ }, _) => true
     | _ => false
     },
   );
@@ -336,7 +336,7 @@ let tuple_mark_drawn_over_parens = () => {
       ~f_exp=
         (cont, e) => {
           switch (Language.Exp.term_of(e)) {
-          | Parens({term: Tuple(_), _} as tuple) when found^ == None =>
+          | Parens({ term: Tuple(_), _ } as tuple) when found^ == None =>
             found :=
               Some((Language.Exp.rep_id(e), Language.Exp.rep_id(tuple)))
           | _ => ()
@@ -392,7 +392,10 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
       switch (shown) {
       | Some(id) =>
         Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
-        && Haz3lcore.Measured.find_opt_by_id(id, Haz3lcore.CachedSyntax.measured(editor.syntax))
+        && Haz3lcore.Measured.find_opt_by_id(
+             id,
+             Haz3lcore.CachedSyntax.measured(editor.syntax),
+           )
         != None
       | None => false
       },
@@ -409,7 +412,11 @@ let error_arms = (src: string) => {
   let statics = statics_of_editor(editor);
   let (measured_ids, unmeasured_ids) =
     List.partition_tf(statics.error_ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(id, Haz3lcore.CachedSyntax.measured(editor.syntax)) != None
+      Haz3lcore.Measured.find_by_id(
+        id,
+        Haz3lcore.CachedSyntax.measured(editor.syntax),
+      )
+      != None
     );
   let nodes = (~is_warning, ~simple_indication, id) =>
     Web.Arms.Errors.nodes_of_id(
@@ -706,7 +713,7 @@ let projector_error_collection = () => {
   /* Synthesize a projector error in the problem context and verify it
    * surfaces as a Projector-category problem. */
   let (ctx, _) = from_string_exn("1");
-  let err: Haz3lcore.ProjectorBase.error = {message: "synthetic error"};
+  let err: Haz3lcore.ProjectorBase.error = { message: "synthetic error" };
   let fake_id = Haz3lcore.Id.mk();
   let ctx_with_err = {
     ...ctx,
@@ -778,7 +785,12 @@ let parens_list_the_marked_term = () =>
   switch (static_problems("(y)")) {
   | (
       _,
-      [{source: FromInfo(InfoExp({user_term: {term: Var(_), _}, _})), _}],
+      [
+        {
+          source: FromInfo(InfoExp({ user_term: { term: Var(_), _ }, _ })),
+          _,
+        },
+      ],
     ) =>
     ()
   | (_, statics) =>

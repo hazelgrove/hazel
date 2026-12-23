@@ -19,7 +19,9 @@ let entry = (_n: int): IncrEval.entry(EvaluatorState.t) => {
 let outbox = (entries: list(int)): IncrEval.outbox(EvaluatorState.t) =>
   IncrEval.outbox_of_completed({
     entries:
-      List.fold_left(entries, ~init=Id.Map.empty, ~f=(m, seq) => Id.Map.set(m, ~key=Id.mk(), ~data=entry(seq))),
+      List.fold_left(entries, ~init=Id.Map.empty, ~f=(m, seq) =>
+        Id.Map.set(m, ~key=Id.mk(), ~data=entry(seq))
+      ),
     steps: 0,
   });
 
@@ -31,12 +33,13 @@ let result: ProgramResult.t(ProgramResult.inner) =
 
 let apply = (actions, model) =>
   List.fold_left(actions, ~init=model, ~f=(model, action) =>
-      Web.EvalResult.Update.update(
-        ~settings=Web.Settings.Model.init,
-        action,
-        model,
-      ).
-        model);
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      action,
+      model,
+    ).
+      model
+  );
 
 /* the fields these actions write */
 let same = (a: Web.EvalResult.Model.t, b: Web.EvalResult.Model.t) =>
@@ -59,7 +62,9 @@ let case = (name, plan, streams, result) =>
             | None => []
             }
           )
-          @ List.map(streams, ~f=s => Web.EvalResult.Update.MergeStreamingEval(s))
+          @ List.map(streams, ~f=s =>
+              Web.EvalResult.Update.MergeStreamingEval(s)
+            )
           @ (
             switch (result) {
             | Some(r) => [Web.EvalResult.Update.UpdateResult(r)]

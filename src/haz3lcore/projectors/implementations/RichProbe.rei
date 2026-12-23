@@ -1,10 +1,10 @@
 module Sexp = Sexplib.Sexp;
 module type RichProbe = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type value;
   let update: (model, action) => model;
   let parse: (Language.Sort.t, Language.Exp.t) => option(value);

@@ -1,6 +1,6 @@
 module Model = CodeEditable.Model;
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Move(Haz3lcore.Action.move)
     | Select(Haz3lcore.Action.select)
@@ -24,7 +24,7 @@ module Update: {
     CodeWithStatics.Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeEditable.Selection.t;
   let get_cursor_info:
     (

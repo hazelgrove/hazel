@@ -10,10 +10,13 @@ let file = "result-view.hz";
 
 let read = () => {
   let path =
-    List.find([
+    List.find(
+      [
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ], ~f=Stdlib.Sys.file_exists)
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let text = In_channel.read_all(path);
   text;
@@ -23,7 +26,7 @@ let load = (~source, text) =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | None => fail(source ++ " did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   };
@@ -42,7 +45,9 @@ let edited = (~from, ~to_) => {
       find(i + 1);
     };
   let i = find(0);
-  String.sub(text, ~pos=0, ~len=i) ++ to_ ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
+  String.sub(text, ~pos=0, ~len=i)
+  ++ to_
+  ++ String.sub(text, ~pos=i + k, ~len=n - i - k);
 };
 
 let messages = Test_ExpansionErrors.messages;
@@ -90,7 +95,8 @@ let tests = (
         let rec find = i =>
           if (i + String.length(marker) > String.length(slide)) {
             fail("no end of the ^sheet definition");
-          } else if (String.sub(slide, ~pos=i, ~len=String.length(marker)) == marker) {
+          } else if (String.sub(slide, ~pos=i, ~len=String.length(marker))
+                     == marker) {
             i + String.length(marker);
           } else {
             find(i + 1);

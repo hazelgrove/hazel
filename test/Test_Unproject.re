@@ -54,17 +54,19 @@ let slides = () => {
       ? [String.is_empty(sub) ? f : Filename.concat(sub, f)] : [];
   Stdlib.Sys.readdir(r)
   |> Array.to_list
-  |> List.sort(~compare=compare)
+  |> List.sort(~compare)
   |> List.concat_map(~f=f => {
        let p = Filename.concat(r, f);
        Stdlib.Sys.is_directory(p)
          ? Stdlib.Sys.readdir(p)
            |> Array.to_list
-           |> List.sort(~compare=compare)
+           |> List.sort(~compare)
            |> List.concat_map(~f=hz(f))
          : hz("", f);
      })
-  |> List.filter(~f=f => contains(read(Filename.concat(r, f)), "^^livelit("));
+  |> List.filter(~f=f =>
+       contains(read(Filename.concat(r, f)), "^^livelit(")
+     );
 };
 
 /* The text with each `^^livelit(e)` replaced by `e`: what removing the
@@ -107,7 +109,7 @@ let load = (~source, text) =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source, ~root=Exp, text)) {
   | None => fail(source ++ " did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   };
@@ -160,7 +162,11 @@ let splices_in_text = () => {
   let bare =
     String.sub(text, ~pos=0, ~len=i)
     ++ "let by_hand = ^pair((a = x"
-    ++ String.sub(text, ~pos=i + String.length(from), ~len=String.length(text) - i - String.length(from));
+    ++ String.sub(
+         text,
+         ~pos=i + String.length(from),
+         ~len=String.length(text) - i - String.length(from),
+       );
   check(
     bool,
     "a = x, without parens, is an error",
@@ -239,16 +245,17 @@ let kids_emotion = () => {
           switch (of_list(attrs)) {
           | Some(xs) =>
             List.exists(xs, ~f=a =>
-                switch (of_constructor_raw(strip_wrappers(a))) {
-                | Some(("Create", nv)) =>
-                  switch (of_tuple(strip_wrappers(nv))) {
-                  | Some([n, v]) =>
-                    of_string(strip_wrappers(n)) == Some(attr)
-                    && of_string(strip_wrappers(v)) == Some("1")
-                  | _ => false
-                  }
+              switch (of_constructor_raw(strip_wrappers(a))) {
+              | Some(("Create", nv)) =>
+                switch (of_tuple(strip_wrappers(nv))) {
+                | Some([n, v]) =>
+                  of_string(strip_wrappers(n)) == Some(attr)
+                  && of_string(strip_wrappers(v)) == Some("1")
                 | _ => false
-                })
+                }
+              | _ => false
+              }
+            )
           | None => false
           }
         );
@@ -296,7 +303,7 @@ let lockable_cell = () => {
   let v = Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst;
   let reading =
     switch (DHExp.strip_ascriptions(v).term) {
-    | Ap(_, {term: Constructor(name, _), _}, arg) =>
+    | Ap(_, { term: Constructor(name, _), _ }, arg) =>
       switch (DHExp.strip_ascriptions(arg).term) {
       | Atom(Int(n)) => Some((name, Bigint.to_int_exn(n)))
       | _ => None
@@ -357,7 +364,8 @@ let tests = (
          > ParsedCorpus.long_text
            ? `Slow : `Quick,
          check_slide(f),
-       ))
+       )
+     )
   |> List.append([
        test_case("Splices in Text", `Quick, splices_in_text),
        test_case("Emotion (Kids' Choice)", `Quick, kids_emotion),

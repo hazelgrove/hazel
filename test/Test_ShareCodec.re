@@ -10,7 +10,7 @@ let elab = text =>
   switch (Haz3lcore.PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
   | None => fail("did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     snd(
       Statics.mk(
@@ -31,13 +31,17 @@ let send = (v: Exp.t): (int, Exp.t) => {
 };
 
 let program = n =>
-  String.concat(~sep="", List.init(n, ~f=i =>
+  String.concat(
+    ~sep="",
+    List.init(n, ~f=i =>
       Printf.sprintf(
         "let f%d = fun x -> (x + %d, [x, x * 2, x * 3], \"s%d\") in\n",
         i,
         i,
         i,
-      )))
+      )
+    ),
+  )
   ++ "f1(7)";
 
 /* the same program with one literal changed, ids kept (as an edit does) */

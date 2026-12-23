@@ -1,17 +1,17 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cost_output = {
     cost_model: string,
     cost_input_tokens: int,
     cost_output_tokens: int,
     cost_estimated_usd: option(float),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type credits_output = {
     credits_used: float,
     credits_total: float,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type usage_output = {
     usage_label: option(string),
     usage_is_free_tier: bool,
@@ -22,14 +22,14 @@ module Model: {
     usage_limit: option(float),
     usage_remaining: option(float),
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_entry = {
     help_name: string,
     help_description: string,
   };
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type help_output = {help_entries: list(help_entry)};
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type slash_command_payload =
     | CostOutput(cost_output)
     | CreditsOutput(credits_output)
@@ -38,7 +38,7 @@ module Model: {
     | HelpOutput(help_output)
     | Notice(string)
     | SlashError(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type system_kind =
     | ApiFailure
     | DeveloperNotes
@@ -48,13 +48,13 @@ module Model: {
     | ResponseCancelled
     | SlashCommandOutput(slash_command_payload)
     | CompactionSummary(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type role =
     | Agent(option(Util.OpenRouter.Reply.Model.usage))
     | ToolResult(Haz3lcore.AgentToolResult.tool_result)
     | User
     | System(system_kind);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Haz3lcore.Id.t,
     content: string,
@@ -112,7 +112,7 @@ module Utils: {
   let json_of_message: Model.t => Util.API.Json.t;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetToolResultExpanded(bool);
   let update: (action, Model.t) => Model.t;

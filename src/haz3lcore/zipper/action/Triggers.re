@@ -119,7 +119,7 @@ let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Tile({children: [syntax], _} as parens), Tile(nt), ...rest]
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(is_refractor_trigger, nt) =>
@@ -139,7 +139,7 @@ let expand_projector = (z: t): option(t) => {
        )
     |> Option.some;
 
-  | [Tile({children: [syntax], _} as parens), Tile(nt), ...rest]
+  | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
@@ -211,7 +211,7 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({content: Whitespace(w), _}), Tile(lt), ..._]
+  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
@@ -235,7 +235,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
     let seg = exp_to_seg(model);
     let seg =
       switch (model) {
-      | {term: Tuple(_), _} => Segment.unparenthesize(seg)
+      | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));
@@ -278,11 +278,13 @@ let insert = (~ci: option(Language.Info.t), z: t): t => {
 /* These are just alternate conditional deletion logic. */
 let destruct = (z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.last) {
-  | Some(Projector({syntax, kind, _})) =>
+  | Some(Projector({ syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
-      | (Livelit, [Tile({children: [[name, ..._]], _}), ..._]) => [name]
+      | (Livelit, [Tile({ children: [[name, ..._]], _ }), ..._]) => [
+          name,
+        ]
       /* Dissolve splices back into their contents (as the right-click
        * remove path does): bare Splice pieces must not leak into the
        * main editor, where they render zero-width. */

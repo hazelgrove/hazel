@@ -27,20 +27,19 @@ let typ_infos = (src: string): list(Info.typ) =>
         Builtins.ctx_init(Some(Operators.default_mode)),
         MakeTerm.go(seg).term,
       );
-    Id.Map.fold(
-      map,
-      ~init=[],
-      ~f=(~key as _, ~data as (info: Info.t), acc) =>
-        switch (info) {
-        | InfoTyp(t) => [t, ...acc]
-        | _ => acc
-        },
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp(t) => [t, ...acc]
+      | _ => acc
+      }
     );
   };
 
 let var_info = (src, name) =>
   switch (
-    List.find(typ_infos(src), ~f=(t: Info.typ) => t.user_term.term == Var(TyVar.of_written(name)))
+    List.find(typ_infos(src), ~f=(t: Info.typ) =>
+      t.user_term.term == Var(TyVar.of_written(name))
+    )
   ) {
   | Some(t) => t
   | None => fail("no type " ++ name ++ " in " ++ src)
@@ -70,7 +69,11 @@ let tests = (
           bool,
           "Html is not found as a type",
           true,
-          List.mem(t.marks, Mark.TypFreeTypeVariable("Html"), ~equal=Poly.equal),
+          List.mem(
+            t.marks,
+            Mark.TypFreeTypeVariable("Html"),
+            ~equal=Poly.equal,
+          ),
         );
         check(
           hint,
@@ -108,7 +111,10 @@ let tests = (
         let t = var_info("type X = Html.T in 1", "Html");
         let path =
           Typ.temp(
-            ProdProjection(Typ.temp(Var(TyVar.of_written("Html"))), Typ.temp(Label("T"))),
+            ProdProjection(
+              Typ.temp(Var(TyVar.of_written("Html"))),
+              Typ.temp(Label("T")),
+            ),
           );
         check(
           bool,

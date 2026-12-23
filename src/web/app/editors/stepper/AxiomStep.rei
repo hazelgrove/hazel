@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   name: string,
   at_idx: int,
@@ -7,7 +7,7 @@ type model'('stepper) = {
   equality: string,
   next_exp: Util.Calc.saved(Language.Exp.t),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   name: string,
   at_idx: int,
@@ -15,22 +15,22 @@ type persistent'('stepper) = {
   direction: Util.Direction.t,
   equality: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   |;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   |;
 module F:
   (Stepper: StepInterface.STEPPER) =>
    {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type model = model'(Stepper.model);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type persistent = persistent'(Stepper.persistent);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type action = action'(Stepper.action);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type focus = focus'(Stepper.focus);
     let persist: model => persistent;
     let unpersist: persistent => model;

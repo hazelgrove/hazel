@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
@@ -7,20 +7,20 @@ type projection =
   | ConstructorArg(string)
   | TupleLabel(option(string))
   | Ascribed(Typ.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
   | Dirty;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance = {
   source: Util.Id.t,
   path: list(projection),
   flag,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
   prev_reuse_map: reuse_map,
@@ -28,17 +28,17 @@ type entry('state) = {
   value: DHExp.t,
   state: 'state,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
   steps: int,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type current('state) = {
   id: Util.Id.t,
   state: 'state,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type outbox('state) = {
   completed: t('state),
   current: option(current('state)),

@@ -1,17 +1,17 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ancestors = list(Util.Id.t);
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type error =
   | BadToken(string)
   | MultiHole
   | FreeVar
   | VarNoJoin(DrvSort.t, Typ.t)
   | NoJoin(DrvSort.t, list(DrvSort.t));
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type status =
   | NotInHole
   | InHole(error);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   term: Drv.Any.t,
   cls: Cls.t,

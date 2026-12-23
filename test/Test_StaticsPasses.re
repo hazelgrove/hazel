@@ -99,8 +99,10 @@ let corpus = (): list((string, string)) => {
     Stdlib.Sys.file_exists("hazel-programs")
       ? "hazel-programs" : "../hazel-programs";
   find(root)
-  |> List.sort(~compare=compare)
-  |> List.filter_map(~f=path => Option.map(read(path), ~f=src => (path, src)));
+  |> List.sort(~compare)
+  |> List.filter_map(~f=path =>
+       Option.map(read(path), ~f=src => (path, src))
+     );
 };
 
 /* KNOWN MULTIPLIERS: each alone, and two nested. */
@@ -237,7 +239,9 @@ let budgets = [
 let max_ratio = 2.5;
 
 let budget_of = (path: string): int =>
-  switch (List.Assoc.find(budgets, ~equal=Poly.equal, Filename.basename(path))) {
+  switch (
+    List.Assoc.find(budgets, ~equal=Poly.equal, Filename.basename(path))
+  ) {
   | Some(n) => n
   | None => default_most
   };
@@ -247,35 +251,36 @@ let corpus_case = () => {
   check(bool, "the corpus was found", true, List.length(programs) > 100);
   let over =
     List.filter_map(programs, ~f=((path, src)) =>
-        switch (term_of_text(src)) {
-        | None => Some(path ++ ": did not parse")
-        | Some(term) =>
-          let p = passes(term);
-          let ratio =
-            float_of_int(p.total) /. float_of_int(max(p.expressions, 1));
-          let budget = budget_of(path);
-          if (p.most > budget) {
-            Some(
-              Printf.sprintf(
-                "%s: an expression analyzed %dx, budget %dx",
-                path,
-                p.most,
-                budget,
-              ),
-            );
-          } else if (ratio > max_ratio) {
-            Some(
-              Printf.sprintf(
-                "%s: %.2f analyses per expression, budget %.2f",
-                path,
-                ratio,
-                max_ratio,
-              ),
-            );
-          } else {
-            None;
-          };
-        });
+      switch (term_of_text(src)) {
+      | None => Some(path ++ ": did not parse")
+      | Some(term) =>
+        let p = passes(term);
+        let ratio =
+          float_of_int(p.total) /. float_of_int(max(p.expressions, 1));
+        let budget = budget_of(path);
+        if (p.most > budget) {
+          Some(
+            Printf.sprintf(
+              "%s: an expression analyzed %dx, budget %dx",
+              path,
+              p.most,
+              budget,
+            ),
+          );
+        } else if (ratio > max_ratio) {
+          Some(
+            Printf.sprintf(
+              "%s: %.2f analyses per expression, budget %.2f",
+              path,
+              ratio,
+              max_ratio,
+            ),
+          );
+        } else {
+          None;
+        };
+      }
+    );
   check(
     list(string),
     "over budget (see `hazel analyze --count-passes` for the lines)",

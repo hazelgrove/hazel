@@ -1,7 +1,7 @@
 open Util;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   term: Exp.t,
   elaborated: Exp.t,
@@ -94,22 +94,22 @@ let compute_targets =
            its refs would capture the whole livelit record per sample.
            Also target the model argument, for the commit path. */
         | Some({
-            user_term: {term: Projector({kind: Livelit, _}, inner), _},
+            user_term: { term: Projector({ kind: Livelit, _ }, inner), _ },
             _,
           }) =>
           let model =
             switch (livelit_model(inner)) {
-            | Some(model_id) => [(model_id, {Sample.refs: []})]
+            | Some(model_id) => [(model_id, { Sample.refs: [] })]
             | None => []
             };
-          [(id, {Sample.refs: []}), ...model];
-        | Some(_) when ambient(id) => [(id, {refs: []})]
-        | Some(_) => [(id, {refs: Statics.Map.refs_in(info_map, id)})]
+          [(id, { Sample.refs: [] }), ...model];
+        | Some(_) when ambient(id) => [(id, { refs: [] })]
+        | Some(_) => [(id, { refs: Statics.Map.refs_in(info_map, id) })]
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => [(id, {refs: []})]
-          | Some(_) => [(id, {refs: Statics.Map.bound_in(info_map, id)})]
-          | None => [(id, {refs: []})]
+          | Some(_) when ambient(id) => [(id, { refs: [] })]
+          | Some(_) => [(id, { refs: Statics.Map.bound_in(info_map, id) })]
+          | None => [(id, { refs: [] })]
           }
         };
       List.fold(entries, ~init=acc, ~f=(acc, (id, spec)) =>

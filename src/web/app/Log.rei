@@ -4,11 +4,11 @@ module DB: {
   let clear_and: (unit => unit) => unit;
 };
 module Entry: {
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type timestamp = float;
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type t = (timestamp, Page.Update.t);
-  [@deriving (show({with_path: false}), yojson, sexp)]
+  [@deriving (show({ with_path: false }), yojson, sexp)]
   type s = list(t);
   let mk: Page.Update.t => t;
   let save: t => unit;

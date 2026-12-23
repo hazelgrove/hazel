@@ -1,27 +1,27 @@
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type dir =
   | KeyUp
   | KeyDown;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type key =
   | D(string)
   | U(string);
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type sys =
   | Mac
   | PC;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type held =
   | Down
   | Up;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
   code: string,

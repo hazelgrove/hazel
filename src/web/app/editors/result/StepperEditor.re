@@ -5,7 +5,7 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     // Updated
     editor: CodeSelectable.Model.t,
@@ -17,12 +17,12 @@ module Model = {
 };
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Update.t;
 };
 
 module Selection = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeSelectable.Selection.t;
 
   let get_cursor_info = CodeSelectable.Selection.get_cursor_info;

@@ -587,11 +587,11 @@ let chat_messages_scroll_stamp =
     ~f=
       (chunk: ChunkedUIChat.Model.chunk) =>
         switch (chunk) {
-        | UserMessage({content, origin_id}) =>
+        | UserMessage({ content, origin_id }) =>
           mix(1);
           mix(String.length(content));
           mix(Hashtbl.hash(origin_id));
-        | AgentResponseChunk({content, agent_reasoning, tool_results}) =>
+        | AgentResponseChunk({ content, agent_reasoning, tool_results }) =>
           mix(2);
           List.iter(
             ~f=
@@ -622,7 +622,7 @@ let chat_messages_scroll_stamp =
               },
             tool_results,
           );
-        | CompactionNotice({method, content}) =>
+        | CompactionNotice({ method, content }) =>
           mix(6);
           mix(String.length(method));
           mix(String.length(content));
@@ -1589,7 +1589,7 @@ let view =
               ToolCallSummary.of_tool_call(tool_result.tool_call);
             let signifier_node =
               switch (summary_opt) {
-              | Some({signifier: Some(s), _}) =>
+              | Some({ signifier: Some(s), _ }) =>
                 span_c("tool-call-signifier", [text(s)])
               | _ => Node.none
               };
@@ -1720,7 +1720,7 @@ let view =
           div_c("agent-message-wrapper", linear_display @ edit_summary_nodes),
         ],
       );
-    | ChunkedUIChat.Model.CompactionNotice({method, content}) =>
+    | ChunkedUIChat.Model.CompactionNotice({ method, content }) =>
       div(
         ~attrs=[clss(["message-container", "compaction-notice-container"])],
         [

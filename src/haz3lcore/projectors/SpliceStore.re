@@ -194,7 +194,7 @@ let declared_types = (model: TermBase.Exp.t): list((string, TermBase.Typ.t)) => 
           switch (e.term) {
           | Asc(inner, t) =>
             switch (strip(inner)) {
-            | {term: Splice(_), _} as sp =>
+            | { term: Splice(_), _ } as sp =>
               found := [(Id.to_string(IdTagged.rep_id(sp)), t), ...found^];
               e;
             | _ => continue(e)
@@ -235,9 +235,13 @@ let write_model =
      loaded with. set_splice keeps the type of the splice it rewrites. */
   let type_of = id =>
     switch (
-      List.find_map(effects, ~f=fun
-        | Declare(i, t) when String.equal(i, id) => Some(t)
-        | _ => None)
+      List.find_map(
+        effects,
+        ~f=
+          fun
+          | Declare(i, t) when String.equal(i, id) => Some(t)
+          | _ => None,
+      )
     ) {
     | Some(t) => Some(t)
     | None => List.Assoc.find(declared, ~equal=String.equal, id)
@@ -248,20 +252,30 @@ let write_model =
     | None => mk_splice(id, code)
     };
   let set_code = id =>
-    List.find_map(List.rev(effects), ~f=fun
-      | Set(i, code) when String.equal(i, id) => Some(code)
-      | _ => None);
+    List.find_map(
+      List.rev(effects),
+      ~f=
+        fun
+        | Set(i, code) when String.equal(i, id) => Some(code)
+        | _ => None,
+    );
   let new_code = id =>
-    List.find_map(effects, ~f=fun
-      | New(i, code) when String.equal(i, id) => Some(code)
-      | _ => None);
+    List.find_map(
+      effects,
+      ~f=
+        fun
+        | New(i, code) when String.equal(i, id) => Some(code)
+        | _ => None,
+    );
   let splice_for = (id: string): option(TermBase.Exp.t) =>
     switch (set_code(id), new_code(id)) {
     | (Some(code), _) => Some(mk(~typed_as=id, Id.mk(), code))
     | (None, Some(code)) =>
       Option.map(Id.of_string(id), ~f=i => mk(~typed_as=id, i, code))
     | (None, None) when List.mem(existing, id, ~equal=String.equal) =>
-      Option.map(Id.of_string(id), ~f=i => mk(~typed_as=id, i, Exp.empty_hole()))
+      Option.map(Id.of_string(id), ~f=i =>
+        mk(~typed_as=id, i, Exp.empty_hole())
+      )
     | (None, None) =>
       print_endline("SpliceStore: a ref to no splice of this use: " ++ id);
       None;
@@ -269,10 +283,11 @@ let write_model =
   let pair_ref = (fields: list(TermBase.Exp.t)): option(DHExp.t) => {
     let named = n =>
       List.find_map(fields, ~f=f =>
-          switch (Language.Exp.match_tup_label(f)) {
-          | Some((l, v)) when String.equal(l, n) => Some(v)
-          | _ => None
-          });
+        switch (Language.Exp.match_tup_label(f)) {
+        | Some((l, v)) when String.equal(l, n) => Some(v)
+        | _ => None
+        }
+      );
     switch (List.length(fields), named("ref"), named("value")) {
     | (2, Some(r), Some(_)) => Some(r)
     | _ => None

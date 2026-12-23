@@ -41,11 +41,12 @@ let slide_ctx = (file: string): Ctx.t => {
 let typ_of = (ctx: Ctx.t, name: string): Typ.t =>
   switch (
     List.find_map(ctx.entries, ~f=(e: Ctx.entry) =>
-        switch (e) {
-        | VarEntry({name: n, typ, _})
-        | ConstructorEntry({name: n, typ, _}) when n == name => Some(typ)
-        | _ => None
-        })
+      switch (e) {
+      | VarEntry({ name: n, typ, _ })
+      | ConstructorEntry({ name: n, typ, _ }) when n == name => Some(typ)
+      | _ => None
+      }
+    )
   ) {
   | Some(t) => t
   | None => fail(name ++ " is not in the context")
@@ -62,17 +63,17 @@ let contains = (hay: string, needle: string): bool => {
 
 let name_of = (e: Ctx.entry): string =>
   switch (e) {
-  | VarEntry({name, _})
-  | ConstructorEntry({name, _}) => name
-  | TVarEntry({name, _}) => TyVar.written(name)
-  | LivelitEntry({name, _}) => "^" ++ name
+  | VarEntry({ name, _ })
+  | ConstructorEntry({ name, _ }) => name
+  | TVarEntry({ name, _ }) => TyVar.written(name)
+  | LivelitEntry({ name, _ }) => "^" ++ name
   };
 
 let typ_of_entry = (e: Ctx.entry): option(Typ.t) =>
   switch (e) {
-  | VarEntry({typ, _})
-  | ConstructorEntry({typ, _}) => Some(typ)
-  | LivelitEntry({expansion_t, _}) => Some(expansion_t)
+  | VarEntry({ typ, _ })
+  | ConstructorEntry({ typ, _ }) => Some(typ)
+  | LivelitEntry({ expansion_t, _ }) => Some(expansion_t)
   | TVarEntry(_) => None
   };
 
@@ -111,16 +112,17 @@ let tests = (
       () => {
         let ctx = slide_ctx("polygons.hz");
         List.iter(ctx.entries, ~f=(e: Ctx.entry) =>
-            switch (typ_of_entry(e)) {
-            | Some(t) =>
-              check(
-                bool,
-                name_of(e) ++ " fits",
-                true,
-                CI.typ_within(CI.typ_budget, t),
-              )
-            | None => ()
-            });
+          switch (typ_of_entry(e)) {
+          | Some(t) =>
+            check(
+              bool,
+              name_of(e) ++ " fits",
+              true,
+              CI.typ_within(CI.typ_budget, t),
+            )
+          | None => ()
+          }
+        );
       },
     ),
   ],

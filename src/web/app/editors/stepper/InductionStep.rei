@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   scrut: CodeEditable.Model.t,
   cases: list(InductionCase.model'('stepper)),
@@ -11,18 +11,18 @@ type model'('stepper) = {
   is_exhaustive: Util.Calc.saved(bool),
   validity: Util.Calc.saved(option(bool)),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   scrut: CodeEditable.Model.persistent,
   cases: list(InductionCase.persistent'('stepper)),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   | ScrutUpdate(CodeEditable.Update.t)
   | CaseUpdate(int, InductionCase.action'('step))
   | AddCase
   | RemoveCase(int);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   | Scrut(CodeEditable.Selection.t)
   | Case(int, InductionCase.focus'('step));
@@ -30,13 +30,13 @@ let init: (~exp: Language.Exp.t=?, unit) => model'('a);
 module F:
   (Stepper: StepInterface.STEPPER) =>
    {
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type model = model'(Stepper.model);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type persistent = persistent'(Stepper.persistent);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type action = action'(Stepper.action);
-    [@deriving (show({with_path: false}), sexp, yojson)]
+    [@deriving (show({ with_path: false }), sexp, yojson)]
     type focus = focus'(Stepper.focus);
     let persist: model => persistent;
     let unpersist: persistent => model;

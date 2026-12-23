@@ -23,11 +23,11 @@ let run_test = (msg, expected_text, program) =>
 
 let has_mark = (pred: Mark.t => bool, m: Statics.Map.t): bool =>
   Id.Map.exists(m, ~f=info =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, _}) => List.exists(marks, ~f=pred)
-      | _ => false
-      }
-    );
+    switch ((info: Info.t)) {
+    | InfoExp({ marks, _ }) => List.exists(marks, ~f=pred)
+    | _ => false
+    }
+  );
 
 /* Eager definition-site checking is the requirement (Cyrus, 2026-09-23),
    and it is what these assert. What changed with `expand` becoming a sum is
@@ -353,15 +353,12 @@ let expand = Functional(fun m -> m.n)
 let init_makes_splices_typechecks = () => {
   let (m, _) = statics("let ^c = " ++ spliced_def ++ " in 1");
   let marks =
-    Id.Map.fold(
-      m,
-      ~init=[],
-      ~f=(~key as _, ~data as info, acc) =>
-        switch ((info: Info.t)) {
-        | InfoExp({marks, _}) when marks != [] =>
-          acc @ List.map(marks, ~f=Mark.show)
-        | _ => acc
-        },
+    Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch ((info: Info.t)) {
+      | InfoExp({ marks, _ }) when marks != [] =>
+        acc @ List.map(marks, ~f=Mark.show)
+      | _ => acc
+      }
     );
   check(list(string), "Figure 3's shape typechecks", [], marks);
 };
@@ -374,9 +371,13 @@ let init_makes_splices = () => {
   | Error(e) => fail("init did not run: " ++ e)
   | Ok((model, effects)) =>
     let news =
-      List.filter_map(effects, ~f=fun
-        | Haz3lcore.SpliceStore.New(id, _) => Some(id)
-        | _ => None);
+      List.filter_map(
+        effects,
+        ~f=
+          fun
+          | Haz3lcore.SpliceStore.New(id, _) => Some(id)
+          | _ => None,
+      );
     check(int, "one splice made", 1, List.length(news));
     let written =
       Haz3lcore.SpliceStore.write_model(~effects, ~existing=[], model);
@@ -398,10 +399,14 @@ let splice_lifts = () => {
     | Ok((_, effects)) =>
       /* new_splice also declares its type; the code is in New or Set. */
       switch (
-        List.filter_map(effects, ~f=fun
-          | Haz3lcore.SpliceStore.New(_, code)
-          | Haz3lcore.SpliceStore.Set(_, code) => Some(code)
-          | Haz3lcore.SpliceStore.Declare(_) => None)
+        List.filter_map(
+          effects,
+          ~f=
+            fun
+            | Haz3lcore.SpliceStore.New(_, code)
+            | Haz3lcore.SpliceStore.Set(_, code) => Some(code)
+            | Haz3lcore.SpliceStore.Declare(_) => None,
+        )
       ) {
       | [code] => code.term
       | _ => fail(cmd ++ ": expected one splice effect")
@@ -488,7 +493,9 @@ let splice_takes_quoted_code = () => {
       bool,
       "no id shared with the quotation",
       false,
-      List.exists(ids_of(code), ~f=id => List.mem(ids_of(body), id, ~equal=Poly.equal)),
+      List.exists(ids_of(code), ~f=id =>
+        List.mem(ids_of(body), id, ~equal=Poly.equal)
+      ),
     )
   };
   check(
@@ -531,15 +538,12 @@ let expand = Macro(fun m : Model -> (quote fun x -> x end, [m.r]))
   let program = "let ^q = " ++ def ++ " in ^q(" ++ model_text ++ ")";
   let (m_, elab) = statics(program);
   let marks =
-    Id.Map.fold(
-      m_,
-      ~init=[],
-      ~f=(~key as _, ~data as info, acc) =>
-        switch ((info: Info.t)) {
-        | InfoExp({marks, _}) when marks != [] =>
-          acc @ List.map(marks, ~f=Mark.show)
-        | _ => acc
-        },
+    Id.Map.fold(m_, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch ((info: Info.t)) {
+      | InfoExp({ marks, _ }) when marks != [] =>
+        acc @ List.map(marks, ~f=Mark.show)
+      | _ => acc
+      }
     );
   check(
     list(string),
@@ -564,7 +568,7 @@ let expand = Macro(fun m : Model -> (quote fun x -> x end, [m.r]))
       };
     let field =
       switch (strip(model).term) {
-      | Tuple([{term: TupLabel(_, v), _}])
+      | Tuple([{ term: TupLabel(_, v), _ }])
       | TupLabel(_, v) => strip(v)
       | _ => fail("not the model: " ++ model_text)
       };
@@ -580,14 +584,11 @@ let expand = Macro(fun m : Model -> (quote fun x -> x end, [m.r]))
 /* The printed marks of a statics map, as the editor would show them.
    (Test_ExpansionErrors has the same helper, but depends on this file.) */
 let error_messages = (m: Statics.Map.t): list(string) =>
-  Id.Map.fold(
-    m,
-    ~init=[],
-    ~f=(~key as _, ~data as info, acc) =>
-      switch (Info.marks_of(info)) {
-      | [] => acc
-      | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
-      },
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    switch (Info.marks_of(info)) {
+    | [] => acc
+    | marks => [Haz3lcore.ErrorPrint.string_of_marks(info, marks), ...acc]
+    }
   )
   |> List.dedup_and_sort(~compare=String.compare);
 
@@ -605,9 +606,13 @@ let splice_types_are_kept = () => {
       bool,
       "new_splice declares Int",
       true,
-      List.exists(effects, ~f=fun
-        | Haz3lcore.SpliceStore.Declare(_, {term: Atom(Int), _}) => true
-        | _ => false),
+      List.exists(
+        effects,
+        ~f=
+          fun
+          | Haz3lcore.SpliceStore.Declare(_, { term: Atom(Int), _ }) => true
+          | _ => false,
+      ),
     )
   };
   /* 2. The write-back puts it in the text. */
@@ -645,11 +650,12 @@ let splice_types_are_kept = () => {
       | Some(seg') =>
         let rec contents = (seg: Haz3lcore.Base.segment) =>
           List.concat_map(seg, ~f=(p: Haz3lcore.Base.piece) =>
-              switch (p) {
-              | Splice(sp) => [EditingPrelude.print_seg(sp.content)]
-              | Tile(t) => List.concat_map(t.children, ~f=contents)
-              | _ => []
-              });
+            switch (p) {
+            | Splice(sp) => [EditingPrelude.print_seg(sp.content)]
+            | Tile(t) => List.concat_map(t.children, ~f=contents)
+            | _ => []
+            }
+          );
         (
           contents(seg'),
           Haz3lcore.LivelitProj.splice_marked_fields(seg') == None,
@@ -706,7 +712,7 @@ let splice_types_are_kept = () => {
       let rec field = (e: Exp.t) =>
         switch (e.term) {
         | Parens(e) => field(e)
-        | Tuple([{term: TupLabel(_, v), _}, ..._]) => v
+        | Tuple([{ term: TupLabel(_, v), _ }, ..._]) => v
         | _ => fail("not the model: " ++ text)
         };
       let rec strip = (e: Exp.t) =>
@@ -719,7 +725,7 @@ let splice_types_are_kept = () => {
         "printed as " ++ text ++ ", it reads back as (10 * 3) : Int",
         true,
         switch (strip(field(back)).term) {
-        | Asc({term: Parens({term: BinOp(_), _}), _}, _) => true
+        | Asc({ term: Parens({ term: BinOp(_), _ }), _ }, _) => true
         | _ => false
         },
       );
@@ -785,7 +791,7 @@ let string_lift_survives_text = () => {
     let text =
       EditingPrelude.print_seg(Test_ExpToSegment.exp_to_segment(code));
     switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
-    | Some({term: Atom(String(back)), _}) =>
+    | Some({ term: Atom(String(back)), _ }) =>
       check(string, "printed as " ++ text ++ ", parsed back", v, back)
     | _ => fail("did not parse back to a string: " ++ text)
     };
@@ -842,12 +848,16 @@ let expand = Functional(fun m -> 0)
    changes nothing. */
 let rec count_splices = (seg: Haz3lcore.Base.segment): int =>
   List.fold_left(seg, ~init=0, ~f=(n, p: Haz3lcore.Base.piece) =>
-      switch (p) {
-      | Tile(t) =>
-        n + List.fold_left(t.children, ~init=0, ~f=(m, c) => m + count_splices(c))
-      | Splice(sp) => n + 1 + count_splices(sp.content)
-      | _ => n
-      });
+    switch (p) {
+    | Tile(t) =>
+      n
+      + List.fold_left(t.children, ~init=0, ~f=(m, c) =>
+          m + count_splices(c)
+        )
+    | Splice(sp) => n + 1 + count_splices(sp.content)
+    | _ => n
+    }
+  );
 
 let text_reload_rebuilds_splices = () => {
   let marked = text =>
@@ -876,7 +886,10 @@ let text_reload_rebuilds_splices = () => {
    `dune test`: try both rather than depend on the working directory. */
 let read_file = path => {
   let path =
-    List.find([path, Filename.concat("../../..", path)], ~f=Stdlib.Sys.file_exists)
+    List.find(
+      [path, Filename.concat("../../..", path)],
+      ~f=Stdlib.Sys.file_exists,
+    )
     |> Option.value(~default=path);
   let s = In_channel.read_all(path);
   s;
@@ -889,7 +902,8 @@ let row_view_of = (path, ()) => {
     let rec find = i =>
       if (i + String.length(marker) > String.length(slide)) {
         fail("no end of the ^cells definition");
-      } else if (String.sub(slide, ~pos=i, ~len=String.length(marker)) == marker) {
+      } else if (String.sub(slide, ~pos=i, ~len=String.length(marker))
+                 == marker) {
         i + String.length(marker);
       } else {
         find(i + 1);
@@ -902,15 +916,12 @@ let row_view_of = (path, ()) => {
     ++ "SpliceRef((\"b\", 2)), SpliceRef((\"c\", ?))]))";
   let (m, _) = statics(program);
   let marks =
-    Id.Map.fold(
-      m,
-      ~init=[],
-      ~f=(~key as _, ~data as info, acc) =>
-        switch ((info: Info.t)) {
-        | InfoExp({marks, _}) when marks != [] =>
-          acc @ List.map(marks, ~f=Mark.show)
-        | _ => acc
-        },
+    Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch ((info: Info.t)) {
+      | InfoExp({ marks, _ }) when marks != [] =>
+        acc @ List.map(marks, ~f=Mark.show)
+      | _ => acc
+      }
     );
   check(list(string), path ++ ": typechecks", [], marks);
   let v = run(program);
@@ -927,7 +938,11 @@ let row_view_of = (path, ()) => {
       "view did not run: "
       ++ e
       ++ "\n  evaluated to: "
-      ++ String.sub(Exp.show(v), ~pos=0, ~len=min(1500, String.length(Exp.show(v)))),
+      ++ String.sub(
+           Exp.show(v),
+           ~pos=0,
+           ~len=min(1500, String.length(Exp.show(v))),
+         ),
     )
   };
 };
@@ -959,13 +974,17 @@ let expand = Functional(fun m -> (r = 0, g = 0, b = 0, a = 0))
   | Error(e) => fail("init did not run: " ++ e)
   | Ok((model, effects)) =>
     let codes =
-      List.filter_map(effects, ~f=fun
-        | Haz3lcore.SpliceStore.New(_, code) =>
-          switch (code.term) {
-          | Atom(Int(n)) => Bigint.to_int(n)
-          | _ => None
-          }
-        | _ => None);
+      List.filter_map(
+        effects,
+        ~f=
+          fun
+          | Haz3lcore.SpliceStore.New(_, code) =>
+            switch (code.term) {
+            | Atom(Int(n)) => Bigint.to_int(n)
+            | _ => None
+            }
+          | _ => None,
+      );
     check(list(int), "four splices, 0 0 0 100", [0, 0, 0, 100], codes);
     let written =
       Haz3lcore.SpliceStore.write_model(~effects, ~existing=[], model);
@@ -990,9 +1009,13 @@ let set_splice_rewrites = () => {
   | Error(e) => fail("update did not run: " ++ e)
   | Ok((model, effects)) =>
     let sets =
-      List.filter_map(effects, ~f=fun
-        | Haz3lcore.SpliceStore.Set(i, _) => Some(i)
-        | _ => None);
+      List.filter_map(
+        effects,
+        ~f=
+          fun
+          | Haz3lcore.SpliceStore.Set(i, _) => Some(i)
+          | _ => None,
+      );
     check(list(string), "one set, of that splice", [id], sets);
     let written =
       Haz3lcore.SpliceStore.write_model(~effects, ~existing=[id], model);
@@ -1036,8 +1059,12 @@ let bind_stays_in_its_monad = () => {
 /* Named, because the fixture has other unused binders (update's `a`). */
 let warns_unused = (name: string, m: Statics.Map.t): bool =>
   Id.Map.exists(m, ~f=info =>
-      List.mem(Info.warnings_of(info), Warning.Pat(UnusedVar(name)), ~equal=Poly.equal)
-    );
+    List.mem(
+      Info.warnings_of(info),
+      Warning.Pat(UnusedVar(name)),
+      ~equal=Poly.equal,
+    )
+  );
 
 /* A variable a do binds, and the body uses, is not unused. */
 let bind_vars_counted_used = () => {
@@ -1060,19 +1087,22 @@ let bind_vars_counted_used = () => {
    not: a bare `fun` builtin has no closure, so applying one was Indet,
    and every runner saw a stuck application instead of a command. */
 let splice_commands_evaluate = () =>
-  List.iter([
+  List.iter(
+    [
       ("new_splice((IntT, None))", "NewSplice"),
       ("set_splice((SpliceRef((\"s\", 7)), ?))", "SetSplice"),
       ("eval_splice(SpliceRef((\"s\", 7)))", "EvalSplice"),
       ("editor((SpliceRef((\"s\", 7)), FixedWidth(6)))", "Editor"),
       ("result_view((SpliceRef((\"s\", 7)), FixedWidth(6)))", "ResultView"),
-    ], ~f=((src, ctor)) =>
-      check(
-        option(string),
-        src,
-        Some(ctor),
-        Option.map(Haz3lcore.MvuShape.of_constructor_raw(run(src)), ~f=fst),
-      ));
+    ],
+    ~f=((src, ctor)) =>
+    check(
+      option(string),
+      src,
+      Some(ctor),
+      Option.map(Haz3lcore.MvuShape.of_constructor_raw(run(src)), ~f=fst),
+    )
+  );
 
 /* editor runs (Sec. 3.2.3): its answer is Html holding a Splice node for
    the ref, which HazelDOM resolves to the projector's own splice when it
@@ -1269,19 +1299,20 @@ let rewrite_follows_model = () => {
     );
   let shape = (e: Exp.t) =>
     switch (e.term) {
-    | Ap(_, {term: Constructor("SpliceRef", _), _}, _) => "ref"
+    | Ap(_, { term: Constructor("SpliceRef", _), _ }, _) => "ref"
     | Let(_, _, _) => "pair"
-    | Parens({term: Splice(_), _}) => "code"
+    | Parens({ term: Splice(_), _ }) => "code"
     | _ => "other"
     };
   let shapes =
     switch (out.term) {
     | Tuple(fs) =>
       List.map(fs, ~f=(f: Exp.t) =>
-          switch (f.term) {
-          | TupLabel(_, v) => shape(v)
-          | _ => "unlabeled"
-          })
+        switch (f.term) {
+        | TupLabel(_, v) => shape(v)
+        | _ => "unlabeled"
+        }
+      )
     | _ => []
     };
   check(list(string), "ref, pair, code", ["ref", "pair", "code"], shapes);
@@ -1569,10 +1600,11 @@ let expand = Functional(fun m -> m)
     switch (Haz3lcore.MvuShape.strip_wrappers(record).term) {
     | Module(items) =>
       List.fold_left(items, ~init=None, ~f=(acc, item: Mod.t) =>
-          switch (item.term) {
-          | ModVal(x, v) when x == label => Some(v)
-          | _ => acc
-          })
+        switch (item.term) {
+        | ModVal(x, v) when x == label => Some(v)
+        | _ => acc
+        }
+      )
     | _ => None
     };
   switch (member("view")) {
@@ -1688,12 +1720,13 @@ let view_probes_fire = () => {
         acc
         + List.length(
             List.filter(samples, ~f=(s: Sample.t) =>
-                switch (Haz3lcore.MvuShape.strip_wrappers(s.value).term) {
-                | Atom(Int(n)) =>
-                  Bigint.to_int(n) == Some(63)
-                  || Bigint.to_int(n) == Some(12)
-                | _ => false
-                }),
+              switch (Haz3lcore.MvuShape.strip_wrappers(s.value).term) {
+              | Atom(Int(n)) =>
+                Bigint.to_int(n) == Some(63)
+                || Bigint.to_int(n) == Some(12)
+              | _ => false
+              }
+            ),
           ),
       probes,
       0,
@@ -1705,25 +1738,21 @@ let projector_gets_html_sample = () => {
   let (mtr, _, probes) =
     probe_run(view_probe_def ++ "^^livelit(^dbl(21)) + 1");
   let html_samples =
-    Id.Map.fold(
-      mtr.projectors,
-      ~init=0,
-      ~f=(~key as id, ~data as _, acc) =>
-        acc
-        + (
-          switch (Sample.Map.lookup(id, probes)) {
-          | Some(samples) =>
-            List.length(
-              List.filter(samples, ~f=(s: Sample.t) =>
-                  Haz3lcore.MvuShape.is_html(
-                    run_view_sample(
-                      Haz3lcore.MvuShape.strip_wrappers(s.value),
-                    ),
-                  )),
-            )
-          | None => 0
-          }
-        ),
+    Id.Map.fold(mtr.projectors, ~init=0, ~f=(~key as id, ~data as _, acc) =>
+      acc
+      + (
+        switch (Sample.Map.lookup(id, probes)) {
+        | Some(samples) =>
+          List.length(
+            List.filter(samples, ~f=(s: Sample.t) =>
+              Haz3lcore.MvuShape.is_html(
+                run_view_sample(Haz3lcore.MvuShape.strip_wrappers(s.value)),
+              )
+            ),
+          )
+        | None => 0
+        }
+      )
     );
   check(int, "projector stream carries the live Html.T", 1, html_samples);
 };
@@ -1781,14 +1810,18 @@ let update_not_run_in_main = () => {
     probe_run(update_probe_def ++ "^^livelit(^dbl(12))");
   let count_12 = ids =>
     List.fold_left(ids, ~init=0, ~f=(acc, id) =>
-        acc
-        + List.length(
-            List.filter(Option.value(Sample.Map.lookup(id, probes), ~default=[]), ~f=(s: Sample.t) =>
-                switch (Haz3lcore.MvuShape.strip_wrappers(s.value).term) {
-                | Atom(Int(n)) => Bigint.to_int(n) == Some(12)
-                | _ => false
-                }),
-          ));
+      acc
+      + List.length(
+          List.filter(
+            Option.value(Sample.Map.lookup(id, probes), ~default=[]),
+            ~f=(s: Sample.t) =>
+            switch (Haz3lcore.MvuShape.strip_wrappers(s.value).term) {
+            | Atom(Int(n)) => Bigint.to_int(n) == Some(12)
+            | _ => false
+            }
+          ),
+        )
+    );
   check(
     int,
     "update's probe never fires in the main run",
@@ -1822,20 +1855,21 @@ let expand = Functional(fun m -> m)
 } in ^^livelit(^pk(5))",
     );
   let html =
-    Id.Map.fold(
-      mtr.projectors,
-      ~init=None,
-      ~f=(~key as id, ~data as _, acc) =>
-        switch (acc) {
-        | Some(_) => acc
-        | None =>
-          Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
-            List.find_map(samples, ~f=(s: Sample.t) => {
-                let v =
-                  run_view_sample(Haz3lcore.MvuShape.close_value(s.value));
-                Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
-              }))
-        },
+    Id.Map.fold(mtr.projectors, ~init=None, ~f=(~key as id, ~data as _, acc) =>
+      switch (acc) {
+      | Some(_) => acc
+      | None =>
+        Option.bind(Sample.Map.lookup(id, probes), ~f=samples =>
+          List.find_map(
+            samples,
+            ~f=(s: Sample.t) => {
+              let v =
+                run_view_sample(Haz3lcore.MvuShape.close_value(s.value));
+              Haz3lcore.MvuShape.is_html(v) ? Some(v) : None;
+            },
+          )
+        )
+      }
     );
   switch (html) {
   | None => fail("no Html.T sample recorded")
@@ -1871,18 +1905,19 @@ let expand = Functional(fun m -> m)
    check that the expansion actually has that type. */
 
 let expansion_mark = (m: Statics.Map.t): option(Mark.t) =>
-  Id.Map.fold(
-    m,
-    ~init=None,
-    ~f=(~key as _, ~data as info, acc) =>
-      switch (acc, info: Info.t) {
-      | (Some(_), _) => acc
-      | (None, InfoExp({marks, _})) =>
-        List.find(marks, ~f=fun
+  Id.Map.fold(m, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+    switch (acc, info: Info.t) {
+    | (Some(_), _) => acc
+    | (None, InfoExp({ marks, _ })) =>
+      List.find(
+        marks,
+        ~f=
+          fun
           | Mark.BadLivelitExpansion(_) => true
-          | _ => false)
-      | (None, _) => None
-      },
+          | _ => false,
+      )
+    | (None, _) => None
+    }
   );
 
 /* THE USE-SITE CHECK IS NOW VACUOUS FOR FUNCTIONAL LIVELITS, and these two
@@ -1938,20 +1973,21 @@ let expansion_mismatch_at_each_use = () => {
         ++ " in "
         ++ uses,
       );
-    Id.Map.fold(
-      m,
-      ~init=0,
-      ~f=(~key as _, ~data as info, acc) =>
-        switch ((info: Info.t)) {
-        | InfoExp({marks, _}) =>
-          acc
-          + List.length(
-              List.filter(marks, ~f=fun
+    Id.Map.fold(m, ~init=0, ~f=(~key as _, ~data as info, acc) =>
+      switch ((info: Info.t)) {
+      | InfoExp({ marks, _ }) =>
+        acc
+        + List.length(
+            List.filter(
+              marks,
+              ~f=
+                fun
                 | Mark.BadLivelitExpansion(_) => true
-                | _ => false),
-            )
-        | _ => acc
-        },
+                | _ => false,
+            ),
+          )
+      | _ => acc
+      }
     );
   };
   /* Was: one use marked, two uses marked twice over -- the per-use

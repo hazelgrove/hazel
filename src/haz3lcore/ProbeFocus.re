@@ -6,7 +6,7 @@ open Language;
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.sample_focus.pending_focus) {
   | None => z
-  | Some({probe_id, target_stack}) =>
+  | Some({ probe_id, target_stack }) =>
     switch (Dynamics.Map.lookup(probe_id, dynamics)) {
     | None => z
     | Some(samples) =>
@@ -86,8 +86,7 @@ let caret_nearest_ephemeral =
   | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
     Some(piece_id)
   | _ =>
-    let caret_pt =
-      Zipper.Caret.point(CachedSyntax.measured(syntax), z);
+    let caret_pt = Zipper.Caret.point(CachedSyntax.measured(syntax), z);
     Id.Map.to_alist(z.refractors.multis.ephemerals)
     |> List.find_map(~f=((id, _)) =>
          switch (

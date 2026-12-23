@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), yojson, eq)]
+[@deriving (show({ with_path: false }), yojson, eq)]
 type t =
   | Off
   | Caret

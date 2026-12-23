@@ -3,7 +3,7 @@ open Poly;
 
 include CaretBase;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 
 /* Refractor state extracted to Refractors.re - see state location docs there */
@@ -11,7 +11,7 @@ module Refractor = Refractors;
 
 // shards may appear in the selection or siblings; "missing" shards
 // (the derived missing-shard set) are those an incomplete tile still lacks
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,
@@ -84,14 +84,13 @@ let update_relatives = (f: Relatives.t => Relatives.t, z: t): t => {
   relatives: f(z.relatives),
 };
 
-let update_siblings: (Siblings.t => Siblings.t, t) => t =
-  f =>
-    update_relatives(rs =>
-      {
-        ...rs,
-        siblings: f(rs.siblings),
-      }
-    );
+let update_siblings: (Siblings.t => Siblings.t, t) => t = f =>
+  update_relatives(rs =>
+    {
+      ...rs,
+      siblings: f(rs.siblings),
+    }
+  );
 
 let put_siblings = (siblings, z: t): t => update_siblings(_ => siblings, z);
 
@@ -101,8 +100,8 @@ let parent = (z: t): option(Piece.t) =>
 let sibs_with_sel =
     (
       {
-        selection: {content, focus, _},
-        relatives: {siblings: (l_sibs, r_sibs), _},
+        selection: { content, focus, _ },
+        relatives: { siblings: (l_sibs, r_sibs), _ },
         _,
       }: t,
     )

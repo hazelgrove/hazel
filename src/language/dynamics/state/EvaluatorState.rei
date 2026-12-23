@@ -8,7 +8,7 @@ type t = {
   step_count: int,
   incr_eval,
 }
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 and incr_eval = IncrEval.t(t);
 type effect =
   | RecordTest(TestMap.instance_report)

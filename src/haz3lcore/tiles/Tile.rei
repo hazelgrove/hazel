@@ -2,7 +2,7 @@ include (module type of Base);
 exception Ambiguous_molds;
 exception Invalid_mold;
 exception Empty_tile;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 let label: t => Label.t;
 let mold: t => Mold.t;

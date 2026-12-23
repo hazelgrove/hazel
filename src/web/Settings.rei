@@ -1,12 +1,12 @@
 module CompletionDisplay: {
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Quiver
     | Flag
     | Hidden;
 };
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     captions: bool,
     secondary_icons: bool,
@@ -34,7 +34,7 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 };
 module Store: {
@@ -57,7 +57,7 @@ module Store: {
   let import: string => unit;
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type evaluation =
     | ShowRecord
     | ForceShowRecord
@@ -73,7 +73,7 @@ module Update: {
     | ShowSettings
     | ShowHiddenSteps
     | ProjectTables;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Captions
     | SecondaryIcons
@@ -109,5 +109,5 @@ module Update: {
     | InspectorExpanded;
   let update: (~action: t, ~settings: Model.t) => Updated.t(Model.t);
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

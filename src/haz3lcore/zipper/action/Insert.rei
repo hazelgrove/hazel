@@ -16,7 +16,7 @@ let replace_shard:
 let replace_shard_inplace:
   (Util.Direction.t, string, ZipperBase.t, ~root: Sort.t) =>
   option(ZipperBase.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Util.Direction.t, Token.t));
 let parens_edge_case: (string, Zipper.t) => bool;
 let preserve_grout_id: (string, Zipper.t) => (Util.Id.t, Zipper.t);

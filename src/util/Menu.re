@@ -26,17 +26,17 @@ open WebUtil;
  * State
  * ============================================================ */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type state = {
   selected_idx: int,
   path: list(string),
 };
 
 /* None = closed; Some({selected_idx, path}) = open. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = option(state);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | Toggle
   | Open
@@ -120,12 +120,12 @@ let rec items_at =
       List.find(
         ~f=
           fun
-          | Submenu({label, _}) => String.equal(label, name)
+          | Submenu({ label, _ }) => String.equal(label, name)
           | _ => false,
         items,
       );
     switch (child) {
-    | Some(Submenu({children, _})) => items_at(rest, children)
+    | Some(Submenu({ children, _ })) => items_at(rest, children)
     | _ => items
     };
   };
@@ -152,7 +152,7 @@ type visible_item('a) =
 
 let to_visible = (it: item('a)): visible_item('a) =>
   switch (it) {
-  | Action({label, decoration, tooltip, on_hover, enabled, action}) =>
+  | Action({ label, decoration, tooltip, on_hover, enabled, action }) =>
     VAction({
       label,
       decoration,
@@ -161,7 +161,7 @@ let to_visible = (it: item('a)): visible_item('a) =>
       enabled,
       action,
     })
-  | Submenu({label, tooltip, _}) =>
+  | Submenu({ label, tooltip, _ }) =>
     VSubmenu({
       label,
       tooltip,
@@ -182,7 +182,7 @@ let visible_items =
 let is_visible_selectable = (v: visible_item('a)): bool =>
   switch (v) {
   | VBack => true
-  | VAction({enabled, _}) => enabled
+  | VAction({ enabled, _ }) => enabled
   | VSubmenu(_) => true
   | VDivider => false
   };
@@ -357,7 +357,7 @@ let render =
                 "← Back",
               ),
             )
-          | VAction({label, decoration, tooltip, on_hover, enabled, action}) => (
+          | VAction({ label, decoration, tooltip, on_hover, enabled, action }) => (
               enabled ? sel_idx + 1 : sel_idx,
               row_view(
                 ~item_class,
@@ -373,7 +373,7 @@ let render =
                 label,
               ),
             )
-          | VSubmenu({label, tooltip, submenu_name}) => (
+          | VSubmenu({ label, tooltip, submenu_name }) => (
               sel_idx + 1,
               row_view(
                 ~item_class,
@@ -407,7 +407,7 @@ let handle_key =
     (~items: list(item('a)), key: Key.key, model: t): key_result('a) =>
   switch (model) {
   | None => Unhandled
-  | Some({selected_idx, path}) =>
+  | Some({ selected_idx, path }) =>
     let vs = visible_items(~items, model);
     let n = count_selectable_visible(vs);
     /* Use the clamped index for both selection lookup AND the next
@@ -422,7 +422,7 @@ let handle_key =
       n == 0 ? Unhandled : MenuUpdate(SetSelected(min(n - 1, idx + 1)))
     | Key.D("ArrowRight") =>
       switch (selected_item) {
-      | Some(VSubmenu({submenu_name, _})) =>
+      | Some(VSubmenu({ submenu_name, _ })) =>
         MenuUpdate(EnterSubmenu(submenu_name))
       | _ => Unhandled
       }
@@ -430,11 +430,11 @@ let handle_key =
       List.is_empty(path) ? Unhandled : MenuUpdate(BackSubmenu)
     | Key.D("Enter") =>
       switch (selected_item) {
-      | Some(VAction({enabled: true, action, _})) => RunAction(action)
-      | Some(VSubmenu({submenu_name, _})) =>
+      | Some(VAction({ enabled: true, action, _ })) => RunAction(action)
+      | Some(VSubmenu({ submenu_name, _ })) =>
         MenuUpdate(EnterSubmenu(submenu_name))
       | Some(VBack) => MenuUpdate(BackSubmenu)
-      | Some(VAction({enabled: false, _}))
+      | Some(VAction({ enabled: false, _ }))
       | Some(VDivider)
       | None => MenuUpdate(Close)
       }

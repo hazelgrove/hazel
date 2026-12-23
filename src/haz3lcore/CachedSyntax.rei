@@ -36,8 +36,7 @@ let mk:
   ) =>
   t;
 let splice_projector_list: Segment.t => list(Id.t);
-let mk_splice_map:
-  (Segment.t, ProjectorCore.Shape.Map.t) => Id.Map.t(splice);
+let mk_splice_map: (Segment.t, ProjectorCore.Shape.Map.t) => Id.Map.t(splice);
 let init: Zipper.t => t;
 let mark_old: t => t;
 let elaborated_phys_eq:

@@ -1,7 +1,7 @@
 open Util;
 
 /* FIXME: Make more obvious names. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type instance_report = {
   exp: DHExp.t,
   status: TestStatus.t,
@@ -10,22 +10,22 @@ type instance_report = {
 
 let get_status: instance_report => TestStatus.t = report => report.status;
 
-let joint_status: list(instance_report) => TestStatus.t =
-  reports => TestStatus.join_all(List.map(~f=get_status, reports));
+let joint_status: list(instance_report) => TestStatus.t = reports =>
+  TestStatus.join_all(List.map(~f=get_status, reports));
 
 let get_hint: instance_report => string = report => report.hint;
 
-let joint_hints: list(instance_report) => list(string) =
-  reports => List.map(~f=get_hint, reports);
+let joint_hints: list(instance_report) => list(string) = reports =>
+  List.map(~f=get_hint, reports);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type report = (Id.t, list(instance_report));
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = list(report);
 
-let hints: list(report) => list(string) =
-  reports => joint_hints(List.concat_map(~f=snd, reports));
+let hints: list(report) => list(string) = reports =>
+  joint_hints(List.concat_map(~f=snd, reports));
 
 let empty: t = [];
 

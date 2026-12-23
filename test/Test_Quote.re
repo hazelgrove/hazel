@@ -10,30 +10,28 @@ let statics = Test_UserLivelits.statics;
 let run = Test_UserLivelits.run;
 
 let free_marks = (m: Statics.Map.t): list(string) =>
-  Id.Map.fold(
-    m,
-    ~init=[],
-    ~f=(~key as _, ~data as info, acc) =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, _}) =>
-        List.filter_map(marks, ~f=fun
+  Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+    switch ((info: Info.t)) {
+    | InfoExp({ marks, _ }) =>
+      List.filter_map(
+        marks,
+        ~f=
+          fun
           | Mark.Free(x) => Some(x)
-          | _ => None)
-        @ acc
-      | _ => acc
-      },
+          | _ => None,
+      )
+      @ acc
+    | _ => acc
+    }
   )
-  |> List.dedup_and_sort(~compare=compare);
+  |> List.dedup_and_sort(~compare);
 
 let error_count = (m: Statics.Map.t): int =>
-  Id.Map.fold(
-    m,
-    ~init=0,
-    ~f=(~key as _, ~data as info, acc) =>
-      switch ((info: Info.t)) {
-      | InfoExp({marks, _}) => acc + List.length(marks)
-      | _ => acc
-      },
+  Id.Map.fold(m, ~init=0, ~f=(~key as _, ~data as info, acc) =>
+    switch ((info: Info.t)) {
+    | InfoExp({ marks, _ }) => acc + List.length(marks)
+    | _ => acc
+    }
   );
 
 /* The type the whole program synthesizes. */
@@ -42,7 +40,7 @@ let program_ty = (text: string): Typ.t => {
   let (m, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (Id.Map.find(m, Exp.rep_id(term))) {
-  | Some(InfoExp({syn_ty, _})) => syn_ty
+  | Some(InfoExp({ syn_ty, _ })) => syn_ty
   | _ => fail("no info for the program")
   };
 };
@@ -71,10 +69,11 @@ let tests = (
           "one tile",
           ["quote end"],
           List.filter_map(seg, ~f=(p: Piece.t) =>
-              switch (p) {
-              | Tile(t) => Some(String.concat(~sep=" ", Tile.label(t)))
-              | _ => None
-              }),
+            switch (p) {
+            | Tile(t) => Some(String.concat(~sep=" ", Tile.label(t)))
+            | _ => None
+            }
+          ),
         );
         check(
           string,
@@ -141,7 +140,7 @@ let tests = (
     ),
     test_case("it is a value: the body is not evaluated", `Quick, () =>
       switch (run("quote 1 + 2 end").term) {
-      | Quote({term: BinOp(_), _}) => ()
+      | Quote({ term: BinOp(_), _ }) => ()
       | _ => fail("quote 1 + 2 end did not evaluate to itself")
       }
     ),
@@ -164,10 +163,11 @@ let tests = (
           "a quote ... end tile, not a variable",
           true,
           List.exists(seg, ~f=(p: Piece.t) =>
-              switch (p) {
-              | Tile(t) => Tile.label(t) == ["quote", "end"]
-              | _ => false
-              }),
+            switch (p) {
+            | Tile(t) => Tile.label(t) == ["quote", "end"]
+            | _ => false
+            }
+          ),
         );
       },
     ),
@@ -224,16 +224,19 @@ let bad_expansion = (m: Statics.Map.t): bool =>
 /* The Color slide, loaded as the editor loads it, statics and all. */
 let slide = (file: string) => {
   let path =
-    List.find([
+    List.find(
+      [
         "hazel-programs/docs/livelits/" ++ file,
         "../../../hazel-programs/docs/livelits/" ++ file,
-      ], ~f=Stdlib.Sys.file_exists)
+      ],
+      ~f=Stdlib.Sys.file_exists,
+    )
     |> Option.value(~default="hazel-programs/docs/livelits/" ++ file);
   let text = In_channel.read_all(path);
   switch (PersistentZipper.parse_text(~source=file, ~root=Exp, text)) {
   | None => fail(file ++ " did not parse")
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   };
 };
@@ -323,7 +326,9 @@ let macro_tests = (
           list(list(string)),
           "one closure, over string_length",
           [["string_length"]],
-          List.map(envs^, ~f=env => List.map(Environment.to_list(env), ~f=fst)),
+          List.map(envs^, ~f=env =>
+            List.map(Environment.to_list(env), ~f=fst)
+          ),
         );
       },
     ),
@@ -363,17 +368,14 @@ let macro_tests = (
           list(string),
           "no errors",
           [],
-          Id.Map.fold(
-            m,
-            ~init=[],
-            ~f=(~key as _, ~data as info, acc) =>
-              switch (Info.marks_of(info)) {
-              | [] => acc
-              | marks => [
-                  Haz3lcore.ErrorPrint.string_of_marks(info, marks),
-                  ...acc,
-                ]
-              },
+          Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+            switch (Info.marks_of(info)) {
+            | [] => acc
+            | marks => [
+                Haz3lcore.ErrorPrint.string_of_marks(info, marks),
+                ...acc,
+              ]
+            }
           )
           |> List.dedup_and_sort(~compare=String.compare),
         );
@@ -426,7 +428,7 @@ let unquote_tests = (
   [
     test_case("an antiquote splices code, it does not compute", `Quick, () =>
       switch (run("quote 1 + unquote IntLit(2) end end").term) {
-      | Quote({term: BinOp(_, _, {term: Atom(Int(two)), _}), _})
+      | Quote({ term: BinOp(_, _, { term: Atom(Int(two)), _ }), _ })
           when Bigint.to_string(two) == "2" =>
         ()
       | _ => fail("expected the code 1 + 2")
@@ -449,8 +451,8 @@ let unquote_tests = (
             name,
             true,
             switch (body(code).term) {
-            | BinOp(_, {term: Atom(a), _}, _) => a == expected
-            | If({term: Atom(a), _}, _, _) => a == expected
+            | BinOp(_, { term: Atom(a), _ }, _) => a == expected
+            | If({ term: Atom(a), _ }, _, _) => a == expected
             | _ => false
             },
           );
@@ -479,7 +481,7 @@ let unquote_tests = (
           statics("let k = 5 in quote 1 + unquote IntLit(k) end end");
         check(list(string), "k is not free", [], free_marks(m));
         switch (run("let k = 5 in quote 1 + unquote IntLit(k) end end").term) {
-        | Quote({term: BinOp(_, _, {term: Atom(Int(five)), _}), _})
+        | Quote({ term: BinOp(_, _, { term: Atom(Int(five)), _ }), _ })
             when Bigint.to_string(five) == "5" =>
           ()
         | _ => fail("expected the code 1 + 5")
@@ -571,13 +573,15 @@ let abs_tests = (
       )
     ),
     test_case("each Livelit Hygiene slide means what it says", `Quick, () =>
-      List.iter([
+      List.iter(
+        [
           ("about.hz", "\"see the four slides that follow\""),
           ("capture.hz", "11"),
           ("context.hz", "3"),
           ("generated-binders.hz", "[2, 2]"),
           ("abs.hz", "[1, 2]"),
-        ], ~f=((file, expected)) => {
+        ],
+        ~f=((file, expected)) => {
           let (m, elab) = slide("hygiene/" ++ file);
           check(
             bool,
@@ -587,7 +591,8 @@ let abs_tests = (
           );
           let v = Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst;
           check(Test_Evaluator_Prelude.dhexp_typ, file, run(expected), v);
-        })
+        },
+      )
     ),
     test_case("a client's x is not confused with an Abs binder", `Quick, () =>
       Test_UserLivelits.run_test(

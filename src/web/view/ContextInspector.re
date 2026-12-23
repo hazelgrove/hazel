@@ -143,7 +143,9 @@ let typ_entry_view =
   if (!typ_within(typ_budget, typ)) {
     div(
       ~attrs=[
-        Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"] @ classes),
       ],
       [
@@ -161,11 +163,10 @@ let typ_entry_view =
       Util.Unicode.length(name)
       + String.length(sep)
       + 2
-      + Util.Unicode.length(
-          Haz3lcore.Printer.of_segment(seg),
-        );
+      + Util.Unicode.length(Haz3lcore.Printer.of_segment(seg));
     let long = columns > line_columns;
-    let unfolded = long && List.mem(globals.context_unfolded, key, ~equal=String.equal);
+    let unfolded =
+      long && List.mem(globals.context_unfolded, key, ~equal=String.equal);
     let toggle =
       long
         ? div(
@@ -240,8 +241,16 @@ let typ_entry_view =
             SetContextMenu(
               Some((
                 key,
-                int_of_float(Js_of_ocaml.Js.to_float(Js_of_ocaml.Js.Unsafe.coerce(evt)##.clientX)),
-                int_of_float(Js_of_ocaml.Js.to_float(Js_of_ocaml.Js.Unsafe.coerce(evt)##.clientY)),
+                int_of_float(
+                  Js_of_ocaml.Js.to_float(
+                    Js_of_ocaml.Js.Unsafe.coerce(evt)##.clientX,
+                  ),
+                ),
+                int_of_float(
+                  Js_of_ocaml.Js.to_float(
+                    Js_of_ocaml.Js.Unsafe.coerce(evt)##.clientY,
+                  ),
+                ),
               )),
             ),
           ),
@@ -276,8 +285,8 @@ let typ_entry_view =
 let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
   let div_name = div(~attrs=[clss(["name"])]);
   switch (entry) {
-  | VarEntry({name, typ, _})
-  | ConstructorEntry({name, typ, _}) =>
+  | VarEntry({ name, typ, _ })
+  | ConstructorEntry({ name, typ, _ }) =>
     typ_entry_view(
       ~globals,
       ~name,
@@ -286,7 +295,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       entry,
       typ,
     )
-  | TVarEntry({name, kind: Singleton(ty), _}) =>
+  | TVarEntry({ name, kind: Singleton(ty), _ }) =>
     /* an alias, with what it stands for */
     typ_entry_view(
       ~globals,
@@ -296,10 +305,12 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
       entry,
       ty,
     )
-  | TVarEntry({name, kind: Abstract, _}) =>
+  | TVarEntry({ name, kind: Abstract, _ }) =>
     div(
       ~attrs=[
-        Attr.on_click_js_of_ocaml(_ => globals.inject_global(jump_to(entry))),
+        Attr.on_click_js_of_ocaml(_ =>
+          globals.inject_global(jump_to(entry))
+        ),
         clss(["context-entry", "code"]),
       ],
       [
@@ -309,7 +320,7 @@ let context_entry_view = (~globals, entry: Language.Ctx.entry): Node.t => {
         Kind.view(~globals, Abstract),
       ],
     )
-  | LivelitEntry({name, expansion_t, _}) =>
+  | LivelitEntry({ name, expansion_t, _ }) =>
     typ_entry_view(
       ~globals,
       ~classes=["livelit-entry"],

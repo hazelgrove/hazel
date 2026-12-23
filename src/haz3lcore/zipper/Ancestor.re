@@ -3,11 +3,11 @@ open Poly;
 
 exception Empty_shard_affix;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = int;
 
 /* A Tile-shaped ancestor: the caret is inside one of a tile's children. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tile_anc = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -22,7 +22,7 @@ type tile_anc = {
  * recovered by splicing the currently-zipped Splice piece between
  * [before] and [after]. Any other pieces of projector.syntax (including
  * sibling splices) live in these two segments. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type proj_anc = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -44,14 +44,14 @@ type proj_anc = {
 /* A Splice-shaped ancestor: caret is directly inside a splice's content.
  * The parent projector context lives in the next-up generation as a
  * Projector ancestor. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type splice_anc = {
   [@equal (_, _) => true]
   id: Id.t,
   sort: Sort.t,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Tile(tile_anc)
   | Projector(proj_anc)
@@ -119,7 +119,7 @@ let nibs = (a: t): (Nib.t, Nib.t) =>
  *   zipped Splice segment; [before]/[after] surround it in projector syntax.) */
 let zip = (child: Segment.t, a: t): Base.piece =>
   switch (a) {
-  | Tile({id, form, sort, shards, children}) =>
+  | Tile({ id, form, sort, shards, children }) =>
     Base.Tile({
       id,
       form,
@@ -127,8 +127,8 @@ let zip = (child: Segment.t, a: t): Base.piece =>
       shards: fst(shards) @ snd(shards),
       children: fst(children) @ [child, ...snd(children)],
     })
-  | Splice({id, _}) => Piece.mk_splice(~id, child)
-  | Projector({id, kind, model, placement, show_syntax, before, after}) =>
+  | Splice({ id, _ }) => Piece.mk_splice(~id, child)
+  | Projector({ id, kind, model, placement, show_syntax, before, after }) =>
     Base.Projector(
       ProjectorCore.mk(
         ~id,
@@ -158,7 +158,7 @@ let sort = (a: t): Sort.t =>
     | None => raise(Empty_shard_affix)
     };
   | Projector(_) => Sort.Any
-  | Splice({sort, _}) => sort
+  | Splice({ sort, _ }) => sort
   };
 
 /* Disassemble returns the siblings this ancestor contributes when its
@@ -168,7 +168,7 @@ let sort = (a: t): Sort.t =>
  * return empty siblings. */
 let disassemble = (a: t): Siblings.t =>
   switch (a) {
-  | Tile({id, form, sort, shards, children: (kids_l, kids_r)}) =>
+  | Tile({ id, form, sort, shards, children: (kids_l, kids_r) }) =>
     let (shards_l, shards_r) =
       shards
       |> Tuple2.map(~f=Tile.split_shards(id, form, sort))

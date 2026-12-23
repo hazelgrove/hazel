@@ -324,10 +324,11 @@ let test_stable_under_inner_id_churn = () => {
         switch (host.children) {
         | [seg] =>
           List.map(seg, ~f=(p: Piece.t) =>
-              switch (p) {
-              | Piece.Tile(t) when t.id == scrut_id => atom(~id=Id.mk(), "yz")
-              | p => p
-              })
+            switch (p) {
+            | Piece.Tile(t) when t.id == scrut_id => atom(~id=Id.mk(), "yz")
+            | p => p
+            }
+          )
         | _ => fail("expected one child")
         };
       [
@@ -395,10 +396,11 @@ let perform_zip = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
       },
     );
   List.fold_left(actions, ~init=zip, ~f=(z, a) =>
-      switch (go(a, z)) {
-      | Ok(z) => z
-      | Error(err) => fail("Failed on action: " ++ Action.Failure.show(err))
-      });
+    switch (go(a, z)) {
+    | Ok(z) => z
+    | Error(err) => fail("Failed on action: " ++ Action.Failure.show(err))
+    }
+  );
 };
 
 let zipper_with_caret = (init: string): Zipper.t => {
@@ -420,17 +422,20 @@ let zipper_with_caret = (init: string): Zipper.t => {
 let find_tile_by_label = (label: Label.t, seg: Segment.t): option(Base.tile) => {
   let rec go = (seg: Segment.t): option(Base.tile) =>
     List.fold_left(seg, ~init=None, ~f=(found, p: Piece.t) =>
-        switch (found) {
-        | Some(_) => found
-        | None =>
-          switch (p) {
-          | Piece.Tile(t) =>
-            Tile.label(t) == label
-              ? Some(t)
-              : List.fold_left(t.children, ~init=None, ~f=(found, child) => found == None ? go(child) : found)
-          | _ => None
-          }
-        });
+      switch (found) {
+      | Some(_) => found
+      | None =>
+        switch (p) {
+        | Piece.Tile(t) =>
+          Tile.label(t) == label
+            ? Some(t)
+            : List.fold_left(t.children, ~init=None, ~f=(found, child) =>
+                found == None ? go(child) : found
+              )
+        | _ => None
+        }
+      }
+    );
   go(seg);
 };
 

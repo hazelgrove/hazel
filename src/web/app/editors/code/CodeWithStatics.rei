@@ -1,7 +1,7 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type context_menu_state = Util.Menu.t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     editor: Haz3lcore.Editor.t,
     context_menu: context_menu_state,
@@ -26,7 +26,7 @@ module Model: {
     t;
   let get_statics: t => Haz3lcore.CachedStatics.t;
   let get_cursor_info: t => Cursor.cursor(Haz3lcore.Action.t);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Haz3lcore.Editor.Model.persistent;
   let persist: t => Haz3lcore.Editor.Model.persistent;
   let to_string: t => string;

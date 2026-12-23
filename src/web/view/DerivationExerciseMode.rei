@@ -1,12 +1,12 @@
 module Model: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
     editing_prompt: bool,
   };
   let editing_flags_false: editing_flags;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Haz3lcore.Editor.t),
@@ -30,7 +30,7 @@ module Model: {
       t
     ) =>
     bool;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
   let persist: (t, ~instructor_mode: bool) => persistent;
   let unpersist: (~instructor_mode: bool, persistent, 'a, ~settings: 'b) => t;
@@ -41,7 +41,7 @@ module Model: {
     list((option(string), list(CodeEditable.Model.t)));
 };
 module Update: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -49,7 +49,7 @@ module Update: {
     | UpdateTitle(string)
     | UpdateModuleName(string)
     | UpdatePrompt(string);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(DerivationExercise.pos, CellEditor.Update.t)
     | MapEditor(DerivationExercise.eds => DerivationExercise.eds)
@@ -78,7 +78,7 @@ module Update: {
     Model.t;
 };
 module Selection: {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | InCell(DerivationExercise.pos, CellEditor.Selection.t);
@@ -125,8 +125,10 @@ module NinjaKeys: {
           Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element),
           Js_of_ocaml.Js.t({
             ..
-            clientX: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
-            clientY: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t}),
+            clientX:
+              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
+            clientY:
+              Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.number_t }),
           })
         ) =>
         Js_of_ocaml.Js.t(bool);

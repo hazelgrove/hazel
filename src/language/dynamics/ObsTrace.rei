@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type event =
   | SpanOpen({
       syntax_id: Util.Id.t,
@@ -18,14 +18,14 @@ type event =
       stack: CallStack.t,
     })
   | Minted(Sample.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type open_span = {
   syntax_id: Util.Id.t,
   stack: CallStack.t,
   step_open: int,
   app: option((CallStack.elided_value, CallStack.frame)),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type fold = {
   probes: Sample.Map.t,
   opens: list(open_span),

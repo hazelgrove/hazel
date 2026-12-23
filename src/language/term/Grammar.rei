@@ -1,9 +1,9 @@
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projector_data = {
   kind: ProjectorKind.t,
   model: string,
 };
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type deferral_position_t =
   | InAp
   | OutsideAp;
@@ -161,7 +161,7 @@ and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
   | Internal
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
@@ -418,16 +418,10 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let quote:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          exp_t(DefaultAnnotation.t)
-        ) =>
+        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
         exp_t(DefaultAnnotation.t);
       let unquote:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          exp_t(DefaultAnnotation.t)
-        ) =>
+        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
         exp_t(DefaultAnnotation.t);
       let filter:
         (
@@ -650,10 +644,7 @@ module Factory:
         ) =>
         typ_t(DefaultAnnotation.t);
       let sig_:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          list(sig_t(DefaultAnnotation.t))
-        ) =>
+        (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
         typ_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
@@ -766,16 +757,10 @@ module Factory:
         (~ann: DefaultAnnotation.t=?, pat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
       let sig_module:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          mpat_t(DefaultAnnotation.t)
-        ) =>
+        (~ann: DefaultAnnotation.t=?, mpat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
       let sig_type_abstract:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          tpat_t(DefaultAnnotation.t)
-        ) =>
+        (~ann: DefaultAnnotation.t=?, tpat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
       let sig_type:
         (

@@ -12,14 +12,13 @@ open Alcotest;
 open Language;
 
 /* The same serializer postMessage applies to its argument. */
-let structured_clone: 'a. 'a => 'a =
-  x =>
-    Js_of_ocaml.Js.Unsafe.fun_call(
-      Js_of_ocaml.Js.Unsafe.pure_js_expr(
-        "(function (x) { return structuredClone(x); })",
-      ),
-      [|Js_of_ocaml.Js.Unsafe.inject(x)|],
-    );
+let structured_clone: 'a. 'a => 'a = x =>
+  Js_of_ocaml.Js.Unsafe.fun_call(
+    Js_of_ocaml.Js.Unsafe.pure_js_expr(
+      "(function (x) { return structuredClone(x); })",
+    ),
+    [|Js_of_ocaml.Js.Unsafe.inject(x)|],
+  );
 
 /* Encode -> (clone?) -> decode through one encoding; the abstract encoded type
  * stays inside the closure so this composes over all encodings uniformly. */
@@ -110,7 +109,7 @@ let test_eval_time_round_trips = (): test_case(_) =>
     () => {
       let rt = rt_of_encoding((module WorkerServer.MarshalEncoding));
       switch (rt(~clone=true, response_of_exp(parse("1 + 1")))) {
-      | WorkerServer.ServerMessage.Result({eval_time: span, _}) =>
+      | WorkerServer.ServerMessage.Result({ eval_time: span, _ }) =>
         check(
           bool,
           "same span",
@@ -157,7 +156,7 @@ let request_of = text => {
   switch (Haz3lcore.PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
   | None => fail("did not parse")
   | Some(z) =>
-    let Haz3lcore.MakeTerm.{term, _} =
+    let Haz3lcore.MakeTerm.{ term, _ } =
       Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elab) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -350,7 +349,12 @@ let test_shared_responses = (): test_case(_) =>
       let e2 = result_exp(unshared(wire2));
       check(bool, "the result arrives", true, Util.ValueHash.same(e, e1));
       check(bool, "the second is much smaller", true, second * 5 < first);
-      check(bool, "and is the very value received", true, phys_equal(e1, e2));
+      check(
+        bool,
+        "and is the very value received",
+        true,
+        phys_equal(e1, e2),
+      );
     },
   );
 
@@ -456,7 +460,8 @@ let logging_callbacks =
   let keys = items => List.map(items, ~f=fst);
   let note = (kind, key) => log := log^ @ [(caller, kind, key)];
   {
-    on_result: (~final_streams as _, r) => List.iter(keys(r), ~f=note("result")),
+    on_result: (~final_streams as _, r) =>
+      List.iter(keys(r), ~f=note("result")),
     on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
     on_ack: a => List.iter(keys(a), ~f=note("ack")),
     on_stream: (key, _) => note("stream", key),
@@ -475,7 +480,10 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
 /* Fire every callback for [keys], in a fixed order. */
 let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
   let ok = Ok((parse("1"), EvaluatorState.empty));
-  callbacks.on_result(~final_streams=[], List.map(keys, ~f=key => (key, ok)));
+  callbacks.on_result(
+    ~final_streams=[],
+    List.map(keys, ~f=key => (key, ok)),
+  );
   callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
   callbacks.on_ack(List.map(keys, ~f=key => (key, IncrEval.empty)));
   List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
@@ -576,7 +584,10 @@ let test_supersede_twice = () =>
         List.map(batch_c, ~f=fst),
       );
       let ok = Ok((parse("1"), EvaluatorState.empty));
-      cb_c.on_result(~final_streams=[], [("x", ok), ("y", ok), ("z", ok)]);
+      cb_c.on_result(
+        ~final_streams=[],
+        [("x", ok), ("y", ok), ("z", ok)],
+      );
       check(
         list(triple(string, string, string)),
         "x to A, y to B, z to C",
@@ -674,7 +685,7 @@ let set_addend = (n: int, exp: Exp.t): Exp.t => {
         ...e,
         term: Let(p, def, go(body)),
       }
-    | BinOp(op, lhs, {term: Atom(Int(_)), _} as rhs) => {
+    | BinOp(op, lhs, { term: Atom(Int(_)), _ } as rhs) => {
         ...e,
         term:
           BinOp(

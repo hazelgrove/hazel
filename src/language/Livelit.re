@@ -26,28 +26,26 @@ module Js: BuiltinLivelit = {
     Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))]) |> Typ.fresh;
 
   /* Convert model to a Hazel expression. */
-  let model_to_hazel: model_t => model_exp =
-    (m: model_t) => {
-      let code_expr = DHExp.fresh(Atom(String(m.code)));
-      let result_expr = DHExp.fresh(Atom(String(m.result)));
-      DHExp.fresh(Tuple([code_expr, result_expr]));
-    };
+  let model_to_hazel: model_t => model_exp = (m: model_t) => {
+    let code_expr = DHExp.fresh(Atom(String(m.code)));
+    let result_expr = DHExp.fresh(Atom(String(m.result)));
+    DHExp.fresh(Tuple([code_expr, result_expr]));
+  };
 
   /* Convert a Hazel expression back to the model. */
-  let model_from_hazel: model_exp => option(model_t) =
-    (expr: model_exp) => {
-      switch (expr.term) {
-      | Tuple([
-          {term: Atom(String(code)), _},
-          {term: Atom(String(result)), _},
-        ]) =>
-        Some({
-          code,
-          result,
-        })
-      | _ => None
-      };
+  let model_from_hazel: model_exp => option(model_t) = (expr: model_exp) => {
+    switch (expr.term) {
+    | Tuple([
+        { term: Atom(String(code)), _ },
+        { term: Atom(String(result)), _ },
+      ]) =>
+      Some({
+        code,
+        result,
+      })
+    | _ => None
     };
+  };
 
   /* Default model: "1 + 1" with empty result. */
   let model_default: model_t = {
@@ -61,15 +59,15 @@ module Js: BuiltinLivelit = {
   /* The expansion is just the current `result`. */
   let expand: model_t => expansion_t = (m: model_t) => m.result;
 
-  let expand_to_hazel: expansion_t => expansion_exp =
-    (res: expansion_t) => DHExp.fresh(Atom(String(res)));
+  let expand_to_hazel: expansion_t => expansion_exp = (res: expansion_t) =>
+    DHExp.fresh(Atom(String(res)));
 
   /* Updating the model means storing the new model. */
   let update: (action_t, model_t) => model_t =
-    (action: action_t, _oldModel: model_t) =>
-      switch (action) {
-      | SetModel(m) => m
-      };
+      (action: action_t, _oldModel: model_t) =>
+    switch (action) {
+    | SetModel(m) => m
+    };
 
   /* Hazel action type: single variant with our product type. */
   let hazel_action_t: TermBase.Typ.t =
@@ -86,59 +84,57 @@ module Js: BuiltinLivelit = {
     |> Typ.fresh;
 
   /* Convert action -> Hazel expression. */
-  let action_to_hazel: action_t => action_exp =
-    (action: action_t) =>
-      switch (action) {
-      | SetModel(m) =>
-        let code_expr = DHExp.fresh(Atom(String(m.code)));
-        let result_expr = DHExp.fresh(Atom(String(m.result)));
-        let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
+  let action_to_hazel: action_t => action_exp = (action: action_t) =>
+    switch (action) {
+    | SetModel(m) =>
+      let code_expr = DHExp.fresh(Atom(String(m.code)));
+      let result_expr = DHExp.fresh(Atom(String(m.result)));
+      let tuple_expr = DHExp.fresh(Tuple([code_expr, result_expr]));
 
-        Ap(
-          Forward,
-          Constructor(
-            "SetModel",
+      Ap(
+        Forward,
+        Constructor(
+          "SetModel",
+          Some(
             Some(
-              Some(
-                Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
-                |> Typ.fresh,
-              ),
+              Prod([Typ.temp(Atom(String)), Typ.temp(Atom(String))])
+              |> Typ.fresh,
             ),
-          )
-          |> DHExp.fresh,
-          tuple_expr,
+          ),
         )
-        |> DHExp.fresh;
-      };
+        |> DHExp.fresh,
+        tuple_expr,
+      )
+      |> DHExp.fresh;
+    };
 
   /* Convert Hazel expression -> action. */
-  let action_from_hazel: action_exp => option(action_t) =
-    (expr: action_exp) =>
-      switch (expr.term) {
-      | Ap(
-          Forward,
-          {term: Constructor("SetModel", _), _},
-          {
-            term:
-              Tuple([
-                {term: Atom(String(code)), _},
-                {term: Atom(String(result)), _},
-              ]),
-            _,
-          },
-        ) =>
-        Some(
-          SetModel({
-            code,
-            result,
-          }),
-        )
-      | _ => None
-      };
+  let action_from_hazel: action_exp => option(action_t) = (expr: action_exp) =>
+    switch (expr.term) {
+    | Ap(
+        Forward,
+        { term: Constructor("SetModel", _), _ },
+        {
+          term:
+            Tuple([
+              { term: Atom(String(code)), _ },
+              { term: Atom(String(result)), _ },
+            ]),
+          _,
+        },
+      ) =>
+      Some(
+        SetModel({
+          code,
+          result,
+        }),
+      )
+    | _ => None
+    };
 
   /* Render: show code input, a compute button, and the result. */
   let view = (model: model_t, send_action) => {
-    let {code, result} = model;
+    let { code, result } = model;
 
     Node.div(
       ~attrs=[

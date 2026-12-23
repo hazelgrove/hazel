@@ -6,18 +6,20 @@ open Language;
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({user_term: {term: Fun(pat, body, _, _), _}, _})) => [
+  | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
       IdTagged.rep_id(pat),
     ]
-  | Some(InfoExp({user_term: {term: Let(pat, def, _), _} as let_term, _}))
+  | Some(
+      InfoExp({ user_term: { term: Let(pat, def, _), _ } as let_term, _ }),
+    )
       when drill_let =>
     /* Probe the def (drill_let=false: a nested let chain anchors whole); a test-body let probes itself to show the test result. */
     let is_test_body =
       switch (
         Statics.Map.parent_term_of(info_map, IdTagged.rep_id(let_term))
       ) {
-      | Some(Exp({term: Test(_) | HintedTest(_, _), _})) => true
+      | Some(Exp({ term: Test(_) | HintedTest(_, _), _ })) => true
       | _ => false
       };
     if (is_test_body) {
@@ -32,19 +34,19 @@ let rec target_subterm_ids =
       | None => def_targets
       };
     };
-  | Some(InfoExp({user_term: {term: ModuleExp(_, def, _), _}, _})) =>
+  | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ }, _ })) =>
     target_subterm_ids(IdTagged.rep_id(def), info_map)
 
-  | Some(InfoExp({user_term: {term: Var(_), _} as v, _})) =>
+  | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
     switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
-    | Some(Exp({term: Ap(_, f_expr, _), _} as ap))
+    | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
       ]
-    | Some(Exp({term: DeferredAp(f_expr, _), _} as dap))
+    | Some(Exp({ term: DeferredAp(f_expr, _), _ } as dap))
         when Poly.equal(f_expr, v) =>
       switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(dap))) {
-      | Some(Exp({term: Ap(_, f_expr, _), _} as ap))
+      | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
           when Poly.equal(f_expr, dap) => [
           IdTagged.rep_id(ap),
         ]
@@ -52,9 +54,9 @@ let rec target_subterm_ids =
       }
     | _ => [id]
     }
-  | Some(InfoExp({user_term: {term: DeferredAp(_), _} as v, _})) =>
+  | Some(InfoExp({ user_term: { term: DeferredAp(_), _ } as v, _ })) =>
     switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
-    | Some(Exp({term: Ap(_, f_expr, _), _} as ap))
+    | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
       ]
@@ -62,8 +64,8 @@ let rec target_subterm_ids =
     }
   | info when !Info.is_typable_term(info) => []
   /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
-  | Some(InfoExp({user_term, _})) => [IdTagged.rep_id(user_term)]
-  | Some(InfoPat({user_term, _})) => [Pat.rep_id(user_term)]
+  | Some(InfoExp({ user_term, _ })) => [IdTagged.rep_id(user_term)]
+  | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };
 

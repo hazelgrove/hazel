@@ -1,6 +1,6 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type ancestors = list(Util.Id.t);
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type label_inference('a) =
   | SingletonLabelInference({
       label: LabeledTuple.label,
@@ -10,7 +10,7 @@ type label_inference('a) =
       reordered: bool,
       introduced_labels: list(LabeledTuple.label),
     });
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type exp = {
   user_term: Exp.t,
   elab_term: Exp.t,
@@ -30,7 +30,7 @@ type exp = {
   label_sort: bool,
   dot_labels: list(string),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type pat = {
   user_term: Pat.t,
   elab_term: Pat.t,
@@ -51,7 +51,7 @@ type pat = {
   inferred_label: option(LabeledTuple.label),
   label_sort: bool,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typ = {
   user_term: Typ.t,
   ancestors,
@@ -62,7 +62,7 @@ type typ = {
   message: option(Message.t),
   warnings: list(Warning.list_item),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tpat = {
   user_term: TPat.t,
   ancestors,
@@ -72,7 +72,7 @@ type tpat = {
   message: option(Message.t),
   warnings: list(Warning.list_item),
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mod_ = {
   id: Util.Id.t,
   user_term: Mod.t,
@@ -81,7 +81,7 @@ type mod_ = {
   ctx: Ctx.t,
   ancestors,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type sig_ = {
   id: Util.Id.t,
   user_term: Sig.t,
@@ -90,7 +90,7 @@ type sig_ = {
   ctx: Ctx.t,
   ancestors,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
   id: Util.Id.t,
   user_term: MPat.t,
@@ -99,14 +99,14 @@ type mpat = {
   ctx: Ctx.t,
   ancestors,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary = {
   id: Util.Id.t,
   cls: Cls.t,
   sort: Sort.t,
   ctx: Ctx.t,
 };
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | InfoDrv(DrvInfo.t)
   | InfoExp(exp)

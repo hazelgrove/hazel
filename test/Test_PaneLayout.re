@@ -16,10 +16,11 @@ let parse = text =>
 
 let rec tile_ids = (seg: Segment.t): list(Id.t) =>
   List.concat_map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=tile_ids)]
-      | _ => []
-      });
+    switch (p) {
+    | Tile(t) => [t.id, ...List.concat_map(t.children, ~f=tile_ids)]
+    | _ => []
+    }
+  );
 
 let text = (seg: Segment.t): string =>
   Base.segment_to_string(
@@ -32,7 +33,9 @@ let text = (seg: Segment.t): string =>
 let lines = seg => String.split(text(seg), ~on='\n');
 
 let widest = seg =>
-  List.fold_left(lines(seg), ~init=0, ~f=(w, l) => max(w, String.length(l)));
+  List.fold_left(lines(seg), ~init=0, ~f=(w, l) =>
+    max(w, String.length(l))
+  );
 
 let no_space = s =>
   String.concat(~sep="", String.split(s, ~on=' '))
@@ -81,7 +84,10 @@ let tests = (
            cell, and the whole use one more, as the open eye holds it. */
         let use =
           switch (parse("f((head), x)")) {
-          | [f, Tile({children: [[Tile(_) as cell, ...rest]], _} as args)] => [
+          | [
+              f,
+              Tile({ children: [[Tile(_) as cell, ...rest]], _ } as args),
+            ] => [
               f,
               Tile({
                 ...args,
@@ -93,12 +99,13 @@ let tests = (
         let pane = [Piece.mk_splice(use)];
         let rec find_x = (seg: Segment.t): option(Tile.t) =>
           List.find_map(seg, ~f=(p: Piece.t) =>
-              switch (p) {
-              | Tile(t) when Tile.label(t) == ["x"] => Some(t)
-              | Tile(t) => List.find_map(t.children, ~f=find_x)
-              | Splice(s) => find_x(s.content)
-              | _ => None
-              });
+            switch (p) {
+            | Tile(t) when Tile.label(t) == ["x"] => Some(t)
+            | Tile(t) => List.find_map(t.children, ~f=find_x)
+            | Splice(s) => find_x(s.content)
+            | _ => None
+            }
+          );
         let x =
           switch (find_x(use)) {
           | Some(t) => t
@@ -111,7 +118,7 @@ let tests = (
         /* The cell's own extent, which places a caret beside it. */
         let cell =
           switch (use) {
-          | [_, Tile({children: [[Splice(_) as cell, ..._]], _})] => cell
+          | [_, Tile({ children: [[Splice(_) as cell, ..._]], _ })] => cell
           | _ => fail("no cell")
           };
         let cm = Measured.find_p(cell, m);

@@ -69,11 +69,11 @@ let chonky_path_base =
           x: -. x_offset,
           y: 0.,
         }),
-        H_({dx: length}),
-        V({y: height}),
+        H_({ dx: length }),
+        V({ y: height }),
       ],
       chevron(r, Right),
-      [H_({dx: -. length}), v(~y=1)],
+      [H_({ dx: -. length }), v(~y=1)],
       chevron(l, Left),
       [Z],
     ],
@@ -93,10 +93,10 @@ let tab_path_base =
           x: -. x_offset,
           y: 0.,
         }),
-        H_({dx: length}),
+        H_({ dx: length }),
       ],
       chevron(r, Right),
-      [v(~y=rows + 1), H_({dx: -. length}), v(~y=1)],
+      [v(~y=rows + 1), H_({ dx: -. length }), v(~y=1)],
       chevron(l, Left),
       [Z],
     ],
@@ -120,7 +120,7 @@ let path = ((d_l, d_r), length: int, height: int): list(SvgUtil.Path.cmd) =>
 
 let simple =
     (
-      {font_metrics, tips: (l, r), measurement}: shard_dims,
+      { font_metrics, tips: (l, r), measurement }: shard_dims,
       ~absolute=true,
       ~attr=[],
       classes,
@@ -158,7 +158,7 @@ let tab_path = ((d_l, d_r), length: int, rows: int): list(SvgUtil.Path.cmd) =>
    lines below). The measurement of a Tab projector spans only its top
    row, so the hang-below extent arrives separately. */
 let relative_tab =
-    ({font_metrics, tips: (l, r), measurement}: shard_dims, ~rows: int)
+    ({ font_metrics, tips: (l, r), measurement }: shard_dims, ~rows: int)
     : Node.t =>
   DecUtil.code_svg_sized(
     ~font_metrics,

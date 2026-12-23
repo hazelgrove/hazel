@@ -123,7 +123,7 @@ let filter_by_visibility =
     : list('a) =>
   switch (visible) {
   | None => data
-  | Some({first, last}) =>
+  | Some({ first, last }) =>
     List.filter(
       ~f=
         item => {
@@ -174,7 +174,7 @@ module Model = {
   /* Is projector indicated and if so what side is the caret on? */
   let indication = (p: option(Indicated.piece), id) =>
     switch (p) {
-    | Some({piece: p, side: d, _}) when Id.equal(Piece.id(p), id) =>
+    | Some({ piece: p, side: d, _ }) when Id.equal(Piece.id(p), id) =>
       Some(Direction.toggle(d))
     | _ => None
     };
@@ -234,7 +234,7 @@ module Model = {
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let { projectors, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     let measured = CachedSyntax.measured(syntax);
     /* Where the editor shows each error and warning. A projector hides its
        syntax, so a problem anywhere in it, projectors it folds included, is
@@ -247,41 +247,42 @@ module Model = {
     let errors_shown_at = shown_at(error_ids);
     let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
-      ~f=id => {
-        let* p = Id.Map.find(projectors, id);
-        let+ measurement = Measured.find_pr_opt(p, measured);
-        let info =
-          ProjectorInfo.mk_info(
-            p,
-            ~sample_focus,
-            ~statics,
-            ~dynamics,
-            ~elaborated,
-          );
-        {
-          p,
-          info,
-          measurement,
-          offside_base:
-            offside_base(~offset=offside_offset, measurement, measured),
-          render_layers: All,
-          status:
-            mk_status(
+      ~f=
+        id => {
+          let* p = Id.Map.find(projectors, id);
+          let+ measurement = Measured.find_pr_opt(p, measured);
+          let info =
+            ProjectorInfo.mk_info(
               p,
-              ~sort=TermData.sort(id, term_data),
-              ~editor_active,
-              ~indicated,
-              ~selection_ids,
-              ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
-              ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
-              ~id,
-            ),
-          statics_map: statics,
-          dynamics_map: dynamics,
-          sample_focus,
-          elaborated,
-        };
-      },
+              ~sample_focus,
+              ~statics,
+              ~dynamics,
+              ~elaborated,
+            );
+          {
+            p,
+            info,
+            measurement,
+            offside_base:
+              offside_base(~offset=offside_offset, measurement, measured),
+            render_layers: All,
+            status:
+              mk_status(
+                p,
+                ~sort=TermData.sort(id, term_data),
+                ~editor_active,
+                ~indicated,
+                ~selection_ids,
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
+                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
+                ~id,
+              ),
+            statics_map: statics,
+            dynamics_map: dynamics,
+            sample_focus,
+            elaborated,
+          };
+        },
       projector_list,
     );
   };
@@ -332,7 +333,7 @@ let projector_clss =
       /* Docked: the div holds a chip, not the projector's own UI, so CSS
        * can neutralize this kind's styling and make every chip look alike */
       ~chipped: bool=false,
-      {kind, sort, indication, selected, error, warning, _}: Model.status,
+      { kind, sort, indication, selected, error, warning, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (chipped ? ["chipped"] : [])
@@ -373,7 +374,7 @@ let view_wrapper =
        * context menu can be shown. */
       Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
-        | {button: Right, _} => Effect.Ignore /* Let right-clicks bubble for context menu */
+        | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
@@ -657,7 +658,7 @@ let mk_view =
       ) {
       | None => span_c("splice-missing", [Node.text("?")])
       | Some((splice_idx, splice)) =>
-        render_splice(~projector_idx=idx, ~splice_idx, splice);
+        render_splice(~projector_idx=idx, ~splice_idx, splice)
       };
     let splice_size_map = Measured.splice_sizes(p.syntax);
     let splice_size = (id: Id.t): Util.Point.t =>
@@ -737,7 +738,7 @@ let split_views =
       ~open_panel: Ui_effect.t(unit)=Effect.Ignore,
       ~render_splice:
          (~projector_idx: int, ~splice_idx: int, Base.splice) => Node.t,
-      {p, offside_base, measurement, status, render_layers, _} as projector_data: Model.projector_data,
+      { p, offside_base, measurement, status, render_layers, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
@@ -936,8 +937,8 @@ let sidebar_views =
         Measured.splice_size_of(splice_size_map, id);
       let rows =
         switch (P.placeholder(d.p.model, d.info, splice_size)) {
-        | {vertical: Inline, _} => 1
-        | {vertical: Tab(n) | Block(n), _} => n + 1
+        | { vertical: Inline, _ } => 1
+        | { vertical: Tab(n) | Block(n), _ } => n + 1
         };
       Printf.sprintf(
         "height: %fpx;",
@@ -980,9 +981,25 @@ let sidebar_views =
 
 let move_dir = (key: Key.t): option(Direction.t) =>
   switch (key) {
-  | {key: D("ArrowLeft"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowLeft"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Left)
-  | {key: D("ArrowRight"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowRight"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Right)
   | _ => None
   };
@@ -1005,9 +1022,9 @@ let key_handoff =
   ) {
   | _ when z.caret != Outer => None
   /* A docked projector has no UI at the code site to hand off to */
-  | (Some(Left), (Some(Projector({placement: Sidebar, _})), _))
-  | (Some(Right), (_, Some(Projector({placement: Sidebar, _})))) => None
-  | (Some(Left), (Some(Projector({id, kind, _})), _)) =>
+  | (Some(Left), (Some(Projector({ placement: Sidebar, _ })), _))
+  | (Some(Right), (_, Some(Projector({ placement: Sidebar, _ })))) => None
+  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
@@ -1015,7 +1032,7 @@ let key_handoff =
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({id, kind, _})))) =>
+  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

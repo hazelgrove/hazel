@@ -54,13 +54,12 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t =
-      () => {
-        ids: [Id.invalid],
-        secondary: IdTagged.IdTag.empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      };
+    let default_value: unit => IdTagged.IdTag.t = () => {
+      ids: [Id.invalid],
+      secondary: IdTagged.IdTag.empty_secondary,
+      incomplete: [],
+      lexeme: None,
+    };
   });
 let tests = (
   "ExpToSegment",
@@ -85,7 +84,7 @@ let tests = (
       `Quick,
       () =>
       switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+      | Some({ term: Asc(_, { term: Parens(t), _ }), _ }) =>
         check(
           string,
           "type",
@@ -507,7 +506,7 @@ let tests = (
         );
         /* Verify round-trip: segment → term → segment preserves float minus */
         switch (MakeTerm.for_projection(seg)) {
-        | Some(Exp({term: BinOp(Float(Minus), _, _), _})) => ()
+        | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
         | _ =>
           Alcotest.fail("Expected BinOp(Float(Minus), ...) after round-trip")
         };

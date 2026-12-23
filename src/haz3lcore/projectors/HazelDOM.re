@@ -13,7 +13,7 @@ open MvuShape;
  * - Syntax: the inline projector (HTMLProj) evaluates msg(model) and
  *   splices the result back into the document. A msg is an Html -> Html
  *   transform: self-modifying = Elm with update = apply. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type commit =
   | State
   | Syntax;
@@ -23,12 +23,12 @@ type commit =
    optimistically) without committing, so a drag is one commit — issued by
    the gesture-ending event (mouse up, click, ...), which is Commit like
    every other event. State-commit targets (apps) treat both alike. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type gesture =
   | Transient
   | Commit;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   inject: (gesture, DHExp.t) => Ui_effect.t(unit),
   view_term: DHExp.t => Node.t,
@@ -164,7 +164,11 @@ let on_mouse_at = (mvu: t, ~gesture=Commit, what: string, handler, evt) =>
 let capture_on_pointerdown =
   Attr.on_pointerdown(evt => {
     switch (Js_of_ocaml.Js.Opt.to_option(evt##.currentTarget)) {
-    | Some(el) => JsUtil.setPointerCapture(Js_of_ocaml.Js.Unsafe.coerce(el), int_of_float(js_num(evt##.pointerId)))
+    | Some(el) =>
+      JsUtil.setPointerCapture(
+        Js_of_ocaml.Js.Unsafe.coerce(el),
+        int_of_float(js_num(evt##.pointerId)),
+      )
     | None => ()
     };
     Effect.Ignore;
@@ -247,7 +251,8 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
          input, the browser stops mirroring the attribute into the displayed
          value, so an attribute-only update cannot clear or reset the field.
          An MVU app that empties `Value` after a submit needs the property. */
-      | Some(s) => Attr.many([Attr.value(s), Attr.string_property("value", s)])
+      | Some(s) =>
+        Attr.many([Attr.value(s), Attr.string_property("value", s)])
       | None => attr_err(d)
       }
     | ("Checked", body) =>
@@ -368,7 +373,7 @@ let render_attr = (mvu: t, d: DHExp.t): Attr.t => {
       }
 
     // === Styling ===
-    | ("Style", {term: ListLit(styles), _}) => render_styles(styles)
+    | ("Style", { term: ListLit(styles), _ }) => render_styles(styles)
 
     // === Data attributes ===
     | ("Data", p) =>
@@ -527,7 +532,8 @@ let svg_tags = [
   "animateTransform",
 ];
 
-let is_svg_tag = (tag: string): bool => List.mem(svg_tags, tag, ~equal=String.equal);
+let is_svg_tag = (tag: string): bool =>
+  List.mem(svg_tags, tag, ~equal=String.equal);
 
 let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
   switch (of_constructor(d)) {
@@ -542,16 +548,16 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
           };
         } =>
       of_error(elide_errors, mvu, d)
-    | ("Text", {term: Atom(String(str)), _}) => Node.text(str)
+    | ("Text", { term: Atom(String(str)), _ }) => Node.text(str)
 
     // === Primitive value display ===
-    | ("Bool", {term: Atom(Bool(b)), _}) => Node.text(string_of_bool(b))
-    | ("Int", {term: Atom(Int(n)), _}) =>
+    | ("Bool", { term: Atom(Bool(b)), _ }) => Node.text(string_of_bool(b))
+    | ("Int", { term: Atom(Int(n)), _ }) =>
       switch (Bigint.to_int(n)) {
       | Some(n) => Node.text(string_of_int(n))
       | None => of_error(elide_errors, mvu, d)
       }
-    | ("Float", {term: Atom(Float(f)), _}) =>
+    | ("Float", { term: Atom(Float(f)), _ }) =>
       Node.text(string_of_float(f))
 
     // === Utility elements ===
@@ -631,7 +637,9 @@ let rec render_elem = (~elide_errors=false, mvu: t, d: DHExp.t): Node.t =>
       | Some((attrs, content)) =>
         /* Property as well as attribute, for the same reason as `Value` */
         Node.textarea(
-          ~attrs=attrs @ [Attr.value(content), Attr.string_property("value", content)],
+          ~attrs=
+            attrs
+            @ [Attr.value(content), Attr.string_property("value", content)],
           [],
         )
       | None => of_error(elide_errors, mvu, d)

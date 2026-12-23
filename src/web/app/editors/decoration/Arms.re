@@ -213,7 +213,7 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
-  | [(id, {out: mold_out, _}, _), ..._] =>
+  | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
@@ -688,10 +688,10 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: Tile(t) as p, _}) =>
+      | Some({ piece: Tile(t) as p, _ }) =>
         let clip_right = completion_clip(~syntax, ~completion, t);
         of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
-      | Some({piece: p, _}) =>
+      | Some({ piece: p, _ }) =>
         of_piece(~refine_sort, ~font_metrics, ~syntax, p)
       | None => []
       };
@@ -711,7 +711,7 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
+      | Some({ piece: p, _ }) when !Piece.is_infix_delimiter_op_prefix(p) =>
         let rep_id =
           Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
         switch (

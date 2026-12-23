@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type step_kind =
   | InvalidStep
   | VarLookup
@@ -36,7 +36,7 @@ type step_kind =
   | ModuleBind(string)
   | ModuleDiscardExp
   | ModuleDiscardType;
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
   | Proper
   | Administrative({may_delegate: bool});

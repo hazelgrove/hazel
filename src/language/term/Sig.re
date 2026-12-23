@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -43,11 +43,10 @@ let show_cls: cls => string =
   | SigTypeAbstract => "Abstract type declaration"
   | SigModule => "Module declaration";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};
 
 /* ==================== Member view ====================
    A signature type is a dependent record: later items may mention earlier
@@ -58,7 +57,7 @@ let temp: term => t =
    `SigType(Var T, τ)`. A `module m : S` member is a value member; `type T`
    with no definition is an abstract type member. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
   | TypeManifest(Var.t, TermBase.Typ.t)
@@ -115,8 +114,10 @@ let member_of_item = (item: t): option(member) =>
   switch (item.term) {
   | SigLet(p) => val_of_pat(p)
   | SigModule(mp) => val_of_mpat(mp)
-  | SigType({term: Var(name), _}, ty) => Some(TypeManifest(TyVar.written(name), ty))
-  | SigTypeAbstract({term: Var(name), _}) => Some(TypeAbstract(TyVar.written(name)))
+  | SigType({ term: Var(name), _ }, ty) =>
+    Some(TypeManifest(TyVar.written(name), ty))
+  | SigTypeAbstract({ term: Var(name), _ }) =>
+    Some(TypeAbstract(TyVar.written(name)))
   | SigType(_, _)
   | SigTypeAbstract(_)
   | Invalid(_)
@@ -177,7 +178,7 @@ let of_members = (ms: list(member)): list(t) =>
 let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   let refined = (): option(TermBase.Typ.t) =>
     switch (f(unknown_typ())) {
-    | {term: Unknown(_), _} => None
+    | { term: Unknown(_), _ } => None
     | ty => Some(ty)
     };
   let rec pat_map = (p: TermBase.Pat.t): TermBase.Pat.t =>
@@ -248,9 +249,9 @@ let value_names = (ms: list(member)): list(Var.t) =>
   |> List.filter_map(
        ~f=
          fun
-       | Val(x, _) => Some(x)
-       | TypeManifest(_)
-       | TypeAbstract(_) => None,
+         | Val(x, _) => Some(x)
+         | TypeManifest(_)
+         | TypeAbstract(_) => None,
      )
   |> dedup_names;
 
@@ -260,9 +261,9 @@ let type_names = (ms: list(member)): list(Var.t) =>
   |> List.filter_map(
        ~f=
          fun
-       | TypeManifest(x, _)
-       | TypeAbstract(x) => Some(x)
-       | Val(_) => None,
+         | TypeManifest(x, _)
+         | TypeAbstract(x) => Some(x)
+         | Val(_) => None,
      )
   |> dedup_names;
 
@@ -303,10 +304,10 @@ let dedup_last_items = (items: list(t)): list(t) => {
       | Some(m) =>
         let shadowed =
           List.exists(rest, ~f=later =>
-              switch (member_of_item(later)) {
-              | Some(m') => same_kind(m, m')
-              | None => false
-              }
+            switch (member_of_item(later)) {
+            | Some(m') => same_kind(m, m')
+            | None => false
+            }
           );
         shadowed ? go(rest) : [item, ...go(rest)];
       }

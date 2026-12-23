@@ -9,8 +9,8 @@ open Util;
    expectation there, and that is the absence of one, not an unknown type. */
 let expected_ty = (info: Info.t): option(Typ.t) =>
   switch (info) {
-  | InfoExp({ana, _})
-  | InfoPat({ana, _}) => Typ.is_syn(ana) ? None : Some(ana)
+  | InfoExp({ ana, _ })
+  | InfoPat({ ana, _ }) => Typ.is_syn(ana) ? None : Some(ana)
   | _ => None
   };
 
@@ -18,8 +18,8 @@ let expected_ty = (info: Info.t): option(Typ.t) =>
    the expected type exactly where the two disagree. */
 let self_ty = (info: Info.t): option(Typ.t) =>
   switch (info) {
-  | InfoExp({syn_ty, _})
-  | InfoPat({syn_ty, _}) => Some(syn_ty)
+  | InfoExp({ syn_ty, _ })
+  | InfoPat({ syn_ty, _ }) => Some(syn_ty)
   | _ => None
   };
 
@@ -30,13 +30,13 @@ let totalize_ty = (expected_ty: option(Typ.t)): Typ.t =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     | Expected
     | Self
     | Dynamic;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | ToggleDisplay;
 
@@ -145,7 +145,7 @@ module M: Projector = {
        them. */
     let (classes, seg) =
       switch (content) {
-      | FromRuntime({dynamic, static}) =>
+      | FromRuntime({ dynamic, static }) =>
         let (seg, dynamic_ids) =
           DynamicTypInfer.segment_and_dynamic_ids(
             ~typ_to_seg_with_diff_ids=
@@ -196,7 +196,7 @@ module M: Projector = {
   let error = (_, _): option(ProjectorBase.error) => None;
   let context_actions = (_, _, ~splice as _) => [];
 
-  let view = ({model, info, local, view_seg, _}: View.args(model, action)) =>
+  let view = ({ model, info, local, view_seg, _ }: View.args(model, action)) =>
     View.{
       inline: div([]),
       offside:
@@ -211,7 +211,7 @@ module M: Projector = {
             switch (info.statics) {
             | None => [unavailable_view()]
             | Some(statics) =>
-              let {glyph, description, content} =
+              let { glyph, description, content } =
                 reading(~samples=samples_of(info), model, statics);
               [
                 mode_view(glyph, description),

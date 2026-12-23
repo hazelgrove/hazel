@@ -81,7 +81,7 @@ let send_compaction_request =
           compaction_flight_seq,
         ),
       )
-    | OpenRouter.Model.Error({message, code}) =>
+    | OpenRouter.Model.Error({ message, code }) =>
       let api_error_content =
         "Compaction failed (code " ++ string_of_int(code) ++ "): " ++ message;
       let api_error_message =

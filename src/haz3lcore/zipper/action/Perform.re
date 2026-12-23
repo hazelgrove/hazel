@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type state = {
   zipper: Zipper.t,
   col_target: option(int),
@@ -351,7 +351,7 @@ let rec go_unguarded =
           ~syntax: CachedSyntax.t,
           ~root,
           a: Action.t,
-          {zipper: z, col_target}: state,
+          { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
   /* Splice switcheroo: when the caret is inside a splice, swap that
@@ -550,7 +550,7 @@ let rec go_unguarded =
       ProjectorPerform.refractor_list(z),
       ~elaborated=statics.elaborated,
       ~root,
-    );
+    )
   | Move(SplicePoint(splice_id, goal)) =>
     switch (CachedSyntax.splice_opt(splice_id, syntax)) {
     | None => Error(Cant_move)
@@ -678,7 +678,8 @@ let rec go_unguarded =
               ),
           ),
           Sequence.filter_map(
-            Sequence.of_list(Segment.holes(CachedSyntax.segment(syntax))), ~f=(g: Grout.t) =>
+            Sequence.of_list(Segment.holes(CachedSyntax.segment(syntax))),
+            ~f=(g: Grout.t) =>
             g.shape == Convex ? Some(g.id) : None
           ),
         ),
@@ -743,7 +744,12 @@ let rec go_unguarded =
         override,
         ~default=settings.selection_chunkiness ? ByChar : BySmart,
       );
-    Select.to_point(~chunkiness, ~measured=CachedSyntax.measured(syntax), ~goal, z)
+    Select.to_point(
+      ~chunkiness,
+      ~measured=CachedSyntax.measured(syntax),
+      ~goal,
+      z,
+    )
     |> return(Cant_select);
   | Select(Resize(SplicePoint(splice_id, goal))) =>
     switch (CachedSyntax.splice_opt(splice_id, syntax)) {
@@ -886,7 +892,8 @@ let rec go_unguarded =
               );
             } else {
               switch (Zipper.generalized_neighbor(Right, z)) {
-              | Some(p) => Measured.find_p(p, CachedSyntax.measured(syntax)).origin.col
+              | Some(p) =>
+                Measured.find_p(p, CachedSyntax.measured(syntax)).origin.col
               | None => 0
               };
             };
@@ -932,7 +939,7 @@ let rec go_unguarded =
         ZipperBase.MapPiece.go(
           p => {
             switch (p) {
-            | Tile({id, form: Tok(marker), _})
+            | Tile({ id, form: Tok(marker), _ })
                 when marker == Token.implicit_hole_marker =>
               old_markers := [id, ...old_markers^]
             | _ => ()
@@ -948,7 +955,7 @@ let rec go_unguarded =
         List.map(
           ~f=
             fun
-            | Piece.Grout({id, shape: Convex}) =>
+            | Piece.Grout({ id, shape: Convex }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -975,7 +982,7 @@ let rec go_unguarded =
                ~f=
                  ZipperBase.MapPiece.go(p =>
                    switch (p) {
-                   | Tile({id, form: Tok(marker), _})
+                   | Tile({ id, form: Tok(marker), _ })
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [

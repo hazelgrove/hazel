@@ -99,8 +99,8 @@ let rec of_constructor_raw = (d: DHExp.t): option((string, DHExp.t)) =>
   | Ap(Forward, fn, body) =>
     switch (fn.term) {
     | Constructor(name, _) => Some((name, body))
-    | Asc({term: Constructor(name, _), _}, _) => Some((name, body))
-    | Closure(_, {term: Constructor(name, _), _}) => Some((name, body))
+    | Asc({ term: Constructor(name, _), _ }, _) => Some((name, body))
+    | Closure(_, { term: Constructor(name, _), _ }) => Some((name, body))
     | _ => None
     }
   | Constructor(name, _) =>
@@ -292,8 +292,8 @@ let is_function = (exp: DHExp.t): bool =>
   switch (exp.term) {
   | Fun(_)
   | FixF(_)
-  | Closure(_, {term: Fun(_), _})
-  | Closure(_, {term: FixF(_), _}) => true
+  | Closure(_, { term: Fun(_), _ })
+  | Closure(_, { term: FixF(_), _ }) => true
   | _ => false
   };
 
@@ -305,7 +305,7 @@ type app_kind =
 // alone: update/view are Closures, and is_function looks through those.
 let of_field = (d: DHExp.t): option((string, DHExp.t)) =>
   switch (strip_wrappers(d).term) {
-  | TupLabel({term: Label(name), _}, v) => Some((name, v))
+  | TupLabel({ term: Label(name), _ }, v) => Some((name, v))
   | _ => None
   };
 
@@ -315,7 +315,8 @@ let of_field = (d: DHExp.t): option((string, DHExp.t)) =>
 let of_labeled_app = (elements: list(DHExp.t)): option(app_kind) => {
   let fields = List.filter_map(elements, ~f=of_field);
   let all_labeled = List.length(elements) == 4 && List.length(fields) == 4;
-  let get = name => all_labeled ? List.Assoc.find(fields, ~equal=String.equal, name) : None;
+  let get = name =>
+    all_labeled ? List.Assoc.find(fields, ~equal=String.equal, name) : None;
   switch (get("init"), get("update"), get("view"), get("subs")) {
   | (Some(init_model), Some(update_fn), Some(view_fn), Some(subs_fn))
       when is_function(update_fn) && is_function(view_fn) =>
@@ -335,7 +336,7 @@ let of_positional_app = (elements: list(DHExp.t)): option(app_kind) =>
 let detect_app_kind = (exp: DHExp.t): option(app_kind) => {
   switch (exp.term) {
   | Tuple(elements)
-  | Parens({term: Tuple(elements), _}) =>
+  | Parens({ term: Tuple(elements), _ }) =>
     switch (of_labeled_app(elements)) {
     | Some(app) => Some(app)
     | None => of_positional_app(elements)
@@ -352,11 +353,15 @@ let looks_like_mvu_app = (exp: DHExp.t): bool =>
 // Collect variant names from a (possibly Rec-wrapped) Sum type
 let variant_names = (ty: Language.Typ.t): list(string) => {
   let of_sum = variants =>
-    List.filter_map(variants, ~f=fun
-      | ConstructorMap.Variant(name, _, _) => Some(name)
-      | ConstructorMap.BadEntry(_) => None);
+    List.filter_map(
+      variants,
+      ~f=
+        fun
+        | ConstructorMap.Variant(name, _, _) => Some(name)
+        | ConstructorMap.BadEntry(_) => None,
+    );
   switch (ty.term) {
-  | Rec(_, {term: Sum(variants), _}) => of_sum(variants)
+  | Rec(_, { term: Sum(variants), _ }) => of_sum(variants)
   | Sum(variants) => of_sum(variants)
   | _ => []
   };
@@ -446,18 +451,20 @@ let record_field =
   switch (record.term) {
   | Module(items) =>
     List.fold_left(items, ~init=None, ~f=(acc, item: TermBase.Mod.t) =>
-        switch (item.term) {
-        | ModVal(x, v) when String.equal(x, label) => Some(v)
-        | _ => acc
-        })
+      switch (item.term) {
+      | ModVal(x, v) when String.equal(x, label) => Some(v)
+      | _ => acc
+      }
+    )
   | _ =>
     switch (of_tuple(record)) {
     | Some(fs) =>
       List.find_map(fs, ~f=f =>
-          switch (of_field(f)) {
-          | Some((l, v)) when String.equal(l, label) => Some(v)
-          | _ => None
-          })
+        switch (of_field(f)) {
+        | Some((l, v)) when String.equal(l, label) => Some(v)
+        | _ => None
+        }
+      )
     | None => None
     }
   };
@@ -479,7 +486,8 @@ let rec record_field_open =
          {
            ...record,
            term: (Closure(env, v): TermBase.Exp.term),
-         })
+         }
+       )
   | Asc(inner, _)
   | Parens(inner) => record_field_open(inner, label)
   | _ => record_field(record, label)

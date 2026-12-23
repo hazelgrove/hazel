@@ -19,14 +19,14 @@ module type PARAMS = {
 };
 
 module Make = (P: PARAMS) : Projector => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let value_of = (any: Language.Any.t): option(P.t) =>
     switch (any) {
-    | Exp({term: Atom(a), _}) => P.of_atom(a)
+    | Exp({ term: Atom(a), _ }) => P.of_atom(a)
     | _ => None
     };
 
@@ -68,7 +68,7 @@ module Make = (P: PARAMS) : Projector => {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Util.WebUtil.range(
         ~attrs=[
