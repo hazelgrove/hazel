@@ -190,8 +190,8 @@ let label_tests = [
   ),
   cast_case(
     "a value's label against an explicit _ stays stuck",
-    ~expect="(a=1, 2):(_=?, Int)",
-    "let f = fun (x : (_=?, Int)) -> x in f((a=1, 2) : ?)",
+    ~expect="(a=1, 2):(_=Int, Int)",
+    "let f = fun (x : (_=Int, Int)) -> x in f((a=1, 2) : ?)",
   ),
 ];
 
