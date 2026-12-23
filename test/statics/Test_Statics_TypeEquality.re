@@ -389,7 +389,6 @@ let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let ctx = ref(ctx);
-  let next_id = ref(0);
   let expose = ty =>
     Typ.unfold_recursive(ctx^, ty)
     |> Option.value(~default=ty)
@@ -513,11 +512,19 @@ let is_meet =
   let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
     let any = TPat.binds_any_number;
     let count = tp => List.length(TPat.binders_of(tp));
-    let base = next_id^;
     let n = max(max(count(tpl), count(tpr)), count(tpm));
-    next_id := base + n;
-    for (i in 0 to n - 1) {
-      ctx := Typ.bind_apart(ctx^, Var(placeholder(base + i)) |> TPat.temp);
+    /* The first that are free in none of the three. New ones at every step would
+       make each step of a recursion another triple. */
+    let taken = List.concat_map([l, r, m], ~f=ty => Typ.free_vars(ty));
+    let is_free = i => !List.mem(taken, placeholder(i), ~equal=TyVar.equal);
+    let rec first = base =>
+      List.for_all(List.range(base, base + n), ~f=is_free)
+        ? base : first(base + 1);
+    let base = first(0);
+    for (i in base to base + n - 1) {
+      if (Option.is_none(Ctx.lookup_tvar(ctx^, placeholder(i)))) {
+        ctx := Typ.bind_apart(ctx^, Var(placeholder(i)) |> TPat.temp);
+      };
     };
     add(
       by_place(~base, tpl, l),
@@ -1890,6 +1897,27 @@ let tests = (
       ~count=5000,
       "two tuples that say more or less of labels, more",
       two_with_labels,
+    ),
+    compared(
+      "two recursive functions, a type and a tuple of one label with it",
+      "type S(t) = (h=(t, [S(t)])) in type T(t) = (h=(t, [T(t)])) in",
+      "S(Int)",
+      "T((x=Int))",
+      false,
+    ),
+    compared(
+      "the same, where they do not use their argument",
+      "type S(t) = [S(t)] in type T(t) = [T(t)] in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
+    ),
+    compared(
+      "the same, where one of them has the label",
+      "type S(t) = + N + C((x=t), S(t)) in type T(t) = + N + C(t, T(t)) in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
     ),
     compared(
       "an entry that is `?` may have a label",
