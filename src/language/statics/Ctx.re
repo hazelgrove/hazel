@@ -24,7 +24,13 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable: no other in scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). The two differ where
+     statics renamed the binder apart from one in scope; and the name in a term
+     may itself be a renaming, where elaboration made the term. */
+  in_term: TyVar.t,
   id: Id.t,
   kind,
 };
@@ -68,6 +74,7 @@ let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
     ctx,
     {
       name,
+      in_term: name,
       id,
       kind: Singleton(ty),
     },
@@ -90,6 +97,8 @@ let extend_alias = (ctx: t, name: TyVar.t, id: Id.t, ty: TermBase.Typ.t): t =>
 type tail_index = {
   tail: list(entry),
   tvars: Hashtbl.t(TyVar.t, kind),
+  /* The name of each, by what a term calls it. */
+  tvars_in_term: Hashtbl.t(TyVar.t, TyVar.t),
   vars: Hashtbl.t(string, var_entry),
   ctrs: Hashtbl.t(string, var_entry),
 };
@@ -98,6 +107,7 @@ let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
   let tvars = Hashtbl.create(~size=64, (module TyVar));
+  let tvars_in_term = Hashtbl.create(~size=64, (module TyVar));
   let vars = Hashtbl.create(~size=256, (module String));
   let ctrs = Hashtbl.create(~size=256, (module String));
   /* Core's add keeps an existing binding, so the first (newest) wins. */
@@ -105,7 +115,10 @@ let index_tail = (tail: list(entry)): unit => {
   List.iter(
     ~f=
       fun
-      | TVarEntry(v) => first(tvars, v.name, v.kind)
+      | TVarEntry(v) => {
+          first(tvars, v.name, v.kind);
+          first(tvars_in_term, v.in_term, v.name);
+        }
       | VarEntry(v) => first(vars, v.name, v)
       | ConstructorEntry(v) => first(ctrs, v.name, v)
       | LivelitEntry(_) => (),
@@ -115,6 +128,7 @@ let index_tail = (tail: list(entry)): unit => {
     Some({
       tail,
       tvars,
+      tvars_in_term,
       vars,
       ctrs,
     });
@@ -180,6 +194,20 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
+  );
+
+let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  lookup_first(
+    ctx,
+    ~entry=
+      fun
+      | TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v.name)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
+    ~index=ix =>
+    Hashtbl.find(ix.tvars_in_term, x)
   );
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>

@@ -2,7 +2,7 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Ctx.lookup_tvar, lookup_var and lookup_ctr answer from an index once a
+/* Ctx.lookup_tvar, lookup_in_term, lookup_var and lookup_ctr answer from an index once a
    scan reaches the builtin tail. They must answer exactly as the plain
    scan does: the same entry, not merely an equal one. */
 
@@ -12,6 +12,18 @@ let scan_tvar = (ctx: Ctx.t, name) =>
       fun
       | Ctx.TVarEntry(v) when TyVar.equal(v.name, name) => Some(v.kind)
       | _ => None,
+    ctx.entries,
+  );
+
+let scan_in_term = (ctx: Ctx.t, x) =>
+  List.find_map(
+    ~f=
+      fun
+      | Ctx.TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v.name)
+      | TVarEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -93,6 +105,11 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
                   Ctx.lookup_tvar(ctx, TyVar.of_written(name)),
                   scan_tvar(ctx, TyVar.of_written(name)),
                 )
+                && Option.equal(
+                     TyVar.equal,
+                     Ctx.lookup_in_term(ctx, TyVar.of_written(name)),
+                     scan_in_term(ctx, TyVar.of_written(name)),
+                   )
                 && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
                 && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name));
               if (!ok) {

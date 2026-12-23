@@ -37,7 +37,12 @@ let check_refreshes_to_itself = (exp: Exp.t, step: EvaluatorStep.step) =>
    `on_state(exp, steps)` on every state reached (including the final one)
    with the steps offered there. Returns the final state. */
 let step_through =
-    (~on_state: (Exp.t, list(EvaluatorStep.step)) => unit, exp: Exp.t): Exp.t => {
+    (
+      ~fuel=100,
+      ~on_state: (Exp.t, list(EvaluatorStep.step)) => unit,
+      exp: Exp.t,
+    )
+    : Exp.t => {
   let rec go = (fuel, exp) => {
     let steps = offered_steps(exp);
     on_state(exp, steps);
@@ -53,8 +58,44 @@ let step_through =
       };
     };
   };
-  go(100, exp);
+  go(fuel, exp);
 };
+
+/* The marks the stepper panel puts on a step: it checks the step's own term,
+   where the builtins are in scope. */
+let marks_in_panel = (exp: Exp.t) => {
+  let (info_map, _) =
+    Statics.mk(
+      ~ana=Unknown(SynSwitch) |> Typ.fresh,
+      CoreSettings.on,
+      Builtins.ctx_init(None),
+      exp,
+    );
+  Test_Statics_Prelude.errors(info_map)
+  |> List.map(~f=((_, marks)) => Test_Statics_Prelude.Marks(marks));
+};
+
+/* No state of the stepped program is marked, the elaborated one included. */
+let no_marks_when_stepped = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let shown = ref(0);
+      let on_state = (exp, _) => {
+        shown := shown^ + 1;
+        check(
+          list(Test_Statics_Prelude.testable_issue),
+          Printf.sprintf("state %d: %s", shown^, src),
+          [],
+          marks_in_panel(exp),
+        );
+      };
+      let _: Exp.t =
+        step_through(~fuel=1000, ~on_state, elaborate(parse_exp(src)));
+      check(bool, "takes steps", true, shown^ > 1);
+    },
+  );
 
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
    `pause fac($v)` filter, so the filter sits directly around each redex
@@ -132,6 +173,48 @@ let tests = (
         ),
       )
     }),
+    /* 2892/F13: a recursive function stands inside itself once unrolled, its
+       type variable then under a binder of the same name. */
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, annotated",
+      "let f : poly A -> A -> Int -> Int = typfun A -> fun x -> fun n -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "An unrolled polymorphic function, its parameter annotated",
+      "let f = typfun A -> fun x : A -> fun n : Int -> if n == 0 then 0 else f@<A>(x)(n - 1) in f@<Bool>(true)(3)",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "A constructor's type in an unrolled polymorphic function",
+      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(2)",
+    ),
+    /* Beside an alias of its name, a binder is renamed when the program is
+       elaborated; a step then puts it under another so renamed. */
+    no_marks_when_stepped(
+      "A renamed binder of a function that calls itself",
+      "type A = Int in let f : poly A -> [A] -> [A] = typfun A -> fun l -> case l | [] => [] | h :: t => h :: f@<A>(t) end in f@<Bool>([true, false])",
+    ),
+    no_marks_when_stepped(
+      "A constructor pattern under a binder renamed as its own was",
+      "type A = Int in let or_else : poly A -> (+ No + Yes(A), A) -> A = typfun A -> fun (o, d) -> case o | Yes(x) => x | No => d end in let same : poly A -> A -> A = typfun A -> fun x -> or_else@<A>((Yes(x), x)) in same@<Bool>(true)",
+    ),
+    /* Only the inner binder is renamed. A type of the outer one, still
+       called `A`, is not a use of the inner one. */
+    no_marks_when_stepped(
+      "A parameter's type at the outer of two type variables of one name",
+      "(typfun A -> fun k : ((A -> Int) -> Int) -> typfun A -> k(fun y -> 0))@<Bool>(fun g -> g(true))@<Int>",
+    ),
+    no_marks_when_stepped(
+      "A list literal's type at the outer of two type variables of one name",
+      "(typfun A -> fun x : A -> typfun A -> fun y : A -> ([x], [y]))@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "A constructor and its pattern at the outer of two type variables of one name",
+      "(typfun A -> fun x : (+ No + Yes(A)) -> typfun A -> fun y : A -> case x | Yes(z) => (Yes(z) : (+ No + Yes(?)), y) | No => (No : (+ No + Yes(?)), y) end)@<Int>(Yes(1))@<Bool>(true)",
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and

@@ -240,6 +240,7 @@ let alias_exact_match_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -259,6 +260,7 @@ let alias_partial_diff_test =
           Ctx.empty,
           {
             name: TyVar.of_written("Pair"),
+            in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
             kind: Singleton(typ("(Int, ?)")),
           },
@@ -307,6 +309,7 @@ let alias_on_dynamic_side_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
           },
@@ -564,6 +567,7 @@ let shown_var_tests = [
               Ctx.empty,
               {
                 name: x,
+                in_term: x,
                 id: outer,
                 kind: Abstract,
               },
