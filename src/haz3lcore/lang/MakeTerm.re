@@ -1352,25 +1352,53 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | Pre(tiles, Pat(r)) as tm =>
     switch (tiles) {
-    | ([(_id, (F(Compound(UnaryMinus)), []))], []) =>
+    | ([(minus, (F(Compound(UnaryMinus)), []))], []) =>
       /* Negative literal patterns: the pattern grammar has no unary ops,
          and a matched value is a plain negative atom, so fold the minus
          into the literal. The float fold is exact: IEEE negation only
          flips the sign bit and correctly-rounded decimal conversion
          commutes with sign, so -. parse(s) == parse("-" ++ s). The
-         literal's ids are adopted, as in ListLit absorption. Non-literal
-         operands (`-x`) stay holes carrying the minus as their lexeme. */
-      switch (r) {
-      | { term: Atom(Int(n)), annotation: { ids, _ } } =>
+         literal's ids are adopted, as in ListLit absorption. The folded
+         atom prints as one token and takes its secondary from its first
+         id, the minus, whose Pre node owns only the run before it; so
+         give the minus the literal's run after too, and the literal's
+         spelling with the sign prepended. Non-literal operands (`-x`)
+         stay holes carrying the minus as their lexeme. */
+      let fold =
+          (
+            atom: Atom.t,
+            { annotation: { ids, secondary: (_, after), lexeme, _ }, _ }: Pat.t,
+          ) => {
         adopted_ids := ids @ adopted_ids^;
-        (Atom(Int(Bigint.neg(n))), ids);
-      | { term: Atom(Float(f)), annotation: { ids, _ } } =>
-        adopted_ids := ids @ adopted_ids^;
-        (Atom(Float(-. f)), ids);
-      | _ =>
+        let (before, _) = get_secondary([minus]);
+        secondary_map :=
+          Id.Map.set(secondary_map^, ~key=minus, ~data=(before, after));
+        Option.iter(~f=l => set_lexeme("-" ++ l), lexeme);
+        (Atom(atom): Pat.term, ids);
+      };
+      switch (r.term) {
+      | Atom(Int(n)) => fold(Int(Bigint.neg(n)), r)
+      | Atom(Float(f)) => fold(Float(-. f), r)
+      | Atom(SInt(_) | Nat(_) | Bool(_) | String(_))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Var(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Ap(_)
+      | Asc(_) =>
         set_lexeme("-");
         ret(hole(tm));
-      }
+      };
     | ([(_id, (F(f), []))], []) when Option.is_some(op_lexeme(f)) =>
       /* Stranded prefix op; printed back by the 1-kid MultiHole op
          branches */
