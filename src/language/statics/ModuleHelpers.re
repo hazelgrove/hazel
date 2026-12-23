@@ -502,6 +502,18 @@ let rec expected_pat_type =
   };
 };
 
+let checked_on_item =
+    (
+      ~ctx,
+      ~siblings,
+      ~label,
+      expected: expected,
+      { names, _ }: pat_expectation,
+    )
+    : list(string) =>
+  List.map(names, ~f=label)
+  |> List.filter(~f=label => !awaits(~ctx, ~siblings, expected, label));
+
 /* The items a body exports: of several bindings of a name and kind, the
    last; an item that binds no member is kept. */
 let exports = (bound: list(Sig.t)): list(Sig.t) =>

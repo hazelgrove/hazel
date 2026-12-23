@@ -1389,14 +1389,24 @@ let checked_names =
       };
     switch (binder) {
     | Some(p) =>
+      let ctx = it.d_ctx_in;
+      let input = input_of(mc, m);
       ModuleHelpers.expected_pat_type(
-        ~ctx=it.d_ctx_in,
-        expected_here(~ctx=it.d_ctx_in, mc, input_of(mc, m)),
+        ~ctx,
+        expected_here(~ctx, mc, input),
         p,
       )
-      |> Option.value_map(~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-           e.names
-         )
+      |> Option.value_map(
+           ~default=[],
+           ~f=
+             ModuleHelpers.checked_on_item(
+               ~ctx,
+               ~siblings=mc.mc_siblings,
+               /* only evaluation renames a member's binder */
+               ~label=Fn.id,
+               input.i_expected,
+             ),
+         );
     | None => []
     };
   };

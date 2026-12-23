@@ -292,7 +292,7 @@ After checking:
   disagree (the disagreement having been reported there); any other member
   keeps its own, so the module-level meet reports it. So does one whose
   expected type mentions a type that the body defines only after it
-  (`ModuleHelpers.awaits`), which was not checked. The exported
+  (`ModuleHelpers.checked_on_item`), which was not checked. The exported
   signature is closed (`ModuleHelpers.exported_type`): a type or module of the
   body that is a member is referred to by where it is, and one a later item
   shadows is spelled out.

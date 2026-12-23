@@ -82,10 +82,6 @@ let expected_members:
   ) =>
   list(Sig.member);
 
-/* Whether what is expected there of the value [label] still awaits a type that no
-   item before defines. That is unknown there, so the item is not checked. */
-let awaits: (~ctx: Ctx.t, ~siblings: siblings, expected, string) => bool;
-
 /* The pattern type and the signature members it checks. */
 type pat_expectation =
   pri {
@@ -94,6 +90,19 @@ type pat_expectation =
   };
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
+
+/* The members, by their labels, that a pattern with this expectation is checked
+   for on its item. One whose expected type awaits a type that no item before
+   defines is not: that is unknown there. */
+let checked_on_item:
+  (
+    ~ctx: Ctx.t,
+    ~siblings: siblings,
+    ~label: Var.t => string,
+    expected,
+    pat_expectation
+  ) =>
+  list(string);
 
 /* Keep the last binding of each member name and kind. */
 let exports: list(Sig.t) => list(Sig.t);

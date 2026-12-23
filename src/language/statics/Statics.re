@@ -3547,17 +3547,15 @@ and uexp_to_info_map =
           );
         let checked =
           Option.value_map(
-            expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-            List.map(~f=Mod.label(item), e.names)
-            |> List.filter(~f=label =>
-                 !
-                   ModuleHelpers.awaits(
-                     ~ctx,
-                     ~siblings,
-                     expected_with(redefined),
-                     label,
-                   )
-               )
+            expectation,
+            ~default=[],
+            ~f=
+              ModuleHelpers.checked_on_item(
+                ~ctx,
+                ~siblings,
+                ~label=Mod.label(item),
+                expected_with(redefined),
+              ),
           );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
         let (c, m) = go_rest(~ctx=b.ctx_scope, m);
