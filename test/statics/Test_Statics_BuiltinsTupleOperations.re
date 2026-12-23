@@ -1012,7 +1012,7 @@ module OmitLabels = {
     test_case("omit_labels with holes for labels to omit", `Quick, () =>
       annotated_tree_test(
         {|omit_labels((a=1, b="", c=true), `a`, ?, `c`)|},
-        prod_entries([labeled("b", string())]),
+        unknown(Internal),
         FIError.Exp.(
           ap(
             Forward,
@@ -1589,6 +1589,29 @@ module PositionalArguments = {
       ),
     ];
 };
+/* A label hole may be filled with any label the tuple has, so nothing is known
+   of what is left. */
+module OmitHole = {
+  let tests = [
+    test_case("omit_labels with a hole has no known type", `Quick, () =>
+      List.iter(
+        [
+          "omit_labels((a=1, b=2), ?).a",
+          "omit_labels((a=1, b=2), `a`, ?).b",
+          "case omit_labels((a=1, b=2), ?) | (a=x, b=y) => x | _ => 0 end",
+        ],
+        ~f=program =>
+        check(
+          Alcotest.list(Alcotest.string),
+          program,
+          [],
+          messages(statics(parse_exp(program))),
+        )
+      )
+    ),
+  ];
+};
+
 /* The builtins unroll the type of a record that refers to itself. */
 module RecursiveRecords = {
   open Test_Evaluator_Prelude;
@@ -1680,6 +1703,7 @@ let tests = [
   ("Statics.Builtins.omit_all_labels", OmitAllLabels.tests),
   ("Statics.Builtins.from_lvs", FromLvs.tests),
   ("Statics.Builtins.custom_statics_head", CustomStaticsHead.tests),
+  ("Statics.Builtins.omit_labels_hole", OmitHole.tests),
   ("Statics.Builtins.recursive_records", RecursiveRecords.tests),
   ("Statics.Builtins.malformed_labels", MalformedLabels.tests),
 ];

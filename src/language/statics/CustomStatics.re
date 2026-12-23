@@ -453,7 +453,7 @@ let handle_tuple_operation =
         ~annotation,
         ~fn_info,
         ~arg_info,
-        ~elab_syn_ty=compute_result_type(labeled_tup_info, labels),
+        ~elab_syn_ty=compute_result_type(labeled_tup_info, labels, ~labs),
         ~marks=[],
         m,
       );
@@ -488,7 +488,7 @@ let project_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, ~labs as _) => {
         let val_types =
           List.map(
             ~f=
@@ -549,7 +549,7 @@ let select_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, ~labs as _) => {
         let val_types =
           List.map(labels, ~f=(optional_lab: option(string)) => {
             Option.map2(labeled_tup_info, optional_lab, ~f=(a, b) =>
@@ -568,6 +568,14 @@ let select_labels_statics =
   );
 };
 
+let is_label_hole = (lab: Exp.t): bool =>
+  switch (lab.term) {
+  | EmptyHole => true
+  /* Only an empty hole is still to be filled. A malformed label, in any other
+     form, leaves the call stuck. */
+  | _ => false
+  };
+
 let omit_labels_statics =
     (
       module S: ExpressionStatics,
@@ -583,10 +591,12 @@ let omit_labels_statics =
     ~fn_info,
     ~ctx,
     ~compute_result_type=
-      (labeled_tup_info, labels) => {
+      (labeled_tup_info, labels, ~labs) => {
         let labels_to_drop = List.filter_opt(labels);
         switch (labeled_tup_info) {
         | None => unknown
+        /* A hole may be filled with any of the tuple's labels. */
+        | Some(_) when List.exists(labs, ~f=is_label_hole) => unknown
         /* An open entry may be the one to drop */
         | Some(labeled_tup_info)
             when
