@@ -367,8 +367,8 @@
   border-radius: 1em;
 }
 
-/* The mode names only: the other menus here list slides, which the user
- * names. */
+/* The mode names only. The other menus here list slides, some of them named
+ * by the user, so they show each name as written. */
 #top-bar #editor-mode .mode-name select {
   text-transform: lowercase;
 }
