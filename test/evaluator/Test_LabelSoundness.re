@@ -43,9 +43,9 @@
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
    - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though
-     `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error. Where
-     nothing says that the order is another one, the names say where each entry
-     goes.
+     `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
+     that is known has another order, and says so. Of a value of unknown type
+     only the names say where each entry goes.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value. */
 open Alcotest;
