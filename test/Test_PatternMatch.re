@@ -14,7 +14,9 @@ let equal_match_result =
       by_name(env1),
       by_name(env2),
     )
-  | _ => false
+  | (DoesNotMatch, IndetMatch | Matches(_))
+  | (IndetMatch, DoesNotMatch | Matches(_))
+  | (Matches(_), DoesNotMatch | IndetMatch) => false
   };
 };
 
@@ -231,7 +233,7 @@ module Laws = {
         matches(with_holes(p), v),
         switch (matches(with_wilds(p), v)) {
         | Matches(_) when has_hole(p) => IndetMatch
-        | result => result
+        | (Matches(_) | DoesNotMatch | IndetMatch) as result => result
         },
       )
     ),
