@@ -240,24 +240,33 @@ let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   |> Option.map(~f=(v: tvar_entry) => v.name);
 
 /* The newest type or value [x] may be as the root of a path. */
-let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
-  List.find_map(
-    ctx.entries,
-    ~f=
-      fun
-      | TVarEntry(v) when refers_in_term(x, v) => Some(v.name)
-      | VarEntry({ name, _ })
-          when
-            switch (TyVar.as_written(x)) {
-            | Some(written) => String.equal(TyVar.written(name), written)
-            | None => TyVar.equal(name, x)
-            } =>
-        Some(name)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
+let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) => {
+  let entry =
+    fun
+    | TVarEntry(v) when refers_in_term(x, v) => Some(v.name)
+    | VarEntry({ name, _ })
+        when
+          switch (TyVar.as_written(x)) {
+          | Some(written) => String.equal(TyVar.written(name), written)
+          | None => TyVar.equal(name, x)
+          } =>
+      Some(name)
+    | VarEntry(_)
+    | ConstructorEntry(_)
+    | TVarEntry(_)
+    | LivelitEntry(_) => None;
+  lookup_first(
+    ctx,
+    ~entry,
+    ~index=ix => {
+      let written = TyVar.written(x);
+      /* The index does not say which of a type and a value came first, but
+         most names are neither. */
+      Hashtbl.mem(ix.tvars, written) || Hashtbl.mem(ix.vars, written)
+        ? List.find_map(ix.tail, ~f=entry) : None;
+    },
   );
+};
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   List.find_map(
@@ -296,15 +305,18 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
 
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) =>
-  List.find_map(
-    ~f=
+  lookup_first(
+    ctx,
+    ~entry=
       fun
       | VarEntry(v) when TyVar.equal(v.name, name) => Some(v)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
-    ctx.entries,
+    ~index=ix =>
+    Hashtbl.find(ix.vars, TyVar.written(name))
+    |> Option.filter(~f=(v: var_entry) => TyVar.equal(v.name, name))
   );
 
 /* the NEWEST binding of a capitalized name, whichever kind: a module (or
