@@ -2214,6 +2214,19 @@ let may_project: t => bool =
     }
   );
 
+/* What a name stands for, past every name on the way. As in
+   weak_head_normalize, names in a raw ctx can stand for each other. */
+let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
+  switch (var_of(ty)) {
+  | Some(x) when fuel > 0 =>
+    switch (Ctx.lookup_alias(ctx, x)) {
+    | Some(ty) => without_names(~fuel=fuel - 1, ctx, strip_wrappers(ty))
+    | None => ty
+    }
+  | Some(_)
+  | None => ty
+  };
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -2251,11 +2264,18 @@ let rec weak_head_normalize =
   | _ when rec_counter > 1000 => ty
   | Parens(t)
   | Projector(_, t) => go(t)
-  | Var(_)
-      when
-        recursive_names
-        && recursive_spine(weak_head_normalize(ctx, ty))
-        |> Option.exists(~f=({ args, _ }) => List.is_empty(args)) => ty
+  /* All the names on the way to one type have that type's head, so it is found
+     once for all of them. */
+  | Var(_) when recursive_names =>
+    let head = weak_head_normalize(ctx, ty);
+    switch (recursive_spine(head)) {
+    | Some({ args: [], _ }) => ty
+    | None when apply => head
+    | Some({ args: [_, ..._], _ })
+    | None =>
+      let definition = without_names(ctx, ty);
+      Option.is_some(var_of(definition)) ? definition : go(definition);
+    };
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) => go(ty)
@@ -2707,7 +2727,10 @@ type unfolding =
 
 let unfold = (ctx: Ctx.t, ty: t): unfolding => {
   let named = weak_head_normalize(~recursive_names=true, ctx, ty);
-  let ty = weak_head_normalize(ctx, named);
+  /* Only a name is left to follow. */
+  let ty =
+    Option.is_some(var_of(callee(named)))
+      ? weak_head_normalize(ctx, named) : named;
   switch (recursive_spine(ty)) {
   | None => NotRecursive(ty)
   | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
@@ -3379,14 +3402,15 @@ type question =
    latest first: they are gone through again when that pair is settled.
 
    [steps]: the pairs looked at. Most meets are of small types and take a few,
-   less than it costs to keep anything, so this starts after some. */
+   less than it costs to keep anything, or to make the tables, so this starts
+   after some. */
 let steps_to_settle = 100;
 type known = {
-  settled: Hashtbl.t(question, option(met)),
+  settled: Lazy.t(Hashtbl.t(question, option(met))),
   mutable resting: list(question),
   mutable steps: int,
   mutable given_up: int,
-  usages: Hashtbl.t(TypHash.t, usage),
+  usages: Lazy.t(Hashtbl.t(TypHash.t, usage)),
 };
 
 let has_unknown = somewhere(is_unknown);
@@ -3454,7 +3478,7 @@ let equal_calls = (c1: option(call), c2: option(call)) =>
 let rec meet_within =
         (
           ~work: ref(int),
-          ~known: Lazy.t(known),
+          ~known: known,
           ~assumed: list(assumed),
           ~growing: int,
           ~at_top: bool,
@@ -3464,8 +3488,7 @@ let rec meet_within =
           ty2: t,
         )
         : option(met) => {
-  let known' = Lazy.force(known);
-  known'.steps = known'.steps + 1;
+  known.steps = known.steps + 1;
   switch (term_of(ty1), term_of(ty2)) {
   /* Most pairs are of these. */
   | (Atom(c1), Atom(c2)) =>
@@ -3513,7 +3536,7 @@ let rec meet_within =
 and meet_terms =
     (
       ~work: ref(int),
-      ~known: Lazy.t(known),
+      ~known: known,
       ~assumed: list(assumed),
       ~growing: int,
       ~at_top: bool,
@@ -3532,7 +3555,7 @@ and meet_terms =
 
   /* Whether what is found is kept by now, and types are looked at by their
      hashes only: from the start where arguments grow. */
-  let long = growing > 0 || Lazy.force(known).steps >= steps_to_settle;
+  let long = growing > 0 || known.steps >= steps_to_settle;
 
   /* What the meets of the parts say of the whole. */
   let (left, right) = (ref(true), ref(true));
@@ -3575,7 +3598,6 @@ and meet_terms =
   let made = Option.map(~f=whole);
   let first = Some(is_first(ty1));
   let give_up = () => {
-    let known = Lazy.force(known);
     known.given_up = known.given_up + 1;
     None;
   };
@@ -3590,8 +3612,7 @@ and meet_terms =
     | None => answer()
     | Some(hashes) =>
       let question = question(hashes);
-      let known = Lazy.force(known);
-      switch (Hashtbl.find(known.settled, question)) {
+      switch (Hashtbl.find(Lazy.force(known.settled), question)) {
       | Some(Some(met)) =>
         Some({
           ...met,
@@ -3602,7 +3623,7 @@ and meet_terms =
         let given_up = known.given_up;
         let met = answer();
         if (Option.is_some(met) || known.given_up == given_up) {
-          Hashtbl.set(known.settled, ~key=question, ~data=met);
+          Hashtbl.set(Lazy.force(known.settled), ~key=question, ~data=met);
         };
         if (Option.exists(met, ~f=met => met.on < on_nothing)) {
           known.resting = [question, ...known.resting];
@@ -3617,7 +3638,6 @@ and meet_terms =
      those answers have to be found again where they are needed. So has a type
      that was made meanwhile, as it can have the name of that pair in it. */
   let settle_resting = (~before, ~place, met: option(met)) => {
-    let known = Lazy.force(known);
     let rec go = resting =>
       if (phys_equal(resting, before)) {
         before;
@@ -3626,14 +3646,14 @@ and meet_terms =
         | [] => before
         | [question, ...resting] =>
           let resting = go(resting);
-          switch (met, Hashtbl.find(known.settled, question)) {
+          switch (met, Hashtbl.find(Lazy.force(known.settled), question)) {
           | (Some({ left: true, right: true, on, _ }), Some(Some(answer)))
               when answer.left || answer.right =>
             /* An answer that rests on a pair further out may rest on this one
                as well, and so on what this one does. */
             let on = answer.on >= place ? on : min(answer.on, on);
             Hashtbl.set(
-              known.settled,
+              Lazy.force(known.settled),
               ~key=question,
               ~data=
                 Some({
@@ -3643,7 +3663,7 @@ and meet_terms =
             );
             on < on_nothing ? [question, ...resting] : resting;
           | _ =>
-            Hashtbl.remove(known.settled, question);
+            Hashtbl.remove(Lazy.force(known.settled), question);
             resting;
           };
         };
@@ -3653,7 +3673,7 @@ and meet_terms =
   let usage = fn =>
     switch (TypHash.hash(fn)) {
     | Some(key) =>
-      Hashtbl.find_or_add(Lazy.force(known).usages, key, ~default=() =>
+      Hashtbl.find_or_add(Lazy.force(known.usages), key, ~default=() =>
         usage(ctx, fn)
       )
     | None => usage(ctx, fn)
@@ -3751,7 +3771,7 @@ and meet_terms =
         let tp: TPat.t = Var(name) |> TPat.temp;
         let place = List.length(assumed);
         let rec go = (~as_both) => {
-          let before = Lazy.force(known).resting;
+          let before = known.resting;
           let pair = {
             calls,
             sides: (ty1, ty2),
@@ -3957,7 +3977,11 @@ and meet_terms =
     | None => through_recursion()
     };
   };
-  let is_alias = name => Option.is_some(Ctx.lookup_alias(ctx, name));
+  /* What a name stands for. A lookup goes through the ctx, so there is one for
+     each side. */
+  let alias = ty => lazy(Option.bind(var_of(ty), ~f=Ctx.lookup_alias(ctx)));
+  let (alias1, alias2) = (alias(ty1), alias(ty2));
+  let is_alias = alias => Option.is_some(Lazy.force(alias));
   let is_call = ty => Option.is_some(recursive_head(ty));
   let reduce = ty => weak_head_normalize(ctx, ty);
   /* What an application reduces to, if it does. */
@@ -4014,15 +4038,15 @@ and meet_terms =
       is2 := false;
       Some(whole(ty1));
     | (Var(n1), Var(n2)) when TyVar.equal(n1, n2) => first
-    | (Var(n1), Var(n2)) when is_alias(n1) || is_alias(n2) =>
-      let named = (n, ty) =>
-        Ctx.lookup_alias(ctx, n) |> Option.value(~default=ty);
-      of_reducts(named(n1, ty1), named(n2, ty2));
-    | (Var(name), _) when is_alias(name) =>
-      let* ty1' = Ctx.lookup_alias(ctx, name);
+    | (Var(_), Var(_)) when is_alias(alias1) || is_alias(alias2) =>
+      let named = (alias, ty) =>
+        Option.value(Lazy.force(alias), ~default=ty);
+      of_reducts(named(alias1, ty1), named(alias2, ty2));
+    | (Var(_), _) when is_alias(alias1) =>
+      let* ty1' = Lazy.force(alias1);
       of_reducts(ty1', ty2);
-    | (_, Var(name)) when is_alias(name) =>
-      let* ty2' = Ctx.lookup_alias(ctx, name);
+    | (_, Var(_)) when is_alias(alias2) =>
+      let* ty2' = Lazy.force(alias2);
       of_reducts(ty1, ty2');
     /* Note: Ordering of Unknown, Var, and Rec above is load-bearing! */
     | (ProdProjection(_) | ProdExtension(_), _) =>
@@ -4156,14 +4180,13 @@ and meet_terms =
 let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   meet_within(
     ~work=ref(max_growing_work),
-    ~known=
-      lazy({
-        settled: Hashtbl.Poly.create(),
-        resting: [],
-        steps: 0,
-        given_up: 0,
-        usages: Hashtbl.Poly.create(),
-      }),
+    ~known={
+      settled: lazy(Hashtbl.Poly.create()),
+      resting: [],
+      steps: 0,
+      given_up: 0,
+      usages: lazy(Hashtbl.Poly.create()),
+    },
     ~assumed=[],
     ~growing=0,
     ~at_top=true,
@@ -4256,6 +4279,32 @@ let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool => {
    ([get_sum_constructors]) and dynamics (ascriptions) both use it, so a
    value's type exposes at run time exactly the sum statics checked it
    against. */
+let is_own_head = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | Poly(_)
+  | TypAbs(_)
+  | ProofOf(_) => true
+  | Var(_)
+  | Prod(_)
+  | TupLabel(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
+  };
+
 let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
   let rec go = (~unfoldings, ty: t) =>
     switch (var_of(ty)) {

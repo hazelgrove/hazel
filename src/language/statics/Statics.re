@@ -235,8 +235,9 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let met = Typ.meet(ctx, ana, elab_syn_ty);
     let mismatch =
-      expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
+      expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -249,7 +250,12 @@ and uexp_to_info_map =
       Option.value_or_thunk(message, ~default=() =>
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
-          : Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
+          : {
+            let met =
+              phys_equal(syn_ty, elab_syn_ty)
+                ? met : Typ.meet(ctx, ana, syn_ty);
+            Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
+          }
       );
     let cls = Cls.Exp(Exp.cls_of_term(uexp.term));
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
@@ -461,7 +467,7 @@ and uexp_to_info_map =
          on the part of the written type that does not fit. Whether it fits
          is decided on the desugared type, which meets at least as much as
          the written one, so a misfit always has a written part. */
-      let misfit = Option.is_some(expectation_mismatch_mark(ctx, ana, t_ty));
+      let misfit = !Typ.is_consistent(ctx, ana, t_ty);
       let (marked_in_type, m) =
         misfit
           ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
@@ -1724,10 +1730,7 @@ and uexp_to_info_map =
            lets the surrounding `Ap` propagate it into nested constructor
            analyses for implicit instantiation. */
         let refined = ty =>
-          switch (expectation_mismatch_mark(ctx, ana, ty)) {
-          | None => fixed_typ(ctx, ana, ty)
-          | Some(_) => ty
-          };
+          Option.value(Typ.meet(ctx, ana, ty), ~default=ty);
         /* One that takes an argument is a function, and what ana says of its
            argument has to be a cast on it, as on any other function: it is to
            reach the argument. It keeps its own type under that cast. */
@@ -1802,15 +1805,16 @@ and uexp_to_info_map =
            and settles on `ana` with an ascription. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let elab_syn_ty = refined(syn_ty);
         let elab_term =
           Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
-            ? ascribe(ctx, elab_term, syn_ty, Some(refined(syn_ty)))
+            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty))
             : elab_term;
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty=refined(syn_ty),
+          ~elab_syn_ty,
           ~syn_ty,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
@@ -3229,8 +3233,9 @@ and upat_to_info_map =
       : (Info.pat, Pat.t, Map.t) => {
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
+    let met = Typ.meet(ctx, ana, rule_ty);
     let mismatch =
-      expectation_mismatch_mark(~written_size?, ctx, ana, rule_ty);
+      expectation_mismatch_mark(~written_size?, ~met, ana, rule_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -3241,14 +3246,18 @@ and upat_to_info_map =
       Option.value_or_thunk(message, ~default=() =>
         !List.is_empty(marks)
           ? Message.Pat(Message.Default)
-          : Message.Pat(
+          : {
+            let met =
+              phys_equal(syn_ty, rule_ty) ? met : Typ.meet(ctx, ana, syn_ty);
+            Message.Pat(
               Typ.is_syn_switch(ana)
                 ? Message.Default
-                : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
-            )
+                : Message.Common(syn_ana_ok_common(~met, ana, syn_ty)),
+            );
+          }
       );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
-    let ty = fixed_typ(ctx, ana, rule_ty);
+    let ty = settled_typ(~met, ana, rule_ty);
     let warning_acc =
       warnings
       @ (
@@ -4173,8 +4182,7 @@ and upat_to_info_map =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       /* As for an ascribed expression: the mark goes on the part of the
          written type that does not fit what is expected. */
-      let misfit =
-        Option.is_some(expectation_mismatch_mark(ctx, ana, ann_ty));
+      let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
       let (marked_in_type, m) =
         misfit
           ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)

@@ -400,6 +400,18 @@ let law_tests = [
       )
     )
   ),
+  test_case("a type that is its own head has nothing to unfold", `Quick, () =>
+    each((n, ty) =>
+      if (Typ.is_own_head(ty)) {
+        same(n ++ " whnf", ty, Typ.weak_head_normalize(ctx(), ty));
+        check(bool, n, false, Option.is_some(Typ.recursive_head(ty)));
+        switch (Typ.unfold_recursive(ctx(), ty)) {
+        | Some(head) => same(n ++ " unfold_recursive", ty, head)
+        | None => failf("%s is a loop", n)
+        };
+      }
+    )
+  ),
   test_case("reducing is stable on its own result", `Quick, () =>
     each((n, ty) => {
       let whnf = Typ.weak_head_normalize(ctx(), ty);
@@ -515,6 +527,24 @@ let ap = (f, args) =>
   };
 
 let constructor_tests = [
+  test_case(
+    "a recursive type keeps its name through a chain of others",
+    `Quick,
+    () => {
+      let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
+      let payload = (ctr, name) =>
+        switch (Typ.unfold_once(ctx_in(trees), var(name))) {
+        | Some({ term: Sum(sm), _ }) =>
+          Option.join(ConstructorMap.get_entry(ctr, sm))
+          |> Option.value_map(~default="none", ~f=Typ.pretty_print)
+        /* Each of these unfolds to its sum. */
+        | _ => "no sum"
+        };
+      check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
+      /* A name for the type itself is as good as its own: the first is kept. */
+      check(string, "a type's", "P", payload("S", "P"));
+    },
+  ),
   test_case(
     "a constructor takes its type arguments from the expected type",
     `Quick,
