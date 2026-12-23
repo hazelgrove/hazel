@@ -123,7 +123,7 @@ let play =
   Printf.eprintf("[%s] check: %s\n%!", name, ms(t0));
   let t1 = now();
   let cmds =
-    Evaluator.evaluate(~env=Builtins.env_init, elab) |> fst |> elements;
+    Evaluator.evaluate_open(~env=Builtins.env_init, elab) |> elements;
   Printf.eprintf("[%s] evaluate: %s\n%!", name, ms(t1));
   let n = List.length(actions);
   check(int, "a command per action, and the view", n + 1, List.length(cmds));
@@ -193,16 +193,6 @@ let tests = (
       slide_checks("gnome-dig-aside.hz"),
     ),
     test_case(
-      "Pinball: updates change the store, and the view draws",
-      `Quick,
-      play(
-        ~file="pinball-aside.hz",
-        ~name="pinball",
-        ~use="let score = ^^livelit(^pinball(ForeignRef(",
-        ~actions=["Tick(1000.)", "Frames(10.)", "KeyDown(\"ArrowLeft\")"],
-      ),
-    ),
-    test_case(
       "Gnome Dig: updates change the store, and the view draws",
       `Quick,
       play(
@@ -210,6 +200,16 @@ let tests = (
         ~name="dig",
         ~use="let dig = ^^livelit(^dig(ForeignRef(",
         ~actions=["NewGame(7.)", "KeyDown(\"ArrowDown\")", "Frames(10.)"],
+      ),
+    ),
+    test_case(
+      "Pinball: updates change the store, and the view draws",
+      `Quick,
+      play(
+        ~file="pinball-aside.hz",
+        ~name="pinball",
+        ~use="let score = ^^livelit(^pinball(ForeignRef(",
+        ~actions=["Tick(1000.)", "Frames(10.)", "KeyDown(\"ArrowLeft\")"],
       ),
     ),
   ],
