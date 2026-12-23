@@ -506,70 +506,74 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
-/* Rule 2: the introduction forms that are checked against a `poly` type's
-   body under an implicit `typfun`, and the empty hole, which stands for
-   one (so `let x : a = ?` elaborates as `typfun a -> ?` would). A module
-   literal is one too, as its labeled tuple expansion is. Variables,
-   applications, ascriptions and the like synthesize a type, which may
-   itself be a `poly`; `let`, `if`, `case` and parentheses pass the
-   expected type to their parts; a `typfun` is checked against the `poly`
-   itself. A constructor that is not applied is a value of a `poly` type too,
-   its schema, and gets a `typfun` only where that type is not the expected
-   one: `None` is a `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
+/* Rule 2: the forms that are checked against a `poly` type's body under an
+   implicit `typfun`. They are those whose own type is never a `poly`, so that
+   without the `typfun` none could be right there. */
 let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
   switch (e.term) {
   | Fun(_)
+  | DeferredAp(_)
+  | Atom(_)
+  | UnOp(_)
+  | BinOp(_)
   | ListLit(_)
   | Cons(_)
+  | ListConcat(_)
   | Tuple(_)
-  | Atom(_)
+  | TupleExtension(_)
   | Module(_)
+  | DrvQuote(_)
+  | ProofObject(_)
+  | Forall(_) => true
+  /* stands for any of them: `let x : a = ?` elaborates as `typfun a -> ?` */
   | EmptyHole => true
+  /* A constructor that is not applied has a `poly` type, its schema, and gets a
+     `typfun` only where that is not the expected one: `None` is a
+     `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
   | Constructor(ctr, ty) =>
     !is_bound_var(ctx, ctr, ty) && !ctr_has_type(ctx, ctr, ty, ana)
-  | Ap(_, fn, _)
-  | DeferredAp(fn, _) =>
+  /* Applied, it makes a value of a sum type. A function can return a `poly`. */
+  | Ap(_, fn, _) =>
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) => !is_bound_var(ctx, ctr, None)
     | None => false
     }
+  /* the `typfun` itself */
+  | TypFun(_)
+  /* have the type of something else, which can be a `poly` */
+  | Var(_)
+  | BuiltinFun(_)
+  | LivelitName(_)
+  | Dot(_)
+  | TypAp(_)
+  | Asc(_)
+  | FixF(_)
+  | Closure(_)
+  /* pass the expected type on to a part, which is asked in turn */
+  | Let(_)
+  | Theorem(_)
+  | TyAlias(_)
+  | Use(_)
+  | ModuleExp(_)
+  | If(_)
+  | Match(_)
+  | Seq(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  /* have an unknown type, which fits a `poly` */
   | Invalid(_)
   | MultiHole(_)
   | DynamicErrorHole(_)
-  | Deferral(_)
   | Undefined
-  | DrvQuote(_)
-  | TypFun(_)
+  /* no terms of their own, but parts of a tuple or an application */
   | Label(_)
   | ExplicitNonlabel
   | TupLabel(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | TypAp(_)
-  | If(_)
-  | Seq(_)
+  | Deferral(_)
+  /* A test is never a `poly`, but under a `typfun` it would not be run. */
   | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | ModuleExp(_) => false
+  | HintedTest(_) => false
   };
 
 /* An implicit `typfun` around [e]. [depth] counts the implicit `typfun`s

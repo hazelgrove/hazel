@@ -273,12 +273,12 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   `a` is the same one.
 - **Implicit `typfun`.** A term checked against `poly a -> t` that is not
   itself a `typfun` is checked against `t`, and elaborates to
-  `typfun a -> …`. This applies to introduction forms (function literals,
-  list, tuple and cons literals, literals, constructors and constructor
-  applications, partial ones like `Some(_)` too) and the empty hole, so
-  `let x : a = ?` elaborates as `typfun a -> ?` would; `let`, `if`, `case`
-  and parentheses pass the expected type to their parts, and a variable or
-  application synthesizes its own type, which may be a `poly`. An expected
+  `typfun a -> …`. This applies to every form whose own type is never a
+  `poly` (`introduces`): literals of every kind, functions and partial
+  applications, operations, constructors and their applications; and to the
+  empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would. `let`,
+  `if`, `case` and parentheses pass the expected type to their parts, and a
+  variable or application synthesizes its own type, which may be a `poly`. An expected
   `?` inserts nothing. Completion offers what statics accepts there: where
   `poly a -> Option(a)` is expected, `Some` and `None`.
 - **What the definition may name.** The variables of a `poly` in the

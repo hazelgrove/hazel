@@ -173,15 +173,15 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a test", false, Test(e)),
     ("a hinted test", false, HintedTest(e, e)),
     ("a theorem", false, Theorem(p, e, e)),
-    ("a proof", false, ProofObject(e)),
-    ("a forall", false, Forall(p, e)),
+    ("a proof", true, ProofObject(e)),
+    ("a forall", true, Forall(p, e)),
     ("a fixpoint", false, FixF(p, e, None)),
     ("parentheses", false, Parens(one)),
     ("an ascription", false, Asc(one, t)),
     ("a type application", false, TypAp(e, t)),
     (
       "a partial application",
-      false,
+      true,
       DeferredAp(e, [Exp.fresh(Deferral(InAp))]),
     ),
     ("a deferral", false, Deferral(InAp)),
@@ -189,10 +189,10 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a label", false, Label("l")),
     ("a labeled field", false, TupLabel(Exp.fresh(Label("l")), e)),
     ("no label", false, ExplicitNonlabel),
-    ("a tuple extension", false, TupleExtension(e, e)),
-    ("a concatenation", false, ListConcat(e, e)),
-    ("a unary operation", false, UnOp(Int(Minus), one)),
-    ("a binary operation", false, BinOp(Int(Plus), one, one)),
+    ("a tuple extension", true, TupleExtension(e, e)),
+    ("a concatenation", true, ListConcat(e, e)),
+    ("a unary operation", true, UnOp(Int(Minus), one)),
+    ("a binary operation", true, BinOp(Int(Plus), one, one)),
     ("a builtin", false, BuiltinFun("string_of_int")),
     ("a livelit", false, LivelitName("slider")),
     ("a closure", false, Closure(Environment.empty, e)),
@@ -1439,6 +1439,31 @@ y@<Int>|},
         no_errors(
           {|module m = { type t = Int; let x = 1 } in let f : m.t -> a -> a = fun _ -> fun x -> x in f@<Int>(1)(2)|},
         );
+      },
+    ),
+    test_case(
+      "every form that makes a value of a type that is no poly gets one (2955/F30)",
+      `Quick,
+      () => {
+        List.iter(
+          ~f=no_errors,
+          [
+            {|let e : [a] = [] @ [] in e@<Int>|},
+            {|let r : (p=[a], q=[a]) = (p=[]) ... (q=[]) in r@<Int>|},
+            {|let k(x : a)(y : b) : a = x in let one : a -> Int = k@<Int, a>(1)(_) in one@<Bool>(true)|},
+            {|let n : poly a -> Int = 1 + 1 in n@<Bool>|},
+          ],
+        );
+        /* What does not fit is marked where it is with the `typfun` written. */
+        check(
+          int,
+          "an operation",
+          List.length(
+            marks({|let n : poly a -> a = typfun a -> 1 + 1 in n|}),
+          ),
+          List.length(marks({|let n : a = 1 + 1 in n|})),
+        );
+        has_error({|let n : a = 1 + 1 in n|});
       },
     ),
     test_case(

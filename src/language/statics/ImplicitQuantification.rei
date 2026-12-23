@@ -15,9 +15,9 @@
       There is one `poly` or `typfun`, with the names in the order in which
       they first occur. Scoping is lexical: a name that is bound around the
       annotation is not quantified again.
-   2. An introduction form checked against `poly a -> t` that is not itself a
-      `typfun` is checked as `typfun a -> e`. A variable or application
-      synthesizes its own `poly` type. An unknown expected type inserts
+   2. A form whose own type is never a `poly`, such as a function or a list,
+      checked against `poly a -> t`, is checked as `typfun a -> e`. A variable
+      or application synthesizes its own type, which can be a `poly`. An unknown expected type inserts
       nothing.
       A `poly` that is written in the annotation of a definition brings its
       names into the scope of the definition. One that is reached in another
