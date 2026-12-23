@@ -284,41 +284,33 @@ and gen_for = (scope, t, depth, st): string =>
 let gen_binder = (scope, (x, t), st): string =>
   percent(60, st) ? x ++ " : " ++ written(scope, t, st) : x;
 
-/* Several names defined at once, in a tuple */
+/* A pattern of two variables, each annotated or both at once, with labels or
+   without, and the type of what it is to match */
+let gen_tuple_pattern = (scope, (x1, t1), (x2, t2), st): (string, ty) => {
+  let whole = t => written(scope, t, st);
+  switch (pick([`Each, `Whole, `Labels], st)) {
+  | `Each =>
+    let binder1 = gen_binder(scope, (x1, t1), st);
+    let binder2 = gen_binder(scope, (x2, t2), st);
+    (Printf.sprintf("(%s, %s)", binder1, binder2), Pair(t1, t2));
+  | `Whole =>
+    let t = Pair(t1, t2);
+    (Printf.sprintf("(%s, %s) : %s", x1, x2, whole(t)), t);
+  | `Labels =>
+    let t = Labeled([("a", t1), ("b", t2)]);
+    (Printf.sprintf("(a=%s, b=%s) : %s", x1, x2, whole(t)), t);
+  };
+};
+
+/* Two names defined at once, in a tuple */
 let gen_tuple_definition = (scope: scope, st): (scope, string) => {
   let t1 = gen_ty(1, st);
   let t2 = gen_ty(1, st);
   let x1 = fresh(scope, t1);
   let scope1 = bind(scope, x1, t1);
   let x2 = fresh(scope1, t2);
-  let binder1 = gen_binder(scope, (x1, t1), st);
-  let binder2 = gen_binder(scope, (x2, t2), st);
-  let labeled = Labeled([("a", t1), ("b", t2)]);
-  let (pattern, definition) =
-    switch (pick([`Each, `Whole, `Labels], st)) {
-    | `Each => (
-        Printf.sprintf("(%s, %s)", binder1, binder2),
-        gen_exp(scope, Pair(t1, t2), 3, st),
-      )
-    | `Whole => (
-        Printf.sprintf(
-          "(%s, %s) : %s",
-          x1,
-          x2,
-          written(scope, Pair(t1, t2), st),
-        ),
-        gen_exp(scope, Pair(t1, t2), 3, st),
-      )
-    | `Labels => (
-        Printf.sprintf(
-          "(a=%s, b=%s) : %s",
-          x1,
-          x2,
-          written(scope, labeled, st),
-        ),
-        gen_for(scope, labeled, 3, st),
-      )
-    };
+  let (pattern, t) = gen_tuple_pattern(scope, (x1, t1), (x2, t2), st);
+  let definition = gen_for(scope, t, 3, st);
   (
     bind(scope1, x2, t2),
     Printf.sprintf("let %s = %s in", pattern, definition),
@@ -371,23 +363,46 @@ let gen_recursive_definition = (scope: scope, st): (scope, string) => {
   } else {
     let t2 = percent(50, st) ? t1 : gen_ty(1, st);
     let f2 = f1 ++ "g";
-    let binder1 = gen_binder(scope, (f1, Arrow(Int, t1)), st);
-    let binder2 = gen_binder(scope, (f2, Arrow(Int, t2)), st);
+    let (pattern, t) =
+      gen_tuple_pattern(
+        scope,
+        (f1, Arrow(Int, t1)),
+        (f2, Arrow(Int, t2)),
+        st,
+      );
     let smaller = [call(f1, smaller, t1), call(f2, smaller, t2)];
     let definition1 = gen_function(smaller, t1);
     let definition2 = gen_function([call(f1, n, t1), ...smaller], t2);
+    /* Labels that are left out come from the annotation, if it has them. */
+    let (label1, label2) =
+      switch (t) {
+      | Labeled(_) when percent(60, st) => ("a=", "b=")
+      | Labeled(_)
+      | Int
+      | String
+      | Bool
+      | Param
+      | List(_)
+      | Pair(_)
+      | Arrow(_)
+      | Quoted => ("", "")
+      };
     (
       bind_function(bind_function(scope, f1, t1), f2, t2),
       Printf.sprintf(
-        "let (%s, %s) = (%s, %s) in",
-        binder1,
-        binder2,
+        "let %s = (%s%s, %s%s) in",
+        pattern,
+        label1,
         definition1,
+        label2,
         definition2,
       ),
     );
   };
 };
+
+let has_quotable = (scope: scope): bool =>
+  List.exists(scope.vars, ~f=((_, t)) => Poly.equal(t, Quoted));
 
 /* A definition, and the scope after it */
 let gen_definition = (scope: scope, st): (scope, string) =>
@@ -395,6 +410,18 @@ let gen_definition = (scope: scope, st): (scope, string) =>
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
     gen_tuple_definition(scope, st);
+  } else if (percent(has_quotable(scope) ? 50 : 20, st)) {
+    /* Often enough that one quotes another */
+    let x = fresh(scope, Quoted);
+    let definition = gen_exp(scope, Quoted, 1, st);
+    (
+      bind(scope, x, Quoted),
+      Printf.sprintf(
+        "let %s = %s in",
+        gen_binder(scope, (x, Quoted), st),
+        definition,
+      ),
+    );
   } else if (List.is_empty(scope.type_functions) || percent(40, st)) {
     let { args, result } as signature = pick(signatures, st);
     let t =
@@ -437,7 +464,7 @@ let gen_program = (st): string => {
       ("T" ++ Int.to_string(i), gen_ty(1, st))
     );
   let (scope, definitions) =
-    List.init(QCheck.Gen.int_range(1, 4, st), ~f=Fn.id)
+    List.init(QCheck.Gen.int_range(1, 5, st), ~f=Fn.id)
     |> List.fold_map(
          ~init={
            aliases,
@@ -510,6 +537,7 @@ let with_quotations = (exp: Exp.t): Exp.t => {
             ...e,
             term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
           };
+        | Var("of_alfa_exp") => failwith("a quotation not read as a call")
         /* Only this call stands for something else, whatever forms there
            are. */
         | _ => continue(e)
@@ -704,8 +732,9 @@ let rec edit_type =
 };
 
 /* `exp` with one of its numbers, in a derivation term or not, replaced by 10:
-   the one numbered `index`, modulo how many there are. */
-let edit_number = (~index: int, exp: Exp.t): Exp.t => {
+   the one numbered `index`, modulo how many there are. With `quoted`, it is
+   one in a derivation term, if there is any. */
+let rec edit_number = (~index: int, ~quoted: bool, exp: Exp.t): Exp.t => {
   let count = ref(0);
   let visit = (at: option(int)) => {
     count := 0;
@@ -730,7 +759,7 @@ let edit_number = (~index: int, exp: Exp.t): Exp.t => {
     let f_exp = (continue, e: Exp.t): Exp.t =>
       switch (e.term) {
       | Atom(Int(_)) =>
-        is_edited()
+        !quoted && is_edited()
           ? {
             ...e,
             term: Atom(Int(ten)),
@@ -747,7 +776,13 @@ let edit_number = (~index: int, exp: Exp.t): Exp.t => {
     TermBase.Exp.map_term(~f_exp, exp);
   };
   let unchanged = visit(None);
-  count^ == 0 ? unchanged : visit(Some(index mod count^));
+  if (count^ > 0) {
+    visit(Some(index mod count^));
+  } else if (quoted) {
+    edit_number(~index, ~quoted=false, exp);
+  } else {
+    unchanged;
+  };
 };
 
 /* Which probes a run has: the numbers of the expressions and patterns that
@@ -791,12 +826,13 @@ let probes_of =
 
 type edit =
   | Type(int, change, place)
-  | Number(int);
+  /* and whether it is one in a derivation term */
+  | Number(int, bool);
 
 let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   switch (edit) {
   | Type(index, change, place) => edit_type(~index, ~change, ~place, exp)
-  | Number(index) => edit_number(~index, exp)
+  | Number(index, quoted) => edit_number(~index, ~quoted, exp)
   };
 
 let show_edit =
@@ -811,7 +847,12 @@ let show_edit =
       index,
       show_change(change),
     )
-  | Number(index) => Printf.sprintf("number %d replaced by 10", index);
+  | Number(index, quoted) =>
+    Printf.sprintf(
+      "%s %d replaced by 10",
+      quoted ? "quoted number" : "number",
+      index,
+    );
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
@@ -819,8 +860,8 @@ let show_probing = ({ all, own }: probing): string =>
 
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
-  if (percent(25, st)) {
-    Number(index);
+  if (percent(35, st)) {
+    Number(index, percent(50, st));
   } else {
     let change = pick(percent(50, st) ? written_changes : label_changes, st);
     Type(index, change, pick([Any_type, Annotation], st));
