@@ -522,10 +522,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
   let (left_sibs, right_sibs) = z.relatives.siblings;
-  let (left_sibs, right_sibs) = (
-    left_sibs @ left_rem,
-    right_rem @ right_sibs,
-  );
+  /* Taking the selection out takes forms and tokens apart */
+  let (left_sibs, right_sibs) =
+    (left_sibs @ left_rem, right_rem @ right_sibs)
+    |> Siblings.reassemble(~since=Zipper.edited(z));
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   let ancestor: Ancestor.t = {
@@ -558,7 +558,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       content,
     );
   /* Place content as right siblings inside the new ancestor,
-   * remold/regrout with empty selection, then re-select */
+   * settle with empty selection, then re-select. What followed the selection
+   * now follows the new form: the `- 2` of `1 + - 2` is no longer negated
+   * once the `+` is wrapped. */
+  let was = {
+    ...z.relatives,
+    siblings: ([], []),
+  };
   let z = {
     ...z,
     caret: Outer,
@@ -571,8 +577,12 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       ],
     },
   };
-  let z = remold_regrout(Right, z, ~root);
-  let z = Reassociate.go(~root, z);
+  let z =
+    {
+      ...z,
+      relatives: Relatives.settle(~was, ~root, Right, z.relatives),
+    }
+    |> Reassociate.go(~root);
   let right = snd(z.relatives.siblings);
   {
     ...z,
@@ -756,6 +766,8 @@ let go =
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
   switch (z.caret) {
+  /* What was wrapped is still selected, and settled (wrap_balanced). */
+  | _ when !Selection.is_empty(z.selection) => z
   /* insert_shard_inplace does not look for a form missing the token, as
      insert_shard does, so look around the caret too. Only for a delimiter,
      though: any other token may have just broken one (`=` typed into `==`),

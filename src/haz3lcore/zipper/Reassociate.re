@@ -693,19 +693,25 @@ let flatten_and_repair = (~root, z: t): t => {
    `~thorough` (Paste, a rare deliberate bulk edit) admits a broader scan,
    since a pasted leading keyword presents as an ordinary right-missing tile
    indistinguishable from a normal unclosed opener; should_accept_repair still
-   rejects any flatten that would not strictly improve completeness. */
-let go_with = (~thorough: bool, ~root, z: t): t => {
-  let repaired = go_request(~root, z);
-  if (!phys_equal(repaired, z)) {
-    repaired;
+   rejects any flatten that would not strictly improve completeness.
+
+   What is selected, as after wrapping, is not among the siblings, so nothing
+   can be told of what belongs together around it. */
+let go_with = (~thorough: bool, ~root, z: t): t =>
+  if (!Selection.is_empty(z.selection)) {
+    z;
   } else {
-    let needs_repair =
-      thorough
-        ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
-        : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-    needs_repair ? flatten_and_repair(~root, z) : z;
+    let repaired = go_request(~root, z);
+    if (!phys_equal(repaired, z)) {
+      repaired;
+    } else {
+      let needs_repair =
+        thorough
+          ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
+          : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
+      needs_repair ? flatten_and_repair(~root, z) : z;
+    };
   };
-};
 
 let go = (~root, z: t): t => go_with(~thorough=false, ~root, z);
 
