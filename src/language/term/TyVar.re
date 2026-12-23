@@ -162,8 +162,8 @@ let pp = (fmt: Format.formatter, x: t): unit =>
 
 let show = (x: t): string => Format.asprintf("%a", pp, x);
 
-/* A written name serializes as the string it was before type variables
-   were structured, so saved terms still load. */
+/* A written name serializes as its string, any other as a list that starts
+   with it. */
 let sexp_of_t: t => Sexp.t =
   fun
   | Written(x) => Atom(x)
