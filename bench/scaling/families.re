@@ -85,18 +85,25 @@ let labeled_tuple = (n: int): string =>
      )
   ++ ")";
 
-/* let f0 = fun x : Int -> BODY in f0(1), where BODY(0, inner) holds the same
-   for f1 as INNER, and so on. DEF is given each function's text. */
+/* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
+   f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
+   text. */
 let nested_called =
-    (~def: string => string=Fun.id, ~body: (int, string) => string, n: int)
+    (
+      ~def: string => string=Fun.id,
+      ~param="x : Int",
+      ~innermost="x",
+      ~body: (int, string) => string,
+      n: int,
+    )
     : string => {
   let rec go = i =>
     i == n
-      ? "x"
+      ? innermost
       : Printf.sprintf(
           "let f%d = %s in f%d(1)",
           i,
-          def("fun x : Int -> " ++ body(i, go(i + 1))),
+          def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
           i,
         );
   go(0);
@@ -113,6 +120,28 @@ let call_inner = (i, inner) =>
   );
 
 let nested_recursive = nested_called(~body=call_inner);
+
+/* Each returns a tuple with one labeled entry, which holds the next. */
+let nested_labeled_result =
+  nested_called(~innermost="(a=x)", ~body=(i, inner) =>
+    Printf.sprintf(
+      "(a=if x < 1 then %s else (%s).a + f%d(x - 1).a)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* The parameter is labeled. A call has the label, or leaves it out. */
+let nested_labeled_parameter =
+  nested_called(~param="(a=x : Int)", ~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else (%s) + f%d(a=x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
 
 /* Each first defines a helper whose parameter has the function's name, which
    hides the function in the helper only. */
@@ -264,6 +293,18 @@ let all: list(t) = [
   {
     name: "nested type holes",
     text: nested_type_holes,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested labeled result",
+    text: nested_labeled_result,
+    edit_after: middle_lit,
+    largest: 16,
+  },
+  {
+    name: "nested labeled parameter",
+    text: nested_labeled_parameter,
     edit_after: middle_lit,
     largest: 16,
   },
