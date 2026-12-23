@@ -2597,6 +2597,10 @@ let hole_operator_tests = (
     /* An operator of expressions ends the type before it. A literal is none. */
     reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
     reads_back_test("1 2 : a 1", "1  2:a  1"),
+    reads_back_test(
+      "type t = ? ** Int + a in 1",
+      "type t = ? ** Int + a in 1",
+    ),
     reads_back_test("fun - - x -> 1", "fun - -x -> 1"),
     reads_back_test("fun - - 1 -> 1", "fun - -1 -> 1"),
     roundtrip_test("Two minuses in a pattern", "fun - - 1 -> 1"),
