@@ -2644,6 +2644,13 @@ f(399)|};
            now, but helper is first of all what second called. */
         let z = bar(click(ed, ed.z, 6, 0), -1);
         all_show(ed, z, helper @ [(5, "\"neg\""), (6, "\"pos\"")]);
+        /* also when helper's call was not clicked, only the one around it */
+        let ed =
+          load(
+            "let helper(x) =\n  x + 1\nin\nlet first(a) = helper(a) in\nlet second(b) =\n  let c = b in\n  helper(c)\nin\nlet r1 = first(-1) in\nlet r2 = second(5) in\n(r1, r2)",
+          );
+        let z = bar(click(ed, ed.z, 5, 0), -1);
+        all_show(ed, z, [(0, "5"), (1, "6"), (3, "0"), (6, "6")]);
       },
     ),
     test_case(
@@ -2838,7 +2845,8 @@ classify(5)|},
           |> act(move(2, 10))
           |> act(~statics_mode=Defer, Insert("0"))
           |> act(move(8, 4))
-          |> act(move(2, 4))
+          /* back in the definition, on another line */
+          |> act(move(0, 4))
           |> Live.calculate(
                ~autoprobe_mode=caret,
                ~statics_mode=Force,
@@ -3273,6 +3281,32 @@ classify(5)|},
               Live.shows(t, [(0, "7"), (1, "14"), (4, "14")]);
             },
           );
+      },
+    ),
+    test_case(
+      "Caret to All asks for nothing in a program that is one definition",
+      `Quick,
+      () => {
+        let act = mode =>
+          Live.act(
+            ~autoprobe_mode=mode,
+            Move(Point(Live.point(0, 0), None)),
+          );
+        let t =
+          Live.load("1 + 2")
+          |> act(Caret)
+          |> act(Caret)
+          |> Live.act(~autoprobe_mode=Caret, Project(SampleFocus(Reset)));
+        let anchors = t => Live.editor(t).z.refractors.autoprobe_target;
+        let caret_anchors = anchors(t);
+        let t = act(All, t);
+        check(
+          bool,
+          "the same lines",
+          true,
+          List.equal(Id.equal, caret_anchors, anchors(t)),
+        );
+        check(bool, "a focus", false, Option.is_some(Live.focus(t).anchor));
       },
     ),
     test_case(
