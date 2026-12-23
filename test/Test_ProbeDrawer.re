@@ -284,7 +284,7 @@ let tall_text = (lines: int): Exp.t =>
   G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
 
 let root_list: ValueOutline.path = {
-  steps: [],
+  up: [],
   part: Some(List),
 };
 
@@ -1985,7 +1985,7 @@ let tests = (
                info,
                SetFold(
                  {
-                   steps: [
+                   up: [
                      {
                        through: List,
                        name: None,

@@ -61,9 +61,9 @@ let rec lines = (~indent="", o: out): list(string) =>
 let show = (~width=80, ~rows=15, ~folds=no_folds, exp) =>
   layout(u, exp, ~width, ~rows, ~folds) |> lines;
 
-/* The path of a leaf, or of a group. */
+/* The path of a leaf, or of a group, by its steps from the top. */
 let path = (~part=?, steps): path => {
-  steps,
+  up: List.rev(steps),
   part,
 };
 let step = (~name=?, ~nth=0, through): step => {

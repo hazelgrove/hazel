@@ -35,13 +35,20 @@ type step = {
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type path = {
-  steps: list(step),
+  up: list(step),
   part: option(kind),
 };
 
 module PathOrd = {
   type t = path;
-  let compare = Stdlib.compare;
+  /* By length first: a chain of like parts (Node in Node) has like steps, and
+     a path of another length would only end its walk at the top. The paths of
+     one value share their steps, where Stdlib.compare, being total, stops. */
+  let compare = (a, b) =>
+    switch (Stdlib.List.compare_lengths(a.up, b.up)) {
+    | 0 => Stdlib.compare(a, b)
+    | c => c
+    };
 };
 module PMap = Stdlib.Map.Make(PathOrd);
 module PSet = Stdlib.Set.Make(PathOrd);
@@ -57,6 +64,8 @@ type pretty = {
 
 type node = {
   exp: Exp.t,
+  /* made once, so that layouts of the value share its steps */
+  key: path,
   shape,
   mutable text: option(string),
   /* exact flat width once known, else -1 */
@@ -72,19 +81,7 @@ and shape =
 and item = {
   /* as printed: a word that isn't a name is quoted */
   label: option(string),
-  /* from the group to this item */
-  at: step,
   node,
-};
-
-/* The path to a node that these steps lead to. */
-let path_to = (steps: list(step), n: node): path => {
-  steps,
-  part:
-    switch (n.shape) {
-    | Leaf => None
-    | Group(kind, _) => Some(kind)
-    },
 };
 
 let cols = Unicode.Width.columns_of_string;
@@ -115,10 +112,19 @@ let callee_name = (e: Exp.t): option(string) =>
 
 /* [e] is a part of the term that the printer prints (printed_term), so that the outline
    shows what the printer prints, by its rules for parentheses: a tuple
-   comes in a Parens, unless it is the whole argument of an application. */
-let rec build_printed = (e: Exp.t): node => {
+   comes in a Parens, unless it is the whole argument of an application.
+   The steps `up` lead from it to the top. */
+let rec build_printed = (~up: list(step), e: Exp.t): node => {
   let mk = shape => {
     exp: e,
+    key: {
+      up,
+      part:
+        switch (shape) {
+        | Leaf => None
+        | Group(kind, _) => Some(kind)
+        },
+    },
     shape,
     text: None,
     width: (-1),
@@ -145,16 +151,16 @@ let rec build_printed = (e: Exp.t): node => {
       | _ => (None, None, e)
       };
     let nth = Map.find(seen, name) |> Option.value(~default=0);
+    let step = {
+      through,
+      name,
+      nth,
+    };
     (
       Map.set(seen, ~key=name, ~data=nth + 1),
       {
         label,
-        at: {
-          through,
-          name,
-          nth,
-        },
-        node: build_printed(value),
+        node: build_printed(~up=[step, ...up], value),
       },
     );
   };
@@ -250,7 +256,7 @@ let build = (u: ProjectorBase.utility, value: Exp.t): node =>
   |> DHExp.strip_ascriptions
   |> Exp.strip_projectors
   |> u.printed_term
-  |> build_printed;
+  |> build_printed(~up=[]);
 
 /* Without a line break, but for those inside a token: a string's. */
 let leaf_text = (u: ProjectorBase.utility, n: node): string =>
@@ -658,11 +664,11 @@ let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): drawn => {
 let drawn_rows = ({ outline, left_out }: drawn): int =>
   rows(outline) + (left_out > 0 ? 1 : 0);
 
-let depth = (key: path): int => List.length(key.steps);
+let depth = (key: path): int => List.length(key.up);
 
 /* An opened leaf folds back, except the root: a root leaf prints as the
    drawer did before folds, always open. */
-let can_fold_leaf = (key: path): bool => depth(key) > 0;
+let can_fold_leaf = (key: path): bool => !List.is_empty(key.up);
 
 /* The narrowest drawer: opened leaves pretty-print at least this wide, and
    the probe's width doesn't go below it. */
@@ -777,13 +783,12 @@ let rec emit =
           u,
           cfg: cfg,
           n: node,
-          ~steps: list(step),
           ~indent: int,
           ~label: option(string),
           ~suffix: string,
         )
         : out => {
-  let key = path_to(steps, n);
+  let key = n.key;
   let pre = prefix(label);
   let avail = cfg.width - indent - cols(pre) - cols(suffix);
   if (fits(u, n, avail)) {
@@ -835,7 +840,6 @@ let rec emit =
                     u,
                     cfg,
                     items[i].node,
-                    ~steps=steps @ [items[i].at],
                     ~indent=indent + 2,
                     ~label=items[i].label,
                     ~suffix=i == count - 1 ? "" : ",",
@@ -875,7 +879,7 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
     step,
     folded,
   };
-  let o = emit(u, cfg, root, ~steps=[], ~indent=0, ~label=None, ~suffix="");
+  let o = emit(u, cfg, root, ~indent=0, ~label=None, ~suffix="");
   (o, List.rev(folded^));
 };
 
@@ -889,7 +893,7 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
      fields differ, so one that doesn't fit stays folded: its summary names
      more of them than a cut would. */
 let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
-  let top = path_to([], root);
+  let top = root.key;
   let opened = ref(PSet.empty);
   let limits = ref(PMap.empty);
   /* A packed row holds at most width / 3 items ("1, "), and any other row one,

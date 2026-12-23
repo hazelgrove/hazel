@@ -72,15 +72,13 @@ let tok = (s: string): Node.t =>
 /* A re-render replaces the head acted on. Hands focus to its successor: for
    a group, the head that undoes the change; for a count, the next count, or
    the head of its group once every item shows. */
-let refocus = (head: Js.t(Dom_html.element), ~kind: string, key: path) =>
+let refocus = (head: Js.t(Dom_html.element), ~kind: string, mark: string) =>
   Option.iter(closest(head, ".value"), ~f=chip =>
     FocusEffect.schedule_found(() => {
       let find = sel =>
         Js.Opt.to_option(
           chip##querySelector(
-            Js.string(
-              sprintf("%s[data-fold-head=\"%s\"]", sel, path_attr(key)),
-            ),
+            Js.string(sprintf("%s[data-fold-head=\"%s\"]", sel, mark)),
           ),
         );
       let group = () => find(".fold-head:not(.more)");
@@ -97,18 +95,18 @@ let focus_probe = (head: Js.t(Dom_html.element)): unit =>
     ~f=FocusEffect.focus_no_scroll,
   );
 
-/* What the keyboard needs of a head: the path it acts on, whether it is a
+/* What the keyboard needs of a head: the path_attr it acts on, whether it is a
    Tab stop, and whether its group is open (a count has no such state). */
 type stop = {
-  key: path,
+  mark: string,
   tabbable: bool,
   expanded: option(bool),
   on_key: unit => Effect.t(unit),
 };
 
-let stop_attrs = ({ key, tabbable, expanded, _ }: stop): list(Attr.t) =>
+let stop_attrs = ({ mark, tabbable, expanded, _ }: stop): list(Attr.t) =>
   [
-    Attr.create("data-fold-head", path_attr(key)),
+    Attr.create("data-fold-head", mark),
     Attr.create("role", "button"),
     Attr.tabindex(tabbable ? 0 : (-1)),
   ]
@@ -129,12 +127,12 @@ let head =
       ~act: option(Js.t(Dom_html.element)) => Effect.t(unit),
       parts: list(Node.t),
     ) => {
-  let on_keydown = ({ key, on_key, _ }: stop) =>
+  let on_keydown = ({ mark, on_key, _ }: stop) =>
     Attr.on_keydown_js_of_ocaml(evt =>
       switch (Util.Key.mk(KeyDown, evt)) {
       | { key: D("Enter" | " "), shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
         let head = Js.Opt.to_option(evt##.currentTarget);
-        Option.iter(head, ~f=h => refocus(h, ~kind, key));
+        Option.iter(head, ~f=h => refocus(h, ~kind, mark));
         Effect.Many([
           on_key(),
           act(head),
@@ -205,9 +203,9 @@ let rec view =
   let label_tok = l =>
     Option.to_list(Option.map(l, ~f=l => tok(prefix(Some(l)))));
   let suffix_tok = s => String.is_empty(s) ? [] : [tok(s)];
-  let stop = (~expanded=?, key) =>
+  let stop = (~expanded=?, mark) =>
     Some({
-      key,
+      mark,
       tabbable,
       expanded,
       on_key,
@@ -216,7 +214,7 @@ let rec view =
     head(
       ~kind="more",
       ~caret=None,
-      ~stop=stop(key),
+      ~stop=stop(path_attr(key)),
       ~act=_ => on_show(key, next),
       [tok(count_note(hidden))],
     );
@@ -229,6 +227,7 @@ let rec view =
       ),
     ]);
   let opened_leaf = (label, key, code: list(Node.t)) => {
+    let mark = path_attr(key);
     /* an unlabeled item's head is only its caret, which then always shows */
     let fold =
       can_fold_leaf(key)
@@ -237,17 +236,14 @@ let rec view =
             ~kind="opener",
             ~bare=Option.is_none(label),
             ~caret=Some({js|▾|js}),
-            ~stop=stop(~expanded=true, key),
+            ~stop=stop(~expanded=true, mark),
             ~act=_ => on_fold(key, false),
             label_tok(label),
           ),
         ]
         : [];
     div(
-      ~attrs=[
-        Attr.classes(["fold-row"]),
-        Attr.create("data-fold", path_attr(key)),
-      ],
+      ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", mark)],
       fold @ [div(~attrs=[Attr.classes(["fold-pretty"])], code)],
     );
   };
@@ -260,7 +256,7 @@ let rec view =
         head(
           ~kind="summary",
           ~caret=Some({js|▸|js}),
-          ~stop=stop(~expanded=false, key),
+          ~stop=stop(~expanded=false, path_attr(key)),
           ~act=open_(key),
           label_tok(label) @ [tok(Lazy.force(t))],
         ),
@@ -274,17 +270,15 @@ let rec view =
   | Row(_, More(key, hidden, next), _) => row([more(key, hidden, next)])
   | Block(b) =>
     let fold = _ => on_fold(b.key, false);
+    let mark = path_attr(b.key);
     div(
-      ~attrs=[
-        Attr.classes(["fold-block"]),
-        Attr.create("data-fold", path_attr(b.key)),
-      ],
+      ~attrs=[Attr.classes(["fold-block"]), Attr.create("data-fold", mark)],
       [
         row([
           head(
             ~kind="opener",
             ~caret=Some({js|▾|js}),
-            ~stop=stop(~expanded=true, b.key),
+            ~stop=stop(~expanded=true, mark),
             ~act=fold,
             label_tok(b.label) @ [tok(b.opener)],
           ),

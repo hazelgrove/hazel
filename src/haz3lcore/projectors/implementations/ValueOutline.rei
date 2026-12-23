@@ -32,14 +32,15 @@ type step = {
   name: option(string),
   nth: int,
 };
-/* A part of a value: the steps to it from the top, each naming the group it
-   goes through and the item's label, or its number if it has none, and then
+/* A part of a value: the steps from it UP to the top (its own first, the top's
+   last, so that the parts of a group share the group's), each naming the group
+   it goes through and the item's label, or its number if it has none, and then
    what the part itself is (None: a leaf). So the samples of a probe share a
    fold only where their values agree all the way down to it, whatever the
    order of their fields and the length of their lists. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type path = {
-  steps: list(step),
+  up: list(step),
   part: option(kind),
 };
 

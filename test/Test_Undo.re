@@ -250,11 +250,11 @@ let show_step = {
 let fold_key = (item: option(int)): Haz3lcore.ValueOutline.path =>
   switch (item) {
   | None => {
-      steps: [],
+      up: [],
       part: Some(List),
     }
   | Some(nth) => {
-      steps: [
+      up: [
         {
           through: List,
           name: None,
