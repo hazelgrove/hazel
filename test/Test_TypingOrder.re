@@ -1548,6 +1548,22 @@ let owed_spaces = {
         );
       },
     ),
+    /* 2888/F38 */
+    Alcotest.test_case(
+      "stays where it stood",
+      `Quick,
+      () => {
+        let typed_left = (text', s) =>
+          enter(Typed, Zipper.init(), text')
+          |> move_to(1)
+          |> enter(Typed, _, " ")
+          |> move_to(1)
+          |> enter(Typed, _, s)
+          |> text;
+        Alcotest.(check(string))("words", "a+ b", typed_left("ab", "+"));
+        Alcotest.(check(string))("symbols", "+1 +", typed_left("++", "1"));
+      },
+    ),
     Alcotest.test_case(
       "gone with the hole",
       `Quick,

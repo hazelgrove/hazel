@@ -318,7 +318,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
     )
   | (_, Some(Grout(g))) => (
       g.id,
-      update_siblings(((l, r)) => (l @ owed(g), List.tl_exn(r)), z),
+      update_siblings(((l, r)) => (l, owed(g) @ List.tl_exn(r)), z),
     )
   | _ => (Id.mk(), z)
   };
