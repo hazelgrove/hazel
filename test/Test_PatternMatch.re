@@ -233,7 +233,7 @@ module Laws = {
         matches(with_holes(p), v),
         switch (matches(with_wilds(p), v)) {
         | Matches(_) when has_hole(p) => IndetMatch
-        | result => result
+        | (Matches(_) | DoesNotMatch | IndetMatch) as result => result
         },
       )
     ),
