@@ -10,7 +10,7 @@
  * (case patterns, destructuring lets, cons patterns `h :: t`, list
  * literal patterns, or constructor patterns directly in a `fun` binder).
  * A Nat pattern `m + k` with k >= 1 counts as k layers, so `m` is
- * strict too. When this holds, every recursive-call chain descends
+ * strict too, and so is `m + j` for j < k. When this holds, every recursive-call chain descends
  * strictly in a well-founded order on position i (subterms, with a Nat
  * above its predecessors), so — provided everything
  * else in the body terminates, which the standardness routine judges
@@ -70,9 +70,12 @@ type origin = {
   comp: option(int),
 };
 
+/* `below`: how far a Nat variable is known to be below its parameter,
+ * counting the `+ k` layers it was matched under; zero otherwise. */
 type status = {
   origin,
   strict: bool,
+  below: Bigint.t,
 };
 
 /* A candidate decreasing position at a call site. */
@@ -102,18 +105,20 @@ let var_status = (env: env, e: Exp.t): option(status) =>
  * tuple-passing recursion `f((b, n))` can be tracked; anything deeper
  * is dropped (conservative — untracked, but still shadowed by the
  * caller via Pat.bound_vars). */
-let rec pat_bind = (~origin: origin, ~strict: bool, p: Pat.t): env =>
+let rec pat_bind =
+        (~origin: origin, ~strict: bool, ~below=Bigint.zero, p: Pat.t): env =>
   switch (p |> Pat.term_of) {
   | Parens(q)
   | Projector(_, q)
   | Asc(q, _)
-  | TupLabel(_, q) => pat_bind(~origin, ~strict, q)
+  | TupLabel(_, q) => pat_bind(~origin, ~strict, ~below, q)
   | Var(x) => [
       (
         x,
         {
           origin,
           strict,
+          below,
         },
       ),
     ]
@@ -125,7 +130,7 @@ let rec pat_bind = (~origin: origin, ~strict: bool, p: Pat.t): env =>
   | Add(q1, q2) =>
     switch (Pat.Addition.split(q1, q2)) {
     | Some((q, Nat(k))) when Bigint.(k > zero) =>
-      pat_bind(~origin, ~strict=true, q)
+      pat_bind(~origin, ~strict=true, ~below=Bigint.(below + k), q)
     | Some(_)
     | None => []
     }
@@ -205,17 +210,33 @@ let decreased = (~guards: Bounds.t, arg: Exp.t): option(Var.t) => {
  * tuple argument, (k, Some j) is valid when component j is either. */
 let valid_positions =
     (~guards: Bounds.t, env: env, args: list(Exp.t)): list(pos) => {
-  let descends = (x: Var.t, ~strict, origin: origin) =>
+  let descends = (x: Var.t, ~strict, ~plus=Bigint.zero, origin: origin) =>
     switch (List.Assoc.find(env, x, ~equal=String.equal)) {
     | Some(status) =>
       status.origin.param == origin.param
       && Option.equal(Int.equal, status.origin.comp, origin.comp)
       && Bool.equal(status.strict, strict)
+      && Bigint.(equal(plus, zero) || plus < status.below)
     | None => false
+    };
+  /* `x + j` with `x` bound under `+ k` layers and `j < k`. */
+  let nat_sum = (a: Exp.t, b: Exp.t): option((Var.t, Bigint.t)) =>
+    switch (Bounds.variable(a), Bounds.literal(b)) {
+    | (Some(x), Some(j)) => Some((x, j))
+    | _ =>
+      switch (Bounds.literal(a), Bounds.variable(b)) {
+      | (Some(j), Some(x)) => Some((x, j))
+      | _ => None
+      }
     };
   let at = (origin: origin, arg: Exp.t) =>
     switch (ProofSyntax.unwrap(arg) |> Exp.term_of, decreased(~guards, arg)) {
     | (Var(x), _) => descends(x, ~strict=true, origin)
+    | (BinOp(Nat(Plus), a, b), _) =>
+      switch (nat_sum(a, b)) {
+      | Some((x, j)) => descends(x, ~strict=true, ~plus=j, origin)
+      | None => false
+      }
     | (_, Some(x)) => descends(x, ~strict=false, origin)
     | _ => false
     };
@@ -356,11 +377,11 @@ and go =
     } else {
       let seeded =
         switch (seed) {
-        | Some({origin, strict}) =>
+        | Some({origin, strict, below}) =>
           /* Bindings under at least one constructor layer become
            * strict; a bare alias of an already-strict variable is
            * still strict (subterm of a subterm). */
-          pat_bind(~origin, ~strict, p)
+          pat_bind(~origin, ~strict, ~below, p)
         | None => []
         };
       go(
