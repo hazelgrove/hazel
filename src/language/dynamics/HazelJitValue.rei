@@ -7,6 +7,16 @@ let enabled: ref(bool);
 /* What ran how, counted in the page (globalThis.hazelJit) */
 let count: (~why: string=?, string) => unit;
 
+/* A benchmark the page can run (globalThis.hazelJit.bench): each run says how it ran */
+let register_bench:
+  (
+    string,
+    ~compiled: unit => string,
+    ~view_only: unit => string,
+    ~interpreted: unit => string
+  ) =>
+  unit;
+
 let unsupported: string => 'a;
 let message: exn => string;
 let jstr: string => Js.Unsafe.any;

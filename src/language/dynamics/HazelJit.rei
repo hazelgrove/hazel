@@ -24,3 +24,5 @@ type compiled = {
 
 let compile_full: (~env: Environment.t(Exp.t), Exp.t) => compiled;
 let compile: (~env: Environment.t(Exp.t), Exp.t) => string;
+/* The same, or the reason it is not compiled */
+let try_compile: (~env: Environment.t(Exp.t), Exp.t) => result(string, string);

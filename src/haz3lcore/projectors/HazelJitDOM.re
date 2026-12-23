@@ -260,15 +260,15 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
   | "OnKeyDown" =>
     state();
     let f = fn(body);
-    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keydown(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
   | "OnKeyUp" =>
     state();
     let f = fn(body);
-    Attr.on_keyup(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keyup(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
   | "OnKeyPress" =>
     state();
     let f = fn(body);
-    Attr.on_keypress(evt => payload(f, SubManager.key_event_of_js(evt)));
+    Attr.on_keypress(evt => payload(f, SubManager.key_event_of_js(Js.Unsafe.coerce(evt))));
   /* text, the payload a String: for a livelit, each input a preview
      (Transient), the change at release the commit (as HazelDOM) */
   | "OnInput" =>
