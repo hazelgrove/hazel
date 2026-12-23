@@ -1273,6 +1273,28 @@ let rescan = (seg: t): t => {
      * as in `if a let x else = 1 in then`. And a `let … in` without its `=`
      * must not hide the frame below: `end` is the `test`'s in
      * `test let x in y end`. */
+    let remaining = Hashtbl.Poly.create();
+    List.iter(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          Hashtbl.update(
+            remaining,
+            t.id,
+            ~f=Option.value_map(~default=1, ~f=Int.succ),
+          )
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => (),
+    );
+    let decr_remaining = (id: Id.t) =>
+      switch (Hashtbl.find(remaining, id)) {
+      | Some(n) when n > 1 => Hashtbl.set(remaining, ~key=id, ~data=n - 1)
+      | Some(_)
+      | None => Hashtbl.remove(remaining, id)
+      };
+    let seen = Hashtbl.Poly.create();
     let empty_frame = {
       tile: None,
       waiting: [],
@@ -1294,15 +1316,20 @@ let rescan = (seg: t): t => {
         }
         : frame;
     let precedes_own = (frame, shard: Tile.t, tl: t) =>
-      List.for_all(tl, ~f=(p: Piece.t) =>
-        switch (p) {
-        | Tile(t) =>
-          !is_of(frame, t) || Tile.l_shard(shard) < Tile.l_shard(t)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => true
-        }
-      );
+      switch (frame.tile) {
+      | None => true
+      | Some(id) when !Hashtbl.mem(remaining, id) => true
+      | Some(_) =>
+        List.for_all(tl, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            !is_of(frame, t) || Tile.l_shard(shard) < Tile.l_shard(t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => true
+          }
+        )
+      };
     /* The top frame's shard that the token can be, if any */
     let match_ = (frame, t: Tile.t, tl): option(Tile.t) =>
       switch (t.shards) {
@@ -1325,9 +1352,23 @@ let rescan = (seg: t): t => {
       | ([(Secondary(_) | Grout(_) | Projector(_)) as hd, ...tl], _, _) =>
         go(~frame, ~stack, [hd, ...acc], tl)
       | ([Tile(t), ...tl], _, _) =>
+        decr_remaining(t.id);
         switch (match_(frame, t, tl)) {
         | Some(shard) =>
           go(~frame=pass(shard, frame), ~stack, [Tile(shard), ...acc], tl)
+        | None when !Hashtbl.mem(seen, t.id) =>
+          let next = mk_frame(t);
+          if (List.is_empty(next.waiting) && !Hashtbl.mem(remaining, t.id)) {
+            go(~frame, ~stack, [Tile(t), ...acc], tl);
+          } else {
+            Hashtbl.set(seen, ~key=t.id, ~data=());
+            go(
+              ~frame=next,
+              ~stack=[frame, ...stack],
+              [Tile(t), ...acc],
+              tl,
+            );
+          };
         | None =>
           /* An unfinished form has its missing shards looked for next, before
            * those of the forms around it. A shard of one of those ends the
@@ -1344,7 +1385,7 @@ let rescan = (seg: t): t => {
             [Tile(t), ...acc],
             tl,
           );
-        }
+        };
       };
     go([], seg);
   };

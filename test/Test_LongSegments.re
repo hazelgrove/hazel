@@ -78,6 +78,26 @@ let tests = (
         },
       ),
     ),
+    Alcotest.test_case(
+      "rescan on many unfinished definitions",
+      `Quick,
+      () => {
+        let seg = List.take(unfinished, 4 * 5_000);
+        let t0 = Stdlib.Sys.time();
+        let out = Segment.rescan(seg);
+        let dt = Stdlib.Sys.time() -. t0;
+        Alcotest.(check(int))(
+          "same piece count",
+          List.length(seg),
+          List.length(out),
+        );
+        Alcotest.(check(bool))(
+          Printf.sprintf("took %.2f s", dt),
+          true,
+          Float.(dt < 0.5),
+        );
+      },
+    ),
     safe(
       "siblings",
       on_each(
