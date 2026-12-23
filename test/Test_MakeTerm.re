@@ -58,7 +58,11 @@ let tests =
           ~f=
             text => {
               let print =
-                Haz3lcore.Printer.of_segment(~holes="", ~refractors=[]);
+                Haz3lcore.Printer.of_segment(
+                  ~holes="",
+                  ~concave_holes="",
+                  ~refractors=[],
+                );
               let typed =
                 String.substr_replace_all(text, ~pattern="|", ~with_="");
               let z =
