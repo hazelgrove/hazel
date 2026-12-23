@@ -214,9 +214,12 @@ let lifting_entry =
       List.exists(seen, ~f=Typ.fast_equal(head))
       || endless([head, ...seen], inner)
     };
-  Option.filter(singleton_entry(ctx, ana), ~f=_ =>
-    Option.is_none(recursive_head(ana)) || !endless([], ana)
-  );
+  /* Asked at every node, and most types are plainly no tuple. */
+  Typ.is_own_head(ana)
+    ? None
+    : Option.filter(singleton_entry(ctx, ana), ~f=_ =>
+        Option.is_none(recursive_head(ana)) || !endless([], ana)
+      );
 };
 
 /* Compute expected labels from an analysis type. */
