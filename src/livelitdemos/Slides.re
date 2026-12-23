@@ -67,6 +67,10 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     /* foreign data: init allocates it with foreign_new; update and view
        read it with foreign_get; update writes it with foreign_set */
     ("Foreign: Data Beside the Program", [%blob "foreign.hz"]),
+    /* two games whose state is foreign data: init is foreign_new; update
+       is foreign_get, a pure step_state, foreign_set */
+    ("Pinball, Its Model Foreign", [%blob "pinball-aside.hz"]),
+    ("Gnome Dig, Its Model Foreign", [%blob "gnome-dig-aside.hz"]),
   ]
   |> List.map(~f=((name, text)) =>
        (
