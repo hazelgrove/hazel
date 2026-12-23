@@ -499,6 +499,19 @@ module Selection = {
     | Derivation(DerivationExerciseMode.Selection.t)
     | TheoremExercise(TheoremExerciseMode.Selection.t);
 
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | Derivation(s) =>
+      switch (List.nth_exn(model.exercises, model.current)) {
+      | Derivation(e) =>
+        Derivation(DerivationExerciseMode.Selection.clamp(~selection=s, e))
+      | Code(_)
+      | Theorem(_) => selection
+      }
+    | Code(_)
+    | TheoremExercise(_) => selection
+    };
+
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
       : cursor(Update.t) => {
