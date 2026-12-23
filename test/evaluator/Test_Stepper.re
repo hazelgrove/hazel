@@ -201,13 +201,16 @@ let misnamed_roots = (exp: Exp.t): list((string, string)) => {
       ~f_typ=
         (cont, ty: Typ.t) => {
           switch (ty.term) {
-          | ProdProjection({ term: Var(y), _ }, _) =>
-            switch (TyVar.site(y)) {
-            | Some(Binder(site)) =>
-              roots := [(site, TyVar.written(y)), ...roots^]
-            | Some(Builtin | Opened(_))
-            | None => ()
-            }
+          | ProdProjection(left, _) =>
+            Typ.path_root(left)
+            |> Option.iter(~f=({ name: y, _ }: Typ.path_root) =>
+                 switch (TyVar.site(y)) {
+                 | Some(Binder(site)) =>
+                   roots := [(site, TyVar.written(y)), ...roots^]
+                 | Some(Builtin | Opened(_))
+                 | None => ()
+                 }
+               )
           | Unknown(_)
           | Atom(_)
           | DrvQuoteTy(_)
@@ -224,7 +227,6 @@ let misnamed_roots = (exp: Exp.t): list((string, string)) => {
           | Rec(_)
           | Poly(_)
           | ProofOf(_)
-          | ProdProjection(_)
           | ProdExtension(_)
           | Sig(_) => ()
           };
@@ -711,6 +713,9 @@ let tests = (
           [
             "let f = fun (m : { ? }) -> fun (x : m.T) -> if false then f(m)(x) else x in f",
             "let f = fun (m : { ? }) -> fun (x : m.N.T) -> if false then f(m)(x) else x in f",
+            "let f = fun (m : { ? }) -> fun (x : (m).T) -> if false then f(m)(x) else x in f",
+            "let f = fun (m : { ? }) -> fun (x : ^^fold(m).T) -> if false then f(m)(x) else x in f",
+            "let f = fun (m : { ? }) -> fun (x : (m.N).T) -> if false then f(m)(x) else x in f",
           ],
           ~f=program => {
             check_result(
@@ -739,6 +744,14 @@ let tests = (
           ),
           (
             "(fun (m : { ? }) -> fun (x : m.T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : (m).T) -> x)({ type T = Int })",
+            "Int",
+          ),
+          (
+            "(fun (m : { ? }) -> fun (x : ^^fold(m).T) -> x)({ type T = Int })",
             "Int",
           ),
           /* Elaboration has already written U's definition out */

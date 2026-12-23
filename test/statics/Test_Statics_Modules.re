@@ -3616,6 +3616,124 @@ let test_unbound_path_root =
     | _ => false,
   );
 
+/* A path means the same with its left in parentheses or folded: each
+   program, given how the left is written, has the marks it has bare. */
+let test_wrapped_path_roots =
+  [
+    (
+      "module",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M") ++ ".T = 1 in x",
+    ),
+    (
+      "wrong use of a member",
+      w =>
+        "module M = { type T = Int } in let x : "
+        ++ w("M")
+        ++ ".T = true in x",
+    ),
+    (
+      "missing member",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M") ++ ".U = 1 in x",
+    ),
+    (
+      "root of a longer path",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w("M")
+        ++ ".N.T = true in x",
+    ),
+    (
+      "sub-module",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w("M.N")
+        ++ ".T = true in x",
+    ),
+    (
+      "sub-module of a wrapped root",
+      w =>
+        "module M = { module N = { type T = Int } } in let x : "
+        ++ w(w("M") ++ ".N")
+        ++ ".T = true in x",
+    ),
+    (
+      "missing sub-module",
+      w =>
+        "module M = { type T = Int } in let x : " ++ w("M.N") ++ ".T = 1 in x",
+    ),
+    (
+      "parameter",
+      w =>
+        "fun (m : { type T = Int }) -> let x : " ++ w("m") ++ ".T = true in x",
+    ),
+    ("parameter of unknown type", w => "fun m -> (1 : " ++ w("m") ++ ".T)"),
+    ("unbound", w => "let x : " ++ w("N") ++ ".T = 1 in x"),
+    (
+      "not a module",
+      w => "let n = 1 in let x : " ++ w("n") ++ ".T = 1 in x",
+    ),
+    ("not a path", w => "let x : " ++ w("Int") ++ ".y = 1 in x"),
+    (
+      "tuple alias",
+      w =>
+        "type P = (a = Int, b = Int) in let x : "
+        ++ w("P")
+        ++ ".a = true in x",
+    ),
+    (
+      "module after an alias of its name",
+      w =>
+        "type M = Bool in module M = { type T = Int } in let x : "
+        ++ w("M")
+        ++ ".T = true in x",
+    ),
+    (
+      "earlier item of a signature",
+      w =>
+        "fun (m : { module P : { type T = Int }; let y : "
+        ++ w("P")
+        ++ ".T }) -> (m.y : Bool)",
+    ),
+    (
+      "earlier item of a module",
+      w =>
+        "{ module P = { type T = Int }; let y : " ++ w("P") ++ ".T = true }",
+    ),
+    (
+      "module that leaves its scope",
+      w =>
+        "let f = (module M = { type T = Int } in fun (x : "
+        ++ w("M")
+        ++ ".T) -> x) in f(true)",
+    ),
+    (
+      "function at its own name",
+      w =>
+        "let m = fun (x : Int) -> case x | (y : "
+        ++ w("m")
+        ++ ".T) => y end in 0",
+    ),
+  ]
+  |> List.concat_map(~f=((name, program: (string => string) => string)) =>
+       [
+         ("in parentheses", root => "(" ++ root ++ ")"),
+         ("in two parentheses", root => "((" ++ root ++ "))"),
+         ("folded", root => "^^fold(" ++ root ++ ")"),
+       ]
+       |> List.map(~f=((how, wrap)) =>
+            Alcotest.test_case(
+              "A path's left " ++ how ++ ": " ++ name, `Quick, () =>
+              Alcotest.(check(int))(
+                program(wrap),
+                List.length(marks_of(program(Fn.id))),
+                List.length(marks_of(program(wrap))),
+              )
+            )
+          )
+     );
+
 let test_missing_sub_module_message =
   Alcotest.test_case(
     "A missing sub-module in the middle of a path is described as one",
@@ -4179,6 +4297,7 @@ let tests = (
     test_module_sig_rechecked_unresolved,
     test_sig_annotation_not_captured_by_module_item,
   ]
+  @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
   @ test_paths_in_a_function_at_an_outer_module,
 );

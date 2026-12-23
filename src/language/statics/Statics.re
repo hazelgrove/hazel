@@ -4662,26 +4662,30 @@ and resolved_utyp_to_info_map =
   /* The left of a projection is a module path: one to a module statics
      knows, or one whose root names no type, so is a module or should be. */
   let rec root_names_no_type = (t: Typ.t) =>
-    switch (t.term) {
-    | Var(name) => !names_type(name)
-    | ProdProjection(t, _)
-    | Parens(t) => root_names_no_type(t)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdExtension(_)
-    | Sig(_) => false
+    switch (Typ.path_root(t)) {
+    | Some({ name, _ }) => !names_type(name)
+    | None =>
+      switch (Typ.strip_wrappers(t).term) {
+      | ProdProjection(t, _) => root_names_no_type(t)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Var(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      | Prod(_)
+      | ExplicitNonlabel
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Rec(_)
+      | Poly(_)
+      | ProofOf(_)
+      | ProdExtension(_)
+      | Sig(_) => false
+      }
     };
   let module_path = (t: Typ.t) =>
     Option.is_some(Typ.path_sig(ctx, t)) || root_names_no_type(t);
@@ -4826,32 +4830,22 @@ and resolved_utyp_to_info_map =
           ),
         )
       }
+    /* What is wrong with the left of a path is said once, on what is
+       wrapped. */
+    | (ProductExpected, Parens(t) | Projector(_, t)) =>
+      switch (status_for_node(~expects, t)) {
+      | ([], _) as fits => fits
+      | ([_, ..._], _) => ok(Message.Type(ty))
+      }
     | (ProductExpected, _) =>
       /* A root names the newest binding of its name, type or value, as
          Typ.path_head reads it: a value bound after a type alias of the
          same name is the root even when the alias could be projected. */
       let root =
-        switch (ty.term) {
-        | Var(name) => Some((name, Ctx.newest_tvar_or_var(ctx, name)))
-        | Unknown(_)
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | List(_)
-        | Arrow(_)
-        | Sum(_)
-        | Prod(_)
-        | ExplicitNonlabel
-        | Label(_)
-        | TupLabel(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | ProofOf(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | Sig(_) => None
-        };
+        Typ.path_root(ty)
+        |> Option.map(~f=({ name, _ }: Typ.path_root) =>
+             (name, Ctx.newest_tvar_or_var(ctx, name))
+           );
       switch (Typ.path_sig(ctx, ty), root) {
       | (Some(items), Some((name, Some(`TVar(_))))) =>
         /* A signature alias used as the left of a type projection. */
@@ -5008,6 +5002,17 @@ and resolved_utyp_to_info_map =
       t,
       m,
     );
+  /* The left of a path is one in parentheses too. */
+  let expects_wrapped =
+    switch (expects) {
+    | ProductExpected => ProductExpected
+    | TypeExpected
+    | LabelExpected(_)
+    | LabelProjectionExpected(_)
+    | ModuleMemberExpected(_)
+    | ConstructorExpected(_)
+    | VariantExpected(_) => TypeExpected
+    };
   switch (term) {
   | Unknown(Hole(MultiHole(tms))) =>
     let (_, _, m) = multi(~ctx, ~ancestors=ancestors_inclusive, m, tms);
@@ -5023,10 +5028,10 @@ and resolved_utyp_to_info_map =
     let (t, m) = go(t, m);
     add(~ty=List(t.ty) |> rewrap, m);
   | Parens(t) =>
-    let (t, m) = go(t, m);
+    let (t, m) = go(~expects=expects_wrapped, t, m);
     add(~ty=Parens(t.ty) |> rewrap, m);
   | Projector(d, t) =>
-    let (t, m) = go(t, m);
+    let (t, m) = go(~expects=expects_wrapped, t, m);
     add(~ty=Projector(d, t.ty) |> rewrap, m);
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);

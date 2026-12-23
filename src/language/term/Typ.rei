@@ -48,6 +48,20 @@ let unwrap: t => (term, term => t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
+/* The variable that roots a path, such as `M` in `M.T`. */
+type path_root = {
+  name: TyVar.t,
+  /* the left of the path with a type, or another name, in its place */
+  replace: t => t,
+  rename: TyVar.t => t,
+};
+
+/* The root of the path that projects out of the type given, if that is a
+   variable, wrapped or not: `M` and `(M)` root `M.T` and `(M).T`. In a
+   longer path (`M.P.T`) the left is itself a projection, whose own left is
+   asked. Code that treats a path's root apart from a type asks here. */
+let path_root: t => option(path_root);
+
 let rep_id: t => Id.t;
 
 let fresh: term => t;
