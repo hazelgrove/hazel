@@ -960,6 +960,43 @@ in 1|},
         }
       }),
     ),
+    /* No parser produces a bare ExplicitNonlabel pattern, so this builds one. */
+    test_case(
+      "A bare explicit nonlabel pattern elaborates to a wildcard",
+      `Quick,
+      () => {
+        let pat = Pat.explicit_non_label();
+        let uexp = Exp.(match(int(1), [(pat, int(2))]));
+        let (info_map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+        alco_check(
+          "case 1 | _ => 2 end",
+          Exp.(match(int(1), [(Pat.wild(), int(2))])),
+          elab,
+        );
+        check(
+          bool,
+          "keeps its mark",
+          true,
+          switch (Statics.Map.lookup(Language.Pat.rep_id(pat), info_map)) {
+          | Some(InfoPat({ marks: [Mark.ExplicitNonlabel], _ })) => true
+          /* Any other info means the mark was lost. */
+          | _ => false
+          },
+        );
+      },
+    ),
+    /* `true` makes the pattern refutable: coverage, which must accept the
+       `Label` type beside it, skips an irrefutable one. */
+    test_case(
+      "A quoted label in a refutable let pattern elaborates",
+      `Quick,
+      () => {
+        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
+        let _ = dhexp_of_uexp(uexp);
+        ();
+      },
+    ),
   ];
 };
 module MenhirElaborationTests = {
