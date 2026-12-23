@@ -2929,15 +2929,26 @@ module M: Projector = {
           ~preview=!live,
           (),
         )
-        |> Option.map(~f=node =>
+        |> Option.map(~f=node => {
+             /* for SampleAnchor, as on a sample chip */
+             let sample_id =
+               Attr.create("data-sample-id", string_of_int(sample.id));
              live
                ? div(
-                   ~attrs=[Attr.classes(["rich-sample", "live"])],
+                   ~attrs=[
+                     Attr.classes([
+                       "rich-sample",
+                       "live",
+                       "indicated-sample",
+                     ]),
+                     sample_id,
+                   ],
                    [node],
                  )
                : div(
                    ~attrs=[
                      Attr.classes(["rich-sample"]),
+                     sample_id,
                      Attr.title("Focus this sample"),
                      Attr.on_pointerdown_js_of_ocaml(_ =>
                        data.ctx.parent(
@@ -2951,8 +2962,8 @@ module M: Projector = {
                      ),
                    ],
                    [node],
-                 )
-           );
+                 );
+           });
       };
       switch (List.filter_map(~f=view, samples)) {
       | [] => None

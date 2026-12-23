@@ -5,15 +5,18 @@
 
 open Js_of_ocaml;
 
+/* These match a sample's chip (ProbeProj.sample_view) or, in Many mode, its
+ * rich view in the drawer (rich_samples). */
+
 /* Caret-adjacent sample, for the focus-bar arrows. Probe-level arrows pass
  * ~scope/~sample_id instead, since the arrowed probe may not be caret-adjacent. */
-let default_selector = ".projector.probe.indicated .sample.indicated-sample";
+let default_selector = ".projector.probe.indicated .indicated-sample";
 
 let selector_for = (~scope: option(string), ~sample_id: option(int)) =>
   switch (scope, sample_id) {
   | (Some(dom_id), Some(sid)) =>
-    Printf.sprintf("#%s .sample[data-sample-id='%d']", dom_id, sid)
-  | (Some(dom_id), None) => "#" ++ dom_id ++ " .sample.indicated-sample"
+    Printf.sprintf("#%s [data-sample-id='%d']", dom_id, sid)
+  | (Some(dom_id), None) => "#" ++ dom_id ++ " .indicated-sample"
   | (None, _) => default_selector
   };
 

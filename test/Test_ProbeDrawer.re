@@ -357,6 +357,20 @@ let tests = (
           1,
           count(many, ".rich-sample.live .column-menu"),
         );
+        /* what SampleAnchor scrolls to when the focus moves to a sample */
+        check(
+          list(string),
+          "each table names its sample",
+          ["0", "1", "2"],
+          H.select(many, ~selector=".rich-sample")
+          |> List.filter_map(~f=attribute(_, "data-sample-id")),
+        );
+        check(
+          int,
+          "the live one is the indicated sample's",
+          1,
+          count(many, ".rich-sample.live.indicated-sample"),
+        );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
       },
