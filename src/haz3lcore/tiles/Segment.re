@@ -189,9 +189,24 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
-  let+ remolded =
+  let candidates =
     switch (Form.remold_candidates(Tile.label(t), s)) {
-    | [] => None
+    /* The sort has no form for this label, but it may have one for the
+       delimiters typed so far: the `let y =` of an expression still owed its
+       `in` is a whole item once a `;` puts it in a module. One delimiter
+       alone does not tell: the `=` left of an item whose `let` was deleted
+       owes the `let`, though it also spells the `=` of a label. */
+    | [] when List.length(t.shards) > 1 =>
+      Form.remold_candidates(Tile.effective_label(t), s)
+      |> List.map(~f=((form, sort)) =>
+           {
+             ...t,
+             form,
+             sort,
+             shards: List.init(List.length(t.shards), ~f=Fn.id),
+           }
+         )
+    | [] => []
     | forms =>
       forms
       |> List.map(~f=((form, sort)) =>
@@ -201,15 +216,17 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
              sort,
            }
          )
-      |> (
-        fun
-        | [_] as ts => ts
-        | ts =>
-          ts
-          |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
-      )
-      |> List.hd
     };
+  let+ remolded =
+    candidates
+    |> (
+      fun
+      | [_] as ts => ts
+      | ts =>
+        ts
+        |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
+    )
+    |> List.hd;
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
   let children =
