@@ -3,7 +3,7 @@
 # livelit's init allocates it with foreign_new, which answers a #
 # ForeignRef, and the model is that ref. The editor keeps the state in #
 # a store beside the program, steps it with the livelit's update #
-# (foreign_get, a step, foreign_set) and draws it with its view #
+# (foreign_query to read it, a step, foreign_set) and draws it with its view #
 # (compiled, unless the link says ?jit_update=off or ?jit_view=off), #
 # and does not write it into the text: no frame re-runs the statics, #
 # the elaboration or the worker. To the program a use is a query: #
@@ -515,8 +515,9 @@ let ^pinball = {
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
   let update = fun r : Model -> fun a : Action ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    # (on this stack a do over foreign_get has no command type, so it #
+    # would not run; foreign_query reads the store now, period 0) #
+    let m : State = foreign_query(r, fun s : State -> s, 0.) in
     do _u <- foreign_set(r, step_state(m)(a)) in
     Pure(r);
 
@@ -736,8 +737,9 @@ let ^pinball = {
     ]));
 
   let view = fun r : Model ->
-    do s <- foreign_get(r) in
-    let m : State = s in
+    # (on this stack a do over foreign_get has no command type, so it #
+    # would not run; foreign_query reads the store now, period 0) #
+    let m : State = foreign_query(r, fun s : State -> s, 0.) in
     Pure(draw_state(m));
 
   # expand builds the program's query: the ref, how stale an answer #
@@ -865,8 +867,7 @@ let ^history = {
        end)
     ]);
   let view = fun m : Model ->
-    do z <- foreign_get(m.zone) in
-    let zone : Zone = z in
+    let zone : Zone = foreign_query(m.zone, fun z : Zone -> z, 0.) in
     do v <- eval_splice(m.rows) in
     Pure(case v | Some(Val(rows)) => table((zone, rows)) | _ => table((zone, [])) end);
   let expand = Functional(fun m : Model -> foreign_query(m.zone, fun z -> z, 1.));

@@ -69,6 +69,18 @@ let whole = (d: Exp.t): Exp.t =>
   | Error(e) => fail("the command did not evaluate: " ++ e)
   };
 
+/* Run a command as it is, or else evaluated whole, as the editor does. */
+let run_update = d =>
+  switch (Haz3lcore.UpdateCmdRunner.run(d)) {
+  | Ok(_) as ok => ok
+  | Error(_) => Haz3lcore.UpdateCmdRunner.run(whole(d))
+  };
+let run_view = d =>
+  switch (Haz3lcore.ViewCmdRunner.run(d)) {
+  | Ok(_) as ok => ok
+  | Error(_) => Haz3lcore.ViewCmdRunner.run(whole(d))
+  };
+
 /* Each mark's message, with a glimpse of the term it is on. */
 let errors = (m: Statics.Map.t): list(string) => {
   Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
@@ -141,8 +153,7 @@ let play =
       ~init=None,
       ~f=(i, before, cmd) => {
         let t = now();
-        /* (as the editor does: the command, evaluated whole) */
-        switch (Haz3lcore.UpdateCmdRunner.run(whole(cmd))) {
+        switch (run_update(cmd)) {
         | Error(e) =>
           fail(
             "update "
@@ -172,7 +183,7 @@ let play =
       },
     );
   let t2 = now();
-  switch (Haz3lcore.ViewCmdRunner.run(whole(List.last_exn(cmds)))) {
+  switch (run_view(List.last_exn(cmds))) {
   | Error(e) => fail("the view did not run: " ++ e)
   | Ok(h) =>
     Printf.eprintf("[%s] view: %s\n%!", name, ms(t2));
