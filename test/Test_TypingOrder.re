@@ -1127,7 +1127,19 @@ type edit =
   /* Select from the one offset to the other, and delete it. */
   | Cut(int, int)
   /* Select from the one offset to the other, and type or paste over it. */
-  | Over(entry, int, int, string);
+  | Over(entry, int, int, string)
+  /* Accept the completion that is offered at the offset, or all there are. */
+  | Complete(int)
+  | Complete_all(int)
+  /* Accept a suggestion of the assistant's. */
+  | Suggested(int, string);
+
+/* The offsets inside a token have no place for a suggestion. */
+let between_tokens = (text, i) =>
+  i == 0
+  || i == String.length(text)
+  || Char.is_whitespace(text.[i - 1])
+  || Char.is_whitespace(text.[i]);
 
 let closing =
   fun
@@ -1141,6 +1153,10 @@ let text_after = (text, edit): string => {
     String.prefix(text, i) ++ s ++ String.drop_prefix(text, i);
   switch (edit) {
   | Type(i, s) => insert(s, i, text)
+  | Suggested(i, s) => between_tokens(text, i) ? insert(s, i, text) : text
+  /* `completed` says what they add. */
+  | Complete(_)
+  | Complete_all(_) => text
   | Wrap(from, until, c) =>
     text |> insert(closing(c), until) |> insert(c, from)
   | Cut(from, until) =>
@@ -1167,6 +1183,31 @@ let rec select_until = (~tries=1000, from, until, z) =>
         perform(z, Select(Resize(Local(Right, ByChar)))),
       );
 
+/* The text that a completion should give: whichever it does, if that has all of
+   `text`, else `text`. One completion adds to a single place. */
+let completed = (~all: bool, text, z): string => {
+  let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  let rec is_within = (text, after) =>
+    switch (text, after) {
+    | ([], _) => true
+    | ([_, ..._], []) => false
+    | ([c, ...text], [d, ...after]) =>
+      is_within(Char.equal(c, d) ? text : [c, ...text], after)
+    };
+  let length = String.length(text);
+  let in_one_place = i =>
+    String.is_prefix(after, ~prefix=String.prefix(text, i))
+    && String.is_suffix(after, ~suffix=String.drop_prefix(text, i));
+  let kept =
+    String.length(after) >= length
+    && (
+      all
+        ? is_within(String.to_list(text), String.to_list(after))
+        : List.exists(List.range(0, length + 1), ~f=in_one_place)
+    );
+  kept ? after : text;
+};
+
 /* What there is after each key of the edit, with the text it should have. */
 let steps = (text, edit): list((string, Zipper.t)) => {
   let z = enter(Typed, Zipper.init(), text);
@@ -1191,6 +1232,19 @@ let steps = (text, edit): list((string, Zipper.t)) => {
     )
   | Over(entry, from, until, s) =>
     after(selected(from, until) |> enter(entry, _, s))
+  | Complete(i) =>
+    let z = perform(move_to(i, z), ApplyCompletion(Next));
+    [(completed(~all=false, text, z), z)];
+  | Complete_all(i) =>
+    let z = perform(move_to(i, z), ApplyCompletion(All));
+    [(completed(~all=true, text, z), z)];
+  | Suggested(i, _) when !between_tokens(text, i) => after(z)
+  | Suggested(i, s) =>
+    after(
+      move_to(i, z)
+      |> perform(_, Buffer(Set(LLM(s))))
+      |> perform(_, Buffer(Accept)),
+    )
   };
 };
 
@@ -1278,8 +1332,8 @@ let rec tokens_in = (seg: Segment.t): list(string) =>
    - a delimiter was deleted, or typed or wrapped into: the form's others stay
      its own, and so do the two of a form that a wrapping comes between;
    - deleting made a keyword of a longer word: only typing expands one;
-   - an `=` was put before a form's own, or a `>` before that of an `@<`, as
-     when an arrow is taken apart;
+   - an `=`, an arrow or an `end` was put before a form's own, or a `>` before
+     that of an `@<`, as when an arrow is taken apart;
    - a form or a symbol got another place, which would not have read as that
      there: a `rec` where no type is, the `|` of what is now a `case`. */
 let reads_otherwise = (~before: string, edit, text, z): bool => {
@@ -1291,6 +1345,8 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
       i >= 0 && i < String.length(before) && !Char.is_whitespace(before.[i])
     );
   let has = List.exists(~f=List.mem(tokens_in(read), ~equal=String.equal));
+  let again = word =>
+    List.count(tokens_in(read), ~f=String.equal(word)) > 1;
   let read_by_place = ["|", "=>", "@<", "rec", "poly"];
   let may =
     has(read_by_place)
@@ -1299,7 +1355,11 @@ let reads_otherwise = (~before: string, edit, text, z): bool => {
       | Type(i, _) => touches(i) && !whole(seg)
       | Cut(_)
       | Over(_)
-      | Wrap(_) => !whole(seg) || has(["=", "in"])
+      | Complete(_)
+      | Complete_all(_)
+      | Suggested(_)
+      | Wrap(_) =>
+        !whole(seg) || has(["=", "in"]) || again("->") || again("end")
       }
     );
   whole(read)
@@ -1377,6 +1437,12 @@ let show_edit = ((text, edit)): string =>
       },
       s,
     )
+  | Complete(i) =>
+    Printf.sprintf("\"%s\", at %d accept the completion", text, i)
+  | Complete_all(i) =>
+    Printf.sprintf("\"%s\", at %d accept all completions", text, i)
+  | Suggested(i, s) =>
+    Printf.sprintf("\"%s\", at %d accept the suggested \"%s\"", text, i, s)
   };
 
 /* The text's words, spaces and symbols. */
@@ -1388,8 +1454,9 @@ let tokens_of = (text): list(string) =>
   |> List.map(~f=String.of_char_list);
 
 /* A program with, more often than not, two of its delimiters swapped or one of
-   them missing; then a form opened in it, or a part of it, whole
-   tokens or not, wrapped, deleted or typed over. */
+   them missing; then a form opened in it, or a part of it, whole tokens or not,
+   wrapped, deleted, or typed or pasted over; or a completion or a suggestion
+   accepted. */
 let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   open QCheck.Gen;
   let is_delimiter = t => String.length(t) > 1 || !is_word(t.[0]);
@@ -1454,11 +1521,43 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   let* j = by_char ? anywhere : stop;
   let (from, until) = (Int.min(i, j), Int.max(i, j));
   let typed = opener >|= (s => Type(i, s));
+  /* What a type or a signature has in it is not what an expression has. */
+  let pasted =
+    oneof_list([
+      "Int",
+      "Int -> Int",
+      "1 : proof_of",
+      "1 : Int",
+      "(1 : A + B)",
+      "1 : {let x : Int; type t = Int}",
+      "{let x = 1; type t = Int}",
+      "type t = Int in 1",
+      "\"a b\"",
+    ]);
+  let suggested =
+    oneof_list([
+      "Int",
+      "1",
+      "1 + 2",
+      "= 1 in",
+      "end",
+      "-> 1",
+      ") + (",
+      "{1}",
+    ]);
+  let accepted =
+    oneof([
+      return(Complete(i)),
+      return(Complete_all(i)),
+      oneof([pasted, suggested]) >|= (s => Suggested(i, s)),
+      pasted >|= (s => Over(Pasted, from, until, s)),
+    ]);
   let+ edit =
     from == until
-      ? typed
+      ? oneof([typed, accepted])
       : oneof([
           typed,
+          accepted,
           oneof_list(["(", "[", "{"]) >|= (c => Wrap(from, until, c)),
           return(Cut(from, until)),
           {
@@ -1539,6 +1638,11 @@ let edits_out_of_order = [
   ("if 1 a else a end", Type(5, "of_alfa_exp ")),
   /* Its term once raised: the form's middle put before its beginning. */
   ("let x = 1", Type(3, "l")),
+  /* 2888/F48: a suggestion beside a hole. */
+  ("1 : ", Suggested(0, "Int")),
+  /* Completed: a child is split between two slots, or goes in brackets. */
+  ("type t  a in 1", Complete_all(6)),
+  ("let x : Int} in a", Complete_all(4)),
 ];
 
 let edits = [

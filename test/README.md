@@ -177,10 +177,11 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   the same text read whole. The orders in which it does not are its
   `known_exceptions`, each with its smallest examples; one that starts to pass
   fails its test, to be taken off the list. It also edits broken programs, by
-  typing an opening delimiter, or wrapping, deleting or typing over a selection
-  of any characters. After each key it checks that the text is right, that there
-  is a term, that every tile has the mold of its place, and, where no form is
-  broken, that it reads like its text read whole.
+  typing an opening delimiter, by wrapping, deleting, typing over or pasting
+  over a selection of any characters, and by accepting a completion or a
+  suggestion of the assistant's. After each key it checks that the text is
+  right, that there is a term, that every tile has the mold of its place, and,
+  where no form is broken, that it reads like its text read whole.
 
 ## Performance Budgets
 
