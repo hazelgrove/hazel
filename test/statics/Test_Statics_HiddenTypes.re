@@ -1167,6 +1167,63 @@ let unknown_with_parameters = [
   ),
 ];
 
+/* A sub-module of a recursive signature. Its hidden types are its own, and there is no end of modules in modules. */
+let recursive = [
+  once(
+    "A recursive sub-module sealed",
+    {|type Inner = { type T; let x : T; let read : T -> Int; let next : () -> Inner } in let mk : () -> Inner = fun () -> { type T = Int; let x = 0; let read(n) = n + 1; let next = mk } in module P : { module I : Inner } = { module I = { type T = Int; let x = 0; let read(n) = n + 1; let next = mk } } in P.I.read(P.I.x)|},
+    Value("1"),
+  ),
+  once(
+    "A recursive sub-module by another name",
+    {|type Inner = { type T; let x : T; let read : T -> Int; let next : () -> Inner } in let mk : () -> Inner = fun () -> { type T = Int; let x = 0; let read(n) = n + 1; let next = mk } in module P : { module I : Inner } = { module I = mk() } in module Q = { module Sub = P } in P.I.read(Q.Sub.I.x)|},
+    Value("1"),
+  ),
+  once(
+    "A recursive sub-module with another member",
+    {|type Inner = { type T; let x : T; let read : T -> Int; let next : () -> Inner } in let mk : () -> Inner = fun () -> { type T = Int; let x = 0; let read(n) = n + 1; let next = mk } in module P : { module I : Inner; let y : I.T } = { module I = { type T = Bool; let x = true; let read(b) = 5; let next = mk; let extra = 1 }; let y = false } in P.I.read(P.y)|},
+    Value("5"),
+  ),
+  once(
+    "A module in a module of its own signature",
+    {|type S = { type T; let x : T; module N : S } in let f = fun (n : S) -> (module P : { let k : Int; module N : S } = { let k = 1; let j = 2; module N = n } in P.k) in 1|},
+    Value("1"),
+  ),
+  once(
+    "Two signatures, each with a module of the other",
+    {|type A = { type T; let x : T; module B : { type U; let y : U; let z : T; module A : A } } in let f = fun (n : A) -> (module P : { module I : A } = { module I = n } in module Q = { module J = P.I } in (P.I.x : Q.J.T)) in 1|},
+    Value("1"),
+  ),
+  once(
+    "Two signatures, each with a module of the other, and two types",
+    {|type A = { type T; let x : T; module B : { type U; let y : U; let z : T; module A : A } } in let f = fun (n : A) -> (module P : { module I : A } = { module I = n } in (P.I.B.y : P.I.T)) in 1|},
+    Mismatch("P.I.B.U", "P.I.T"),
+  ),
+  once(
+    "A signature whose argument grows",
+    {|type S(a) = { type T; let x : T; let v : a; module N : S((a, a)) } in let f = fun (n : S(Int)) -> (module P : { module I : S(Int) } = { module I = n } in module Q = { module J = P } in (P.I.x : Q.J.I.T)) in 1|},
+    Value("1"),
+  ),
+  once(
+    "Two modules of one recursive signature",
+    {|type A = { type T; let x : T; let b : () -> { type U; let y : U; let a : () -> A } } in let a : () -> A = fun () -> { type T = Int; let x = 1; let b = fun () -> { type U = Bool; let y = true; let a = a } } in module P : { module I : A; module J : A } = { module I = a(); module J = a(); let extra = 1 } in module Q = { module K = P } in ((P.I.x : Q.K.I.T), (P.J.x : P.I.T))|},
+    Mismatch("P.J.T", "P.I.T"),
+  ),
+  once(
+    "A sealed member of another type than the hidden one",
+    {|module M = { type T = Int; let x = true; let e = 1 } in module P : { type T; let x : T } = M in 1|},
+    Mismatch(
+      "{ type T = Int; let x : Bool; let e : Int }",
+      "{ type T; let x : T }",
+    ),
+  ),
+  once(
+    "A sealed type with a parameter too many",
+    {|module M = { type T(a) = a; let e = 1 } in module P : { type T } = M in 1|},
+    Mismatch("{ type T = abs a -> a; let e : Int }", "{ type T }"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1182,5 +1239,6 @@ let tests = (
     leaving,
     holes,
     unknown_with_parameters,
+    recursive,
   ]),
 );

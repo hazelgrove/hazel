@@ -4404,16 +4404,20 @@ let is_recursive = (ctx: Ctx.t, ty: t): bool =>
 
 /* [ty], the type of a module, with the types it hides defined where [define]
    has a definition for the labels that lead to them, through its sub-modules
-   too, but for those of a recursive type, of which there is no end. A type that
-   hides nothing is as it was. */
+   too. A sub-module of a recursive type that is around it already is as it was,
+   as there is no end of them: [around] are those types, without their arguments,
+   which can grow. A type that hides nothing is as it was. */
 let rec define_hidden =
         (
+          ~around: list(t)=[],
           ~define: (~params: list(TPat.t), list(string)) => option(t),
           ctx: Ctx.t,
           ty: t,
         )
         : t => {
   let defined = ref(false);
+  let own = recursive_head(weak_head_normalize(ctx, ty));
+  let around' = Option.to_list(own) @ around;
   let define_item = (item: Sig.t): Sig.t =>
     switch (item.term, Sig.member_of_item(item)) {
     | (SigTypeAbstract(tp), Some(TypeAbstract(label, params))) =>
@@ -4429,7 +4433,7 @@ let rec define_hidden =
       }
     | (_, Some(Val(label, ty))) =>
       let define = (~params, labels) => define(~params, [label, ...labels]);
-      let ty' = is_recursive(ctx, ty) ? ty : define_hidden(~define, ctx, ty);
+      let ty' = define_hidden(~around=around', ~define, ctx, ty);
       if (phys_equal(ty', ty)) {
         item;
       } else {
@@ -4440,11 +4444,15 @@ let rec define_hidden =
     };
   switch (signature_named(ctx, ty)) {
   | None => ty
+  | Some(_)
+      when Option.exists(own, ~f=List.mem(around, _, ~equal=fast_equal)) => ty
   | Some(s) =>
     let items = ClosedSig.map(define_item, Sig.closed(s));
     defined^ ? Sig(Closed(items)) |> temp : ty;
   };
 };
+
+let define_hidden = (~define, ctx, ty) => define_hidden(~define, ctx, ty);
 
 let hides = (ctx: Ctx.t, ty: t): bool => {
   let hides = ref(false);
@@ -7010,8 +7018,7 @@ let rec coerce =
     switch (term_of(from), term_of(to_head)) {
     | (Sig(_), Sig(_)) =>
       let (inner, path, filled) = filled_in(ctx, ~from, to_head);
-      if (!hides(inner, filled)
-          && provides(inner, ~from=name_hidden(inner, ~path, from), filled)) {
+      if (provides(inner, ~path, ~from, to_head)) {
         let filled = leave_scope(~inner, ~outer=ctx, filled);
         Some({
           filled,
@@ -7043,35 +7050,36 @@ let rec coerce =
     | _ => None
     };
   }
-/* Whether a module of type [from] has all that [to_], which hides nothing, says
-   it has. */
-and provides = (~within=false, ctx: Ctx.t, ~from: t, to_: t): bool =>
+/* Whether the module that [path] leads to, of type [from], has all that [to_] says
+   it has, where a type that [to_] hides is the module's. The members of both are
+   read through the path, so each type of the module is the same one in both,
+   hidden by either or not. Of two recursive types there is no end to the
+   parts. */
+and provides = (~within=false, ctx: Ctx.t, ~path: t, ~from: t, to_: t): bool =>
   is_consistent(ctx, from, to_)
-  || !(within && (is_recursive(ctx, from) || is_recursive(ctx, to_)))
+  || !(within && is_recursive(ctx, from) && is_recursive(ctx, to_))
   && (
     switch (head_sig(ctx, from), head_sig(ctx, to_)) {
     | (Some(from), Some(to_)) =>
-      let have = sig_members(from);
-      let has = (~missing, found, wanted, ~f) =>
-        switch (found) {
-        | Some(found) => f(found, wanted)
-        | None => missing
-        };
+      let have = sig_members(~self=path, from);
       let missing = Sig.has_hole_item(Sig.items(from));
-      List.for_all(sig_members(to_), ~f=(member: Sig.member) =>
-        switch (member) {
+      let member = name => project(path, [name]);
+      List.for_all(sig_members(~self=path, to_), ~f=(wanted: Sig.member) =>
+        switch (wanted) {
         | Val(x, ty) =>
-          has(~missing, Sig.find_value(have, x), ty, ~f=(from, ty) =>
-            provides(~within=true, ctx, ~from, ty)
-          )
+          switch (Sig.find_value(have, x)) {
+          | Some(from) =>
+            provides(~within=true, ctx, ~path=member(x), ~from, ty)
+          | None => missing
+          }
         | TypeManifest(x, ty) =>
-          has(
-            ~missing,
-            Sig.find_type_def(have, x),
-            ty,
-            ~f=is_consistent(ctx),
-          )
-        | TypeAbstract(_) => false
+          Sig.has_type(have, x)
+            ? is_consistent(ctx, member(x), ty) : missing
+        | TypeAbstract(x, params) =>
+          Sig.has_type(have, x)
+            ? member_arity(ctx, member(x))
+              |> Option.for_all(~f=Int.equal(List.length(params)))
+            : missing
         }
       );
     | (Some(_), None)
