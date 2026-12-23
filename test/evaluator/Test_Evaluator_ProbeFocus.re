@@ -3463,10 +3463,17 @@ in
 f(1);
 f(2)|};
         List.iter(
-          [Live.pin_call(4, 0), Live.click(4, 0), Live.click(2, 0)],
-          ~f=choose => {
+          [
+            /* no edit asks for its line under a pin: the caret's has it */
+            (Live.pin_call(4, 0), 5),
+            (Live.click(4, 0), 4),
+            (Live.click(2, 0), 4),
+          ],
+          ~f=((choose, row)) => {
+            let loaded = Live.load(program);
+            let line = probe_on_row(Live.editor(loaded), row);
             let t =
-              Live.load(program)
+              loaded
               |> choose
               |> Live.retype(~row=4, ~from=0, ~until=1, "C")
               |> Live.caret_to(5, 0)
@@ -3478,13 +3485,33 @@ f(2)|};
               Option.is_none(Live.focus(t).pinned),
             );
             check(
-              bool,
-              "on no call that is gone",
-              true,
-              Live.focus(t).index == (-1) || Live.n_samples(2, t) == 1,
+              option(testable(Id.pp, Id.equal)),
+              "the line that has the focus",
+              Some(line),
+              Live.focus(t).probe,
             );
             Live.shows(t, [(2, "3"), (5, "3")]);
           },
+        );
+      },
+    ),
+    test_case(
+      "A clicked call that an edit elsewhere makes a constructor's ends",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "type T = + C(Int) in\nlet f(x) =\n  x + 1\nin\nlet (g, n) = (f, 1) in\ng(n)",
+          )
+          |> Live.click(5, 0)
+          |> Live.retype(~row=4, ~from=14, ~until=15, "C")
+          |> Live.finish;
+        check(int, "its line has a sample", 1, Live.n_samples(5, t));
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "but the line edited has the focus",
+          Some(probe_on_row(Live.editor(t), 4)),
+          Live.focus(t).probe,
         );
       },
     ),

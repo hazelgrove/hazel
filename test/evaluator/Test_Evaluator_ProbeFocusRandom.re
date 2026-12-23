@@ -48,7 +48,7 @@ type session = {
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
-  /* the pass that turns Auto Probe off: its lines are drawn once more, and only
+  /* the pass that turns Auto Probe off, or an undo while it is off: its lines are drawn once more, and only
      the next pass settles what they leave (clear_autoprobe) */
   mutable turning_off: bool,
   rng: Random.State.t,
@@ -1127,9 +1127,11 @@ let restore = (s: session, name, state, ~is_edit) => {
     queued: queued^,
     cell,
   };
-  check_step(s, Restore, before);
   /* Auto Probe's lines come back with a state from before it was turned off, and
      go as they went then */
+  s.turning_off = Haz3lcore.AutoProbe.equal(s.mode, Off);
+  check_step(s, Restore, before);
+  s.turning_off = false;
   if (Haz3lcore.AutoProbe.equal(s.mode, Off)) {
     take(
       s,
@@ -1723,6 +1725,17 @@ let step = (s: session) => {
   let is_own_call = (sample: Sample.t) =>
     Option.bind(sample.frame, ~f=frame => frame.fn_def_id)
     |> Option.exists(~f=Id.Map.mem(ed.info_map));
+  let goes_into = (sample: Sample.t) =>
+    !
+      phys_equal(
+        ed.z,
+        Haz3lcore.ProbePerform.go(
+          ~statics=s.now.cell.editor.statics,
+          ~syntax=ed.syntax,
+          Live.step_action(sample),
+          ed.z,
+        ),
+      );
   switch (int(s, 150)) {
   | n when n < 3 => set_mode(s)
   | n when n < 14 =>
@@ -1782,7 +1795,8 @@ let step = (s: session) => {
     Option.iter(sample(s, is_own_call), ~f=((_, sample)) =>
       act(
         s,
-        By_hand,
+        /* it does nothing if the function's definition is in a fold */
+        goes_into(sample) ? By_hand : Other,
         "step into the call with result "
         ++ Test_Evaluator_Probes.format_sample_value(sample.value),
         Probe(Live.step_action(sample)),
