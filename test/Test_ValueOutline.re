@@ -1480,18 +1480,42 @@ let trails = (v: value): list((list((string, string)), path)) => {
         );
       [(trail, b.key), ...List.concat(kids)];
     };
+  /* Open every group and expand every `…+N` using the paths the outline itself
+     emits, rather than `parts(v)`, so a broken path still opens its block and
+     fails the trail check instead of leaving the root folded. */
+  let rec more_of = (o: out): list((path, int)) =>
+    switch (o) {
+    | Row(_, More(key, _, next), _) => [(key, next)]
+    | Row(_, Text(_) | Summary(_) | Pretty(_) | Cut(_), _) => []
+    | Packed(rows) =>
+      List.filter_map(
+        List.concat(rows),
+        ~f=
+          fun
+          | PackedMore(key, _, next) => Some((key, next))
+          | Item(_) => None,
+      )
+    | Block(b) => List.concat_map(b.kids, ~f=more_of)
+    };
+  let exp = to_exp(v);
+  let rec expand = (folds: folds): out => {
+    let o = layout(u, exp, ~width=0, ~rows=1, ~folds);
+    let shut =
+      List.filter_map(heads(o), ~f=((key, is_open)) =>
+        is_open ? None : Some((key, true))
+      );
+    let more = more_of(o);
+    switch (shut, more) {
+    | ([], []) => o
+    | _ =>
+      expand({
+        opened: folds.opened @ shut,
+        shown: folds.shown @ more,
+      })
+    };
+  };
   /* no column: so nothing is on the line of what it is in, without a path */
-  layout(
-    u,
-    to_exp(v),
-    ~width=0,
-    ~rows=1,
-    ~folds={
-      opened: List.map(parts(v), ~f=((key, _)) => (key, true)),
-      shown: parts(v),
-    },
-  )
-  |> go([], "");
+  expand(no_folds) |> go([], "");
 };
 
 /* A value of the same shape: labeled entries in another order, and longer
