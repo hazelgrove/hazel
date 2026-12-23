@@ -196,24 +196,13 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
+    | Prelude(action) when settings.instructor_mode ||
+        (switch (action) {
+         | MainEditor(a) => Option.is_some(CodeSelectable.Update.convert_action(a))
+         | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+         }) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          MainEditor(action),
-          model.cells.prelude,
-        );
       {
         ...model,
         cells: {
@@ -373,11 +362,10 @@ module Update = {
 
     let dispatch = (key, action) =>
       switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
+      | "prelude" => schedule_action(Prelude(ResultAction(action)))
+      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
+      | _ => failwith("invalid key")
       };
     EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
 

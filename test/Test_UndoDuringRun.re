@@ -413,5 +413,28 @@ let tests = (
         check_shown("restored", ("1", "1"), page);
       })
     ),
+    /* In student mode, TheoremExerciseMode's Prelude is read-only to the user
+       but still receives evaluation results from the worker. */
+    test_case(
+      "TheoremExerciseMode accepts Prelude results in student mode", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        act(page, Editors(SwitchMode(Exercises)));
+        let thm_idx = Test_SaveLeft.index_of_kind(`Theorem);
+        act(page, Editors(Exercises(SwitchExercise(thm_idx))));
+        act(page, Editors(Exercises(TheoremExercise(RefreshStatics))));
+        finish();
+        let done_ =
+          switch (history(page).current.editors) {
+          | Exercises(m) =>
+            switch (ExercisesMode.Model.get_current(m)) {
+            | Theorem(t) => !EvalResult.Model.eval_is_pending(t.cells.prelude.result)
+            | Code(_)
+            | Derivation(_) => fail("not a theorem exercise")
+            }
+          | _ => fail("not in Exercises mode")
+          };
+        check(bool, "prelude finished in student mode", true, done_);
+      })
+    ),
   ],
 );
