@@ -568,6 +568,24 @@ let rec opener_insertion_index = (sk: Skel.t, idx: int): option(int) => {
   };
 };
 
+/* a member's head with its definition to come. One that lost its first word
+   (`a =`) heads its member still */
+let member_head = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) =>
+    is_member_head(p)
+    && Tile.has_end(Right, t)
+    && (
+      switch (Tile.shapes(t)) {
+      | (_, Concave(_)) => true
+      | (_, Convex) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 /* How a scheduled opener lands at its position */
 type opener_action =
   | Splice /* insert before the piece at the position (default) */
@@ -578,7 +596,12 @@ type opener_action =
  * position asc, same-position ties later-tile-first (later closer
  * outermost). */
 let opener_schedule =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort: Sort.t,
+      ~only: option(Id.t)=None,
+      subseg: Segment.t,
+      incomplete: list(Tile.t),
+    )
     : list((int, int, Tile.t, opener_action)) => {
   /* ~only restricts which tiles get PLACED; the full incomplete list
      still provides context (crossing clamps against other unmatched
@@ -642,19 +665,6 @@ let opener_schedule =
        line as a child's first would, and an opener inside it stays
        after the head (member_floor) */
     let arr = Array.of_list(subseg);
-    let member_head = (p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        is_member_head(p)
-        && Tile.is_complete(t)
-        && (
-          switch (Tile.shapes(t)) {
-          | (_, Concave(_)) => true
-          | _ => false
-          }
-        )
-      | _ => false
-      };
     /* Line walls: an opener must not hoist above a line starting
        with a complete prefix-form tile (statement-shaped: convex-
        left, concave-right, multi-shard). Applies only across a
@@ -700,6 +710,15 @@ let opener_schedule =
           back(j - 1);
         };
       back(idx - 1);
+    };
+    /* at a member level, the first content of the member holding [idx]: a
+       `;` there ends a member, where one in an expression joins two halves */
+    let member_start = (idx: int): int => {
+      let rec back = j =>
+        j < 0 || Piece.is_semi(arr[j]) ? skip(j + 1) : back(j - 1)
+      and skip = k =>
+        k < idx && Piece.is_secondary(arr[k]) ? skip(k + 1) : k;
+      at_members(sort) ? back(idx - 1) : 0;
     };
     /* an opener whose interior is a member list (a module's `{`) takes
        member heads as its content, not as walls or floors */
@@ -944,10 +963,11 @@ let opener_schedule =
                 if (member_interior(t)) {
                   clamp(holder(idx), idx);
                 } else {
+                  let at = max(at_of(idx), member_start(idx));
                   let at =
                     switch (member_floor(idx)) {
-                    | Some(floor) => max(at_of(idx), floor)
-                    | None => at_of(idx)
+                    | Some(floor) => max(at, floor)
+                    | None => at
                     };
                   clamp_sort(
                     t,
@@ -972,10 +992,15 @@ let opener_schedule =
 };
 
 let insert_openers =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      ~only: option(Id.t)=None,
+      subseg: Segment.t,
+      incomplete: list(Tile.t),
+    )
     : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
   let scheduled =
-    opener_schedule(subseg, ~only, incomplete)
+    opener_schedule(~sort, ~only, subseg, incomplete)
     |> List.map(~f=((at, idx, t: Tile.t, act)) =>
          (at, idx, leading_shards(t), t.id, act)
        );
@@ -1036,9 +1061,14 @@ let shard_trailing_hole = (t: Tile.t, shard_idx: int): option(Grout.shape) => {
  * computed insertion index. Openers absorb existing content rightward,
  * so no hole follows. */
 let leading_insertions =
-    (subseg: Segment.t, ~only: option(Id.t)=None, incomplete: list(Tile.t))
+    (
+      ~sort,
+      ~only: option(Id.t)=None,
+      subseg: Segment.t,
+      incomplete: list(Tile.t),
+    )
     : list(insertion) =>
-  opener_schedule(subseg, ~only, incomplete)
+  opener_schedule(~sort, ~only, subseg, incomplete)
   |> List.filter_map(~f=((at, _, t: Tile.t, act)) =>
        List.nth(subseg, at)
        |> Option.map(~f=p =>
@@ -2052,7 +2082,9 @@ let rec complete_segment =
         };
       let leading =
         Tile.l_shard(t) > 0
-          ? switch (opener_schedule(subseg, ~only=Some(t.id), incomplete)) {
+          ? switch (
+              opener_schedule(~sort, ~only=Some(t.id), subseg, incomplete)
+            ) {
             | [(_, _, _, ReplaceWitness(_)), ..._] => 0
             | [(_, _, _, ReplaceJunction), ..._] => 1
             | _ => 2
@@ -2154,7 +2186,12 @@ let rec complete_segment =
              (
                Option.is_none(chosen_id)
                  ? []
-                 : leading_insertions(subseg, ~only=chosen_id, incomplete)
+                 : leading_insertions(
+                     ~sort,
+                     ~only=chosen_id,
+                     subseg,
+                     incomplete,
+                   )
              )
              @ middle_insertions(chosen)
              @ wrap_ins;
@@ -2184,7 +2221,7 @@ let rec complete_segment =
            let (subseg, opener_abs) =
              Option.is_none(chosen_id)
                ? (subseg, [])
-               : insert_openers(subseg, ~only=chosen_id, incomplete);
+               : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
                ~aggregate_anchor,
@@ -3021,12 +3058,12 @@ let spilled_closer = (seg: Segment.t): bool =>
   );
 
 /* A closer that lost its opener, elsewhere: opener_schedule puts the opener
-   as far left as the level reads, over a `;` or an `in` too, but not above a
-   member's head, nor above a line that starts with a finished `let ... in`
+   as far left as the level reads, over an `in` too, and over a `;` that ends
+   no member, but not above a member's head, nor above a line that starts with a finished `let ... in`
    or the like. How many of the units [above] (nearest first) the opener of
    [seg]'s first such closer can reach. Erring high only completes more at
    once */
-let opener_reach = (above: list(unit_), seg: Segment.t): int => {
+let opener_reach = (~sort, above: list(unit_), seg: Segment.t): int => {
   let closer =
     fun
     | Piece.Tile(t) => !Tile.has_end(Left, t)
@@ -3041,7 +3078,7 @@ let opener_reach = (above: list(unit_), seg: Segment.t): int => {
     | ([Secondary(_) as p, ...rev], _) =>
       Piece.is_linebreak(p) || starts_line(rev, above)
     | ([Grout(_) | Projector(_), ...rev], _) => starts_line(rev, above)
-    | ([Tile(_) as p, ..._], _) => is_member_head(p)
+    | ([Tile(_) as p, ..._], _) => member_head(p)
     };
   let opens_statement = (t: Tile.t) =>
     Tile.arity(t) > 1
@@ -3068,8 +3105,9 @@ let opener_reach = (above: list(unit_), seg: Segment.t): int => {
       go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
     | ([Tile(t) as p, ...rest], _) =>
       let walled = below && opens_statement(t) && starts_line(rest, above);
-      let headed = !semi && is_member_head(p) && Tile.is_complete(t);
-      if (walled || headed) {
+      let headed = !semi && member_head(p);
+      let ended = at_members(sort) && Piece.is_semi(p);
+      if (walled || headed || ended) {
         cut ? n - 1 : n;
       } else {
         let semi = semi || Piece.is_semi(p);
@@ -3228,7 +3266,8 @@ and complete_slices =
       ~f=
         (acc, (seg, f) as u) =>
           switch (
-            spilled_closer(seg) ? List.length(acc) : opener_reach(acc, seg)
+            spilled_closer(seg)
+              ? List.length(acc) : opener_reach(~sort, acc, seg)
           ) {
           | 0 => [u, ...acc]
           | n =>
