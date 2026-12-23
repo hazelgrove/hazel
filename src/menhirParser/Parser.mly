@@ -590,6 +590,8 @@ mpat:
     | BOOL_TYPE { VarMPat("Bool") }
     | STRING_TYPE { VarMPat("String") }
     | VOID_TYPE { VarMPat("Void") }
+    | UNKNOWN { VarMPat("Unknown") }
+    | INTERNAL { VarMPat("Internal") }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
