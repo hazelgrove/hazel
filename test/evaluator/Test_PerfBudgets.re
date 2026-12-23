@@ -261,6 +261,70 @@ let mutual_test = () => {
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=6_000, nodes);
 };
 
+/* An element is added to a list of a type that says more than the program does
+   by then: `B` holds what it is given. None of the list's elements would be
+   changed by a cast to what the program says, so none is looked at, and an add
+   builds as many nodes for a long list as for a short one. When each was cast,
+   it built some for each element. The same for a cast of the list. The adds are
+   written out, as evaluation remembers what it did for one in a loop, and so are
+   the types, as statics casts a list of another alias. */
+let adds_test = () => {
+  let nodes = (~n, ~rounds, (elem, less, value)) => {
+    let src =
+      Printf.sprintf(
+        {|type T = + Leaf + Node(T, T) in type S = + A(Int) + N in
+type B = + B([%s]) in
+let xs : [%s] = [%s] in
+case B(xs) | B(xs) =>
+let v : ? = %s in
+let hidden : ? = xs in
+%s0 end|},
+        less,
+        elem,
+        String.concat(~sep=", ", List.init(n, ~f=_ => value)),
+        value,
+        String.concat(
+          List.init(rounds, ~f=_ =>
+            "let _ = (v :: xs, [v] @ xs, xs @ [v], (hidden : ["
+            ++ less
+            ++ "])) in\n"
+          ),
+        ),
+      );
+    let exp = parse_exp(src);
+    let (info_map, _) = StandaloneProgram.statics_and_elab(exp);
+    check(list(string), src, [], Haz3lcore.ErrorPrint.all(info_map));
+    let (result, _, _, nodes) = work_and_nodes(exp);
+    check(dhexp_typ, src, parse_exp("0"), result);
+    nodes;
+  };
+  List.iter(
+    [
+      ("Int", "Int", "1"),
+      ("Int", "?", "1"),
+      ("(Int, Int)", "(Int, ?)", "(1, 2)"),
+      ("(a=Int, b=Int)", "(a=Int, b=?)", "(a=1, b=2)"),
+      ("([Int], Int)", "([Int], ?)", "([1], 2)"),
+      ("Int -> Int", "Int -> ?", "fun x -> x"),
+      ("Int -> Int", "? -> Int", "fun x -> 1"),
+      ("(+ A(Int) + N)", "(+ A(?) + N)", "A(1)"),
+      ("(T, Int)", "(T, ?)", "(Node(Leaf, Leaf), 1)"),
+    ],
+    ~f=((elem, less, _) as kind) => {
+      let of_rounds = n =>
+        nodes(~n, ~rounds=6, kind) - nodes(~n, ~rounds=3, kind);
+      /* What is remembered of the types is built once, for the first list. */
+      ignore(of_rounds(1));
+      check(
+        int,
+        Printf.sprintf("a list of %s as one of %s", elem, less),
+        of_rounds(5),
+        of_rounds(25),
+      );
+    },
+  );
+};
+
 /* The performance report's work counter (bench/perf_work.re) counts under
    a step limit, in one evaluation: the count must be the one the budgets
    see, and a program over the limit must stop rather than hang. */
@@ -349,6 +413,11 @@ let tests = (
       "Mutual recursion: steps and nodes within budget",
       `Quick,
       mutual_test,
+    ),
+    test_case(
+      "Adds to a list of each kind: as many nodes for a long one",
+      `Quick,
+      adds_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",

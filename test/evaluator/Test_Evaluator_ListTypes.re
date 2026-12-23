@@ -307,12 +307,14 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
 /* A value sent through any casts, each of its type or behind `?`. */
 let cast_often = (rs): string => {
   let operand =
-    switch (below(6, rs)) {
+    switch (below(8, rs)) {
     | 0 => "?"
     | 1 => "(?)(1)"
     | 2 => "1"
     | 3 => "[]"
     | 4 => "(1, [?])"
+    | 5 => "(1 :: ?)"
+    | 6 => "(? @ [1])"
     | _ => exp(~size=1, random_ty(rs), rs)
     };
   /* Few types, so that they come back. */
@@ -451,6 +453,8 @@ let short_rows = (src: string): bool => {
     switch (e.term) {
     | Atom(_)
     | ListLit(_)
+    | Cons(_)
+    | ListConcat(_)
     | Tuple(_) => true
     /* The programs make no other. */
     | _ => false
