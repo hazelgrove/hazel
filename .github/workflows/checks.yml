@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       run-fast:
-        description: Run Fast checks (the suite without Slow-tagged tests).
+        description: Run Fast checks (the suite without Slow-tagged tests, and the performance tests).
         type: boolean
         default: true
       run-full:
@@ -103,11 +103,12 @@ jobs:
         run: bash scripts/test-opam-repositories.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
+        id: toolchain
 
       # alcotest's -q filter skips Slow-tagged tests, which include every QCheck
       # property and dominate the full suite's runtime.
       - name: Run quick tests
-        run: make ci-quick
+        run: make ci-test-quick
         timeout-minutes: 20
 
       # Coverage is informational (codecov.yml); a Codecov outage must not fail
@@ -156,6 +157,18 @@ jobs:
           # use-actions-summary stays true: a check run would join whichever of
           # the commit's check suites GitHub picks, which used to be Deploy's.
 
+      # The tests that count work (docs/performance.md): the evaluator's budgets
+      # and the scaling check. In this job to reuse its build, and to block a
+      # merge without a required check of their own; a step of their own, so
+      # that a failure names itself, and run even if the quick tests failed.
+      # Last, because dune deletes files it does not know from _build/default
+      # when it starts, such as the coverage and the JUnit report that the steps
+      # above read.
+      - name: Performance tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: make ci-test-perf
+        timeout-minutes: 10
+
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
@@ -195,7 +208,7 @@ jobs:
           if [ "$COVERAGE" = true ]; then
             dune runtest --force --instrument-with bisect_ppx
           else
-            make ci
+            dune runtest --force
           fi
         timeout-minutes: 60
 

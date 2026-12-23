@@ -1,14 +1,33 @@
 # Performance
 
-Two things watch Hazel's performance in CI:
+Two kinds of test watch Hazel's performance in CI. The **performance tests**
+count work: the same build gives the same answer on every run, so they can block
+a merge without false alarms. Timings do not have that property, so they stay in
+the **performance report**, which only advises.
 
-- **The budgets** in `test/evaluator/Test_PerfBudgets.re`, part of the quick
-  suite and so of the required `Fast checks`. They hold the evaluator's work on
-  small benchmark programs (the steps it takes and the term nodes it builds) to
-  a ratchet. A count is the same on every run, so it can fail a build without
-  false alarms. **They are the merge gate.** See
-  the [test README](../test/README.md#performance-budgets).
-- **The performance report**, below: wider and noisier, and advisory only.
+| | Budgets | Scaling check | Performance report |
+|---|---|---|---|
+| Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
+| Catches | the evaluator doing more work on a small fixed program | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
+| Measures | steps taken and term nodes built | how often each block of code ran | counts and wall time |
+| Blocks a merge | yes | yes | no |
+| Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
+| Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
+| To accept a deliberate change | raise the budget | add the stage to `known` in `scaling.re`, or raise its exponent there | nothing to do; explain it in the pull request |
+| Details | [test README](../test/README.md#performance-budgets) | [Scaling benchmarks](#scaling-benchmarks) | [below](#the-performance-report) |
+
+`make test-perf` (`dune build @test-perf`) runs the performance tests and nothing
+else, and `make test-quick` and `make test` leave them out. In CI they are the
+step **Performance tests** of the required `Fast checks`, which runs even when
+the quick tests failed. `make ci-quick` runs all of `Fast checks`' tests, and
+`make ci` the full suite and the performance tests.
+
+Both are ratchets, so they also fail when something improves by enough: lower
+the budget, or the entry in `known`, to record it. Give the reason for a raised
+budget or a new entry in the commit (and, in `known`, in a comment).
+
+A new test belongs with them if it counts work and gives the same answer on
+every run: attach it to the `test-perf` alias. A timing never does.
 
 This page is the one full description of the report. The files that make it
 up say what each is and point here; the thresholds are constants in the code,
@@ -321,3 +340,74 @@ benchmark as JSON the same way.
   program's reuse plan before and after (`ReusePass.reuse_pass`).
 - **Something got faster:** good. If it is a budget program, lower the budget
   (`Test_PerfBudgets` will insist).
+
+## Scaling benchmarks
+
+Part of the performance tests, and so a merge gate. A budget catches a slower
+constant on one program. The scaling check catches a wrong growth rate, such as
+nested `let`s taking 4^depth passes (#2603), which a small program can hide. It
+is the first slice of
+[#2771](https://github.com/hazelgrove/hazel/issues/2771).
+
+`bench/scaling/families.re` holds the program **families**, each a generator of
+programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
+family's largest size and counts the work of six stages: `parse` (text to
+zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
+`eval` (cold), and `edit`, a digit typed into the middle of a program that is
+already open, through `Editor.Update` with the previous state.
+
+**Work** is a count, not a time: V8's block coverage of the bundle, which is how
+often each function, loop body and branch ran (`bench/scaling/count_work.js`).
+It sees what the evaluator's step count cannot, such as a step that merges a
+whole map. To make the counts exact, V8's optimizing compilers are off, the
+random seed is pinned, and `bench/scaling/run.js` gives each family a process of
+its own, so that memo tables do not carry over. The numbers can still differ a
+little between versions of Node and between builds with different flags; the
+growth rates hardly do.
+
+**The growth rate** is the `k` for which `a + b * n^k` passes through the last
+three sizes. Including the fixed cost `a` lets small programs show their growth.
+A stage fails when `k` is more than `tolerance` above what is expected of it: 1,
+linear, for every stage. (An edit should be near 0, but the editor still redoes
+statics and the syntax cache for the whole program, so it is held to 1 for now.)
+A stage that is far past its limit stops its family early, so that an
+exponential bug fails in seconds rather than hanging.
+
+Run it with `dune build @scaling`. To see every count for some families, build
+the bundle and name them:
+
+```sh
+dune build ./bench/scaling/scaling.bc.js
+node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
+  "let chain" "nested lets"
+```
+
+### When it fails
+
+The message gives the family, the stage, the work at each size and the factor
+for each doubling. Look for something done once per part of the program that
+itself walks the whole program: a list lookup by index, a map rebuilt at each
+level of nesting, a definition analyzed more than once.
+
+If the growth cannot be avoided for now, add the stage to `known` in
+`scaling.re` with the exponent to hold it to and a comment saying why. That is
+the lowest whole power that passes, or, for exponential growth, about what it
+fits as: rounded up to a whole power, the limit could let a worse base through.
+`known` also lists what was already growing too fast when the check was added.
+When one of those improves by a whole power, the check fails until its entry is
+lowered, or deleted if the stage no longer needs one. That records the
+improvement and keeps it.
+
+### Adding a family
+
+1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
+   the program of size `n`; `edit_after`, a piece of that text about halfway
+   through, after which the edit types a digit; and `largest`, a power of two.
+   If `bench/` or a test already has a generator for it, use that one.
+2. Vary one thing. A program that gets both longer and deeper does not say which
+   of the two costs too much.
+3. Run the family by name and read its counts. Each doubling should settle
+   towards x2. Choose `largest` (64 for most) so that the fit has settled but
+   the family takes no more than two or three seconds.
+4. If a stage already grows too fast, that is a finding: report it, and add it
+   to `known`.

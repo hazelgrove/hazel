@@ -316,6 +316,19 @@ let return = (wrap, ~lexeme=None, ids, term) => {
   tm;
 };
 
+/* An expression kept whole inside a hole of another sort. Both are built from
+ * the same root tiles, so both carry the same ids, and `return` would record
+ * the whitespace around those tiles on each: printing the term then doubles
+ * it. The outer term owns it, so the kid gives it up. */
+let hosted_exp = (e: Exp.t): Any.t =>
+  Exp({
+    ...e,
+    annotation: {
+      ...e.annotation,
+      secondary: IdTagged.IdTag.empty_secondary,
+    },
+  });
+
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
  *
  * PROBLEM: List literals and case expressions are multi-tile forms where the
@@ -414,6 +427,21 @@ let op_lexeme = (f: Form.t): option(Token.t) =>
   switch (Form.label_of(f)) {
   | [t] when t != " " => Some(t)
   | _ => None
+  };
+
+/* For an operator the term's sort has no form for: keep the token's
+   spelling as the hole's lexeme, so ExpToSegment can print it back. The
+   kids may be of any sort, e.g. the `:` in `? : ? t ?` parses as
+   Bin(Exp, [:], Typ) in a typ context. */
+let keep_unknown_op = (unsorted: unsorted): unit =>
+  switch (unsorted) {
+  | Bin(_, ([(_id, (F(f), []))], []), _)
+  | Pre(([(_id, (F(f), []))], []), _) =>
+    Option.iter(~f=set_lexeme, op_lexeme(f))
+  | Op(_)
+  | Pre(_)
+  | Post(_)
+  | Bin(_) => ()
   };
 
 let is_hole_label = (t: string) =>
@@ -1155,23 +1183,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and pat = unsorted => {
   let (term, inner_ids) = pat_term(unsorted);
@@ -1190,7 +1205,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
   fun
   | tm when all_exp_only(~host=Sort.Pat, tm) =>
     /* see typ_term: exp-only forms stranded in pattern context */
-    ret(MultiHole([Exp(exp(tm))]))
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -1363,23 +1378,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       ret(hole(tm));
     | _ => ret(hole(tm))
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and typ = unsorted => {
   let (term, inner_ids) = typ_term(unsorted);
@@ -1399,7 +1401,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     /* exp-only forms stranded in type context (`? : if ? then ? else
        ?` mid-edit) parse as exp inside a hole wrapper, keeping their
        tiles, ids, and shard masks printable */
-    ret(Unknown(Hole(MultiHole([Exp(exp(tm))]))))
+    ret(Unknown(Hole(MultiHole([hosted_exp(exp(tm))]))))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
@@ -1571,23 +1573,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     }
-  | Bin(_, ([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Unknown infix operator between mixed-sort kids (e.g. the : in
-         `? : ? t ?` parses as Bin(Exp, [:], Typ) in a typ context, so
-         the same-sort Bin patterns above cannot match) */
-
-      Option.iter(~f=set_lexeme, op_lexeme(f));
+  | (Pre(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
       ret(hole(tm));
-    }
-  | Pre(([(_id, (F(f), []))], []), _) as tm
-      when Option.is_some(op_lexeme(f)) => {
-      /* Stranded prefix op; printed back by the 1-kid MultiHole op
-         branches */
-      Option.iter(~f=set_lexeme, op_lexeme(f));
-      ret(hole(tm));
-    }
-  | tm => ret(hole(tm));
+    };
 }
 and tpat = unsorted => {
   let term = tpat_term(unsorted);
@@ -1616,8 +1605,10 @@ and tpat_term: unsorted => TPat.term = {
       )
     | _ => ret(hole(tm))
     }
-  | (Pre(_) | Post(_)) as tm => ret(hole(tm))
-  | tm => ret(hole(tm));
+  | (Pre(_) | Post(_) | Bin(_)) as tm => {
+      keep_unknown_op(tm);
+      ret(hole(tm));
+    };
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {
@@ -1795,39 +1786,42 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
         kind,
         model,
       };
-      let wrapped =
+      /* No whitespace here. The projector piece is the root of the term this
+       * kid ends up in, and `return` records the whitespace around it there:
+       * either that term replaces this one (same sort), or it is a hole
+       * holding this one (say, a string in type position), and recording it
+       * on both would print it twice. */
+      let annotation =
+        IdTagged.IdTag.mk(
+          ~incomplete=get_incomplete([id]),
+          [id],
+          IdTagged.IdTag.empty_secondary,
+        );
+      let wrapped: Any.t =
         switch (inner) {
-        | Grammar.Exp(e) =>
-          Grammar.Exp({
+        | Exp(e) =>
+          Exp({
             term: Projector(projector_data, e),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | Grammar.Pat(p) =>
-          Grammar.Pat({
+        | Pat(p) =>
+          Pat({
             term: Projector(projector_data, p),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | Grammar.Typ(t) =>
-          Grammar.Typ({
+        | Typ(t) =>
+          Typ({
             term: Projector(projector_data, t),
-            annotation:
-              IdTagged.IdTag.mk(
-                ~incomplete=get_incomplete([id]),
-                [id],
-                get_secondary([id]),
-              ),
+            annotation,
           })
-        | _ => inner
+        /* These sorts have no Projector term */
+        | TPat(_)
+        | Rul(_)
+        | Drv(_)
+        | Mod(_)
+        | Sig(_)
+        | MPat(_)
+        | Any(_) => inner
         };
       [wrapped];
     | Tile({ shards, children, _ } as t) =>
