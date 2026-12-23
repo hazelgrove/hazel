@@ -2123,11 +2123,8 @@ and uexp_to_info_map =
             ]
           };
         };
-      /* The argument may be of any type that agrees with the parameter's. */
-      let p_elab =
-        binds_uncast(p_elab)
-          ? cast_pat_unless_equal(ctx, p_elab, syn, p.ty) : p_elab;
-      let elab_term = Fun(p_elab, e_elab, Some(p.ty), n) |> rewrap;
+      let elab_term =
+        Fun(cast_param(ctx, p_elab, p.ty), e_elab, Some(p.ty), n) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,

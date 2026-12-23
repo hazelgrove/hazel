@@ -135,6 +135,17 @@ let missing_casts = (info_map: Statics.Map.t, elab: Exp.t): list(string) => {
     /* The others bind nothing. */
     | _ => env
     };
+  /* The type `p` casts to whatever it matches. */
+  let rec cast_by = (p: Pat.t): Typ.t =>
+    switch (p.term) {
+    | Asc(_, ty) => ty
+    | Parens(p)
+    | Projector(_, p) => cast_by(p)
+    | TupLabel({ term: Label(l), _ }, p) =>
+      TupLabel(Label(l) |> Typ.temp, cast_by(p)) |> Typ.temp
+    | Tuple(ps) => Prod(List.map(ps, ~f=cast_by)) |> Typ.temp
+    | _ => unknown
+    };
   let rec go = (env, e: Exp.t): Typ.t => {
     let go' = go(env);
     let visit = es =>
@@ -200,7 +211,18 @@ let missing_casts = (info_map: Statics.Map.t, elab: Exp.t): list(string) => {
         visit([arg]);
         result(go'(f));
       | Fun(p, body, _, _) =>
-        Arrow(unknown, go(bind(env, p, unknown), body)) |> Typ.temp
+        switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+        | Some({ elab_syn_ty: { term: Arrow(needed, _), _ }, ctx, _ })
+            when !List.is_empty(Pat.bindings(p)) =>
+          expect(
+            ~what="a parameter",
+            ~had=cast_by(p),
+            ~needed=Typ.normalize(ctx, needed),
+          )
+        /* The body cannot tell what the argument is. */
+        | _ => ()
+        };
+        Arrow(unknown, go(bind(env, p, unknown), body)) |> Typ.temp;
       | Let(p, def, body) =>
         let had = go'(def);
         go(bind(env, p, had), body);

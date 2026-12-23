@@ -1034,22 +1034,24 @@ let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =
         Asc(p, elab_typ(ctx, ty)): Pat.term,
       );
 
-/* Whether some variable of an elaborated pattern is bound to what it matches
-   as it comes, under no ascription. */
-let binds_uncast = (p: Pat.t): bool => {
-  let found = ref(false);
-  let f_pat = (continue, p: Pat.t) =>
-    switch (p.term) {
-    | Asc(_) => p
-    | Var(_) =>
-      found := true;
-      p;
-    /* Any other pattern binds what its parts do. */
-    | _ => continue(p)
-    };
-  ignore(Pat.map_term(~f_pat, p): Pat.t);
-  found^;
-};
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (Asc(_, t), _) => needs_no_cast(ctx, t, ty)
+  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=casts_to(ctx))
+  | (TupLabel(_, p), TupLabel(_, ty)) => casts_to(ctx, p, ty)
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty)
+    ? p : cast_pat_unless_equal(ctx, p, Unknown(Internal) |> Typ.temp, ty);
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {

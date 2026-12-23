@@ -51,9 +51,10 @@ and exp_term('a) =
        branches (Statics, by StaticsBase.ascribe);
      - the argument of a constructor (Statics, by StaticsBase.ascribe where it
        is applied by name, and else by StaticsBase.as_function);
-     - what the parts of a pattern match, and a function's parameter
-       (Statics, by StaticsBase.cast_pat_unless_equal). What a pattern matches
-       as a whole has the type of the definition or scrutinee;
+     - what the parts of a pattern match (Statics, by
+       StaticsBase.cast_pat_unless_equal), and a function's parameter (by
+       StaticsBase.cast_param). What another pattern matches as a whole has
+       the type of the definition or scrutinee;
      - an ascription, and the body of a fixpoint;
      - a builtin written in Hazel, which is not elaborated: its parameter and
        its result (BuiltinsUtil.imp_of_builtin).

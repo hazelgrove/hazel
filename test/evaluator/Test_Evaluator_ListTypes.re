@@ -136,10 +136,12 @@ let rec exp = (~size: int, ty: ty, rs): string => {
     | 11 =>
       let elem' = print_ty(less(elem, rs));
       f(
-        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x, xs) -> x :: xs) | F(g) => g(%s, %s) end)",
+        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x%s, xs%s) -> x :: xs) | F(g) => g(%s, %s) end)",
         elem',
         elem',
         elem',
+        below(2, rs) == 0 ? "" : " : ?",
+        below(2, rs) == 0 ? "" : " : ?",
         sub(elem),
         list(),
       );
@@ -423,6 +425,15 @@ case (b(["a"]) : S) | Box(ys) => ys end|},
     one(
       {|type S = + Box([Int]) in
 case map([[]] : [?], Box) | Box(ys) :: _ => ys | _ => [] end|},
+    ),
+    one(
+      {|type F = + Box([Int] -> ?) in
+case Box(fun (x : [?]) -> x) | Box(f) => [(f : ? -> ?)(["a"])] end|},
+    ),
+    one(
+      {|type S = + Tag(Int) in type F = + Box(S -> ?) in
+let bad : ? = (type S2 = + Tag(String) in Tag("bad")) in
+case Box(fun (Tag(x : ?)) -> x) | Box(f) => [(f : ? -> ?)(bad)] end|},
     ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),

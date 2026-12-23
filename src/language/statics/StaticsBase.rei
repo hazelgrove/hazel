@@ -58,7 +58,7 @@ let applied_constructor: Exp.t => option(Exp.t);
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let cast_pat_unless_equal: (Ctx.t, Pat.t, Typ.t, Typ.t) => Pat.t;
-let binds_uncast: Pat.t => bool;
+let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let without_inserted_ascription: Exp.t => Exp.t;
 let without_inserted_casts: Pat.t => Pat.t;
 let fold_patterns_with_modes:
