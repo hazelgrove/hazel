@@ -24,8 +24,9 @@ module Any = TermBase.Any;
      - not traverse big environments for performance reasons
      - have the equality check look up free variables in an environment
 
- At the bottom of this file, you will find two convenience records, syntactic and semantic equality,
- which hopefuly provide sensible defaults for most use cases.
+ At the bottom of this file, you will find convenience records which hopefully provide sensible
+ defaults for most use cases: syntactic and semantic equality, and semantic equality ignoring
+ ascriptions.
  */
 
 type equality = {
@@ -81,7 +82,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool,
+  ignore_explicit_unlabelling: bool, // an entry `_ = e` ≈ the entry `e`
   /* Compare a type application with deferred slots (`T(String, _)`) as
      the type function it is (`abs d -> T(String, d)`; see
      `TypDeferral`). Only meaningful with [type_alpha]. */

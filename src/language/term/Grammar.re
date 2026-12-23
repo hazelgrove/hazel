@@ -131,7 +131,7 @@ and typ_term('a) =
      `TypParamAp`'s argument: `T(String, _)` (TypDeferral). A `_` anywhere
      else is no type, and is a hole. */
   | Deferral
-  | Sum(ConstructorMap.t(typ_t('a)))
+  | Sum(ConstructorMap.ordered(typ_t('a)))
   | Prod(list(tuple_entry('a, typ_t('a))))
   /* the type of a backtick label value */
   | Label(string)
