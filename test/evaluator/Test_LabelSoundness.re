@@ -9,6 +9,8 @@
      that the value's type leaves open, and the value has another, the program
      stops at that match and does not say why, as in
      let t : ? = (a=1, 2) in let (b=x, y) = t in x.
+     Precision has the same one, also where the type would have told the order
+     of a pattern's entries, not all of which have a name.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -412,7 +414,7 @@ let without_unknowns = (src: string): string =>
 
 /* `as_typed` is the program with each tuple written as its unknown types have
    it, if they have it in another way (see Precision above). */
-let precision = (~as_typed=?, raw: string): verdict => {
+let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
   let finished = src =>
@@ -446,7 +448,9 @@ let precision = (~as_typed=?, raw: string): verdict => {
       switch (same_value(~holes=false, v', v)) {
       | Some(true) => Holds
       | Some(false) => fails("gives " ++ show(v'))
-      | None => shows_why(v') ? Holds : fails("is stuck at " ++ show(v'))
+      | None =>
+        shows_why(v') || stops && stops_at_a_pattern(v')
+          ? Holds : fails("is stuck at " ++ show(v'))
       }
     };
   };
@@ -1560,7 +1564,7 @@ let tests = (
       ~print=Fn.id,
       raw_binding,
       raw =>
-      precision(raw)
+      precision(~stops=true, raw)
     ),
     law(
       "What a builtin on labels returns has its type or shows why not",
@@ -1577,7 +1581,7 @@ let tests = (
       ~print=Fn.id,
       used,
       raw =>
-      precision(raw)
+      precision(~stops=true, raw)
     ),
     law(
       "Its type leaves no label open that is known",
@@ -1887,6 +1891,10 @@ let tests = (
     stops(
       "Also for a tuple within the value",
       "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
+    ),
+    stops(
+      "And at an order that the type would have told",
+      "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
