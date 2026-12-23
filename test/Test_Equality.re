@@ -9,6 +9,10 @@ let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 let label_pat = (l, x) =>
   Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
 
+/* Each parse gives its terms new ids. */
+let parse = (text: string): TermBase.Exp.t =>
+  Haz3lcore.Parser.to_term(~root=Exp, text) |> Option.value_exn;
+
 let tests = (
   "Equality",
   [
@@ -688,7 +692,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp (Water(5 -> Water(5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("Water(5"),
           ~incomplete_2=parse_completed("Water(5"),
@@ -697,7 +701,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp ((5 -> (5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("(5"),
           ~incomplete_2=parse_completed("(5"),
@@ -896,6 +900,97 @@ let tests = (
           Util.FloatUtil.same(other_nan, Float.nan),
         );
       },
+    ),
+    test_case("Two parses of one derivation quote are equal", `Quick, () =>
+      List.iter(
+        [
+          "of_alfa_exp 12345678901 end",
+          "of_prop A /\\ B end",
+          "of_alfa_exp 1 + ? end",
+          "of_alfa_typ rec A -> A end",
+          "of_alfa_typ rec ? -> Num end",
+          "of_alfa_exp (1 + 2 end",
+        ],
+        ~f=text => {
+          let (a, b) = (parse(text), parse(text));
+          check(
+            bool,
+            text ++ " (syntactic)",
+            true,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (semantic)",
+            true,
+            Equality.semantic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (with annotations)",
+            true,
+            Equality.syntactic_with_annotations.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "Derivation quotes that differ in one place are unequal", `Quick, () =>
+      List.iter(
+        [
+          ("of_alfa_exp 12345678901 end", "of_alfa_exp 12345678902 end"),
+          ("of_alfa_exp 1 + 2 end", "of_alfa_exp 1 - 2 end"),
+          ("of_prop A /\\ B end", "of_prop A /\\ C end"),
+          ("of_alfa_exp 1 + ? end", "of_alfa_exp 1 + 2 end"),
+          ("of_alfa_typ rec A -> A end", "of_alfa_typ rec B -> B end"),
+        ],
+        ~f=((one, other)) => {
+          let (a, b) = (parse(one), parse(other));
+          let msg = one ++ " vs " ++ other;
+          check(
+            bool,
+            msg ++ " (syntactic)",
+            false,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            msg ++ " (semantic)",
+            false,
+            Equality.semantic.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A derivation term that is not quoted compares the same way",
+      `Quick,
+      () => {
+        let truth = () => Grammar.Drv(Exp(Drv.Exp.fresh(Truth)));
+        let falsity = Grammar.Drv(Exp(Drv.Exp.fresh(Falsity)));
+        check(bool, "same", true, Equality.syntactic.any(truth(), truth()));
+        check(
+          bool,
+          "different",
+          false,
+          Equality.syntactic.any(truth(), falsity),
+        );
+      },
+    ),
+    /* A recompute gate must see a change that only the printer can see. */
+    test_case(
+      "A tile completed inside a derivation quote counts with annotations",
+      `Quick,
+      () =>
+      check(
+        bool,
+        "with annotations",
+        false,
+        Equality.syntactic_with_annotations.exp(
+          parse("of_alfa_exp (1 + 2 end"),
+          parse("of_alfa_exp (1 + 2) end"),
+        ),
+      )
     ),
   ],
 );

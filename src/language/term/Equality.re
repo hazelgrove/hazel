@@ -28,6 +28,24 @@ module Any = TermBase.Any;
  which hopefuly provide sensible defaults for most use cases.
  */
 
+/* Two quoted derivation terms are equal when they have the same forms and
+   names, whatever their ids and whitespace. What only the printer shows
+   ([IdTagged.annotation_entry]) is compared here, as [annotation_trace] does
+   not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
+   compares holes by id and renames [rec] binders. */
+let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
+  DrvGrammar.equal_any_t(
+    (a, b) =>
+      IdTagged.IdTag.(
+        equal_annotation_entry(
+          annotation_entry_of(a),
+          annotation_entry_of(b),
+        )
+      ),
+    d1,
+    d2,
+  );
+
 type equality = {
   exp: (Exp.t, Exp.t) => bool,
   pat: (Pat.t, Pat.t) => bool,
@@ -443,7 +461,7 @@ let equality =
       | None => false
       }
     | (ModuleExp(_, _, _), _) => false
-    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && d1 == d2
+    | (DrvQuote(d1, s1), DrvQuote(d2, s2)) => s1 == s2 && drv_equal(d1, d2)
     | (DrvQuote(_, _), _) => false
     };
   }
@@ -912,7 +930,7 @@ let equality =
     | (MPat(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
-    | (Drv(d1), Drv(d2)) => d1 == d2
+    | (Drv(d1), Drv(d2)) => drv_equal(d1, d2)
     | (Drv(_), _) => false
     };
   };
