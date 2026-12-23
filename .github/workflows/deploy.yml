@@ -79,9 +79,10 @@ jobs:
           esac
           src=./_build/default/src/web/www
           dest="s3://hazel-build/${BRANCH_NAME}/"
-          # Filenames aren't content-hashed, so a short max-age lets a new
-          # deploy show within minutes while spikes are served from cache.
-          opts=(--endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=300" --no-progress)
+          # Filenames aren't content-hashed, so a browser asks on each load
+          # whether its copy is still the newest (max-age=0). Cloudflare answers
+          # from its own cache (s-maxage), which the next step clears.
+          opts=(--endpoint-url "$R2_ENDPOINT" --cache-control "public, max-age=0, s-maxage=300" --no-progress)
           # Uploads land one file at a time, so order them to keep a preview
           # whole: the new assets, then the page that loads them, then pruning
           # what the new build dropped. A run cancelled partway leaves the old
@@ -91,7 +92,7 @@ jobs:
           aws s3 sync "$src" "$dest" --delete --exclude index.html "${opts[@]}"
 
       # Cloudflare's edge may still hold the previous build's files for up to
-      # max-age, and a new hazel.js with an old worker.js breaks the worker
+      # s-maxage, and a new hazel.js with an old worker.js breaks the worker
       # protocol, so purge exactly this branch's URLs (the free plan can purge
       # by URL, 30 per call).
       - name: Purge the branch's files from Cloudflare's cache
@@ -103,11 +104,12 @@ jobs:
           # preview goes on showing the previous build.
           set -o pipefail
           base="https://build.hazel.org/${BRANCH_NAME}/"
-          (cd ./_build/default/src/web/www && find . -type f | sed "s#^\./#${base}#"; echo "$base") \
+          (cd ./_build/default/src/web/www; find . -type f | sed "s#^\./#${base}#"; echo "$base") \
             | jq -R . | jq -sc 'range(0; length; 30) as $i | {files: .[$i:$i + 30]}' \
             | while read -r batch; do
                 curl -sS --fail-with-body -X POST \
                   "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
                   -H "Authorization: Bearer ${CF_PURGE_TOKEN}" -H "Content-Type: application/json" \
-                  --data "$batch" | jq -c '{success, errors}'
+                  --data "$batch" \
+                  | jq -c '{success, errors}, if .success then empty else error("the cache was not cleared") end'
               done
