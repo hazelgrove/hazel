@@ -1115,6 +1115,33 @@ module ExplicitlyUnlabeledTuples = {
 let tests = (
   "Statics.Tuples",
   [
+    test_case(
+      "to_lvs(_=_) reports missing labels",
+      `Quick,
+      () => {
+        check(
+          Alcotest.bool,
+          "to_lvs(_=_) has ToLvsMissingLabelsOnTuple",
+          true,
+          List.exists(
+            errors(statics(parse_exp("to_lvs(_=_)"))), ~f=((_, marks)) =>
+            List.exists(
+              marks,
+              ~f=
+                fun
+                | Mark.BuiltinError(ToLvsMissingLabelsOnTuple(_)) => true
+                | _ => false,
+            )
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "to_lvs(_) has no errors",
+          true,
+          List.is_empty(errors(statics(parse_exp("to_lvs(_)")))),
+        );
+      },
+    ),
     test_case("Dot and type projection reject explicit nonlabels", `Quick, () =>
       List.iter(
         [
