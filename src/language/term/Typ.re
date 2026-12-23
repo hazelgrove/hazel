@@ -2542,11 +2542,14 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     /* forall a. F coerces to forall b. T when F does to T, b renamed to
        a, with a in scope as an abstract type. */
     | (Poly(pf, f), Poly(pt, t)) =>
+      /* The binder is named apart from ctx first: bound as written, a
+         binder that shares its name with a later alias would capture
+         that alias's meaning (an alias X = T under `poly T`). */
       switch (TPat.tyvar_of_utpat(pf), TPat.tyvar_of_utpat(pt)) {
-      | (Some(a), Some(_)) =>
-        let t = subst(Var(a) |> temp, pt, t);
-        let+ r = coercion(bind_apart(ctx, pf), ~from=f, ~to_=t);
-        Poly(pf, r) |> temp;
+      | (Some(_), Some(_)) =>
+        let (tp, f, t) = shared_binder(ctx, pf, f, pt, t);
+        let+ r = coercion(bind_apart(ctx, tp), ~from=f, ~to_=t);
+        Poly(tp, r) |> temp;
       | _ => None
       }
     | (Prod(fs), Prod(ts)) when List.length(fs) == List.length(ts) =>

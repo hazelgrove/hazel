@@ -497,16 +497,23 @@ let indent_of = (line: string): int =>
 let full_view_tests = (
   "TypToSegment.FullView",
   [
+    /* Was "a module type that fits stays on one line". Dev's
+       PrettySegment.delimited_breaks puts each item of a body of more than
+       one on its own line on purpose, even where the body would fit. */
     test_case(
-      "a module type that fits stays on one line",
+      "a module type with several members puts each on a line, even where it fits",
       `Quick,
       () => {
         let laid = full_view(~width=400, slider_typ);
         check(
           int,
-          "one line:\n" ++ laid,
-          1,
-          List.length(String.split(laid, ~on='\n')),
+          "member lines:\n" ++ laid,
+          8,
+          List.count(String.split(laid, ~on='\n'), ~f=l => {
+            let t = StringUtil.trim_leading(l);
+            String.is_prefix(t, ~prefix="type ")
+            || String.is_prefix(t, ~prefix="let ");
+          }),
         );
       },
     ),

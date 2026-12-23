@@ -98,9 +98,33 @@ let ctr_pat_missing_arg = () => {
     from_string_exn(
       "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
     );
+  /* TEMPORARY diagnostics: every error id's marks. */
+  let dbg = {
+    let statics =
+      statics_of_editor(
+        editor_of_src(
+          "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
+        ),
+      );
+    statics.error_ids
+    |> List.map(~f=id =>
+         switch (Language.Statics.Map.lookup(id, statics.info_map)) {
+         | Some(ci) =>
+           String.concat(
+             ~sep=",",
+             List.map(~f=Language.Mark.show, Language.Info.marks_of(ci)),
+           )
+         | None => "none"
+         }
+       )
+    |> String.concat(~sep=" | ");
+  };
   check(
     bool,
-    "reports CtrPatMissingArg",
+    "reports CtrPatMissingArg; errors: "
+    ++ dbg
+    ++ "; problems: "
+    ++ string_of_int(List.length(problems)),
     true,
     List.exists(
       ~f=

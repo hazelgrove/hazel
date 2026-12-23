@@ -7712,6 +7712,9 @@ let bracket_in_cell = (~tag: string, program: string): unit => {
 /* Whether the (single) projector in the zipper reports a hidden-syntax
  * error via its chrome: some error is shown at the projector
  * (ErrorSites.located, as ProjectorView.Model.mk decides). */
+/* TEMPORARY diagnostics */
+let last_chrome_flags = ref("");
+
 let projector_has_hidden_error =
     (~settings=default_settings, z: Zipper.t): bool => {
   let rec find_pr = (seg: Segment.t): option(Base.projector) =>
@@ -7732,12 +7735,33 @@ let projector_has_hidden_error =
   let statics =
     CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
   let measured = CachedSyntax.measured(CachedSyntax.init(z));
-  List.exists(statics.error_ids, ~f=id =>
-    switch (ErrorSites.located(~info_map=statics.info_map, ~measured, id)) {
-    | Some(shown) => Id.equal(shown, pr.id)
-    | None => false
+  let flagged =
+    List.filter(statics.error_ids, ~f=id =>
+      switch (ErrorSites.located(~info_map=statics.info_map, ~measured, id)) {
+      | Some(shown) => Id.equal(shown, pr.id)
+      | None => false
+      }
+    );
+  /* TEMPORARY diagnostics: what flags the chrome. */
+  last_chrome_flags := "";
+  List.iter(flagged, ~f=id =>
+    switch (Language.Statics.Map.lookup(id, statics.info_map)) {
+    | Some(ci) =>
+      last_chrome_flags :=
+        last_chrome_flags^
+        ++ " FLAG "
+        ++ Id.show(id)
+        ++ " "
+        ++ Haz3lcore.ErrorPrint.term_string_of(ci)
+        ++ " :: "
+        ++ String.concat(
+             ~sep=",",
+             List.map(~f=Language.Mark.show, Language.Info.marks_of(ci)),
+           )
+    | None => last_chrome_flags := last_chrome_flags^ ++ " FLAG none"
     }
   );
+  !List.is_empty(flagged);
 };
 
 let table_decoration_tests = [
@@ -7820,7 +7844,8 @@ let table_decoration_tests = [
         );
       Alcotest.check(
         Alcotest.bool,
-        "in-splice errors are reported in the cell, not on the chrome",
+        "in-splice errors are reported in the cell, not on the chrome"
+        ++ last_chrome_flags^,
         false,
         projector_has_hidden_error(z),
       );

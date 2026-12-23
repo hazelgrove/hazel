@@ -180,7 +180,8 @@ let tests = (
         check(
           int,
           "default width",
-          ProjectorCore.Shape.inline(32).horizontal,
+          /* the default, plus the toggle's columns, as for every use */
+          ProjectorCore.Shape.inline(32).horizontal + LivelitProj.toggle_cols,
           width_of((
             p,
             {

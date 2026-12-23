@@ -884,7 +884,10 @@ let tests = (
     one_mark_on_typ(
       "A folded type that does not fit is marked whole, without the fold in the message",
       "let x : Int = (? : ^^fold(String)) in x",
-      ~on="(String)",
+      /* On this branch the parentheses of `^^fold(...)` are the
+         projector's own syntax, not a Parens term inside it, so the
+         marked term prints without them. */
+      ~on="String",
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_on_typ(
