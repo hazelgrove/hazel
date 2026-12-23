@@ -33,6 +33,23 @@ let tests = (
       "a label named after a form word is quoted exactly when it must be",
       `Quick,
       () => {
+        /* the label of (written=y) as a type and as a pattern */
+        let annotated = written =>
+          switch (
+            Haz3lcore.Parser.to_term(
+              Printf.sprintf("fun (%s=y) : (%s=y) -> y", written, written),
+              ~root=Exp,
+            )
+          ) {
+          | Some({ term: Fun({ term: Asc(p, t), _ }, _, _, _), _ }) =>
+            switch (Pat.strip_wrappers(p).term, Typ.strip_wrappers(t).term) {
+            | (Tuple([Labeled(_, l1, _)]), Prod([Labeled(_, l2, _)])) =>
+              Some((l1.term, l2.term))
+            /* The word was read as its form: there is no label. */
+            | (_, _) => None
+            }
+          | _ => None
+          };
         /* the label of the one-entry tuple (written=1) and of x.written */
         let labels_read_back = written => {
           let tuple_label =
@@ -56,7 +73,15 @@ let tests = (
         let reads_as = (written, name) =>
           switch (labels_read_back(written)) {
           | (Some(Label(n1)), Some(Label(n2))) =>
-            String.equal(n1, name) && String.equal(n2, name)
+            String.equal(n1, name)
+            && String.equal(n2, name)
+            && (
+              switch (annotated(written)) {
+              | Some((Label(n3), Label(n4))) =>
+                String.equal(n3, name) && String.equal(n4, name)
+              | _ => false
+              }
+            )
           | _ => false
           };
         let words = List.filter(FormId.delims, ~f=Token.is_unqualified_var);
