@@ -311,8 +311,8 @@ let update_autoprobe =
     /* A click on a sample brings the caret to its probe: the focus is where
        the user has just put it. */
     let at_focus =
-      Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
-        Option.exists(Indicated.index(z), ~f=Id.equal(anchor.probe_id))
+      Option.exists(Indicated.index(z), ~f=id =>
+        Sample.Focus.is_on(id, z.refractors.sample_focus)
       );
     add_new(~set_pending_cursor=!same_code && !at_focus, without_prev)
     |> set_anchors;

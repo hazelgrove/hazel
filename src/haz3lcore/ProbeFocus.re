@@ -51,6 +51,11 @@
  *   - no probes are left, or the probes are cleared
  * A call that an edit makes a call of another function stays the focused one.
  *
+ * It is on a line (Sample.Focus.is_on) if a sample there was clicked and you
+ * are still in its call. The focus bar moves you away and leaves the sample
+ * remembered, for coming back; a finished run in which the line has no sample
+ * in that call forgets it.
+ *
  * Nothing else moves the focus: not a caret move, nor an edit elsewhere.
  *
  * THE LIFE OF A PIN (sample_focus.pinned_stack)
@@ -387,9 +392,20 @@ let drop_dead_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t => {
   let focus = z.refractors.sample_focus;
   let path = Sample.Selection.calls_that_ran(~all=dynamics, focus.call_stack);
   let focused = Sample.Focus.focused_call(focus);
+  let is_at_call_site = List.length(focused) > focus.index + 1;
+  /* the clicked sample; an edit can keep the call away from its line */
   let anchor =
     Option.filter(focus.anchor, ~f=anchor =>
       List.is_suffix(path, ~suffix=anchor.stack, ~equal=CallStack.equal_frame)
+      && (
+        List.is_empty(anchor.stack)
+        || is_at_call_site
+        || Dynamics.Map.lookup(anchor.probe_id, dynamics)
+        |> Option.value(~default=[])
+        |> List.exists(~f=(s: Sample.t) =>
+             CallStack.equal(s.call_stack, anchor.stack)
+           )
+      )
     );
   /* at the top level with nothing left on the path, there is no focus either */
   let is_lost =

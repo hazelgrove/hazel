@@ -502,9 +502,7 @@ let go =
            and not when it has the focus, as after a click on a sample, which
            is a Capture as well as this. */
         let has_focus =
-          Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
-            Id.equal(anchor.probe_id, id)
-          );
+          Language.Sample.Focus.is_on(id, z.refractors.sample_focus);
         let z =
           ProjectorCore.Kind.equal(kind, Probe) && !has_focus
             ? SampleFocusPerform.set_pending_probe([id], z) : z;

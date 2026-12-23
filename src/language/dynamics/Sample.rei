@@ -116,6 +116,8 @@ module Focus: {
   /* The focus bar's position, or the clicked call when a call was clicked where it is
      called. */
   let focused_call: t => CallStack.t;
+  /* Whether the focus is on this probe's sample. */
+  let is_on: (Util.Id.t, t) => bool;
   type relative_level =
     | Above(int)
     | Below(int)

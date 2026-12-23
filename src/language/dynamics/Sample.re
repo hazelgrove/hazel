@@ -422,6 +422,15 @@ module Focus = {
     List.drop(line, List.length(line) - n);
   };
 
+  /* Whether the focus is on this probe's sample: it was clicked, and you are
+   * still in the call where it is. (The focus bar moves you, and leaves the
+   * clicked sample remembered.) */
+  let is_on = (probe_id: Id.t, cursor: t): bool =>
+    Option.exists(cursor.anchor, ~f=anchor =>
+      Id.equal(anchor.probe_id, probe_id)
+      && CallStack.equal(anchor.stack, bar_stack(cursor))
+    );
+
   /* The call the focus is on: the clicked call, when a call was clicked
    * where it is called (its frame is then just below where you are), else
    * where you are. Empty at the top level. */

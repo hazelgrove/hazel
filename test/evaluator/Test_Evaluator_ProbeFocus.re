@@ -3478,6 +3478,40 @@ classify(5)|},
       },
     ),
     test_case(
+      "A line left with the focus bar is come back to with an arrow",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let go(n) =\n  if n == 0\n  then 0\n  else go(n - 1)\nin\ngo(2)",
+          )
+          |> Live.click(2, 0);
+        let id = probe_on_row(Live.editor(t), 2);
+        let up = Live.act(Project(SampleFocus(SetIndex(0))), t);
+        Live.shows(up, [(0, "2"), (2, "⊖")]);
+        Live.shows(Live.focus_probe(id, up), [(0, "0"), (2, "0")]);
+        /* where the sample was clicked, the focus stays */
+        Live.same_focus("on it", t, Live.focus_probe(id, t));
+      },
+    ),
+    test_case(
+      "A line that an edit keeps its call from is come to with an arrow",
+      `Quick,
+      () => {
+        let t = Live.load(clamp) |> Live.click(2, 0);
+        Live.shows(t, [(0, "150"), (2, "100")]);
+        let id = probe_on_row(Live.editor(t), 2);
+        /* 150 becomes 10; row 8's -45 becomes 450 */
+        let t =
+          t
+          |> Live.retype(~row=8, ~from=6, ~until=9, "450")
+          |> Live.retype(~row=7, ~from=6, ~until=9, "10")
+          |> Live.finish;
+        Live.shows(t, [(0, "10"), (2, "⊖")]);
+        Live.shows(Live.focus_probe(id, t), [(0, "450"), (2, "100")]);
+      },
+    ),
+    test_case(
       "A print does not keep a pin whose call has no probes left",
       `Quick,
       () => {
