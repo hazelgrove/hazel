@@ -897,5 +897,46 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let parse = (src: string): Language.Exp.t =>
+          switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
+          | Some(seg) =>
+            let result =
+              Haz3lcore.CanonicalCompletion.complete_segment_deep(
+                ~sort=Sort.Exp,
+                seg,
+              );
+            let masks =
+              Haz3lcore.CanonicalCompletion.masks_of_records(
+                result.shard_records,
+              );
+            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
+          | None => Alcotest.fail("parse failed: " ++ src)
+          };
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (semantic)",
+          false,
+          Equality.semantic.exp(parse(b), parse(c)),
+        );
+      },
+    ),
   ],
 );
