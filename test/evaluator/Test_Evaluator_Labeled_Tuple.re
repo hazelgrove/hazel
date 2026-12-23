@@ -309,15 +309,26 @@ let singleton_lift_tests = [
     ],
   ),
   evaluates(
-    "A pair of unknown type goes into a type of two labels",
+    "A pair of unknown type gets no labels",
     [
-      ("(a=1, b=2)", "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r"),
-      ("2", "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b"),
       (
-        "1",
-        "let f = fun p -> let r : (a=Int, b=Int) = p in r.a in f((1, 2))",
+        "(1, 2) : (a=Int, b=Int)",
+        "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r",
       ),
-      ("3", "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))"),
+      (
+        "((1, 2) : (a=Int, b=Int)).b",
+        "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b",
+      ),
+      (
+        "let (a=x, b=y) = (1, 2) in x + y",
+        "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))",
+      ),
+      ("0", "case ((1, 2) : ?) | (a=x, b=y) => x | _ => 0 end"),
+      /* one entry has the label asked for, and the other has none */
+      (
+        "(a=1, 2) : (a=Int, b=Int)",
+        "let p : ? = (a=1, 2) in let r : (a=Int, b=Int) = p in r",
+      ),
     ],
   ),
 ];
