@@ -88,6 +88,11 @@ let under: (list(TyVar.t), visits('a)) => visits('a);
 let is_long: visits('a) => bool;
 let table_for: (list(t), visits('a)) => ObjectTable.t(t, 'a);
 
+/* How many types were looked at so far: a step of any [visits], of a
+   normalization, or of a meet. Two sizes of one input tell by it how the work
+   grows, on any machine alike (test/Test_TypWalk.re). */
+let work: ref(int);
+
 /* [f], for Typ.map_term's [f_typ], done once for each object. */
 let once: ((t => t, t) => t, t => t, t) => t;
 

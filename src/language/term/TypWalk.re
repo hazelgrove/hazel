@@ -139,9 +139,12 @@ let under = (names: list(TyVar.t), visits: visits('a)): visits('a) => {
   around: Some(visits),
   found: ObjectTable.create(),
 };
+let work = ref(0);
+
 /* One more step, and whether there were so many that it pays to keep things. */
 let is_long = (visits: visits('a)): bool => {
   incr(visits.steps);
+  incr(work);
   visits.steps^ > steps_to_keep;
 };
 let rec table_for =

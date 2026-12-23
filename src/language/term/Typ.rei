@@ -363,6 +363,14 @@ let product_extension: (list(t), list(t)) => term;
 let remove_duplicate_labels:
   (~duplicate_labels: list(string), list(t)) => list(t);
 
+/* The normal forms found on one way through types in one ctx, to be passed on
+   where many types there are reduced: reducing one that takes an entry of a
+   recursive tuple type normalizes what is in it. Under a binder of these
+   names, [under_names] are those to pass. */
+type normal_forms;
+let new_normal_forms: unit => normal_forms;
+let under_names: (list(TyVar.t), normal_forms) => normal_forms;
+
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
    With [recursive_names] true, a name for a recursive type is itself a head,
@@ -375,6 +383,7 @@ let weak_head_normalize:
     ~apply: bool=?,
     ~recursive_names: bool=?,
     ~on_variable: unit => unit=?,
+    ~forms: normal_forms=?,
     Ctx.t,
     t
   ) =>

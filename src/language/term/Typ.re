@@ -2082,15 +2082,26 @@ let rec callee = ty =>
    normal form (TypWalk.under). Any other name was not bound before, and means
    the variable outside as inside. */
 type normal_forms = {
+  /* Whether every name is expanded, as where an entry is taken
+     (pick_entries), which then keeps what it finds here too. */
+  all_names: bool,
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
 };
 let steps_to_keep = 50;
-let new_normal_forms = (): normal_forms => {
+let new_normal_forms = (~all_names=true, ()): normal_forms => {
+  all_names,
   steps: ref(0),
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
+};
+
+/* In the scope of a binder of these names. */
+let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
+  ...forms,
+  reduced: TypWalk.under(names, forms.reduced),
+  kept: TypWalk.under(names, forms.kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2142,6 +2153,9 @@ let rec weak_head_normalize =
           ~apply=true,
           ~recursive_names=false,
           ~on_variable=ignore,
+          /* The normal forms found so far, in ctx, for those that taking an
+             entry needs. */
+          ~forms: option(normal_forms)=?,
           ctx: Ctx.t,
           ty: t,
         )
@@ -2152,6 +2166,7 @@ let rec weak_head_normalize =
       ~apply,
       ~recursive_names,
       ~on_variable,
+      ~forms?,
       ctx,
       ty,
     );
@@ -2163,6 +2178,7 @@ let rec weak_head_normalize =
       ~apply,
       ~recursive_names=true,
       ~on_variable,
+      ~forms?,
       ctx,
       ty,
     );
@@ -2179,7 +2195,7 @@ let rec weak_head_normalize =
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
   | Var(_) when recursive_names =>
-    let head = weak_head_normalize(~on_variable, ctx, ty);
+    let head = weak_head_normalize(~on_variable, ~forms?, ctx, ty);
     switch (recursive_spine(head)) {
     | Some({ args: [], _ }) => ty
     | None when apply => head
@@ -2245,7 +2261,13 @@ let rec weak_head_normalize =
       | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _) when !apply =>
         Some(ty)
       | (_, Label(l)) =>
-        pick_entries(~on_variable, ctx, ~pick=project_type(_, l), tuple)
+        pick_entries(
+          ~on_variable,
+          ~forms?,
+          ctx,
+          ~pick=project_type(_, l),
+          tuple,
+        )
         |> Option.map(~f=go)
       /* Only a label names an entry. It would be better to do this via a more
          direct error recovery mechanism in statics. */
@@ -2267,7 +2289,9 @@ let rec weak_head_normalize =
 
     let (t1, t2) = (operand(t1), operand(t2));
     let product =
-      pick_entries(~on_variable, ctx, ~pick=tys => Some(Prod(tys) |> temp));
+      pick_entries(~on_variable, ~forms?, ctx, ~pick=tys =>
+        Some(Prod(tys) |> temp)
+      );
     switch (term_of(t1), term_of(t2)) {
     | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
     | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
@@ -2347,9 +2371,15 @@ and definition =
    [on_variable] is called if there are no entries as a type variable stands for
    the tuple, so that they can still come to be known. */
 and pick_entries =
-    (~on_variable=ignore, ctx: Ctx.t, ~pick: list(t) => option(t), named: t)
+    (
+      ~on_variable=ignore,
+      ~forms: option(normal_forms)=?,
+      ctx: Ctx.t,
+      ~pick: list(t) => option(t),
+      named: t,
+    )
     : option(t) => {
-  let ty = weak_head_normalize(~on_variable, ctx, named);
+  let ty = weak_head_normalize(~on_variable, ~forms?, ctx, named);
   switch (term_of(ty), recursive_spine(ty)) {
   | (Prod(tys), _) => pick(tys)
   | (_, None) =>
@@ -2359,8 +2389,9 @@ and pick_entries =
     None;
   | (_, Some(spine)) =>
     let (ctx, tp, ty) = definition(~on_variable, ctx, spine);
-    let+ picked = pick_entries(~on_variable, ctx, ~pick, ty);
     let own = TPat.tyvars_of(tp);
+    let forms = Option.map(forms, ~f=under_names(own));
+    let+ picked = pick_entries(~on_variable, ~forms?, ctx, ~pick, ty);
     let mentions_itself = picked =>
       List.exists(free_vars(picked), ~f=List.mem(own, ~equal=TyVar.equal));
     let to_normalize = picked =>
@@ -2369,7 +2400,7 @@ and pick_entries =
       if (to_normalize(picked)) {
         /* Its head first, which can leave little to go through: `?`, for
            `type T(a) = (x = Drop(a, T(a)))`. */
-        let picked = weak_head_normalize(~on_variable, ctx, picked);
+        let picked = weak_head_normalize(~on_variable, ~forms?, ctx, picked);
         if (to_normalize(picked)) {
           if (List.exists(free_vars(picked), ~f=x =>
                 !List.mem(own, x, ~equal=TyVar.equal)
@@ -2377,9 +2408,10 @@ and pick_entries =
               )) {
             on_variable();
           };
-          /* Kept from the start: entries within entries come here each time. */
-          let forms = new_normal_forms();
-          forms.steps := steps_to_keep;
+          /* Entries within entries come here each time. So what is found is kept
+             from the start, and with what was found around it. */
+          let forms = Option.value(forms, ~default=new_normal_forms());
+          forms.steps := max(forms.steps^, steps_to_keep);
           normalize(~forms, ctx, picked);
         } else {
           picked;
@@ -2412,6 +2444,7 @@ and normalize =
   | Poly(_)
   | TypAbs(_) =>
     incr(forms.steps);
+    incr(TypWalk.work);
     forms.steps^ < steps_to_keep
       ? normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
       : normalize_kept(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
@@ -2447,17 +2480,14 @@ and normalize_term =
   let normalize_naming = normalize(~rec_counter=rec_counter + 1, ~expand);
   let normalize_with = normalize_naming(~forms);
   let normalize = normalize_with(~apply);
+  let shared = forms.all_names ? Some(forms) : None;
   /* The body of a binder [tp]. */
   let under = (ctx, tp, body) => {
     let (ctx', tp', body) = under_binder(ctx, tp, body);
     let forms =
       switch (List.filter(TPat.tyvars_of(tp'), ~f=is_bound(ctx))) {
       | [] => forms
-      | names => {
-          ...forms,
-          reduced: TypWalk.under(names, forms.reduced),
-          kept: TypWalk.under(names, forms.kept),
-        }
+      | names => under_names(names, forms)
       };
     (tp', normalize_naming(~forms, ~apply, ctx', body));
   };
@@ -2515,12 +2545,12 @@ and normalize_term =
     Prod(ts) |> rewrap;
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
-    let reduct = weak_head_normalize(~apply, ctx, ty);
+    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
       : normalize(ctx, reduct);
   | ProdExtension(t1, t2) =>
-    let reduct = weak_head_normalize(~apply, ctx, ty);
+    let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     phys_equal(reduct, ty)
       ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
       : normalize(ctx, reduct);
@@ -2578,8 +2608,36 @@ and normalize_term =
   };
 };
 
+let weak_head_normalize =
+    (
+      ~rec_counter=?,
+      ~apply=?,
+      ~recursive_names=?,
+      ~on_variable=?,
+      ~forms=?,
+      ctx: Ctx.t,
+      ty: t,
+    )
+    : t =>
+  weak_head_normalize(
+    ~rec_counter?,
+    ~apply?,
+    ~recursive_names?,
+    ~on_variable?,
+    ~forms?,
+    ctx,
+    ty,
+  );
+
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
-  normalize(~expand?, ~apply?, ctx, ty);
+  normalize(
+    ~expand?,
+    ~apply?,
+    ~forms=new_normal_forms(~all_names=Option.is_none(expand), ()),
+    ctx,
+    ty,
+  );
+let new_normal_forms = () => new_normal_forms();
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */
@@ -3722,6 +3780,7 @@ let rec meet_within =
         )
         : option(met) => {
   known.steps = known.steps + 1;
+  incr(TypWalk.work);
   switch (term_of(ty1), term_of(ty2)) {
   /* Most pairs are of these. */
   | (Atom(c1), Atom(c2)) =>

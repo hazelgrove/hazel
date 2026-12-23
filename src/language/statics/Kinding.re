@@ -10,17 +10,21 @@ let rec kind_with =
         (
           ~judge_operand: (Ctx.t, Typ.t) => Typ.t,
           ~kinds: TypWalk.visits(TypKind.t),
+          ~forms: Typ.normal_forms,
           ctx: Ctx.t,
           ty: Typ.t,
         )
         : TypKind.t =>
-  TypWalk.visit(kinds, ty, () => find_kind(~judge_operand, ~kinds, ctx, ty))
-and find_kind = (~judge_operand, ~kinds, ctx, ty) => {
-  let kind_of_typ = kind_with(~judge_operand, ~kinds);
+  TypWalk.visit(kinds, ty, () =>
+    find_kind(~judge_operand, ~kinds, ~forms, ctx, ty)
+  )
+and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
+  let kind_of_typ = kind_with(~judge_operand, ~kinds, ~forms);
   let kind_under = tp =>
     kind_with(
       ~judge_operand,
       ~kinds=TypWalk.under(TPat.tyvars_of(tp), kinds),
+      ~forms=Typ.under_names(TPat.tyvars_of(tp), forms),
     );
   let slot_kinds = (ctx, arg) =>
     List.map(TypDeferral.slots(arg), ~f=slot =>
@@ -47,6 +51,7 @@ and find_kind = (~judge_operand, ~kinds, ctx, ty) => {
        kind. Same path `weak_head_normalize` follows. */
     let resolved =
       Typ.weak_head_normalize(
+        ~forms,
         ctx,
         {
           ...ty,
@@ -109,14 +114,20 @@ and find_kind = (~judge_operand, ~kinds, ctx, ty) => {
   };
 };
 
-let kind_of_judged = (ctx, ty) =>
-  kind_with(~judge_operand=(_, ty) => ty, ~kinds=TypWalk.visits(), ctx, ty);
+let kind_of_judged = (~forms, ctx, ty) =>
+  kind_with(
+    ~judge_operand=(_, ty) => ty,
+    ~kinds=TypWalk.visits(),
+    ~forms,
+    ctx,
+    ty,
+  );
 
 /* The type function [ty] names, at `?` for each of its arguments, whatever
    arguments [ty] gives it, `Either(?, ?)` for `Either` and `Either(Int)`, held
    by a `?` (Typ.ill_kinded). A plain `?` if [ty] names no type function. [ty]
    is judged. */
-let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
+let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let rec callee = (ty: Typ.t): Typ.t =>
     switch (ty.term) {
     | Parens(ty)
@@ -157,11 +168,18 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Unknown => ty
     };
   let fn = callee(ty);
-  switch (kind_of_judged(ctx, fn)) {
+  switch (kind_of_judged(~forms, ctx, fn)) {
   | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
   | Type
   | Unknown => Unknown(Internal) |> Typ.temp
   };
+};
+
+/* What one judgement keeps: the judged form and the kind of each type, and the
+   normal forms that finding kinds takes. */
+type judged = {
+  types: TypWalk.visits((Typ.t, TypKind.t)),
+  forms: Typ.normal_forms,
 };
 
 /* [ty], a type that must be a proper type, with each ill-kinded part
@@ -186,13 +204,21 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    and a projection or an extension is of types already judged, as its own kind
    is found by reducing it. */
 let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  erase(~any_kind, ~judged=TypWalk.visits(), ctx, ty)
+  erase(
+    ~any_kind,
+    ~judged={
+      types: TypWalk.visits(),
+      forms: Typ.new_normal_forms(),
+    },
+    ctx,
+    ty,
+  )
 and erase = (~any_kind=false, ~judged as visits, ctx, ty) => {
   let (judged, kind) = judge(~judged=visits, ctx, ty);
   switch (kind) {
   | TypKind.Arrow(_) when !any_kind =>
     /* [judged] and not [ty], as what the `?` holds is normalized with it. */
-    at_unknown_args(ctx, judged)
+    at_unknown_args(~forms=visits.forms, ctx, judged)
   | TypKind.Arrow(_)
   | TypKind.Type
   | TypKind.Unknown => judged
@@ -202,13 +228,18 @@ and erase = (~any_kind=false, ~judged as visits, ctx, ty) => {
    has as written. Both at once, as finding the kind of a projection takes the
    other. */
 and judge = (~judged, ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) =>
-  TypWalk.visit(judged, ty, () => judge_within(~judged, ctx, ty))
+  TypWalk.visit(judged.types, ty, () => judge_within(~judged, ctx, ty))
 and judge_within = (~judged, ctx, ty) => {
   let go = erase(~judged, ctx);
   let judge_under = judge;
   let judge = judge(~judged);
   /* The body of a binder [tp], in the ctx it is read in. */
-  let under = tp => TypWalk.under(TPat.tyvars_of(tp), judged);
+  let under = tp => {
+    types: TypWalk.under(TPat.tyvars_of(tp), judged.types),
+    forms: Typ.under_names(TPat.tyvars_of(tp), judged.forms),
+  };
+  let kind_of_judged = kind_of_judged(~forms=judged.forms);
+  let at_unknown_args = at_unknown_args(~forms=judged.forms);
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
     term,
@@ -295,6 +326,7 @@ and kind_of_typ = (ctx: Ctx.t, ty: Typ.t): TypKind.t =>
   kind_with(
     ~judge_operand=erase_kind_errors(~any_kind=false),
     ~kinds=TypWalk.visits(),
+    ~forms=Typ.new_normal_forms(),
     ctx,
     ty,
   );

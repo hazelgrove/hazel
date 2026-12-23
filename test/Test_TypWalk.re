@@ -1,27 +1,60 @@
 /* A type can hold one object in many places. What goes through a type takes each
    object once (TypWalk), or it does not end on a type that is written in a few
-   lines. Here each function that does so goes through a type of 27 objects that
-   is 134,217,727 written out, or through recursive types that each hold the two
-   before them. As a tree either takes many seconds, or all the memory there
-   is. */
+   lines. Here each function that does so goes through types of [n] and of twice
+   as many objects, that double at each: 1,024 and 1,048,576 places of the last
+   for 10 and 20. Or through recursive types that each hold the two before them.
+
+   What is compared is how often the objects are looked at, and not the time,
+   which is another on every machine. With each object taken once, or the pairs
+   of one with those around it, twice as many take at most four times the work.
+   As a tree the larger takes a hundred times that, or a thousand. */
 open Alcotest;
 open Language;
 
-let t: Typ.term => Typ.t = Typ.temp;
+/* How often a type made by [t] was looked at, by whatever goes through it: its
+   term is read from the object each time. */
+let looks = ref(0);
+let t = (term: Typ.term): Typ.t => {
+  open Js_of_ocaml;
+  let ty = Typ.temp(term);
+  ignore(
+    Js.Unsafe.meth_call(
+      Js.Unsafe.get(Js.Unsafe.global, "Object"),
+      "defineProperty",
+      [|
+        Js.Unsafe.inject(ty),
+        /* The first field of the record. */
+        Js.Unsafe.inject(1),
+        Js.Unsafe.obj([|
+          (
+            "get",
+            Js.Unsafe.inject(
+              Js.wrap_callback(() => {
+                incr(looks);
+                term;
+              }),
+            ),
+          ),
+        |]),
+      |],
+    ),
+  );
+  ty;
+};
 let x = TyVar.of_written("x");
 let int_ty = (): Typ.t => t(Atom(Int));
 let var = (): Typ.t => t(Var(x));
 
-let doubled = (~n=26, leaf: Typ.t): Typ.t =>
+let doubled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Prod([ty, ty]))
   );
-let functions = (leaf: Typ.t): Typ.t =>
-  List.fold(List.init(26, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+let functions = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
   );
 /* `rec R -> + A(R1) + B(R2) + C(R)`, of the two before it. */
-let recursive = (leaf: Typ.t): Typ.t => {
+let recursive = (n: int, leaf: Typ.t): Typ.t => {
   let sum = entries =>
     t(
       Sum(
@@ -32,7 +65,7 @@ let recursive = (leaf: Typ.t): Typ.t => {
     );
   let (ty, _) =
     List.fold(
-      List.init(40, ~f=Fn.id),
+      List.init(n, ~f=Fn.id),
       ~init=(leaf, leaf),
       ~f=((ty1, ty2), i) => {
         let name = TyVar.of_written("R" ++ Int.to_string(i));
@@ -55,25 +88,43 @@ let recursive = (leaf: Typ.t): Typ.t => {
   ty;
 };
 
-let at_once = (name, f: unit => unit) =>
+/* [f] at a size and at twice that: [count] says how much it did. */
+let at_once = (~count: ref(int), ~n: int, name, f: int => unit) =>
   test_case(
     name,
     `Quick,
     () => {
       let start = Stdlib.Sys.time();
-      f();
+      let work = n => {
+        let before = count^;
+        f(n);
+        count^ - before;
+      };
+      let (once, twice) = (work(n), work(2 * n));
       check(
         bool,
-        name ++ " takes each object once",
+        Printf.sprintf(
+          "%s: %d looks, and at twice the size %d",
+          name,
+          once,
+          twice,
+        ),
         true,
-        Float.(Stdlib.Sys.time() - start < 1.0),
+        twice <= 5 * max(once, 1),
+      );
+      /* Only against no end. */
+      check(
+        bool,
+        name ++ " ends",
+        true,
+        Float.(Stdlib.Sys.time() - start < 60.),
       );
     },
   );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large
    part. */
-let family = (make: Typ.t => Typ.t, arg: Typ.t): Typ.t => {
+let family = (make: (int, Typ.t) => Typ.t, n: int, arg: Typ.t): Typ.t => {
   let name = TyVar.of_written("L");
   let entry = (c, ty) =>
     ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, ty);
@@ -81,7 +132,7 @@ let family = (make: Typ.t => Typ.t, arg: Typ.t): Typ.t => {
     t(
       Sum([
         entry("N", None),
-        entry("A", Some(make(var()))),
+        entry("A", Some(make(n, var()))),
         entry("C", Some(t(TypParamAp(t(Var(name)), var())))),
       ]),
     );
@@ -96,7 +147,7 @@ let family = (make: Typ.t => Typ.t, arg: Typ.t): Typ.t => {
 };
 
 /* `F(R, R)` for the one before, F a recursive function of two. */
-let applications = (leaf: Typ.t): Typ.t => {
+let applications = (n: int, leaf: Typ.t): Typ.t => {
   let (f, a, b) = (
     TyVar.of_written("F"),
     TyVar.of_written("a"),
@@ -128,7 +179,7 @@ let applications = (leaf: Typ.t): Typ.t => {
         ),
       ),
     );
-  List.fold(List.init(26, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     both(family, ty, ty)
   );
 };
@@ -325,21 +376,20 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
 /* Once under each binder: a resolved name is apart from those around it. */
 let resolved =
   List.map(
-    [("doubled", ty => doubled(ty)), ("functions", functions)],
-    ~f=((shape, make)) =>
-    at_once("names resolved, " ++ shape, () =>
+    [("doubled", doubled), ("functions", functions)], ~f=((shape, make)) =>
+    at_once(~count=looks, ~n=10, "names resolved, " ++ shape, n =>
       List.iter([int_ty, var], ~f=leaf =>
-        ignore(Typ.resolve_vars(bound, make(leaf())))
+        ignore(Typ.resolve_vars(bound, make(n, leaf())))
       )
     )
   );
 
 let shapes = [
-  ("doubled", ty => doubled(ty)),
+  ("doubled", doubled),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
-  ("a family", family(ty => doubled(ty))),
+  ("a family", family(doubled)),
   ("a family of functions", family(functions)),
 ];
 let leaves = [
@@ -349,11 +399,13 @@ let leaves = [
 ];
 
 /* Whole programs, checked, elaborated and run. */
-let program = (~errors=0, name, src) =>
+let program = (~errors=0, name, src: int => string) =>
   at_once(
+    ~count=TypWalk.work,
+    ~n=8,
     name,
-    () => {
-      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+    n => {
+      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src(n));
       let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
       check(
         int,
@@ -364,80 +416,80 @@ let program = (~errors=0, name, src) =>
       ignore(Test_Evaluator_Prelude.evaluate(elab));
     },
   );
-let pairs =
+let times = (n, text) => String.concat(List.init(n, ~f=_ => text));
+/* A chain of definitions, each by the one before. */
+let chain = (~between=" in ", n, def: (int, int) => string) =>
+  String.concat(List.init(n, ~f=i => def(i + 1, i) ++ between));
+let pairs = n =>
   "type R0 = Int in "
-  ++ String.concat(
-       List.init(30, ~f=i =>
-         Printf.sprintf("type R%d = (R%d, R%d) in ", i + 1, i, i)
-       ),
+  ++ chain(n, (i, before) =>
+       Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
      );
-/* As a module gives them, without names. */
-let nested = arg =>
-  String.concat(List.init(30, ~f=_ => "P(")) ++ arg ++ String.make(30, ')');
+let applied = (i, before) =>
+  Printf.sprintf("type R%d = F(R%d, R%d)", i, before, before);
+let entries = (n, defs) =>
+  Printf.sprintf(
+    "%s in let y : %sInt%s = ? in 1",
+    defs,
+    times(n, "Box("),
+    times(n, ").x"),
+  );
 let programs = [
-  /* The two are told apart by the limit on arguments that grow. */
-  program(
-    ~errors=1,
-    "a program with deferred arguments that double",
-    "type T(a, b) = + N + C(b) + D(T(_, (a, a))((a, a))) in type S(a, b) = + N + C(b) + D(S((a, a), (b, b))) in let x : T(Int, Int) = N in let y = (x : S(Int, Int)) in 1",
+  /* The two are told apart by the limit on arguments that grow, whatever the
+     size of the first ones. */
+  program(~errors=1, "a program with deferred arguments that double", n =>
+    pairs(n)
+    ++ Printf.sprintf(
+         "type T(a, b) = + N + C(b) + D(T(_, (a, a))((a, a))) in type S(a, b) = + N + C(b) + D(S((a, a), (b, b))) in let x : T(R%d, Int) = N in let y = (x : S(R%d, Int)) in 1",
+         n,
+         n,
+       )
   ),
-  program(
-    "a program with nested applications",
-    "type P(a) = (a, a) in type Q(a) = "
-    ++ nested("a")
-    ++ " in let x : Q(Int) = ? in let y : Q(Int) = x in 1",
+  program("a program with nested applications", n =>
+    Printf.sprintf(
+      "type P(a) = (a, a) in type Q(a) = %sa%s in let x : Q(Int) = ? in let y : Q(Int) = x in 1",
+      times(n, "P("),
+      times(n, ")"),
+    )
   ),
   /* An entry of a recursive tuple type is normalized where it is taken. */
-  program(
-    "a program with entries of entries",
-    "type Box(t) = (x = (t, Box(t))) in let y : "
-    ++ String.concat(List.init(14, ~f=_ => "Box("))
-    ++ "Int"
-    ++ String.concat(List.init(14, ~f=_ => ").x"))
-    ++ " = ? in 1",
+  program("a program with entries of entries", n =>
+    entries(n, "type Box(t) = (x = (t, Box(t)))")
   ),
-  program(
-    "a program with entries that drop entries",
-    "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t))) in let y : "
-    ++ String.concat(List.init(14, ~f=_ => "Box("))
-    ++ "Int"
-    ++ String.concat(List.init(14, ~f=_ => ").x"))
-    ++ " = ? in 1",
+  program("a program with entries that drop entries", n =>
+    entries(n, "type Drop(u, v) = ? in type Box(t) = (x = Drop(t, Box(t)))")
   ),
   /* The kind of an entry is found again where it is taken. */
-  program(
-    "a program with an entry of nested applications",
+  program("a program with an entry of nested applications", n =>
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
-    ++ String.concat(
-         List.init(30, ~f=i =>
-           Printf.sprintf("type R%d = F(R%d, R%d) in ", i + 1, i, i)
-         ),
+    ++ chain(n, applied)
+    ++ Printf.sprintf(
+         "type T = (x = F(R%d, T)) in let f : T.x -> T.x = fun x -> x in 1",
+         n,
        )
-    ++ "type T = (x = F(R30, T)) in let f : T.x -> T.x = fun x -> x in 1",
   ),
-  program(
-    "a program with a module of nested applications",
-    "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int"
-    ++ String.concat(
-         List.init(30, ~f=i =>
-           Printf.sprintf("; type R%d = F(R%d, R%d)", i + 1, i, i)
-         ),
+  program("a program with a module of nested applications", n =>
+    "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int; "
+    ++ chain(~between="; ", n, applied)
+    ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
+  ),
+  program("a program that compares", n =>
+    pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)
+  ),
+  program("a program with a type function at a large type", n =>
+    pairs(n)
+    ++ Printf.sprintf(
+         "let f : poly a -> a -> a = typfun a -> fun (x : a) -> x in let y = f@<R%d>(?) in 1",
+         n,
        )
-    ++ " } in let x : M.R30 = ? in 1",
   ),
-  program(
-    "a program that compares",
-    pairs ++ "let x : R30 = ? in let y = x == x in 1",
-  ),
-  program(
-    "a program with a type function at a large type",
-    pairs
-    ++ "let f : poly a -> a -> a = typfun a -> fun (x : a) -> x in let y = f@<R30>(?) in 1",
-  ),
-  program(
-    "a program with a sum of large types",
-    pairs
-    ++ "type L(a) = + N + C(a, L(a)) in let x : L(R30) = N in let h : ? = x in let y : L(R30) = h in case y | C(_, _) => 0 | N => 1 end",
+  program("a program with a sum of large types", n =>
+    pairs(n)
+    ++ Printf.sprintf(
+         "type L(a) = + N + C(a, L(a)) in let x : L(R%d) = N in let h : ? = x in let y : L(R%d) = h in case y | C(_, _) => 0 | N => 1 end",
+         n,
+         n,
+       )
   ),
 ];
 
@@ -447,18 +499,18 @@ let tests = (
   @ resolved
   @ List.concat_map(shapes, ~f=((shape, make)) =>
       List.map(of_one, ~f=((name, f)) =>
-        at_once(name ++ ", " ++ shape, () =>
-          List.iter(leaves, ~f=((_, leaf)) => f(make(leaf())))
+        at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+          List.iter(leaves, ~f=((_, leaf)) => f(make(n, leaf())))
         )
       )
       @ List.map(of_two, ~f=((name, f)) =>
-          at_once(name ++ ", " ++ shape, () =>
+          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
             List.iter(
               leaves,
               ~f=((_, leaf)) => {
-                f(make(leaf()), make(leaf()));
-                f(make(leaf()), make(t(Unknown(Internal))));
-                f(make(leaf()), make(t(Atom(Bool))));
+                f(make(n, leaf()), make(n, leaf()));
+                f(make(n, leaf()), make(n, t(Unknown(Internal))));
+                f(make(n, leaf()), make(n, t(Atom(Bool))));
               },
             )
           )
