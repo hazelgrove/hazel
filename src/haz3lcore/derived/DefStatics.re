@@ -500,14 +500,23 @@ let hollow_binders =
     }
   );
 
-let probes_in = (~probe_ids, it: item): SubexpProbeTargets.t =>
-  Id.Map.fold(
-    probe_ids,
-    ~init=SubexpProbeTargets.empty,
-    ~f=(~key as pid, ~data as (), acc) =>
-    Id.Map.mem(it.d_map, pid)
-      ? SubexpProbeTargets.add_self(~is_probed=true, pid, acc) : acc
-  );
+/* the probes on [it]'s own ids, of the program's [probed] many. a walk of the
+   fewer: with a probe on every item, all items' walks of the probes would be as
+   the square of the program */
+let probes_in = (~probe_ids, ~probed: int, it: item): SubexpProbeTargets.t => {
+  let of_common = (few, many) =>
+    Id.Map.fold(
+      few,
+      ~init=SubexpProbeTargets.empty,
+      ~f=(~key as id, ~data as _, acc) => {
+        Util.Work.step(1);
+        Id.Map.mem(many, id)
+          ? SubexpProbeTargets.add_self(~is_probed=true, id, acc) : acc;
+      },
+    );
+  probed <= Id.Map.length(it.d_map)
+    ? of_common(probe_ids, it.d_map) : of_common(it.d_map, probe_ids);
+};
 
 /* the `f(x)`, `f(x)(y)` and `f(x) : T` patterns of a function definition,
    which carry its name's info, unused warning included
@@ -575,6 +584,7 @@ let ask_shown = (map: Statics.Map.t): unit => {
 let summarize =
     (
       ~probe_ids,
+      ~probed: int,
       ~src: option(Mod.t),
       ~parent: list(Id.t),
       it: item,
@@ -797,7 +807,7 @@ let summarize =
     s_item: it,
     s_src: src,
     s_parent: parent,
-    s_wit: SubexpProbeTargets.union(probes_in(~probe_ids, it), wit),
+    s_wit: SubexpProbeTargets.union(probes_in(~probe_ids, ~probed, it), wit),
     s_co,
     s_elab,
     s_syn,
@@ -896,13 +906,14 @@ let step_chain =
       },
       [],
     );
+  let probed = Id.Map.length(probe_ids);
   let (fresh, _) =
     List.fold_left(
       ~f=
         ((acc, below), (it, src, parent)) => {
           let (s, s_reads) =
             Ctx.recording(it.d_ctx_in, () =>
-              summarize(~probe_ids, ~src, ~parent, it, below)
+              summarize(~probe_ids, ~probed, ~src, ~parent, it, below)
             );
           let s = {
             ...s,

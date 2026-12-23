@@ -490,18 +490,29 @@ let rec expected_pat_type =
 
 /* The items a body exports: of several bindings of a name and kind, the
    last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
+let exports = (bound: list(Sig.t)): list(Sig.t) => {
+  module Names = Util.Maps.StringMap;
+  let keep = (item, (kept, values, types)) => {
+    Util.Work.step(1);
+    let unless_in = (names, name, with_name) =>
+      Names.mem(names, name)
+        ? (kept, values, types)
+        : {
+          let (values, types) =
+            with_name(Names.set(names, ~key=name, ~data=()));
+          ([item, ...kept], values, types);
+        };
+    switch (Sig.member_of_item(item)) {
+    | Some(Val(x, _)) => unless_in(values, x, values => (values, types))
+    | Some(TypeManifest(t, _) | TypeAbstract(t, _)) =>
+      unless_in(types, t, types => (values, types))
+    | None => ([item, ...kept], values, types)
+    };
+  };
+  let (kept, _, _) =
+    List.fold_right(~f=keep, ~init=([], Names.empty, Names.empty), bound);
+  kept;
+};
 
 let own_hidden =
     (~inner: Ctx.t, ~outer: Ctx.t, items: list(Sig.t)): list(Sig.t) =>

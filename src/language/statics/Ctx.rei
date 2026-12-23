@@ -202,6 +202,12 @@ let note_modules: (~notes: list((TyVar.t, TermBase.typ_t)), ~ctx: t, t) => t;
 /* What can give a type a name, newest first: every alias, and every value that
    may be a module. */
 let definitions: t => list(entry);
+/* A fold over the definitions, the oldest first. [f] is given each with those
+   up to it as a ctx of their own, and has to depend on nothing else: what it
+   made for the definitions of one ctx is kept and gone on from for those of a
+   ctx that extends it, so for every item of a program it is as much work as for
+   the last. All it reads is the definitions. */
+let fold_definitions: (~init: 'a, ~f: (t, 'a, entry) => 'a, t) => 'a;
 let may_be_module: TermBase.typ_t => bool;
 /* Everything in scope, newest first: a read of the whole ctx, so an item
    whose check does this is never reused in another. */

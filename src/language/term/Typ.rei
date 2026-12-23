@@ -594,6 +594,10 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    `ty.I.T`. */
 let project: (t, list(string)) => t;
 
+/* The variable a path (`I.T`) is projected from, and its labels. */
+let path_labels:
+  (~labels: list(string)=?, t) => option((TyVar.t, list(string)));
+
 /* The variable a path (`m`, `m.P.T`) starts from; None if [ty] is no path. */
 let long_path_root: t => option(TyVar.t);
 

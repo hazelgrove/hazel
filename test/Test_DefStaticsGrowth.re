@@ -22,6 +22,8 @@ type edit = {
   repl: string,
   /* items checked again, whatever the size */
   analyzed: int,
+  /* with a probe on every part of the program */
+  probed: bool,
 };
 
 let edits = [
@@ -41,6 +43,7 @@ let edits = [
       needle: "0",
       repl: "true",
       analyzed: 1,
+      probed: false,
     },
   ),
   (
@@ -60,6 +63,7 @@ let edits = [
       needle: "7",
       repl: "true",
       analyzed: 2,
+      probed: false,
     },
   ),
   (
@@ -78,6 +82,7 @@ let edits = [
       needle: "1",
       repl: "2",
       analyzed: 1,
+      probed: false,
     },
   ),
   (
@@ -95,6 +100,7 @@ let edits = [
       needle: "7",
       repl: "8",
       analyzed: 1,
+      probed: false,
     },
   ),
   (
@@ -114,6 +120,7 @@ let edits = [
       needle: "7",
       repl: "8",
       analyzed: 2,
+      probed: false,
     },
   ),
   (
@@ -132,6 +139,7 @@ let edits = [
       needle: "7",
       repl: "true",
       analyzed: 2,
+      probed: false,
     },
   ),
   (
@@ -143,6 +151,7 @@ let edits = [
       needle: "7",
       repl: "8",
       analyzed: 1,
+      probed: false,
     },
   ),
   (
@@ -158,6 +167,7 @@ let edits = [
       needle: "7",
       repl: "8",
       analyzed: 1,
+      probed: false,
     },
   ),
   (
@@ -169,26 +179,82 @@ let edits = [
       needle: "7",
       repl: "true",
       analyzed: 1,
+      probed: false,
+    },
+  ),
+  (
+    "another value at the end, of a type whose name none above can read",
+    {
+      program: n =>
+        lines(
+          n,
+          i =>
+            i == 0
+              ? "type B = Int in"
+              : Printf.sprintf("type T%d = (B, Bool) in", i),
+          Printf.sprintf("((7, true) : T%d)", n - 1),
+        ),
+      at: `Last,
+      needle: "7",
+      repl: "8",
+      analyzed: 1,
+      probed: false,
+    },
+  ),
+  (
+    "another value at the end, of a type whose name is bound again",
+    {
+      program: n =>
+        "type B = Int in let b : B = 0 in type B = Bool in\n"
+        ++ lines(
+             n,
+             i => Printf.sprintf("type T%d = (B, Bool) in", i),
+             "(7, b)",
+           ),
+      at: `Last,
+      needle: "7",
+      repl: "8",
+      analyzed: 1,
+      probed: false,
+    },
+  ),
+  (
+    "another value at the end, with a probe everywhere",
+    {
+      program: n =>
+        lines(n, i => Printf.sprintf("let x%d = %d in", i, i), "7"),
+      at: `Last,
+      needle: "7",
+      repl: "8",
+      analyzed: 1,
+      probed: true,
     },
   ),
 ];
 
 let sizes = [100, 400, 1600];
 
-let growth = ({ program, at, needle, repl, analyzed }, ()) => {
+let growth = ({ program, at, needle, repl, analyzed, probed }, ()) => {
   let work =
     List.map(
       sizes,
       ~f=n => {
         let seg = CorpusUtil.seg_of(program(n));
-        let before = DefStatics.calc(~settings, MakeTerm.Incr.term_of(seg));
+        let whole = MakeTerm.Incr.term_of(seg);
+        let probe_ids =
+          probed
+            ? Id.Map.map(DefStatics.calc(~settings, whole).merged, ~f=_ =>
+                ()
+              )
+            : Id.Map.empty;
+        let before = DefStatics.calc(~settings, ~probe_ids, whole);
         let (edited, changed) =
           CorpusUtil.edit_token(~at, ~needle, ~repl, seg);
         check(bool, "edited", true, changed);
         let term = MakeTerm.Incr.term_of(edited);
         Util.Work.steps := 0;
         let t0 = Stdlib.Sys.time();
-        ignore(DefStatics.calc(~settings, ~prev=before, term));
+        ignore(DefStatics.calc(~settings, ~prev=before, ~probe_ids, term));
         let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
         let steps = Util.Work.steps^;
         Printf.printf(

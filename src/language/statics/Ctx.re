@@ -1350,16 +1350,51 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
     }
   };
 
+let every_definition = {
+  how_many: Every,
+  among: TypesOrValues,
+  by: Definition,
+};
+
 let definitions = (ctx: t): list(entry) =>
-  ask(
-    ctx,
-    {
-      how_many: Every,
-      among: TypesOrValues,
-      by: Definition,
-    },
-  )
-  |> List.map(~f=({ entry, _ }: placed) => entry);
+  ask(ctx, every_definition) |> List.map(~f=({ entry, _ }: placed) => entry);
+
+let fold_definitions = (~init: 'a, ~f: (t, 'a, entry) => 'a): (t => 'a) => {
+  /* VALID for good: [f] is given nothing but what is in the list. */
+  let folded: ObjectTable.t(list(placed), (t, 'a)) = ObjectTable.create();
+  /* [newer]: the lists passed on the way, the shortest first */
+  let rec last_folded = (newer, definitions) =>
+    switch (definitions) {
+    | [] => (newer, (empty, init))
+    | [_, ...older] =>
+      switch (ObjectTable.find(folded, definitions)) {
+      | Some(so_far) => (newer, so_far)
+      | None =>
+        last_folded(
+          [(definitions, List.hd_exn(definitions)), ...newer],
+          older,
+        )
+      }
+    };
+  ctx => {
+    let (newer, so_far) = last_folded([], ask(ctx, every_definition));
+    let (_, folded_all) =
+      untraced(() =>
+        List.fold(
+          newer,
+          ~init=so_far,
+          ~f=((ctx, acc), (definitions, { entry, _ }: placed)) => {
+            Work.step(1);
+            let ctx = extend(ctx, entry);
+            let so_far = (ctx, f(ctx, acc, entry));
+            ObjectTable.set(folded, definitions, so_far);
+            so_far;
+          },
+        )
+      );
+    folded_all;
+  };
+};
 
 /* Everything in scope, newest first. */
 let entries = (ctx: t): list(entry) => {

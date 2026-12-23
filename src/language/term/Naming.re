@@ -1,4 +1,5 @@
 open Core;
+module StringMap = Util.Maps.StringMap;
 
 /* A name and its arguments, as a type. */
 let applied = ({ name, args, _ }: IdTagged.IdTag.called): Typ.t =>
@@ -66,89 +67,138 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
 /* How many modules deep a type member is looked for. */
 let depth_of_members = 3;
 
-/* The names that can be read where ctx is in scope, each with what it is
-   defined as: the aliases, and the type members of the modules. Not those of a
-   module that has one of the signatures [within], those shown around the type:
-   in what `M` is, `type U = M.U` says nothing. */
-let definitions_in =
-    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
-  let rec members_of = (~depth, path: Typ.t, typ: Typ.t) =>
+/* A name that a definition gives a type: that of an alias, or the path of a type
+   member of a module. */
+type given = {
+  name: Typ.t,
+  /* What it is defined as, a name too, or one applied to arguments. */
+  as_: IdTagged.IdTag.called,
+  /* The types of the modules it is a member of. */
+  modules: list(Typ.t),
+};
+
+/* The names given by [entry], of those that ctx binds. */
+let given_by = (ctx: Ctx.t, entry: Ctx.entry): list(given) => {
+  let given = (~modules, name, def) =>
+    written_name(def)
+    |> Option.map(~f=as_ =>
+         {
+           name,
+           as_,
+           modules,
+         }
+       )
+    |> Option.to_list;
+  let rec members_of = (~depth, ~modules, path: Typ.t, typ: Typ.t) =>
     if (depth == 0) {
       [];
     } else {
       switch (Typ.as_sig(ctx, typ)) {
       | None => []
-      | Some(_) when List.exists(within, ~f=same_type(ctx, typ)) => []
       | Some(items) =>
+        let modules = [typ, ...modules];
         Typ.sig_members(~self=path, Closed(items))
         |> List.concat_map(~f=(member: Sig.member) => {
              let at = label =>
                ProdProjection(path, Label(label) |> Typ.temp) |> Typ.temp;
              switch (member) {
-             | TypeManifest(label, def) => [(at(label), def)]
+             | TypeManifest(label, def) => given(~modules, at(label), def)
              /* It is the one of the module that hides it, by whose path it
                 is known. */
              | TypeAbstract(label, _) =>
                let path = at(label);
                Typ.hidden_path(ctx, path)
-               |> Option.map(~f=known_by => (path, known_by))
-               |> Option.to_list;
+               |> Option.value_map(~default=[], ~f=given(~modules, path));
              | Val(label, typ) =>
-               members_of(~depth=depth - 1, at(label), typ)
+               members_of(~depth=depth - 1, ~modules, at(label), typ)
              };
-           })
+           });
       };
     };
-  List.concat_map(
-    Ctx.definitions(ctx),
-    ~f=
-      fun
-      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when is_readable(ctx, name) => [
-          (Var(name) |> Typ.temp, def),
-        ]
-      | VarEntry({ name, typ, _ }) when is_readable(ctx, name) =>
-        members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
-      | TVarEntry(_)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | LivelitEntry(_) => [],
-  );
+  switch (entry) {
+  | TVarEntry({ name, kind: Singleton(def), _ }) =>
+    given(~modules=[], Var(name) |> Typ.temp, def)
+  | VarEntry({ name, typ, _ }) =>
+    members_of(
+      ~depth=depth_of_members,
+      ~modules=[],
+      Var(name) |> Typ.temp,
+      typ,
+    )
+  | TVarEntry({ kind: Abstract, _ })
+  | ConstructorEntry(_)
+  | LivelitEntry(_) => []
+  };
 };
 
-/* The names that stand for [called], which itself cannot be read here, by
-   their definitions: that name, or that name at those arguments. That two
-   types are equal does not make the name of one the name of the other.
+/* A name as text, the same for those that are equal, though a binder's site is
+   not in it. */
+let key_of = (name: Typ.t): option(string) =>
+  Typ.path_labels(name)
+  |> Option.map(~f=((root, labels)) =>
+       String.concat(~sep=".", [TyVar.written(root), ...labels])
+     );
+
+/* The names given in a ctx by what they are defined as, the newest first. Not
+   all of them can be read in it. */
+let names_given: Ctx.t => StringMap.t(list(given)) =
+  Ctx.fold_definitions(~init=StringMap.empty, ~f=(ctx, names, entry) =>
+    List.fold_right(
+      given_by(ctx, entry), ~init=names, ~f=({ as_, _ } as given, names) =>
+      switch (key_of(as_.name)) {
+      | Some(key) =>
+        StringMap.update(names, key, ~f=others =>
+          [given, ...Option.value(others, ~default=[])]
+        )
+      /* It is made by [name_of], so it is a path. */
+      | None => names
+      }
+    )
+  );
+
+/* What [accept] makes of the first name it takes of those that stand for
+   [called], which itself cannot be read here, by their definitions: that name,
+   or that name at those arguments. That two types are equal does not make the
+   name of one the name of the other.
+
+   Not the name of a member of a module that has one of the signatures [within],
+   those shown around the type: in what `M` is, `type U = M.U` says nothing.
 
    A type that a signature hides has no definition: it is known by the path that
    owns it (Typ.hidden_path), and its names are that path and the paths of the
    other names of its module. */
-let other_names =
+let other_name =
     (
-      definitions: Lazy.t(list((Typ.t, Typ.t))),
+      ~accept: IdTagged.IdTag.called => option(Typ.t),
+      ~within: list(Typ.t),
       ctx: Ctx.t,
       { name, args, _ }: IdTagged.IdTag.called,
     )
-    : list(IdTagged.IdTag.called) => {
+    : option(Typ.t) => {
   let name = Typ.hidden_path(ctx, name) |> Option.value(~default=name);
-  Util.Work.step(List.length(Lazy.force(definitions)));
-  List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
-    switch (written_name(def)) {
-    | Some({ name: name', args: args', _ }) when Typ.fast_equal(name, name') =>
-      let called = (args): IdTagged.IdTag.called => {
-        name: other,
-        args,
-        of_: Known,
-      };
-      switch (args') {
-      | [] => Some(called(args))
-      | [_, ..._] =>
-        Option.some_if(List.equal(same_type(ctx), args, args'), called([]))
-      };
-    | Some(_)
-    | None => None
-    }
-  );
+  let is_within = typ => List.exists(within, ~f=same_type(ctx, typ));
+  key_of(name)
+  |> Option.bind(~f=StringMap.find(names_given(ctx)))
+  |> Option.value(~default=[])
+  |> List.find_map(~f=({ name: other, as_, modules }) => {
+       Util.Work.step(1);
+       let called = (args): IdTagged.IdTag.called => {
+         name: other,
+         args,
+         of_: Known,
+       };
+       if (Typ.fast_equal(name, as_.name)
+           && !List.exists(modules, ~f=is_within)) {
+         switch (as_.args) {
+         | [] => accept(called(args))
+         | [_, ..._] =>
+           List.equal(same_type(ctx), args, as_.args)
+             ? accept(called([])) : None
+         };
+       } else {
+         None;
+       };
+     });
 };
 
 /* [arg] without the variables nothing binds here, unless the type it is an
@@ -218,8 +268,6 @@ type place = {
   ctx: Ctx.t,
   /* The signatures around the type, the innermost first. */
   scopes: list(scope),
-  /* definitions_in, for the first name that needs them. */
-  definitions: Lazy.t(list((Typ.t, Typ.t))),
   /* What is called already: a part that a type has many times is the same
      object. */
   done_: ObjectTable.t(Typ.t, Typ.t),
@@ -228,13 +276,6 @@ type place = {
 let place = (~scopes=[], ctx: Ctx.t): place => {
   ctx,
   scopes,
-  definitions:
-    lazy(
-      definitions_in(
-        ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
-        ctx,
-      )
-    ),
   done_: ObjectTable.create(),
 };
 
@@ -243,8 +284,7 @@ let rec called = (~fuel=1000, place: place, ty: Typ.t): Typ.t =>
     called_anew(~fuel, place, ty)
   )
 and called_anew =
-    (~fuel, { ctx, scopes, definitions, done_: _ } as here: place, ty: Typ.t)
-    : Typ.t => {
+    (~fuel, { ctx, scopes, done_: _ } as here: place, ty: Typ.t): Typ.t => {
   let go = called(~fuel, here);
   let under = (tp: TPat.t, body: Typ.t): Typ.t =>
     called(~fuel, place(~scopes, Typ.bind_shown(ctx, tp)), body);
@@ -254,19 +294,17 @@ and called_anew =
       ...called,
       args: List.map(args, ~f=go),
     });
-  /* By one of [names], if one can be read here and is this type. */
-  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
-    List.find_map(names, ~f=({ name, args, _ } as called) =>
-      if (can_read(ctx, name)) {
-        let by = {
-          ...called,
-          args: List.map(args, ~f=nameable_arg(ctx, ~of_=ty)),
-        };
-        same_type(ctx, applied(by), ty) ? Some(as_called(by)) : None;
-      } else {
-        None;
-      }
-    );
+  /* By a name, if it can be read here and is this type. */
+  let by_name = ({ name, args, _ } as called: IdTagged.IdTag.called) =>
+    if (can_read(ctx, name)) {
+      let by = {
+        ...called,
+        args: List.map(args, ~f=nameable_arg(ctx, ~of_=ty)),
+      };
+      same_type(ctx, applied(by), ty) ? Some(as_called(by)) : None;
+    } else {
+      None;
+    };
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
     let names = itself @ Typ.earlier_names(ty);
     let hidden = List.find_map(names, ~f=shown_hidden(ctx));
@@ -278,11 +316,12 @@ and called_anew =
         | PartOfHidden => false
         }
       );
-    switch (by_name(names)) {
+    switch (List.find_map(names, ~f=by_name)) {
     | Some(ty) => ty
     | None =>
+      let within = List.map(scopes, ~f=({ signature, _ }) => signature);
       switch (
-        by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
+        List.find_map(names, ~f=other_name(~accept=by_name, ~within, ctx))
       ) {
       | Some(ty) => ty
       | None =>
@@ -290,7 +329,7 @@ and called_anew =
         | Some(called) => as_called(called)
         | None => written_out()
         }
-      }
+      };
     };
   };
   /* What [ty], a name or a path that cannot be read here, or an application
@@ -462,7 +501,7 @@ and called_anew =
   | Some({ name, args, _ }) when can_read(ctx, name) || is_as_written(name) =>
     /* It can be all that is left of another name, as `a` is of `F(a)` where
        `type F(a) = a`. */
-    switch (by_name(IdTagged.called(ty))) {
+    switch (List.find_map(IdTagged.called(ty), ~f=by_name)) {
     | Some(ty) => ty
     | None => List.is_empty(args) ? ty : structure()
     }
