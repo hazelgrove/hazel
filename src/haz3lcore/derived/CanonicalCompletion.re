@@ -483,19 +483,16 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          | Some((m, _, right, _)) when slot_lo == m => right
+          /* It was molded for the slot that it is taken out of. */
+          | Some((m, _, right, _)) when slot_lo == m =>
+            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
               slot_id := Id.next(slot_id^);
-              [
-                Piece.Grout({
-                  id: slot_id^,
-                  shape: Convex,
-                }),
-              ];
+              [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
         },
@@ -833,7 +830,7 @@ let opener_schedule =
         | [(j, tok, id)] =>
           let debris =
             switch (List.nth(subseg, j + 1)) {
-            | Some(Piece.Grout({ id, shape: Concave })) => Some(id)
+            | Some(Piece.Grout({ id, shape: Concave, _ })) => Some(id)
             | _ => None
             };
           Some((
@@ -1538,13 +1535,13 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last with its id: an opener inserted for it stands before it, and
+       what is missing after it must not go between the two (`l x = 1`). */
+    let pos =
+      List.foldi(seg, ~init=None, ~f=(j, pos, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : pos
+      );
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,
@@ -2177,7 +2174,7 @@ let rec complete_segment =
        top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
       seg
-      |> Segment.reassemble
+      |> Segment.reassemble(~since=Edited(seg))
       |> List.map(~f=(p: Piece.t) =>
            switch (p) {
            | Tile(t) =>

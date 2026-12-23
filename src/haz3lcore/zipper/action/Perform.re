@@ -58,8 +58,8 @@ let space_put_down_boundary = (z: Zipper.t): Zipper.t => {
   };
 };
 
-let text_in_string = (~elaborated, z: Zipper.t, text: string) =>
-  ProjectorPerform.insert_text_in_string(z, text, ~elaborated)
+let text_in_string = (~elaborated, ~root, z: Zipper.t, text: string) =>
+  ProjectorPerform.insert_text_in_string(z, text, ~elaborated, ~root)
   |> Option.map(~f=((z, id, offset)) => {
        FocusEffect.schedule_textarea(id, offset);
        z;
@@ -353,11 +353,11 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
-  let maybe_reassoc = Reassociate.go;
+  let maybe_reassoc = Reassociate.go(~root);
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)
      reassociation guard rather than the cheap caret-local one. */
-  let maybe_reassoc_thorough = Reassociate.go_thorough;
+  let maybe_reassoc_thorough = Reassociate.go_thorough(~root);
   switch (a) {
   | Introduce =>
     Select.current_term(
@@ -367,7 +367,7 @@ let rec go =
       z,
     )
     |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
+         ~f=Introduce.introduce(~root, Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
@@ -376,11 +376,11 @@ let rec go =
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
     String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
-    |> text_in_string(~elaborated=statics.elaborated, z)
+    |> text_in_string(~elaborated=statics.elaborated, ~root, z)
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=statics.elaborated, z, char)
+    text_in_string(~elaborated=statics.elaborated, ~root, z, char)
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
@@ -391,7 +391,7 @@ let rec go =
        and never replaces the unselected rest of a token. */
     let z =
       Zipper.has_char_selection(z)
-        ? Zipper.normalize_and_destroy_selection(z) : z;
+        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     /* pasted material can complete enclosing tiles (the completion
        trigger) AND carries its source indentation (the region
        trigger re-indents the pasted lines themselves) */
@@ -426,7 +426,15 @@ let rec go =
         (
           Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
-            : Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+            /* Typed over what is selected, a bracket or a quote would go
+               around it, which pasted text replaces. */
+            : Parser.to_zipper(
+                ~root,
+                ~zipper_init=
+                  Selection.is_empty(z.selection)
+                    ? z : Zipper.destroy_selection(z, ~root),
+                clipboard,
+              )
         )
         |> Option.map(~f=finish)
         |> return(CantPaste);
@@ -518,7 +526,12 @@ let rec go =
     /* accepting a TyDi suggestion inserts delimiter text like typing
        it, but via a separate path from the Insert arm */
     LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
-      Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
+      Buffer.go(
+        ~ci=Indicated.ci_for_completion(z, statics.info_map),
+        a,
+        z,
+        ~root,
+      )
     )
   | Project(a) =>
     ProjectorPerform.go(
@@ -792,7 +805,7 @@ let rec go =
         List.map(
           ~f=
             fun
-            | Piece.Grout({ id, shape: Convex }) =>
+            | Piece.Grout({ id, shape: Convex, _ }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -802,6 +815,19 @@ let rec go =
               })
             | p => p,
         );
+      /* They come back as they were, with the spaces they owe. */
+      let protected =
+        List.filter_map(
+          Siblings.zip(z.relatives.siblings),
+          ~f=
+            fun
+            | Piece.Grout({ shape: Convex, id, _ } as g) => Some((id, g))
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => None,
+        )
+        |> Id.Map.of_alist_exn;
       LocalReformat.around(
         ~enabled=settings.auto_reindent,
         z,
@@ -823,10 +849,10 @@ let rec go =
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                       Piece.Grout({
-                         id,
-                         shape: Convex,
-                       }),
+                       Piece.Grout(
+                         Id.Map.find(protected, id)
+                         |> Option.value(~default=Grout.mk(~id, Convex)),
+                       ),
                      ]
                    | p => [p]
                    }
