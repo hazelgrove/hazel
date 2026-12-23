@@ -1601,6 +1601,41 @@ let tests = (
       },
     ),
     test_case(
+      "no rows are reserved where no drawer is drawn",
+      `Quick,
+      () => {
+        let info = probe([tall_text(3)]);
+        let check_drawer = (msg, drawn, info: ProjectorBase.info) => {
+          let view = view(info, model_of("drawer"));
+          check(bool, msg, drawn, Option.is_some(view.below));
+          check(bool, "rows", drawn, Option.is_some(view.below_rows));
+          check(
+            bool,
+            "reserved",
+            drawn,
+            drawer_rows(info, model_of("drawer")) > 0,
+          );
+        };
+        check_drawer("evaluated", true, info);
+        check_drawer(
+          "not evaluated",
+          false,
+          {
+            ...info,
+            dynamics: None,
+          },
+        );
+        check_drawer(
+          "without statics",
+          false,
+          {
+            ...info,
+            statics: None,
+          },
+        );
+      },
+    ),
+    test_case(
       "Shift+Esc resets the probe and the focus at once",
       `Quick,
       () => {

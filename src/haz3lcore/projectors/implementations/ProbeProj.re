@@ -2853,8 +2853,15 @@ module M: Projector = {
       keyboard: None,
     };
 
+  /* Without samples or statics (an unevaluated `^^probe_drawer`) the view draws
+     no drawer: see prepare_offside. */
+  let has_drawer = (model: model, info: info): bool =>
+    model.drawer_mode
+    && Option.is_some(info.dynamics)
+    && Option.is_some(info.statics);
+
   let placeholder = (model: model, info) =>
-    if (model.drawer_mode) {
+    if (has_drawer(model, info)) {
       let rows = drawer_rows(model, info);
       ProjectorCore.Shape.{
         horizontal: 0,
@@ -3167,7 +3174,8 @@ module M: Projector = {
           )
         | _ => None
         },
-      below_rows: drawer ? Some(drawer_rows(model, info)) : None,
+      below_rows:
+        has_drawer(model, info) ? Some(drawer_rows(model, info)) : None,
       error: false,
     };
   };
