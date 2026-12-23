@@ -612,7 +612,7 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
               switch (binder) {
               | `TypeMember =>
                 switch (item.term) {
-                | SigType({term: Var(y), _}, _) => TyVar.equal(str, y)
+                | SigType({ term: Var(y), _ }, _) => TyVar.equal(str, y)
                 | SigType(_)
                 | SigLet(_)
                 | SigModule(_)
@@ -750,7 +750,7 @@ let resolved_items =
           let item = Sig.map_typ(resolve_type_members(sub), item);
           let sub =
             switch (item.term) {
-            | SigType({term: Var(name), _}, def) =>
+            | SigType({ term: Var(name), _ }, def) =>
               /* members bind as written: their names are their labels */
               let name = TyVar.written(name);
               let member =
@@ -2384,7 +2384,7 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
     |> List.filter_map(
          ~f=
            fun
-           | Ctx.VarEntry({name, _}) => Some(name)
+           | Ctx.VarEntry({ name, _ }) => Some(name)
            | ConstructorEntry(_)
            | TVarEntry(_)
            | LivelitEntry(_) => None,
