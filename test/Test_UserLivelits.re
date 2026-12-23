@@ -1309,8 +1309,9 @@ let foreign_slide_runs = () => {
     run("2"),
     run(defs ++ "length(foreign_query(" ++ r ++ ", fun g -> g, 1.))"),
   );
-  switch (Haz3lcore.ViewCmdRunner.run(run(defs ++ "^tape.view(" ++ r ++ ")")))
-  {
+  switch (
+    Haz3lcore.ViewCmdRunner.run(run(defs ++ "^tape.view(" ++ r ++ ")"))
+  ) {
   | Error(e) => fail("^tape's view did not run: " ++ e)
   | Ok(_) => ()
   };
