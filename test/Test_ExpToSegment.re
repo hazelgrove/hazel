@@ -1331,7 +1331,7 @@ let roundtrip_defensive_paren_tests = (
     /* Nested rec/poly types */
     roundtrip_test({|Nested rec types|}, {|1 : rec t -> rec u -> (t, u)|}),
     test_case(
-      "An invalid type face needs protection only outside an enclosure",
+      "An invalid face in a type needs no parentheses of its own",
       `Quick,
       () => {
         module Fresh = IdTagged.FreshGrammar;
@@ -1352,9 +1352,14 @@ let roundtrip_defensive_paren_tests = (
           check(bool, "editor round trip", true, eq.exp(e, actual));
         };
         open Fresh.Typ;
-        check_type(arrow(face, int()), "(^w^) -> Int");
+        check_type(arrow(face, int()), "^w^ -> Int");
         check_type(arrow(parens(face), int()), "(^w^) -> Int");
         check_type(prod([face, int()]), "(^w^, Int)");
+        check_type(
+          arrow(int(), prod_extension(face, int())),
+          "Int -> (^w^ ... Int)",
+        );
+        check_type(sum([ConstructorMap.BadEntry(face)]), "(+ ^w^)");
       },
     ),
     test_case(

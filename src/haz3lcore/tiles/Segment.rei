@@ -16,7 +16,10 @@ let snoc: (list('a), 'a) => list('a);
 let shape_affix:
   (Util.Direction.t, t, Nib.Shape.t) =>
   (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
+let tiles_remolded: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+let remold_after: (t, t, Sort.t) => t;
+let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
@@ -44,7 +47,13 @@ let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
-let reassemble: Tile.segment => t;
+type since =
+  | Same_code
+  | Edited(t);
+let settle_children:
+  (~since: since, Mold.t, list(int), list((t, option(Sort.t)))) => list(t);
+let with_known_sorts: Tile.t => list((t, option(Sort.t)));
+let reassemble: (~since: since, t) => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;

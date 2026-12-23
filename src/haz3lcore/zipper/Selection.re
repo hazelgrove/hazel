@@ -98,6 +98,7 @@ let push =
     (p: Piece.t, { focus, content, mode, anchor_caret, smart_rounded }: t): t => {
   let content =
     Segment.reassemble(
+      ~since=Same_code,
       switch (focus) {
       | Left => Segment.cons(p, content)
       | Right => Segment.snoc(content, p)
