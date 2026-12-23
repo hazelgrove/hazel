@@ -38,6 +38,56 @@ let pass_counts: ref(option(Stdlib.Hashtbl.t(Id.t, (int, Exp.t)))) =
 let module_livelits: Stdlib.Hashtbl.t(Id.t, list(LivelitCtx.raw_livelit)) =
   Stdlib.Hashtbl.create(8);
 
+/* (^ticket(1071)) A query value is a labeled tuple, by convention:
+     (foreign_ref = ForeignRef, period = Float, project = ? -> T)
+   Foreign data read through T's ordinary syntax: a field read or a case on
+   an expression of such a type elaborates to a call of foreign_query, the
+   read inside the projection. query_answer_typ answers T. */
+let query_labels = ["foreign_ref", "period", "project"];
+let query_answer_typ = (ctx: Ctx.t, ty: Typ.t): option(Typ.t) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Prod(ts) when Stdlib.List.length(ts) == 3 =>
+    let labs = Stdlib.List.filter_map(Typ.match_tup_label, ts);
+    Stdlib.List.for_all(l => Stdlib.List.mem_assoc(l, labs), query_labels)
+      ? switch (
+          Typ.weak_head_normalize(ctx, Stdlib.List.assoc("project", labs)).
+            term
+        ) {
+        | Arrow(_, t) => Some(t)
+        | _ => Some(Unknown(Internal) |> Typ.temp)
+        }
+      : None;
+  | _ => None
+  };
+/* foreign_query(q.foreign_ref, fun v -> read(q.project(v)), q.period), the
+   call under the read's own ids (rewrap): the compiled program keeps an
+   answer per call site, by that id, so it must not change from one check
+   of the program to the next. q is written three times, not bound: it is
+   pure, and a binder would take the read's id. */
+let query_read =
+    (~rewrap: Exp.term => Exp.t, q: Exp.t, read: Exp.t => Exp.t): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let field = l => F.Exp.dot(q, F.Exp.label(l));
+  let v = "foreign_v__";
+  (
+    Ap(
+      Forward,
+      F.Exp.var("foreign_query"),
+      F.Exp.tuple([
+        field("foreign_ref"),
+        F.Exp.fn(
+          F.Pat.var(v),
+          read(F.Exp.ap(Forward, field("project"), F.Exp.var(v))),
+          None,
+          None,
+        ),
+        field("period"),
+      ]),
+    ): Exp.term
+  )
+  |> rewrap;
+};
+
 let rec any_to_info_map =
         (
           ~ctx: Ctx.t,
@@ -1737,6 +1787,50 @@ and uexp_to_info_map =
             info_e2.probe_targets,
           ]);
 
+        /* (^ticket(1071)) a field of a query's answer: the read goes
+           inside the projection */
+        let query_dot =
+          switch (query_answer_typ(ctx, info_e1.elab_syn_ty), e2.term) {
+          | (Some(answer), Label(name))
+              when !Stdlib.List.mem(name, query_labels) =>
+            let (typ, marks, labels) =
+              switch (whnf_dot(answer).term) {
+              | Prod(ts) =>
+                let labels =
+                  List.filter_map(ts, ~f=Typ.match_tup_label)
+                  |> List.map(~f=fst);
+                switch (
+                  LabeledTuple.find_label(Typ.match_tup_label, ts, name)
+                ) {
+                | Some({term: TupLabel(_, typ), _})
+                | Some(typ) => (typ, [], labels)
+                | None => (
+                    Unknown(Internal) |> Typ.temp,
+                    [Mark.LabelNotFound(name, labels)],
+                    labels,
+                  )
+                };
+              | _ => (Unknown(Internal) |> Typ.temp, [], [])
+              };
+            Some(
+              add(
+                ~elab_term=
+                  query_read(~rewrap, e1_elab, answer =>
+                    IdTagged.FreshGrammar.Exp.dot(answer, elab_e2)
+                  ),
+                ~elab_syn_ty=typ,
+                ~marks,
+                ~dot_labels=available_labels @ labels,
+                ~co_ctx=dot_co_ctx,
+                ~probe_targets=dot_probe_targets,
+                m,
+              ),
+            );
+          | _ => None
+          };
+        switch (query_dot) {
+        | Some(read) => read
+        | None =>
         let (ty, m) = {
           switch (info_e1.elab_syn_ty.term, info_e2.elab_syn_ty.term) {
           | (Unknown(_), Label(name)) =>
@@ -1971,6 +2065,7 @@ and uexp_to_info_map =
             ~probe_targets=dot_probe_targets,
             m,
           )
+        }
         };
       };
       dot_case(e1, e2);
@@ -3934,6 +4029,10 @@ and uexp_to_info_map =
       );
     | Match(scrut, rules) =>
       let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+      /* (^ticket(1071)) a case on a query: the rules are read against its
+         answer, and go inside the projection */
+      let query_answer = query_answer_typ(ctx, scrut.elab_syn_ty);
+      let scrut_ty = Option.value(query_answer, ~default=scrut.elab_syn_ty);
       let (ps, es) = List.unzip(rules);
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let (ps', _) =
@@ -3943,7 +4042,7 @@ and uexp_to_info_map =
               go_pat(
                 ~is_synswitch=false,
                 ~co_ctx=CoCtx.empty,
-                ~ana=scrut.elab_syn_ty,
+                ~ana=scrut_ty,
                 p,
                 m,
               );
@@ -3978,7 +4077,7 @@ and uexp_to_info_map =
               go_pat(
                 ~is_synswitch=false,
                 ~co_ctx,
-                ~ana=scrut.elab_syn_ty,
+                ~ana=scrut_ty,
                 p,
                 m,
               );
@@ -3987,7 +4086,7 @@ and uexp_to_info_map =
         );
       let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
 
-      let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
+      let normalized_scrut_ty = Typ.normalize(ctx, scrut_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
         Coverage.check(constraints, normalized_scrut_ty);
 
@@ -4038,7 +4137,16 @@ and uexp_to_info_map =
           )
         );
       let elab_term =
-        Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;
+        switch (query_answer) {
+        | None => Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap
+        | Some(_) =>
+          query_read(~rewrap, scrut_elab, answer =>
+            IdTagged.FreshGrammar.Exp.match(
+              answer,
+              List.zip_exn(ps_elabs, es_elabs),
+            )
+          )
+        };
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_match,

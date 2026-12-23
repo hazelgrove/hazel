@@ -10,12 +10,19 @@
 
 type Grid = [[Bool]] in
 
+# What the program may read of the tape: its grid and its row count #
+type Tape = (grid = Grid, rows = Int) in
+
+# A QUERY for a Tape: the ref, how stale an answer may be in seconds, #
+# and a projection from what the ref holds to the Tape #
+type Query = (foreign_ref = ForeignRef, period = Float, project = Grid -> Tape) in
+
 let ^tape = {
   type Model = ForeignRef;
   type Action = + Grow(Int);
 
-  # To the program, a use is its ref #
-  type Expansion = ForeignRef;
+  # To the program, a use is a query, given how stale its answer may be #
+  type Expansion = Float -> Query;
 
   # Rule 110: a cell's next state, from its left neighbor, itself and #
   # its right neighbor. Its patterns travel and collide; it can compute #
@@ -83,9 +90,10 @@ let ^tape = {
         map(newest(g, 40, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
     ]));
 
-  # expand gives the program the ref; the program reads it with #
-  # foreign_query #
-  let expand = Functional(fun r : Model -> r);
+  # expand builds the query. Nothing is read here: the program's own #
+  # field reads and cases on the query do the reading #
+  let expand = Functional(fun r : Model -> fun stale : Float ->
+    (foreign_ref = r, period = stale, project = fun g : Grid -> (grid = g, rows = length(g))));
 
   let shape = Block(80, 19)
 } in
@@ -94,10 +102,18 @@ let ^tape = {
 
 let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", []))) in
 
-# ---- The program reads the data with foreign_query ---- #
-# foreign_query(ref, projection, period): the projection applied to the #
-# ref's value, an answer at most period seconds stale #
+# ---- The program reads the data by ordinary syntax ---- #
+# tape(1.) is a query, not the data. A field read of it, or a case on #
+# it, is ordinary syntax: Hazel sees the query's type and elaborates #
+# the read into foreign_query(ref, projection, period), with the read #
+# inside the projection. Each read is its own context, answered at its #
+# own rate: the first two at most 1 second stale, the third 5 seconds #
 
-let rows = foreign_query(tape, fun g : Grid -> length(g), 1.) in
-let alive = foreign_query(tape, fun g : Grid -> case g | [] => 0 | row :: _ => length(filter(row, fun c -> c)) end, 1.) in
-string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest"
+let fresh = tape(1.) in
+let rows = fresh.rows in
+let alive = case fresh
+  | (grid = [], rows = _) => 0
+  | (grid = row :: _, rows = _) => length(filter(row, fun c -> c))
+end in
+let slower = tape(5.).rows in
+string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest; " ++ string_of_int(slower) ++ " rows, at most 5 s stale"
