@@ -132,12 +132,8 @@ let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
 
 let fell_to_nothing = (active: option(Js.t(Dom_html.element))): bool =>
   Option.for_all(active, ~f=el =>
-    Option.exists(Js.Optdef.to_option(Js.Unsafe.get(el, "tagName")), ~f=t =>
-      String.equal(Js.to_string(t), "BODY")
-    )
-    || Option.exists(Js.Optdef.to_option(Js.Unsafe.get(el, "id")), ~f=id =>
-         String.equal(Js.to_string(id), "page")
-       )
+    String.equal(Js.to_string(el##.tagName), "BODY")
+    || String.equal(Js.to_string(el##.id), "page")
   );
 
 let execute = (): bool =>
@@ -187,8 +183,7 @@ let execute = (): bool =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
     if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && fell_to_nothing(active)
-        && !Option.exists(active, ~f=phys_equal(el))) {
+        && fell_to_nothing(active)) {
       focus_no_scroll(el);
       true;
     } else {

@@ -331,7 +331,7 @@ let tests = (
               Js.Unsafe.eval_string(
                 {|((focused, probe, in_other_cell) => {
                   const page = {};
-                  const el = id => ({id, isConnected: true,
+                  const el = id => ({id, tagName: "DIV", isConnected: true,
                     focus() { page.active = this; }});
                   const all = {};
                   const get = id => all[id] ??= el(id);
@@ -342,7 +342,7 @@ let tests = (
                   page.active = get(focused);
                   /* the probe's double, in another cell; the render replaces it */
                   if (in_other_cell) {
-                    page.active = {id: probe, isConnected: false};
+                    page.active = {id: probe, tagName: "DIV", isConnected: false};
                     page.chevron = {closest: () => ({contains: () => false})};
                   }
                   return page;
