@@ -32,7 +32,7 @@ let assert_elab_ids_present = u => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   let _ =
     Grammar.map_exp_annotation(
-      ({ids, _}: IdTagged.IdTag.t) => {
+      ({ ids, _ }: IdTagged.IdTag.t) => {
         if (Id.equal(List.hd_exn(ids), Id.invalid)) {
           Alcotest.fail(
             "Invalid elaborated id in expression: " ++ Exp.show(elab),
@@ -922,7 +922,7 @@ in 1|},
           ).
             term
         ) {
-        | Let({term: EmptyHole, _}, _, _) => true
+        | Let({ term: EmptyHole, _ }, _, _) => true
         | _ => false
         },
       )
@@ -1173,10 +1173,11 @@ module MenhirElaborationTests = {
       dynamic_error_hole_uexp,
     );
 
+  /* `undefined` is the keyword (below); `undef` is a plain variable */
   let undef_str = "undef";
-  let undef_uexp: Exp.t = Exp.undefined();
+  let undef_uexp: Exp.t = Exp.var("undef");
   let undef_menhir = () =>
-    alco_check_menhir("Undef test (menhir)", undef_str, undef_uexp);
+    alco_check_menhir("Undef is a variable (menhir)", undef_str, undef_uexp);
 
   let test_str = "test (1 : Bool) end";
   let test_uexp: Exp.t = Exp.(test(int(1)));
@@ -1196,7 +1197,7 @@ module MenhirElaborationTests = {
     alco_check_menhir("Filter test (menhir)", filter_str, filter_uexp);
 
   let undefined_str = "
-undef
+undefined
 ";
   let undefined_uexp: Exp.t = Exp.undefined();
   let undefined_menhir = () =>
@@ -1277,6 +1278,7 @@ x
     test_case("Bin op (menhir)", `Quick, bin_op_menhir),
     test_case("Inconsistent case (menhir)", `Quick, inconsistent_case_menhir),
     test_case("Consistent if (menhir)", `Quick, consistent_if_menhir),
+    test_case("Undef is a variable (menhir)", `Quick, undef_menhir),
     test_case("Undefined test (menhir)", `Quick, undefined_menhir),
     test_case("List exp (menhir)", `Quick, list_exp_menhir),
     test_case("Invalid test (menhir)", `Quick, invalid_menhir),

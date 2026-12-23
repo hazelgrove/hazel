@@ -106,10 +106,8 @@ let print_any = (any: Any.t): string =>
 let canonical_id = (info_map, id: Id.t): string =>
   switch (Id.Map.find(info_map, id)) {
   | Some(info) =>
-    switch (Info.any_of(info)) {
-    | Some(any) => print_any(any)
-    | None => "<secondary>"
-    }
+    Info.any_of(info)
+    |> Option.value_map(~default="<secondary>", ~f=print_any)
   | None => "<unmapped>"
   };
 
@@ -587,13 +585,13 @@ type T = Int in 1 => TyAliasExp colorings=[Int,T]|},
   ),
   (
     "module-path",
-    {|(M.P).T => ModuleDotTyp colorings=[]
-1 => IntExp colorings=[]
+    {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
 M => ModuleRefTyp colorings=[]
 M => VarExp colorings=[]
 M => VarPat colorings=[]
 M.P => ModuleDotTyp colorings=[]
+M.P.T => ModuleDotTyp colorings=[]
 M.x => ModuleDotExp colorings=[M,`x`]
 P => VarPat colorings=[]
 T => VarTPat colorings=[]
@@ -601,15 +599,15 @@ T => VarTPat colorings=[]
 `T` => ModuleMember colorings=[]
 `x` => ModuleMember colorings=[]
 let x = 1 => ModLetDecl colorings=[]
-let y:((M.P).T) = M.x in y => (LetExp Base) colorings=[M.x,y]
-let y:((M.P).T) = M.x in y => (LetExp Var) colorings=[M.x,y,y]
-module M = { module P = { type T = Int }; let x = 1 } in let y:((M.P).T) = M.x in y => ModuleKeywordExp colorings=[]
+let y:(M.P.T) = M.x in y => (LetExp Base) colorings=[M.x,y]
+let y:(M.P.T) = M.x in y => (LetExp Var) colorings=[M.x,y,y]
+module M = { module P = { type T = Int }; let x = 1 } in let y:(M.P.T) = M.x in y => ModuleKeywordExp colorings=[]
 module P = { type T = Int } => ModuleKeywordDecl colorings=[]
 type T = Int => ModTypeDecl colorings=[]
 x => VarPat colorings=[]
 y => VarExp colorings=[]
 y => VarPat colorings=[]
-y:((M.P).T) => TypAnnPat colorings=[(M.P).T,y]
+y:(M.P.T) => TypAnnPat colorings=[M.P.T,y]
 { module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
 { type T = Int } => ModuleExp colorings=[]|},
   ),
@@ -845,10 +843,8 @@ let golden_case = ((name, src)) =>
     `Quick,
     () => {
       let expected =
-        switch (List.Assoc.find(golden, name, ~equal=Poly.equal)) {
-        | Some(g) => g
-        | None => "<no golden recorded for " ++ name ++ ">"
-        };
+        List.Assoc.find(golden, name, ~equal=Poly.equal)
+        |> Option.value(~default="<no golden recorded for " ++ name ++ ">");
       Alcotest.check(Alcotest.string, name, expected, doc_fingerprint(src));
     },
   );
@@ -893,10 +889,15 @@ let narrow_with = (~highlight, ~sidebar_show) => {
           ...settings.explainThis,
           highlight,
         },
-        sidebar: {
-          ...settings.sidebar,
-          show: sidebar_show,
-        },
+        sidebar:
+          Web.SidebarModel.Settings.set_current(
+            ~mode=Scratch,
+            {
+              panel: LanguageDocumentation,
+              show: sidebar_show,
+            },
+            settings.sidebar,
+          ),
       },
       (),
     );
@@ -906,6 +907,8 @@ let narrow_with = (~highlight, ~sidebar_show) => {
   let result =
     ET.narrow_color_map(
       ~globals,
+      ~mode=Scratch,
+      ~tutorial_reference_available=false,
       () => {
         harvested := true;
         Id.Map.of_alist_exn([(id_a, "red"), (id_b, "blue")]);

@@ -529,32 +529,65 @@ case x
 end|},
   );
 
-/* `Coverage.Seen` keeps float literals in a Core `Float.Set`. Hazel source
-   has no negative float literals, so pin the comparison directly: it agrees
-   with Stdlib's `compare` on `nan` (equal to itself) and on 0. vs -0.
-   (equal). */
-let float_set_comparison =
-  test_case(
-    "Float.Set compares nan and signed zeros like Stdlib",
-    `Quick,
-    () => {
-      let set = Float.Set.of_list([Float.nan, 0.]);
-      check(bool, "nan is a member", true, Set.mem(set, Float.nan));
-      check(bool, "-0. is 0.", true, Set.mem(set, -0.));
-      check(int, "size", 2, Set.length(set));
-      check(
-        bool,
-        "Stdlib agrees on nan",
-        true,
-        Stdlib.compare(Float.nan, Float.nan) == 0,
-      );
-      check(
-        bool,
-        "Stdlib agrees on -0.",
-        true,
-        Stdlib.compare(0., -0.) == 0,
-      );
-    },
+/* The Menhir parser reads no negative float patterns, so these parse
+   with the editor's parser. */
+let has_redundant_arm = (name, src, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      src,
+      expected,
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
+    )
+  );
+
+let floats_signed_zeros =
+  has_redundant_arm(
+    "Floats: -0.0 is a different arm from 0.0",
+    "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+let floats_signed_zero_redundant =
+  has_redundant_arm(
+    "Floats: a repeated -0.0 is redundant",
+    "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    true,
+  );
+
+/* In a later column, 0.0 and -0.0 key different submatrices. */
+let floats_signed_zeros_tuple =
+  has_redundant_arm(
+    "Floats: (-0.0, true) is a different arm from (0.0, true)",
+    "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
+    false,
+  );
+
+/* Coverage keys a later column by bits too, not by a 12-digit
+   `string_of_float`. */
+let floats_twelve_digits_tuple =
+  has_redundant_arm(
+    "Floats: floats that agree to 12 digits are different arms",
+    "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
+    false,
+  );
+
+let floats_ints_unknown =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ? in one column",
+    "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+/* Under `?`, int and float arms key different submatrices, so 0 and 0.0
+   don't merge: (0.0, true) reaches arm 3. */
+let floats_ints_unknown_tuple =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ?",
+    "let x : ? = ? in case x | (0, true) => 1 | (0.0, false) => 2 | (0.0, true) => 3 | _ => 4 end",
+    false,
   );
 
 let floats_non_exhaustive =
@@ -1171,11 +1204,9 @@ let labeled_tuple_additional_error = {
                         Some(
                           Marks([
                             Redundant,
-                            TupleLabelError({
-                              malformed_labels: [],
-                              duplicate_labels: [],
-                              invalid_labels: ["a"],
-                              typ:
+                            ExpectationMismatch({
+                              ana: FTemp.Typ.prod([]),
+                              syn:
                                 FTemp.Typ.prod([
                                   FTemp.Typ.list(
                                     FTemp.Typ.unknown(Internal),
@@ -1185,31 +1216,15 @@ let labeled_tuple_additional_error = {
                                     FTemp.Typ.unknown(Internal),
                                   ),
                                 ]),
+                              written_size: Some(2),
                             }),
                           ]),
                         ),
                       [
                         list_lit([]),
                         tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
-                            ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
-                          ),
+                          ~ann=Some(Marks([InvalidLabel("a", [])])),
+                          label("a"),
                           empty_hole(),
                         ),
                       ],
@@ -1311,6 +1326,89 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+/* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
+   bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
+   other ctr: one without the "f" prefix, one whose payload after it is not
+   an int64, or one `of_float` wouldn't write even though the payload
+   parses as an int64. */
+let float_ctr_decoding = (name, ctr, expected: option(float)) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(int64),
+      name,
+      Option.map(~f=Util.FloatUtil.bits, expected),
+      Option.map(~f=Util.FloatUtil.bits, Coverage.Ctr.float_of_ctr(ctr)),
+    )
+  );
+
+let float_ctr_decoding_tests = [
+  float_ctr_decoding(
+    "Float ctr: round-trips 1.5",
+    Coverage.Ctr.of_float(1.5),
+    Some(1.5),
+  ),
+  float_ctr_decoding(
+    "Float ctr: round-trips -0.0",
+    Coverage.Ctr.of_float(-0.0),
+    Some(-0.0),
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (int ctr)",
+    Coverage.Ctr.of_sint(5),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (string ctr)",
+    Coverage.Ctr.of_string("f1"),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (empty)",
+    Coverage.Ctr.mk("", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (false ctr)",
+    Coverage.Ctr.false_ctr,
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (empty)",
+    Coverage.Ctr.mk("f", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (int64 overflow)",
+    Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (leading zeros)",
+    Coverage.Ctr.mk("f007", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (plus sign)",
+    Coverage.Ctr.mk("f+5", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (hex)",
+    Coverage.Ctr.mk("f0x10", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (underscore)",
+    Coverage.Ctr.mk("f1_0", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: canonical payload with arguments",
+    Coverage.Ctr.mk("f0", 1),
+    None,
+  ),
+];
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1342,7 +1440,12 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
-    float_set_comparison,
+    floats_signed_zeros,
+    floats_signed_zero_redundant,
+    floats_signed_zeros_tuple,
+    floats_twelve_digits_tuple,
+    floats_ints_unknown,
+    floats_ints_unknown_tuple,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
@@ -1380,5 +1483,6 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
-  ],
+  ]
+  @ float_ctr_decoding_tests,
 );

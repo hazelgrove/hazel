@@ -191,8 +191,8 @@ let structural_tests = [
       switch (abbreviated_12.term) {
       | Tuple(elements) =>
         check(Alcotest.int, "element count at 12", 2, List.length(elements));
-        switch (List.nth_exn(elements, 0)) {
-        | {term: TupLabel(label_exp, _), _} =>
+        switch (List.hd_exn(elements)) {
+        | { term: TupLabel(label_exp, _), _ } =>
           switch (label_exp.term) {
           | Label(name) =>
             check(Alcotest.string, "first label name", "alpha", name)
@@ -233,7 +233,7 @@ let structural_tests = [
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=8, original);
       switch (abbreviated.term) {
-      | Tuple([{term: TupLabel(label_exp, value_exp), _}]) =>
+      | Tuple([{ term: TupLabel(label_exp, value_exp), _ }]) =>
         let label_text: string =
           switch (label_exp.term) {
           | Label(text)
@@ -549,7 +549,7 @@ let module_abbreviation_tests = [
          TupLabel since its min cost is 5. */
       let abbreviated: Exp.t = run_abbreviation(~available=12, original);
       switch (abbreviated.term) {
-      | Tuple([{term: TupLabel(label_exp, value_exp), _}]) =>
+      | Tuple([{ term: TupLabel(label_exp, value_exp), _ }]) =>
         let label_text: string =
           switch (label_exp.term) {
           | Label(text) => text
@@ -588,7 +588,7 @@ let module_abbreviation_tests = [
         Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
       let abbreviated: Exp.t = run_abbreviation(~available=20, original);
       switch (abbreviated.term) {
-      | Module([{term: ModLet(_, _), _}]) =>
+      | Module([{ term: ModLet(_, _), _ }]) =>
         /* Module structure preserved with single let */
         ()
       | _ => check(Alcotest.bool, "expected Module with ModLet", true, false)
@@ -639,6 +639,30 @@ let module_abbreviation_tests = [
           render_exp(run_abbreviation(~available=budget, original)),
         )
         <= budget,
+      );
+    },
+  ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
       );
     },
   ),
@@ -704,7 +728,7 @@ let module_abbreviation_tests = [
         );
       let abbreviated: Exp.t = run_abbreviation(~available=40, original);
       switch (abbreviated.term) {
-      | ModuleExp({term: Asc(_, _), _}, _, _) =>
+      | ModuleExp({ term: Asc(_, _), _ }, _, _) =>
         /* ModuleExp with Asc MPat preserved */
         ()
       | ModuleExp(_, _, _) =>
