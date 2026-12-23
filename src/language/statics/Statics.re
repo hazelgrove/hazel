@@ -5306,8 +5306,10 @@ and upat_to_info_map =
       let (p, p_elab, m) = go(~ctx, ~ana, p, ~duplicate_bindings, m);
       add(
         ~elab_term=Splice(p_elab) |> rewrap,
-        ~elab_syn_ty=p.elab_syn_ty,
-        ~marks=p.marks,
+        ~rule_ty=p.ty,
+        ~mark_mismatch=false,
+        ~syn_ty=p.syn_ty,
+        ~marks=[],
         ~ctx=p.ctx,
         ~probe_targets=p.probe_targets,
         ~constraint_=p.constraint_,

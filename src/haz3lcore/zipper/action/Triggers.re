@@ -56,6 +56,7 @@ let refractor_model_of_opt =
   | Table
   | Csv
   | Keybinding
+  | HTML
   | Color => None
   };
 
@@ -74,6 +75,7 @@ let refractor_opt_of_model =
   | Table
   | Csv
   | Keybinding
+  | HTML
   | Color => None
   };
 
@@ -227,6 +229,7 @@ let refractor_to_invoke_text =
   | Table
   | Csv
   | Keybinding
+  | HTML
   | Color => refractor_to_invoke(kind, seg)
   };
 

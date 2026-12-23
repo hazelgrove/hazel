@@ -157,6 +157,7 @@ let doc_drv_reset_test = () => {
       ~settings=globals.settings.core,
       ~default_names=[name],
       ~default_current=0,
+      ~reconcile=false,
     );
   let text_of = (m: ScratchMode.Model.t) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {

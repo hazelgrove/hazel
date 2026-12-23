@@ -109,6 +109,10 @@ module Model = {
        `Page.main_view`, which is the first place that knows both the mode and
        the slide -- an editor does not know it is on a slide at all. */
     slide_name: option(string),
+    /* The current mode's sidebar, assembled per frame in `Page.main_view`
+       like slide_name: each mode remembers its own sidebar, and an editor
+       does not know its mode. */
+    sidebar_state: SidebarModel.Settings.panel_state,
     /* the settings panel's filter text; not saved */
     settings_filter: string,
     /* Gamma's entries shown whole, on several lines, by
@@ -145,6 +149,10 @@ module Model = {
     visible_rows: None,
     apps: AppStore.empty,
     slide_name: None,
+    sidebar_state: {
+      panel: LanguageDocumentation,
+      show: false,
+    },
     settings_filter: "",
     context_unfolded: [],
     context_menu: None,

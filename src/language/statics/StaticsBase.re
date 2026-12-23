@@ -393,6 +393,7 @@ let rec refined_where_consistent =
         ExplicitNonlabel |
         Label(_) |
         Parens(_) |
+        Splice(_) |
         Projector(_) |
         Rec(_) |
         Poly(_) |
@@ -473,6 +474,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
     switch (p.term) {
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => list_parts(p)
     | ListLit(ps) => (ps, None)
     | Cons(hd, tl) =>
@@ -510,7 +512,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
   switch (p.term, ana_head.term) {
-  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Parens(p) | Splice(p) | Projector(_, p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
     /* Where the written type fits what its place expects, it is not what
@@ -576,6 +578,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       ExplicitNonlabel |
       Label(_) |
       Parens(_) |
+      Splice(_) |
       Projector(_) |
       Rec(_) |
       Poly(_) |
@@ -857,6 +860,7 @@ let rec misfit_part =
     let within =
       switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
       | (Parens(inner), _)
+      | (Splice(inner), _)
       | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
         go(inner, ana)
       | (List(ann), List(ana)) => go(ann, ana)

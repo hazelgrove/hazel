@@ -107,7 +107,9 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
    segment it sends the editor to [on_syntax]. */
 let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
   let model =
-    LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
+    LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
+    |> Option.value_exn
+    |> fst;
   LivelitProj.M.view({
     model,
     info,

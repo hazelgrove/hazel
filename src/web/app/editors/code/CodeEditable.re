@@ -883,7 +883,7 @@ module View = {
           JsUtil.write_clipboard(
             DeepLink.url(
               ~slide=globals.slide_name,
-              ~sidebar=globals.settings.sidebar,
+              ~sidebar=globals.sidebar_state,
               ~span=deep_link_span(),
             ),
           ),
@@ -1138,8 +1138,11 @@ module View = {
      * expands a collapsed sidebar, but toggles the panel shut if it's
      * already the one showing, so skip it in that case. */
     let open_panel =
-      globals.settings.sidebar.show
-      && globals.settings.sidebar.panel == SidebarModel.Settings.Projectors
+      globals.sidebar_state.show
+      && SidebarModel.Settings.equal_panel(
+           globals.sidebar_state.panel,
+           Projectors,
+         )
         ? Effect.Ignore
         : globals.inject_global(Set(Sidebar(SwitchPanel(Projectors))));
     let projectors =

@@ -38,12 +38,13 @@ let edit_card = (~idx, z, update) => {
   let before_info = info(Id.Map.find_exn(parsed.projectors, id));
   let expected =
     CardProj.update(CardProj.SyntaxTerm.get(before_info), update);
-  let seg =
+  /* The branch's projectors commit a term (SetTerm), not a segment. */
+  let term =
     CardProj.SyntaxTerm.put(before_info, expected) |> Option.value_exn;
   let z =
     ProjectorPerform.go(
       parsed.term_data,
-      SetSyntax(idx, Card, seg),
+      SetTerm(idx, term, false),
       z,
       parsed.projector_list,
       [],

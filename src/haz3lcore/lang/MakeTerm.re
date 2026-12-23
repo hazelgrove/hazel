@@ -1413,6 +1413,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | Label(_)
       | TupLabel(_)
       | Parens(_)
+      | Splice(_)
       | Projector(_)
       | Ap(_)
       | Asc(_) =>

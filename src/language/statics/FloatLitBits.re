@@ -76,6 +76,9 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | ProofObject(e)
   | Test(e)
   | Parens(e)
+  | Splice(e)
+  | Quote(e)
+  | Unquote(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
   | ListLit(l)
@@ -93,6 +96,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | BinOp(_, e1, e2)
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
   | Let(p, e1, e2)
+  | Bind(p, e1, e2)
   | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
   | FixF(p, e, env) => opt(environment, exp(pat(acc, p), e), env)
@@ -149,6 +153,7 @@ and pat = (acc, p: TermBase.pat_t) =>
   | TupLabel(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => pat(acc, p)
   | Asc(p, t) => typ(pat(acc, p), t)
   }
@@ -162,6 +167,7 @@ and typ = (acc, t: TermBase.typ_t) =>
   | Label(_) => acc
   | List(t)
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => typ(acc, t)
   | Arrow(t1, t2)
   | TupLabel(t1, t2)
@@ -193,7 +199,8 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | MultiHole(l) => list(any, acc, l)
   | ModLet(p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
-  | ModExp(e) => exp(acc, e)
+  | ModExp(e)
+  | ModVal(_, e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
   }
 and sig_ = (acc, s: TermBase.sig_t) =>
@@ -203,6 +210,8 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | MultiHole(l) => list(any, acc, l)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
+  | SigTypeAbstract(tp) => tpat(acc, tp)
+  | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
   switch (mp.term) {
@@ -261,9 +270,17 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
       expand: _,
       update: _,
       view: _,
-      size: _,
+      shape: _,
+      user_def,
+      tparam: _,
+      vparam: _,
+      runtime: _,
     }) =>
-    typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
+    opt(
+      exp,
+      typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t),
+      user_def,
+    )
   };
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);

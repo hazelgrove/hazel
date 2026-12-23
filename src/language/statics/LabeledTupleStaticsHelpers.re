@@ -38,6 +38,10 @@ let exp_label_position = (label: Exp.t): label_position =>
   | LivelitName(_)
   | Var(_)
   | Let(_)
+  | Bind(_)
+  | Quote(_)
+  | Unquote(_)
+  | Splice(_)
   | Theorem(_)
   | ProofObject(_)
   | Forall(_)
@@ -83,6 +87,7 @@ let pat_label_position = (label: Pat.t): label_position =>
   | Tuple(_)
   | TupLabel(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_)
   | Ap(_)
   | Asc(_) => NotALabel

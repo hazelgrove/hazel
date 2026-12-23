@@ -277,6 +277,7 @@ let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
   | Label(_)
   | TupLabel(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_)
   | Rec(_)
   | Poly(_)

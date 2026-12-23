@@ -123,23 +123,31 @@ let panel = (): option(panel_request) =>
   };
 
 /* The settings a link asks for, over the ones that were stored. */
-let settings = (settings: Settings.Model.t): Settings.Model.t => {
-  let sidebar = settings.sidebar;
-  let (show, panel) =
-    switch (panel()) {
-    | None => (sidebar.show, sidebar.panel)
-    | Some(Closed) => (false, sidebar.panel)
-    | Some(Open(p)) => (true, p)
-    };
-  {
-    ...settings,
-    sidebar: {
-      ...sidebar,
-      show,
-      panel,
-    },
+/* Each mode remembers its own sidebar, and the mode a link lands in is not
+   known yet here, so the request applies to every mode's. */
+let settings = (settings: Settings.Model.t): Settings.Model.t =>
+  switch (panel()) {
+  | None => settings
+  | Some(request) => {
+      ...settings,
+      sidebar:
+        List.fold(EditorMode.all, ~init=settings.sidebar, ~f=(sidebar, mode) => {
+          let current = SidebarModel.Settings.current(~mode, sidebar);
+          let state: SidebarModel.Settings.panel_state =
+            switch (request) {
+            | Closed => {
+                ...current,
+                show: false,
+              }
+            | Open(panel) => {
+                panel,
+                show: true,
+              }
+            };
+          SidebarModel.Settings.set_current(~mode, state, sidebar);
+        }),
+    }
   };
-};
 
 /* --- The caret --- */
 
@@ -235,7 +243,7 @@ let point_key = (p: Point.t): string =>
 let url =
     (
       ~slide: option(string),
-      ~sidebar: Sidebar.t,
+      ~sidebar: SidebarModel.Settings.panel_state,
       ~span: option((Point.t, Point.t)),
     )
     : string => {

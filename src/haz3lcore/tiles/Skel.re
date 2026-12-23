@@ -103,6 +103,8 @@ module Stacks = {
     | Grout({ shape: Convex, _ } as g) => Grout.shapes(g)
     | Tile(t) => Tile.shapes(t)
     | Projector(pr) => ProjectorCore.shapes(pr)
+    | Splice(_) =>
+      Piece.shapes(p) |> OptUtil.get_or_raise(Input_contains_secondary)
     | Secondary(_) => raise(Input_contains_secondary)
     };
 

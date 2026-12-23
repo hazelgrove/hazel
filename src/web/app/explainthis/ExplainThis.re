@@ -522,14 +522,6 @@ let rec bypass_parens_pat = (pat: Pat.t) => {
   };
 };
 
-let rec bypass_parens_exp = (exp: Exp.t) => {
-  switch (exp.term) {
-  | Parens(e)
-  | Splice(e) => bypass_parens_exp(e)
-  | _ => exp
-  };
-};
-
 /* Representative id of the nth element of a tuple/list child sequence. */
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));

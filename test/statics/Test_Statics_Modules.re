@@ -346,7 +346,7 @@ let test_error_non_binder_holes_do_not_assume =
    destructuring patterns, so a problem is reported where it is. */
 let is_int_vs = (syn_cls, m: Language.Mark.t) =>
   switch (m) {
-  | ExpectationMismatch({ ana, syn }) =>
+  | ExpectationMismatch({ ana, syn, _ }) =>
     switch (Language.Typ.term_of(ana), Language.Typ.term_of(syn)) {
     | (Atom(Int), Atom(c)) => Poly.equal(c, syn_cls)
     | _ => false

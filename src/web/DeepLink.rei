@@ -28,7 +28,7 @@ let point_key: Util.Point.t => string;
 let url:
   (
     ~slide: option(string),
-    ~sidebar: Sidebar.t,
+    ~sidebar: SidebarModel.Settings.panel_state,
     ~span: option((Util.Point.t, Util.Point.t))
   ) =>
   string;

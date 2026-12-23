@@ -91,7 +91,10 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
         }),
         ...acc,
       ])
-    | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...rest] =>
+    | [
+        (Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as p,
+        ...rest,
+      ] =>
       go([p, ...acc], rest)
     };
   go([], seg);

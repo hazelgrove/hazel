@@ -472,10 +472,14 @@ let merge_or_noop = (~regrout: bool=true, z: t, ~root): t =>
         Some(lt.id)
       | (Some(Tile(_)), Some(Tile(_))) => None
       | (
-          None | Some(Grout(_) | Secondary(_) | Projector(_)),
-          None | Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)),
+          None | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
+          None |
+          Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
         )
-      | (Some(Tile(_)), None | Some(Grout(_) | Secondary(_) | Projector(_))) =>
+      | (
+          Some(Tile(_)),
+          None | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)),
+        ) =>
         None
       };
     /* We remove the left manually, and then replace the right */

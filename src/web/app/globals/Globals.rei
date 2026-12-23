@@ -65,6 +65,7 @@ module Model: {
     visible_rows: option(VisibleRows.t),
     apps: AppStore.t,
     slide_name: option(string),
+    sidebar_state: SidebarModel.Settings.panel_state,
     settings_filter: string,
     context_unfolded: list(string),
     context_menu: option((string, int, int)),
