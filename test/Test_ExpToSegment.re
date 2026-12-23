@@ -2429,6 +2429,25 @@ let gen_float: QCheck.Gen.t(float) =
 let float_text_tests = (
   "ExpToSegment.Floats",
   [
+    test_case(
+      "a float's spelling is kept only if it spells the same float",
+      `Quick,
+      () => {
+        let printed = (f: float, lexeme: string) =>
+          print_seg(
+            exp_to_segment({
+              term: Atom(Float(f)),
+              annotation: {
+                ...IdTagged.IdTag.fresh(),
+                lexeme: Some(lexeme),
+              },
+            }),
+          );
+        check(string, "-0.0 written 0.0", "-0.0", printed(-0.0, "0.0"));
+        check(string, "0.0 written -0.0", "0.0", printed(0.0, "-0.0"));
+        check(string, "the same float", "0.00", printed(0.0, "0.00"));
+      },
+    ),
     QCheck_alcotest.to_alcotest(
       QCheck.Test.make(
         ~name="a float in an expression prints as text that evaluates to it",

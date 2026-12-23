@@ -253,7 +253,9 @@ let atom_lexeme =
            )
       | Float(f) =>
         Token.is_float(l)
-        && Option.exists(float_of_string_opt(l), ~f=v => v == f)
+        && Option.exists(float_of_string_opt(l), ~f=v =>
+             FloatUtil.same(v, f)
+           )
       | _ => false
       };
     valid ? l : canonical;
