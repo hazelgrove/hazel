@@ -1003,6 +1003,16 @@ let restore = (s: session, name, state, ~is_edit) => {
     cell,
   };
   check_step(s, Restore, before);
+  /* Auto Probe's lines come back with a state from before it was turned off, and
+     go as they went then */
+  if (Haz3lcore.AutoProbe.equal(s.mode, Off)) {
+    take(
+      s,
+      Other,
+      "the next frame",
+      Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
+    );
+  };
 };
 
 let refresh = (s: session) =>
