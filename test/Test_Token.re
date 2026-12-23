@@ -48,6 +48,7 @@ let tests = (
             /* The word was read as its form: there is no label. */
             | (_, _) => None
             }
+          /* So it was, if this is no function of an ascribed pattern. */
           | _ => None
           };
         /* the label of the one-entry tuple (written=1) and of x.written */
@@ -79,6 +80,7 @@ let tests = (
               switch (annotated(written)) {
               | Some((Label(n3), Label(n4))) =>
                 String.equal(n3, name) && String.equal(n4, name)
+              /* Anything but two names is not the label written. */
               | _ => false
               }
             )
