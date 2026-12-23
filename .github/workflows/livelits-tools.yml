@@ -30,19 +30,19 @@ jobs:
           eval $(opam env)
           dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1 || true
           (cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling.txt 2>&1 || true
-          git stash -u || true
-          git checkout -q 6238a541e9 -- bench src
-          dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1 || true
-          (cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
-          git checkout -q HEAD -- bench src
+          git fetch -q --depth=1 origin mm-modules-ii-3 || true
+          git worktree add -q ../p3 FETCH_HEAD || true
+          (cd ../p3 && dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1; cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
           cat $RUNNER_TEMP/scaling.txt $RUNNER_TEMP/scaling_p3.txt
       - name: Reason 3.18 format patch
+        if: always()
         run: |
           eval $(opam env)
           git stash -u || true
           dune build @fmt --auto-promote --profile dev >/dev/null 2>&1 || true
           git diff > $RUNNER_TEMP/refmt.patch || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: patches
           path: |
