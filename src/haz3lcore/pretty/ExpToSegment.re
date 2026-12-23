@@ -743,9 +743,10 @@ let rec parenthesize =
   | UnOp(Bool(Not), e) =>
     UnOp(Bool(Not), parenthesize(e) |> paren_at(Precedence.not_)) |> rewrap
   | UnOp(Float(Minus), e) =>
-    /* Rewrite float negation as 0.0 -. e so that the segment round-trips
-       correctly through MakeTerm (which parses unary - as Int(Minus)) */
-    let zero = Exp.fresh(Atom(Float(0.0)));
+    /* Rewrite float negation as -0.0 -. e so that the segment round-trips
+       correctly through MakeTerm (which parses unary - as Int(Minus)). From
+       -0.0 and not 0.0: 0.0 -. 0.0 is 0.0, but -. 0.0 is -0.0 */
+    let zero = Exp.fresh(Atom(Float(-0.0)));
     BinOp(
       Float(Minus),
       parenthesize(zero) |> paren_assoc_at(Precedence.plus),

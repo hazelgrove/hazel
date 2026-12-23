@@ -517,10 +517,10 @@ let tests = (
       },
     ),
     test_case(
-      "Float negation produces 0.0 -. e",
+      "Float negation produces -0.0 -. e",
       `Quick,
       () => {
-        /* UnOp(Float(Minus), e) should be rewritten to 0.0 -. e
+        /* UnOp(Float(Minus), e) should be rewritten to -0.0 -. e
            so it round-trips through MakeTerm correctly (MakeTerm
            parses unary - as Int(Minus), breaking float evaluation) */
         let seg =
@@ -528,7 +528,7 @@ let tests = (
             IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
           );
         let serialized = print_seg(seg);
-        check(string, "Float negation text", "0.0 -. 3.14", serialized);
+        check(string, "Float negation text", "-0.0 -. 3.14", serialized);
         /* Verify round-trip: segment → term → segment preserves float minus */
         switch (MakeTerm.for_projection(seg)) {
         | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
@@ -2361,6 +2361,46 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
           Exp.float(f),
         ),
         f,
+      ),
+    ),
+    ("negated", (f, _) => (Exp.un_op(Float(Minus), Exp.float(f)), -. f)),
+    (
+      "negated twice",
+      (f, _) => (
+        Exp.un_op(Float(Minus), Exp.un_op(Float(Minus), Exp.float(f))),
+        f,
+      ),
+    ),
+    (
+      "a negated difference",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.bin_op(Float(Minus), Exp.float(f), Exp.float(g)),
+        ),
+        -. (f -. g),
+      ),
+    ),
+    (
+      "negated, then multiplied",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Times),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+          Exp.float(g),
+        ),
+        -. f *. g,
+      ),
+    ),
+    (
+      "a negation subtracted",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Minus),
+          Exp.float(g),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+        ),
+        g -. (-. f),
       ),
     ),
   ];
