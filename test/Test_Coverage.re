@@ -570,6 +570,7 @@ let has_witness = (name, src, expected: Pat.t) =>
       |> List.filter_map(~f=mark =>
            switch (mark) {
            | InexhaustiveMatch(_, _, witness) => Some(witness)
+           /* Only this mark has a witness, and no other is under test. */
            | _ => None
            }
          )

@@ -84,11 +84,13 @@ let outside_menhir_grammar = (exp: Exp.t): bool => {
   let is_ext = (t: Typ.t) =>
     switch (t.term) {
     | ProdExtension(_) => true
+    /* only this form is asked for */
     | _ => false
     };
   let is_ext_or_arrow = (t: Typ.t) =>
     switch (t.term) {
     | Arrow(_) => true
+    /* only the two forms are asked for */
     | _ => is_ext(t)
     };
   let f_typ = (continue, t: Typ.t) => {
@@ -111,6 +113,7 @@ let outside_menhir_grammar = (exp: Exp.t): bool => {
     };
   let bad_parameter = (p: Pat.t) =>
     switch (p.term) {
+    /* The outermost one is read. */
     | Asc(p, _) => has_ascription(p)
     | _ => has_ascription(p)
     };
@@ -118,6 +121,7 @@ let outside_menhir_grammar = (exp: Exp.t): bool => {
     switch (e.term) {
     | Fun(p, _, _, _)
     | FixF(p, _, _) when bad_parameter(p) => found := true
+    /* only the forms above are looked for */
     | _ => ()
     };
     continue(e);

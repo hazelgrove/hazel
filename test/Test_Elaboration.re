@@ -650,6 +650,7 @@ module PlainTests = {
         ~f=source =>
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, { term: FixF(_), _ }, _) => ()
+        /* a recursive let elaborates to this: any other term is a failure */
         | _ => fail("expected a let of a fixpoint: " ++ source)
         }
       )
@@ -668,6 +669,7 @@ module PlainTests = {
         switch (dhexp_of_uexp(parse_exp(source)).term) {
         | Let(_, def, _) =>
           alco_check(source, Exp.empty_hole(), DHExp.strip_ascriptions(def))
+        /* a let elaborates to a let: any other term is a failure */
         | _ => fail("expected an elaborated let: " ++ source)
         }
       )
@@ -694,6 +696,7 @@ module PlainTests = {
           switch (dhexp_of_uexp(parse_exp(source)).term) {
           | Let(_, def, _) =>
             alco_check(source, expected, DHExp.strip_ascriptions(def))
+          /* as above */
           | _ => fail("expected an elaborated let: " ++ source)
           }
         );

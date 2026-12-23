@@ -698,28 +698,35 @@ let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
    the ones a dot asks for. */
 let gen_label = gen_ident;
 
-/* A tuple's entries of the given sizes: labeled, without a label, or written
-   with `_ =`. `inject` makes an entry of a label and its value. */
+/* What is written where an entry's label goes, if anything is */
+type entry_label =
+  | EntryName(string)
+  | EntryNonLabel
+  | EntryLabelHole;
+
+/* A tuple's entries of the given sizes, half of them with something written
+   for a label, of which `entry` makes an entry */
 let gen_curated_entries =
     (
       ~minimal_idents: bool,
-      ~labeled: (string, 'a) => 'a,
-      ~unlabeled: 'a => 'a,
+      ~entry: (entry_label, 'a) => 'a,
       gen: int => QCheck.Gen.t('a),
       sizes: array(int),
     )
     : QCheck.Gen.t(list('a)) => {
   open QCheck.Gen;
-  let with_label = n =>
+  let entry_label =
     oneof_weighted([
-      (3, map2(labeled, gen_label(~minimal_idents), gen(n - 1))),
-      (1, map(unlabeled, gen(n - 1))),
+      (6, map(l => EntryName(l), gen_label(~minimal_idents))),
+      (2, pure(EntryNonLabel)),
+      (1, pure(EntryLabelHole)),
     ]);
+  let with_label = n => map2(entry, entry_label, gen(n - 1));
   /* The value of a single entry without a label is no tuple. */
-  let entry = n =>
+  let gen_entry = n =>
     Array.length(sizes) == 1
-      ? with_label(n) : oneof_weighted([(1, with_label(n)), (1, gen(n))]);
-  map(Array.to_list, flatten_array(Array.map(~f=entry, sizes)));
+      ? with_label(n) : oneof([with_label(n), gen(n)]);
+  map(Array.to_list, flatten_array(Array.map(~f=gen_entry, sizes)));
 };
 
 /* The builtins that take a tuple and labels */
@@ -776,8 +783,13 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             let+ entries =
               gen_curated_entries(
                 ~minimal_idents,
-                ~labeled=(l, e) => TupLabel(Label(l), e),
-                ~unlabeled=e => TupLabel(ExplicitNonlabel, e),
+                ~entry=
+                  (label, e) =>
+                    switch (label) {
+                    | EntryName(l) => TupLabel(Label(l), e)
+                    | EntryNonLabel => TupLabel(ExplicitNonlabel, e)
+                    | EntryLabelHole => TupLabel(EmptyHole, e)
+                    },
                 self,
                 sizes,
               );
@@ -974,8 +986,14 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let+ entries =
                 gen_curated_entries(
                   ~minimal_idents,
-                  ~labeled=(l, t) => TupLabelType(LabelType(l), t),
-                  ~unlabeled=t => TupLabelType(ExplicitNonlabelType, t),
+                  ~entry=
+                    (label, t) =>
+                      switch (label) {
+                      | EntryName(l) => TupLabelType(LabelType(l), t)
+                      | EntryNonLabel => TupLabelType(ExplicitNonlabelType, t)
+                      | EntryLabelHole =>
+                        TupLabelType(UnknownType(EmptyHole), t)
+                      },
                   self,
                   sizes,
                 );
@@ -1091,8 +1109,13 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
               let+ entries =
                 gen_curated_entries(
                   ~minimal_idents,
-                  ~labeled=(l, p) => TupLabelPat(LabelPat(l), p),
-                  ~unlabeled=p => TupLabelPat(ExplicitNonlabelPat, p),
+                  ~entry=
+                    (label, p) =>
+                      switch (label) {
+                      | EntryName(l) => TupLabelPat(LabelPat(l), p)
+                      | EntryNonLabel => TupLabelPat(ExplicitNonlabelPat, p)
+                      | EntryLabelHole => TupLabelPat(EmptyHolePat, p)
+                      },
                   self,
                   sizes,
                 );

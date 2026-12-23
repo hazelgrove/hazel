@@ -99,6 +99,9 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_)
+  | LabelLit(_)
+  | DrvQuote(_)
+  | ProofObject(_)
   | DeferredAp(_) => true
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _)
@@ -112,14 +115,11 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | DynamicErrorHole(_)
   | Deferral(_)
   | Undefined
-  | DrvQuote(_)
-  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)

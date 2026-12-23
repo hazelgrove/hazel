@@ -51,10 +51,10 @@ let analyze_tuple_argument = (module S: ExpressionStatics, ~ctx, m, tup) => {
     ~error_override=BuiltinError(ArgumentMustBeTuple),
     ~extract_entries=
       typ =>
-        switch (typ.term) {
-        | Prod(entries) => Success(entries)
-        | Unknown(_) => Unknown
-        | _ => Failure
+        switch (Typ.tuple_type(typ)) {
+        | Entries(entries) => Success(entries)
+        | MayBeTuple => Unknown
+        | NoTuple => Failure
         },
     m,
     tup,
@@ -76,7 +76,21 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
           | NoTuple => Failure
           }
         | Unknown(_) => Unknown
-        | _ => Failure
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_) => Failure
         },
     m,
     table,
@@ -155,7 +169,7 @@ let analyze_label_to_info_map =
        shows Label(name) rather than Unknown(Internal). */
     let m = set_marks_exp(m, label, []);
     (Some(name), patch_syn_tys_exp(m, label, Label(name) |> Typ.temp));
-  /* any other form is a hole or malformed */
+  /* is_malformed_label lists the other forms, so it decides a new one too. */
   | _ => (
       None,
       is_malformed_label(label)
@@ -699,8 +713,8 @@ let to_lvs_statics =
   let arg_ty = refined_by_ana(arg_info);
   let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-  switch (MatchedTyp.head(ctx, arg_ty).term) {
-  | Prod(entries) =>
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+  | Entries(entries) =>
     let entries =
       Util.OptUtil.traverse(Typ.match_tup_optional_label, entries);
     switch (entries) {
@@ -727,15 +741,15 @@ let to_lvs_statics =
         ~marks=[],
         m,
       );
-    | _ =>
+    | None =>
       add(
         ~elab_syn_ty=ty_out,
         ~marks=[BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))],
         m,
       )
     };
-  | Unknown(_) => add(~elab_syn_ty=ty_out, ~marks=[], m)
-  | _ =>
+  | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
+  | NoTuple =>
     add(
       ~elab_syn_ty=ty_out,
       ~marks=[BuiltinError(ToLvsMissingLabelsOnTuple(ty_out))],
@@ -760,13 +774,13 @@ let omit_all_labels_statics =
     let arg_ty = refined_by_ana(arg_info);
     let add = add_builtin_ap((module S), ~annotation, ~fn_info, ~arg_info);
 
-    switch (MatchedTyp.head(ctx, arg_ty).term) {
-    | Prod(entries) =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
+    | Entries(entries) =>
       let entries = List.map(~f=TupleEntry.value, entries);
 
       add(~elab_syn_ty=Typ.to_product(entries), ~marks=[], m);
-    | Unknown(_) => add(~elab_syn_ty=ty_out, ~marks=[], m)
-    | _ =>
+    | MayBeTuple => add(~elab_syn_ty=ty_out, ~marks=[], m)
+    | NoTuple =>
       add(
         ~elab_syn_ty=unknown,
         ~marks=[BuiltinError(ArgumentMustBeTuple)],

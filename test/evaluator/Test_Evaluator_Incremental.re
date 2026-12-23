@@ -1119,8 +1119,10 @@ let test_tuple_elab_gives_distinct_tuplabel_ids = () => {
          ascription that says it does not fit the pattern. */
       switch (Exp.strip_wrappers(rhs).term) {
       | Tuple(elts) => elts
+      /* a tuple elaborates to a tuple: any other term is a failure */
       | _ => fail("expected the definition to be a tuple")
       }
+    /* and a let to a let */
     | _ => fail("expected an elaborated let")
     };
   let ids =

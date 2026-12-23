@@ -1630,6 +1630,8 @@ module MalformedLabels = {
   let is_stuck = program =>
     switch (parse_and_evaluate(program).term) {
     | Ap(_) => true
+    /* A stuck call is still a call. Any other term is something the builtin
+       returned. */
     | _ => false
     };
   let tests =
