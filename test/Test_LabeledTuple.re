@@ -381,19 +381,26 @@ let tests = (
       "Independent label sets with some overlap",
       ["a", "b", "", "c", ""],
       ["d", "c", "e", "b", ""],
-      [5, 4, 1, 2, 3],
+      [1, 4, 3, 2, 5],
     ),
     test_arrange(
       "A label's place goes to an entry without a label, not another one's",
-      ["a", ""],
+      ["a", any],
       ["b", ""],
       [2, 1],
     ),
     test_arrange(
       "A place without a label leaves the entries the labels need",
-      ["", "a"],
+      [any, "a"],
       ["", "b"],
       [2, 1],
+    ),
+    /* 2782/F127: a mistyped label, which has no place of its own */
+    test_arrange(
+      "A label that fits nowhere moves no other entry",
+      ["a", ""],
+      ["b", ""],
+      [1, 2],
     ),
     test_arrange(
       "Entries without labels keep their order around labels",

@@ -431,6 +431,8 @@ let programs = [
   "type Id(a) = a in let x : Id(Option(Int)) = Some(1) in x",
   "type Foo(a) = + A(a) in let x : Foo(Bool) = None in x",
   "let f = fun o -> case o | Some(n) => n | None => 0 end in f(Some(5))",
+  /* The function is cast to the order the arguments are written in. */
+  "let f = fun (a=x : Int, b=y : Int) -> x - y in f(b=_, a=_)(10, 3)",
 ];
 
 /* Fixes whose binder fits what is expected, leaves it open, or conflicts
@@ -507,11 +509,13 @@ let tests = (
         "Unexpected label c; expecting label b",
       ],
     ),
-    /* The unlabeled entry is b (2782/F79) */
     marked_with(
-      "A label is not missing if an unlabeled entry has it",
+      "So does one with a mistyped label",
       "(a=1, 2) : (b=Int, Int)",
-      ["Unexpected label a; expecting label b"],
+      [
+        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
+      ],
     ),
     marked_once(
       "A function body that fails the return type is marked, not the function",

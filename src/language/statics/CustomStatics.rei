@@ -14,6 +14,7 @@ let custom_statics_deferred_ap:
   (
     ~annotation: IdTagged.IdTag.t,
     ~ctx: Ctx.t,
+    ~ana: Typ.t,
     ~fn_info: Info.exp,
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),

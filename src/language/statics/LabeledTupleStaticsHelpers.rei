@@ -24,6 +24,9 @@ let check_label:
   list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+/* Whether [ana] is a product that says of some entry which label it has, or with
+   `_` that it has none */
+let asks_for_labels: (Ctx.t, Typ.t) => bool;
 /* The labels a tuple with these entries, analyzed against [ana], may have, if
    they are known; None when an open entry of [ana] may take them, or [ana] is
    not a product. A single entry may have none where no tuple is expected. */
@@ -42,6 +45,26 @@ let sole_labeled_field:
    a tuple type whose only field is of type `field`, rather than being that
    field's value with its label left out */
 let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
+/* The entries of a tuple literal; None for any other expression, also for one in
+   parentheses */
+let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
+/* The branches of an if or a case, the end of a let, and any other part of an
+   expression that gives its value and is of its type */
+let value_positions: Exp.t => list(Exp.t);
+/* The entries of a tuple literal with labels of its own, also in parentheses.
+   Where a tuple of one label is expected, it is not put into one, as any other
+   expression may be. */
+let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
+/* The same for a tuple pattern with labels of its own */
+let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
+/* Whether an expression is such a literal, or has one in a value position */
+let gives_labeled_literal: Exp.t => bool;
+/* The labels that are missing around such a literal for it to be of a type,
+   outermost first, and the type expected within them. None if its own labels are
+   wrong instead. */
+let labels_missing_around:
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
+  option((list(LabeledTuple.label), Typ.t));
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 /* Whether the labels a tuple repeats, marked themselves, already say why it
@@ -49,10 +72,47 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
-/* The type of the arguments a partial application still takes, given the fields
-   its function takes and, for each, the argument or a deferral */
-let type_of_arguments_left:
-  (list(TupleEntry.t(Typ.t)), list(TupleEntry.t(Exp.t))) => Typ.t;
+type partial_application = {
+  /* The arguments and deferrals, each with the field of the function it goes
+     to: in the order written if all have names, and else in the function's.
+     They have the labels they are inferred to have, but for what `left` says. */
+  placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
+  /* The type of the rest: the deferrals in the order written, each with its
+     parameter's name. f(c=_, 2, _) of (a=Int, b=Int, c=Int) takes
+     (c=Int, b=Int). */
+  left: Typ.t,
+  /* Whether it is a tuple of one label */
+  is_labeled_alone: bool,
+  /* Whether `left` cannot say where its entries go, so that the application is
+     wrong: f(_=_, _, _, 5) of (a=Int, b=Int, Int, c=Int) has the first of them
+     go to the third parameter. */
+  is_out_of_order: bool,
+};
+/* The partial application of a function with these fields, where `ana` is
+   expected. The rest has no labels where a function of arguments without labels
+   is expected, unless they are needed to say where the arguments go. Nor have
+   several deferrals without a label where one in the rest could move an argument
+   given before, as c would move 2 from b to a in f(_, 2, _)(c=1, 3). */
+let partial_application:
+  (
+    Ctx.t,
+    ~ana: Typ.t,
+    list(TupleEntry.t(Typ.t)),
+    list(TupleEntry.t(Exp.t))
+  ) =>
+  partial_application;
+/* Its elaboration, given those of the function and of the placed arguments */
+let elab_partial_application:
+  (
+    Ctx.t,
+    ~ana: Typ.t,
+    ~annotation: IdTagged.IdTag.t,
+    ~ty_out: Typ.t,
+    partial_application,
+    Exp.t,
+    list(TupleEntry.t(Exp.t))
+  ) =>
+  Exp.t;
 /* Match a tuple's entries with the tuple type it is expected to be: the
    entries as matched, with the labels they are inferred to have; their
    expected types; and whether the labels check_label marks are all that is

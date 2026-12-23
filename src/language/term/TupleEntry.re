@@ -55,6 +55,9 @@ let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
 let term_claim = (entry: t('e)): claim =>
   claim(~unwritten=_ => Open, entry);
 
+let value_claim = (entry: t('e)): claim =>
+  claim(~unwritten=_ => Closed, entry);
+
 /* The provenance of an unlabeled product entry's type if it is unknown,
    seen through projectors. Parentheses are not seen through: a
    parenthesized unknown is the type of an unlabeled entry, and takes no
@@ -342,27 +345,14 @@ let arrange =
   };
   let count = (claims, f) =>
     List.count(claims, ~f=c => Poly.equal(freedom(c), f));
-  let counts = claims => {
-    let counted = List.map(freedoms, ~f=f => (f, count(claims, f)));
-    f => List.Assoc.find_exn(counted, f, ~equal=Poly.equal);
-  };
   let one_less = (n, f) =>
     List.map(n, ~f=((f', k)) => (f', Poly.equal(f, f') ? k - 1 : k));
   /* Fills the places in order, each with the first entry of those that leave
      the fewest entries unplaced. Entries of one freedom are alike for this,
-     so there is a queue of them, with its length, for each. If the names cannot
-     all be placed, they are what is wrong: of two orders as good, their entries
-     go where an entry without a label would. */
+     so there is a queue of them, with its length, for each. Of two orders as
+     good it is the one written: a label that is not the place's is one error,
+     where it is. */
   let fill = (places, entries) => {
-    let names_fit =
-      unplaced(counts(places), counts(List.map(entries, ~f=fst))) == 0;
-    let without_name = claim =>
-      Option.is_some(claimed_name(claim)) ? Closed : claim;
-    let without_names = n =>
-      fun
-      | OneName => 0
-      | NoName => n(NoName) + n(OneName)
-      | (AnyLabel | AnyLabelYet) as f => n(f);
     let of_ = (n, f) => List.Assoc.find_exn(n, f, ~equal=Poly.equal);
     let rec go = (places, n_places, queues, acc) =>
       switch (places) {
@@ -375,13 +365,10 @@ let arrange =
             List.hd(q)
             |> Option.map(~f=((i, claim, e)) => {
                  let left = of_(one_less(n_entries, f));
-                 let cost = (claim, left) =>
+                 let cost =
                    (may_line_up(place, claim) ? 0 : 1)
                    + unplaced(of_(n_places), left);
-                 let tie =
-                   names_fit
-                     ? 0 : cost(without_name(claim), without_names(left));
-                 ([cost(claim, left), tie, i], f, e);
+                 ([cost, i], f, e);
                })
           );
         switch (
@@ -512,43 +499,17 @@ let in_order_of_names =
   };
 };
 
-/* Two finished values: an entry without a written label has none */
-let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) => {
-  let closed = entry => claim(~unwritten=_ => Closed, entry);
-  switch (line_up(closed(e1), closed(e2))) {
+let labels_agree = (e1: t('e1), e2: t('e2)): option(bool) =>
+  switch (line_up(value_claim(e1), value_claim(e2))) {
   | Agree(_) => Some(true)
   | Differ => Some(false)
   | NotKnownYet(_) => None
   };
-};
 
 let with_slot = (slot: slot, v: 'e): t('e) =>
   switch (slot) {
   | Some((eq, l)) => Labeled(eq, l, v)
   | None => Unlabeled(v)
-  };
-
-let take_label = (slot: slot, entry: t('e)): t('e) =>
-  switch (entry, slot) {
-  | (Unlabeled(_), Some((_, { term: ExplicitNonlabel, _ }))) => entry
-  | (Unlabeled(v), Some((_, l))) =>
-    let fresh: Label.t =
-      switch (l.term) {
-      | Label(_)
-      | ExplicitNonlabel
-      | EmptyHole
-      | Invalid(_) => {
-          term: l.term,
-          annotation: {
-            ...IdTagged.IdTag.fresh(),
-            lexeme: l.annotation.lexeme,
-          },
-        }
-      | MultiHole(_) => IdTagged.fresh(EmptyHole: TermBase.label_term)
-      };
-    Labeled(IdTagged.IdTag.fresh(), fresh, v);
-  | (Unlabeled(_), None)
-  | (Labeled(_), _) => entry
   };
 
 let inferred_label = (name, entry: t('e)): option(LabeledTuple.label) =>

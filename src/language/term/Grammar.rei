@@ -6,6 +6,9 @@ type projector_data = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type deferral_position_t =
   | InAp
+  /* Only in elaborations: the one argument left by a partial application, which
+     comes in a tuple with its label */
+  | InApLabeled
   | OutsideAp;
 type any_t('a) =
   | Exp(exp_t('a))

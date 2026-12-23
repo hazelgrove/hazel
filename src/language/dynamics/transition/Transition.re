@@ -930,45 +930,62 @@ module Transition = (EV: EV_MODE) => {
         | DeferredAp(d3, d4s) =>
           let is_deferral = entry =>
             Exp.is_deferral(TupleEntry.value(entry));
-          let n_args = List.length(List.filter(~f=is_deferral, d4s));
+          let deferrals = List.filter(~f=is_deferral, d4s);
           let-unboxed args =
-            if (n_args == 1) {
-              Matches([Grammar.Unlabeled(d2')]);
-            } else {
-              Unboxing.unbox(TupleEntriesN(n_args), d2');
+            switch (deferrals) {
+            | [entry] when !Exp.is_labeled_deferral(TupleEntry.value(entry)) =>
+              Unboxing.Matches([Grammar.Unlabeled(d2')])
+            | []
+            | [_, ..._] =>
+              Unboxing.unbox(TupleEntriesN(List.length(deferrals)), d2')
             };
-          /* A deferral takes the next argument; a labeled deferral keeps
-             its own label */
+          /* A deferral takes the next argument, as it is written. One without a
+             label takes that of the deferral, if it has one. */
           let rec fill = (deferred, args) =>
             switch (deferred, args) {
             | ([], _) => []
+            | (
+                [Grammar.Labeled(_) as entry, ...deferred],
+                [Grammar.Unlabeled(arg), ...args],
+              )
+                when is_deferral(entry) => [
+                TupleEntry.map(_ => arg, entry),
+                ...fill(deferred, args),
+              ]
             | ([entry, ...deferred], [arg, ...args])
-                when is_deferral(entry) =>
-              let filled =
-                switch (entry) {
-                /* A `_` said that the argument has no label. In the call it
-                   would keep the parameter from giving it one. */
-                | Grammar.Unlabeled(_) =>
-                  switch (TupleEntry.label_status(arg)) {
-                  | NoLabel => Grammar.Unlabeled(TupleEntry.value(arg))
-                  | Named(_)
-                  | UnknownLabel => arg
-                  }
-                | Labeled(_) =>
-                  TupleEntry.map(_ => TupleEntry.value(arg), entry)
-                };
-              [filled, ...fill(deferred, args)];
+                when is_deferral(entry) => [
+                arg,
+                ...fill(deferred, args),
+              ]
             | ([entry, ...deferred], _) => [entry, ...fill(deferred, args)]
             };
-          /* A deferral's arguments are unlabeled, as statics types them; a
-             labeled argument fills no deferral */
-          let unlabeled = arg =>
+          /* They stay in place if their labels fit the deferrals', and else go
+             to those that have them. A `_` is for the function to refuse. */
+          let claim = arg =>
             switch (TupleEntry.label_status(arg)) {
-            | NoLabel => true
+            | NoLabel => TupleEntry.Open
             | Named(_)
-            | UnknownLabel => false
+            | UnknownLabel => TupleEntry.term_claim(arg)
             };
-          if (List.for_all(~f=unlabeled, args)) {
+          let fits = args =>
+            switch (
+              TupleEntry.line_up_all(
+                List.map(deferrals, ~f=TupleEntry.term_claim),
+                List.map(args, ~f=claim),
+              )
+            ) {
+            | Fit(_) => true
+            | MayFit(_)
+            | Misfit => false
+            };
+          let args =
+            TupleEntry.arrange(
+              ~place=TupleEntry.term_claim,
+              ~entry=claim,
+              deferrals,
+              args,
+            );
+          if (fits(args)) {
             let new_args = fill(d4s, args);
             Step({
               expr:

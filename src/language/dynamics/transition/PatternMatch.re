@@ -60,7 +60,7 @@ let match_pattern =
     let line_up = entries =>
       TupleEntry.line_up_all(
         List.map(ps, ~f=TupleEntry.term_claim),
-        List.map(entries, ~f=TupleEntry.term_claim),
+        List.map(entries, ~f=TupleEntry.value_claim),
       );
     let in_place = entries =>
       List.map2_exn(ps, entries, ~f=(p, entry) =>
@@ -72,7 +72,7 @@ let match_pattern =
     let by_name =
       TupleEntry.in_order_of_names(
         ~place=TupleEntry.term_claim,
-        ~entry=TupleEntry.term_claim,
+        ~entry=TupleEntry.value_claim,
         ps,
         entries,
       );
@@ -89,7 +89,7 @@ let match_pattern =
         line_up(
           TupleEntry.arrange(
             ~place=TupleEntry.term_claim,
-            ~entry=TupleEntry.term_claim,
+            ~entry=TupleEntry.value_claim,
             ps,
             entries,
           ),
@@ -98,13 +98,15 @@ let match_pattern =
       | Fit(_)
       | MayFit(_) => IndetMatch
       | Misfit =>
-        switch (List.map(ps, ~f=TupleEntry.known_label_name), entries) {
-        /* (b=3) may be the value of the entry a: where the type is known to
-           be (a=(b=Int)) it has been put into it, and where it is (b=Int) it
-           has not. Both types make the unknown one more precise, so neither
-           answer is right for it, and the match waits, as for a value that is
-           no tuple. */
-        | ([Some(_)], [_]) => IndetMatch
+        switch (ps, entries) {
+        /* (_=3) is written without a label, so it may be the value of the
+           entry a, which the type would say: the match waits, as for a value
+           that is no tuple. (b=3) has its label, which is not a. */
+        | ([p], [entry])
+            when
+              Option.is_some(TupleEntry.known_label_name(p))
+              && Option.is_some(TupleEntry.unlabeled_value(entry)) =>
+          IndetMatch
         | (_, _) => DoesNotMatch
         }
       }

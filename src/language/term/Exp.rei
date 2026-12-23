@@ -74,6 +74,8 @@ let is_fun: t => bool;
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
+/* Whether it takes its argument in a tuple with its label */
+let is_labeled_deferral: t => bool;
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;

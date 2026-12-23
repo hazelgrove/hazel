@@ -46,7 +46,9 @@ let tests = (
       )
     }),
     /* Rows: what the pattern's entry writes; columns: the value's. The
-       same rule as for casts (TupleEntry.line_up). */
+       same rule as for casts (TupleEntry.line_up). A single value without a
+       label may be the entry's value, so a label waits for its type; one of
+       several has no label (2782/F108). */
     test_case(
       "A match follows the labels of both entries",
       `Quick,
@@ -86,10 +88,10 @@ let tests = (
         List.iter(
           [
             ("", ["yes", "yes", "yes", "yes", "yes"]),
-            ("a", ["yes", "yes", "unknown", "unknown", "unknown"]),
-            ("b", ["yes", "unknown", "yes", "unknown", "unknown"]),
+            ("a", ["unknown", "yes", "no", "unknown", "unknown"]),
+            ("b", ["unknown", "no", "yes", "unknown", "unknown"]),
             ("_", ["yes", "no", "no", "yes", "unknown"]),
-            ("?", ["yes", "unknown", "unknown", "unknown", "unknown"]),
+            ("?", ["unknown", "unknown", "unknown", "unknown", "unknown"]),
           ],
           ~f=((p, expected)) =>
           check(
@@ -150,7 +152,10 @@ let tests = (
             (["a", "b"], ["b", "a"], "yes"),
             (["a", "b", ""], ["b", "a", ""], "unknown"),
             (["a", "a"], ["a", "b"], "no"),
-            (["a", ""], ["b", ""], "unknown"),
+            (["a", ""], ["b", ""], "no"),
+            (["a", "b"], ["", ""], "no"),
+            (["a", "b"], ["a", ""], "no"),
+            (["", ""], ["", ""], "yes"),
             (["a", "b"], ["", "c"], "no"),
             (["a", "b"], ["c", "d"], "no"),
             (["a", "b"], ["a", "c"], "no"),

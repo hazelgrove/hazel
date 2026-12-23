@@ -114,6 +114,19 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
+let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  | Entries(entries) =>
+    List.exists(entries, ~f=entry =>
+      switch (entry) {
+      | Labeled(_) => !TupleEntry.label_unknown(entry)
+      | Unlabeled(_) => false
+      }
+    )
+  | MayBeTuple
+  | NoTuple => false
+  };
+
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
 let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
@@ -199,6 +212,199 @@ let sole_labeled_field =
 let mislabels_sole_field =
     (ctx: Ctx.t, ~field: Typ.t, entry: TupleEntry.t(Typ.t)): bool =>
   Option.is_some(Typ.match_tup_label(entry)) && is_no_tuple(ctx, field);
+
+/* The parts of `e` that give its value, and so are expected to be of the type
+   that `e` is: the branches of an if or a case, the end of a let. */
+let value_positions = (e: Exp.t): list(Exp.t) =>
+  switch (e.term) {
+  | If(_, e1, e2) => [e1, e2]
+  | Match(_, rules) => List.map(~f=snd, rules)
+  | Parens(e)
+  | Projector(_, e)
+  | Let(_, _, e)
+  | Theorem(_, _, e)
+  | TyAlias(_, _, e)
+  | Use(_, e)
+  | Seq(_, e)
+  | Filter(_, e)
+  | ModuleExp(_, _, e) => [e]
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => []
+  };
+
+/* The entries of a tuple literal */
+let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
+  switch (e.term) {
+  | Tuple(entries) => Some(entries)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_)
+  | Parens(_)
+  | Projector(_) => None
+  };
+
+/* The entries of `e` if it is a tuple literal with labels of its own. Where a
+   tuple type of one label is expected, such a literal must have that label. Any
+   other expression whose value is not of the type is put into the tuple
+   instead, whatever labels its value has:
+
+     let y : (c=(a=Int, b=Int)) = (a=1, b=2) in y                    error
+     let x = (a=1, b=2) in let y : (c=(a=Int, b=Int)) = x in y       (c=x)
+
+   Labels are inferred for literals where a type is expected. This is not stable
+   under giving the value a name, as constructor inference for sum types is not
+   either.
+
+   An entry has a label of its own only if it has a name: `(1, 2)` has none, and
+   neither has `(_=1)`, whose `_` says so. A label that is still a hole may yet
+   be filled with `_`. */
+let has_own_label = (entries: list(TupleEntry.t('e))): bool =>
+  List.exists(entries, ~f=entry =>
+    Option.is_some(TupleEntry.known_label_name(entry))
+  );
+let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
+  literal_entries(Exp.strip_wrappers(e)) |> Option.filter(~f=has_own_label);
+
+/* The same for patterns: `(b=x)` is not for a type (a=(b=Int)), and `x` and
+   `(x, y)` are put into a tuple of one label. A pattern that repeats a label is
+   wrong by itself. */
+let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Tuple(entries) =>
+    Option.some_if(
+      has_own_label(entries)
+      && count_distinct(entries) == List.length(entries),
+      entries,
+    )
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_)
+  | LabelLit(_)
+  | Asc(_) => None
+  };
+
+/* A literal in a branch is as much written where the type is expected as one
+   that is the whole expression. */
+let rec gives_labeled_literal = (e: Exp.t): bool =>
+  Option.is_some(labeled_literal(e))
+  || List.exists(value_positions(e), ~f=gives_labeled_literal);
+
+/* The labels that are missing around a literal with these entries for it to be
+   of type `ana`, outermost first, and the type expected within them: `c` and `d`
+   for (a=1, b=2) where (c=(d=(a=Int, b=Int))) is expected. No labels if the
+   literal is to be read against `ana` itself. None if labels around it would not
+   help: where no tuple is expected within them, or none with the label of the
+   literal's one entry. In (b=(x=1, y=2)) for (a=(x=Int, y=Int)), b is written
+   for a. */
+let rec labels_missing_around =
+        (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
+        : option((list(LabeledTuple.label), Typ.t)) => {
+  let is_only_entry_for = field =>
+    switch (entries) {
+    | [entry] =>
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.term_claim(entry),
+      )
+    | []
+    | [_, _, ..._] => false
+    };
+  switch (sole_labeled_field(ctx, ana)) {
+  | Some((field, _, _)) when is_only_entry_for(field) => Some(([], ana))
+  | Some((_, label, ty)) =>
+    labels_missing_around(ctx, ty, entries)
+    |> Option.map(~f=((labels, ty)) => ([label, ...labels], ty))
+  | None =>
+    let may_be_read =
+      switch (Typ.tuple_type(MatchedTyp.head(ctx, ana)), entries) {
+      | (NoTuple, _) => false
+      | (MayBeTuple, _) => true
+      | (Entries(fields), [_]) => List.exists(fields, ~f=is_only_entry_for)
+      | (Entries(_), [] | [_, _, ..._]) => true
+      };
+    may_be_read ? Some(([], ana)) : None;
+  };
+};
 
 /* The labels a tuple with these entries, analyzed against [ana], may have,
    if they are known. An open entry of [ana] may take a label [ana] lacks:
@@ -345,25 +551,196 @@ let repeats_explain_misfit =
     }
   );
 
-/* The type of the arguments a partial application still takes: of the `fields`
-   its function takes, those whose argument in `args` is deferred. The
-   evaluator takes them by position, so none of them takes a label, also where
-   its type is `?`. A single one is a value by itself. */
-let type_of_arguments_left =
-    (fields: list(TupleEntry.t(Typ.t)), args: list(TupleEntry.t(Exp.t)))
-    : Typ.t => {
-  let left =
-    List.zip_exn(fields, args)
-    |> List.filter(~f=((_, arg)) =>
-         Exp.is_deferral(TupleEntry.value(arg))
-       )
-    |> List.map(~f=((field, _)) => TupleEntry.value(field));
-  switch (left) {
-  | [ty] => ty
-  | []
-  | [_, _, ..._] =>
-    Prod(List.map(left, ~f=ty => Typ.closed_if(true, Unlabeled(ty))))
-    |> Typ.temp
+type partial_application = {
+  placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
+  left: Typ.t,
+  is_labeled_alone: bool,
+  is_out_of_order: bool,
+};
+
+let expected_input = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
+  MatchedTyp.arrow_tolerant(ctx, ana) |> fst |> MatchedTyp.head(ctx);
+
+/* Whether a function's arguments of the type have no labels. An open entry may
+   have one, and says nothing if they are all open. */
+let is_without_labels = (input: Typ.t): bool =>
+  switch (Typ.tuple_type(input)) {
+  | NoTuple => true
+  | MayBeTuple => false
+  | Entries(entries) =>
+    List.for_all(entries, ~f=entry =>
+      switch (TupleEntry.label_status(entry)) {
+      | NoLabel => true
+      | Named(_)
+      | UnknownLabel => false
+      }
+    )
+    && !List.for_all(entries, ~f=Typ.is_open_entry)
+  };
+
+let partial_application =
+    (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      fields: list(TupleEntry.t(Typ.t)),
+      written: list(TupleEntry.t(Exp.t)),
+    )
+    : partial_application => {
+  /* The arguments in the order of the fields, with the labels they are inferred
+     to have, and in each its index and the argument as written */
+  let by_field =
+    List.mapi(written, ~f=(i, arg) => TupleEntry.map(_ => (i, arg), arg))
+    |> Typ.align_entries(fields)
+    |> List.zip_exn(fields);
+  let index = ((_, placed)) => fst(TupleEntry.value(placed));
+  let as_written = ((_, placed)) => snd(TupleEntry.value(placed));
+  let is_left = x => Exp.is_deferral(TupleEntry.value(as_written(x)));
+  let in_order_written =
+    List.sort(by_field, ~compare=(x, y) =>
+      Int.compare(index(x), index(y))
+    );
+  let left = List.filter(in_order_written, ~f=is_left);
+  /* The function puts them in its own order if their names say it. */
+  let has_order_of_names =
+    TupleEntry.in_order_of_names(
+      ~place=Typ.label_claim,
+      ~entry=TupleEntry.term_claim,
+      fields,
+      List.map(by_field, ~f=snd),
+    )
+    |> Option.is_some;
+  let placed = has_order_of_names ? in_order_written : by_field;
+  /* Whether arguments that come for these without labels are placed as they are
+     written: they go to the deferrals in the order these are placed. */
+  let come_in_order = left =>
+    List.is_sorted(left, ~compare=(x, y) =>
+      Int.compare(index(x), index(y))
+    );
+  let keep_labels =
+    !is_without_labels(expected_input(ctx, ana))
+    || !come_in_order(List.filter(placed, ~f=is_left));
+
+  /* Names are placed first, and the others around them. So a label in the rest
+     may move an argument, unless those without a name are all of the rest and
+     nothing else, which is then placed as at once, or every parameter is `?`. */
+  let is_named = ((field, _) as x) =>
+    switch (
+      TupleEntry.known_label_name(field),
+      TupleEntry.known_label_name(as_written(x)),
+    ) {
+    | (Some(name), Some(name')) => String.equal(name, name')
+    | (Some(_) | None, _) => false
+    };
+  let moves_none =
+    List.for_all(fields, ~f=Typ.is_open_entry)
+    || List.for_all(by_field, ~f=x => !Bool.equal(is_named(x), is_left(x)));
+  /* If only one deferral has no label, it may have its parameter's: that name
+     moves nothing. */
+  let has_no_label = x =>
+    switch (as_written(x)) {
+    | Grammar.Unlabeled(_) => true
+    | Labeled(_) => false
+    };
+  let keep_names = moves_none || List.count(left, ~f=has_no_label) <= 1;
+  let field_left = ((field, placed) as x) => {
+    let typed = entry => TupleEntry.map(_ => TupleEntry.value(field), entry);
+    Typ.closed_if(
+      !moves_none,
+      if (!keep_labels) {
+        Unlabeled(TupleEntry.value(field));
+      } else if (keep_names) {
+        switch (placed) {
+        | Grammar.Labeled(_) => typed(placed)
+        | Unlabeled(_) => field
+        };
+      } else {
+        typed(as_written(x));
+      },
+    );
+  };
+  let has_name_left = x =>
+    Option.is_some(TupleEntry.known_label_name(field_left(x)));
+  let is_labeled_alone =
+    switch (left) {
+    | [x] => has_name_left(x)
+    | []
+    | [_, _, ..._] => false
+    };
+  /* A deferral has no inferred label if the type of the rest says it: what
+     comes without one then is not to get it here. */
+  let is_told_by_rest = x =>
+    keep_labels && keep_names && is_left(x) && !is_labeled_alone;
+  {
+    placed:
+      List.map(
+        placed,
+        ~f=((field, inferred) as x) => {
+          let arg = as_written(x);
+          (
+            field,
+            is_told_by_rest(x)
+              ? arg : TupleEntry.map(_ => TupleEntry.value(arg), inferred),
+          );
+        },
+      ),
+    left:
+      switch (left) {
+      /* a single one without a label is a value by itself */
+      | [(field, _)] when !is_labeled_alone => TupleEntry.value(field)
+      | []
+      | [_, ..._] => Prod(List.map(left, ~f=field_left)) |> Typ.temp
+      },
+    is_labeled_alone,
+    is_out_of_order:
+      !
+        come_in_order(
+          List.filter(placed, ~f=x => is_left(x) && !has_name_left(x)),
+        ),
+  };
+};
+
+let elab_partial_application =
+    (
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ~annotation: IdTagged.IdTag.t,
+      ~ty_out: Typ.t,
+      { left, is_labeled_alone, _ }: partial_application,
+      fn: Exp.t,
+      args: list(TupleEntry.t(Exp.t)),
+    )
+    : Exp.t => {
+  let ap = (args): Exp.t => {
+    term: DeferredAp(fn, args),
+    annotation,
+  };
+  if (is_labeled_alone) {
+    let ap =
+      List.map(
+        args,
+        ~f=
+          TupleEntry.map((arg: Exp.t) =>
+            Exp.is_deferral(arg)
+              ? {
+                ...arg,
+                term: (Deferral(InApLabeled): Exp.term),
+              }
+              : arg
+          ),
+      )
+      |> ap;
+    /* What it is applied to there may come without the label: only a cast puts
+       it into the tuple. */
+    let input = expected_input(ctx, ana);
+    switch (Typ.tuple_type(input)) {
+    | MayBeTuple when !Typ.is_syn_switch(input) =>
+      StaticsBase.cast(ctx, ap, Arrow(left, ty_out) |> Typ.temp)
+    | MayBeTuple
+    | Entries(_)
+    | NoTuple => ap
+    };
+  } else {
+    ap(args);
   };
 };
 

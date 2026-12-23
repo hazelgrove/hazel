@@ -64,6 +64,7 @@ let expectation_mismatch_mark:
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
+let cast: (Ctx.t, Exp.t, Typ.t) => Exp.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
 let cast_unless_equal: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
 let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;

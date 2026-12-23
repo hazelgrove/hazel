@@ -219,7 +219,7 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
     !
       TupleEntry.may_line_up(
         Typ.label_claim(field),
-        TupleEntry.term_claim(entry),
+        TupleEntry.value_claim(entry),
       )
     && !
          LabeledTupleStaticsHelpers.is_no_tuple(
@@ -369,37 +369,36 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
          differ, and a cast that goes through must still go through once its
-         holes are filled. An entry without a label takes the type's, and
-         has it from here on. Entries whose names are those of the type in
-         another order are put in its order, as statics does with a tuple that
-         is written out. */
-      let* labeled =
+         holes are filled. An entry without a label gets none here: the type
+         gives its labels only to a tuple that is written out, in statics.
+         Entries whose names are those of the type in another order are put
+         in its order. */
+      let* arranged =
         switch (
           TupleEntry.line_up_all(
-            List.map(es, ~f=TupleEntry.term_claim),
+            List.map(es, ~f=TupleEntry.value_claim),
             List.map(tys, ~f=Typ.label_claim),
           )
         ) {
-        | Fit(slots) =>
-          Some(List.map2_exn(slots, es, ~f=TupleEntry.take_label))
+        | Fit(_) => Some(es)
         | MayFit(_) => None
         | Misfit =>
           TupleEntry.in_order_of_names(
             ~place=Typ.label_claim,
-            ~entry=TupleEntry.term_claim,
+            ~entry=TupleEntry.value_claim,
             tys,
             es,
           )
         };
       let es' =
-        List.map2_exn(labeled, tys, ~f=(entry, ty) =>
+        List.map2_exn(arranged, tys, ~f=(entry, ty) =>
           TupleEntry.map(
             v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
             entry,
           )
         );
       Some(
-        unchanged(labeled, es)
+        unchanged(arranged, es)
         && unchanged(
              List.map(~f=TupleEntry.value, es),
              List.map(~f=TupleEntry.value, es'),

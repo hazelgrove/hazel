@@ -156,24 +156,68 @@ module LetPatternLabels = {
       "A long chain of dots on an unknown",
       "fun r -> r" ++ String.concat(List.init(40, ~f=_ => ".a")),
     ),
-    /* 2782/F105: what a partial application leaves is given by position. */
-    marks(
+    /* 2782/F80: what a partial application leaves keeps its labels. */
+    no_marks(
       "A label on an argument left by a partial application",
       "let f = fun (x, y) -> x in f(_, _)(a=1, 2)",
-      ["Unexpected label a; no labels were expected"],
     ),
-    marks(
+    no_marks(
       "Also where the parameter has it",
       "let f = fun (a=x, b=y) -> x - y in f(a=_, b=_)(a=10, b=3)",
+    ),
+    no_marks(
+      "Also where only one parameter is of unknown type",
+      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
+    ),
+    marks(
+      "A label left that would move an argument given before",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(c=1, 3)",
       [
-        "Unexpected label a; no labels were expected",
-        "Unexpected label b; no labels were expected",
+        "Label c comes too late, as arguments without a label have their places. Write c=_ where it is left out",
+      ],
+    ),
+    no_marks(
+      "As the mark says to write it",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(c=1, 3)",
+    ),
+    no_marks(
+      "A single argument left without a label has its parameter's",
+      "let f = fun (a=x, b=y, c=z) -> x in f(c=_, 2, _)(1, b=3)",
+    ),
+    marks(
+      "No parameter's label is only unexpected",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, 2, _)(d=1, 3)",
+      ["Unexpected label d; no labels were expected"],
+    ),
+    no_marks(
+      "Also on the only argument left",
+      "let f = fun (a=x, b=y) -> x in f(_, 2)(a=1)",
+    ),
+    marks(
+      "It is lost only where the application is written",
+      "let f = fun (a=x : Int, b=y : Int) -> x in let g = f(_, 2) in let h : Int -> Int = g in h",
+      ["Expecting type Int -> Int but got inconsistent type (a=Int) -> Int"],
+    ),
+    marks(
+      "And not if the arguments would then change places",
+      "let f = fun (a=x : Int, y : Int, c=z : Int) -> x in let g : (Int, Int) -> Int = f(c=_, 1, _) in g",
+      [
+        "Expecting type (Int, Int) -> Int but got inconsistent type (c=Int, Int) -> Int",
       ],
     ),
     marks(
-      "Also where only one parameter is of unknown type",
-      "let f = fun (x : Int, y : ?) -> x in f(_, _)(1, b=2)",
-      ["Unexpected label b; no labels were expected"],
+      "Arguments left in an order that their labels cannot say",
+      "let f = fun (a=x : Int, b=y : Int, z : Int, c=w : Int) -> x in f(_=_, _, _, 5)",
+      [
+        "Expecting type (a=Int, b=Int, Int, c=Int) but got inconsistent type (a=?, b=?, _=?, c=Int)",
+      ],
+    ),
+    marks(
+      "A `_` for an argument left that has a label, as in a call",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(_, _)(_=10, _=3)",
+      [
+        "Expecting type (a=Int, b=Int) but got inconsistent type (_=Int, _=Int)",
+      ],
     ),
     /* 2782/F125: true was put at b, and said to be no Int */
     marks(
@@ -196,19 +240,43 @@ module LetPatternLabels = {
       "let v : ? = (b=1) in case v | ((a=x) : (a=Int)) => x | (b=y) => y end",
       ["Redundant"],
     ),
-    /* 2782/F111: the builtins on tuples of any size had missed it */
+    /* 2782/F127: true was put at a, and 1 at the Bool */
     marks(
-      "Also where a builtin takes any number of arguments",
-      "omit_all_labels(_, _)(a=1, b=2)",
+      "A mistyped label says nothing of the entries beside it",
+      "let t : (a=Int, Bool) = (c=1, true) in t",
       [
-        "Unexpected label a; no labels were expected",
-        "Unexpected label b; no labels were expected",
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
       ],
     ),
     marks(
-      "Also for to_lvs",
+      "Nor of those before it",
+      "let t : (Bool, a=Int) = (true, c=1) in t",
+      [
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
+      ],
+    ),
+    marks(
+      "Nor in a call",
+      "let f = fun (a=x : Int, y : Bool) -> x in f(c=1, true)",
+      [
+        "Missing label a; expecting label a",
+        "Unexpected label c; expecting label a",
+      ],
+    ),
+    /* 2782/F111: the builtins on tuples of any size had missed it */
+    no_marks(
+      "A label is left also where a builtin takes any number of arguments",
+      "omit_all_labels(_, _)(a=1, b=2)",
+    ),
+    marks(
+      "But not another one than is written",
       "to_lvs(a=_, b=0, c=_)(1, b=2)",
-      ["Unexpected label b; no labels were expected"],
+      [
+        "Missing label c; expecting labels a, c",
+        "Unexpected label b; expecting labels a, c",
+      ],
     ),
     /* 2782/F119: these were stuck and did not say why */
     marks(
@@ -225,6 +293,34 @@ module LetPatternLabels = {
         "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
       ],
     ),
+    /* 2782/F126: nor did these, as x may be anything */
+    marks(
+      "An entry written without a label has none, whatever its value is",
+      "let x : ? = 1 in to_lvs(x, b=2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "Also in a tuple in parentheses, and if its value is a tuple that has one",
+      "let x : ? = (a=1) in to_lvs(((x, b=2)))",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    marks(
+      "Also beside an argument left",
+      "let x : ? = 1 in to_lvs(x, b=_)(2)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    no_marks(
+      "But an entry of a tuple that is not written there may have one",
+      "let t : (?, b=Int) = (a=1, b=2) in to_lvs(t)",
+    ),
+    no_marks("And a hole may be filled with one", "to_lvs(?, b=2)"),
+    no_marks("There too", "to_lvs(?, b=_)(2)"),
     no_marks("With labels it has them", "to_lvs(a=_, b=0, c=_)(1, 2)"),
     marks(
       "The table left to group_by_label has to be a list",
@@ -1195,7 +1291,7 @@ let tests = (
     ),
     fully_consistent_typecheck(
       "nested different singleton labeled arguments",
-      {|let x : (a=b=c=?) = b=? in x|},
+      {|let v = (b=?) in let x : (a=b=c=?) = v in x|},
       Some(
         prod_entries([
           labeled(

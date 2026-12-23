@@ -28,6 +28,16 @@ let code = (code: string): Node.t => div_c("code", [text(code)]);
 let label_view = (label: string): Node.t =>
   div_c("code", [text(Haz3lcore.Token.quote_label_when_necessary(label))]);
 
+let late_label_view = (name: string): list(Node.t) => [
+  text("Label "),
+  label_view(name),
+  text(
+    " comes too late, as arguments without a label have their places. Write ",
+  ),
+  code(Haz3lcore.Token.quote_label_when_necessary(name) ++ "=_"),
+  text(" where it is left out."),
+];
+
 let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
   let cls_text =
@@ -252,6 +262,7 @@ let core_mark_err_view =
           ...List.map(~f=code, expected_labels),
         ]
       }
+    | LateLabel(name) => late_label_view(name)
     | UnexpectedLabelSort(name) => [
         text("Label "),
         label_view(name),
@@ -675,6 +686,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
@@ -772,6 +784,7 @@ let exp_mark_err_view =
           BadLabel(_) |
           InvalidLabel(_) |
           UnexpectedLabelSort(_) |
+          LateLabel(_) |
           TPatShadowsType(_) |
           TPatNotAVar(_) |
           TPatParamNotAtAliasHead(_) |
@@ -825,11 +838,11 @@ let exp_mark_err_view =
         view_any(example),
       ]);
     };
-  | IsDeferral(InAp) =>
+  | IsDeferral(InAp | InApLabeled) =>
     div_err([
       text("(internal) deferral in application is not an error mark"),
     ])
-  | IsDeferral(_) =>
+  | IsDeferral(OutsideAp) =>
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
@@ -947,6 +960,7 @@ let exp_mark_err_view =
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | InvalidLabel(_, _)
   | IsMulti
   | DuplicateLabel(_, _)
@@ -1311,6 +1325,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       text(" is not part of the expected labels: "),
       ...List.map(expected, ~f=label_view),
     ])
+  | Some(LateLabel(name)) => div_err(late_label_view(name))
   | Some(DuplicateLabel(name, _)) =>
     div_err([text("Duplicate Label:"), label_view(name)])
   | Some(LabelNotFound(name, labels)) =>

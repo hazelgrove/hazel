@@ -883,11 +883,11 @@ let g = fun (y : T) -> y in
         [
           (
             "let v : ? = (0, true) in let w : (a=Int, b=Bool) = v in w",
-            "(a=0, b=true)",
+            "(0, true):(a=Int, b=Bool)",
           ),
           (
             "type R = + Mk(a=Int, b=Bool) in let f : ? = Mk in f(1, true)",
-            "Mk(a=1, b=true)",
+            "Mk((1, true):(a=Int, b=Bool))",
           ),
         ],
         ~f=((src, value)) =>

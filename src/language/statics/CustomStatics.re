@@ -222,55 +222,6 @@ let positional_arguments =
     (entries: list(TupleEntry.t(Exp.t))): list(Exp.t) =>
   List.map(~f=TupleEntry.value, entries);
 
-let argument_entries = (arg: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
-  switch (arg.term) {
-  | Tuple(entries) => Some(entries)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_)
-  | Parens(_)
-  | Projector(_) => None
-  };
-
 /* A builtin's `Ap` has from its children what any `Ap` has: their
    elaborations, co-contexts and probe targets. `arg_info` is the whole
    argument's, labels included.
@@ -324,7 +275,7 @@ let keep_malformed_labels =
 /* The same for a full application's argument, a tuple */
 let keep_malformed_labels_in =
     (args: list(Exp.t), arg_info: Info.exp): Info.exp =>
-  switch (argument_entries(arg_info.elab_term)) {
+  switch (LabeledTupleStaticsHelpers.literal_entries(arg_info.elab_term)) {
   | Some(entries) => {
       ...arg_info,
       elab_term: {
@@ -427,7 +378,7 @@ let handle_tuple_operation =
       arg: Exp.t,
     ) => {
   S.(
-    let entries = argument_entries(arg);
+    let entries = LabeledTupleStaticsHelpers.literal_entries(arg);
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([tup, lab, ...labs]) =>
       let labs = [lab, ...labs];
@@ -611,7 +562,7 @@ let group_by_label_statics =
       arg: Exp.t,
     ) => {
   S.(
-    let entries = argument_entries(arg);
+    let entries = LabeledTupleStaticsHelpers.literal_entries(arg);
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([table, pivot_label]) =>
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
@@ -685,6 +636,23 @@ let group_by_label_statics =
   );
 };
 
+/* Whether an entry of the tuple written for to_lvs has no label. It has none
+   when the program runs either, whatever its value is: a type may leave the
+   label open only of a tuple that is not written here. A hole is yet to be
+   written. */
+let lacks_a_label = (entries: list(TupleEntry.t(Exp.t))): bool =>
+  List.exists(entries, ~f=entry =>
+    switch (
+      TupleEntry.label_status(entry),
+      Exp.strip_wrappers(TupleEntry.value(entry)).term,
+    ) {
+    | (NoLabel, EmptyHole) =>
+      Option.is_none(TupleEntry.unlabeled_value(entry))
+    | (NoLabel, _) => true
+    | (Named(_) | UnknownLabel, _) => false
+    }
+  );
+
 let to_lvs_statics =
     (
       module S: ExpressionStatics,
@@ -703,7 +671,11 @@ let to_lvs_statics =
   switch (Typ.tuple_type(MatchedTyp.head(ctx, arg_ty))) {
   | Entries(entries) =>
     let entries =
-      Util.OptUtil.traverse(Typ.match_tup_optional_label, entries);
+      switch (Exp.strip_wrappers(arg).term) {
+      | Tuple(written) when lacks_a_label(written) => None
+      /* a tuple whose entries' labels its type says */
+      | _ => Util.OptUtil.traverse(Typ.match_tup_optional_label, entries)
+      };
     switch (entries) {
     | Some(entries) =>
       let val_typs = List.map(~f=snd, entries);
@@ -789,22 +761,11 @@ let analyze_args_syn =
     m,
   );
 
-/* Whether to_lvs has an argument here that has no label: an argument left (`_`)
-   is given without one, and any other may have one as its type says */
-let lacks_a_label =
-    (entries: list(TupleEntry.t(Exp.t)), args_info: list(Info.exp)): bool =>
-  List.map2_exn(positional_arguments(entries), args_info, ~f=(arg, info) =>
-    Exp.is_deferral(arg) ? Parens(unknown) |> Typ.temp : info.elab_syn_ty
-  )
-  |> TupleEntry.with_values(entries)
-  |> List.exists(~f=entry =>
-       Option.is_none(Typ.match_tup_optional_label(entry))
-     );
-
 let custom_statics_deferred_ap =
     (
       ~annotation: IdTagged.IdTag.t,
       ~ctx: Ctx.t,
+      ~ana: Typ.t,
       ~fn_info: Info.exp,
       kind: Ctx.custom_statics,
       module S: ExpressionStatics,
@@ -816,6 +777,32 @@ let custom_statics_deferred_ap =
   let args_elabs =
     List.map(~f=(info: Info.exp) => info.elab_term, args_info);
 
+  /* What is known of the function's parameters; None if that says nothing of
+     the rest */
+  let fields =
+    switch (kind, args) {
+    | (GroupByLabel, [_, _]) =>
+      Some([
+        Grammar.Unlabeled(List(unknown) |> Typ.temp),
+        Typ.closed_if(true, Unlabeled(unknown)),
+      ])
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
+      Some(List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)))
+    | (ToLvs | OmitAllLabels, [_])
+    | (GroupByLabel, [] | [_] | [_, _, _, ..._])
+    | (ProjectLabels | SelectLabels | OmitLabels, _) => None
+    };
+  let partial =
+    Option.map(fields, ~f=fields =>
+      LabeledTupleStaticsHelpers.partial_application(
+        ctx,
+        ~ana,
+        fields,
+        entries,
+      )
+    );
+  let ty_in = Option.value_map(partial, ~default=unknown, ~f=p => p.left);
+
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
     | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
@@ -825,12 +812,7 @@ let custom_statics_deferred_ap =
 
     | (GroupByLabel, [_, pivot_label]) =>
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
-      let ty_in' =
-        LabeledTupleStaticsHelpers.type_of_arguments_left(
-          [Unlabeled(List(unknown) |> Typ.temp), Unlabeled(unknown)],
-          entries,
-        );
-      (Arrow(ty_in', unknown) |> Typ.temp, [], m);
+      (Arrow(ty_in, unknown) |> Typ.temp, [], m);
 
     | (ToLvs | OmitAllLabels, [_]) => (unknown, [], m)
 
@@ -847,16 +829,10 @@ let custom_statics_deferred_ap =
       )
 
     // to_lvs and omit_all_labels with the wrong arity
-    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) =>
-      let ty_in' =
-        LabeledTupleStaticsHelpers.type_of_arguments_left(
-          List.map(entries, ~f=_ => Grammar.Unlabeled(unknown)),
-          entries,
-        );
-      (
-        Arrow(ty_in', unknown) |> Typ.temp,
+    | (ToLvs | OmitAllLabels, [] | [_, _, ..._]) => (
+        Arrow(ty_in, unknown) |> Typ.temp,
         switch (kind) {
-        | ToLvs when lacks_a_label(entries, args_info) => [
+        | ToLvs when lacks_a_label(entries) => [
             Mark.BuiltinError(
               ToLvsMissingLabelsOnTuple(
                 snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
@@ -866,23 +842,34 @@ let custom_statics_deferred_ap =
         | _ => []
         },
         m,
-      );
+      )
     };
+  let elab_entries =
+    TupleEntry.with_values(
+      entries,
+      takes_positional_arguments(kind)
+        ? keep_malformed_labels(args, args_elabs) : args_elabs,
+    );
 
   let (info, elab, m) =
     S.add(
-      ~elab_term={
-        term:
-          DeferredAp(
+      ~elab_term=
+        switch (partial) {
+        | Some(partial) =>
+          LabeledTupleStaticsHelpers.elab_partial_application(
+            ctx,
+            ~ana,
+            ~annotation,
+            ~ty_out=unknown,
+            partial,
             fn_info.elab_term,
-            TupleEntry.with_values(
-              entries,
-              takes_positional_arguments(kind)
-                ? keep_malformed_labels(args, args_elabs) : args_elabs,
-            ),
-          ),
-        annotation,
-      },
+            elab_entries,
+          )
+        | None => {
+            term: DeferredAp(fn_info.elab_term, elab_entries),
+            annotation,
+          }
+        },
       ~elab_syn_ty,
       ~marks,
       ~co_ctx=
@@ -926,7 +913,10 @@ let custom_statics_ap =
     elab,
     mark_argument_labels_of(
       kind,
-      Option.value(argument_entries(arg), ~default=[]),
+      Option.value(
+        LabeledTupleStaticsHelpers.literal_entries(arg),
+        ~default=[],
+      ),
       m,
     ),
   );

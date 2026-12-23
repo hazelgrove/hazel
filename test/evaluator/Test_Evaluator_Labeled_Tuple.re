@@ -237,13 +237,28 @@ let singleton_lift_tests = [
       ("(a=(_=1))", "(" ++ call ++ " : ?) : (a=(_=Int))")
     ),
   ),
-  /* (b=1) is a value of the type (b=Int) and, lifted, of (a=(b=Int)), and
-     the rules that match are not the same. */
+  /* 2782/F96: the value has its label, and a rule of another is not for it */
+  evaluates(
+    "A case takes the rule of the value's label",
+    [
+      ("1", "let t : ? = (b=1) in case t | (a=x) => 0 | (b=y) => y end"),
+      ("1", "let t : ? = (b=1) in case t | (a=(b=x)) => 0 | (b=y) => y end"),
+      (
+        "1",
+        "let t : ? = [(b=1)] in case t | [(a=x)] => 0 | [(b=y)] => y end",
+      ),
+      ("2", "let t : ? = (b=1) in case t | (a=x) => 0 | _ => 2 end"),
+      (
+        "0",
+        "let v = (b=1) in let t : (a=(b=Int)) = v in case t | (a=x) => 0 | _ => 2 end",
+      ),
+    ],
+  ),
   test_case(
-    "A case waits for a rule of one label on a value of another", `Quick, () =>
+    "It waits at a rule of one label if the value has none", `Quick, () =>
     List.iter(
       [
-        "let t : ? = (b=1) in case t | (a=x) => 0 | (b=y) => 1 end",
+        "let t : ? = (?=1) in case t | (a=x) => 0 | (b=y) => 1 end",
         "let t : ? = (_=1) in case t | (a=x) => 0 | _ => 1 end",
         "let t : ? = 1 in case t | (a=x) => 0 | _ => 1 end",
       ],
@@ -265,7 +280,7 @@ let singleton_lift_tests = [
     [
       (
         "1",
-        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in f((b=1))",
+        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
       ),
       ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],
@@ -294,15 +309,30 @@ let singleton_lift_tests = [
     ],
   ),
   evaluates(
-    "A pair of unknown type goes into a type of two labels",
+    "A pair of unknown type gets no labels",
     [
-      ("(a=1, b=2)", "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r"),
-      ("2", "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b"),
       (
-        "1",
-        "let f = fun p -> let r : (a=Int, b=Int) = p in r.a in f((1, 2))",
+        "(fun (a=x : Int, b=y : Int) -> x - y)((10, 3) : (a=Int, b=Int))",
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g = fun p -> sub(p) in g((10, 3))",
       ),
-      ("3", "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))"),
+      (
+        "(1, 2) : (a=Int, b=Int)",
+        "let p : ? = (1, 2) in let r : (a=Int, b=Int) = p in r",
+      ),
+      (
+        "((1, 2) : (a=Int, b=Int)).b",
+        "let p : ? = (1, 2) in (p : (a=Int, b=Int)).b",
+      ),
+      (
+        "let (a=x, b=y) = ((1, 2) : (a=?, b=?)) in x + y",
+        "let f = fun p -> let (a=x, b=y) = p in x + y in f((1, 2))",
+      ),
+      ("0", "case ((1, 2) : ?) | (a=x, b=y) => x | _ => 0 end"),
+      /* one entry has the label asked for, and the other has none */
+      (
+        "(a=1, 2) : (a=Int, b=Int)",
+        "let p : ? = (a=1, 2) in let r : (a=Int, b=Int) = p in r",
+      ),
     ],
   ),
 ];
@@ -411,23 +441,17 @@ let tests = (
       )
     ),
     test_case(
-      "Multiple reordered deferrals evaluate in parameter order", `Quick, () =>
+      "Multiple reordered deferrals are given in the order written", `Quick, () =>
       parse_and_evaluate_test(
         "1",
-        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(1, \"hi\")",
+        "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)(\"hi\", 1)",
       )
     ),
-    /* A deferral's arguments are unlabeled, so labeled ones do not fill it */
-    test_case("Labeled arguments to a deferral are indeterminate", `Quick, () =>
-      switch (
-        parse_and_evaluate(
-          "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(a=10, b=3)",
-        ).
-          term
-      ) {
-      | Ap(_, { term: DeferredAp(_), _ }, _) => ()
-      | _ => fail("the deferred application was applied")
-      }
+    test_case("Labeled arguments fill the deferrals of their name", `Quick, () =>
+      parse_and_evaluate_test(
+        "7",
+        "let f = fun (a=x : Int, b=y : Int) -> x - y in f(a=_, b=_)(b=3, a=10)",
+      )
     ),
     test_case(
       "Automatic label insertion in pattern for labeled tuple", `Quick, () =>

@@ -105,6 +105,13 @@ let core_mark_string =
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
+  | LateLabel(name) =>
+    let name = Token.quote_label_when_necessary(name);
+    prn(
+      "Label %s comes too late, as arguments without a label have their places. Write %s=_ where it is left out",
+      name,
+      name,
+    );
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(ty) =>
@@ -196,8 +203,8 @@ let exp_mark_to_string =
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
-  | IsDeferral(InAp) => "(internal)"
-  | IsDeferral(_) => "Unused deferral"
+  | IsDeferral(InAp | InApLabeled) => "(internal)"
+  | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
@@ -267,6 +274,7 @@ let exp_mark_to_string =
   | BadToken(_)
   | BadLabel(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | InvalidLabel(_, _)
   | IsMulti
   | DuplicateLabel(_, _)
@@ -348,6 +356,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
+  | LateLabel(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)

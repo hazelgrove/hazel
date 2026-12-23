@@ -56,22 +56,42 @@ let tests = (
     fully_consistent_typecheck(
       "Deferred labeled arguments align with parameter types",
       "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=1)",
-      Some(arrow(string(), int())),
+      Some(arrow(prod_entries([labeled("b", string())]), int())),
     ),
     fully_consistent_typecheck(
-      "Multiple deferred labels follow parameter order",
+      "Multiple deferred labels are taken in the order written",
       "let f = fun (a=x : Int, b=y : String) -> x in f(b=_, a=_)",
-      Some(arrow(prod([int(), string()]), int())),
+      Some(
+        arrow(
+          prod_entries([labeled("b", string()), labeled("a", int())]),
+          int(),
+        ),
+      ),
     ),
     fully_consistent_typecheck(
-      "Single deferred labeled argument has an unlabeled domain",
-      "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=2)",
+      "Single deferred labeled argument has a labeled domain",
+      "let f = fun (a=x : Int, b=y : Int) -> x in f(_, 2)",
+      Some(arrow(prod_entries([labeled("a", int())]), int())),
+    ),
+    fully_consistent_typecheck(
+      "But not where a function of an argument without a label is expected",
+      "let f = fun (a=x : Int, b=y : Int) -> x in let g : Int -> Int = f(a=_, b=2) in g",
       Some(arrow(int(), int())),
     ),
     fully_consistent_typecheck(
-      "Multiple deferred labeled arguments have an unlabeled domain",
+      "Multiple deferred labeled arguments have a labeled domain",
       "let f = fun (a=x : Int, b=y : Int) -> x in f(a=_, b=_)",
-      Some(arrow(prod([int(), int()]), int())),
+      Some(
+        arrow(
+          prod_entries([labeled("a", int()), labeled("b", int())]),
+          int(),
+        ),
+      ),
+    ),
+    fully_consistent_typecheck(
+      "A single deferred argument of unknown type",
+      "let f = fun (x : Int, y : ?) -> x in f(1, _)",
+      Some(arrow(unknown(Hole(EmptyHole)), int())),
     ),
     fully_consistent_typecheck(
       "Function with unknown param",
@@ -123,7 +143,7 @@ let tests = (
       {|?(1, _, _)|},
       Some(
         arrow(
-          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
+          prod([unknown(Internal), unknown(Internal)]),
           unknown(Internal),
         ),
       ),
@@ -155,7 +175,7 @@ let tests = (
       annotated_tree_test(
         {|(? : (? -> ?))(1, _, _)|},
         arrow(
-          prod([parens(unknown(Internal)), parens(unknown(Internal))]),
+          prod([unknown(Internal), unknown(Internal)]),
           unknown(Internal),
         ),
         FIError.(

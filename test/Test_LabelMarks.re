@@ -232,7 +232,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let p : (b=Int, Int) = (⟦a⟧=1, 2) in p",
+        "let p : (b=Int, Int) = (b=1, ⟦a⟧=2) in p",
         "Unexpected label a; expecting label b",
       ),
       marked(
@@ -259,6 +259,11 @@ let tests = [
         "a partial application's label",
         "let f = fun (a=x : Int, b=y : Int) -> x in f(⟦c⟧=_, b=2)",
         "Unexpected label c; expecting labels a, b",
+      ),
+      marked(
+        "a label in the rest of a partial application's arguments",
+        "let f = fun (a=x : Int, b=y : Int, c=z : Int) -> x in f(_, 2, _)(⟦c⟧=1, 3)",
+        "Label c comes too late, as arguments without a label have their places. Write c=_ where it is left out",
       ),
       marked(
         "a partial application's only label",
@@ -363,7 +368,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let (⟦a⟧=x, y) : (b=Int, Int) = (b=1, 2) in x + y",
+        "let (b=x, ⟦a⟧=y) : (b=Int, Int) = (b=1, 2) in x + y",
         "Unexpected label a; expecting label b",
       ),
       marked(
@@ -418,7 +423,7 @@ let tests = [
       ),
       marked(
         "a label that is not among the expected ones",
-        "let p : (b=Int, Int) = (? : (⟦a⟧=Int, Int)) in p",
+        "let p : (b=Int, Int) = (? : (b=Int, ⟦a⟧=Int)) in p",
         "Unexpected label a; expecting label b",
       ),
       marked(
@@ -526,8 +531,8 @@ let tests = [
         "let (x, x=y) : (x=Int, y=Int) = (x=1, y=2) in x + y",
       ),
       unmarked(
-        "a single label left out around another tuple",
-        "let p : (b=(a=Int)) = (a=1) in p",
+        "a single label left out around a variable's tuple",
+        "let t = (a=1) in let p : (b=(a=Int)) = t in p",
       ),
       unmarked(
         "a label where an unknown entry may take it",
