@@ -223,6 +223,12 @@ module LetPatternLabels = {
         "Unexpected label d; expecting label b",
       ],
     ),
+    /* 2782/F140: they were also said to be of the wrong size */
+    marks(
+      "A label twice in a pattern and its value is only that",
+      "let (a=x, a=y) = (a=1, a=2) in x",
+      ["Duplicate label", "Duplicate label"],
+    ),
     /* 2782/F122: what is said of the programs of its review */
     marks(
       "A pattern has another label than its own type",
