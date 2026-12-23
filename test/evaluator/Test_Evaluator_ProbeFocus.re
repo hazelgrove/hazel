@@ -1179,6 +1179,40 @@ let tests = (
       },
     ),
     test_case(
+      "Recursion: pinning a call where it is called shows that call",
+      `Quick,
+      () => {
+        let ed = load(fact_let);
+        /* Click fact(4)'s call fact(3) (its 6), then pin it. */
+        let call_id = probe_on_row(ed, 4);
+        let sample = List.nth_exn(samples_of(ed, call_id), 3);
+        let z =
+          Haz3lcore.ProbePerform.go(
+            ~syntax=ed.syntax,
+            ~statics=statics_of(ed),
+            Pin(
+              CallStack.extend(
+                ~callee=sample.frame,
+                call_id,
+                sample.call_stack,
+              ),
+              call_id,
+            ),
+            click(ed, ed.z, 4, 3),
+          );
+        let shows_fact_3 = z => {
+          shows(ed, z, 0, "3");
+          shows(ed, z, 2, "⊖");
+          shows(ed, z, 4, "6");
+          shows(ed, z, 5, "6");
+          shows(ed, z, 8, "24");
+        };
+        shows_fact_3(z);
+        /* so does moving into the pinned call and back up out of it */
+        shows_fact_3(bar(bar(z, 1), 0));
+      },
+    ),
+    test_case(
       "Under a pin, a request for a line the pinned call never runs leaves the focus",
       `Quick,
       () => {

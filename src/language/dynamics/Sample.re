@@ -385,6 +385,32 @@ module Focus = {
     ListUtil.slice(0, cursor.index + 1, cursor.call_stack |> List.rev)
     |> List.rev;
 
+  /* The call whose lines are shown: where you are, or the pinned call when
+   * that is deeper on the sightline (you clicked a call where it is called
+   * and pinned it, or moved up out of the pin). The pin hides the lines of
+   * the calls above it, so a recursive function's lines would otherwise show
+   * nothing: not the call where you are, nor the pinned one. */
+  let shown_stack = (cursor: t): CallStack.t => {
+    let eff = effective_stack(cursor);
+    switch (cursor.pinned_stack) {
+    | Some(pinned)
+        when
+          List.length(pinned) > List.length(eff)
+          && List.is_suffix(
+               cursor.call_stack,
+               ~suffix=pinned,
+               ~equal=CallStack.equal_frame,
+             ) =>
+      /* the sightline's own frames, which name their functions */
+      List.drop(
+        cursor.call_stack,
+        List.length(cursor.call_stack) - List.length(pinned),
+      )
+    | Some(_)
+    | None => eff
+    };
+  };
+
   /* Relative call-stack depth between two samples */
   type relative_level =
     | Above(int)
@@ -682,10 +708,13 @@ module Selection = {
    * A click on a call's sample where it is called (perspective extension)
    * puts that call just below where you are; it counts as where you are,
    * so the clicked call's lines show that call, not a deeper recursive
-   * call of the same function remembered from before. */
+   * call of the same function remembered from before.
+   *
+   * "Where you are" is Focus.shown_stack: under a pin, at least the pinned
+   * call. */
   let alignment_path =
       (~has_lines: Id.t => bool=_ => true, cursor: Focus.t): CallStack.t => {
-    let eff = Focus.effective_stack(cursor);
+    let eff = Focus.shown_stack(cursor);
     let below =
       List.take(
         cursor.call_stack,
@@ -993,7 +1022,7 @@ module Selection = {
   let coordinated =
       (~cursor: Focus.t, all: Id.Map.t(list(t)))
       : (CallStack.t, Id.Map.t(span_ref)) => {
-    let root = Focus.effective_stack(cursor);
+    let root = Focus.shown_stack(cursor);
     let path = alignment_path(~has_lines=has_lines(all), cursor);
     switch (coordinated_memo^) {
     | Some((a, r, p, chosen))
