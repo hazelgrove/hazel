@@ -24,6 +24,7 @@ let info = (b: bool): ProjectorBase.info => {
 let status: ProjectorBase.View.status = {
   kind: Checkbox,
   sort: Exp,
+  editor_active: true,
   indication: None,
   selected: false,
   error: false,
@@ -42,7 +43,14 @@ let checkbox_view = (b: bool): Node.t => {
     local: _ => Ui_effect.Ignore,
     parent: _ => Ui_effect.Ignore,
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) =>
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        _,
+      ) =>
       failwith("checkbox embeds no syntax"),
     status,
     core_settings: CoreSettings.off,
