@@ -47,6 +47,11 @@ let equal_constructor =
   | (Variant(_), BadEntry(_)) => false
   };
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type ordered('a) = t('a);
+
+let equal_ordered = eq => List.equal(equal_constructor(eq));
+
 let is_empty = (x: t('a)): bool =>
   List.for_all(
     ~f=
