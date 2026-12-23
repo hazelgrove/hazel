@@ -579,7 +579,8 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
             | `Var when TyVar.equal(str, y) => s
             | `Type => t1
             | `Var
-            | `TVar => go(t1)
+            | `TVar
+            | `TypeMember => go(t1)
             }
           | Unknown(_)
           | Atom(_)

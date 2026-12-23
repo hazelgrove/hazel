@@ -236,7 +236,8 @@ let bound_qualified_aps =
              | ProofOf(_)
              | ProdProjection(_)
              | ProdExtension(_)
-             | Sig(_) => None
+             | Sig(_)
+             | TypeMember(_) => None
              }
            )
       | _ => [],
