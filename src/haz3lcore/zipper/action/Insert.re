@@ -558,7 +558,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
                ...t,
                id: Id.mk(),
              })
-           | p => p,
+           | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
        );
   /* Place content as right siblings inside the new ancestor,
    * remold/regrout with empty selection, then re-select */

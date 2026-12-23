@@ -101,7 +101,10 @@ let rescan_parent_shards = (z: t): t => {
         )
       | None => (missing, p)
       };
-    | _ => (missing, p)
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (missing, p)
     };
 
   /* Try converting sibs against target ancestor's missing shards.
