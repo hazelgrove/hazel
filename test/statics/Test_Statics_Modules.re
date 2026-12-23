@@ -2273,9 +2273,10 @@ z + 1|},
 
 /* [L]'s [A] is [M]'s item, Int. A recursive type item is exported without
    its earlier items expanded, so the later alias [A], Bool, captures it:
-   false errors. */
+   false errors. Fixed once a path's root is read as the module variable it
+   names. */
 let test_module_recursive_type_keeps_earlier_item =
-  skip_known_bug(
+  fixed_known_bug(
     ~fixed_errors=0,
     "A module's recursive type naming an earlier item of the module is not captured by a later alias",
     {|module M = { type A = Int; type L = Nil + Cons(A, L) } in
