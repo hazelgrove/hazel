@@ -3123,29 +3123,46 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
         }
       );
     /* Its own calls start out using nothing, and use more as more is found to,
-       until nothing changes. */
+       until nothing changes.
+
+       This ends. How many parameters are listed depends on the head of the
+       definition. If that is no call of the function itself, the first round
+       finds them all, and after it one of them can only come to matter: the
+       last round is at most the one after as many as there are. If it is, as
+       in `type T = abs a -> T`, each round can list more, and there would be
+       no last. That is a loop ([non_contractive]): no type former is ever
+       reached, so nothing it is given shows. It is told by the second round
+       listing more than the first. */
     | Rec(tp, body) =>
       switch (TPat.tyvar_of_utpat(tp)) {
       | None => under(tp, body)
       | Some(name) =>
-        let rec fix = (call: usage) => {
+        let round = (call: usage) => {
           let found =
             go(
               ~bound=[name, ...bound],
               ~calls=[(name, call), ...calls],
               body,
             );
-          List.equal(Bool.equal, found.params, call.params)
-            ? {
-              ...found,
-              vars: without(found.vars, [name]),
-            }
-            : fix({
-                ...found,
-                vars: [],
-              });
+          {
+            ...found,
+            vars: without(found.vars, [name]),
+          };
         };
-        fix(none);
+        let rec last = (before: usage) => {
+          let found =
+            round({
+              ...before,
+              vars: [],
+            });
+          if (List.length(found.params) != List.length(before.params)) {
+            none;
+          } else {
+            List.equal(Bool.equal, found.params, before.params)
+              ? found : last(found);
+          };
+        };
+        last(round(none));
       }
     | Poly(tp, body) =>
       let { vars, _ } = under(tp, body);
