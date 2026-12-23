@@ -1606,7 +1606,9 @@ and uexp_to_info_map =
       );
     | HintedTest(e, hint) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
-      let (hint, hint_elab, m) = go(~ana=Atom(String) |> Typ.temp, hint, m);
+      /* No expected type: a hint of another type is told the same as any
+         other that is not a literal, not first that its type is wrong. */
+      let (hint, hint_elab, m) = go(~ana=syn, hint, m);
       /* The hint is never evaluated, so it has to be written out. One that
          is not elaborates to a hole: evaluation gets a string or nothing. */
       let core = Exp.strip_wrappers(hint.user_term);
@@ -1621,13 +1623,6 @@ and uexp_to_info_map =
             && Map.lookup_exp(Exp.rep_id(core), m)
             |> Option.for_all(~f=(info: Info.exp) =>
                  List.is_empty(info.marks)
-                 && Option.is_none(
-                      expectation_mismatch_mark(
-                        ctx,
-                        Atom(String) |> Typ.temp,
-                        info.syn_ty,
-                      ),
-                    )
                );
           (
             {

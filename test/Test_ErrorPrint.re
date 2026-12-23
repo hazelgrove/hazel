@@ -103,19 +103,33 @@ let hint_tests = (
       {|hint "a" : String test false end|},
       [not_a_literal({|"a":String|})],
     ),
-    /* The ascription's two mismatches say enough. */
     hint_case(
-      "a literal ascribed a type a hint cannot have",
+      "a literal of another type",
+      {|hint 1 test false end|},
+      [not_a_literal("1")],
+    ),
+    hint_case(
+      "a parenthesized literal of another type",
+      {|hint (1) test false end|},
+      [not_a_literal("(1)")],
+    ),
+    hint_case(
+      "an error inside the hint keeps its own",
+      {|hint 1 + true test false end|},
+      [
+        not_a_literal("1 + true"),
+        error_on("true", "Expecting type Int but got inconsistent type Bool"),
+      ],
+    ),
+    hint_case(
+      "a literal ascribed a type it does not have",
       {|hint "a" : Int test false end|},
       [
         error_on(
           {|"a"|},
           "Expecting type Int but got inconsistent type String",
         ),
-        error_on(
-          "Int",
-          "Expecting type String but got inconsistent type Int",
-        ),
+        not_a_literal({|"a":Int|}),
       ],
     ),
     hint_case("a literal", {|hint "a" test false end|}, []),
@@ -126,8 +140,6 @@ let hint_tests = (
     test_case("a term with an error of its own gets no second one", `Quick, () =>
       List.iter(
         [
-          "hint 1 test false end",
-          "hint (1) test false end",
           "hint x test false end",
           "hint (x) test false end",
           "hint 1.2.3 test false end",
