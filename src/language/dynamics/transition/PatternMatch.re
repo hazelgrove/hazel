@@ -63,8 +63,15 @@ let match_pattern =
     let* name' = Unboxing.unbox(Label, d);
     LabeledTuple.equal_label(name, name') ? Matches([]) : DoesNotMatch;
   | TupLabel(_, x) =>
-    let* x' = Unboxing.unbox(TupLabel(dp), d);
-    recur(x, x');
+    switch (Pat.get_label(dp), Exp.match_tup_label(d)) {
+    /* Until the pattern has a label, it is not known whether it is the
+       value's; an entry that cannot match still decides. */
+    | (None, Some((_, x'))) => combine_result(IndetMatch, recur(x, x'))
+    | (None, None)
+    | (Some(_), _) =>
+      let* x' = Unboxing.unbox(TupLabel(dp), d);
+      recur(x, x');
+    }
   | Tuple(ps) =>
     let* ds = Unboxing.unbox(Tuple(List.length(ps)), d);
     List.map2_exn(ps, ds, ~f=recur)

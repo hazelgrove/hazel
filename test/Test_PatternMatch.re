@@ -240,6 +240,26 @@ module Laws = {
   ];
 };
 
+/* `?=p` against the value `a=1` */
+let label_hole_tests = {
+  open IdTagged.FreshGrammar;
+  let value = Exp.tup_label(Exp.label("a"), Exp.int(1));
+  [
+    ("the entry matches", Pat.var("x"), Unboxing.IndetMatch),
+    ("the entry does not match", Pat.int(5), DoesNotMatch),
+  ]
+  |> List.map(~f=((name, entry, expected)) =>
+       test_case("Hole for a label: " ++ name, `Quick, () =>
+         check(
+           match_result,
+           name,
+           expected,
+           matches(Pat.tup_label(Pat.empty_hole(), entry), value),
+         )
+       )
+     );
+};
+
 let tests = (
   "PatternMatch",
   IdTagged.FreshGrammar.[
@@ -293,5 +313,6 @@ let tests = (
       },
     ),
   ]
+  @ label_hole_tests
   @ Laws.tests,
 );
