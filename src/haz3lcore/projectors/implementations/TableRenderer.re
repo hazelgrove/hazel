@@ -411,12 +411,46 @@ let render =
                 | { vertical: `Up, horizontal: `Right } => "cm-up-right"
                 | { vertical: `Up, horizontal: `Left } => "cm-up-left"
                 };
+              /* A FloatingElement (position: fixed) at the corner of the
+               * header cell it opens from, as the boxes around a table
+               * clip: the box a cell's code scrolls in (cell.css) and a
+               * scrolling drawer. The .cm-* class translates the menu to
+               * open away from that corner. */
+              let float_attrs = [
+                Attr.create("data-float-anchor-class", "menu-open"),
+                Attr.create(
+                  "data-float-anchor-edge",
+                  switch (dir.vertical) {
+                  | `Down => "bottom"
+                  | `Up => "top"
+                  },
+                ),
+                Attr.create(
+                  "data-float-anchor-edge-x",
+                  switch (dir.horizontal) {
+                  | `Right => "left"
+                  | `Left => "right"
+                  },
+                ),
+                Attr.create("data-float-local-top", "0"),
+                Attr.create("data-float-local-left", "0"),
+                Attr.create(
+                  "style",
+                  "position: fixed; visibility: hidden; top: 0; left: 0;",
+                ),
+              ];
               content
               @ [
                 Node.div(
                   ~attrs=[
                     Attr.id(dom_id("column-menu-", i)),
-                    Attr.classes(["context-menu", "column-menu", dir_class]),
+                    Attr.classes([
+                      "context-menu",
+                      "column-menu",
+                      "floating-fixed",
+                      dir_class,
+                    ]),
+                    ...float_attrs,
                   ],
                   [
                     WebUtil.div_c(

@@ -238,5 +238,55 @@ let tests = (
         assert_numeric_columns("negated expression", [false, false], exp);
       },
     ),
+    test_case(
+      "a number column is marked in its header and its cells alike",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, score=Int) in
+              let t : [Row] = [("a", 1), ("b", -20)] in t|},
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility,
+        };
+        let table =
+          TableProj.M.view({
+            model: TableProj.M.init(Exp(exp)) |> Option.value_exn,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+            status: {
+              kind: Table,
+              sort: Exp,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          }).
+            inline
+          |> H.unsafe_convert_exn;
+        let numeric = tag =>
+          H.select(table, ~selector="tr " ++ tag)
+          |> List.map(~f=H.has_class(~cls="numeric"));
+        check(list(bool), "header", [false, true], numeric("th"));
+        check(
+          list(bool),
+          "cells",
+          [false, true, false, true],
+          numeric("td"),
+        );
+      },
+    ),
   ],
 );

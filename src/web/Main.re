@@ -70,6 +70,25 @@ let seed_visible_rows =
   };
 };
 
+/* The editor whose drawers RefractorShift compensates for, and a key for it.
+   Drawers reflow in the cell being worked in, which in multi-cell views
+   (tutorials, exercises) need not be get_editor's fixed one; the key names
+   the cell so switching cells rebaselines. */
+let shift_editor = (page: Page.Model.t) => {
+  let key = Editors.Model.editor_key(page.editors);
+  switch (
+    Editors.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=page.selection,
+      page.editors,
+    ).
+      editor
+  ) {
+  | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+  | None => (key, Page.Update.get_editor(page).editor)
+  };
+};
+
 let apply =
     (
       model: CrashHandling.Model.t,
@@ -288,12 +307,40 @@ let start = default_model => {
       },
     );
 
+  let%sub shift_editor = {
+    let%arr model = app_model;
+    shift_editor(model.model.current.current);
+  };
+  let%sub () =
+    Bonsai.Edge.before_display(
+      {
+        let%map (editor_key, editor) = shift_editor;
+        Bonsai.Effect.of_sync_fun(
+          () =>
+            RefractorShift.before_render(
+              ~editor_key,
+              ~refractor_rows=editor.syntax.refractor_rows,
+            ),
+          (),
+        );
+      },
+    );
+
   // Triggers after every update
   let after_display = {
     let%map model = app_model
+    and (shift_key, shift_editor) = shift_editor
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
+        /* First: it undoes any scrolling since the render */
+        RefractorShift.update(
+          ~editor_key=shift_key,
+          ~font_metrics=model.model.current.current.globals.font_metrics,
+          ~refractor_rows=shift_editor.syntax.refractor_rows,
+          ~measured=shift_editor.syntax.measured,
+          shift_editor.state.zipper,
+        );
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
           JsUtil.scroll_cursor_into_view_if_needed();
@@ -313,59 +360,16 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        /* Update floating elements (probe menus) to viewport coordinates */
-        FloatingElement.setup_scroll_listener();
-        FloatingElement.update_all();
-        let editor =
-          Page.Update.get_editor(model.model.current.current).editor;
-        let zipper = editor.state.zipper;
-        let measured = editor.syntax.measured;
         let font_metrics = model.model.current.current.globals.font_metrics;
-        ScrollWidth.update(
-          ~measured,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~sample_focus=zipper.refractors.sample_focus,
-          ~font_metrics,
-          ~visible_rows=model.model.current.current.globals.visible_rows,
-        );
-        /* Drawers reflow in the cell being worked in, which in multi-cell
-           views (tutorials, exercises) need not be get_editor's fixed one;
-           the key names the cell so switching cells rebaselines. */
-        let page = model.model.current.current;
-        let (shift_key, shift_editor) =
-          switch (
-            Editors.Selection.get_cursor_info(
-              ~inject=_ => Ui_effect.Ignore,
-              ~selection=page.selection,
-              page.editors,
-            ).
-              editor
-          ) {
-          | Some(e) => (
-              Editors.Model.editor_key(page.editors)
-              ++ "/"
-              ++ Editors.Selection.show(page.selection),
-              e,
-            )
-          | None => (Editors.Model.editor_key(page.editors), editor)
-          };
-        RefractorShift.update(
-          ~editor_key=shift_key,
-          ~font_metrics,
-          ~refractor_rows=shift_editor.syntax.refractor_rows,
-          ~measured=shift_editor.syntax.measured,
-          shift_editor.state.zipper,
-        );
         /* stagger multi-row offside displays clear of code and of each
            other (top-down priority, first-fit), per code container */
         ProbeStagger.update(~font_metrics);
-        /* flip open probe sample menus that run out of room (once the
-           staggering above has settled where their samples are) */
-        SampleMenuPlacement.update_all(
-          ~open_id=Haz3lcore.ProbeProj.Settings.open_dropdown^,
-          ~sticky=Haz3lcore.ProbeProj.Settings.sticky^,
-        );
+        ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
+        /* Update floating elements (probe menus) to viewport coordinates,
+           once what they hang from has its place */
+        FloatingElement.setup_scroll_listener();
+        FloatingElement.update_all();
         seed_visible_rows(model, ~dispatch=a =>
           app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
         );
