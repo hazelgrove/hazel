@@ -1565,6 +1565,11 @@ let edits = [
   ("if 1 thenx else 2", Wrap(9, 10, "(")),
   ("let x =y in 1", Wrap(7, 8, "(")),
   ("let x =(y : Int) in 1", Wrap(7, 16, "{")),
+  /* What is pasted replaces what is selected, also a bracket or a quote. */
+  ("f(1, 2)", Over(Pasted, 2, 6, "\"a b\"")),
+  ("[a, 1", Over(Pasted, 4, 5, "\"a b\"")),
+  /* A part of a word, with a bracket after it. */
+  ("{module M = {module M }}", Over(Pasted, 3, 20, "{let x = 1")),
 ];
 
 /* What is projected is an operand, so what follows an `x : Int` is no type's

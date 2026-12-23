@@ -426,7 +426,15 @@ let rec go =
         (
           Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
-            : Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+            /* Typed over what is selected, a bracket or a quote would go
+               around it, which pasted text replaces. */
+            : Parser.to_zipper(
+                ~root,
+                ~zipper_init=
+                  Selection.is_empty(z.selection)
+                    ? z : Zipper.destroy_selection(z, ~root),
+                clipboard,
+              )
         )
         |> Option.map(~f=finish)
         |> return(CantPaste);

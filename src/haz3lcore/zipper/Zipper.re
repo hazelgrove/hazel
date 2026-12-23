@@ -490,7 +490,11 @@ let normalize_char_selection = (z: t, ~root): t =>
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
 let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z, ~root) |> destroy_selection(~root);
+  normalize_char_selection(z, ~root)
+  |> destroy_selection(~root)
+  /* The characters kept have no mold yet (mk_remainder_piece), and an opening
+     bracket put after them takes the caret away from them. */
+  |> remold(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
