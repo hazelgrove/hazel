@@ -77,7 +77,8 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
       };
     /* Unrolled, a type is of one of the forms above. */
     | Param(_)
-    | Use(_) => None
+    | Use(_)
+    | Written(_) => None
     };
   };
 };
@@ -268,7 +269,7 @@ let print_program = ({ defs, start, value, steps }) => {
   };
   Printf.sprintf(
     "%slet x0 : %s = %s in %sx%d%s",
-    print_defs(defs),
+    print_defs_for(defs, [start, ...List.map(steps, ~f=type_of_step)]),
     print(start),
     v,
     String.concat(List.mapi(steps, ~f=step)),
@@ -390,7 +391,7 @@ let holds = (p: program): bool => {
       Test_Statics_TypeLoops.annotation(
         Printf.sprintf(
           "%slet x : %s = ? in 0",
-          print_defs(p.defs),
+          print_defs_for(p.defs, [given]),
           print(given),
         ),
       );
@@ -448,7 +449,9 @@ let holds = (p: program): bool => {
 };
 
 let program = (rs): option(program) => {
-  let { defs, left, right } = pick([two_with_holes, one_family], rs, rs);
+  let case = pick([two_with_holes, one_family], rs, rs);
+  let { defs, left, right } =
+    below(3, rs) == 0 ? case_written_through(case, rs) : case;
   let near = () =>
     switch (below(5, rs)) {
     | 0 => Hole

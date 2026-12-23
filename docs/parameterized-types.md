@@ -563,11 +563,15 @@ is looked for, so that types that differ only there are found again.
 
 Before it unrolls two recursive functions, the meet compares their
 definitions, with one name for both. That decides functions whose arguments
-grow alike. It answers for the types at their arguments only if the meet of the
-definitions is one of the two, and the meet of the arguments is those of the
-same one. Any other meet of definitions can say more than the two types do:
-that of `F(a) = + N + C(a)` and `G(a) = + N + C(?)` has `a`, but `F(?)` and
-`G(Int)` both have `?` there.
+grow alike. The meet of the definitions is that of the types if neither has a
+`?` where the other has a parameter or a call of itself, or if it is one of the
+two, and the meet of the arguments is those of the same one. Any other meet of
+definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
+`G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
+
+How a type is written says nothing: a type is what it reduces to. So where the
+meet asks whether a type is `?`, or whether a call has come up before, it asks
+that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
 
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not, and is limited. Past the limit two

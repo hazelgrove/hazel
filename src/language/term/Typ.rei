@@ -365,9 +365,18 @@ let remove_duplicate_labels:
 /* With [apply] false, only names and projections are followed to the head:
    a type application is left as written, and so is a projection from one.
    With [recursive_names] true, a name for a recursive type is itself a head,
-   so `Tree(Int)` is left as it is. */
+   so `Tree(Int)` is left as it is. [on_variable] is called where a projection
+   from a type variable is taken for `?`: another type can come of it once the
+   variable is known. */
 let weak_head_normalize:
-  (~rec_counter: int=?, ~apply: bool=?, ~recursive_names: bool=?, Ctx.t, t) =>
+  (
+    ~rec_counter: int=?,
+    ~apply: bool=?,
+    ~recursive_names: bool=?,
+    ~on_variable: unit => unit=?,
+    Ctx.t,
+    t
+  ) =>
   t;
 
 /* ~expand restricts which alias names get expanded (default: all). Used

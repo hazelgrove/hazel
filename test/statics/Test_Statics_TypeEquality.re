@@ -9,6 +9,11 @@ open Language;
    differs, nearest first. If the pairs it comes to run out, the two are the
    same. If not, it gives up after a number of them, or at a size. */
 
+type way =
+  | Applied
+  | Applied_to_two
+  | Entry;
+
 type typ =
   | Int
   | Bool
@@ -19,7 +24,9 @@ type typ =
   | Tuple(list(typ))
   | Sum(list((string, option(typ))))
   /* The definition of that number, at arguments. */
-  | Use(int, list(typ));
+  | Use(int, list(typ))
+  /* The type, written as something that reduces to it. */
+  | Written(way, typ);
 
 type def = {
   arity: int,
@@ -50,6 +57,9 @@ let rec print = (ty: typ): string => {
   | Sum(entries) => "(" ++ print_sum(entries) ++ ")"
   | Use(i, []) => "T" ++ Int.to_string(i)
   | Use(i, args) => Printf.sprintf("T%d(%s)", i, commas(args))
+  | Written(Applied, ty) => "Id(" ++ print(ty) ++ ")"
+  | Written(Applied_to_two, ty) => "Const(" ++ print(ty) ++ ", Int)"
+  | Written(Entry, ty) => "(x=" ++ print(ty) ++ ", y=Bool).x"
   };
 }
 and print_sum = entries =>
@@ -62,8 +72,27 @@ and print_sum = entries =>
   )
   |> String.concat(~sep=" ");
 
-let print_defs = defs =>
-  List.mapi(defs, ~f=(i, { arity, body }) =>
+let rec is_written = ty =>
+  switch (ty) {
+  | Written(_) => true
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => false
+  | List(ty) => is_written(ty)
+  | Arrow(t1, t2) => is_written(t1) || is_written(t2)
+  | Tuple(tys)
+  | Use(_, tys) => List.exists(tys, ~f=is_written)
+  | Sum(entries) =>
+    List.exists(entries, ~f=((_, ty)) => Option.exists(ty, ~f=is_written))
+  };
+
+/* The definitions in front of a program with these types in it. */
+let print_defs_for = (defs, tys: list(typ)): string => {
+  let written =
+    List.exists(defs, ~f=d => is_written(d.body))
+    || List.exists(tys, ~f=is_written);
+  let def = (i, { arity, body }) =>
     Printf.sprintf(
       "type T%d%s = %s in ",
       i,
@@ -74,14 +103,15 @@ let print_defs = defs =>
       | Sum(entries) => print_sum(entries)
       | _ => print(body)
       },
-    )
-  )
-  |> String.concat;
+    );
+  (written ? "type Id(x) = x in type Const(x, y) = x in " : "")
+  ++ String.concat(List.mapi(defs, ~f=def));
+};
 
 let source = ({ defs, left, right }) =>
   Printf.sprintf(
     "%slet x : (%s, %s) = ? in 0",
-    print_defs(defs),
+    print_defs_for(defs, [left, right]),
     print(left),
     print(right),
   );
@@ -101,10 +131,27 @@ let rec subst = (args: list(typ), ty: typ): typ => {
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
   | Use(i, tys) => Use(i, List.map(tys, ~f=go))
+  | Written(way, ty) => Written(way, go(ty))
   };
 };
+/* [ty] as it is, however it is written. */
+let rec plain = (ty: typ): typ =>
+  switch (ty) {
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => ty
+  | List(ty) => List(plain(ty))
+  | Arrow(t1, t2) => Arrow(plain(t1), plain(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f=plain))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=plain))))
+  | Use(i, tys) => Use(i, List.map(tys, ~f=plain))
+  | Written(_, ty) => plain(ty)
+  };
 let rec unroll = (defs, ty: typ): typ =>
   switch (ty) {
+  | Written(_, ty) => unroll(defs, ty)
   | Use(i, args) => unroll(defs, subst(args, List.nth_exn(defs, i).body))
   | _ => ty
   };
@@ -120,7 +167,8 @@ let rec size = ty =>
   | Bool
   | Hole
   | Param(_) => 1
-  | List(ty) => 1 + size(ty)
+  | List(ty)
+  | Written(_, ty) => 1 + size(ty)
   | Arrow(t1, t2) => 1 + size(t1) + size(t2)
   | Tuple(tys)
   | Use(_, tys) => 1 + List.sum((module Int), tys, ~f=size)
@@ -132,6 +180,14 @@ let rec size = ty =>
   };
 
 let reference = (~limit=2000, { defs, left, right }): verdict => {
+  let defs =
+    List.map(defs, ~f=d =>
+      {
+        ...d,
+        body: plain(d.body),
+      }
+    );
+  let (left, right) = (plain(left), plain(right));
   let seen = Hashtbl.create((module String));
   let pairs = Queue.create();
   let given_up = ref(false);
@@ -355,6 +411,7 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
         List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go)));
       Sum(below(2, rs) == 0 ? entries : List.rev(entries));
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
+    | Written(way, ty) => Written(way, go(ty))
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -370,6 +427,11 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
     )
   | (_, 4) when changes => Hole
   | (_, 5) when changes => typ(~params, ~arities=[], 1, rs)
+  | (_, 6) =>
+    Written(
+      pick([Applied, Applied_to_two, Entry]: list(way), rs),
+      inside(ty),
+    )
   | _ => inside(ty)
   };
 };
@@ -406,6 +468,24 @@ let two_definitions = (~changes, rs): case => {
   };
 };
 
+/* [ty] with the definitions it uses renumbered. */
+let rec renumbered = (~name: int => int, ty: typ): typ => {
+  let go = renumbered(~name);
+  switch (ty) {
+  | Use(i, args) => Use(name(i), List.map(args, ~f=go))
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => ty
+  | List(ty) => List(go(ty))
+  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
+  | Written(way, ty) => Written(way, go(ty))
+  };
+};
+
 /* [ty] with `?` for some of its parts. */
 let rec with_holes = (ty: typ, rs): typ => {
   let go = ty => with_holes(ty, rs);
@@ -421,6 +501,154 @@ let rec with_holes = (ty: typ, rs): typ => {
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
   | Use(i, args) => Use(i, List.map(args, ~f=go))
+  | Written(way, ty) => Written(way, go(ty))
+  };
+};
+
+/* [ty] with some of its parts written as what reduces to them, `?` too. */
+let rec written_through = (ty: typ, rs): typ => {
+  let go = ty => written_through(ty, rs);
+  let ty =
+    switch (ty) {
+    | Int
+    | Bool
+    | Hole
+    | Param(_) => ty
+    | List(ty) => List(go(ty))
+    | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+    | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+    | Sum(entries) =>
+      Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
+    | Use(i, args) => Use(i, List.map(args, ~f=go))
+    | Written(way, ty) => Written(way, go(ty))
+    };
+  below(4, rs) == 0
+    ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
+    : ty;
+};
+/* The same in the body of a definition, which stays a type former. */
+let within_body = (f: typ => typ, body: typ): typ =>
+  switch (body) {
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  | Tuple(tys) => Tuple(List.map(tys, ~f))
+  | List(ty) => List(f(ty))
+  | Int
+  | Bool
+  | Hole
+  | Param(_)
+  | Arrow(_)
+  | Use(_)
+  | Written(_) => body
+  };
+let case_written_through = ({ defs, left, right }, rs): case => {
+  let go = ty => written_through(ty, rs);
+  {
+    defs:
+      List.map(defs, ~f=d =>
+        {
+          ...d,
+          body: within_body(go, d.body),
+        }
+      ),
+    left: go(left),
+    right: go(right),
+  };
+};
+
+/* [ty], in the definition [self], with `?` for some of the parts that neither a
+   parameter nor the definition itself is in. */
+let rec with_closed_holes = (~self: int, ty: typ, rs): typ => {
+  let rec is_open = ty =>
+    switch (ty) {
+    | Param(_) => true
+    | Use(i, _) when i == self => true
+    | Int
+    | Bool
+    | Hole => false
+    | List(ty)
+    | Written(_, ty) => is_open(ty)
+    | Arrow(t1, t2) => is_open(t1) || is_open(t2)
+    | Tuple(tys)
+    | Use(_, tys) => List.exists(tys, ~f=is_open)
+    | Sum(entries) =>
+      List.exists(entries, ~f=((_, ty)) => Option.exists(ty, ~f=is_open))
+    };
+  let go = ty => with_closed_holes(~self, ty, rs);
+  switch (ty) {
+  | _ when !is_open(ty) && below(3, rs) == 0 => Hole
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => ty
+  | List(ty) => List(go(ty))
+  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
+  | Use(i, args) => Use(i, List.map(args, ~f=go))
+  | Written(way, ty) => Written(way, go(ty))
+  };
+};
+
+/* Definitions, and the same once more, each with `?` of its own for parts that
+   have nothing of the definition in them. Statics needs no limit for these,
+   however the arguments grow: the two define one family wherever that matters.
+   */
+let two_with_closed_holes = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let copy = (~name) =>
+    List.mapi(defs, ~f=(self, d) => {
+      {
+        ...d,
+        body:
+          renumbered(
+            ~name,
+            within_body(with_closed_holes(~self, _, rs), d.body),
+          ),
+      }
+    });
+  let args =
+    List.init(List.last_exn(defs).arity, ~f=_ =>
+      typ(~params=0, ~arities=[], 1, rs)
+    );
+  let at = () => List.map(args, ~f=with_closed_holes(~self=-1, _, rs));
+  let case = {
+    defs: copy(~name=Fn.id) @ copy(~name=i => i + n),
+    left: Use(n - 1, at()),
+    right: Use(2 * n - 1, at()),
+  };
+  below(2, rs) == 0 ? case : case_written_through(case, rs);
+};
+
+/* A type and the same with parts written through others: one type, which
+   statics finds without a limit. */
+let one_written_through = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let left = use(defs, n - 1, rs);
+  let case =
+    case_written_through(
+      {
+        defs,
+        left,
+        right: left,
+      },
+      rs,
+    );
+  let renamed = renumbered(~name=i => i + n);
+  {
+    defs:
+      defs
+      @ List.map(case.defs, ~f=d =>
+          {
+            ...d,
+            body: renamed(d.body),
+          }
+        ),
+    left,
+    right: renamed(case.right),
   };
 };
 
@@ -437,34 +665,9 @@ let two_with_holes = (rs): case => {
     ...last,
     body: {
       let holes = ty => with_holes(ty, rs);
-      let rec renamed = ty =>
-        switch (ty) {
-        | Use(i, args) =>
-          Use(i == shared ? name : i, List.map(args, ~f=renamed))
-        | Int
-        | Bool
-        | Hole
-        | Param(_) => ty
-        | List(ty) => List(renamed(ty))
-        | Arrow(t1, t2) => Arrow(renamed(t1), renamed(t2))
-        | Tuple(tys) => Tuple(List.map(tys, ~f=renamed))
-        | Sum(entries) =>
-          Sum(
-            List.map(entries, ~f=((c, ty)) =>
-              (c, Option.map(ty, ~f=renamed))
-            ),
-          )
-        };
+      let renamed = renumbered(~name=i => i == shared ? name : i);
       /* The definition itself stays a type former. */
-      switch (renamed(last.body)) {
-      | Sum(entries) =>
-        Sum(
-          List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=holes))),
-        )
-      | Tuple(tys) => Tuple(List.map(tys, ~f=holes))
-      | List(ty) => List(holes(ty))
-      | ty => ty
-      };
+      within_body(holes, renamed(last.body));
     },
   };
   let args =
@@ -538,6 +741,97 @@ let agrees = (~speed_level=`Quick, ~count=100, ~always=false, name, gen) =>
         | (_, None, _)
         | (_, _, None) => true
         };
+      },
+    ),
+  );
+
+/* One part of [ty], somewhere in it, replaced by `?`. */
+let rec with_one_hole = (ty: typ, rs): typ => {
+  let go = ty => with_one_hole(ty, rs);
+  let one_of = tys => {
+    let i = below(max(1, List.length(tys)), rs);
+    List.mapi(tys, ~f=(j, ty) => i == j ? go(ty) : ty);
+  };
+  switch (ty) {
+  | _ when below(4, rs) == 0 => Hole
+  | Int
+  | Bool
+  | Hole
+  | Param(_)
+  | Use(_, []) => Hole
+  | List(ty) => List(go(ty))
+  | Arrow(t1, t2) =>
+    below(2, rs) == 0 ? Arrow(go(t1), t2) : Arrow(t1, go(t2))
+  | Tuple(tys) => Tuple(one_of(tys))
+  | Sum(entries) =>
+    let i = below(List.length(entries), rs);
+    Sum(
+      List.mapi(entries, ~f=(j, (c, ty)) =>
+        (c, i == j ? Option.map(ty, ~f=go) : ty)
+      ),
+    );
+  | Use(i, args) => Use(i, one_of(args))
+  | Written(way, ty) => Written(way, go(ty))
+  };
+};
+/* Two types, and the same with one part of a definition, or of one of the two,
+   replaced. */
+let two_and_one_hole = (rs): (case, case) => {
+  let gen =
+    pick(
+      [
+        two_definitions(~changes=false),
+        two_with_holes,
+        two_with_closed_holes,
+        one_family,
+      ],
+      rs,
+    );
+  let { defs, left, right } as case = gen(rs);
+  let i = below(List.length(defs) + 2, rs);
+  (
+    case,
+    {
+      defs:
+        List.mapi(defs, ~f=(j, d) =>
+          i == j
+            ? {
+              ...d,
+              body: within_body(with_one_hole(_, rs), d.body),
+            }
+            : d
+        ),
+      left: i == List.length(defs) ? with_one_hole(left, rs) : left,
+      right: i > List.length(defs) ? with_one_hole(right, rs) : right,
+    },
+  );
+};
+/* To know less of a type never makes it another: with `?` for a part, two types
+   that met still do. Not where the limit is met, with arguments that grow:
+   there the reference gives up as well. */
+let still_meets = (~speed_level=`Quick, ~count=100, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+        show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
+      ),
+      ((case, less)) => {
+        let meets = case => {
+          let (ctx, left, right) = pair_of(source(case));
+          Typ.is_consistent(ctx, left, right);
+        };
+        !meets(case)
+        || meets(less)
+        || (
+          switch (reference(less)) {
+          | Not_found => true
+          | Same
+          | Differ => false
+          }
+        );
       },
     ),
   );
@@ -866,6 +1160,51 @@ let tests = (
         );
       },
     ),
+    /* A `?` that is written as something else is one in either order. */
+    compared(
+      "an application that is unknown",
+      "type Id(x) = x in type Const(x, y) = x in type T0(a, b) = (T0(Const(?, Int), T0(b, Bool)), b) in type T1(a, b) = (T1(Id(?), Id(?)), b) in",
+      "T0(?, ?)",
+      "T1(?, ?)",
+      true,
+    ),
+    compared(
+      "a name that is unknown",
+      "type H = ? in type F(a) = + N + C(H, a, F([a])) in type G(a) = + N + C(?, a, G([a])) in",
+      "F(?)",
+      "G(Int)",
+      true,
+    ),
+    /* What the two definitions differ in has nothing of the parameter in it. */
+    compared(
+      "a growing family in two types with holes",
+      "type P1 = + A(?, Int) + B(P1) + C((rec F -> abs a -> + L(a) + N(P1, F([a])))(Int)) in type P2 = + A(Int, ?) + B(P2) + C((rec G -> abs a -> + L(a) + N(P2, G([a])))(Int)) in",
+      "P1",
+      "P2",
+      true,
+    ),
+    compared(
+      "a parameter handed on through a type function",
+      "type Id(x) = x in type T(a) = + N + C(a, T(Id(a))) in type S = + N + C(Int, S) in",
+      "T(Int)",
+      "S",
+      true,
+    ),
+    compared(
+      "a parameter handed on through tuples",
+      "type T(a) = + N + C(a, T((x=(x=a, y=Bool).x, y=Bool).x)) in type S = + N + C(Int, S) in",
+      "T(Int)",
+      "S",
+      true,
+    ),
+    /* `r.x` is not known before `r` is, also where an alias hides it. */
+    compared(
+      "an entry of a parameter, taken by a type function",
+      "type P(r) = r.x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
+      "F((x=Bool, y=Int))",
+      "G((x=Bool, y=Int))",
+      false,
+    ),
     /* Both have `?` one step down, so nothing is known there: not the argument
        that one of them is given here, and that the other hands on. */
     test_case("the meet says no more than the two", `Quick, () =>
@@ -966,11 +1305,51 @@ let tests = (
       two_definitions(~changes=true),
     ),
     agrees("two definitions with holes", two_with_holes),
+    still_meets("a part that is not known"),
+    still_meets(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "a part that is not known, more",
+    ),
+    agrees(
+      ~always=true,
+      "a type written through others",
+      one_written_through,
+    ),
+    agrees(
+      ~always=true,
+      "two definitions with holes in closed parts",
+      two_with_closed_holes,
+    ),
+    agrees("two definitions with holes, written through others", rs =>
+      case_written_through(two_with_holes(rs), rs)
+    ),
     agrees(
       ~speed_level=`Slow,
       ~count=2000,
       "two definitions with holes, more",
       two_with_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      "a type written through others, more",
+      one_written_through,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      ~always=true,
+      "two definitions with holes in closed parts, more",
+      two_with_closed_holes,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=1000,
+      "two definitions with holes, written through others, more",
+      rs =>
+      case_written_through(two_with_holes(rs), rs)
     ),
     agrees(
       ~speed_level=`Slow,
