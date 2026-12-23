@@ -320,6 +320,9 @@ f(5)|};
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.set_index(z, i);
 
+/* The page's setting of that name. */
+let probe_all = ref(false);
+
 /* A cell evaluated as on the page: calculate queues a worker request,
    which `deliver` answers as the worker would. */
 let cell_calculate =
@@ -331,7 +334,10 @@ let cell_calculate =
       cell,
     ) =>
   Web.CellEditor.Update.calculate(
-    ~settings=CoreSettings.on,
+    ~settings={
+      ...CoreSettings.on,
+      probe_all: probe_all^,
+    },
     ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
@@ -484,7 +490,8 @@ module Live = {
       },
     );
 
-  let load = (code: string): t => {
+  let load = (~probe_all as all=false, code: string): t => {
+    probe_all := all;
     /* another test may have left them: no timer fires while tests run */
     Web.CodeWithStatics.StaticsDebounce.timer_id := None;
     refresh_waits := false;
