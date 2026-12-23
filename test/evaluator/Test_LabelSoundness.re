@@ -2556,6 +2556,28 @@ let tests = (
       | None => Fails("has errors")
       }
     ),
+    /* 2782/F137: these stopped at a cast to the name T */
+    test_case(
+      "A value of unknown type is cast to what an alias stands for", `Quick, () =>
+      List.iter(
+        [
+          "type S = +A(T) in let mk = fun x -> A(x) in case mk((a=1, b=2)) | A(t) => t.a end",
+          "type S = +A(T) in let v : ? = (a=1, b=2) in case A(v) | A(t) => t.a end",
+          "type S = +A(T) in case map([(a=1, b=2)], fun x -> A(x)) | [A(t)] => t.a | _ => 0 end",
+          "let v : ? = (a=1, b=2) in module M = {let y : T = v} in M.y.a",
+          "let v : ? = (a=1, b=2) in (if true then v else ((3, 4) : T)).a",
+        ],
+        ~f=src => {
+          let src = "type T = (a=Int, b=Int) in " ++ src;
+          check(
+            option(string),
+            src,
+            Some("1"),
+            result(src) |> Option.map(~f=show),
+          );
+        },
+      )
+    ),
     holds("Also where they are those of an alias", () =>
       switch (
         result(

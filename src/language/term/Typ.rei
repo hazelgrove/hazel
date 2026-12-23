@@ -380,9 +380,10 @@ let recursive_def: (TPat.t, t) => alias_def;
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
    noise — but leaves every alias compact. This is the right form for
-   types EMBEDDED into elaborations (ascriptions, recorded elab_syn_ty):
-   they only need to be resolvable in ctx, and expanding them is what
-   made large-sum programs quadratically slow downstream. */
+   types recorded with an elaboration (elab_syn_ty): they only need to be
+   resolvable in ctx, and expanding them is what made large-sum programs
+   quadratically slow downstream. A cast's type is normalized, as no ctx is
+   there when the program runs. */
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an

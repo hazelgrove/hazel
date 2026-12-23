@@ -839,10 +839,10 @@ let prepend_pat_mark =
 let elab_ascription_salt = "elab-ascription";
 
 /* `d` cast to `ty`. The cast's id derives from `d`'s, so that results are reused
-   after an edit, and its type is canonical, like every type embedded in an
-   elaboration (see Typ.canonicalize). */
+   after an edit. As in a written ascription, its type has no aliases left: a
+   running program cannot look them up. */
 let cast = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
-  let ty = Typ.canonicalize(ctx, ty) |> Typ.all_ids_temp;
+  let ty = Typ.normalize(ctx, ty) |> Typ.all_ids_temp;
   IdTagged.derived(
     ~salt=elab_ascription_salt,
     Exp.rep_id(d),
