@@ -853,7 +853,9 @@ let tests = (
       "A signature of the wrong shape gets the tuple shape message",
       "let x : (a=Int, b=Int) = (? : { let a : Int; let b : Int; let c : Int }) in x",
       ~on="{ let a:Int; let b:Int; let c:Int }",
-      "Expecting a tuple of 2 elements but got 3 elements",
+      /* modules II: a signature is not read as a labeled tuple, so it is
+         an inconsistent type rather than a tuple of the wrong size. */
+      "Expecting type (a=Int, b=Int) but got inconsistent type { let a:Int; let b:Int; let c:Int }",
     ),
     one_mark_on_typ(
       "An expected _= entry is read as its type",
@@ -882,7 +884,10 @@ let tests = (
     one_mark_on_typ(
       "A folded type that does not fit is marked whole, without the fold in the message",
       "let x : Int = (? : ^^fold(String)) in x",
-      ~on="(String)",
+      /* On this branch the parentheses of `^^fold(...)` are the
+         projector's own syntax, not a Parens term inside it, so the
+         marked term prints without them. */
+      ~on="String",
       "Expecting type Int but got inconsistent type String",
     ),
     one_mark_on_typ(
@@ -2091,8 +2096,8 @@ let tests = (
            ("T", "T", "T"),
            ("rec A -> [A]", "rec A -> [A]", "rec A -> [A]"),
            ("poly A -> A", "poly A -> A", "poly A -> A"),
-           /* A signature is shown as the labeled tuple type it stands for. */
-           ("{ let x : Int }", "{ let x:Int }", "(x=Int)"),
+           /* modules II: a signature is shown as itself, not as a tuple. */
+           ("{ let x : Int }", "{ let x:Int }", "{ let x:Int }"),
          ],
        ),
   ]

@@ -183,10 +183,12 @@ let known_cases = [
     "a recursive definition takes a probe and two more passes",
   ),
   known(
-    "a let shadowing a builtin: x3",
+    /* Was x3; since dev's merge (fffd4d914e) a shadowing let takes
+       #2603's one-pass shortcut too. */
+    "a let shadowing a builtin: once",
     "let find = fun (xs, p) -> case xs | [] => false | x :: _ => p(x) end in\n"
     ++ "find([1, 2], fun e -> e == 1)",
-    3,
+    1,
     "shadowing skips #2603's one-pass shortcut",
   ),
   known(

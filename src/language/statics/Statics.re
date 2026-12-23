@@ -2187,9 +2187,14 @@ and uexp_to_info_map =
          module named like ANY constructor in scope lost to it regardless of
          which was bound later. Resolve like every other name: the most
          recent binding of that name wins, whichever kind it is. */
+      /* Except a module: outside a projection (which the Dot rule reads as
+         the module already) a module is not applied or matched, so the
+         constructor of that name still applies (as in modules II part 3). */
       let shadowing_var =
         switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
-        | (None, Some(`Var(v))) => Some(v)
+        | (None, Some(`Var(v)))
+            when Option.is_none(Typ.as_sig(~rec_counter=0, ctx, v.typ)) =>
+          Some(v)
         | _ => None
         };
       switch (marks_res, shadowing_var) {
@@ -3393,7 +3398,17 @@ and uexp_to_info_map =
                   | None => go(~ana=p_syn.ty, ~coercible=true, def, m)
                   }
                 };
-              let ty_p_ana = def.elab_syn_ty;
+              /* The definition is sealed to the pattern's annotation (a
+                 coercion site), so the pattern sees the sealed type: the
+                 module's extra members are gone. Otherwise the
+                 definition's own type, as before. */
+              let ty_p_ana =
+                switch (Typ.meet(ctx, p_syn.ty, def.elab_syn_ty)) {
+                | Some(_) => def.elab_syn_ty
+                | None =>
+                  Typ.coercion(ctx, ~from=def.elab_syn_ty, ~to_=p_syn.ty)
+                  |> Option.value(~default=def.elab_syn_ty)
+                };
               let (p_ana', _, _) =
                 go_pat(
                   ~is_synswitch=false,
@@ -4313,6 +4328,8 @@ and uexp_to_info_map =
              type, as its binder does. */
           ~elab_syn_ty=List.is_empty(mismatched_types) ? sig_ty : ana,
           ~marks,
+          /* A missing member already says why the module does not fit. */
+          ~mark_mismatch=List.is_empty(marks),
           ~co_ctx=expanded_info.co_ctx,
           ~probe_targets=expanded_info.probe_targets,
           m,
@@ -5501,7 +5518,12 @@ and utyp_to_info_map =
 and utyp_to_ty_and_info_map =
     (~ctx, ~ancestors, utyp: Typ.t, m: Map.t): (Info.typ, Typ.t, Map.t) => {
   let (info, m) = utyp_to_info_map(~ctx, ~ancestors, utyp, m);
-  let ty = Typ.unbound_to_unknown(ctx, info.user_term);
+  /* Read as the type it stands for, folds looked through, as dev does
+     (#2177); a signature stays one (see Typ.desugar_sig). */
+  let ty =
+    Typ.desugar_sig(ctx, info.user_term)
+    |> Typ.unbound_to_unknown(ctx)
+    |> Typ.resolve_manifest_paths(ctx);
   (info, ty, m);
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
