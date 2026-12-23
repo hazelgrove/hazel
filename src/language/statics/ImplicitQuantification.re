@@ -810,6 +810,16 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Sig(_) => None
   };
 
+let rec under_implicit_polys = (ctx: Ctx.t, ty: Typ.t): (Ctx.t, Typ.t) => {
+  let ty = MatchedTyp.head(ctx, ty);
+  switch (split_implicit_poly(ty)) {
+  | Some((tp, body)) =>
+    let (ctx, _, body) = Typ.under_binder(ctx, tp, body);
+    under_implicit_polys(ctx, body);
+  | None => (ctx, ty)
+  };
+};
+
 /* An implicit `poly` nested inside a type is kept, since hiding it would
    show a different type: `(a -> a, Int)` would read as
    `poly a -> (a -> a, Int)`. */

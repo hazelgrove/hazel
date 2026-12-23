@@ -102,6 +102,10 @@ let is_implicit_typap: Exp.t => bool;
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
+/* What an expected type is under its outermost implicit `poly`s, reduced to
+   its head, and the ctx there. */
+let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
+
 /* A type, term or piece of syntax as written, for the setting off: a type
    without its outermost implicit `poly`, a term without the `typfun`s and
    type applications elaboration inserted at any depth. */

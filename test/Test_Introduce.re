@@ -406,6 +406,29 @@ let tests =
           },
         ),
         test_case(
+          "The type under implicit quantifiers (2955/F28)",
+          `Quick,
+          () => {
+            introduction_test(
+              "let id : a -> a = ? in id",
+              "let id : a -> a = fun ? -> ? in id",
+            );
+            introduction_test(
+              "let p : (a, b) = ? in p",
+              "let p : (a, b) = (?, ?) in p",
+            );
+            introduction_test(
+              "module M : { let id : a -> a } = { let id = ? } in M",
+              "module M : { let id : a -> a } = { let id = fun ? -> ? } in M",
+            );
+            /* One that is written, if only in an alias, is still offered. */
+            introduction_test(
+              "type P = poly a -> a -> a in let f : P = ? in f",
+              "type P = poly a -> a -> a in let f : P = typfun a -> ? in f",
+            );
+          },
+        ),
+        test_case(
           "Recursive type",
           `Quick,
           () => {

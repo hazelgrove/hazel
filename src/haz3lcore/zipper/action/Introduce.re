@@ -259,7 +259,12 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    let+ (term, id, move_left) = I.introduce(MatchedTyp.head(ctx, ty));
+    /* A `typfun` is written only for a `poly` that was: under an implicit one
+       the form that the user means is that of its body. */
+    let+ (term, id, move_left) =
+      I.introduce(
+        snd(ImplicitQuantification.under_implicit_polys(ctx, ty)),
+      );
 
     let seg =
       I.to_segment(
