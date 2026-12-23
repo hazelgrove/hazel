@@ -184,20 +184,29 @@ let gen_type: QCheck.Gen.t(ty) =
     ])
   );
 
-let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
+let rec gen_pat = (~allow_foreign=true, ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
-    oneof_weighted([
-      (3, return(C.Truth)),
-      (1, return(C.Hole(None))),
-      (1, oneof_list(small_types) >>= gen_own_pat),
-      (6, gen_own_pat(ty)),
-    ])
+    oneof_weighted(
+      [
+        (3, return(C.Truth)),
+        (1, return(C.Hole(None))),
+        (6, gen_own_pat(~allow_foreign, ty)),
+      ]
+      @ (
+        allow_foreign
+          ? [(1, oneof_list(small_types) >>= gen_own_pat(~allow_foreign))]
+          : []
+      ),
+    )
   )
 /* A pattern with a constructor of [ty], if it has any */
-and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
+and gen_own_pat = (~allow_foreign=true, ty: ty): QCheck.Gen.t(C.t) => {
   open QCheck.Gen;
   let tuple = tys =>
-    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
+    map(
+      ps => C.Tuple(ps),
+      flatten_list(List.map(tys, ~f=gen_pat(~allow_foreign))),
+    );
   switch (ty) {
   | Bool => oneof_list([C.true_, C.false_])
   | Int => map(big, int_range(-1, 1))
@@ -211,19 +220,20 @@ and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
       ((ctr, arg)) =>
         switch (arg) {
         | None => return(C.Ap(ctr, None))
-        | Some(ty) => map(p => C.Ap(ctr, Some(p)), gen_pat(ty))
+        | Some(ty) =>
+          map(p => C.Ap(ctr, Some(p)), gen_pat(~allow_foreign, ty))
         }
     )
   | List(ty) =>
     /* at most two elements long, as `values` has lists of three */
     let tail = oneof_list([C.nil, C.Truth]);
-    let cons = tail => map2(C.cons, gen_pat(ty), tail);
+    let cons = tail => map2(C.cons, gen_pat(~allow_foreign, ty), tail);
     oneof([return(C.nil), cons(tail), cons(cons(tail))]);
   | Tuple(tys) => tuple(tys)
   };
 };
 
-let arb_match: QCheck.arbitrary((ty, list(C.t))) =
+let make_arb_match = (~allow_foreign) =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -237,10 +247,19 @@ let arb_match: QCheck.arbitrary((ty, list(C.t))) =
       gen_type
       >>= (
         ty =>
-          map(arms => (ty, arms), list_size(int_range(1, 6), gen_pat(ty)))
+          map(
+            arms => (ty, arms),
+            list_size(int_range(1, 6), gen_pat(~allow_foreign, ty)),
+          )
       )
     ),
   );
+
+let arb_match: QCheck.arbitrary((ty, list(C.t))) =
+  make_arb_match(~allow_foreign=true);
+
+let arb_typed_match: QCheck.arbitrary((ty, list(C.t))) =
+  make_arb_match(~allow_foreign=false);
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
@@ -252,10 +271,10 @@ let covered = (arms: list(C.t), v: C.t): bool =>
 let surely_covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
 
-let law = (name, holds) =>
+let law = (~arb=arb_match, name, holds) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=3000, arb_match, holds),
+    QCheck.Test.make(~name, ~count=3000, arb, holds),
   );
 
 let tests = (
@@ -308,5 +327,30 @@ let tests = (
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),
+    law(
+      ~arb=arb_typed_match,
+      "Redundancy with holes matches checking each arm against earlier complete arms",
+      ((ty, arms)) => {
+        let sort = List.sort(~compare=Int.compare);
+        let expected =
+          List.filter_mapi(
+            arms,
+            ~f=(idx, arm) => {
+              let complete_before =
+                List.take(arms, idx) |> List.filter(~f=a => !has_hole(a));
+              let res =
+                Coverage.check(complete_before @ [arm], to_typ(ty)).
+                  redundant_rows;
+              List.mem(res, List.length(complete_before), ~equal=Int.equal)
+                ? Some(idx) : None;
+            },
+          );
+        List.equal(
+          Int.equal,
+          sort(check((ty, arms)).redundant_rows),
+          expected,
+        );
+      },
+    ),
   ],
 );

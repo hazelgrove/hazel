@@ -874,6 +874,57 @@ let holes_redundancy_tests =
        has_redundant_arm("Redundancy with holes: " ++ name, src, expected)
      );
 
+/* Checking redundancy on a match with many hole-bearing arms must not
+   re-run the full matrix check per hole row (O(k^3) vs O(k^2) with wilds). */
+let holes_redundancy_scaling =
+  test_case(
+    "Redundancy with holes: scales like wildcards on many arms",
+    `Quick,
+    () => {
+      let k = 80;
+      let ty = IdTagged.FreshGrammar.Typ.(prod([int(), int()]));
+      let complete =
+        List.concat_map(List.range(0, k), ~f=i =>
+          Coverage.Constraint.[
+            Tuple([BigInt(Bigint.of_int(i)), BigInt(Bigint.of_int(-1))]),
+            Tuple([Truth, BigInt(Bigint.of_int(i))]),
+          ]
+        );
+      let make_tail = col0 =>
+        List.map(List.range(0, k), ~f=i =>
+          Coverage.Constraint.Tuple([col0, BigInt(Bigint.of_int(i))])
+        )
+        @ [Coverage.Constraint.Truth];
+      let with_wilds = complete @ make_tail(Coverage.Constraint.Truth);
+      let with_holes = complete @ make_tail(Coverage.Constraint.Hole(None));
+      let time = arms => {
+        let t0 = Stdlib.Sys.time();
+        let res = Coverage.check(arms, ty);
+        (Stdlib.Sys.time() -. t0, res);
+      };
+      let (wild_dt, _) = time(with_wilds);
+      let (hole_dt, hole_res) = time(with_holes);
+      /* Every `(?, i)` arm is covered by the earlier `(_, i)` arm. */
+      let expected_redundant = List.range(2 * k, 3 * k);
+      check(
+        list(int),
+        "redundant rows",
+        expected_redundant,
+        List.sort(~compare=Int.compare, hole_res.redundant_rows),
+      );
+      let limit = Float.max(1.0, 10.0 *. wild_dt);
+      if (Float.(hole_dt > limit)) {
+        failf(
+          "Coverage.check with %d hole arms took %.3fs vs %.3fs with wildcards (limit %.3fs)",
+          k,
+          hole_dt,
+          wild_dt,
+          limit,
+        );
+      };
+    },
+  );
+
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */
 let sint_in_int_column =
@@ -1877,7 +1928,7 @@ let tests = (
   @ foreign_ctr_tests
   @ foreign_ctr_no_row_tests
   @ literal_named_ctr_with_arg_tests
-  @ [sint_in_int_column, void_column_redundant]
+  @ [sint_in_int_column, void_column_redundant, holes_redundancy_scaling]
   @ holes_redundancy_tests
   @ exhaustive_column_tests
   @ recursive_non_sum_tests,

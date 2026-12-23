@@ -671,110 +671,124 @@ module Submatrices = {
     };
 
   // data accumulation pass over the first column of the matrix
-  let seen = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): Seen.t => {
+  let seen =
+      (
+        ~hole_rows: Int.Set.t=Int.Set.empty,
+        m: Matrix.t,
+        all_ctrs: Ctr.all_ctrs,
+      )
+      : Seen.t => {
     let seen' = (seen: Seen.t, row: Matrix.row) => {
-      switch (row.cols) {
-      | [] => seen
-      | [BigInt(n), ..._] => {
-          ...seen,
-          seen_ints: Set.add(seen.seen_ints, n),
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_ints, n) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        }
-      | [SInt(n), ..._] => {
-          ...seen,
-          seen_sints: Set.add(seen.seen_sints, n),
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_sints, n) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        }
-      | [Float(x), ..._] => {
-          ...seen,
-          seen_floats: seen.seen_floats |> Set.add(_, FloatUtil.bits(x)),
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_floats, FloatUtil.bits(x)) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        }
-      | [String(s), ..._] => {
-          ...seen,
-          seen_strings: seen.seen_strings |> Set.add(_, s),
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_strings, s) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        }
-      | [Tuple(elts), ..._] =>
-        let ctr = Ctr.tuple_ctr(List.length(elts));
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
-        {
-          ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
+      let updated =
+        switch (row.cols) {
+        | [] => seen
+        | [BigInt(n), ..._] => {
+            ...seen,
+            seen_ints: Set.add(seen.seen_ints, n),
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_ints, n) || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
+        | [SInt(n), ..._] => {
+            ...seen,
+            seen_sints: Set.add(seen.seen_sints, n),
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_sints, n) || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
+        | [Float(x), ..._] => {
+            ...seen,
+            seen_floats: seen.seen_floats |> Set.add(_, FloatUtil.bits(x)),
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_floats, FloatUtil.bits(x))
+                || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
+        | [String(s), ..._] => {
+            ...seen,
+            seen_strings: seen.seen_strings |> Set.add(_, s),
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_strings, s) || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
+        | [Tuple(elts), ..._] =>
+          let ctr = Ctr.tuple_ctr(List.length(elts));
+          let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
+          let seen_all_ctrs =
+            seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
+          {
+            ...seen,
+            seen_ctrs,
+            seen_all_ctrs,
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          };
+        | [Ap(c, arg), ..._] =>
+          let ctr =
+            Ctr.mk(
+              c,
+              switch (arg) {
+              | Some(_) => 1
+              | None => 0
+              },
+            );
+          let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
+          let seen_all_ctrs =
+            seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
+          {
+            ...seen,
+            seen_ctrs,
+            seen_all_ctrs,
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          };
+        | [Truth, ..._] => {
+            ...seen,
+            seen_truth: true,
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                seen.seen_truth || seen.seen_all_ctrs,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
+        | [Hole(_), ..._] => {
+            ...seen,
+            seen_hole: true,
+            first_col_redundant_rows:
+              add_redundant_row_if(
+                seen.seen_truth || seen.seen_all_ctrs,
+                row.idx,
+                seen.first_col_redundant_rows,
+              ),
+          }
         };
-      | [Ap(c, arg), ..._] =>
-        let ctr =
-          Ctr.mk(
-            c,
-            switch (arg) {
-            | Some(_) => 1
-            | None => 0
-            },
-          );
-        let seen_ctrs = Set.add(seen.seen_ctrs, ctr);
-        let seen_all_ctrs =
-          seen.seen_all_ctrs || Ctr.seen_all_ctrs(seen_ctrs, all_ctrs);
-        {
+      Set.mem(hole_rows, row.idx)
+        ? {
           ...seen,
-          seen_ctrs,
-          seen_all_ctrs,
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              Set.mem(seen.seen_ctrs, ctr) || seen.seen_truth,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        };
-      | [Truth, ..._] => {
-          ...seen,
-          seen_truth: true,
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              seen.seen_truth || seen.seen_all_ctrs,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
+          first_col_redundant_rows: updated.first_col_redundant_rows,
         }
-      | [Hole(_), ..._] => {
-          ...seen,
-          seen_hole: true,
-          first_col_redundant_rows:
-            add_redundant_row_if(
-              seen.seen_truth || seen.seen_all_ctrs,
-              row.idx,
-              seen.first_col_redundant_rows,
-            ),
-        }
-      };
+        : updated;
     };
     List.fold_left(
       ~f=(seen, row: Matrix.row) => {seen'(seen, row)},
@@ -819,19 +833,32 @@ module Submatrices = {
     Ctr.Map.change(ctrs, ctr, ~f=add_row(idx, cols));
   };
 
-  let of_matrix = (m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
-    let seen_data = seen(m, all_ctrs);
-    let {
-      seen_ints,
-      seen_sints,
-      seen_floats,
-      seen_strings,
-      seen_ctrs,
-      seen_all_ctrs,
-      seen_truth,
-      seen_hole,
-      first_col_redundant_rows,
-    }: Seen.t = seen_data;
+  let of_matrix =
+      (
+        ~hole_rows: Int.Set.t=Int.Set.empty,
+        m: Matrix.t,
+        col_type: Typ.t,
+        all_ctrs: Ctr.all_ctrs,
+      )
+      : t => {
+    let seen_data = seen(~hole_rows, m, all_ctrs);
+    let { seen_all_ctrs, seen_truth, seen_hole, first_col_redundant_rows, _ }: Seen.t = seen_data;
+    /* In redundancy mode (~hole_rows non-empty), a hole row not already
+       covered in this column cannot become redundant in a submatrix and never
+       covers later rows, so drop it; collect expansion constructors from all
+       remaining rows so wildcards expand into every constructor they match. */
+    let (m, expand) =
+      if (Set.is_empty(hole_rows)) {
+        (m, seen_data);
+      } else {
+        let redundant_set = Int.Set.of_list(first_col_redundant_rows);
+        let m =
+          List.filter(m, ~f=(row: Matrix.row) =>
+            !Set.mem(hole_rows, row.idx) || Set.mem(redundant_set, row.idx)
+          );
+        (m, seen(m, all_ctrs));
+      };
+    let { seen_ints, seen_sints, seen_floats, seen_strings, seen_ctrs, _ }: Seen.t = expand;
 
     let include_default =
       switch (all_ctrs) {
@@ -1081,7 +1108,13 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (
+            ~hole_rows: Int.Set.t=Int.Set.empty,
+            m: Matrix.t,
+            col_tys: list(Typ.t),
+          )
+          : result => {
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1107,7 +1140,7 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, first_col_ty, all_ctrs);
+          Submatrices.of_matrix(~hole_rows, m, first_col_ty, all_ctrs);
 
         let col_tys_of = ctr => Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
 
@@ -1152,7 +1185,7 @@ module CheckMatrix: CheckMatrix = {
                 unseen_pattern: submatrix_unseen_pattern,
                 redundant_rows: submatrix_redundant_rows,
               } =
-                check_matrix(submatrix, col_tys);
+                check_matrix(~hole_rows, submatrix, col_tys);
 
               let is_still_exhaustive =
                 is_exhaustive && is_submatrix_exhaustive;
@@ -1190,7 +1223,7 @@ module CheckMatrix: CheckMatrix = {
             | [_, ..._] as col_tys =>
               still_redundant(
                 submatrix,
-                check_matrix(submatrix, col_tys).redundant_rows,
+                check_matrix(~hole_rows, submatrix, col_tys).redundant_rows,
                 redundant_rows,
               )
             }
@@ -1205,37 +1238,24 @@ module CheckMatrix: CheckMatrix = {
     };
   };
 
-  /* A row is redundant only "if that branch will never be matched no matter
-     how the pattern holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10):
-     its own holes count as wildcards, and those of the rows before it as
-     refuted. As a
-     row with a refuted part matches nothing, only the rows without a hole count
-     as rows before. */
-  let redundant_rows = (m: Matrix.t, col_tys: list(Typ.t)): redundant_rows => {
-    let (with_hole, complete) =
-      List.partition_tf(m, ~f=row =>
-        List.exists(row.cols, ~f=Constraint.has_hole)
-      );
-    let is_redundant = (row: Matrix.row) => {
-      let before = List.filter(complete, ~f=r => r.idx < row.idx);
-      let { redundant_rows, _ }: result =
-        check_matrix(before @ [row], col_tys);
-      List.mem(redundant_rows, row.idx, ~equal=Int.equal);
-    };
-    check_matrix(complete, col_tys).redundant_rows
-    @ List.filter_map(with_hole, ~f=row =>
-        is_redundant(row) ? Some(row.idx) : None
-      );
-  };
-
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
     let m = Matrix.of_constraints(xis);
     let { is_exhaustive, unseen_pattern, redundant_rows: rows } =
       check_matrix(m, [ty]);
+    /* A row is redundant only "if that branch will never be matched no matter
+       how the pattern holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10):
+       its own holes count as wildcards, and those of the rows before it as
+       refuted. Rows in [hole_rows] are checked against earlier complete rows
+       without covering later ones, in a single pass. */
+    let hole_rows =
+      List.filter_map(m, ~f=(row: Matrix.row) =>
+        List.exists(row.cols, ~f=Constraint.has_hole) ? Some(row.idx) : None
+      )
+      |> Int.Set.of_list;
     let redundant_rows =
-      List.exists(xis, ~f=Constraint.has_hole)
-        ? redundant_rows(m, [ty]) : rows;
+      Set.is_empty(hole_rows)
+        ? rows : check_matrix(~hole_rows, m, [ty]).redundant_rows;
     {
       exhaustiveness:
         is_exhaustive
