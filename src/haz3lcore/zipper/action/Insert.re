@@ -329,11 +329,27 @@ let split =
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
       /* The left one takes its delimiters from what follows first: with the
        * right one put down, it can stand around the caret, and what follows
-       * is out of its reach (the `else` of `ifthen a else 1`). */
-      : z
-        |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-        |> Zipper.rescan_reassemble(Left, ~root)
+       * is out of its reach (the `else` of `ifthen a else 1`). But the
+       * halves of a pair of brackets are one another's, whatever follows:
+       * `f () a)`. */
+      : {
+        let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
+        (
+          label == [l, r]
+            ? insert_shard_core(
+                ~put_down=Zipper.put_down_seg(Left, ~root),
+                ~auto_indent,
+                ~id,
+                l,
+                z,
+                ~root,
+              )
+            : z
+              |> insert_shard(~auto_indent, ~id, ~d=Left, l)
+              |> Zipper.rescan_reassemble(Left, ~root)
+        )
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+      };
   /* The character can complete a form around the caret, with the left half
    * before it: `(` typed into the `fx` of `fx)`. Relatives.settle takes what
    * is there before for settled, so the halves are now. */

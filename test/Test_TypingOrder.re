@@ -1793,6 +1793,8 @@ let in_any_order = [
   entered_case(["let x : [Int, a", "]", " = 1 in x"], [1, 3, 2]),
   entered_case(["a : (", "fun x -> 1", ")"], [1, 3, 2]),
   entered_case(~entry=Pasted, ["type t = {let", " x : Int} in a"], [2, 1]),
+  /* A letter typed into `()`, with another `)` after it. */
+  entered_case(["(i", "n (x", ") a)"], [3, 2, 1]),
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["", "a::- b"], [1, 2]),
