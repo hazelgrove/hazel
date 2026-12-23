@@ -14,7 +14,9 @@ let equal_match_result =
       by_name(env1),
       by_name(env2),
     )
-  | _ => false
+  | (DoesNotMatch, IndetMatch | Matches(_))
+  | (IndetMatch, DoesNotMatch | Matches(_))
+  | (Matches(_), DoesNotMatch | IndetMatch) => false
   };
 };
 
