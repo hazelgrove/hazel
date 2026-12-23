@@ -3008,5 +3008,21 @@ let tests = (
     holds("A wildcard after labeled entries is not redundant", () =>
       coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(?, ?)")
     ),
+    test_case(
+      "A stuck if or case argument to a labeled function through ? terminates",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in g(if ? then (a=10, b=3) else (a=0, b=0))",
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in g(case ? | 1 => (a=10, b=3) | _ => (a=0, b=0) end)",
+        ],
+        ~f=src =>
+        switch (result(src)) {
+        | None => failf("`%s` has errors", src)
+        | Some(_) => ()
+        }
+      )
+    ),
   ],
 );

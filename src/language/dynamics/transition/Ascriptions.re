@@ -155,19 +155,66 @@ let rec input_type = (fn: DHExp.t): option(Typ.t) =>
 
 /* The argument `d` of a call that is stuck, cast to what `fn` takes, if that
    has a label that d lacks: the cast puts a value into a tuple of one label, and
-   else it fails and shows the labels. Not a second cast, nor one for a tuple of
-   one entry, which only has another label. */
+   else it fails and shows the labels. Not a second cast, nor a non-value whose
+   cast pushes back inside it (If, Match, Let, Seq, Parens, Projector) or that
+   has not finished reducing, nor a tuple of one entry, which only has another
+   label. */
 let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
-  let* has =
+  let rec has_labels = (d: DHExp.t): option(list(string)) =>
     switch (DHExp.term_of(d)) {
-    | Asc(_)
     | Tuple([_]) => None
     /* The call waits for that label. */
     | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
     | Tuple(es) => Some(List.filter_map(es, ~f=TupleEntry.known_label_name))
-    /* no tuple yet */
-    | _ => Some([])
+    | Atom(_)
+    | ListLit(_)
+    | Cons(_)
+    | Fun(_)
+    | TypFun(_)
+    | BuiltinFun(_)
+    | LabelLit(_)
+    | DrvQuote(_)
+    | ProofObject(_)
+    | DeferredAp(_) => Some([])
+    /* A meta constructor stands for any term (Equality) */
+    | Constructor(name, _)
+    | Ap(_, { term: Constructor(name, _), _ }, _) =>
+      String.is_prefix(name, ~prefix="$") ? None : Some([])
+    | Closure(_, d) => has_labels(d)
+    | Asc(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Parens(_)
+    | Projector(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
+  let* has = has_labels(d);
   let* ty = input_type(fn);
   let* asked = LabeledTupleStaticsHelpers.labels_of_ana(Ctx.empty, ty);
   List.for_all(asked, ~f=List.mem(has, ~equal=String.equal))

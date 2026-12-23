@@ -256,5 +256,37 @@ let tests = (
         );
       },
     ),
+    /* FINDING 1: cast_to_labels wrapped non-value arguments like `if` or `let`
+       in an auto-stepped Asc that Ascriptions pushed back inside, looping
+       forever in the stepper. */
+    test_case(
+      "Stepping a labeled function called through ? on if/let terminates",
+      `Quick,
+      () => {
+      List.iter(
+        [
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in g(if true then (a=10, b=3) else (a=0, b=0))",
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in g(let p = (a=10, b=3) in p)",
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in sub(b=_, a=5)(1)",
+          "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : Int -> Int = sub(_, 3) in g(10)",
+        ],
+        ~f=src => {
+          let expected =
+            switch (src) {
+            | s when String.is_substring(s, ~substring="a=5") => "4"
+            | _ => "7"
+            };
+          check(
+            dhexp_typ,
+            src,
+            parse_exp(expected),
+            step_through(
+              ~on_state=(_, _) => (),
+              elaborate(parse_exp(src)),
+            ),
+          );
+        },
+      )
+    }),
   ],
 );
