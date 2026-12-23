@@ -390,6 +390,12 @@ let abbreviate_string_token = (~min_len: int, s: string): string => {
 let abbreviate_str = (min_len: int, s: string): string =>
   abbreviate_string_token(~min_len, s);
 
+/* Whether the first characters of a decimal show its size: a point is among
+   them, and not only zeros. */
+let shows_size = (head: string): bool =>
+  String.contains(head, '.')
+  && String.exists(head, ~f=c => Char.between(c, ~low='1', ~high='9'));
+
 /* The text of a number, cut to `width` columns. Digits are cut off its end
    (`0.333…`) unless that hides its size: when no point is left, so that any
    number of digits could follow, or nothing but zeros. Then it is a mantissa
@@ -400,7 +406,7 @@ let shorten_number = (~width: int, text: string): string => {
   let cut = String.prefix(text, width - ellipsis_cost);
   if (String.length(text) <= width) {
     text;
-  } else if (String.contains(cut, '.') && String.exists(cut, ~f=is_nonzero)) {
+  } else if (shows_size(cut)) {
     cut ++ flat_ellipses;
   } else {
     let (sign, unsigned) =

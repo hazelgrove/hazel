@@ -858,34 +858,6 @@ let wider_tests = [
   ),
 ];
 
-/* ===== The text of a probe, as `hazel probe` prints it ===== */
-
-let probe_text_tests = [
-  test_case(
-    "a long float in probe text keeps its size",
-    `Quick,
-    () => {
-      open IdTagged.FreshGrammar;
-      let large = Exp.float(1e100);
-      let small = Exp.float(5e-324);
-      List.iter(
-        [
-          (large, "1e100"),
-          (small, "5e-324"),
-          (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
-        ],
-        ~f=((value, expected)) =>
-        check(
-          string,
-          expected,
-          expected,
-          ProbeText.format_value(~max_length=40, value),
-        )
-      );
-    },
-  ),
-];
-
 /* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
    error ===== */
 
@@ -1148,6 +1120,108 @@ let number_tests = [
         )
       );
     },
+  ),
+];
+
+/* ===== The text of a probe, as `hazel probe` prints it ===== */
+
+let probe_text = (width: int, value: Exp.t): string =>
+  ProbeText.format_value(~max_length=width, value);
+
+let number_exp = (number: Atom.t): Exp.t =>
+  IdTagged.fresh(Atom(number): Exp.term);
+
+let probe_text_tests = [
+  test_case(
+    "probe text writes a long number by its size",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let large = Exp.float(1e100);
+      let small = Exp.float(5e-324);
+      List.iter(
+        [
+          (large, "1e100"),
+          (small, "5e-324"),
+          (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
+          (Exp.list_lit([large, small]), "[1e100, 5e-324]"),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  test_case(
+    "probe text cuts everything else at the end",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let ints = f => Exp.list_lit(List.init(60, ~f=i => Exp.int(f(i))));
+      List.iter(
+        [
+          (ints(i => i), "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11..."),
+          /* cut inside 6000, after "600" */
+          (ints(i => i * 1000), "[0, 1000, 2000, 3000, 4000, 5000, 6e3..."),
+          /* digits in a string are no number */
+          (
+            Exp.string("x 1" ++ String.make(60, '0')),
+            "\"x 1" ++ String.make(33, '0') ++ "...",
+          ),
+        ],
+        ~f=((value, expected)) =>
+        check(string, expected, expected, probe_text(40, value))
+      );
+    },
+  ),
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="every number in probe text shows its size",
+      ~count=500,
+      QCheck.make(
+        ~print=
+          ((numbers, width)) =>
+            probe_text(
+              width,
+              IdTagged.FreshGrammar.Exp.list_lit(
+                List.map(numbers, ~f=number_exp),
+              ),
+            )
+            ++ " at "
+            ++ string_of_int(width),
+        QCheck.Gen.(
+          pair(list_size(int_range(1, 8), gen_number), int_range(10, 60))
+        ),
+      ),
+      ((numbers, width)) => {
+        let text =
+          probe_text(
+            width,
+            IdTagged.FreshGrammar.Exp.list_lit(
+              List.map(numbers, ~f=number_exp),
+            ),
+          );
+        let shown =
+          text
+          |> String.chop_suffix_if_exists(~suffix="...")
+          |> String.chop_prefix_if_exists(~prefix="[")
+          |> String.chop_suffix_if_exists(~suffix="]")
+          |> String.split(~on=',')
+          |> List.map(~f=String.strip);
+        columns(text) <= width
+        && List.for_alli(shown, ~f=(i, token) =>
+             String.is_empty(token)
+             || {
+               let number = Atom.to_literal(List.nth_exn(numbers, i));
+               switch (size_of(token), size_of(number)) {
+               | (Some((_, size)), Some((_, expected))) => size == expected
+               | (None, None) => true
+               | (Some(_), None)
+               | (None, Some(_)) => false
+               };
+             }
+           );
+      },
+    ),
   ),
 ];
 

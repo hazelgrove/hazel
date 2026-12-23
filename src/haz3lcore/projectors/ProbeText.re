@@ -57,14 +57,53 @@ let prefix_within_columns = (cols: int, s: string): string => {
   fst(Unicode.split_nth(s, max(0, idx)));
 };
 
-/* Format a single sample value as text */
+/* Encloses a number's index, in place of the number, while the rest of a value
+   is printed */
+let number_mark = '\000';
+
+/* The segment with a mark for each number, and the numbers by their marks.
+   Digits in a string or a name are part of another token. */
+let mark_numbers = (seg: Segment.t): (Segment.t, IntMap.t(string)) => {
+  let numbers = ref(IntMap.empty);
+  let mark = (recurse, piece: Base.piece): Base.piece =>
+    switch (piece) {
+    | Tile(t) =>
+      switch (Tile.label(t)) {
+      | [token] when Token.is_int(token) || Token.is_float(token) =>
+        let index = IntMap.cardinal(numbers^);
+        numbers := IntMap.add(index, token, numbers^);
+        let mark = String.make(1, number_mark);
+        Tile({
+          ...t,
+          form: Form.Tok(mark ++ Int.to_string(index) ++ mark),
+        });
+      | _ => recurse(piece)
+      }
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => recurse(piece)
+    };
+  let marked = List.map(~f=Base.map_piece(~f_piece=mark), seg);
+  (marked, numbers^);
+};
+
+/* What is left of a number where the end of the line cuts it after `width`
+   columns: its first digits if they show its size, else the number written
+   short, or nothing if there is no room for that. */
+let cut_number = (~width: int, number: string): string => {
+  let head = String.prefix(number, width);
+  if (Abbreviate.shows_size(head)) {
+    head;
+  } else {
+    let short = Abbreviate.shorten_number(~width, number);
+    String.exists(short, ~f=Char.is_digit) ? short : "";
+  };
+};
+
+/* Format a single sample value as text. `max_length` bounds how much of a line
+   the value takes up, so it is measured in display columns. A value too long
+   for it is cut at its end, but a number that is cut still shows its size. */
 let format_value = (~max_length: int=50, value: Exp.t): string => {
-  /* Cut as a probe in the editor cuts it, so that a cut number still shows
-     its size */
-  let (value, _) =
-    value
-    |> DHExp.strip_ascriptions
-    |> Abbreviate.abbreviate_exp(~available=max_length);
   let seg =
     ExpToSegment.exp_to_segment(
       ~settings={
@@ -73,18 +112,47 @@ let format_value = (~max_length: int=50, value: Exp.t): string => {
         use_literal_lexemes: false,
         hole_tiles: false,
       },
-      value,
+      value |> DHExp.strip_ascriptions,
     );
+  let (seg, numbers) = mark_numbers(seg);
   let str = Printer.of_segment(~holes="?", seg);
   /* Remove any remaining newlines */
   let str = StringUtil.replace(StringUtil.regexp("\n"), str, " ");
-  /* Truncate if too long. `max_length` bounds how much of a line the value
-   * takes up, so it is measured in display columns, and the cut lands on a
-   * grapheme boundary rather than mid-codepoint. */
-  if (Unicode.Width.columns_of_string(str) > max_length) {
-    prefix_within_columns(max_length - 3, str) ++ "...";
-  } else {
+  /* The text with its numbers back, and where each of them is. A number that
+     does not fit a line of its own is written short. */
+  let (str, spans) =
+    String.split(str, ~on=number_mark)
+    |> List.foldi(~init=("", []), ~f=(i, (str, spans), part) =>
+         if (i % 2 == 0) {
+           (str ++ part, spans);
+         } else {
+           let number = IntMap.find(Int.of_string(part), numbers);
+           let shown = Abbreviate.shorten_number(~width=max_length, number);
+           let span = (
+             String.length(str),
+             String.length(str) + String.length(shown),
+             number,
+           );
+           (str ++ shown, [span, ...spans]);
+         }
+       );
+  if (Unicode.Width.columns_of_string(str) <= max_length) {
     str;
+  } else {
+    /* The cut lands on a grapheme boundary rather than mid-codepoint */
+    let head = prefix_within_columns(max_length - 3, str);
+    let at = String.length(head);
+    let head =
+      switch (
+        List.find(spans, ~f=((start, stop, _)) => start < at && at < stop)
+      ) {
+      | None => head
+      | Some((start, _, number)) =>
+        let width =
+          Unicode.Width.columns_of_string(String.drop_prefix(head, start));
+        String.prefix(head, start) ++ cut_number(~width, number);
+      };
+    head ++ "...";
   };
 };
 
