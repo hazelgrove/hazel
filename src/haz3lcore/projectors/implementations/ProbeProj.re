@@ -1885,7 +1885,14 @@ let indicated_sample = (ctx: probe_ctx): option(Sample.t) =>
   Dynamics.Info.most_aligned_sample(ctx.ap_id, ctx.dynamics);
 
 let key_handler =
-    (ctx: probe_ctx, ~id: Id.t, ~drawer_mode_active: bool, local, evt) => {
+    (
+      ctx: probe_ctx,
+      ~id: Id.t,
+      ~drawer_mode_active: bool,
+      ~rich_drawer: bool,
+      local,
+      evt,
+    ) => {
   let { ap_id, parent, _ } = ctx;
   open Effect;
   let key = Key.mk(KeyDown, evt);
@@ -1927,6 +1934,10 @@ let key_handler =
   | D("Home") =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
+  | D("ArrowRight" | "ArrowLeft") when key.shift == Down && rich_drawer =>
+    /* a rich view has its own width: setting the samples' would show nothing
+       and still be an undo step */
+    Many([Stop_propagation, Prevent_default])
   | D(("ArrowRight" | "ArrowLeft") as dir)
       when key.shift == Down && drawer_mode_active =>
     /* in the drawer, 4 columns a step */
@@ -2314,7 +2325,13 @@ let live_offside_view =
       ),
       Attr.tabindex(0),
       Attr.on_keydown_js_of_ocaml(
-        key_handler(ctx, ~id, ~drawer_mode_active, local),
+        key_handler(
+          ctx,
+          ~id,
+          ~drawer_mode_active,
+          ~rich_drawer=Option.is_some(rich_content),
+          local,
+        ),
       ),
       Attr.on_focus_js_of_ocaml(
         indicate_on_focus(

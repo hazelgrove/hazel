@@ -111,11 +111,11 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is left out. */
-let view = (info, model): ProjectorBase.View.t =>
+let view = (~local=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
-    local: _ => Ui_effect.Ignore,
+    local,
     parent: _ => Ui_effect.Ignore,
     view_seg:
       (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
@@ -135,6 +135,39 @@ let drawer = (info, model): H.t =>
   | Some(node) => H.unsafe_convert_exn(node)
   | None => fail("expected an open drawer")
   };
+
+/* How many times Shift+Right on the open drawer resizes its samples. */
+let resizes = (info, model): int => {
+  let calls = ref(0);
+  let local = action => {
+    switch (ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))) {
+    | SetDrawerWidth(_) => incr(calls)
+    | _ => () /* this counts one action, whatever others there are */
+    };
+    Ui_effect.Ignore;
+  };
+  let js = Js_of_ocaml.Js.Unsafe.inject;
+  let bool = b => js(Js_of_ocaml.Js.bool(b));
+  let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
+  view(~local, info, model).below
+  |> Option.value_exn
+  |> H.unsafe_convert_exn
+  |> H.select_first_exn(~selector=".live-offside")
+  |> H.trigger(
+       ~event_name="onkeydown",
+       ~extra_fields=[
+         ("key", js(Js_of_ocaml.Js.string("ArrowRight"))),
+         ("code", js(Js_of_ocaml.Js.string(""))),
+         ("shiftKey", bool(true)),
+         ("ctrlKey", bool(false)),
+         ("altKey", bool(false)),
+         ("metaKey", bool(false)),
+         ("preventDefault", ignore),
+         ("stopPropagation", ignore),
+       ],
+     );
+  calls^;
+};
 
 let count = (node: H.t, selector: string): int =>
   List.length(H.select(node, ~selector));
@@ -257,6 +290,15 @@ let tests = (
           in_window(window, () => drawer_rows(info, model));
         check(int, "Single: the focused sample's", 2, rows(Single));
         check(int, "Many: the tallest", 6, rows(Many));
+      },
+    ),
+    test_case(
+      "Shift+Right resizes a drawer's samples, but not a table",
+      `Quick,
+      () => {
+        let info = probe([table(3)]);
+        check(int, "samples", 1, resizes(info, model_of("drawer")));
+        check(int, "table", 0, resizes(info, model_of("table")));
       },
     ),
     test_case(
