@@ -980,23 +980,17 @@ let prepend_pat_mark =
    elaboration then takes it once: Typ.all_ids_temp, Equality, TypHash and
    Marshal. */
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
-  /* By the type names in scope, which the normal forms depend on. Past 64
-     scopes the table is dropped whole and refilled. */
-  let scopes = Ctx.PhysEntries.create(64);
+  /* By the type names in scope, which the normal forms depend on. */
+  let of_scope = Util.WeakTable.create();
+  let of_empty_scope = Typ.new_normal_forms();
   (ctx, ty) => {
-    let scope = Ctx.type_scope(ctx);
     let forms =
-      switch (Ctx.PhysEntries.find_opt(scopes, scope)) {
-      | Some(forms) => forms
-      | None =>
-        if (Ctx.PhysEntries.length(scopes) >= 64) {
-          Ctx.PhysEntries.reset(scopes);
-        };
-        let forms = Typ.new_normal_forms();
-        Ctx.PhysEntries.add(scopes, scope, forms);
-        forms;
+      switch (Ctx.type_scope(ctx)) {
+      | [] => of_empty_scope
+      | [_, ..._] as scope =>
+        Util.WeakTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
       };
-    TypHash.find_or_add(forms, ty, () => Typ.normalize(~forms, ctx, ty));
+    Typ.normal_form(forms, ctx, ty);
   };
 };
 

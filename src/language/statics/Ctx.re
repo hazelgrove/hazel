@@ -277,8 +277,8 @@ module PhysEntries =
   });
 
 /* The entries of ctx from its newest type entry on. What a type means in ctx
-   depends on no others, so two ctxs with the same list here (PhysEntries)
-   read every type alike. */
+   depends on no others, so two ctxs for which this is one object read every
+   type alike. */
 let type_scope = (ctx: t): list(entry) => {
   let rec go = entries =>
     switch (entries) {

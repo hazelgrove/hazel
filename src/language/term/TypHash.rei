@@ -1,5 +1,5 @@
-/* Merkle hash of a type, ignoring ids and remembered per type object in a
-   JS WeakMap. */
+/* Merkle hash of a type, ignoring ids and remembered per type object. None if
+   the type may hold an expression. */
 
 type t = (int, int, int);
 
@@ -11,9 +11,8 @@ let hash: TermBase.Typ.t => option(t);
 /* What is known of each type object, by the object itself. A type whose names
    are resolved can hold one object in many places, and be huge to walk through
    for its few objects: a function of a type that goes through such a table
-   takes each once. The table holds no object that nothing else does. Without
-   JavaScript, where there are no such tables, nothing is remembered. */
-type table('a);
+   takes each once. */
+type table('a) = Util.WeakTable.t(TermBase.Typ.t, 'a);
 let table: unit => table('a);
 let find: (table('a), TermBase.Typ.t) => option('a);
 let set: (table('a), TermBase.Typ.t, 'a) => unit;

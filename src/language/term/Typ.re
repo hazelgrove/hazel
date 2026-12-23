@@ -1621,40 +1621,69 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-/* The normal forms [normalize] has found, by the type object: what a name
-   stands for is one object, so its normal form is one too, at every use. */
-type normal_forms = TypHash.table(t);
-let new_normal_forms = (): normal_forms => TypHash.table();
+/* The normal forms found, by the type object: what a name stands for is one
+   object, so its normal form is one too, at every use. */
+type normal_forms = {
+  found: TypHash.table(t),
+  /* Whether [normalize] has given up on a type, for how deep it was. What it
+     then answers is right for that place only, so it is not kept. */
+  gave_up: ref(bool),
+};
+let new_normal_forms = () => {
+  found: TypHash.table(),
+  gave_up: ref(false),
+};
+let find_or_normalize = ({ found, gave_up }, ty: t, normalize: unit => t): t =>
+  switch (TypHash.find(found, ty)) {
+  | Some(normal) => normal
+  | None =>
+    let before = gave_up^;
+    gave_up := false;
+    let normal = normalize();
+    if (! gave_up^) {
+      TypHash.set(found, ty, normal);
+    };
+    gave_up := gave_up^ || before;
+    normal;
+  };
 
-let rec normalize =
+let rec normalize_with =
         (
           ~rec_counter=0,
-          ~expand=_ => true,
-          ~forms: option(normal_forms)=?,
+          ~expand: TyVar.t => bool,
+          ~forms: option(normal_forms),
           ctx: Ctx.t,
           ty: t,
         )
         : t => {
-  let normalize_with = normalize(~rec_counter=rec_counter + 1, ~expand);
-  let normalize = normalize_with(~forms?);
+  let normalize_with = normalize_with(~rec_counter=rec_counter + 1, ~expand);
+  let normalize = normalize_with(~forms);
   /* The names of a binder's body mean something else than those around it, so
      what is found in one is not used in the other. */
   let normalize_body = (ctx, ty) =>
     normalize_with(
-      ~forms=?Option.map(forms, ~f=_ => new_normal_forms()),
+      ~forms=
+        Option.map(forms, ~f=forms =>
+          {
+            ...forms,
+            found: TypHash.table(),
+          }
+        ),
       ctx,
       ty,
     );
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > 1000 =>
+    Option.iter(forms, ~f=({ gave_up, _ }) => gave_up := true);
+    ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) =>
       let find = () => normalize(ctx, ty);
       switch (forms) {
-      | Some(forms) => TypHash.find_or_add(forms, ty, find)
+      | Some(forms) => find_or_normalize(forms, ty, find)
       | None => find()
       };
     | None => ty
@@ -1730,6 +1759,14 @@ let rec normalize =
     };
   };
 };
+
+let normalize = (~expand=_ => true, ctx, ty) =>
+  normalize_with(~expand, ~forms=None, ctx, ty);
+
+let normal_form = (forms: normal_forms, ctx: Ctx.t, ty: t): t =>
+  find_or_normalize(forms, ty, () =>
+    normalize_with(~expand=_ => true, ~forms=Some(forms), ctx, ty)
+  );
 
 let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   let (term, rewrap) = unwrap(ty);
