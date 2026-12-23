@@ -908,6 +908,52 @@ let tests = (
       ),
     ),
     test_case(
+      "A multihole's parts are compared in a type variable and in rules",
+      `Quick,
+      () => {
+        let one = (~lexeme=?, n): Any.t => {
+          let e = Exp.int(n);
+          Exp({
+            ...e,
+            annotation: {
+              ...e.annotation,
+              lexeme,
+            },
+          });
+        };
+        let typ_fun = x =>
+          Exp.typ_fun(TPat.multi_hole([x]), Exp.int(0), None);
+        let rules = (x): Any.t =>
+          Rul(IdTagged.fresh(MultiHole([x]): TermBase.Rul.term));
+        let check_eq = (name, expected, eq, make) =>
+          check(
+            pair(bool, pair(bool, bool)),
+            name,
+            expected,
+            (
+              eq(make(one(1)), make(one(1))),
+              (
+                eq(make(one(1)), make(one(2))),
+                eq(make(one(1)), make(one(~lexeme="01", 1))),
+              ),
+            ),
+          );
+        /* the same, another number, another lexeme */
+        let (plain, look) = (
+          (true, (false, true)),
+          (true, (false, false)),
+        );
+        Equality.(
+          {
+            check_eq("type variable", plain, syntactic.exp, typ_fun);
+            check_eq("rules", plain, syntactic.any, rules);
+            check_eq("look", look, syntactic_with_annotations.exp, typ_fun);
+            check_eq("look", look, syntactic_with_annotations.any, rules);
+          }
+        );
+      },
+    ),
+    test_case(
       "f() and f(()) differ in their annotations",
       `Quick,
       () => {
