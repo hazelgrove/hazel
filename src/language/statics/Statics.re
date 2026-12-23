@@ -3160,6 +3160,8 @@ and uexp_to_info_map =
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
+    /* Only the tuple type above has the entry, so a value of any other type,
+       whatever its form, is the entry itself. */
     | _ => lift_into_singleton(l1, ana_ty, m)
     };
   | None => default_case()
@@ -4206,6 +4208,7 @@ and upat_to_info_map =
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
+      /* As for a value: what has any other type is the entry itself. */
       | _ => lift_into_singleton(l1, entry_ty, m)
       };
     | None => default_case()
@@ -4345,6 +4348,8 @@ and resolved_utyp_to_info_map =
               product:
                 switch (t1.term) {
                 | Prod(_) => None
+                /* Only a tuple type has entries, so a type of any other form
+                   is what the message has to name. */
                 | _ => Some(shape(utyp))
                 },
               label:
