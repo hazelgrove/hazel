@@ -220,5 +220,42 @@ let tests = (
         theorem_exercise_cells(Theorem(insert_x)).theorem.editor.editor,
       )
     ),
+    test_case(
+      "eval result reaches a student's theorem exercise prelude",
+      `Quick,
+      () => {
+        let cells =
+          theorem_exercise_cells(
+            Prelude(ResultAction(UpdateResult(ResultFail(Timeout)))),
+          );
+        let show_result =
+          Util.Calc.show(
+            Language.ProgramResult.pp(Language.ProgramResult.pp_inner),
+          );
+        check(
+          string,
+          "prelude received eval result",
+          show_result(Util.Calc.NewValue(ResultFail(Timeout))),
+          show_result(cells.prelude.result.result),
+        );
+      },
+    ),
+    test_case(
+      "non-readonly result action in a student's theorem exercise prelude is ignored",
+      `Quick,
+      () => {
+        let cells =
+          theorem_exercise_cells(Prelude(ResultAction(ToggleStepper)));
+        check(
+          bool,
+          "prelude display remained Evaluation",
+          true,
+          switch (cells.prelude.result.display) {
+          | Evaluation(_) => true
+          | Stepper(_) => false
+          },
+        );
+      },
+    ),
   ],
 );

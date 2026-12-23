@@ -196,7 +196,10 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(ResultAction(_)) when !settings.instructor_mode =>
+    | Prelude(ResultAction(result_action))
+        when
+          !settings.instructor_mode
+          && !EvalResult.Update.applies_to_read_only(result_action) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);
     | Prelude(action) =>
