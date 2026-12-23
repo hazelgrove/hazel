@@ -1350,35 +1350,42 @@ let elab_pat_node = (p: Pat.t): Pat.t => {
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
-let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
-  /* Settle the common case before resolving anything: equal types need no
-     ascription, and comparing normalized forms expands every alias on both
-     sides first. */
-  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
-    d;
-  } else {
-    /* add clears a node before it is cast, so the cast's type is cleared
-       here. */
-    let ty =
-      Typ.canonicalize(ctx, ty) |> typ_without_secondary |> Typ.all_ids_temp;
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    );
-  };
+/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
+   aliases. The cast's id derives from `d`'s. Its type is normalized, as an
+   ascription in the program is: the evaluator has no context to look an alias
+   up in, so a value would stay stuck behind a cast to one.
 
-/* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
-let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  switch (t') {
-  | Some({ term: Unknown(Internal), _ })
-  | None => d
-  | Some(ty) => cast_unless_equal(ctx, d, t, ty)
-  };
+   Expanding `ty` can cost far more than the cast, so it is done once, for the
+   first part that needs it: a rule that casts several parts to one type
+   applies this to the type once and the result to each part. */
+let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  /* add clears a node before it is cast, so the cast's type is cleared
+     here. */
+  let expanded =
+    lazy(Typ.normalize(ctx, ty) |> typ_without_secondary |> Typ.all_ids_temp);
+  (d, t) =>
+    /* Settle the common case before resolving anything: equal types need no
+       ascription, and comparing normalized forms expands every alias on both
+       sides first. */
+    if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+      d;
+    } else {
+      IdTagged.derived(
+        ~salt=elab_ascription_salt,
+        Exp.rep_id(d),
+        Asc(d, Lazy.force(expanded)): Exp.term,
+      );
+    };
 };
+
+/* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
+   as cast_unless_equal is. */
+let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+  switch (ty) {
+  | Some({ term: Unknown(Internal), _ })
+  | None => ((d, _) => d)
+  | Some(ty) => cast_unless_equal(ctx, ty)
+  };
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
@@ -1386,10 +1393,10 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
    cast to it all the same: the elaboration is then well-typed, with the
    disagreement at the mark. */
 let ascribe_branch =
-    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, d: Exp.t, t: Typ.t)
-    : Exp.t =>
+    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t)
+    : ((Exp.t, Typ.t) => Exp.t) =>
   List.is_empty(marks)
-    ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
+    ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
