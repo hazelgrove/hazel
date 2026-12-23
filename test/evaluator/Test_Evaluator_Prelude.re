@@ -94,26 +94,46 @@ let no_probes = {
   own: [],
 };
 
-/* The eval info of a program with these probes, as the editor makes it */
+/* The eval info of `term` with these probes, as the editor makes it */
 let eval_info_with_probes =
-    (probes: probes, info_map: Statics.Map.t, elab: Exp.t): EvalInfo.t => {
+    (probes: probes, term: Exp.t, info_map: Statics.Map.t, elab: Exp.t)
+    : EvalInfo.t => {
   let targets =
     Haz3lcore.CachedStatics.compute_targets(
       ~settings={
         ...CoreSettings.on,
         probe_all: probes.all,
       },
+      ~term,
       ~info_map,
       ~probe_ids=Id.Map.of_list(List.map(probes.own, ~f=id => (id, ()))),
     );
   EvalInfo.of_info_map(~targets, ~program=elab, info_map);
 };
 
-/* Checks that two runs of a program have the same samples: at each probe, the
+/* Checks that two runs of `term` have the same samples: at each probe, the
    same values from the same calls with the same bindings, in the same order.
-   Not the times and the numbers of steps, which tell runs apart. */
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call that `term` does not have: relabeling the result of a call gives
+   the call a new id at each elaboration, and a reused sample has the one of
+   the run before. */
 let check_same_samples =
-    (msg: string, expected: Sample.Map.t, received: Sample.Map.t): unit => {
+    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    : unit => {
+  let ids = ref(Id.Set.empty);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
+          continue(e);
+        },
+      term,
+    );
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids^, c1.id)
+    && !Id.Set.mem(ids^, c2.id);
   /* A closure or fixpoint is compared by its body. Its environment holds all
      that is in scope: printing or comparing it at every sample would take
      time exponential in the depth of closures in closures. */
@@ -149,7 +169,7 @@ let check_same_samples =
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
-        ("calls", CallStack.equal(s1.call_stack, s2.call_stack)),
+        ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
         ("bindings", List.equal(equal_entry, s1.env, s2.env)),

@@ -660,9 +660,9 @@ let check_incremental_against_fresh =
   switch (try_statics(exp), try_statics(edited)) {
   | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
     let info_slice_orig =
-      eval_info_with_probes(probes_before, info_map_orig, elab_orig);
+      eval_info_with_probes(probes_before, exp, info_map_orig, elab_orig);
     let info_slice_edit =
-      eval_info_with_probes(probes_after, info_map_edit, elab_edit);
+      eval_info_with_probes(probes_after, edited, info_map_edit, elab_edit);
     /* Baseline run (no prev) of the original — its incr_eval becomes
      * the cache handed to the incremental run of the edited exp. */
     switch (try_eval(info_slice_orig, elab_orig)) {
@@ -684,6 +684,7 @@ let check_incremental_against_fresh =
         check(testable, msg, e_fresh, e_incr);
         check_same_samples(
           msg,
+          edited,
           EvaluatorState.get_probes(state_fresh),
           EvaluatorState.get_probes(state_incr),
         );

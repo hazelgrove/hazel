@@ -412,6 +412,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
         ~settings=CoreSettings.on,
+        ~term,
         ~info_map,
         ~probe_ids,
       );

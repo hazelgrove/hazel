@@ -12,6 +12,7 @@ let empty: t;
 let compute_targets:
   (
     ~settings: Language.CoreSettings.t,
+    ~term: Language.Exp.t,
     ~info_map: Language.Statics.Map.t,
     ~probe_ids: Language.Id.Map.t(unit)
   ) =>

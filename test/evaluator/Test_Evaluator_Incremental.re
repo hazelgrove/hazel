@@ -2415,12 +2415,13 @@ let label_edits = [
 let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) => {
   let run = (~prev=IncrEval.empty, probes, exp) => {
     let (info_map, elab) = statics_and_elab(exp);
-    let eval_info = eval_info_with_probes(probes, info_map, elab);
+    let eval_info = eval_info_with_probes(probes, exp, info_map, elab);
     snd(Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab));
   };
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
+    edited,
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -2514,7 +2515,7 @@ let r : (p=[Int], q=Int) = (^^probe(p=[8]), q=3) in (u, r.p, r.q)|},
   };
   let prepare = (exp: Exp.t) => {
     let (info_map, elab) = statics_and_elab(exp);
-    (elab, eval_info_with_probes(probes, info_map, elab));
+    (elab, eval_info_with_probes(probes, exp, info_map, elab));
   };
   let probed_in_program = (exp: Exp.t) =>
     List.map(probed, ~f=id =>
@@ -2554,6 +2555,57 @@ let r : (p=[Int], q=Int) = (^^probe(p=[8]), q=3) in (u, r.p, r.q)|},
   check_reuse("edit", exp, edited);
   check_reuse("edit undone", edited, exp);
 };
+
+/* With every probe on, the ids in a definition are compared. Those that its
+ * elaboration makes anew each time are none of the program's, and must not
+ * count, or such a definition runs again at every edit. */
+let test_reuses_with_all_probes = () =>
+  List.iter(
+    [
+      "{ let a = 1; let b = a + 2 }",
+      "{ type t = Int; let f : t -> t = fun x -> x + 1; module N = { let c = f(2) } }",
+      "((1, 2) : (a=Int, b=Int))",
+      "(let r : (a=Int) = 1 in r)",
+      "(let f = fun n -> if n < 1 then 0 else f(n - 1) in f(2))",
+      "(let (g : Int -> Int, h) = (fun n -> n, fun n -> g(n)) in h(1))",
+      "(fun (x, y) -> x + y)(1, _)",
+      "(let f : (a=Int, b=Int) -> Int = fun (a, b) -> a + b in f(1, 2))",
+      "(typfun t -> fun x : t -> x)@<Int>(1)",
+      "(1, ...(a=2))",
+      "of_alfa_exp 1 + 2 end",
+      "case [1, 2] | [] => 0 | x::_ => x end",
+    ],
+    ~f=definition => {
+      let exp =
+        parse_exp("let d = " ++ definition ++ " in let k = 77 in (d, k)");
+      let edited = replace_int_lit(~from=77, ~to_=78, exp);
+      let prepare = exp => {
+        let (info_map, elab) = statics_and_elab(exp);
+        let all = {
+          all: true,
+          own: [],
+        };
+        (elab, eval_info_with_probes(all, exp, info_map, elab));
+      };
+      let (elab, eval_info) = prepare(exp);
+      let (_, state) =
+        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+      let (elab, eval_info) = prepare(edited);
+      let plan =
+        ReusePass.reuse_pass(
+          ~prev=state.incr_eval,
+          ~eval_info,
+          ~env=Builtins.env_init,
+          elab,
+        );
+      check(
+        bool,
+        definition ++ " is reused",
+        true,
+        directly_reused(Exp.rep_id(nth_top_level_rhs(0, elab)), plan),
+      );
+    },
+  );
 
 /* A quoted derivation term reads the variables that it quotes. */
 let test_quoted_variable_edit = () => {
@@ -2628,6 +2680,11 @@ let tests = (
       "A label edit of a probed tuple reuses what is beside it",
       `Quick,
       test_label_edit_reuses_beside_probe,
+    ),
+    test_case(
+      "With all probes on, definitions are reused after an unrelated edit",
+      `Quick,
+      test_reuses_with_all_probes,
     ),
     test_case(
       "Editing a quoted derivation term re-evaluates what quotes it",
