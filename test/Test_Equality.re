@@ -12,6 +12,45 @@ let label_pat = (l, x) =>
 let tests = (
   "Equality",
   [
+    test_case(
+      "Semantic: a pattern's `_=` field equals the bare pattern",
+      `Quick,
+      () => {
+        let labeled =
+          Pat.tuple([
+            Pat.tup_label(
+              Language.Pat.fresh(ExplicitNonlabel),
+              Pat.var("x"),
+            ),
+            Pat.var("y"),
+          ]);
+        let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
+        check(
+          bool,
+          "let (_=x, y) = 1 in x === let (x, y) = 1 in x",
+          true,
+          Equality.semantic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
+          true,
+          Equality.semantic.exp(mod_with(labeled), mod_with(bare)),
+        );
+        check(
+          bool,
+          "syntactic still tells them apart",
+          false,
+          Equality.syntactic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
@@ -856,6 +895,44 @@ let tests = (
           "Drv.Exp: unchanged incomplete term still compares equal",
           true,
           Drv.Exp.eq_with_annotations(~skip_hole=false, drv_inc1, drv_inc2),
+        );
+      },
+    ),
+    test_case(
+      "Floats compare by bits, with every NaN alike",
+      `Quick,
+      () => {
+        let eq = (x, y) =>
+          Equality.semantic.exp(Exp.float(x), Exp.float(y));
+        let syntactic_eq = (x, y) =>
+          Equality.syntactic.exp(Exp.float(x), Exp.float(y));
+        check(bool, "semantic: 0.0 is not -0.0", false, eq(0.0, -0.0));
+        check(
+          bool,
+          "syntactic: 0.0 is not -0.0",
+          false,
+          syntactic_eq(0.0, -0.0),
+        );
+        check(bool, "semantic: nan is nan", true, eq(Float.nan, Float.nan));
+        check(
+          bool,
+          "syntactic: nan is nan",
+          true,
+          syntactic_eq(Float.nan, Float.nan),
+        );
+        /* Native code keeps a NaN's payload; js_of_ocaml has one NaN. */
+        let other_nan = Int64.float_of_bits(0x7FF0000000000001L);
+        check(
+          bool,
+          "a NaN with another payload is a NaN",
+          true,
+          Float.is_nan(other_nan),
+        );
+        check(
+          bool,
+          "a NaN with another payload is nan",
+          true,
+          Util.FloatUtil.same(other_nan, Float.nan),
         );
       },
     ),

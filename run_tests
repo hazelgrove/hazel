@@ -2,6 +2,8 @@
 # Builds the test JS and runs it, forwarding any CLI arguments.
 # Skipped test ([SKIP]) lines are hidden by default; pass --show-skips or set
 # SHOW_SKIPS=1 to include them.
+# Whole-suite runs are split between processes and print a summary; set
+# HAZEL_TEST_SHARDS=1 for one process and a line per test (test/README.md).
 # Examples:
 #   ./run_tests                                    # Run all tests
 #   ./run_tests test 'Statics.*' -q                # Run Statics tests, quick output
@@ -27,6 +29,9 @@ for arg in "$@"; do
     ARGS+=("$arg")
   fi
 done
+
+# For run_node.sh, which otherwise shows nothing from a shard that passed.
+export SHOW_SKIPS="$show_skips"
 
 # Build the JS and the idb stub by explicit path: `dune build test` only builds
 # the @default alias, and idb_stub.js reaches _build solely as a dep of the

@@ -66,6 +66,24 @@ module Update = {
             (),
           );
         // Retain log panel after import
+        let previous = model.current.current;
+        let settings = previous.globals.settings;
+        let log_control =
+          SidebarModel.Settings.current(
+            ~mode=Editors.Model.mode_of(previous.editors),
+            settings.sidebar,
+          );
+        /* Sidebars are per mode and the reset may change mode, so an open
+           Log Control (and its replay controls) has to move with it. */
+        let sidebar =
+          log_control.show
+          && SidebarModel.Settings.equal_panel(log_control.panel, LogControl)
+            ? SidebarModel.Settings.set_current(
+                ~mode=Editors.Model.mode_of(current.current.editors),
+                log_control,
+                settings.sidebar,
+              )
+            : settings.sidebar;
         let current = {
           ...current,
           current: {
@@ -75,7 +93,7 @@ module Update = {
               settings: {
                 ...current.current.globals.settings,
                 show_log_panel: true,
-                sidebar: model.current.current.globals.settings.sidebar,
+                sidebar,
               },
             },
           },

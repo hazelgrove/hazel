@@ -112,11 +112,12 @@ let same_terms = (text, by_char, segmented) =>
     },
   );
 
-/* The remold of the joined pieces is in to_segment_with_manuals, so the
-   parser's other callers get it too, not only the load fallback: to_term
-   loaded `a - b` as `a ¿ -b` without it. splice_paste remolds again as it
-   inserts the segment (Zipper.insert_segment), so it agrees with
-   to_zipper either way; its case keeps it that way. */
+/* A cut never lands where the next piece's molds depend on what is left of
+   it (Parser.split_settled), so the parser's other callers read `a - b` as
+   to_zipper does too: to_term loaded it as `a ¿ -b` when pieces were read
+   from scratch. splice_paste remolds again as it inserts the segment
+   (Zipper.insert_segment), so it agrees with to_zipper either way; its
+   case keeps it that way. */
 let to_term_split_case = (name, after) =>
   test_case(
     "to_term, a split before " ++ name,

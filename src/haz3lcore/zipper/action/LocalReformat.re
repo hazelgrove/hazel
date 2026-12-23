@@ -29,51 +29,44 @@ let rec first_linebreak = (seg: Segment.t): option((Id.t, int)) =>
   | [_, ...rest] => first_linebreak(rest)
   };
 
-/* Minimum current indent over all linebreaks in the segment (deep) */
-let rec min_indent = (seg: Segment.t): option(int) => {
-  let min_opt = (a, b) =>
-    switch (a, b) {
-    | (Some(a), Some(b)) => Some(min(a, b))
-    | (Some(a), None)
-    | (None, Some(a)) => Some(a)
-    | (None, None) => None
+/* Each linebreak (deep, in textual order) with the count of spaces after it */
+let collect_lb_indents = (seg: Segment.t): list((Id.t, int)) => {
+  let rec go = (acc, seg: Segment.t) =>
+    switch (seg) {
+    | [] => acc
+    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
+      let (spaces, rest) = Segment.split_space_run(rest);
+      go([(w.id, List.length(spaces)), ...acc], rest);
+    | [Tile(t), ...rest] =>
+      go(List.fold_left(~f=go, ~init=acc, t.children), rest)
+    | [_, ...rest] => go(acc, rest)
     };
-  switch (seg) {
-  | [] => None
-  | [Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-    let (spaces, _) = Segment.split_space_run(rest);
-    min_opt(Some(List.length(spaces)), min_indent(rest));
-  | [Tile(t), ...rest] =>
-    List.fold_left(
-      ~f=(acc, ch) => min_opt(acc, min_indent(ch)),
-      ~init=min_indent(rest),
-      t.children,
-    )
-  | [_, ...rest] => min_indent(rest)
-  };
+  List.rev(go([], seg));
+};
+
+/* Minimum current indent over all linebreaks in the segment (deep) */
+let min_indent = (seg: Segment.t): option(int) =>
+  collect_lb_indents(seg)
+  |> List.map(~f=snd)
+  |> List.min_elt(~compare=Int.compare);
+
+/* The run of [spaces] cut or extended to [n], reusing its pieces */
+let resize_run = (n: int, spaces: Segment.t): Segment.t => {
+  let len = List.length(spaces);
+  n <= len
+    ? List.take(spaces, n)
+    : spaces
+      @ List.init(n - len, ~f=_ =>
+          Piece.Secondary(Secondary.mk_space(Id.mk()))
+        );
 };
 
 /* Uniformly shift the indentation of every line in the segment,
  * reusing existing space pieces where possible */
-let shift = (delta: int, seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, rest) = Segment.split_space_run(rest);
-      let n = max(0, List.length(spaces) + delta);
-      let spaces =
-        n <= List.length(spaces)
-          ? spaces |> List.filteri(~f=(i, _) => i < n)
-          : spaces
-            @ List.init(n - List.length(spaces), ~f=_ =>
-                Piece.Secondary(Secondary.mk_space(Id.mk()))
-              );
-      [Piece.Secondary(w)] @ spaces @ level(rest);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
-  Segment.map_deep(level, seg);
-};
+let shift = (delta: int, seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(_, spaces) =>
+    resize_run(max(0, List.length(spaces) + delta), spaces)
+  );
 
 /* An inner caret in a comment whose rows moved stays on its character */
 let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
@@ -199,7 +192,8 @@ let apply_plans =
                          ch,
                        )
                      | Some(Shift(d)) => shift(d, ch)
-                     | _ => ch
+                     | Some(Leave)
+                     | None => ch
                      },
                  t.children,
                ),
@@ -229,40 +223,13 @@ let all_piece_ids = (seg: Segment.t): Id.Map.t(unit) =>
 let snapshot_pieces = (~enabled: bool, z: Zipper.t): option(Id.Map.t(unit)) =>
   enabled ? Some(all_piece_ids(Zipper.unselect_and_zip(z))) : None;
 
-let rec collect_lb_indents = (seg: Segment.t): list((Id.t, int)) =>
-  switch (seg) {
-  | [] => []
-  | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-    let (spaces, rest) = Segment.split_space_run(rest);
-    [(w.id, List.length(spaces)), ...collect_lb_indents(rest)];
-  | [Tile(t), ...rest] =>
-    List.concat_map(~f=collect_lb_indents, t.children)
-    @ collect_lb_indents(rest)
-  | [_, ...rest] => collect_lb_indents(rest)
-  };
-
-let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t => {
-  let rec level = (seg: Segment.t): Segment.t =>
-    switch (seg) {
-    | [] => []
-    | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-      let (spaces, rest) = Segment.split_space_run(rest);
-      let spaces =
-        switch (Id.Map.find(targets, w.id)) {
-        | None => spaces
-        | Some(n) =>
-          List.length(spaces) >= n
-            ? spaces |> List.filteri(~f=(i, _) => i < n)
-            : spaces
-              @ List.init(n - List.length(spaces), ~f=_ =>
-                  Piece.Secondary(Secondary.mk_space(Id.mk()))
-                )
-        };
-      [p] @ spaces @ level(rest);
-    | [p, ...rest] => [p, ...level(rest)]
-    };
-  Segment.map_deep(level, seg);
-};
+let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(w, spaces) =>
+    switch (Id.Map.find(targets, w.id)) {
+    | None => spaces
+    | Some(n) => resize_run(n, spaces)
+    }
+  );
 
 /* Pasted text holds its comments' continuation rows in the clipboard's
    frame, where the first pasted row starts at column 0: a new comment
