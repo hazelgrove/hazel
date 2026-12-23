@@ -3213,6 +3213,7 @@ and uexp_to_info_map =
 and upat_to_info_map =
     (
       ~only_type,
+      ~skipped: option(ref(bool))=None,
       ~is_synswitch,
       ~ctx,
       // the co-ctx of the pattern's scope
@@ -3329,9 +3330,11 @@ and upat_to_info_map =
   };
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
+  let note_skipped = () => Option.iter(skipped, ~f=r => r := true);
   let go =
       (
         ~only_type=only_type,
+        ~skipped=skipped,
         ~is_synswitch=is_synswitch,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
@@ -3345,6 +3348,7 @@ and upat_to_info_map =
       ) => {
     upat_to_info_map(
       ~only_type,
+      ~skipped,
       ~is_synswitch,
       ~ctx,
       ~co_ctx,
@@ -3379,6 +3383,7 @@ and upat_to_info_map =
         let (info, _, _) =
           go(
             ~only_type=true,
+            ~skipped=None,
             ~ctx,
             ~ana=known,
             ~refine_lists=false,
@@ -3398,6 +3403,7 @@ and upat_to_info_map =
     let (inner_info, inner_elab, m) =
       upat_to_info_map(
         ~only_type,
+        ~skipped,
         ~ctx,
         ~co_ctx,
         ~is_synswitch,
@@ -3504,6 +3510,9 @@ and upat_to_info_map =
   let default_case = () =>
     switch (term) {
     | MultiHole(tms) =>
+      if (only_type && !List.is_empty(tms)) {
+        note_skipped();
+      };
       let (_, _, m) =
         multi(
           ~only_type,
@@ -3616,69 +3625,96 @@ and upat_to_info_map =
       let ids = List.map(~f=Pat.rep_id, ps);
       let mode = MatchedTyp.list_tolerant(ctx, ana);
       let modes = List.init(List.length(ps), ~f=_ => mode);
-      /* First pass: analyze each element with the initial mode, so sibling
-         elements can contribute to the refined element type via meet. */
-      let (
-        ctx_first,
-        tys_first,
-        cons_first,
-        m_first,
-        infos_first,
-        elabs_first,
-      ) =
-        fold_patterns_with_modes(
-          ~analyze=
-            (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(~only_type=true, ~ctx, ~ana, ~duplicate_bindings, p, m),
-          ~ctx,
-          ps,
-          modes,
-          m,
-        );
-      /* Second pass: re-analyze each element against the refined element
-         type so that pattern-variable bindings in sibling positions (e.g.
-         `x` in `[false, x]`) pick up the refined type in their context.
-         The first pass is for the types alone. So it can stand in for this one
-         only under only_type, if nothing was refined. */
-      let refined_mode =
-        refine_lists
-          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
-            |> Option.value(~default=mode)
-          : mode;
       let (ctx, tys, m, infos, ps_elabs, constraints) =
-        if (only_type && Typ.fast_equal(refined_mode, mode)) {
-          (
-            ctx_first,
-            tys_first,
-            m_first,
-            infos_first,
-            elabs_first,
-            cons_first,
-          );
-        } else {
-          let refined_modes =
-            List.init(List.length(ps), ~f=_ => refined_mode);
-          let (ctx', tys, _, m, infos, ps_elabs) =
+        if (!refine_lists) {
+          let (ctx, tys, cons, m, infos, ps_elabs) =
             fold_patterns_with_modes(
               ~analyze=
                 (~ctx, ~ana, ~duplicate_bindings, p, m) =>
                   go(~ctx, ~ana, ~duplicate_bindings, p, m),
               ~ctx,
               ps,
-              refined_modes,
+              modes,
               m,
             );
-          let constraints =
-            List.map2_exn(infos, ps_elabs, ~f=(info, elab) =>
-              constraint_of_elab(
-                ~refined=refined_mode,
-                ~known=mode,
-                ~ctx,
-                info,
-                elab,
-              )
+          (ctx, tys, m, infos, ps_elabs, cons);
+        } else {
+          /* First pass: analyze each element with the initial mode, so
+             sibling elements can contribute to the refined element type via
+             meet. Track whether only_type skipped anything (a type
+             annotation or multihole) so that a second pass still runs when
+             needed even if the element type did not refine. */
+          let pass1_skipped = ref(false);
+          let (
+            ctx_first,
+            tys_first,
+            cons_first,
+            m_first,
+            infos_first,
+            elabs_first,
+          ) =
+            fold_patterns_with_modes(
+              ~analyze=
+                (~ctx, ~ana, ~duplicate_bindings, p, m) =>
+                  go(
+                    ~only_type=true,
+                    ~skipped=only_type ? skipped : Some(pass1_skipped),
+                    ~ctx,
+                    ~ana,
+                    ~duplicate_bindings,
+                    p,
+                    m,
+                  ),
+              ~ctx,
+              ps,
+              modes,
+              m,
             );
-          (ctx', tys, m, infos, ps_elabs, constraints);
+          let refined_mode =
+            Typ.meet_all(~empty=unknown, ctx, tys_first)
+            |> Option.value(~default=mode);
+          let unchanged = Typ.fast_equal(refined_mode, mode);
+          /* Second pass: re-analyze each element against the refined element
+             type so that pattern-variable bindings in sibling positions (e.g.
+             `x` in `[false, x]`) pick up the refined type in their context.
+             When nothing was refined, keep the first pass unless it skipped
+             info that only the full pass records, and in that case keep
+             `mode` itself so meet does not rewrite its spelling or holes. */
+          if (unchanged && (only_type || ! pass1_skipped^)) {
+            (
+              ctx_first,
+              tys_first,
+              m_first,
+              infos_first,
+              elabs_first,
+              cons_first,
+            );
+          } else {
+            let pass2_mode = unchanged ? mode : refined_mode;
+            let refined_modes =
+              List.init(List.length(ps), ~f=_ => pass2_mode);
+            let (ctx', tys, _, m, infos, ps_elabs) =
+              fold_patterns_with_modes(
+                ~analyze=
+                  (~ctx, ~ana, ~duplicate_bindings, p, m) =>
+                    go(~ctx, ~ana, ~duplicate_bindings, p, m),
+                ~ctx,
+                ps,
+                refined_modes,
+                m,
+              );
+            let constraints =
+              List.map2_exn(infos, ps_elabs, ~f=(info, elab) =>
+                constraint_of_elab(
+                  ~refined=pass2_mode,
+                  ~known=mode,
+                  ~ctx,
+                  info,
+                  elab,
+                )
+              );
+            (ctx', tys, m, infos, ps_elabs, constraints);
+          };
         };
       let probe_targets =
         SubexpProbeTargets.union_all(
@@ -3723,23 +3759,40 @@ and upat_to_info_map =
       };
     | Cons(hd, tl) =>
       let inner_ty = MatchedTyp.list_tolerant(ctx, ana);
-      /* First pass: determine the head's synthesized type so we can refine
-         the element type used to analyze both the head and tail in pass two. */
-      let (hd_first, hd_first_elab, m_first) =
-        go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined_inner =
-        refine_lists
-          ? Typ.meet(ctx, inner_ty, hd_first.ty)
-            |> Option.value(~default=inner_ty)
-          : inner_ty;
-      /* Second pass: re-analyze with the refined element type so that
-         pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
-         pick up the refined type in their context. As for lists, the first
-         pass can stand in for this one only under only_type. */
-      let (hd, hd_elab, m) =
-        only_type && Typ.fast_equal(refined_inner, inner_ty)
-          ? (hd_first, hd_first_elab, m_first)
-          : go(~ctx, ~ana=refined_inner, hd, m);
+      let (hd, hd_elab, refined_inner, m) =
+        if (!refine_lists) {
+          let (hd, hd_elab, m) = go(~ctx, ~ana=inner_ty, hd, m);
+          (hd, hd_elab, inner_ty, m);
+        } else {
+          /* First pass: determine the head's synthesized type so we can refine
+             the element type used to analyze both the head and tail in pass
+             two. */
+          let pass1_skipped = ref(false);
+          let (hd_first, hd_first_elab, m_first) =
+            go(
+              ~only_type=true,
+              ~skipped=only_type ? skipped : Some(pass1_skipped),
+              ~ctx,
+              ~ana=inner_ty,
+              hd,
+              m,
+            );
+          let refined_inner =
+            Typ.meet(ctx, inner_ty, hd_first.ty)
+            |> Option.value(~default=inner_ty);
+          let unchanged = Typ.fast_equal(refined_inner, inner_ty);
+          /* Second pass: re-analyze with the refined element type so that
+             pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
+             pick up the refined type in their context. As for lists, when
+             nothing was refined keep the first pass unless it skipped info
+             only the full pass records, and preserve `inner_ty` if pass two
+             still has to run. */
+          let (hd, hd_elab, m) =
+            unchanged && (only_type || ! pass1_skipped^)
+              ? (hd_first, hd_first_elab, m_first)
+              : go(~ctx, ~ana=unchanged ? inner_ty : refined_inner, hd, m);
+          (hd, hd_elab, refined_inner, m);
+        };
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=refined_tail, tl, m);
       let hd_constraint =
@@ -3889,6 +3942,10 @@ and upat_to_info_map =
                     ~first_labels,
                     l,
                   );
+                switch (l.term) {
+                | MultiHole(_) when only_type => note_skipped()
+                | _ => ()
+                };
                 let (_, l_elab, m) =
                   label_to_info_map(
                     ~only_type,
@@ -4113,6 +4170,9 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
+      if (only_type) {
+        note_skipped();
+      };
       let (ann, ann_ty, m) =
         utyp_to_ty_and_info_map(
           ~only_type,
@@ -4162,7 +4222,8 @@ and upat_to_info_map =
       | None =>
         // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
         // So for performance reasons we'll just do it here.
-        let (e, _, _) = go(~only_type=true, ~ana=syn, ~ctx, upat, Map.empty);
+        let (e, _, _) =
+          go(~only_type=true, ~skipped=None, ~ana=syn, ~ctx, upat, Map.empty);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
         | Entries([entry])
@@ -5004,7 +5065,7 @@ and label_to_info_map =
 };
 
 /* Outside of a let's passes, every info is wanted. */
-let upat_to_info_map = upat_to_info_map(~only_type=false);
+let upat_to_info_map = upat_to_info_map(~only_type=false, ~skipped=None);
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map = utpat_to_info_map(~only_type=false);
 
