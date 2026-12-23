@@ -158,7 +158,8 @@ module Harness = {
       | MultiHole(_)
       | AxiomStep(_)
       | AlgebriteStep(_)
-      | EvalStep => None
+      | EvalStep
+      | Evaluate => None
       | Focus({body, _}) => find_marked_sub(pm, body)
       };
     };
@@ -786,6 +787,7 @@ let test_axiom_direction_roundtrip = () => {
     | EmptyHole
     | MultiHole(_)
     | EvalStep
+    | Evaluate
     | Focus(_)
     | Parens(_) => None
     };

@@ -216,6 +216,9 @@ and proof_term('a) =
   /* `step`: one evaluation step at the root, a rewrite whose replacement
    * is computed. The checker takes the step function as a parameter. */
   | EvalStep
+  /* `evaluate`: steps at the root and inside, as the evaluator does,
+   * until none applies. */
+  | Evaluate
   /* `at <selector> do <proof> end`, or `at <selector> index 1 do ...`:
    * check <proof> against one occurrence of <selector> in the goal, and
    * put its result back in place of that occurrence. The selector may use
@@ -481,6 +484,7 @@ and map_proof_annotation: 'a 'b. ('a => 'b, proof_t('a)) => proof_t('b) =
           })
         | AlgebriteStep(e) => AlgebriteStep(exp(e))
         | EvalStep => EvalStep
+        | Evaluate => Evaluate
         | Focus({index, selector, body}) =>
           Focus({
             index:
@@ -1419,6 +1423,10 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let eval_step = (~ann=?, ()): proof_t(DefaultAnnotation.t) => {
       term: EvalStep,
+      annotation: default_annotation(ann),
+    };
+    let evaluate = (~ann=?, ()): proof_t(DefaultAnnotation.t) => {
+      term: Evaluate,
       annotation: default_annotation(ann),
     };
     let focus =

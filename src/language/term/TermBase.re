@@ -1563,6 +1563,7 @@ and Proof: {
           })
         | AlgebriteStep(e) => AlgebriteStep(exp_map_term(e))
         | EvalStep => EvalStep
+        | Evaluate => Evaluate
         | Focus({index, selector, body}) =>
           Focus({
             index,
