@@ -2667,11 +2667,11 @@ and uexp_to_info_map =
       let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
       let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+      let leave = Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
-        ~elab_syn_ty=
-          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
-        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+        ~elab_syn_ty=leave(body.elab_syn_ty),
+        ~syn_ty=leave(body.syn_ty),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -2870,9 +2870,11 @@ and uexp_to_info_map =
         );
       let (es, es_elabs) = List.unzip(es_and_elabs);
 
+      let leaves =
+        List.map(p_ctxs, ~f=inner => Typ.leave_scope(~inner, ~outer=ctx));
       let e_syn_tys =
-        List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-          Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
+        List.map2_exn(es, leaves, ~f=(e: Info.exp, leave) =>
+          leave(e.elab_syn_ty)
         );
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
@@ -2954,8 +2956,8 @@ and uexp_to_info_map =
           meet_syn_types(
             ctx,
             ~settled=syn_ty_match,
-            List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
-              Typ.leave_scope(~inner, ~outer=ctx, e.syn_ty)
+            List.map2_exn(es, leaves, ~f=(e: Info.exp, leave) =>
+              leave(e.syn_ty)
             ),
           ),
         ~marks=marks_match',
