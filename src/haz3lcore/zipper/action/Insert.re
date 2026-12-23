@@ -532,10 +532,10 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Place content as right siblings inside the new ancestor,
    * settle with empty selection, then re-select. What followed the selection
    * now follows the new form: the `- 2` of `1 + - 2` is no longer negated
-   * once the `+` is wrapped. */
+   * once the `+` is wrapped. What stood before the selection still does. */
   let was = {
     ...outside,
-    siblings: ([], []),
+    siblings: (fst(z.relatives.siblings), []),
   };
   let z = {
     ...z,

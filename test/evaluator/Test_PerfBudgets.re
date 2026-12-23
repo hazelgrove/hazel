@@ -450,6 +450,19 @@ let closing_test = () => {
       "(",
     ),
   );
+  /* What stands before a selection is known where it was (2888/F45). */
+  let wrapped = (~before, n) =>
+    tiles_remolded(
+      ~before=before(n) ++ "1",
+      ~after="",
+      [Select(Resize(Local(Left, ByChar))), Insert("(")],
+    );
+  in_budget("wrapping after definitions", ~budget=4, wrapped(~before=lets));
+  in_budget(
+    "wrapping the last operand",
+    ~budget=4,
+    wrapped(~before=n => parts(~sep=" + ", n, i => "x" ++ i) ++ " + "),
+  );
 };
 
 let tests = (
