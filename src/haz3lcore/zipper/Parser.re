@@ -40,11 +40,11 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
     let last_char = List.last_exn(chars);
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Token.is_potential_token(Token.append(t, first_char))
+        Token.glues(t, first_char)
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Token.is_potential_token(Token.append(last_char, t))
+        Token.glues(last_char, t)
       );
     left || right;
   };

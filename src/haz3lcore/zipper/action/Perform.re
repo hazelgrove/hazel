@@ -408,6 +408,7 @@ let rec go =
       );
     let finish = z =>
       z
+      |> Zipper.join_exponents
       |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
       |> maybe_reassoc_thorough
       |> LocalReformat.go(~before)

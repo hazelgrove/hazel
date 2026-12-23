@@ -610,7 +610,7 @@ and remold_rul = (shape, seg: t): t =>
         let (remolded, shape, rest) =
           remold_exp_uni(shape, [hd, ...tl], []);
         switch (remolded) {
-        | [] => [Piece.Tile(t), ...remold_rul(shape, tl)]
+        | [] => [Piece.Tile(t), ...remold_rul(snd(Tile.shapes(t)), tl)]
         | [_, ..._] => remolded @ remold_rul(shape, rest)
         };
       }

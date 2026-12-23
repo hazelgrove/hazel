@@ -309,6 +309,38 @@ let operator_tests = [
     },
   ),
   test_case(
+    "negative exponents are joined from their parts",
+    `Quick,
+    () => {
+      let joined = (m, e) => Token.join_exponent(m, e);
+      check(option(string), "1e-5", Some("1e-5"), joined("1e", "5"));
+      check(
+        option(string),
+        "2.5E-10",
+        Some("2.5E-10"),
+        joined("2.5E", "10"),
+      );
+      List.iter(
+        ~f=
+          ((m, e)) =>
+            check(option(string), m ++ "-" ++ e, None, joined(m, e)),
+        [
+          ("1e", "x"),
+          ("1e", "5a"),
+          ("_1e", "1"),
+          ("1", "5"),
+          ("1e", ""),
+        ],
+      );
+      check(list(string), "whole", ["1e", "-", "5"], Token.parts("1e-5"));
+      check(list(string), "broken", ["1", "-", "5"], Token.parts("1-5"));
+      check(list(string), "arrow", ["->"], Token.parts("->"));
+      check(list(string), "string", ["\"1-5\""], Token.parts("\"1-5\""));
+      let escaped = {|"a-\"b\"-c"|};
+      check(list(string), "quotes", [escaped], Token.parts(escaped));
+    },
+  ),
+  test_case(
     "the non-ASCII whitelist is operator, and it is the Drv vocabulary",
     `Quick,
     () => {

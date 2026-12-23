@@ -1305,7 +1305,7 @@ let should_add_space = (s1, s2) =>
     false
   | _
       when
-        Token.is_potential_operand(s1)
+        (Token.is_potential_operand(s1) || Token.is_float(s1))
         && !Token.is_keyword(s1)
         && String.is_prefix(s2, ~prefix="(") =>
     false

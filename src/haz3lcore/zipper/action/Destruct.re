@@ -196,6 +196,14 @@ let delete_token = (d: Direction.t, z: t): option(t) => {
  * removed by remold_regrout can expose a second merge), then
  * rescan_reassemble. */
 let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
+  /* A character of a negative exponent is deleted from one of its parts */
+  let z' =
+    switch (z.caret) {
+    | _ when !Selection.is_empty(z.selection) => z
+    | Outer => split_parts(d, z)
+    | Inner(_) => split_parts(Right, z)
+    };
+  let z = phys_equal(z', z) ? z : remold(z', ~root);
   let+ z = destruct(d, z, ~root);
   let z =
     z
@@ -325,8 +333,11 @@ let go_local =
 };
 
 let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
-  switch (destruct) {
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
-  | Line(Left) => delete_to_line_start(z, ~root)
-  | Line(Right) => None /* Not yet implemented */
-  };
+  (
+    switch (destruct) {
+    | Local(d, chunk) => go_local(d, chunk, z, ~root)
+    | Line(Left) => delete_to_line_start(z, ~root)
+    | Line(Right) => None /* Not yet implemented */
+    }
+  )
+  |> Option.map(~f=z => join_exponents(z));

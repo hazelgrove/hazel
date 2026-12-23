@@ -548,6 +548,82 @@ let insertion_tests = [
     ~acts=mk({|1 ¦|}) @ [Insert({|"|})],
     ~goal={|1 ~"¦"|},
   ),
+  /* Negative exponents typed char by char (the editor's Insert/paste path):
+   * the `-` must stay in the number, so no operator grout appears. */
+  test(
+    ~name="Type float with negative exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-5"),
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Type float with fraction and negative exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1.e-5"),
+    ~goal={|1.e-5¦|},
+  ),
+  /* What follows can rule the number out, and then the `-` is a subtraction
+   * after all: no operator grout between it and what was typed. */
+  test(
+    ~name="Type name after unfinished exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-x"),
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Type letter after negative exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e-5a"),
+    ~goal={|1e-5a¦|},
+  ),
+  test(
+    ~name="Type space after unfinished exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("1e- x"),
+    ~goal={|1e- x¦|},
+  ),
+  test(
+    ~name="Close parens on unfinished exponent",
+    ~acts=mk({|¦|}) @ string_to_ltr_actions("(1e-)"),
+    ~goal={|(1e-?)¦|},
+  ),
+  test(
+    ~name="Type name inside negative exponent literal",
+    ~acts=mk({|1e-¦5|}) @ [Insert("x")],
+    ~goal={|1e-x¦5|},
+  ),
+  test(
+    ~name="Paste name after unfinished exponent",
+    ~acts=mk({|1e-¦|}) @ [Paste("x")],
+    ~goal={|1e-x¦|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with a name following",
+    ~acts=
+      mk({|1e -x¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-x|},
+  ),
+  test(
+    ~name="Delete space joining minus to e with digits following",
+    ~acts=
+      mk({|1e -5¦|}) @ mv_l(2) @ [Action.Destruct(Local(Left, ByChar))],
+    ~goal={|1e¦-5|},
+  ),
+  test(
+    ~name="Delete space joining trailing minus to e, then finish the number",
+    ~acts=
+      mk({|1e -¦|})
+      @ mv_l(1)
+      @ [Action.Destruct(Local(Left, ByChar))]
+      @ mv_r(1)
+      @ [Insert("5")],
+    ~goal={|1e-5¦|},
+  ),
+  test(
+    ~name="Finish negative exponent in front of a delimiter",
+    ~acts=mk({|(1¦, 2)|}) @ string_to_ltr_actions("e-5"),
+    ~goal={|(1e-5¦, 2)|},
+  ),
+  test(
+    ~name="Type e before the decimal point of a number",
+    ~acts=mk({|1¦2.5|}) @ [Insert("e")],
+    ~goal={|1e~¦2.5|},
+  ),
   test(
     ~name="Insert char at end of token",
     ~acts=mk({|fo¦|}) @ [Insert("o")],

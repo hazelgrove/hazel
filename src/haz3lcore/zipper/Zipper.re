@@ -367,9 +367,156 @@ let split_piece = (p: Piece.t, tok: Token.t): Piece.t =>
   | _ => mk_remainder_piece(tok)
   };
 
+/* `1e-5` is one token when complete, but is edited as its parts `1e`, `-` and
+ * `5` (see Token.join_exponent): split_parts, edit, join_exponents. */
+
+/* [p] as its token's parts, the first of them keeping the id */
+let parts_of_piece = (p: Piece.t): Segment.t =>
+  switch (p) {
+  | Tile({ shards: [0], _ } as t) when Tile.arity(t) == 1 =>
+    switch (Token.parts(List.hd_exn(Tile.label(t)))) {
+    | []
+    | [_] => [p]
+    | parts =>
+      List.mapi(
+        parts,
+        ~f=(i, tok) => {
+          let (form, sort) = Form.classify_label(t.sort, [tok]);
+          Piece.Tile({
+            ...t,
+            id: i == 0 ? t.id : Id.mk(),
+            form,
+            sort,
+          });
+        },
+      )
+    }
+  | Tile(_)
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => [p]
+  };
+
+/* Split the [d]-neighbor into its parts. The caret stays at the same
+ * character, so from inside the token (always the right neighbor) it can end
+ * up between two parts. Callers remold. */
+let split_parts = (d: Direction.t, z: t): t => {
+  let (l, r) = z.relatives.siblings;
+  let put = (caret, siblings) => {
+    ...update_siblings(_ => siblings, z),
+    caret,
+  };
+  /* [n] characters of [parts] are left of the caret */
+  let rec split_at = (l, n, parts) =>
+    switch (parts) {
+    | [p, ...rest] when n > 0 =>
+      let len =
+        Option.value_map(Piece.token_of(p), ~default=0, ~f=Token.length);
+      n >= len
+        ? split_at(l @ [p], n - len, rest)
+        : (l, CaretBase.Inner(n - 1), parts);
+    | [_, ..._]
+    | [] => (l, Outer, parts)
+    };
+  switch (d, ListUtil.split_last_opt(l), r) {
+  | (Left, Some((_, p)), _)
+  | (Right, _, [p, ..._]) when List.length(parts_of_piece(p)) == 1 => z
+  | (Left, Some((l, p)), _) => put(z.caret, (l @ parts_of_piece(p), r))
+  | (Right, _, [p, ...r]) =>
+    let n =
+      switch (z.caret) {
+      | Outer => 0
+      | Inner(i) => i + 1
+      };
+    let (l, caret, parts) = split_at(l, n, parts_of_piece(p));
+    put(caret, (l, parts @ r));
+  | (Left, None, _)
+  | (Right, _, []) => z
+  };
+};
+
+/* The one tile for `1e`, `-` and `5`, keeping the first one's id */
+let join_exponent = (m: Piece.t, minus: Piece.t, e: Piece.t): option(Piece.t) =>
+  switch (m, minus, e) {
+  | (Tile(t), Tile(_), Tile(_))
+      when Option.exists(Piece.token_of(minus), ~f=String.equal("-")) =>
+    let* m = Piece.token_of(m);
+    let* e = Piece.token_of(e);
+    let+ tok = Token.join_exponent(m, e);
+    let (form, sort) = Form.classify_label(t.sort, [tok]);
+    Piece.Tile({
+      ...t,
+      form,
+      sort,
+    });
+  /* Only a tile can hold a part of a number, so a piece of any other kind,
+   * also one added later, has nothing to join */
+  | _ => None
+  };
+
+/* Physically the same segment if there is nothing to join */
+let join_exponents_of_segment = (seg: Segment.t): Segment.t => {
+  let rec go = (before, rest) =>
+    switch (rest) {
+    | [m, minus, e, ...after] =>
+      switch (join_exponent(m, minus, e)) {
+      | Some(p) => go([p, ...before], after)
+      | None => go([m, ...before], [minus, e, ...after])
+      }
+    | [_, _]
+    | [_]
+    | [] => List.rev_append(before, rest)
+    };
+  let joined = go([], seg);
+  List.length(joined) == List.length(seg) ? seg : joined;
+};
+
+/* Make one token of each negative exponent among the caret's siblings. With
+ * [across] false, not of one the caret is inside: something is about to be
+ * put there. */
+let join_exponents = (~across=true, z: t): t => {
+  let (l, r) = z.relatives.siblings;
+  let (l', r') = (
+    join_exponents_of_segment(l),
+    join_exponents_of_segment(r),
+  );
+  let put = (caret, siblings) => {
+    ...update_siblings(_ => siblings, z),
+    caret,
+  };
+  let length = p =>
+    Option.value_map(Piece.token_of(p), ~default=0, ~f=Token.length);
+  /* The joined token, the characters of it left of the caret's right
+   * neighbor, and what surrounds it */
+  let around_caret =
+    switch (List.rev(l'), r') {
+    | _ when !across => None
+    | ([m, ...l], [minus, e, ...r])
+        when Option.is_some(join_exponent(m, minus, e)) =>
+      let+ p = join_exponent(m, minus, e);
+      (p, length(m), l, r);
+    | ([minus, m, ...l], [e, ...r]) =>
+      let+ p = join_exponent(m, minus, e);
+      (p, length(m) + 1, l, r);
+    | _ => None /* fewer than three pieces around the caret */
+    };
+  switch (around_caret) {
+  | Some((p, n, l, r)) =>
+    let i =
+      switch (z.caret) {
+      | Outer => n - 1
+      | Inner(i) => n + i
+      };
+    put(Inner(i), (List.rev(l), [p, ...r]));
+  | None when phys_equal(l, l') && phys_equal(r, r') => z
+  | None => put(z.caret, (l', r'))
+  };
+};
+
 /* (unselected head, selected pieces, unselected tail). Nothing is deleted or
  * placed — callers decide where the remainders go, unlike
- * normalize_char_selection, which drops the selection and rejoins them.
+ * normalize_char_selection, which drops the selection and rejoins them. A
+ * piece of a negative exponent comes as its parts: callers join them.
  * Returns `([], content, [])` when nothing is partially selected. */
 let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
   if (!has_char_selection(z)) {
@@ -378,7 +525,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
     let content = z.selection.content;
     let (left_offset, right_offset) = char_selection_offsets(z);
     let seg = (p: Piece.t, tok: Token.t): Segment.t =>
-      tok == "" ? [] : [split_piece(p, tok)];
+      tok == "" ? [] : parts_of_piece(split_piece(p, tok));
     /* Offsets are token positions of the caret, one past the char they name */
     let cut = (tok: Token.t, n: int) =>
       Token.split_nth(tok, max(0, min(n, Token.length(tok))));
@@ -419,12 +566,9 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
     };
   };
 
-/* Normalize a char-level selection before destruction.
- * Splits partial boundary tokens and keeps the exterior (unselected)
- * portions, setting caret appropriately. Must be called explicitly
- * by top-level actions (Destruct, Insert) — NOT from internal helpers
- * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t): t =>
+/* Drop a char-level selection, keeping the unselected characters of its
+ * boundary tokens. Leaves pieces of a negative exponent as they are cut. */
+let drop_char_selection = (z: t): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
@@ -611,6 +755,18 @@ let normalize_char_selection = (z: t): t =>
       };
     };
   };
+
+/* Normalize a char-level selection before destruction.
+ * Splits partial boundary tokens and keeps the exterior (unselected)
+ * portions, setting caret appropriately. Must be called explicitly
+ * by top-level actions (Destruct, Insert) — NOT from internal helpers
+ * like replace_shard which set Inner caret for other purposes. */
+let normalize_char_selection = (z: t): t =>
+  drop_char_selection(z)
+  /* What is left of a negative exponent may no longer be one */
+  |> split_parts(Left)
+  |> split_parts(Right)
+  |> join_exponents(~across=false);
 
 /* Typing or pasting over a selection: keep the unselected characters of a
  * char-level selection, then delete the selected pieces. Shared by Insert

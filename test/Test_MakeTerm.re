@@ -264,6 +264,37 @@ let tests =
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
       ),
+      test_case("Scientific notation with negative exponent", `Quick, () =>
+        exp_check(float(1e-5), "1e-5")
+      ),
+      test_case(
+        "Scientific notation with fraction and negative exponent", `Quick, () =>
+        exp_check(float(2.5e-10), "2.5E-10")
+      ),
+      test_case("Negative exponent literal as subtraction operand", `Quick, () =>
+        exp_check(
+          bin_op(Float(Minus), float(1e-5), float(2.)),
+          "1e-5 -. 2.",
+        )
+      ),
+      test_case("Exponent-like variable minus int is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), var("_1e"), int(1)), "_1e-1")
+      ),
+      test_case("Name after unfinished exponent is subtraction", `Quick, () =>
+        exp_check(bin_op(Int(Minus), invalid("1e"), var("x")), "1e-x")
+      ),
+      test_case("Letter after negative exponent is subtraction", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), invalid("5a")),
+          "1e-5a",
+        )
+      ),
+      test_case("Parens after unfinished exponent are subtracted", `Quick, () =>
+        exp_check(
+          bin_op(Int(Minus), invalid("1e"), parens(var("x"))),
+          "1e-(x)",
+        )
+      ),
       test_case("group_by_label flips variable to label sort", `Quick, () => {
         exp_check(
           ap(

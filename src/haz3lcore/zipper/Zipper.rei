@@ -16,6 +16,14 @@ let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
 let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: t => t;
+/* Split the neighbor on this side into its Token.parts, for an edit to it.
+ * Callers remold. */
+let split_parts: (Util.Direction.t, t) => t;
+/* The inverse: one token for each `1e`, `-`, `5` side by side. [across]:
+ * also if the caret is inside it (default true). */
+let join_exponents: (~across: bool=?, t) => t;
+/* The same, for a segment that is not the caret's siblings */
+let join_exponents_of_segment: Segment.t => Segment.t;
 let normalize_and_destroy_selection: t => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;

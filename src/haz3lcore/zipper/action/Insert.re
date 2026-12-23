@@ -343,6 +343,12 @@ let split =
     : option(t) => {
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
+  /* [char] can still belong with the left piece alone: an `e` typed after the
+   * 1 of `12.5` makes `1e`. Not a `)` typed into `()`, which closes it. */
+  let joins_left =
+    Token.is_potential_token(Token.append(l, char))
+    && !Token.is_opening_bracket(l);
+  let l = joins_left ? Token.append(l, char) : l;
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
   let z =
@@ -357,6 +363,8 @@ let split =
       : z
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+  /* [char] could close a delimiter around a number completed by the cut */
+  let z = Zipper.join_exponents(~across=false, z);
   let z =
     switch (
       String.equal(Token.space, char)
@@ -365,6 +373,7 @@ let split =
     | Some(g) =>
       Grout.mark_space_owed(g.id);
       Zipper.put_down_seg(Left, [Grout(g)], z);
+    | None when joins_left => z
     | None =>
       z
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
@@ -390,7 +399,13 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens */
-let merge_or_noop = (z: t, ~root): t =>
+let merge_or_noop = (z: t, ~root): t => {
+  let z =
+    switch (z.caret, Zipper.neighbor_tokens(z)) {
+    | (Outer, (Some(l), Some(r))) when Token.glues(l, r) =>
+      z |> Zipper.split_parts(Left) |> Zipper.split_parts(Right)
+    | (Outer | Inner(_), _) => z
+    };
   switch (will_merge(z)) {
   | Some((l, r)) =>
     /* The merged token takes the place of both neighbors. When they are the
@@ -423,6 +438,7 @@ let merge_or_noop = (z: t, ~root): t =>
     remold_regrout(Right, z, ~root);
   | None => z
   };
+};
 
 /* If a grout is due to be inserted to the right of the caret,
  * when the caret position will end up inside a token, we want
@@ -512,9 +528,12 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
   let (left_sibs, right_sibs) = z.relatives.siblings;
-  let (left_sibs, right_sibs) = (
-    left_sibs @ left_rem,
-    right_rem @ right_sibs,
+  /* The cuts can complete a number on either side: `1e-5` of `1e-5a` */
+  let join = Zipper.join_exponents_of_segment;
+  let (left_sibs, content, right_sibs) = (
+    join(left_sibs @ left_rem),
+    join(content),
+    join(right_rem @ right_sibs),
   );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
@@ -651,6 +670,21 @@ let try_wrap_selection =
     None;
   };
 
+/* Split a negative exponent that [char] goes into or glues onto, so that it is
+ * inserted beside the parts as beside any tokens. */
+let split_exponent = (char: string, z: t, ~root): t => {
+  let z' =
+    switch (z.caret, neighbor_tokens(z)) {
+    | (Inner(_), _) => split_parts(Right, z)
+    | (Outer, (Some(t), _)) when Token.glues(t, char) =>
+      split_parts(Left, z)
+    | (Outer, (_, Some(t))) when Token.glues(char, t) =>
+      split_parts(Right, z)
+    | (Outer, _) => z
+    };
+  phys_equal(z', z) ? z : remold(z', ~root);
+};
+
 let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
@@ -663,6 +697,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     let z =
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z) : z;
+    let z = split_exponent(char, z, ~root);
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
@@ -734,5 +769,5 @@ let go =
     | Inner(_) => z
     | Outer => Zipper.rescan_reassemble(Left, z, ~root)
     };
-  z;
+  Zipper.join_exponents(z);
 };

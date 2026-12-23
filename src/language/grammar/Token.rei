@@ -75,6 +75,12 @@ let begins_with_potential_operator: string => bool;
 let is_potential_token: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
+/* `1e` and `5` to `1e-5`, if that is a float */
+let join_exponent: (t, t) => option(t);
+/* A negative exponent's three parts; any other token is its own only part */
+let parts: t => list(t);
+/* Would these two tokens lex differently side by side than apart? */
+let glues: (t, t) => bool;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
