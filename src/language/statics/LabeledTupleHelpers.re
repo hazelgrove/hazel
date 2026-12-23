@@ -1,5 +1,4 @@
-/* What statics records where it infers labels, and the lift of a pattern into
-   a one-entry tuple. */
+/* What statics records where it infers labels */
 
 let derive_label_inference_info = (original_labels, new_labels) => {
   let introduced_labels =
@@ -33,36 +32,4 @@ let derive_label_inference_info = (original_labels, new_labels) => {
     reordered,
     introduced_labels,
   });
-};
-
-/* Lift a pattern into a singleton labeled tuple and preserve original status. */
-let autolabel_singleton_pat =
-    (
-      ~analyze_original,
-      ~analyze_elaborated,
-      ~store_info,
-      upat: Pat.t,
-      ~inner_ty,
-      ~ana,
-      ~label,
-      m,
-    ) => {
-  let (term, rewrap) = Pat.unwrap(upat);
-  let original_pattern = Pat.fresh(term);
-  let (original_info: Info.pat, _, m) =
-    analyze_original(~ana=inner_ty, original_pattern, m);
-  let lifted = rewrap(Tuple([TupleEntry.labeled(label, original_pattern)]));
-  let (info: Info.pat, elab, m) = analyze_elaborated(~ana, lifted, m);
-  let info = {
-    ...info,
-    message: original_info.message,
-    label_inference:
-      Some(
-        SingletonLabelInference({
-          label,
-          pre_labeled_info: original_info,
-        }),
-      ),
-  };
-  (info, elab, store_info(lifted, info, m));
 };

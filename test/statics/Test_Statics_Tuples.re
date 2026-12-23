@@ -114,6 +114,33 @@ module LetPatternLabels = {
         );
       },
     ),
+    /* A pattern is analyzed once for its type and once as the innermost
+       entry's value, however many labels are put on it. */
+    test_case(
+      "Lifting a pattern is linear in the depth",
+      `Quick,
+      () => {
+        let work = depth => {
+          let ty =
+            List.fold(List.range(0, depth), ~init="Int", ~f=(ty, _) =>
+              "(a=" ++ ty ++ ")"
+            );
+          let program =
+            parse_exp(
+              "fun (x : " ++ ty ++ ") -> case x | 1 => 1 | _ => 0 end",
+            );
+          let before = IdTagged.built^;
+          let _ = statics(program);
+          Float.of_int(IdTagged.built^ - before);
+        };
+        check(
+          Alcotest.bool,
+          "work at depth 16 is under 5 times that at 8",
+          true,
+          Float.(work(16) < 5. * work(8)),
+        );
+      },
+    ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
