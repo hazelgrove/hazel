@@ -337,6 +337,12 @@ let agreement_tests = [
       "Error in term: [M.f] == [] Nature of error: Values of type [M.T] cannot be compared: the function type Int -> Int has no equality",
     ],
   ),
+  check(
+    "A module in a labeled tuple has no path, so its members stand alone",
+    "let p = (a={ type T = Int; let x : T = 1 }) in p.a.x",
+    [("p.a.x", "Int")],
+    ~whole="Int",
+  ),
 ];
 
 let tests = (

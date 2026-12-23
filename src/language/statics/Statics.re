@@ -1991,8 +1991,15 @@ and uexp_to_info_map =
           | ModuleExp(_) => None
           };
         /* Read through the path, a member's type names the path's type
-           members (`M.x : M.T`); otherwise each member stands alone. */
-        let members = Typ.sig_members(~self=?path_of(e1_elab), s);
+           members (`M.x : M.T`); otherwise each member stands alone. No type
+           path reaches a module inside a labeled tuple (`p.a`), so there it
+           does too. */
+        let self =
+          path_of(e1_elab)
+          |> Option.filter(~f=path =>
+               Option.is_some(Typ.path_sig(ctx, path))
+             );
+        let members = Typ.sig_members(~self?, s);
         let labels = Sig.value_names(members);
         let label_child = label_child(~cls=Cls.Exp(ModuleMember));
         let dot = (~marks=?, ~message=?, ~elab_syn_ty, child) =>
