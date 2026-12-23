@@ -1649,6 +1649,139 @@ let tests = (
       },
     ),
     test_case(
+      "what the keys and the focus cost",
+      `Quick,
+      () => {
+        let id = Id.mk_str("probe");
+        let info = probe([G.int(1), tall_text(3)]);
+        let samples = Id.Map.singleton(id, dynamics_of(info).samples);
+        let focus = n =>
+          dynamics_of(probe(~focus=n, [G.int(1), tall_text(3)])).
+            sample_focus;
+        let statics = {
+          ...CachedStatics.empty,
+          info_map: Id.Map.singleton(id, statics),
+        };
+        let calculate = (~is_edited=false, editor) =>
+          Editor.Update.calculate(
+            ~settings=CoreSettings.on,
+            ~autoprobe_mode=Off,
+            ~is_edited,
+            statics,
+            samples,
+            editor,
+          );
+        let act = (a: Action.t, editor) =>
+          switch (
+            Editor.Update.update(
+              ~settings=CoreSettings.on,
+              a,
+              statics,
+              samples,
+              editor,
+            )
+          ) {
+          | Ok(editor) => calculate(~is_edited=Action.is_edit(a), editor)
+          | Error(_) => fail("the action failed")
+          };
+        let move_focus = (n, editor: Editor.t) =>
+          calculate({
+            ...editor,
+            state: {
+              ...editor.state,
+              zipper: {
+                ...editor.state.zipper,
+                refractors: {
+                  ...editor.state.zipper.refractors,
+                  sample_focus: focus(n),
+                },
+              },
+            },
+          });
+        /* how many of these find the cache anew, which makes a new one */
+        let cost = (editor, steps) =>
+          List.fold(
+            steps,
+            ~init=(0, editor),
+            ~f=((n, editor: Editor.t), step) => {
+              let after: Editor.t = step(editor);
+              (phys_equal(editor.syntax, after.syntax) ? n : n + 1, after);
+            },
+          )
+          |> fst;
+        let key = d => act(Move(Local(d, ByChar)));
+        let keys = [key(Left), key(Right), key(Left), key(Right)];
+        let slash = (b, editor) => {
+          ProbeProj.Settings.set_sticky(b);
+          calculate(editor);
+        };
+        let moves = [move_focus(1), move_focus(0), move_focus(1)];
+        let editor = model =>
+          calculate(
+            Editor.Model.mk(program(~focus=focus(0), model), ~root=Exp),
+          );
+        in_window(
+          Single,
+          () => {
+            let closed = editor(read(plain));
+            check(int, "arrow keys", 0, cost(closed, keys));
+            check(int, "the focus, none open", 0, cost(closed, moves));
+            check(
+              int,
+              "a menu's keys, none open",
+              0,
+              cost(closed, [slash(true), slash(false)]),
+            );
+            check(int, "an edit", 1, cost(closed, [act(Insert("2"))]));
+            let opened = editor(read(model_of("drawer")));
+            check(int, "arrow keys, one open", 0, cost(opened, keys));
+            check(int, "the focus, one open", 3, cost(opened, moves));
+          },
+        );
+      },
+    ),
+    test_case(
+      "the room for a projector follows its model",
+      `Quick,
+      () => {
+        let z = Parser.to_zipper("^^fold(1)", ~root=Exp) |> Option.value_exn;
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let width = (editor: Editor.t) =>
+          switch (Id.Map.to_alist(editor.syntax.shape_map)) {
+          | [(_, shape)] => shape.horizontal
+          | _ => fail("expected one projector")
+          };
+        let model = "((text abcdef)(expanded false)(always_render false))";
+        let set =
+          Editor.Update.update(
+            ~settings=CoreSettings.on,
+            Project(SetModel(0, Fold, model, None)),
+            CachedStatics.empty,
+            Id.Map.empty,
+            editor,
+          );
+        switch (set) {
+        | Error(_) => fail("the action failed")
+        | Ok(editor') =>
+          let editor' =
+            Editor.Update.calculate(
+              ~settings=CoreSettings.on,
+              ~autoprobe_mode=Off,
+              ~is_edited=false,
+              CachedStatics.empty,
+              Id.Map.empty,
+              editor',
+            );
+          check(
+            pair(int, int),
+            "as wide as its text",
+            (1, 6),
+            (width(editor), width(editor')),
+          );
+        };
+      },
+    ),
+    test_case(
       "Shift+Esc resets the probe and the focus at once",
       `Quick,
       () => {

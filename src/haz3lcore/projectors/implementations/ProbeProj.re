@@ -2628,16 +2628,24 @@ let sources =
   settings_version: Settings.version^,
 };
 
-/* By identity where a change makes a new one: this is asked at each key. */
+/* By identity where a change makes a new one: this is asked at each key. With
+   no drawer open the focus and the settings have no say, and none opens
+   without a change of the others. */
 let same_sources =
-    (~same_models, a: sources('models), b: sources('models)): bool =>
+    (~same_models, ~any_open, a: sources('models), b: sources('models))
+    : bool =>
   same_models(a.models, b.models)
   && phys_equal(a.statics, b.statics)
   && phys_equal(a.dynamics, b.dynamics)
   && Option.equal(phys_equal, a.elaborated, b.elaborated)
-  && (phys_equal(a.focus, b.focus) || Sample.Focus.equal(a.focus, b.focus))
-  && phys_equal(a.settings, b.settings)
-  && a.settings_version == b.settings_version;
+  && (
+    !any_open
+    || (
+      phys_equal(a.focus, b.focus) || Sample.Focus.equal(a.focus, b.focus)
+    )
+    && phys_equal(a.settings, b.settings)
+    && a.settings_version == b.settings_version
+  );
 
 let drawer_of = (model: probe_model, info: info): drawer => {
   let settings = Settings.s^;

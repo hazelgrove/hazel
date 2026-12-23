@@ -178,9 +178,11 @@ let sources:
     ~focus: Language.Sample.Focus.t
   ) =>
   sources('models);
+/* `any_open`: whether any rows are reserved now. */
 let same_sources:
   (
     ~same_models: ('models, 'models) => bool,
+    ~any_open: bool,
     sources('models),
     sources('models)
   ) =>

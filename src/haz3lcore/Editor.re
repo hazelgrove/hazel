@@ -98,6 +98,7 @@ module Update = {
       };
     settings.assist
     && settings.statics
+    && Selection.is_buffer(state.zipper.selection)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -173,6 +174,17 @@ module Update = {
     /* 3. Update the zipper */
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+
+    /* No edit, but the model of a projector in the code is part of it. Those of
+     * probes are among the cache's `sources`. */
+    let syntax =
+      switch (a) {
+      | Project(SetModel(_, kind, _, _) | ResetModel(_, kind, _))
+          when !ProjectorCore.Kind.is_refractor(kind) =>
+        CachedSyntax.mark_old(syntax)
+      /* others that change the code are edits, for which `calculate` does it */
+      | _ => syntax
+      };
 
     Model.{
       root,

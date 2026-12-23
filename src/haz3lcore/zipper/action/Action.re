@@ -246,9 +246,9 @@ let is_edit: t => bool =
     | RemoveIndicated => true
     | SetModel(_)
     | ResetModel(_)
-    /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
-     * changes via map reference equality, keeping the statics recompute
-     * out of continuous actions like slider drags. */
+    /* SetModel isn't an edit: Editor.Update has CachedSyntax follow the
+     * model, keeping the statics recompute out of continuous actions like
+     * slider drags. */
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)

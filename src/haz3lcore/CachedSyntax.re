@@ -223,6 +223,7 @@ let calculate = (z: Zipper.t, info_map, dyn_map, ~elaborated=None, old: t) =>
   } else if (!
                ProbeProj.same_sources(
                  ~same_models,
+                 ~any_open=!Id.Map.is_empty(old.refractor_rows),
                  sources_of(z, info_map, dyn_map, ~elaborated),
                  old.sources,
                )) {
