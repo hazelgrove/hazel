@@ -48,6 +48,9 @@ type session = {
   mutable requested: list(Id.t),
   /* a setting of the page, so undo leaves it */
   mutable mode: Haz3lcore.AutoProbe.t,
+  /* the pass that turns Auto Probe off: its lines are drawn once more, and only
+     the next pass settles what they leave (clear_autoprobe) */
+  mutable turning_off: bool,
   rng: Random.State.t,
 };
 
@@ -757,8 +760,7 @@ let check_step = (s: session, step: step, before: state) => {
       || List.is_empty(live_probes)
       || mem(probes(before.cell), line)
       && !mem(live_probes, line)
-      /* drawn once more after Auto Probe is turned off */
-      || Haz3lcore.AutoProbe.equal(s.mode, Off)
+      || s.turning_off
       && !mem(manuals(s.now.cell), line)
       /* Auto Probe's line may take the place of the probe removed */
       || mem(manuals(before.cell), line)
@@ -770,7 +772,10 @@ let check_step = (s: session, step: step, before: state) => {
   | (Toggle_probe, Some([line, ..._])) =>
     promise(
       "the probe of the pinned call is there",
-      mem(live_probes, line) || !mem(probes(before.cell), line),
+      mem(live_probes, line)
+      || !mem(probes(before.cell), line)
+      /* an edit may have taken the line away */
+      || outdated(before.cell),
     )
   | _ => ()
   };
@@ -812,8 +817,7 @@ let check_step = (s: session, step: step, before: state) => {
       mem(probes(before.cell), id)
       && (
         !mem(live_probes, id)
-        /* drawn once more after Auto Probe is turned off */
-        || Haz3lcore.AutoProbe.equal(s.mode, Off)
+        || s.turning_off
         && !mem(manuals(s.now.cell), id)
       )
     )
@@ -836,12 +840,17 @@ let check_step = (s: session, step: step, before: state) => {
             )
        );
   let is_placed = () =>
-    !has_focus(focus) || is_on_something(ed, focus) || is_left_by_auto_probe;
+    !has_focus(focus)
+    || is_on_something(ed, focus)
+    || is_left_by_auto_probe
+    || s.turning_off;
   switch (step) {
   | Toggle_probe
       when
         Option.is_some(forgotten)
-        && Option.for_all(was.focus.probe, ~f=id => !mem(live_probes, id)) =>
+        && Option.for_all(was.focus.probe, ~f=id => !mem(live_probes, id))
+        /* or else an edit may have taken it away */
+        && !outdated(before.cell) =>
     promise(
       "a line without its probe has no focus",
       !Option.equal(Id.equal, was.focus.probe, focus.probe),
@@ -858,7 +867,7 @@ let check_step = (s: session, step: step, before: state) => {
     if (same_place(was.focus, focus)) {
       was;
     } else if (no_probes) {
-      promise("no probes, no focus", !has_focus(focus));
+      promise("no probes, no focus", !has_focus(focus) || s.turning_off);
       none;
     } else if (Option.exists(forgotten, ~f=same_place(_, focus))) {
       {
@@ -1178,6 +1187,7 @@ let answer = (s: session, how) =>
   };
 
 let set_mode = (s: session) => {
+  let was_on = !Haz3lcore.AutoProbe.equal(s.mode, Off);
   s.mode = pick(s, [Haz3lcore.AutoProbe.Off, Off, Caret, Caret, All, All]);
   let runs = List.length(s.now.queued);
   let pass = () =>
@@ -1187,8 +1197,9 @@ let set_mode = (s: session) => {
       "Auto Probe " ++ Haz3lcore.AutoProbe.show(s.mode),
       Live.calculate(~autoprobe_mode=s.mode, ~is_edited=false),
     );
-  /* probes turned off are drawn once more (clear_autoprobe) */
+  s.turning_off = was_on && Haz3lcore.AutoProbe.equal(s.mode, Off);
   pass();
+  s.turning_off = false;
   pass();
   check(
     bool,
@@ -1845,6 +1856,7 @@ let session = (~seed, ~steps, code) => {
     steps: [],
     requested: [],
     mode: All,
+    turning_off: false,
     rng: Random.State.make([|seed|]),
   };
   /* a third of the sessions start in another mode, some of them with only

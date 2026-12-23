@@ -22,10 +22,10 @@
  *                 | inner call.
  *   below it      | Beneath the root: the first call to run of each function
  *                 | that is not shown yet, and only inside calls that are
- *                 | shown: a function with probed lines counts as one also
- *                 | where a call of it came to none of them, and then nothing
- *                 | beneath that call is shown. Those beneath the end of the path come first, then
- *                 | those beneath the call before it, up to the root.
+ *                 | shown. A call of a function with probed lines counts also
+ *                 | if it came to none of them: nothing beneath it is shown.
+ *                 | Those beneath the end of the path come first, then those
+ *                 | beneath the call before it, up to the root.
  *   beside it     | Not beneath the root: none, so ⊖.
  *   ⊖ clicked, or | The focus goes to its first sample beneath the root, or else
  *     come to by  | beneath the nearest call around the root that has one there:
@@ -38,10 +38,10 @@
  *     clicked     | it is called; but not a recursive call of a function that
  *     where it is | is shown where you are
  *     called      |
- *   under a pin   | the pinned call, or where you are inside it or inside a call
- *                 | made for one of its arguments. Only
- *                 | the samples of the pinned call, of its arguments and of
- *                 | calls beneath it are shown at all; the other lines show ⍟,
+ *   under a pin   | the pinned call, or where you are inside it or inside a
+ *                 | call made for one of its arguments. Only the samples of
+ *                 | the pinned call, of its arguments and of calls beneath it
+ *                 | are shown at all; the other lines show ⍟,
  *                 | except those whose evaluation contains the pinned call, and
  *                 | its own, which keeps the samples of its other calls.
  *
@@ -64,8 +64,8 @@
  *   - no probes are left, or the probes are cleared
  * A call is in a run if a sample was taken in it or beneath it, or is its
  * result; an application that comes to no call, as a constructor's or one whose
- * argument does not match, is none. One that an edit makes a call of another function stays the focused
- * one; one that it makes no call at all, as a constructor's, is gone.
+ * argument does not match, is none. One that an edit makes a call of another
+ * function stays the focused one; one that it makes no call at all is gone.
  *
  * The focus bar moves you, and leaves the clicked line and the deeper calls
  * remembered, for coming back.
@@ -222,6 +222,28 @@ let is_lost =
          )
   );
 };
+
+/* What this run settles need not have come with it: turning Auto Probe off can
+ * leave a focus on nothing. */
+let is_due =
+    (
+      ~run: Dynamics.run,
+      ~autoprobe_mode: AutoProbe.t,
+      ~info_map: Statics.Map.t,
+      ~dynamics: Dynamics.Map.t,
+      z: Zipper.t,
+    )
+    : bool =>
+  request_due(~run, ~info_map, z)
+  || (
+    switch (run) {
+    | Finished(_) =>
+      let shown = shown_of(~dynamics, z);
+      is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z);
+    | Stopped
+    | Unsettled => false
+    }
+  );
 
 /* Meet the pending request, or end it, if this run can; see THE LIFE OF A
  * REQUEST. */

@@ -3372,8 +3372,11 @@ classify(5)|},
           |> Live.finish(~autoprobe_mode=off);
         let ed = Live.editor(t);
         let in_f =
-          Id.Map.data(ed.dynamics)
-          |> List.concat
+          /* not the print's, which is in a call of its own */
+          List.concat_map(
+            cell_zipper(t.cell).refractors.manuals, ~f=((id, _)) =>
+            samples_of(ed, id)
+          )
           |> List.find_exn(~f=(s: Sample.t) => !List.is_empty(s.call_stack));
         let pinned =
           act(Project(SampleFocus(TogglePin(enclosing_call(in_f)))), t);
@@ -3671,6 +3674,42 @@ p(1)|},
           "or on the line that the caret has come to",
           Some(row_1^),
           focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "A focus that Auto Probe has left behind ends when it is turned off",
+      `Quick,
+      () => {
+        let mode = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=mode);
+        let caret_to = (row, col) =>
+          act(Move(Point(Live.point(row, col), None)));
+        let finish = Live.finish(~autoprobe_mode=mode);
+        let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        /* a probe by hand on row 1's 3, which stays */
+        let on_a =
+          Live.load("let a = 1 + 2 in\nlet b = 3 + 4 in\na + b")
+          |> off
+          |> off
+          |> Live.act(
+               ~autoprobe_mode=Off,
+               Move(Point(Live.point(1, 8), None)),
+             )
+          |> Live.act(~autoprobe_mode=Off, Probe(ToggleManual))
+          |> caret_to(0, 9)
+          |> finish
+          |> Live.click(~autoprobe_mode=mode, 0, 0);
+        let (by_hand, _) =
+          List.hd_exn(cell_zipper(on_a.cell).refractors.manuals);
+        let left = on_a |> caret_to(1, 8) |> finish;
+        Live.same_focus("Auto Probe elsewhere: it stays", on_a, left);
+        /* no run follows */
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the caret's line has it",
+          Some(by_hand),
+          Live.focus(off(left)).probe,
         );
       },
     ),

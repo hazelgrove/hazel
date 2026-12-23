@@ -164,13 +164,14 @@ module Update = {
     /* While statics are left behind by an edit no run counts, and catching up
        may start none: the last one is then of this program after all. */
     let statics_caught_up = was_outdated && !editor.statics.outdated;
-    /* Second pass: if there's a pending_probe_cursor that
-       this run settles, dynamics changed since the first pass, a result has just
-       arrived, or it counts only now */
+    /* Second pass: if there is something that this run settles, dynamics changed
+       since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
-      ProbeFocus.request_due(
+      ProbeFocus.is_due(
         ~run,
+        ~autoprobe_mode,
         ~info_map=editor.statics.info_map,
+        ~dynamics=EvalResult.Model.dynamics(result),
         editor.editor.state.zipper,
       )
       || dynamics_changed
