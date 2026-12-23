@@ -29,9 +29,8 @@ let frame = (name: string): CallStack.frame => {
   fn_def_id: None,
 };
 
-/* A probe that sampled these values, one per call, with the focus on the
-   first. */
-let probe = (values: list(Exp.t)): ProjectorBase.info => {
+/* A probe that sampled these values, one per call, with the focus on one. */
+let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
   let stack = i => [frame("call" ++ string_of_int(i))];
   {
     id: Id.mk_str("probe"),
@@ -58,7 +57,7 @@ let probe = (values: list(Exp.t)): ProjectorBase.info => {
           ),
         sample_focus: {
           ...Sample.Focus.init,
-          call_stack: stack(0),
+          call_stack: stack(focus),
           index: 0,
         },
         pinned_interval: None,
@@ -110,15 +109,16 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
   Exn.protect(~f, ~finally=() => ProbeProj.Settings.s := before);
 };
 
-/* What the probe draws, inline and in its drawer. Embedded code is left out. */
-let view = (info, model): ProjectorBase.View.t =>
+/* What the probe draws, inline and in its drawer. Embedded code is its text. */
+let view = (~parent=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
     local: _ => Ui_effect.Ignore,
-    parent: _ => Ui_effect.Ignore,
+    parent,
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, seg) =>
+      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
     status: {
       kind: Probe,
       sort: Exp,
@@ -130,8 +130,8 @@ let view = (info, model): ProjectorBase.View.t =>
     core_settings: CoreSettings.on,
   });
 
-let drawer = (info, model): H.t =>
-  switch (view(info, model).below) {
+let drawer = (~parent=?, info, model): H.t =>
+  switch (view(~parent?, info, model).below) {
   | Some(node) => H.unsafe_convert_exn(node)
   | None => fail("expected an open drawer")
   };
@@ -146,6 +146,18 @@ let attribute = (node: H.t, name: string): option(string) =>
   | Text(_)
   | Widget => None
   };
+
+/* The ids of the samples in a Many mode drawer, from left to right. */
+let sample_ids = (drawer: H.t, selector: string): list(string) =>
+  H.select(drawer, ~selector)
+  |> List.filter_map(~f=attribute(_, "data-sample-id"));
+
+/* A value whose text takes at least this many rows, and that no renderer can
+   draw: two of its strings don't fit on one row. */
+let tall_text = (lines: int): Exp.t =>
+  G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+
+let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
 /* The table with the menu of its first column open. */
 let with_column_menu = (model: ProbeProj.M.model): ProbeProj.M.model => {
@@ -352,8 +364,7 @@ let tests = (
           list(string),
           "each table names its sample",
           ["0", "1", "2"],
-          H.select(many, ~selector=".rich-sample")
-          |> List.filter_map(~f=attribute(_, "data-sample-id")),
+          sample_ids(many, ".rich-sample"),
         );
         check(
           int,
@@ -363,6 +374,156 @@ let tests = (
         );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
+      },
+    ),
+    test_case(
+      "in Many mode a sample without a table keeps its place, as text",
+      `Quick,
+      () =>
+      List.iter(
+        [0, 1, 2],
+        ~f=focus => {
+          let msg = Printf.sprintf("focus on %d: %s", focus);
+          let info = probe(~focus, [G.list_lit([]), table(1), table(2)]);
+          let model = model_of("table");
+          let many = in_window(Many, () => drawer(info, model));
+          check(
+            list(string),
+            msg("every sample, in order"),
+            ["0", "1", "2"],
+            sample_ids(many, ".rich-sample"),
+          );
+          check(
+            list(string),
+            msg("the focused one is live"),
+            [string_of_int(focus)],
+            sample_ids(many, ".rich-sample.live.indicated-sample"),
+          );
+          let places = H.select(many, ~selector=".rich-sample");
+          check(
+            list(int),
+            msg("which are tables"),
+            [0, 1, 1],
+            List.map(places, ~f=count(_, "table")),
+          );
+          check(
+            string,
+            msg("the other's text"),
+            "[]",
+            H.select_first_exn(places |> List.hd_exn, ~selector=".value")
+            |> H.inner_text,
+          );
+          check(
+            int,
+            msg("rows of the tallest"),
+            3,
+            in_window(Many, () => drawer_rows(info, model)),
+          );
+          let single = in_window(Single, () => drawer(info, model));
+          check(
+            pair(int, int),
+            msg("One mode: tables and texts"),
+            focus == 0 ? (0, 1) : (1, 0),
+            (count(single, "table"), count(single, ".sample")),
+          );
+        },
+      )
+    ),
+    test_case(
+      "a click on a sample without a table focuses it",
+      `Quick,
+      () => {
+        let focused = ref([]);
+        let parent = (action: ProjectorBase.external_action) => {
+          focused := [action, ...focused^];
+          Ui_effect.Ignore;
+        };
+        let info = probe(~focus=1, [G.list_lit([]), table(1)]);
+        in_window(Many, () => drawer(~parent, info, model_of("table")))
+        |> H.select_first_exn(~selector=".rich-sample:not(.live)")
+        |> H.trigger(~event_name="onpointerdown");
+        let sample = List.hd_exn((info.dynamics |> Option.value_exn).samples);
+        check(
+          bool,
+          "captured",
+          true,
+          switch (focused^) {
+          | [SampleFocus(Capture(capture, _))] =>
+            Poly.equal(capture, Sample.capture_of_sample(sample))
+          | _ => false
+          },
+        );
+      },
+    ),
+    test_case(
+      "in Many mode a tall text counts for the drawer's height",
+      `Quick,
+      () => {
+        let rows = (rid, values) =>
+          in_window(Many, () => drawer_rows(probe(values), model_of(rid)));
+        let text = tall_text(7);
+        let text_rows = ProbeProj.DrawerHeight.compute(probe([text]));
+        check(bool, "taller than a card", true, text_rows > 4);
+        check(
+          int,
+          "by a table",
+          text_rows,
+          rows("table", [table(1), text]),
+        );
+        /* the card's trigger leaves the drawer closed */
+        let info = probe([card, text]);
+        let cards = model_of("card") |> update(info, SetDrawerMode(true));
+        in_window(
+          Many,
+          () => {
+            check(int, "by a card", text_rows, drawer_rows(info, cards));
+            check(
+              int,
+              "and the card stays in its chip",
+              1,
+              count(drawer(info, cards), ".sample .value-rich"),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "when no sample has a table the drawer is the one without a renderer",
+      `Quick,
+      () => {
+        let info =
+          probe(~focus=1, [G.list_lit([]), tall_text(3), G.int(1)]);
+        let plain = plain |> update(info, ToggleDrawerMode);
+        let model = model_of("table");
+        List.iter([Sample.Window.Single, Many], ~f=window =>
+          in_window(
+            window,
+            () => {
+              let mode = Sample.Window.show_mode(window);
+              check(
+                int,
+                mode ++ ": height",
+                drawer_rows(info, plain),
+                drawer_rows(info, model),
+              );
+              check(
+                list(string),
+                mode ++ ": samples",
+                switch (window) {
+                | Single => ["1"]
+                | Many => ["0", "1", "2"]
+                },
+                sample_ids(drawer(info, model), ".sample"),
+              );
+              check(
+                int,
+                mode ++ ": no rich view around them",
+                0,
+                count(drawer(info, model), ".rich-drawer"),
+              );
+            },
+          )
+        );
       },
     ),
     test_case(
