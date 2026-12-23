@@ -57,19 +57,12 @@ let remold = (z: t, ~root): t => {
 let remold_regrout = (d: Direction.t, z: t, ~root): t =>
   z |> remold(~root) |> regrout(d);
 
-/* For Relatives.reassemble: `z` is about to be edited beside the caret. */
-let edited = (z: t, ~root): Relatives.edit =>
-  Edited({
-    was: z.relatives,
-    root,
-  });
-
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
  * ID, then absorbs them into the parent via reassemble_parent-style
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
- * fresh IDs that don't match their ancestor tile. None if there are none. */
-let rescan_parent_shards = (z: t): option(Relatives.t) => {
+ * fresh IDs that don't match their ancestor tile. */
+let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   /* Convert the monotiles of `sibs`, which stand inside `target`, that match
    * the shards it is missing there, by the same rules as beside the caret:
    * Segment.rescan, between the delimiters of `target`. Then absorb them into
@@ -95,13 +88,7 @@ let rescan_parent_shards = (z: t): option(Relatives.t) => {
         |> List.tl_exn
         |> List.drop_last_exn
         |> ListUtil.split_n(List.length(l));
-      rescanned == sibs
-        ? None
-        : Relatives.absorb(
-            ~since=Edited(Siblings.zip(sibs)),
-            target,
-            rescanned,
-          );
+      rescanned == sibs ? None : Relatives.absorb(target, rescanned);
     };
 
   /* Walk ancestor chain: try to absorb converted shards from what stands
@@ -123,52 +110,30 @@ let rescan_parent_shards = (z: t): option(Relatives.t) => {
         Some((sibs, [(a, a_sibs), ...rest]));
       };
     };
-  let+ (siblings, ancestors) =
-    go(z.relatives.siblings, z.relatives.ancestors);
-  Relatives.{
-    siblings,
-    ancestors,
+  switch (go(relatives.siblings, relatives.ancestors)) {
+  | None => relatives
+  | Some((siblings, ancestors)) => {
+      siblings,
+      ancestors,
+    }
   };
 };
 
-/* Rescan siblings for label-based shard conversion, then
- * reassemble + remold + regrout. This handles the case where
- * a standalone monotile should retroactively become a shard
- * of an incomplete tile (e.g. standalone `->` matching `fun`).
- * Should be called after edits, not during cursor movement. */
-let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => {
-  let z =
-    switch (Siblings.rescan(z.relatives.siblings)) {
-    | None => z
-    | Some(siblings) =>
-      {
-        ...z,
-        relatives:
-          Relatives.reassemble(
-            ~edit=edited(z, ~root),
-            {
-              ...z.relatives,
-              siblings,
-            },
-          ),
-      }
-      |> remold_regrout(d, ~root)
-    };
-  /* After normal rescan+reassemble, try matching shard tiles in
-   * ancestor-level siblings against their ancestor's missing shards.
-   * This handles delimiters (e.g. =) re-inserted via paste with fresh
-   * IDs that don't match the ancestor tile. After converting IDs,
-   * we flatten through the first ancestor so reassemble can rebuild
-   * the tile at the correct scope. */
-  switch (with_parent ? rescan_parent_shards(z) : None) {
-  /* Parent rescan converted+absorbed shards. Remold and regrout
-   * the updated relatives (no need to flatten/delete_parent since
-   * try_absorb already restructured the ancestors in place). */
-  | Some(relatives) => {
-      ...z,
-      relatives: Relatives.settle(~was=z.relatives, ~root, d, relatives),
-    }
-  | None => z
+/* Give each token beside the caret that a form there or around it waits for to
+ * that form (the `->` that a `fun` lacks), and put together what belongs
+ * together. Only after an edit, not as the caret moves. */
+let rescan = (z: t): t => {
+  let siblings =
+    Siblings.rescan(z.relatives.siblings)
+    |> Option.value(~default=z.relatives.siblings);
+  {
+    ...z,
+    relatives:
+      Relatives.reassemble({
+        ...z.relatives,
+        siblings,
+      })
+      |> rescan_parent_shards,
   };
 };
 
@@ -182,8 +147,7 @@ let clear_unparsed_buffer = (z: t) =>
   | Normal => z
   };
 
-/* By itself, unselecting changes no code. */
-let unselect = (~erase_buffer=false, ~edit: Relatives.edit=Same_code, z: t): t => {
+let unselect = (~erase_buffer=false, z: t): t => {
   /* NOTE(andrew): Erase buffer flag only applies to unparsed buffer,
    * that is, the buffer style that just contains a single flat token.
    * Erasing a buffer that contains arbitrary tiles would be more complex
@@ -192,7 +156,7 @@ let unselect = (~erase_buffer=false, ~edit: Relatives.edit=Same_code, z: t): t =
   let relatives =
     z.relatives
     |> Relatives.prepend(z.selection.focus, z.selection.content)
-    |> Relatives.reassemble(~edit);
+    |> Relatives.reassemble;
   let selection = Selection.empty;
   {
     ...z,
@@ -218,14 +182,11 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
     });
   };
 
-let destroy_selection = (z: t, ~root): t =>
-  unselect(
-    ~edit=edited(z, ~root),
-    {
-      ...z,
-      selection: Selection.empty,
-    },
-  );
+let destroy_selection = (z: t): t =>
+  unselect({
+    ...z,
+    selection: Selection.empty,
+  });
 
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
@@ -339,7 +300,7 @@ let split_char_selection = (z: t): (Segment.t, Segment.t, Segment.t) =>
  * portions, setting caret appropriately. Must be called explicitly
  * by top-level actions (Destruct, Insert) — NOT from internal helpers
  * like replace_shard which set Inner caret for other purposes. */
-let normalize_char_selection = (z: t, ~root): t =>
+let normalize_char_selection = (z: t): t =>
   if (!has_char_selection(z)) {
     z;
   } else {
@@ -482,7 +443,7 @@ let normalize_char_selection = (z: t, ~root): t =>
         z.relatives
         |> Relatives.prepend(Left, left)
         |> Relatives.prepend(Right, right)
-        |> Relatives.reassemble(~edit=edited(z, ~root)),
+        |> Relatives.reassemble,
     };
   };
 
@@ -490,17 +451,15 @@ let normalize_char_selection = (z: t, ~root): t =>
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
 let normalize_and_destroy_selection = (z: t, ~root): t =>
-  normalize_char_selection(z, ~root)
-  |> destroy_selection(~root)
-  /* The characters kept have no mold yet (mk_remainder_piece), and an opening
-     bracket put after them takes the caret away from them. */
+  normalize_char_selection(z)
+  |> destroy_selection
+  /* The characters kept have no mold yet (mk_remainder_piece), and it tells
+     which form the token put after them opens (Relatives.sort). */
   |> remold(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
 
-/* Only shows or selects `segment`: to edit, replace_selected and
- * replace_and_select settle what is around it too. */
 let replace_selection = (focus, segment, z: t): t => {
   ...z,
   selection: Selection.mk(~focus, segment),
@@ -541,7 +500,7 @@ let shrink_selection = (z: t): option(t) => {
     let relatives =
       z.relatives
       |> Relatives.push(selection.focus, p)
-      |> Relatives.reassemble(~edit=Same_code);
+      |> Relatives.reassemble;
     Some({
       ...z,
       selection,
@@ -576,7 +535,7 @@ let set_focus = (z: t, d: Direction.t): t => {
   };
 };
 
-let unselect_to = (~edit: Relatives.edit, d: Direction.t, z: t): t => {
+let directional_unselect = (d: Direction.t, z: t): t => {
   let landing_at_anchor = d != z.selection.focus;
   /* Determine the target caret after unselect.
    * Both caret and anchor_caret are CaretBase.t so no conversion needed. */
@@ -591,13 +550,10 @@ let unselect_to = (~edit: Relatives.edit, d: Direction.t, z: t): t => {
     focus: Direction.toggle(d),
   };
   let z =
-    unselect(
-      ~edit,
-      {
-        ...z,
-        selection,
-      },
-    );
+    unselect({
+      ...z,
+      selection,
+    });
   let z = {
     ...z,
     caret: target_caret,
@@ -620,9 +576,6 @@ let unselect_to = (~edit: Relatives.edit, d: Direction.t, z: t): t => {
   };
 };
 
-let directional_unselect: (Direction.t, t) => t =
-  unselect_to(~edit=Same_code);
-
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);
@@ -633,7 +586,7 @@ let move = (d: Direction.t, z: t): option(t) =>
     let relatives =
       relatives
       |> Relatives.push(Direction.toggle(d), p)
-      |> Relatives.reassemble(~edit=Same_code);
+      |> Relatives.reassemble;
     {
       ...z,
       relatives,
@@ -789,51 +742,23 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
   };
 
 /* Put `seg` where the caret is, or in place of what is selected. */
-let put = (seg: Segment.t, z: t, ~root): t =>
-  z
-  |> replace_selection(Right, seg)
-  |> unselect_to(~edit=edited(z, ~root), Right);
-
-/* `d` is the side of the caret that holes go to. */
-let insert_segment = (~d=Direction.Right, z: t, seg: Segment.t, ~root): t =>
-  put(seg, z, ~root) |> remold_regrout(d, ~root);
-
-/* Like insert_segment, for text that comes from elsewhere: its delimiters can
- * be those that a form around it waits for. New holes go left of the caret,
- * where typing the text would put them. */
-let paste_segment = (z: t, seg: Segment.t, ~root): t =>
-  insert_segment(~d=Left, z, seg, ~root)
-  |> rescan_reassemble(~with_parent=true, Left, ~root);
+let insert_segment = (z: t, seg: Segment.t): t =>
+  z |> replace_selection(Right, seg) |> directional_unselect(Right);
 
 /* Put `seg` in place of what is selected, with the caret on its `d` side. */
-let replace_selected = (d: Direction.t, seg: Segment.t, z: t, ~root): t =>
+let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
   {
     ...z,
     caret: Outer,
   }
   |> replace_selection(d, seg)
-  |> unselect_to(~edit=edited(z, ~root), d)
-  |> remold_regrout(d, ~root);
+  |> directional_unselect(d);
 
-/* Like replace_selected, with `seg` selected after. It is molded for its place
- * and what follows for what is before it now, which selecting it with
- * replace_selection does not do. */
-let replace_and_select = (d: Direction.t, seg: Segment.t, z: t, ~root): t => {
-  let z = replace_selected(Left, seg, z, ~root);
-  let (l, r) = z.relatives.siblings;
-  let is_last = p =>
-    Option.exists(List.last(seg), ~f=last =>
-      Id.equal(Piece.id(p), Piece.id(last))
-    );
-  switch (List.findi(r, ~f=(_, p) => is_last(p))) {
-  | None => z
-  | Some((i, _)) =>
-    let (content, r) = List.split_n(r, i + 1);
-    {
-      ...update_siblings(_ => (l, r), z),
-      selection: Selection.mk(~focus=d, content),
-    };
-  };
+/* Put `seg` in place of what is selected, selected too. */
+let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
+  ...z,
+  caret: Outer,
+  selection: Selection.mk(~focus=d, seg),
 };
 
 let adj_pos = (d: Direction.t, z: t): t =>
@@ -845,15 +770,14 @@ let adj_pos = (d: Direction.t, z: t): t =>
 /* Unselect with the caret Outer: directional_unselect would step an Inner
  * caret one piece right, and the caller's adj_pos(Right) already does that,
  * leaving Inner(n) indexing the wrong token. */
-let put_down_core = (seg: Segment.t, z: t, ~root): t => {
+let put_down_core = (seg: Segment.t, z: t): t => {
   ...
-    put(
-      seg,
+    insert_segment(
       {
         ...z,
         caret: Outer,
       },
-      ~root,
+      seg,
     ),
   caret: z.caret,
 };
@@ -862,7 +786,7 @@ let put_down_core = (seg: Segment.t, z: t, ~root): t => {
  * Used for Inner-caret edits where the replaced token would
  * otherwise be absorbed back into an ancestor tile during
  * reassembly, leaving the caret pointing at the wrong piece.
- * So the caller settles it: Insert.go once the caret can stand outside. */
+ * Settle does so once the caret can stand outside. */
 let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
   let z = z |> replace_selection(Right, seg);
   let relatives =
@@ -875,8 +799,8 @@ let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
   };
 };
 
-let put_down_seg = (d: Direction.t, seg: Segment.t, z: t, ~root): t =>
-  z |> put_down_core(seg, ~root) |> adj_pos(d);
+let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
+  z |> put_down_core(seg) |> adj_pos(d);
 
 let can_put_down = z =>
   switch (local_missing_shards(z)) {
@@ -884,23 +808,16 @@ let can_put_down = z =>
   | _ => z.caret == Outer
   };
 
-/* What is beside the caret the caller molds, as after any other token; unless
- * the caret steps back over the delimiter, and into the tile it completes. */
-let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t => {
-  let put = put_down_core([Tile(target)], z, ~root);
-  (d == Left ? put : remold_regrout(Left, put, ~root)) |> adj_pos(d);
-};
-
-let put_down = (z: t, ~root): option(t) =>
+let put_down = (z: t): option(t) =>
   z.caret == Outer
     ? {
       let+ target = missing_shards_hd(z);
-      put_down_target(Left, target, z, ~root) |> remold_regrout(Left, ~root);
+      put_down_seg(Left, [Tile(target)], z);
     }
     : None;
 
-let delete = (d: Direction.t, z: t, ~root): option(t) =>
-  z |> select(d) |> Option.map(~f=destroy_selection(~root));
+let delete = (d: Direction.t, z: t): option(t) =>
+  z |> select(d) |> Option.map(~f=destroy_selection);
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
   switch (Siblings.neighbors(z.relatives.siblings)) {

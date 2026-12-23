@@ -203,8 +203,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce:
-           (Zipper.t, Typ.t, Ctx.t, ~root: Sort.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Typ.t, Ctx.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -227,14 +226,14 @@ module Make =
     |> List.length(_) == 1;
   };
 
-  let add_segment_to_zipper = (move_left, id, seg, z, ~root) => {
+  let add_segment_to_zipper = (move_left, id, seg, z) => {
     z
-    |> Zipper.replace_selected(Left, seg, _, ~root)
+    |> Zipper.replace_selected(Left, seg)
     |> move_right_until_id(id, _)
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t, ~root) => {
+  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);
@@ -265,11 +264,11 @@ module Make =
         already_parenthesized(z),
       );
 
-    add_segment_to_zipper(move_left, id, seg, z, ~root);
+    add_segment_to_zipper(move_left, id, seg, z);
   };
 };
 
-let introduce = (ci: option(Info.t), z: Zipper.t, ~root) => {
+let introduce = (ci: option(Info.t), z: Zipper.t) => {
   switch (ci) {
   | None => None
   | Some(
@@ -281,7 +280,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t, ~root) => {
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, ana, ctx, ~root);
+    IE.introduce(z, ana, ctx);
 
   | Some(
       InfoPat({
@@ -292,7 +291,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t, ~root) => {
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, ana, ctx, ~root);
+    IP.introduce(z, ana, ctx);
   | _ => None
   };
 };
