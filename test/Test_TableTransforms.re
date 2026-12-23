@@ -588,11 +588,6 @@ let packed_renderer_tests = {
   let good_table = mk_table([[("x", G.int(1))]]);
   /* Round-trip a packed_model body through the renderer's sexp serializer
      to get back a typed TableRenderer.model. */
-  let extract_model = (pm: RichProbe.packed_model): TableRenderer.model =>
-    pm |> renderer.sexp_of_model_payload |> TableRenderer.model_of_sexp;
-  /* Build a packed_action targeting this renderer from a typed action. */
-  let pack_action = (a: TableRenderer.action): RichProbe.packed_action =>
-    a |> TableRenderer.sexp_of_action |> renderer.action_payload_of_sexp;
   [
     test_case("packed_renderer: id is preserved", `Quick, () =>
       check(string, "id", "table", renderer.id)
@@ -608,38 +603,6 @@ let packed_renderer_tests = {
         false,
         renderer.can_handle(Sort.Exp, G.int(42)),
       )
-    ),
-    test_case(
-      "packed_renderer: ShowMenu then CloseMenu round-trip",
-      `Quick,
-      () => {
-        let m0 =
-          switch (renderer.init_model(Sort.Exp, good_table)) {
-          | Some(pm) => pm
-          | None => fail("init_model should succeed on a valid table")
-          };
-        check(
-          bool,
-          "initial menu_state is None",
-          true,
-          extract_model(m0).menu_state == None,
-        );
-        let m1 = renderer.update_model(m0, pack_action(ShowMenu(1)));
-        switch (extract_model(m1).menu_state) {
-        | Some((1, menu)) when Util.Menu.equal(menu, Util.Menu.opened) => ()
-        | _ =>
-          fail(
-            "Expected menu_state = Some((1, Menu.opened)) after ShowMenu(1)",
-          )
-        };
-        let m2 = renderer.update_model(m1, pack_action(CloseMenu));
-        check(
-          bool,
-          "menu_state is None after CloseMenu",
-          true,
-          extract_model(m2).menu_state == None,
-        );
-      },
     ),
   ];
 };

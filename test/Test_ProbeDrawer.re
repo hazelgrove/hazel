@@ -111,19 +111,29 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
-let view = (~parent=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
+let view =
+    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
     local: _ => Ui_effect.Ignore,
     parent,
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, seg) =>
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        seg,
+      ) =>
       Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
     status: {
       kind: Probe,
       sort: Exp,
-      indication: None,
+      editor_active: true,
+      indication,
       selected: false,
       error: false,
       warning: false,
@@ -160,17 +170,16 @@ let tall_text = (lines: int): Exp.t =>
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
-/* The table with the menu of its first column open. */
-let with_column_menu = (model: ProbeProj.M.model): ProbeProj.M.model => {
-  let r = RichProbeRegistry.find("table") |> Option.value_exn;
-  update(
-    probe([]),
-    RendererAction(
-      ShowMenu(0) |> TableRenderer.sexp_of_action |> r.action_payload_of_sexp,
-    ),
-    model,
-  );
+let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
+
+/* [f] while this menu is open. */
+let with_menu = (menu: Util.OpenMenu.owner, f: unit => 'a): 'a => {
+  run(Util.OpenMenu.toggle(menu));
+  Exn.protect(~f, ~finally=() => run(Util.OpenMenu.close(menu)));
 };
+/* The menu of the first column of a probe's table. */
+let column_menu = (~scope="", info: ProjectorBase.info): Util.OpenMenu.owner =>
+  TableRenderer.column_menu(info.id, ~scope, 0);
 
 /* The classes on the page's body while [f] runs, with a way to press and
    release keys, or to give a text field the focus. */
@@ -307,30 +316,36 @@ let tests = (
       },
     ),
     test_case(
-      "closing another probe's drawer leaves focus where it was",
+      "the chevron leaves focus where it was",
       `Quick,
       () => {
         /* A page whose focus is in the element of this id; pressing the
-           chevron of the probe, whose caret is elsewhere, then rendering,
+           probe's chevron, with the caret on the probe or not, then rendering,
            which may drop focus. */
         let info = probe([table(2)]);
-        let focus_after = (~dropped, focused: string): string => {
+        let focus_after = (~indication, ~dropped, focused: string): string => {
           open Js_of_ocaml;
           let page =
             Js.Unsafe.fun_call(
               Js.Unsafe.eval_string(
-                {|(focused => {
+                {|((focused, probe) => {
                   const page = {};
                   const el = id => ({id, isConnected: true,
-                    closest: s => s === "#" + id ? {} : null,
                     focus() { page.active = this; }});
                   const all = {};
-                  page.get = id => all[id] ??= el(id);
-                  page.active = page.get(focused);
+                  const get = id => all[id] ??= el(id);
+                  /* the probe's element, in the selected cell */
+                  page.query = s =>
+                    s === `.code-editor.selected [id='${probe}']` ? get(probe) : null;
+                  page.chevron = {closest: () => ({contains: e => e.id === probe})};
+                  page.active = get(focused);
                   return page;
                 })|},
               ),
-              [|Js.Unsafe.inject(Js.string(focused))|],
+              [|
+                Js.Unsafe.inject(Js.string(focused)),
+                Js.Unsafe.inject(Js.string(Id.cls(info.id))),
+              |],
             );
           let active = () => Js.Unsafe.get(page, "active");
           let show_focus = f =>
@@ -338,13 +353,13 @@ let tests = (
               FakePage.document(),
               [
                 ("activeElement", active()),
-                ("getElementById", Js.Unsafe.get(page, "get")),
+                ("querySelector", Js.Unsafe.get(page, "query")),
               ],
               f,
             );
           show_focus(() => {
             let chevron =
-              view(info, model_of("table")).offside
+              view(~indication, info, model_of("table")).offside
               |> Option.value_exn
               |> H.unsafe_convert_exn
               |> H.select_first_exn(~selector=".drawer-mode-toggle");
@@ -355,6 +370,7 @@ let tests = (
                 ~extra_fields=[
                   ("preventDefault", nothing),
                   ("stopPropagation", nothing),
+                  ("target", Js.Unsafe.get(page, "chevron")),
                 ],
               );
             press(~event_name="onmousedown");
@@ -367,27 +383,86 @@ let tests = (
           Js.to_string(Js.Unsafe.get(active(), "id"));
         };
         List.iter(
-          [
-            "active-code-editor",
-            "another-probe",
-            "text-field",
-            Id.cls(info.id),
-          ],
-          ~f=focused => {
+          List.cartesian_product(
+            [
+              "active-code-editor",
+              "another-probe",
+              "text-field",
+              Id.cls(info.id),
+            ],
+            [None, Some(Util.Direction.Left)],
+          ),
+          ~f=((focused, indication)) => {
+            let msg =
+              focused
+              ++ (Option.is_some(indication) ? ", caret on the probe" : "");
             check(
               string,
+              msg,
               focused,
-              focused,
-              focus_after(~dropped=false, focused),
+              focus_after(~indication, ~dropped=false, focused),
             );
             check(
               string,
-              focused ++ ", moved by the render",
+              msg ++ ", moved by the render",
               focused,
-              focus_after(~dropped=true, focused),
+              focus_after(~indication, ~dropped=true, focused),
             );
           },
         );
+      },
+    ),
+    test_case(
+      "a click focuses a probe in the cell it selects, not its double",
+      `Quick,
+      () => {
+        /* Exercises draw the same probe in two cells. A click runs before the
+           cell it selects is drawn so: only the next render can tell. */
+        open Js_of_ocaml;
+        let id = Id.mk_str("drawn twice");
+        let focused = ref("nothing");
+        let probe_in = (cell: string) =>
+          Js.some(
+            Js.Unsafe.obj([|
+              (
+                "focus",
+                Js.Unsafe.inject(Js.wrap_callback(() => focused := cell)),
+              ),
+            |]),
+          );
+        let when_selected = (cell: string, f) =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(_ => probe_in("first cell")),
+                ),
+              ),
+              (
+                "querySelector",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(selector =>
+                    String.is_substring(
+                      Js.to_string(selector),
+                      ~substring=".code-editor.selected",
+                    )
+                      ? probe_in(cell) : probe_in("first cell")
+                  ),
+                ),
+              ),
+            ],
+            f,
+          );
+        when_selected("cell before", () =>
+          (ProbeProj.M.focusable.pointer |> Option.value_exn)(id)
+        );
+        check(string, "not yet", "nothing", focused^);
+        when_selected("cell clicked", () =>
+          ignore(FocusEffect.execute(): bool)
+        );
+        check(string, "after the render", "cell clicked", focused^);
       },
     ),
     test_case(
@@ -433,8 +508,11 @@ let tests = (
       `Quick,
       () => {
         let info = probe([table(1), table(5), table(3)]);
-        let model = model_of("table") |> with_column_menu;
-        let many = in_window(Many, () => drawer(info, model));
+        let model = model_of("table");
+        let many =
+          with_menu(column_menu(~scope="0", info), () =>
+            in_window(Many, () => drawer(info, model))
+          );
         check(int, "tables", 3, count(many, "table"));
         check(int, "live", 1, count(many, ".rich-sample.live"));
         check(int, "one open menu", 1, count(many, ".column-menu"));
@@ -459,6 +537,151 @@ let tests = (
         );
         let single = in_window(Single, () => drawer(info, model));
         check(int, "Single: one table", 1, count(single, "table"));
+      },
+    ),
+    test_case(
+      "Many mode draws no more cells for longer tables and more samples",
+      `Quick,
+      () => {
+        let drawn = (~focus=0, samples, rows) => {
+          let info = probe(~focus, List.init(samples, ~f=_ => table(rows)));
+          in_window(Many, () => drawer(info, model_of("table")));
+        };
+        /* `table` has one column; the live table has one more, for its + */
+        let cells = drawer =>
+          H.select(drawer, ~selector="td .value")
+          |> List.count(~f=cell => !String.is_empty(H.inner_text(cell)));
+        let small = drawn(3, 3);
+        check(int, "3 x 3: all of them", 9, cells(small));
+        let large = drawn(30, 100);
+        check(int, "30 x 100: places", 30, count(large, ".rich-sample"));
+        let budget = 8 * 20;
+        check(bool, "30 x 100: cells", true, cells(large) <= budget);
+        check(
+          bool,
+          "30 x 100: with what keeps the place of the others",
+          true,
+          count(large, "td") <= 2 * budget,
+        );
+        check(
+          int,
+          "30 x 1000: no more",
+          cells(large),
+          cells(drawn(30, 1000)),
+        );
+        let far = drawn(~focus=25, 30, 100);
+        check(bool, "focus on 25: cells", true, cells(far) <= budget);
+        check(
+          bool,
+          "focus on 25: is drawn",
+          true,
+          cells(H.select_first_exn(far, ~selector=".rich-sample.live")) > 0,
+        );
+        let single =
+          in_window(Single, () =>
+            drawer(probe([table(100)]), model_of("table"))
+          );
+        check(int, "One mode: all rows", 100, cells(single));
+      },
+    ),
+    test_case(
+      "the drawer's window moves only when something else shows",
+      `Quick,
+      () => {
+        open Util.DrawerWindow;
+        let window = testable(pp_window, equal_window);
+        let range = testable(pp_range, equal_range);
+        let at = (first, past, top, bottom): window => {
+          samples: {
+            first,
+            past,
+          },
+          rows: {
+            first: top,
+            past: bottom,
+          },
+        };
+        let drawn = at(2, 9, 0, 20);
+        let same = (msg, shows) =>
+          check(window, msg, drawn, follow(~shows, drawn));
+        same("all of it", drawn);
+        same("less", at(4, 7, 3, 18));
+        same("off the page", at(0, 0, 3, 18));
+        check(
+          window,
+          "a sample to the left",
+          at(0, 6, 0, 24),
+          follow(~shows=at(1, 4, 3, 18), drawn),
+        );
+        check(
+          window,
+          "a row below",
+          at(2, 9, 34, 61),
+          follow(~shows=at(4, 7, 40, 55), drawn),
+        );
+        let rows = (~whole=None, ~focused=false, index) =>
+          rows_drawn(
+            {
+              window: drawn,
+              whole,
+            },
+            ~index,
+            ~sample=index,
+            ~focused,
+          );
+        check(range, "a sample that shows", drawn.rows, rows(2));
+        check(
+          range,
+          "one that doesn't",
+          {
+            first: 0,
+            past: 0,
+          },
+          rows(9),
+        );
+        check(range, "focused", drawn.rows, rows(~focused=true, 9));
+        check(
+          bool,
+          "whole",
+          true,
+          rows(~whole=Some(9), 9).past > 1_000_000,
+        );
+      },
+    ),
+    test_case(
+      "an evaluation that changes nothing keeps the samples' values",
+      `Quick,
+      () => {
+        let samples = values =>
+          (probe(values).dynamics |> Option.value_exn).samples;
+        let id = Id.mk_str("steady");
+        let of_values = values =>
+          ProbeProj.SteadyValues.of_samples(id, samples(values))
+          |> List.map(~f=(s: Sample.t) => s.value);
+        let first = table(3);
+        let kept = (msg, expected, value) =>
+          check(
+            bool,
+            msg,
+            expected,
+            phys_equal(first, List.hd_exn(of_values([value]))),
+          );
+        kept("the first", true, first);
+        /* with ids of its own, as after an evaluation */
+        kept("an equal one", true, table(3));
+        kept(
+          "one written another way",
+          false,
+          {
+            ...table(3),
+            annotation: {
+              ...first.annotation,
+              lexeme: Some("[ ]"),
+            },
+          },
+        );
+        ignore(of_values([first]));
+        kept("another", false, table(4));
       },
     ),
     test_case(
@@ -640,7 +863,9 @@ let tests = (
       `Quick,
       () => {
         let menu =
-          drawer(probe([table(2)]), model_of("table") |> with_column_menu)
+          with_menu(column_menu(probe([table(2)])), () =>
+            drawer(probe([table(2)]), model_of("table"))
+          )
           |> H.select_first_exn(~selector=".menu-open .column-menu");
         check(
           bool,
@@ -672,19 +897,16 @@ let tests = (
           true,
           Option.is_none(menu_of(view(info, plain).offside)),
         );
-        ProbeProj.Settings.set_open_dropdown(Some("sample-dropdown-0"));
+        let sample =
+          (info.dynamics |> Option.value_exn).samples |> List.hd_exn;
         let (inline, in_drawer) =
-          Exn.protect(
-            ~f=
-              () =>
-                (
-                  menu_of(view(info, plain).offside),
-                  menu_of(
-                    view(info, plain |> update(info, ToggleDrawerMode)).
-                      below,
-                  ),
-                ),
-            ~finally=() => ProbeProj.Settings.set_open_dropdown(None),
+          with_menu(ProbeProj.sample_menu(info.id, sample), () =>
+            (
+              menu_of(view(info, plain).offside),
+              menu_of(
+                view(info, plain |> update(info, ToggleDrawerMode)).below,
+              ),
+            )
           );
         List.iter(
           [("inline", inline), ("in the drawer", in_drawer)],

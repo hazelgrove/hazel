@@ -12,11 +12,14 @@ open Js_of_ocaml;
  * ~scope/~sample_id instead, since the arrowed probe may not be caret-adjacent. */
 let default_selector = ".projector.probe.indicated .indicated-sample";
 
+/* As JsUtil.get_elem_in_selected_cell */
+let cell = ".code-editor.selected ";
+
 let selector_for = (~scope: option(string), ~sample_id: option(int)) =>
   switch (scope, sample_id) {
   | (Some(dom_id), Some(sid)) =>
-    Printf.sprintf("#%s [data-sample-id='%d']", dom_id, sid)
-  | (Some(dom_id), None) => "#" ++ dom_id ++ " .indicated-sample"
+    Printf.sprintf("%s#%s [data-sample-id='%d']", cell, dom_id, sid)
+  | (Some(dom_id), None) => cell ++ "#" ++ dom_id ++ " .indicated-sample"
   | (None, _) => default_selector
   };
 

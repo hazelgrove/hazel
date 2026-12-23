@@ -7,6 +7,10 @@
 let get_elem_by_id: string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_elem_by_id_opt:
   string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+/** A projector's element, by its id, in the selected cell: two cells may draw
+    the same projector. What a click selects counts from the next render. */
+let get_elem_in_selected_cell:
+  string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let get_elem_by_selector:
   string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_child_with_class:
@@ -103,7 +107,6 @@ module QueryParams: {
 let navigate_probes:
   (
     ~skip_unaligned: bool=?,
-    string,
     [
       | `Down
       | `Up

@@ -208,6 +208,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -215,7 +218,7 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(model.editors));
@@ -318,6 +321,12 @@ module Update = {
           ...model.globals,
           visible_rows: Some(visible_rows),
         },
+      }
+      |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
       }
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
@@ -1104,6 +1113,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(
