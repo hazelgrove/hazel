@@ -16,6 +16,45 @@ let parse = (text: string): TermBase.Exp.t =>
 let tests = (
   "Equality",
   [
+    test_case(
+      "Semantic: a pattern's `_=` field equals the bare pattern",
+      `Quick,
+      () => {
+        let labeled =
+          Pat.tuple([
+            Pat.tup_label(
+              Language.Pat.fresh(ExplicitNonlabel),
+              Pat.var("x"),
+            ),
+            Pat.var("y"),
+          ]);
+        let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
+        check(
+          bool,
+          "let (_=x, y) = 1 in x === let (x, y) = 1 in x",
+          true,
+          Equality.semantic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
+          true,
+          Equality.semantic.exp(mod_with(labeled), mod_with(bare)),
+        );
+        check(
+          bool,
+          "syntactic still tells them apart",
+          false,
+          Equality.syntactic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(

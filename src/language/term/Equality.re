@@ -24,8 +24,9 @@ module Any = TermBase.Any;
      - not traverse big environments for performance reasons
      - have the equality check look up free variables in an environment
 
- At the bottom of this file, you will find two convenience records, syntactic and semantic equality,
- which hopefuly provide sensible defaults for most use cases.
+ At the bottom of this file, you will find convenience records which hopefully provide sensible
+ defaults for most use cases: syntactic and semantic equality, and semantic equality ignoring
+ ascriptions.
  */
 
 /* Two quoted derivation terms are equal when they have the same forms and
@@ -99,7 +100,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool,
+  ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -546,6 +547,12 @@ let equality =
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
+        when ignore_explicit_unlabelling =>
+      pat'(x, p2)
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
+        when ignore_explicit_unlabelling =>
+      pat'(p1, x)
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
