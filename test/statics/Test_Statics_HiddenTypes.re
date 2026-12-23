@@ -1233,6 +1233,45 @@ let labels = [
   ),
 ];
 
+/* A type in a pattern that names a module bound before it there. Outside, it is unknown, however the function takes its arguments. */
+let patterns = [
+  once(
+    "A constructor of a type of the module bound before",
+    {|let f = fun (m : { type T = + A + B }, A : m.T) -> 1 in f|},
+    Marked,
+  ),
+  once(
+    "The only constructor of a type of the module bound before",
+    {|let f = fun (m : { type T = + A }, A : m.T) -> 1 in let m : { type T = + A } = { type T = + A } in let a : m.T = A in f(m, a)|},
+    Value("1"),
+  ),
+  once(
+    "A constructor of a type of the module bound before, in a let",
+    {|let g = fun (q : ?) -> let (n : { type T = + A + B }, A : n.T) = q in 1 in g|},
+    Marked,
+  ),
+  once(
+    "A value of the module, both at once",
+    {|let f = fun (m : { type T; let start : T; let read : T -> Int }, y : m.T) -> m.read(y) in module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in f(A, A.start)|},
+    Value("1"),
+  ),
+  once(
+    "A value of the module, one by one",
+    {|let f = fun (m : { type T; let start : T; let read : T -> Int }) -> fun (y : m.T) -> m.read(y) in module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in f(A)(A.start)|},
+    Value("1"),
+  ),
+  once(
+    "Another value, both at once",
+    {|let f = fun (m : { type T; let start : T; let read : T -> Int }, y : m.T) -> m.read(y) in module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in f(A, true)|},
+    FailedCast,
+  ),
+  once(
+    "Another value, one by one",
+    {|let f = fun (m : { type T; let start : T; let read : T -> Int }) -> fun (y : m.T) -> m.read(y) in module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } in f(A)(true)|},
+    FailedCast,
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1250,5 +1289,6 @@ let tests = (
     unknown_with_parameters,
     recursive,
     labels,
+    patterns,
   ]),
 );

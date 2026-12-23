@@ -338,7 +338,8 @@ type path rooted at a module it binds as what the path denotes in the scope, so 
 path never outlives its root: `module M = { type T = Int } in let y : M.T =
 1 in y` has type `Int`. A hidden type whose module goes becomes `type T` of the
 first module left in the type that has it, by whose path the others are
-written, or `?`. `Typ.meet` reduces a path on one side when the other
+written, or `?`. So the type of `fun (m : S, y : m.T) -> ...` has `?` for `y`, as
+that of `fun (m : S) -> fun (y : m.T) -> ...` has. `Typ.meet` reduces a path on one side when the other
 is an abstract type variable, so `m.T` with `type T = a` meets `a`. `Dot(e, x)` on a signature-typed `e` is module
 member access, decided once from `e`'s type and sharing nothing with tuple
 projection after that: the label `x` is the member, at the member's type.

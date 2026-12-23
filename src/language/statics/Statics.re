@@ -757,7 +757,10 @@ and uexp_to_info_map =
         [];
       } else {
         let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-          Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
+          Coverage.check(
+            [p_constraint],
+            Typ.normalize(p_ana.ctx, p_ana.ty),
+          );
         switch (exhaustiveness) {
         | Exhaustive => []
         | Inexhaustive(unseen_pattern) => [
@@ -2861,6 +2864,8 @@ and uexp_to_info_map =
          recorded `ana`). `p'.ty` preserves the ana. */
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=p'.ty, p, m);
+      /* A type in the pattern can name a module bound before it there,
+         `fun (m : S, x : m.T) -> ...`. */
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
       let elab_syn_ty_fun =
         Arrow(leave(p.ty), leave(e.elab_syn_ty)) |> Typ.temp;
@@ -2872,7 +2877,7 @@ and uexp_to_info_map =
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], Typ.normalize(p.ctx, p.ty));
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2881,7 +2886,8 @@ and uexp_to_info_map =
           };
         };
       let elab_term =
-        Fun(p_elab, e_elab, Some(embedded_typ(ctx, p.ty)), n) |> rewrap;
+        Fun(p_elab, e_elab, Some(embedded_typ(ctx, leave(p.ty))), n)
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
