@@ -355,7 +355,7 @@ let update_auto_lines =
   z
   |> (
     switch (autoprobe_mode) {
-    | Off => Fn.id
+    | Off => AutoProbePerform.clear_autoprobe(~syntax, ~info_map)
     | (Caret | All) as mode =>
       /* first, so that the lines of an anchor that is gone keep their state */
       AutoProbePerform.update_autoprobe(

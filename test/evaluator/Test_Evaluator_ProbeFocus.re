@@ -181,10 +181,17 @@ let caret_on_row =
   };
 
 let effects =
-    (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
+    (
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+      ~run=?,
+      ~dynamics,
+      ed: editor,
+      z: Haz3lcore.Zipper.t,
+    )
+    : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     /* load places the probes */
-    ~autoprobe_mode=Off,
+    ~autoprobe_mode,
     ~run=Option.value(run, ~default=Dynamics.Finished(ed.targets)),
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
@@ -3758,6 +3765,7 @@ p(1)|},
             pinned,
           )
           |> effects(
+               ~autoprobe_mode=All,
                ~run=Stopped,
                ~dynamics=Id.Map.filter_keys(ed.dynamics, ~f=Id.equal(first)),
                ed,
@@ -3784,6 +3792,28 @@ p(1)|},
           "and not when the run is there",
           true,
           Option.is_none(Live.focus(Live.finish(t)).pinned),
+        );
+      },
+    ),
+    test_case(
+      "Turning Auto Probe off clears its probes and focus in one pass",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f(x) =\n  x + 1\nin\nf(1)")
+          |> Live.click(1, 0)
+          |> Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        check(
+          int,
+          "no ephemeral probes left",
+          0,
+          Id.Map.length(cell_zipper(t.cell).refractors.multis.ephemerals),
+        );
+        check(
+          focus_testable,
+          "focus is reset",
+          Sample.Focus.init,
+          Live.focus(t),
         );
       },
     ),
