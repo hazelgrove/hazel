@@ -34,6 +34,24 @@ let clear = (): unit => {
   incr(version);
 };
 
+/* Every entry, for the eval worker: the program's queries run there, in a
+   JavaScript context of its own, so it gets a copy of the editor's store
+   with each run (^ticket(1071)). Sorted by id, so equal stores give equal
+   lists. */
+let snapshot = (): list((string, Exp.t)) =>
+  Stdlib.Hashtbl.fold((id, v, acc) => [(id, v), ...acc], store, [])
+  |> Stdlib.List.sort(((a, _), (b, _)) => String.compare(a, b));
+
+/* The worker's side: its store becomes the editor's copy. */
+let replace_all = (entries: list((string, Exp.t))): unit => {
+  Stdlib.Hashtbl.reset(store);
+  Stdlib.List.iter(
+    ((id, v)) => Stdlib.Hashtbl.replace(store, id, v),
+    entries,
+  );
+  incr(version);
+};
+
 /* ForeignRef(id, v) ~> (id, v), through parentheses and ascriptions */
 let rec strip = (d: Exp.t): Exp.t =>
   switch (d.term) {

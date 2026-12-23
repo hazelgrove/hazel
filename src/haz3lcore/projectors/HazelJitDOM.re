@@ -537,10 +537,11 @@ let rec run = (types, cmd: any): any => {
   };
 };
 
-/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run): foreign_get only, which reads
-   ForeignStore (or what the ref carries). foreign_set is Unsupported: the store keeps Hazel values, and a JS value has
-   no way back without its type, so an update that writes foreign data runs through Hazel. So is any other command
-   (new_splice, set_splice). */
+/* ---- an update's command, run down to its model, in JS (as UpdateCmdRunner.run). foreign_get reads this update's
+   own writes first, then ForeignStore (or what the ref carries); foreign_set waits in HazelJitValue.foreign_pending,
+   and HazelJitValue.call_update carries it back into the store once the whole update has run compiled (^ticket(1071):
+   an update that wrote foreign data used to run again on the interpreter, from the start, which cost the speed #3010's
+   branch had). Any other command (new_splice, set_splice) is Unsupported, and the update runs through Hazel. */
 let run_update = (cmd: any): any => {
   let call = (k, x) => Js.Unsafe.fun_call(fn(k), [|x|]);
   let rec go = (cmd: any): any => {
@@ -550,12 +551,18 @@ let run_update = (cmd: any): any => {
     | "Bind" => go(call(at(body, 1), go(at(body, 0))))
     | "GetForeign" =>
       let (id, value) = foreign_ref(at(body, 0));
-      go(
-        call(
-          at(body, 1),
-          Option.value(~default=value, V.foreign_read(id)),
-        ),
-      );
+      let now =
+        switch (V.foreign_pending_read(id)) {
+        | Some(js) => js
+        | None => Option.value(~default=value, V.foreign_read(id))
+        };
+      go(call(at(body, 1), now));
+    | "SetForeign" =>
+      let args = at(body, 0);
+      let (id, _) = foreign_ref(at(args, 0));
+      V.foreign_pending := [(id, at(args, 1)), ...V.foreign_pending^];
+      /* foreign_set answers (), a tuple of nothing: an empty array */
+      go(call(at(body, 1), Js.Unsafe.js_expr("[]")));
     | n => unsupported("an update's command hazel-jit does not run: " ++ n)
     };
   };

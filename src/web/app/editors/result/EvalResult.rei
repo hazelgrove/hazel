@@ -10,6 +10,7 @@ module Model: {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
     cached_targets: Util.Calc.saved(Language.Sample.targets),
+    cached_foreign: Util.Calc.saved(int),
     result:
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
