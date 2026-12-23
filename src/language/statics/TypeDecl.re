@@ -172,7 +172,17 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
       /* The bindings for the items after this one. */
       let after = ctx =>
         switch (declares) {
-        | Some((label, name)) => (ctx, [(name, label), ...siblings])
+        | Some((label, name)) => (
+            ctx,
+            [
+              {
+                Typ.name,
+                label,
+                is_type: Sig.is_type(written),
+              },
+              ...siblings,
+            ],
+          )
         | None => (ctx, siblings)
         };
       let value = () => {

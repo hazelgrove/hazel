@@ -34,10 +34,10 @@ let bound_names: t => list(string);
 let label: (t, string) => string;
 /* The labels of the members a binding item exports. */
 let labels: t => list(string);
-/* A renamed item as the `let` item it shows as: `let (y=y') = e` for the
-   member `y`, bound as `y'`. */
-let renamed_as_written:
-  (list((string, string)), Pat.t, TermBase.Exp.t) => term;
+/* The item with each renamed binder named by its label, as the member it
+   declares: `let y = e`. The items after it, which use the binder's own name,
+   are not told (ModuleForms). */
+let binding_label: t => t;
 /* Replace the definition carried by an item. */
 let with_def: (t, TermBase.Exp.t) => t;
 /* Type declarations are inert; split at the first pending value item. */

@@ -1098,39 +1098,3 @@ let free_vars = (e: t): list(Var.t) => {
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
 };
-
-/* The items of a module as `let`, `module` and `type` items that read as they
-   mean: a renamed binder shows its label, and so does an evaluated binding
-   whose name a later item uses for something else. */
-let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
-  let rec go = (items: list(Mod.t)) =>
-    switch (items) {
-    | [] => []
-    | [{ term: ModRenamed(labels, p, e), _ } as item, ...rest] => [
-        {
-          ...item,
-          term: Mod.renamed_as_written(labels, p, e),
-        },
-        ...go(rest),
-      ]
-    | [{ term: ModVal(x, e), _ } as item, ...[_, ..._] as rest] =>
-      let used = free_vars(fresh(Module(rest)));
-      let is_used = x => List.mem(used, x, ~equal=String.equal);
-      let rec unused = x => is_used(x) ? unused(Var.next_name(x)) : x;
-      [
-        is_used(x)
-          ? {
-            let x' = unused(x);
-            {
-              ...item,
-              term:
-                Mod.renamed_as_written([(x', x)], Pat.fresh(Var(x')), e),
-            };
-          }
-          : item,
-        ...go(rest),
-      ];
-    | [item, ...rest] => [item, ...go(rest)]
-    };
-  go(items);
-};

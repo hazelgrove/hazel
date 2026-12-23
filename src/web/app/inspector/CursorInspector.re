@@ -129,42 +129,16 @@ let view_any = (~globals, any: Any.t) =>
   |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
-/* A type as it reads at the cursor among the types shown with it,
-   [together] (by default just itself; see Naming.show). Each type
-   variable the program binds is a link to where it is bound. */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Naming.show(~ctx, tys),
-      typ,
-    );
-  /* The click is the link's alone: a type is also shown inside things that
-     are themselves clicked, such as a row of the problems sidebar. */
-  let link = site => [
-    Attr.class_("binding-link"),
-    Attr.on_click(_ =>
-      Effect.Many([
-        Effect.Stop_propagation,
-        globals.inject_global(JumpToTileInActiveEditor(site)),
-      ])
-    ),
-  ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({ site: None, tag: None, _ })
-    | None => None
-    | Some({ site, tag, _ }) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
-};
+    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t =>
+  CodeViewable.view_typ_at(
+    ~globals,
+    ~settings=code_view_settings,
+    ~ctx,
+    ~together?,
+    typ,
+  )
+  |> code_box_container;
 
 /* A name shown as type syntax that refers to no type variable in scope: a
    sum's constructor, or the binder at the cursor. Unlike view_type, it
@@ -1715,6 +1689,13 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
+let mpat_view = ({ cls, marks, _ } as info: Info.mpat): Node.t =>
+  List.is_empty(marks)
+    ? div_ok([text(Cls.show(cls))])
+    : div_err([
+        text(Haz3lcore.ErrorPrint.string_of_marks(InfoMPat(info), marks)),
+      ]);
+
 let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
@@ -1723,7 +1704,7 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat(info) => wrapper(mpat_view(info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({ cls, message, _ } as ip) =>

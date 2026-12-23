@@ -138,29 +138,42 @@ let label = (item: t, name: Var.t): Var.t =>
 let labels = (item: t): list(Var.t) =>
   List.map(~f=label(item), bound_names(item));
 
-/* `label=name`, in parentheses, for each renamed binder. */
-let renamed_as_written =
-    (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
-    : term =>
-  ModLet(
-    Pat.map_term(
-      ~f_pat=
-        (cont, p) =>
-          switch (p.term) {
-          | Var(name) =>
-            switch (Util.ListUtil.assoc_opt_by(String.equal, name, labels)) {
-            | Some(label) =>
-              Pat.fresh(
-                Parens(Pat.fresh(TupLabel(Pat.fresh(Label(label)), p))),
-              )
-            | None => p
-            }
-          | _ => cont(p)
-          },
-      p,
-    ),
-    e,
-  );
+/* The item with each renamed binder named by its label, as the member it
+   declares. The items after it are not told. */
+let binding_label = (item: t): t =>
+  switch (item.term) {
+  | ModRenamed(labels, p, e) =>
+    let p =
+      Pat.map_term(
+        ~f_pat=
+          (cont, p) =>
+            switch (p.term) {
+            | Var(name) => {
+                ...p,
+                term:
+                  Var(
+                    Util.ListUtil.assoc_opt_by(String.equal, name, labels)
+                    |> Option.value(~default=name),
+                  ),
+              }
+            /* No other pattern binds a name itself. */
+            | _ => cont(p)
+            },
+        p,
+      );
+    {
+      ...item,
+      term: ModLet(p, e),
+    };
+  | ModLet(_)
+  | ModuleMod(_)
+  | ModVal(_)
+  | ModType(_)
+  | ModExp(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => item
+  };
 
 /* ==================== Evaluated bindings (dynamics) ====================
    A module evaluates item by item; each evaluated binding becomes a ModVal

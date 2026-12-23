@@ -1636,12 +1636,7 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           indet_term;
         } else {
           available := available^ - 2; // { }
-          Module(
-            List.map(
-              ~f=abbreviate_mod_item,
-              Exp.module_items_as_written(items),
-            ),
-          );
+          Module(List.map(~f=abbreviate_mod_item, items));
         }
       | ModuleExp(mp, def, body) =>
         if (available^ <= 12) {
@@ -1716,12 +1711,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         let e' = abbreviate_exp(e);
         ModLet(p', e');
       }
-    | ModRenamed(labels, p, e) =>
-      abbreviate_mod_item({
-        ...item,
-        term: Mod.renamed_as_written(labels, p, e),
-      }).
-        term
+    | ModRenamed(_) => abbreviate_mod_item(Mod.binding_label(item)).term
     | ModType(tp, t) =>
       if (available^ <= 6) {
         Invalid(flat_ellipses);
@@ -2719,7 +2709,7 @@ and abbreviate_any = (any: Any.t): Any.t =>
 
 let abbreviate_exp = (~available as a=12, exp: Exp.t): (Exp.t, int) => {
   available := a;
-  let exp = abbreviate_exp(exp);
+  let exp = abbreviate_exp(ModuleForms.exp(exp));
   let length_exp = a - available^;
   if (a < 0) {
     (flat_ellipses_term(), ellipsis_cost);

@@ -649,6 +649,37 @@ let qualified_tests = (
         "module Mm : {let val : Int} = {let val = 1; let aaa = 2} in let n : Int = Mm¦",
       ~expect=Some(".val"),
     ),
+    /* A hidden type is not any type. */
+    tydi_test(
+      ~name="Qualified: a member of a hidden type is not an Int",
+      ~code=
+        "module ModA : { type T; let start : T } = { type T = Int; let start = 0 } in let x : Int = Mo¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified: a member of a hidden type is of its module's",
+      ~code=
+        "module ModA : { type T; let start : T } = { type T = Int; let start = 0 } in let x : ModA.T = Mo¦",
+      ~expect=Some("dA.start"),
+    ),
+    tydi_test(
+      ~name="Qualified: a member of a hidden type is not of another module's",
+      ~code=
+        "module ModA : { type T; let start : T } = { type T = Int; let start = 0 } in module ModB : { type T; let start : T } = { type T = Int; let start = 0 } in let x : ModA.T = ModB¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified: a function to a hidden type does not give a Bool",
+      ~code=
+        "module ModA : { type T; let make : Int -> T } = { type T = Int; let make(n) = n } in let x : Bool = ModA¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified: a function to a hidden type gives its module's",
+      ~code=
+        "module ModA : { type T; let make : Int -> T } = { type T = Int; let make(n) = n } in let x : ModA.T = ModA¦",
+      ~expect=Some(".make("),
+    ),
     /* Module name that shadows a builtin type alias should not
      * cause the module itself to be suggested as an operand */
     tydi_test(

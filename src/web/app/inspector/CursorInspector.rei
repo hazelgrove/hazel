@@ -54,6 +54,8 @@ let sig_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 
+let mpat_view: Language.Info.mpat => Virtual_dom.Vdom.Node.t;
+
 let tpat_view:
   (
     ~globals: Globals.t,

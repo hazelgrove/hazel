@@ -404,7 +404,7 @@ let tests = (
         check(
           string,
           "A module needs no parentheses of its own",
-          {|let M = { let x = 3 + 3; let y = (3 + 3) * 2 } in M|},
+          {|module M = { let x = 3 + 3; let y = (3 + 3) * 2 } in M|},
           print_seg(
             exp_to_segment(Exp.(let_(Pat.var("M"), m, var("M")))),
           ),

@@ -34,6 +34,8 @@ let member_of_item: t => option(member);
    name as written, which is its label, and the name its mentions have once they
    are resolved, that of its site. */
 let declared_by: t => option((string, TyVar.t));
+/* Whether it is a `type` item. */
+let is_type: t => bool;
 let members: list(t) => list(member);
 /* A hole item could declare any member. */
 let is_hole: t => bool;

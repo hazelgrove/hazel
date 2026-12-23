@@ -148,6 +148,7 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -325,9 +326,9 @@ let types_of = (i: t): list(Typ.t) => {
       }
     )
     @ marked(marks)
+  | InfoMPat({ marks, _ }) => marked(marks)
   /* The sorts of a derivation are builtin. */
   | InfoDrv(_)
-  | InfoMPat(_)
   | Secondary(_) => []
   };
 };
@@ -493,9 +494,9 @@ let marks_of: t => list(Mark.t) =
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
   | InfoMod({ marks, _ })
-  | InfoSig({ marks, _ }) => marks
+  | InfoSig({ marks, _ })
+  | InfoMPat({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
-  | InfoMPat(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own

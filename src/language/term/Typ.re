@@ -485,28 +485,18 @@ let has_open_sig: t => bool =
    name goes on meaning the first. */
 let declarations =
     (items: list(Sig.t)): list((Sig.t, option((string, TyVar.t)))) => {
-  let is_type = (item: Sig.t) =>
-    switch (item.term) {
-    | SigType(_)
-    | SigTypeAbstract(_) => true
-    | SigLet(_)
-    | SigModule(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => false
-    };
   List.folding_map(
     items,
     ~init=[],
     ~f=(declared, item) => {
       let same = ((is_type', written')) =>
         Option.exists(Sig.declared_by(item), ~f=((written, _)) =>
-          Bool.equal(is_type(item), is_type')
+          Bool.equal(Sig.is_type(item), is_type')
           && String.equal(written, written')
         );
       switch (Sig.declared_by(item)) {
       | Some((written, _) as declares) when !List.exists(declared, ~f=same) => (
-          [(is_type(item), written), ...declared],
+          [(Sig.is_type(item), written), ...declared],
           (item, Some(declares)),
         )
       | Some(_)
@@ -749,12 +739,33 @@ let has_member_ref: t => bool =
     }
   );
 
+/* What [ty] is projected from, itself if it is no projection, and the labels. */
+let rec projected_from_labels = (~labels=[], ty: t): (t, list(string)) =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => projected_from_labels(~labels, ty)
+  | ProdProjection(ty, { term: Label(label), _ }) =>
+    projected_from_labels(~labels=[label, ...labels], ty)
+  /* No other form is a projection. */
+  | _ => (ty, labels)
+  };
+
 /* [ty], the type of an item of a signature, with [f] of each reference in it to
    a member of that signature, or, by [out] more, of one further out, in its
    place: of its `TypeMember` leaves, those that lead out of all the signatures
-   inside [ty]. */
+   inside [ty]. A projection from such a leaf, by the labels, is [f_projected] of
+   the whole if that is given. */
 let rec map_refs_out =
-        (~up=0, ~f: (~out: int, list(string), t) => t, ty: t): t =>
+        (
+          ~up=0,
+          ~f: (~out: int, list(string), t) => t,
+          ~f_projected:
+             option(
+               (~out: int, list(string), ~labels: list(string), t) => t,
+             )=?,
+          ty: t,
+        )
+        : t =>
   if (!has_member_ref(ty)) {
     ty;
   } else {
@@ -765,11 +776,22 @@ let rec map_refs_out =
           switch (term) {
           | TypeMember({ up: out, path }) =>
             out >= up ? f(~out=out - up, path, ty) : ty
+          | ProdProjection(_) =>
+            switch (projected_from_labels(ty), f_projected) {
+            | (
+                ({ term: TypeMember({ up: out, path }), _ }, labels),
+                Some(f),
+              )
+                when out >= up =>
+              f(~out=out - up, path, ~labels, ty)
+            /* It is from something else, or asked of the leaf only. */
+            | _ => continue(ty)
+            }
           | Sig(Closed(items)) =>
             Sig(
               Closed(
                 ClosedSig.map(
-                  Sig.map_typ(map_refs_out(~up=up + 1, ~f)),
+                  Sig.map_typ(map_refs_out(~up=up + 1, ~f, ~f_projected?)),
                   items,
                 ),
               ),
@@ -795,7 +817,6 @@ let rec map_refs_out =
           | TypAbs(_)
           | TypParamAp(_)
           | TypTuple(_)
-          | ProdProjection(_)
           | ProdExtension(_) => continue(ty)
           };
         },
@@ -985,13 +1006,9 @@ let member_as_written = ({ path, _ }: Grammar.member_ref): t =>
   };
 
 /* The variable a path (`I.T`) is projected from, and its labels. */
-let rec path_labels = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
-  switch (term_of(ty)) {
-  | Var(x) => Some((x, labels))
-  | Parens(ty)
-  | Projector(_, ty) => path_labels(~labels, ty)
-  | ProdProjection(ty, { term: Label(label), _ }) =>
-    path_labels(~labels=[label, ...labels], ty)
+let path_labels = (ty: t): option((TyVar.t, list(string))) =>
+  switch (projected_from_labels(ty)) {
+  | ({ term: Var(x), _ }, labels) => Some((x, labels))
   /* No other form is a path. */
   | _ => None
   };
@@ -1072,20 +1089,40 @@ let rec to_member_refs_from =
   );
 };
 
-/* [ty] with each mention of a member in [siblings], given as the name it is
-   bound as and its label, made a reference to it: the type `T` is `this.T`, and
-   the path `I.T`, projected from the module `I`, `this.I.T`. */
-let to_member_refs = (~siblings: list((TyVar.t, string)), ty: t): t =>
+type sibling = {
+  name: TyVar.t,
+  label: string,
+  is_type: bool,
+};
+
+/* [ty] with each mention of a member in [siblings] made a reference to it: the
+   type `T` is `this.T`, and the path `I.T`, projected from the module `I`,
+   `this.I.T`. A projection from a type stays one, from the reference `this.S`:
+   the signature can have a module of that name too. */
+let to_member_refs = (~siblings: list(sibling), ty: t): t =>
   List.is_empty(siblings)
     ? ty
     : to_member_refs_from(
         ~up=0,
         ~place=
           (x, labels) =>
-            List.Assoc.find(siblings, x, ~equal=TyVar.equal)
-            |> Option.map(~f=label => [label, ...labels]),
+            List.find(siblings, ~f=({ name, is_type, _ }) =>
+              TyVar.equal(name, x)
+              && Bool.equal(is_type, List.is_empty(labels))
+            )
+            |> Option.map(~f=({ label, _ }) => [label, ...labels]),
         ty,
       );
+
+/* Whether [item] declares the member that a reference with this path starts at:
+   the type, or the module that a longer path leads through. All that looks for
+   what a reference means asks this, and the order of the items says nothing. */
+let declares_start = (path: list(string), item: Sig.t): bool =>
+  switch (path, Sig.member_of_item(item)) {
+  | ([label], Some(TypeManifest(x, _) | TypeAbstract(x, _)))
+  | ([label, _, ..._], Some(Val(x, _))) => String.equal(label, x)
+  | (_, Some(TypeManifest(_) | TypeAbstract(_) | Val(_)) | None) => false
+  };
 
 /* A path to a member of a signature, with the parameters of the type hidden
    there. */
@@ -1146,6 +1183,27 @@ let read_items =
             member_of(here, around, path)
             |> Option.value(~default=Unknown(Internal) |> temp)
           },
+      ~f_projected=
+        (~out, path, ~labels, ty) =>
+          switch (List.drop(scopes, out)) {
+          | [] => ty
+          /* `self.S.T` would be read as from a module `S`, if there is one. */
+          | [{ self: Some(self), items, _ }, ..._]
+              when !List.exists(items, ~f=declares_start(path @ labels)) =>
+            project(self, path @ labels)
+          /* A signature alone is no module, so what it hides has no path. */
+          | [here, ...around] =>
+            member_of(here, around, path)
+            |> Option.value_map(
+                 ~default=Unknown(Internal) |> temp,
+                 ~f=
+                   through(
+                     ~hidden=_ => Unknown(Internal) |> temp,
+                     _,
+                     labels,
+                   ),
+               )
+          },
       ty,
     )
   and definition_of = (here: scope, around, name, def: t): option(t) =>
@@ -1158,53 +1216,42 @@ let read_items =
       def;
     }
   /* What [path] leads to from the signature [here]. */
-  and member_of = (here: scope, around, path): option(t) => {
-    let members = Sig.members(here.items);
-    switch (path) {
-    | [] => None
-    | [name] =>
-      switch (Sig.find_type_def(members, name)) {
-      | Some(def) => definition_of(here, around, name, def)
-      | None =>
-        Sig.find_hidden_type(members, name)
-        |> Option.map(~f=params =>
-             here.hidden({
-               path,
-               params,
-             })
-           )
-      }
-    | [name, ...rest] =>
-      switch (Sig.find_value(members, name)) {
-      | Some(ty) =>
-        let hidden = ({ path, params }) =>
-          here.hidden({
-            path: [name, ...path],
-            params,
-          });
-        switch (term_of(strip_wrappers(ty))) {
-        /* As it is written: only the member asked for is read. */
-        | Sig(Closed(_) as s) =>
-          let module_ =
-            Hashtbl.find_or_add(here.modules, name, ~default=() =>
-              scope_of(~hidden, s)
-            );
-          switch (member_of(module_, [here, ...around], rest)) {
-          | Some(ty) => Some(ty)
-          | None => Some(project(read([here, ...around], ty), rest))
-          };
-        | _ => Some(through(~hidden, read([here, ...around], ty), rest))
+  and member_of = (here: scope, around, path): option(t) =>
+    switch (
+      List.find(here.items, ~f=declares_start(path))
+      |> Option.bind(~f=Sig.member_of_item)
+    ) {
+    | None => None
+    | Some(TypeManifest(name, def)) =>
+      definition_of(here, around, name, def)
+    | Some(TypeAbstract(_, params)) =>
+      Some(
+        here.hidden({
+          path,
+          params,
+        }),
+      )
+    | Some(Val(name, ty)) =>
+      let rest = List.drop(path, 1);
+      let hidden = ({ path, params }) =>
+        here.hidden({
+          path: [name, ...path],
+          params,
+        });
+      switch (term_of(strip_wrappers(ty))) {
+      /* As it is written: only the member asked for is read. */
+      | Sig(Closed(_) as s) =>
+        let module_ =
+          Hashtbl.find_or_add(here.modules, name, ~default=() =>
+            scope_of(~hidden, s)
+          );
+        switch (member_of(module_, [here, ...around], rest)) {
+        | Some(ty) => Some(ty)
+        | None => Some(project(read([here, ...around], ty), rest))
         };
-      /* A signature alone is no module, so what it hides has no path. */
-      | None =>
-        Sig.find_type_def(members, name)
-        |> Option.bind(~f=definition_of(here, around, name))
-        |> Option.map(~f=ty =>
-             through(~hidden=_ => Unknown(Internal) |> temp, ty, rest)
-           )
-      }
-    };
-  }
+      | _ => Some(through(~hidden, read([here, ...around], ty), rest))
+      };
+    }
   /* What [path] leads to from [ty], read already. */
   and through = (~hidden, ty: t, path): t => {
     let found =
@@ -1246,30 +1293,6 @@ let read_items =
    they were, so that it reads the same when it is printed. Of two modules that
    refer to each other, one has to come first. */
 let in_order = (items: list(Sig.t)): list(Sig.t) => {
-  let find = declares =>
-    List.findi(items, ~f=(_, item) =>
-      Option.exists(Sig.member_of_item(item), ~f=declares)
-    );
-  let find_type = name =>
-    find(
-      fun
-      | TypeManifest(label, _)
-      | TypeAbstract(label, _) => String.equal(label, name)
-      | Val(_) => false,
-    );
-  let find_value = name =>
-    find(
-      fun
-      | Val(label, _) => String.equal(label, name)
-      | TypeManifest(_)
-      | TypeAbstract(_) => false,
-    );
-  let referred =
-    fun
-    | [] => None
-    | [name] => find_type(name)
-    | [name, _, ..._] =>
-      Option.first_some(find_value(name), find_type(name));
   let visited = Hash_set.create((module Int));
   let ordered = ref([]);
   let rec add = (i, item) =>
@@ -1278,7 +1301,8 @@ let in_order = (items: list(Sig.t)): list(Sig.t) => {
       let _: Sig.t =
         Sig.map_typ(
           map_member_refs(~f=(path, ty) => {
-            Option.iter(referred(path), ~f=((i, item)) => add(i, item));
+            List.findi(items, ~f=(_, item) => declares_start(path, item))
+            |> Option.iter(~f=((i, item)) => add(i, item));
             ty;
           }),
           item,
@@ -1938,17 +1962,207 @@ type var_occurrence = {
   shadowed: bool,
 };
 
-/* [ty] with each reference to a sibling member (`this.T`) as the variable the
-   member's declaration binds, so that showing and printing, which may rename
-   that binder, or tag it, treat the reference as the mention it reads as; so
-   with a path from a type member (`this.T.a`). One into a sibling module
-   (`this.I.T`) reads as its path. [scopes]: the
-   type members of the signatures around [ty], the innermost first. */
+/* What the written name of [x] means where ctx is in scope. The root of a path
+   (`M` in `M.T`) is read as the newest type or value of its name, any other
+   variable as the newest type. */
+let read_in = (ctx: Ctx.t, ~root: bool, x: TyVar.t): option(TyVar.t) => {
+  let written = TyVar.written(x);
+  root
+    ? Ctx.newest_type_or_value_written(ctx, written)
+    : Ctx.newest_type_written(ctx, written);
+};
+
+let reads_as_itself = (ctx: Ctx.t, ~root: bool, x: TyVar.t): bool =>
+  Option.exists(read_in(ctx, ~root, x), ~f=TyVar.equal(x));
+
+/* ctx with the variables [tp] binds, for reading a type under it as it is. */
+let bind_shown = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+  List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
+    switch (TPat.tyvar_of_utpat(b)) {
+    | Some(name) => bind_named(ctx, ~name, b, Abstract)
+    | None => ctx
+    }
+  );
+
+type item_scope = {
+  item: Sig.t,
+  ctx: Ctx.t,
+  member: option(TyVar.t),
+};
+
+/* The site by which the members of kind [what] are named in the signature that is
+   [depth] signatures deep in a type. Their own ids may be the temporary one. */
+let member_site = {
+  let sites = Stdlib.Hashtbl.create(16);
+  (~what: string, ~depth: int) => (
+    {
+      let key = sprintf("%s member %d", what, depth);
+      switch (Stdlib.Hashtbl.find_opt(sites, key)) {
+      | Some(site) => site
+      | None =>
+        let site = TyVar.Binder(Id.mk_str(key));
+        Stdlib.Hashtbl.replace(sites, key, site);
+        site;
+      };
+    }: TyVar.site
+  );
+};
+
+let item_scopes =
+    (~depth: int, ctx: Ctx.t, s: Grammar.signature(IdTagged.IdTag.t))
+    : list(item_scope) => {
+  /* A mention in an open signature is as written, so there a member keeps its
+     name too. */
+  let named = (~what, label) =>
+    switch (s) {
+    | Open(_) => TyVar.of_written(label)
+    | Closed(_) => TyVar.at(label, member_site(~what, ~depth))
+    };
+  let (with_types, items) =
+    List.fold_map(
+      declarations(Sig.items(s)),
+      ~init=ctx,
+      ~f=(with_types, (item, declared)) => {
+        let head =
+          switch (item.term, declared) {
+          | (SigType(tp, _) | SigTypeAbstract(tp), Some((label, _))) =>
+            TPat.alias_head(tp)
+            |> Option.map(~f=((x, head, _)) =>
+                 (
+                   Option.is_some(TyVar.as_written(x))
+                     ? named(~what="type", label) : x,
+                   head,
+                 )
+               )
+          | (SigType(_) | SigTypeAbstract(_), None)
+          | (
+              SigLet(_) | SigModule(_) | Invalid(_) | EmptyHole | MultiHole(_),
+              _,
+            ) =>
+            None
+          };
+        (
+          Option.value_map(head, ~default=with_types, ~f=((name, head)) =>
+            bind_shown(with_types, TPat.rename(name, head))
+          ),
+          (item, declared, Option.map(head, ~f=fst)),
+        );
+      },
+    );
+  List.folding_map(
+    items, ~init=with_types, ~f=(ctx, (item, declared, type_member)) =>
+    switch (declared, Sig.member_of_item(item)) {
+    | (Some((label, _)), Some(Val(_, typ))) =>
+      let name = named(~what="value", label);
+      let after =
+        Ctx.extend(
+          ctx,
+          VarEntry({
+            name,
+            id: Sig.rep_id(item),
+            typ,
+            custom_statics: None,
+            stands_for: None,
+          }),
+        );
+      (
+        after,
+        {
+          item,
+          ctx,
+          member: Some(name),
+        },
+      );
+    | (Some(_), Some(TypeManifest(_) | TypeAbstract(_)) | None)
+    | (None, _) =>
+      let params =
+        switch (item.term) {
+        | SigType(tp, _)
+        | SigTypeAbstract(tp) =>
+          TPat.alias_head(tp)
+          |> Option.value_map(~default=[], ~f=((_, _, params)) => params)
+        | SigLet(_)
+        | SigModule(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => []
+        };
+      (
+        ctx,
+        {
+          item,
+          ctx: List.fold(params, ~init=ctx, ~f=bind_shown),
+          member: type_member,
+        },
+      );
+    }
+  );
+};
+
+/* A signature's `type` item with its name, but not its parameters, as [x]. */
+let rename_type_item = (x: TyVar.t, item: Sig.t): Sig.t => {
+  let rec go = (tp: TPat.t): TPat.t => {
+    let (term, rewrap) = IdTagged.unwrap(tp);
+    switch (term) {
+    | Parens(tp) => (Parens(go(tp)): TPat.term) |> rewrap
+    | Param(head, params) => (Param(go(head), params): TPat.term) |> rewrap
+    | Var(_) => TPat.rename(x, tp)
+    | Tuple(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => tp
+    };
+  };
+  switch (item.term) {
+  | SigType(tp, def) => {
+      ...item,
+      term: SigType(go(tp), def),
+    }
+  | SigTypeAbstract(tp) => {
+      ...item,
+      term: SigTypeAbstract(go(tp)),
+    }
+  | SigLet(_)
+  | SigModule(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => item
+  };
+};
+
+let find_declared = (items: list(item_scope), path: list(string)) =>
+  List.find(items, ~f=({ item, member, _ }) =>
+    Option.is_some(member) && declares_start(path, item)
+  );
+
+let has_closed_sig: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Sig(Closed(_)) => true
+    /* No other form is one. */
+    | _ => false
+    }
+  );
+
+/* [ty], read where ctx is in scope, with each member of a closed signature, and
+   each reference to it (`this.T`, `this.I.T`), named as item_scopes names it. So
+   showing and printing, which tag or rename a mention that would be read as
+   another binding, do so for a reference. [scopes]: the items of the
+   signatures around [ty], the innermost first. [note]
+   is given the name of each value member. */
 let rec members_as_vars =
-        (~scopes: list(list((string, TyVar.t)))=[], ty: t): t =>
-  if (!has_member_ref(ty)) {
+        (
+          ~scopes: list(list(item_scope))=[],
+          ~note: TyVar.t => unit=ignore,
+          ctx: Ctx.t,
+          ty: t,
+        )
+        : t =>
+  if (!has_closed_sig(ty) && !has_member_ref(ty)) {
     ty;
   } else {
+    let under = (tp, body) =>
+      members_as_vars(~scopes, ~note, bind_shown(ctx, tp), body);
     map_term(
       ~f_typ=
         (continue, ty) => {
@@ -1956,43 +2170,43 @@ let rec members_as_vars =
           switch (term) {
           | TypeMember({ up, path } as member) =>
             let mention =
-              switch (path) {
-              | [name, ...labels] =>
-                List.nth(scopes, up)
-                |> Option.bind(
-                     ~f=List.Assoc.find(~equal=String.equal, _, name),
-                   )
-                |> Option.map(~f=x => project(Var(x) |> temp, labels))
-              | [] => None
-              };
+              List.nth(scopes, up)
+              |> Option.bind(~f=find_declared(_, path))
+              |> Option.bind(~f=({ member, _ }) => member)
+              |> Option.map(~f=x =>
+                   project(Var(x) |> temp, List.drop(path, 1))
+                 );
             term_of(
               Option.value_or_thunk(mention, ~default=() =>
                 member_as_written(member)
               ),
             )
             |> rewrap;
-          | Sig(Closed(items)) =>
-            let declared =
-              List.filter_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
-                switch (item.term) {
-                | SigType(tp, _)
-                | SigTypeAbstract(tp) =>
-                  TPat.alias_head(tp)
-                  |> Option.map(~f=((x, _, _)) => (TyVar.written(x), x))
-                | SigLet(_)
-                | SigModule(_)
-                | Invalid(_)
-                | EmptyHole
-                | MultiHole(_) => None
-                }
+          | Sig(Closed(_) as s) =>
+            let items = item_scopes(~depth=List.length(scopes), ctx, s);
+            List.iter(items, ~f=({ item, member, _ }) =>
+              switch (Sig.member_of_item(item)) {
+              | Some(Val(_)) => Option.iter(member, ~f=note)
+              | Some(TypeManifest(_) | TypeAbstract(_))
+              | None => ()
+              }
+            );
+            let scopes = [items, ...scopes];
+            let items =
+              List.map(
+                items,
+                ~f=({ item, ctx, member }) => {
+                  let item =
+                    Option.value_map(member, ~default=item, ~f=x =>
+                      rename_type_item(x, item)
+                    );
+                  Sig.map_typ(members_as_vars(~scopes, ~note, ctx), item);
+                },
               );
-            let scopes = [declared, ...scopes];
-            Sig(
-              Closed(
-                ClosedSig.map(Sig.map_typ(members_as_vars(~scopes)), items),
-              ),
-            )
-            |> rewrap;
+            Sig(Closed(ClosedSig.of_items(items))) |> rewrap;
+          | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+          | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
+          | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           | ProofOf(_) => ty
           | Sig(Open(_))
           | Unknown(_)
@@ -2008,9 +2222,6 @@ let rec members_as_vars =
           | Sum(_)
           | Prod(_)
           | TupLabel(_)
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_)
           | TypParamAp(_)
           | TypTuple(_)
           | ProdProjection(_)
@@ -2021,45 +2232,28 @@ let rec members_as_vars =
     );
   };
 
-/* The binding [x]'s written name means where ctx is in scope: a value's name is
-   read as a path's root, the newest type or value of that name. */
-let read_in = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
-  let written = TyVar.written(x);
-  Option.is_some(Ctx.lookup_var_named(ctx, x))
-    ? Ctx.newest_type_or_value_written(ctx, written)
-    : Ctx.newest_type_written(ctx, written);
-};
-
-/* ctx with the variables [tp] binds, for reading a type under it as it is. */
-let bind_shown = (ctx: Ctx.t, tp: TPat.t): Ctx.t =>
-  List.fold_left(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
-    switch (TPat.tyvar_of_utpat(b)) {
-    | Some(name) => bind_named(ctx, ~name, b, Abstract)
-    | None => ctx
-    }
-  );
-
 /* show_vars_in, for types with their written type functions applied. */
 let show_vars_in_applied =
     (~ctx: Ctx.t=Ctx.empty, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let tys = List.map(tys, ~f=ty => members_as_vars(ty));
+  let tys = List.map(tys, ~f=members_as_vars(ctx));
   let same_written = (x, y) =>
     String.equal(TyVar.written(x), TyVar.written(y));
   /* The names in the types that nothing binds. */
   let unbound = List.concat_map(tys, ~f=ty => free_vars(ty));
 
-  /* Whether x's written name, read where ctx is in scope, means x. Of the
-     names nothing binds that share a written name, the one written as is
-     means itself. */
-  let reads_as_itself = (ctx, x) =>
-    switch (read_in(ctx, x)) {
-    | Some(y) => TyVar.equal(x, y)
+  /* Whether x's written name means another binding there. A name as written that
+     nothing binds means what it reads as; so of the names nothing binds that
+     share a written name, that one means itself. */
+  let shadowed = (ctx, ~root, x) =>
+    switch (read_in(ctx, ~root, x)) {
+    | Some(_) =>
+      !reads_as_itself(ctx, ~root, x)
+      && (Option.is_none(TyVar.as_written(x)) || is_bound(ctx, x))
     | None =>
-      Option.is_some(TyVar.as_written(x))
-      || !
-           List.exists(unbound, ~f=y =>
-             !TyVar.equal(y, x) && same_written(x, y)
-           )
+      Option.is_none(TyVar.as_written(x))
+      && List.exists(unbound, ~f=y =>
+           !TyVar.equal(y, x) && same_written(x, y)
+         )
     };
   let binders = (tp: TPat.t): list(var_occurrence) =>
     List.filter_map(TPat.binders_of(tp), ~f=b =>
@@ -2073,16 +2267,18 @@ let show_vars_in_applied =
            }
          )
     );
-  let bind = bind_shown;
-  /* The type variables of [ty], read where ctx is in scope. */
-  let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
+  /* The type variables of [ty], read where ctx is in scope, [root] as what a path
+     starts at, [depth] signatures deep. */
+  let rec occurrences =
+          (~root=false, ~depth=0, ctx: Ctx.t, ty: t): list(var_occurrence) => {
+    let within = (~root=false) => occurrences(~root, ~depth);
     switch (term_of(ty)) {
     | Var(var) => [
         {
           node: rep_id(ty),
           var,
           bound_at: binder_id(ctx, var),
-          shadowed: !reads_as_itself(ctx, var),
+          shadowed: shadowed(ctx, ~root, var),
         },
       ]
     /* Only inside its signature is a reference to a sibling one. */
@@ -2095,52 +2291,43 @@ let show_vars_in_applied =
     | ProofOf(_) => []
     | Rec(tp, body)
     | Poly(tp, body)
-    | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
+    | TypAbs(tp, body) => binders(tp) @ within(bind_shown(ctx, tp), body)
     | Parens(ty)
-    | Projector(_, ty)
-    | List(ty) => occurrences(ctx, ty)
+    | Projector(_, ty) => within(~root, ctx, ty)
+    | List(ty) => within(ctx, ty)
     /* In the place of a label can stand what is none. */
-    | TupLabel(label, ty) => occurrences(ctx, label) @ occurrences(ctx, ty)
+    | TupLabel(label, ty) => within(ctx, label) @ within(ctx, ty)
     | ProdProjection(ty, label) =>
-      occurrences(ctx, ty) @ occurrences(ctx, label)
+      within(~root=true, ctx, ty) @ within(ctx, label)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
-    | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
-    | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
+    | TypParamAp(t1, t2) => within(ctx, t1) @ within(ctx, t2)
+    | Sum(sm) => ConstructorMap.free_variables(within(ctx), sm)
     | Prod(tys)
-    | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | TypTuple(tys) => List.concat_map(tys, ~f=within(ctx))
     | Sig(s) =>
-      let items = Sig.items(s);
-      let head_of = (item: Sig.t) =>
-        switch (item.term) {
-        | SigType(tp, _)
-        | SigTypeAbstract(tp) => TPat.alias_head(tp)
-        | SigLet(_)
-        | SigModule(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => None
-        };
-      let heads = List.filter_map(items, ~f=head_of);
-      let ctx =
-        List.fold(heads, ~init=ctx, ~f=(ctx, (_, head, _)) =>
-          bind(ctx, head)
+      let items = item_scopes(~depth, ctx, s);
+      let heads =
+        List.filter_map(items, ~f=({ item, _ }) =>
+          switch (item.term) {
+          | SigType(tp, _)
+          | SigTypeAbstract(tp) => TPat.alias_head(tp)
+          | SigLet(_)
+          | SigModule(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
+          }
         );
       List.concat_map(heads, ~f=((_, head, params)) =>
         binders(head) @ List.concat_map(params, ~f=binders)
       )
-      @ List.concat_map(
-          items,
-          ~f=item => {
-            let params =
-              head_of(item)
-              |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
-            let ctx = List.fold(params, ~init=ctx, ~f=bind);
-            Option.to_list(Sig.typ_of_item(item))
-            |> List.concat_map(~f=occurrences(ctx));
-          },
+      @ List.concat_map(items, ~f=({ item, ctx, _ }) =>
+          Option.to_list(Sig.typ_of_item(item))
+          |> List.concat_map(~f=occurrences(~depth=depth + 1, ctx))
         );
     };
+  };
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
@@ -2246,7 +2433,7 @@ let show_vars_in_applied =
         ~f_typ=f,
         ~f_tpat=f,
         ~f_rul=f,
-        members_as_vars(ty),
+        members_as_vars(ctx, ty),
       )
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
@@ -2361,10 +2548,17 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  let values = ref([]);
   let x =
     map(
       ~f_exp=(continue, exp) => continue(exp),
-      ~f_typ=(_, ty) => members_as_vars(ty),
+      ~f_typ=
+        (_, ty) =>
+          members_as_vars(
+            ~note=x => values := [x, ...values^],
+            Ctx.empty,
+            ty,
+          ),
       ~f_tpat=(continue, tp) => continue(tp),
       x,
     );
@@ -2528,17 +2722,20 @@ let written_apart_by =
   List.for_all(all, ~f=x => Option.is_some(TyVar.as_written(x)))
     ? x
     : {
-      let apart = TyVar.written_apart(all);
-      /* The names of the binders whose scope the walk is in. A
-         variable no binder in [x] binds prints as written: the names in
-         scope where [x] is read are not known here, and a number could
+      let apart = TyVar.written_apart(values^ @ all);
+      /* The names of the binders whose scope the walk is in, the innermost
+         first, and with them those of a signature's value members, which only
+         root paths. A variable no binder in [x] binds prints as written: the
+         names in scope where [x] is read are not known here, and a number could
          make it one of them. */
       let scoped = ref([]);
+      /* How many signatures the walk is in. */
+      let depth = ref(0);
       let printed = x =>
-        Option.value_or_thunk(
-          List.Assoc.find(scoped^, x, ~equal=TyVar.equal), ~default=() =>
-          TyVar.written(x)
-        );
+        List.find(scoped^, ~f=((y, _, _)) => TyVar.equal(x, y))
+        |> Option.value_map(~default=TyVar.written(x), ~f=((_, name, _)) =>
+             name
+           );
       let free_of_typ =
         free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
       let free_of_exp =
@@ -2602,7 +2799,11 @@ let written_apart_by =
                    );
               scoped :=
                 [
-                  (x, !mem(members) && to_part() ? apart(x) : written),
+                  (
+                    x,
+                    !mem(members) && to_part() ? apart(x) : written,
+                    `Type,
+                  ),
                   ...scoped^,
                 ];
             },
@@ -2614,17 +2815,43 @@ let written_apart_by =
       };
       /* A use of [x] prints as its binder does, unless a member of a
          signature around it has that name: the use is then named apart
-         from it, by a name nothing has, as a member keeps its own. */
-      let used = x => {
+         from it, by a name nothing has, as a member keeps its own. A name as
+         written that nothing here binds means what it reads as. */
+      let used = (~root, x) => {
         let name = printed(x);
+        let bound =
+          List.exists(scoped^, ~f=((y, _, _)) => TyVar.equal(x, y));
         switch (
-          List.find(scoped^, ~f=((_, name')) => String.equal(name, name'))
+          List.find(scoped^, ~f=((_, name', kind)) =>
+            String.equal(name, name')
+            && (
+              switch (kind) {
+              | `Type => true
+              | `Value => root
+              }
+            )
+          )
         ) {
-        | Some((y, _)) when !TyVar.equal(x, y) => apart(x)
+        | Some((y, _, _))
+            when
+              !TyVar.equal(x, y)
+              && (bound || Option.is_none(TyVar.as_written(x))) =>
+          apart(x)
         | Some(_)
         | None => name
         };
       };
+      /* The node of the variable the path last come to starts at. */
+      let root = ref(None);
+      let rec root_of = (ty: t): option(t) =>
+        switch (term_of(ty)) {
+        | Var(_) => Some(ty)
+        | Parens(ty)
+        | Projector(_, ty)
+        | ProdProjection(ty, _) => root_of(ty)
+        /* No other form is a path. */
+        | _ => None
+        };
       let f_exp = (continue, exp) =>
         switch (exp_binder(exp)) {
         | Some(tp) =>
@@ -2637,27 +2864,81 @@ let written_apart_by =
             TPat.rename(TyVar.of_written(printed(x)), tp)
           ),
         );
-      map(
-        ~f_exp,
-        ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue((Var(TyVar.of_written(used(x))): term) |> rewrap);
-            | None =>
-              within(
-                ~members=member_heads(ty),
-                typ_binders(ty),
-                lazy(free_of_typ(ty)),
-                () =>
-                continue(ty)
-              )
-            }
-          ),
-        ~f_tpat,
-        x,
-      );
+      let rec f_typ = (continue, ty) =>
+        past_ctrs(~f_exp, ~f_tpat, f_typ_past_ctrs, continue, ty)
+      and f_typ_past_ctrs = (continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        let bind = (~members=[]) =>
+          within(~members, typ_binders(ty), lazy(free_of_typ(ty)));
+        switch (term) {
+        | Var(x) =>
+          let root = Option.exists(root^, ~f=phys_equal(ty));
+          continue(
+            (Var(TyVar.of_written(used(~root, x))): term) |> rewrap,
+          );
+        | ProdProjection(path, _) =>
+          root := root_of(path);
+          continue(ty);
+        | Sig(s) =>
+          let scopes = item_scopes(~depth=depth^, Ctx.empty, s);
+          let walked = () =>
+            bind(
+              ~members=member_heads(ty),
+              () => {
+                let items =
+                  List.map(
+                    scopes,
+                    ~f=({ item, member, _ }) => {
+                      let walked =
+                        TermBase.Sig.map_term(~f_exp, ~f_typ, ~f_tpat, item);
+                      switch (Sig.member_of_item(item), member) {
+                      | (Some(Val(label, _)), Some(name)) =>
+                        scoped := [(name, label, `Value), ...scoped^]
+                      | (Some(TypeManifest(_) | TypeAbstract(_)), _)
+                      | (_, None)
+                      | (None, Some(_)) => ()
+                      };
+                      walked;
+                    },
+                  );
+                (
+                  Sig(
+                    switch (s) {
+                    | Open(_) => Open(items)
+                    | Closed(_) => Closed(ClosedSig.of_items(items))
+                    },
+                  ): term
+                )
+                |> rewrap;
+              },
+            );
+          incr(depth);
+          let walked = walked();
+          decr(depth);
+          walked;
+        | Rec(_)
+        | Poly(_)
+        | TypAbs(_) => bind(() => continue(ty))
+        | TypeMember(_)
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | ExplicitNonlabel
+        | Label(_)
+        | ProofOf(_)
+        | Parens(_)
+        | Projector(_)
+        | List(_)
+        | TupLabel(_)
+        | ProdExtension(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_) => continue(ty)
+        };
+      };
+      map(~f_exp, ~f_typ, ~f_tpat, x);
     };
 };
 
@@ -3121,7 +3402,7 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
 /* What a projection takes from a type (projection). [Hidden]: the hidden type of
    a module, which nothing but its path names: the path, in canonical form.
    [Blocked]: nothing yet, as there is an application in the way that was to be
-   left as it is. */
+   left as it is, or a reference to a member of a signature around the type. */
 type projected =
   | Projected(t)
   | Hidden(t)
@@ -3409,6 +3690,8 @@ and projected_from =
     | Some(`TVar(_))
     | None => Projected(left)
     }
+  /* What is in it is known where the signature around it is read (read_items). */
+  | TypeMember(_) => Blocked
   | ProdProjection(left, { term: Label(label), _ }) =>
     switch (
       projected_from(~rec_counter, ~apply, ~on_variable, ~forms?, ctx, left)
@@ -4314,12 +4597,6 @@ let own_hidden = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
     /* No path leads into any other type. */
     | _ => []
     };
-  let is_in = (item: Sig.t, labels) =>
-    switch (Sig.member_of_item(item), labels) {
-    | (Some(TypeManifest(label, _)), [name])
-    | (Some(Val(label, _)), [name, _, ..._]) => String.equal(label, name)
-    | (Some(TypeManifest(_) | TypeAbstract(_) | Val(_)) | None, _) => false
-    };
   let rec provide = (ty: t): t => {
     let (term, rewrap) = unwrap(ty);
     switch (term) {
@@ -4336,7 +4613,7 @@ let own_hidden = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
                     project(Var(x) |> temp, labels),
                     ~equal,
                   )
-                  |> Option.filter(~f=labels => !is_in(item, labels))
+                  |> Option.filter(~f=labels => !declares_start(labels, item))
                 ),
                 item,
               ),
@@ -5089,9 +5366,12 @@ let open_together =
                 ~up=0,
                 ~place=
                   (x, labels) =>
-                    List.find_map(opened^, ~f=((path, y)) =>
-                      TyVar.equal(x, y) ? Some(path @ labels) : None
-                    ),
+                    /* From a hidden type nothing is projected. */
+                    List.is_empty(labels)
+                      ? List.find_map(opened^, ~f=((path, y)) =>
+                          Option.some_if(TyVar.equal(x, y), path)
+                        )
+                      : None,
                 ty,
               )
           ),

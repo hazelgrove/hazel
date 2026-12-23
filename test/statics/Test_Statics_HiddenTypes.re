@@ -101,18 +101,12 @@ let fast_parse = (source: string): option(Exp.t) =>
   )
   |> Option.map(~f=seg => MakeTerm.go(seg).term);
 
-/* A module is bound by a `let` once elaborated, and its capitalized name would
-   be read as a constructor there. */
-let capitalized_let = Str.regexp("let \\([A-Z]\\)");
-
 /* [e], a step of a program of type [ty], printed and read again. The fast parser
    does not take a function whose parameter is cast twice (`fun n : Int : ? ->`),
    and typing it in takes too long for every step: the term is checked again as it
    is. */
 let check_step = (~program, ~ty: Typ.t, e: Exp.t): unit => {
-  let printed =
-    QCheck_Util.show_core_exp(e)
-    |> Str.global_replace(capitalized_let, "module \\1");
+  let printed = QCheck_Util.show_core_exp(e);
   let read = Option.value(fast_parse(printed), ~default=e);
   let map = statics(read);
   /* What is left of a module when it runs shows its hidden types by name, also
@@ -1090,6 +1084,36 @@ let any_order = [
   ),
 ];
 
+/* A type and a module of one name in one signature: a path means the one that was
+   before it, wherever the module is among the members. */
+let type_and_module = [
+  once(
+    "A path from a type, before a module of its name",
+    {|let f = fun (m : { type M = { type T = Int }; let a : M.T; module M : { type T = Bool } }) -> m.a + 1 in 1|},
+    Value("1"),
+  ),
+  once(
+    "A path from a type, before a module of its name, is not the module's",
+    {|let f = fun (m : { type M = { type T = Int }; let a : M.T; module M : { type T = Bool } }) -> m.a && true in 1|},
+    Mismatch("Int", "Bool"),
+  ),
+  once(
+    "A path from a module, after a type of its name",
+    {|let f = fun (m : { type M = { type T = Int }; module M : { type T = Bool }; let a : M.T }) -> m.a && true in 1|},
+    Value("1"),
+  ),
+  once(
+    "A path from a type, in a module that is sealed",
+    {|module A : { type U; type M = { type T = U }; let a : M.T; module M : { type T = Bool }; let read : U -> Int } = { type U = Int; type M = { type T = U }; let a = 1; module M = { type T = Bool }; let read(n) = n + 1 } in A.read(A.a)|},
+    Value("2"),
+  ),
+  once(
+    "A path from a type, where the module comes from the other branch",
+    {|let f = fun (a : { type M = { type T = Int }; let x : M.T; ? }, b : { module M : { type T = Bool }; ? }) -> (let m = if true then a else b in m.x && true) in 1|},
+    Mismatch("Int", "Bool"),
+  ),
+];
+
 /* A module goes out of scope, and its hidden type with what is left of it. */
 let leaving = [
   once(
@@ -1363,6 +1387,16 @@ let either_hides = [
   ),
 ];
 
+/* A signature can have a type and a module of one name. What it hides is the
+   type. */
+let beside_a_module = [
+  program(
+    "A module of a hidden type's name is reached through a signature",
+    "type S = { type T; module T : { type U = Int } } in let x : S.T.U = 1 in x",
+    always(Value("1")),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1375,6 +1409,7 @@ let tests = (
     reviews,
     one_way,
     any_order,
+    type_and_module,
     leaving,
     holes,
     unknown_with_parameters,
@@ -1385,5 +1420,6 @@ let tests = (
     awaited,
     steps,
     either_hides,
+    beside_a_module,
   ]),
 );

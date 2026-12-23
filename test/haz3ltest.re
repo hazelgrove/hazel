@@ -131,6 +131,7 @@ let suites =
       Test_DefStaticsDelta.tests,
       Test_StaticsAncestry.tests,
       Test_ModRoot.tests,
+      Test_FormWithoutDelimiter.tests,
       Test_LevelSkels.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,

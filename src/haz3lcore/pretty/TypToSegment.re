@@ -5,15 +5,10 @@ type t = {
   settings: ExpToSegment.Settings.t,
 };
 
-let prepare =
-    (
-      ~settings: ExpToSegment.Settings.t,
-      ~ctx=ExpToSegment.in_scope_everywhere,
-      typ: Typ.t,
-    ) => {
+/* [typ] as called where it is shown (Naming), in the form it prints in. */
+let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
-    |> Naming.called_here(ctx)
     |> Typ.apply_written_abs
     |> Typ.forget_tokens
     /* A fold is how the editor shows a written type: a type shown in the
@@ -58,15 +53,19 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   ok^;
 };
 
-/* Shown with no context to tell renamings apart, a type prints them apart. */
-let apart = (prepared: t): t => {
-  ...prepared,
-  typ: Typ.written_apart(prepared.typ),
+/* With what is in scope everywhere, the builtins, and nothing to tell renamings
+   apart by: they print apart. */
+let nowhere = (~settings, typ: Typ.t): t => {
+  let prepared =
+    prepare(
+      ~settings,
+      Naming.called_here(ExpToSegment.in_scope_everywhere, typ),
+    );
+  {
+    ...prepared,
+    typ: Typ.written_apart(prepared.typ),
+  };
 };
-
-let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
-  prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -79,6 +78,40 @@ let typ_to_segment_shown =
   (to_segment(prepare(~settings, typ)), shown);
 };
 
+/* [segment] with each tag in the token of its variable */
+let tagged =
+    ((segment: Base.segment, shown: Id.Map.t(Typ.shown_var))): Base.segment =>
+  ZipperBase.MapPiece.of_segment(
+    fun
+    | Tile(t) as piece =>
+      switch (Id.Map.find(shown, t.id)) {
+      | Some({ written, tag: Some(tag), _ }) =>
+        let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
+        [
+          Tile({
+            ...t,
+            form,
+            sort,
+          }),
+        ];
+      | Some({ tag: None, _ })
+      | None => [piece]
+      }
+    | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece],
+    segment,
+  );
+
+let typ_to_segment_tagged = (~settings, ~show, typ: Typ.t): Base.segment =>
+  tagged(typ_to_segment_shown(~settings, ~show, typ));
+
+let typ_to_segment =
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  switch (ctx) {
+  | None => to_segment(nowhere(~settings, typ))
+  | Some(ctx) =>
+    typ_to_segment_tagged(~settings, ~show=Naming.show(~ctx, [typ]), typ)
+  };
+
 let typ_to_segment_with_diff_ids =
     (
       ~settings: ExpToSegment.Settings.t,
@@ -86,8 +119,20 @@ let typ_to_segment_with_diff_ids =
       ~against: Typ.t,
       typ: Typ.t,
     )
-    : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, ~ctx?, typ);
-  let against = prepare(~settings, ~ctx?, against);
-  (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
-};
+    : (Base.segment, Id.Set.t) =>
+  switch (ctx) {
+  | None =>
+    let prepared = nowhere(~settings, typ);
+    (
+      to_segment(prepared),
+      diff_ids(~against=nowhere(~settings, against), prepared),
+    );
+  | Some(ctx) =>
+    let (typ, shown) = Naming.show(~ctx, [typ], typ);
+    let prepared = prepare(~settings, typ);
+    let against = prepare(~settings, Naming.called_here(ctx, against));
+    (
+      tagged((to_segment(prepared), shown)),
+      diff_ids(~ctx, ~against, prepared),
+    );
+  };

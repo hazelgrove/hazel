@@ -17,7 +17,9 @@ type deferral_position_t =
    signatures out, 0 being the item's own. For the item of `y` in
    `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
    `this.T` and `this.I.U`. A member is known by its label, so it means the
-   same in every copy of the signature, and no name can capture it. */
+   same in every copy of the signature, and no name can capture it. A path of
+   one label is a type, and a longer one starts at a module: what is projected
+   from a type `S` of the signature is a projection from `this.S`. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_ref = {
   up: int,

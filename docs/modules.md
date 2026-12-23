@@ -200,7 +200,8 @@ holes and malformed items.
   in terms of the context outside the signature, except that it refers to
   another member by where it is, a `TypeMember` leaf (`Grammar.member_ref`):
   how many signatures out the member's signature is, 0 for the item's own,
-  and the path to the member in it (`T`, or `I.T` through a sub-module). A
+  and the path to the member in it (`T`, or `I.T` through a sub-module: what is
+  projected from a type `S` is a projection from the leaf of `S`). A
   leaf is not a variable: no `Var` in a closed signature means a sibling, so
   no substitution can capture one. `Typ.sig_members` reads the members
   independently, each leaf replaced by its member's definition, or, with
@@ -377,7 +378,10 @@ inert, with its definition closed at elaboration. A module whose items are
 all `ModVal` or `type` items is a value. An item's label and the name it binds are
 two things: where a value put into later items mentions a variable written as
 an item's name, the item becomes `ModRenamed`, which binds a new name and keeps
-the member's label, and shows as `let (y=y') = e`.
+the member's label. No program has such an item, so it is shown with the
+label for a name, and the variable from outside bound to another around the
+module, `let y' = y in { let y = e; … }` (`ModuleForms`, which also shows a
+module bound by an elaborated `let` as `module A = e in …`).
 
 `Dot` on a module value returns the named binding. Ascribing a module value
 to a signature (`Ascriptions.re`) seals it: the signature's type members

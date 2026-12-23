@@ -16,14 +16,15 @@ let rec text = (node: H.t): string =>
   | Element({ children, _ }) => String.concat(List.map(children, ~f=text))
   };
 
-/* The text the context panel shows for [entry], alone in its context: its
-   columns (name, separator, type), each trimmed, a space apart. */
-let render = (entry: Ctx.entry): string =>
+/* The text the context panel shows for [entry] of [ctx], by default alone in it:
+   its columns (name, separator, type), each trimmed, a space apart. */
+let render = (~ctx: option(Ctx.t)=?, entry: Ctx.entry): string => {
+  let ctx = Option.value(ctx, ~default=Ctx.of_entries([entry]));
   switch (
-    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
+    Web.ContextInspector.context_entry_view(~globals, ~ctx, entry)
     |> H.unsafe_convert_exn
   ) {
-  | Element({ children: [Element({ children: columns, _ })], _ }) =>
+  | Element({ children: columns, _ }) =>
     columns
     |> List.map(~f=column =>
          text(column)
@@ -32,9 +33,10 @@ let render = (entry: Ctx.entry): string =>
          |> String.strip
        )
     |> String.concat(~sep=" ")
-  /* Any other layout is not the one-entry panel under test. */
-  | _ => fail("the context panel shows one entry")
+  | Text(_)
+  | Widget => fail("the context panel shows an entry as an element")
   };
+};
 
 /* The alias entry [code] binds [name] to, as seen in any context. */
 let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
@@ -152,6 +154,38 @@ let tests = (
         /* Applying them expands no name. */
         shows("T", "type T = M.I");
         shows("U", "type U = M.L");
+      },
+    ),
+    test_case(
+      "a name that means another type there has a tag",
+      `Quick,
+      () => {
+        let shows = (code, name, expected) => {
+          let (ctx, _) = Test_Statics_Naming.last(code);
+          let entry =
+            Ctx.lookup_var(ctx, name)
+            |> Option.value_exn(~message="no value " ++ name);
+          check(
+            string,
+            code,
+            expected,
+            Test_Statics_Naming.without_sites(
+              render(~ctx, VarEntry(entry)),
+            ),
+          );
+        };
+        let stack = Test_Statics_Naming.hidden_start;
+        shows(stack ++ "let s = A.start in let it = 1 in it", "s", "s : A.T");
+        shows(
+          stack ++ "let s = A.start in " ++ stack ++ "let it = 1 in it",
+          "s",
+          "s : A~.T",
+        );
+        shows(
+          "typfun a -> fun (x : a) -> typfun a -> fun (y : a) -> let it = 1 in it",
+          "x",
+          "x : a~",
+        );
       },
     ),
     test_case(

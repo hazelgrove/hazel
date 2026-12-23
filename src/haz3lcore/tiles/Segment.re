@@ -330,25 +330,28 @@ and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => 
 }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
-  /* No form for this label in s: an incomplete tile with its first shard
-     takes a compound form of s spelled by its present shards. (A lone `=`
-     must keep owing its `let`, not become the labeled-tuple `=`.) */
+  /* An incomplete tile with its first shard takes the compound form of s that
+     its shards spell, if there is one: a signature's `type T = Int` without its
+     `=` is `type T`, as when read, and so is a `let` without its `in` a
+     module's item. (A lone `=` must keep owing its `let`, not become the
+     labeled-tuple `=`.) */
+  let spelled_by_shards =
+    Tile.is_complete(t) || !Tile.has_end(Left, t)
+      ? []
+      : Form.compound_remold_candidates(Tile.effective_label(t), s)
+        |> List.map(~f=form =>
+             {
+               ...t,
+               form,
+               sort: s,
+               shards: List.init(List.length(t.shards), ~f=Fn.id),
+             }
+           );
   let candidates =
-    switch (Form.remold_candidates(Tile.label(t), s)) {
-    | [] when !Tile.has_end(Left, t) => []
+    switch (spelled_by_shards) {
+    | [_, ..._] => spelled_by_shards
     | [] =>
-      let shards = List.init(List.length(t.shards), ~f=Fn.id);
-      Form.compound_remold_candidates(Tile.effective_label(t), s)
-      |> List.map(~f=form =>
-           {
-             ...t,
-             form,
-             sort: s,
-             shards,
-           }
-         );
-    | forms =>
-      forms
+      Form.remold_candidates(Tile.label(t), s)
       /* A keyword stays a keyword: a compound tile whose label is a single
          token (`type`, `let`, `module`) is not remolded into the atomic
          operand that token also lexes as. */

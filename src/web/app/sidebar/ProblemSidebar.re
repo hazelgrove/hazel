@@ -79,8 +79,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
     CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
-  | InfoMPat({ cls, _ }) =>
-    span_c("problem-description", [text(Language.Cls.show(cls))])
+  | InfoMPat(info) => CursorInspector.mpat_view(info)
   | Secondary(_) => div([])
   };
 

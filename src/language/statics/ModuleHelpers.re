@@ -332,7 +332,12 @@ let exported_type =
   let siblings =
     List.filter_map(Typ.free_vars(ty), ~f=x =>
       switch (standing(x)) {
-      | Exported(label) => Some((x, label))
+      | Exported(label) =>
+        Some({
+          Typ.name: x,
+          label,
+          is_type: Option.is_none(Ctx.lookup_var_named(inner, x)),
+        })
       | Outside
       | Local => None
       }

@@ -163,6 +163,17 @@ let member_of_item = (item: t): option(member) =>
    name as written, which is its label, and the name its mentions have once they
    are resolved, that of its site. A type is declared at its name's pattern, as
    an alias is, and a value at the item. */
+let is_type = (item: t): bool =>
+  switch (item.term) {
+  | SigType(_)
+  | SigTypeAbstract(_) => true
+  | SigLet(_)
+  | SigModule(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => false
+  };
+
 let declared_by = (item: t): option((string, TyVar.t)) =>
   switch (item.term) {
   | SigType(tp, _)

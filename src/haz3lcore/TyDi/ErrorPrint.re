@@ -33,28 +33,9 @@ module Print = {
      messages go through the editor's own type printer (parenthesized
      tuples, etc.); an unknown type or type hole is shown as "?". */
   let typ_among =
-      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
-    let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
-    let tagged: ZipperBase.MapPiece.updater =
-      fun
-      | Tile(t) as piece =>
-        switch (Id.Map.find(shown, t.id)) {
-        | Some({ written, tag: Some(tag), _ }) =>
-          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
-          [
-            Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          ];
-        | Some({ tag: None, _ })
-        | None => [piece]
-        }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
-  };
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) =>
+    TypToSegment.typ_to_segment_tagged(~settings, ~show, ty)
+    |> seg(~holes="?");
 
   let typ = (~ctx: Ctx.t, ty: Typ.t): string =>
     typ_among(Naming.show(~ctx, [ty]), ty);
@@ -655,6 +636,14 @@ let tpat_mark_string: Mark.t => string =
     )
   | _ => "(static error)";
 
+/* A malformed module name is all that is wrong with one. */
+let mpat_mark_string = (~cls: Cls.t, m: Mark.t): string =>
+  switch (m) {
+  | BadToken(token) => prn("\"%s\" isn't a valid module name", token)
+  /* The class says what is broken: "Broken module name". */
+  | _ => Cls.show(cls)
+  };
+
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
   | InfoDrv(drv) =>
@@ -705,7 +694,12 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(m) => sig_mark_string(m)
     | None => "(static error)"
     }
-  | _ => "(static error)"
+  | InfoMPat({ cls, _ }) =>
+    switch (Mark.highest(marks)) {
+    | Some(m) => mpat_mark_string(~cls, m)
+    | None => "(static error)"
+    }
+  | Secondary(_) => "(static error)"
   };
 
 let format_error = (term, error) =>

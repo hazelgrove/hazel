@@ -929,10 +929,12 @@ let abbreviate_tests = [
           abbreviated_typ(arrow(int_(), ty));
           abbreviated_typ(t(List(ty)));
           /* The printer leaves a signature member's type unparenthesized,
-             while parentheses a bare tuple would take are still charged. */
+             while parentheses a bare tuple would take are still charged. The
+             member has a name of its own: a use of it from below another of its
+             name would print numbered, wider than its charge. */
           abbreviated_typ(
             ~exact=false,
-            t(Sig(Open([sig_item(SigType(tvar("T"), ty))]))),
+            t(Sig(Open([sig_item(SigType(tvar("M"), ty))]))),
           );
         },
       );
