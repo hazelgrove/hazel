@@ -200,7 +200,12 @@ let mk = (init: string): list(Action.t) => {
  * 2. Build zippers for both: type their shared text once, then move
  *    the caret left to each version's caret
  * 3. Get Point.t coordinates from each via Measured
- * 4. Apply Select(PointToPoint) to create the selection */
+ * 4. Apply Select(PointToPoint) to create the selection
+ *
+ * Carets are placed by counting the literal's characters, here and in
+ * parse_zipper, but a hole the editor adds is one more caret stop. Write
+ * it as ? in the literal if it follows a caret, or that caret lands one
+ * character too far right. */
 let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
   let has_anchor =
@@ -1020,6 +1025,42 @@ let destruct_tests = [
       mk({|if¦ 1 then 2 else 3|})
       @ [Destruct(Local(Left, ByChar)), Destruct(Local(Left, ByChar))],
     ~goal={|¦ 1 then 2 else 3|},
+  ),
+  /* DESTRUCTION: RE-LEXING OPERATOR TOKENS (#2988) */
+  test(
+    ~name="Backspace inside operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Delete inside operator re-lexes the remainder",
+    ~acts=mk({|1 ¦=>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Backspace inside longer operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?>?> 2|},
+  ),
+  test(
+    ~name="Delete mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 =>¦> 2|},
+  ),
+  test(
+    ~name="Backspace mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 =¦>> 2|},
+  ),
+  test(
+    ~name="Backspace a float's leading digit, then retype it",
+    ~acts=mk({|1¦.5|}) @ [Destruct(Local(Left, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
+  ),
+  test(
+    ~name="Delete a float's leading digit, then retype it",
+    ~acts=mk({|¦1.5|}) @ [Destruct(Local(Right, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
   ),
   /* DESTRUCTION: AMPHIBIOUS PREFIX/INFIX OP */
   test(
@@ -5329,19 +5370,27 @@ let test_cut_paste =
     },
   );
 
-/* Helper: destruct test for char-level selections. Selects the range,
- * destructs, and checks the resulting text. */
-let test_destruct_char = (~name, ~init: string, ~goal: string): test_case(_) =>
+/* Helper: test for char-level selections. Selects the range, performs the
+ * action over it, and checks the resulting text. */
+let test_char_selection =
+    (~action: Action.t, ~name, ~init: string, ~goal: string): test_case(_) =>
   test_case(
     name,
     `Quick,
     () => {
       let z = mk_zipper(init);
-      let z = perform(z, [Destruct(Local(Left, ByChar))]);
+      let z = perform(z, [action]);
       let actual = printer(z);
       check(testable(Fmt.string, String.equal), name, goal, actual);
     },
   );
+
+let test_destruct_char =
+  test_char_selection(~action=Destruct(Local(Left, ByChar)));
+
+/* Types a character over the selection. */
+let test_insert_char = (~insert: string) =>
+  test_char_selection(~action=Insert(insert));
 
 /* Q. Cross-boundary cut-paste tests */
 let cross_boundary_tests = [
@@ -5492,6 +5541,72 @@ let cross_boundary_tests = [
     ~name="Delete selection including closing comment hash",
     ~init={|#hel§lo#¦?|},
     ~goal={|#hel¦#?|},
+  ),
+  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  test_destruct_char(
+    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~goal={|1 #a#¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a comment keeps its opening hash",
+    ~init={|§1 + #ab¦c# 2|},
+    ~goal={|¦#c# 2|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~goal={|"a"¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a string keeps its opening quote",
+    ~init={|§"a" ++ "bc¦d"|},
+    ~goal={|¦"d"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection spanning two strings keeps both outer quotes",
+    ~init={|"a§b" ++ "c¦d"|},
+    ~goal={|"a"¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from just inside a string into another keeps both outer quotes",
+    ~init={|"§ab" ++ "¦cd"|},
+    ~goal={|""¦~"cd"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from comment into string keeps both outer delimiters",
+    ~init={|1 #a§b# ++ "c¦d"|},
+    ~goal={|1 #a#¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from string into comment keeps both outer delimiters",
+    ~init={|"a§b" ++ #c¦d#|},
+    ~goal={|"a"¦#d#|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only an opening quote leaves the string intact",
+    ~init={|§"¦ab"|},
+    ~goal={|"¦ab"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only a closing quote leaves the string intact",
+    ~init={|"ab§"¦|},
+    ~goal={|"ab¦"|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~insert="X",
+    ~goal={|"a"~X¦|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~insert="X",
+    ~goal={|1 #a#~X¦|},
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
