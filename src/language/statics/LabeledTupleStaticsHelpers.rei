@@ -51,13 +51,15 @@ let value_positions: Exp.t => list(Exp.t);
    Where a tuple of one label is expected, it is not put into one, as any other
    expression may be. */
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
+/* The same for a tuple pattern with labels of its own */
+let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
 /* Whether an expression is such a literal, or has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
    wrong instead. */
 let labels_missing_around:
-  (Ctx.t, Typ.t, list(TupleEntry.t(Exp.t))) =>
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(LabeledTuple.label), Typ.t));
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);

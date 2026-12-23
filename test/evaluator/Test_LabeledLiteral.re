@@ -1,4 +1,5 @@
-/* Which expressions are put into a tuple of one label where one is expected.
+/* Which expressions and patterns are put into a tuple of one label where one is
+   expected.
    A tuple literal with labels of its own is not: its labels are read as they
    are written. Any other expression is, whatever labels its value has. */
 open Alcotest;
@@ -121,13 +122,9 @@ let program = ({ label, field, place, _ }, tuple) =>
 
 let print = literal => program(literal, written(literal.entries));
 
-/* A literal with a name for a label is refused, unless it is the one entry
-   that is expected. The value has the type of the field, so there is no other
-   error, and it runs as if the label were written around it. */
-let refused_if_labels_do_not_fit = (literal): bool => {
-  let { entries, label, field, _ } = literal;
-  let src = print(literal);
-  let (errors, result) = outcome(src);
+/* Whether entries are the one that is expected, and the errors on their labels
+   if not */
+let label_errors = ({ entries, label, _ }: literal): (bool, list(string)) => {
   let names =
     List.filter_map(entries, ~f=((l, _)) =>
       switch (l) {
@@ -152,6 +149,15 @@ let refused_if_labels_do_not_fit = (literal): bool => {
       List.map(others, ~f=unexpected(_, label))
       |> List.sort(~compare=String.compare)
     };
+  (fits, expected);
+};
+
+/* A literal with a name for a label is refused, unless it is the one entry
+   that is expected. The value has the type of the field, so there is no other
+   error, and it runs as if the label were written around it. */
+let refused_with = (literal, src, ~result as expected_result): bool => {
+  let (errors, result) = outcome(src);
+  let (fits, expected) = label_errors(literal);
   if (!List.equal(String.equal, errors, expected)) {
     QCheck.Test.fail_reportf(
       "`%s` has the errors [%s], not [%s]",
@@ -160,12 +166,41 @@ let refused_if_labels_do_not_fit = (literal): bool => {
       String.concat(~sep="; ", expected),
     );
   };
-  let as_field = "(" ++ label ++ "=" ++ snd(field) ++ ")";
-  if (!fits && !String.equal(result, as_field)) {
-    QCheck.Test.fail_reportf("`%s` gives %s, not %s", src, result, as_field);
+  if (!fits && !String.equal(result, expected_result)) {
+    QCheck.Test.fail_reportf(
+      "`%s` gives %s, not %s",
+      src,
+      result,
+      expected_result,
+    );
   };
   true;
 };
+let as_field = ({ label, field, _ }) =>
+  "(" ++ label ++ "=" ++ snd(field) ++ ")";
+let refused_if_labels_do_not_fit = literal =>
+  refused_with(literal, print(literal), ~result=as_field(literal));
+
+/* The same of a pattern that is written as the literal is, for a function's
+   parameter: each variable gets its value. */
+let pattern_program = ({ entries, label, field, _ } as literal) => {
+  let vars = List.mapi(entries, ~f=(i, _) => "p" ++ Int.to_string(i));
+  Printf.sprintf(
+    "let f : (%s=%s) -> ? = fun %s -> [%s] in f%s",
+    label,
+    fst(field),
+    written(List.map2_exn(entries, vars, ~f=((l, _), var) => (l, var))),
+    String.concat(~sep=", ", vars),
+    as_field(literal),
+  );
+};
+let pattern_refused_if_labels_do_not_fit = ({ entries, _ } as literal) =>
+  refused_with(
+    literal,
+    pattern_program(literal),
+    ~result=
+      "[" ++ String.concat(~sep=", ", List.map(entries, ~f=snd)) ++ "]",
+  );
 
 /* The same value through a variable is put into the tuple whatever its labels
    are, unless it has the one that is expected. */
@@ -190,7 +225,7 @@ let accepted_by_name = (literal): bool => {
   };
 };
 
-let law = (name, holds) =>
+let law = (~print=print, name, holds) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
     QCheck.Test.make(~name, ~count=300, QCheck.make(~print, literal), holds),
@@ -344,6 +379,49 @@ let tests = (
     law(
       "A literal is refused exactly if its labels do not fit",
       refused_if_labels_do_not_fit,
+    ),
+    law(
+      ~print=pattern_program,
+      "So is a pattern",
+      pattern_refused_if_labels_do_not_fit,
+    ),
+    Test_LabelMarks.marked(
+      "The label of a pattern where another is expected",
+      "let (⟦b⟧=x) : (a=(b=Int)) = (a=(b=1)) in x",
+      unexpected("b", "a"),
+    ),
+    gives(
+      "A pattern is refused, and matches as if the label were around it",
+      [
+        (
+          "let f : (a=(b=Int)) -> Int = fun (b=x) -> x in f(a=(b=1))",
+          [unexpected("b", "a")],
+          "1",
+        ),
+        (
+          "let f : (c=(a=Int, b=Int)) -> Int = fun (a=x, b=y) -> x - y in f(c=(5, 3))",
+          a_and_b,
+          "2",
+        ),
+        ("case (a=(b=1)) | (b=x) => x end", [unexpected("b", "a")], "1"),
+        (
+          "let f : (a=(a=Int, Int)) -> Int = fun (a=x, y) -> x - y in f(a=(5, 3))",
+          ["Expecting a tuple of 1 element but got 2 elements"],
+          "2",
+        ),
+      ],
+    ),
+    accepted(
+      "Any other pattern is put into the tuple",
+      [
+        ("let f : (a=(b=Int)) -> Int = fun x -> x.a.b in f(a=(b=1))", "1"),
+        (
+          "let f : (a=(Int, Int)) -> Int = fun (x, y) -> x - y in f(a=(5, 3))",
+          "2",
+        ),
+        ("let f : (a=(_=Int)) -> Int = fun (_=x) -> x in f(a=(_=1))", "1"),
+        ("let f : (a=Int) -> Int = fun (a=x) -> x in f(1)", "1"),
+      ],
     ),
     law("The same value with a name is accepted", accepted_by_name),
   ],

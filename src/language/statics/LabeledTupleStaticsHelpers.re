@@ -296,14 +296,39 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
    An entry has a label of its own only if it has a name: `(1, 2)` has none, and
    neither has `(_=1)`, whose `_` says so. A label that is still a hole may yet
    be filled with `_`. */
+let has_own_label = (entries: list(TupleEntry.t('e))): bool =>
+  List.exists(entries, ~f=entry =>
+    Option.is_some(TupleEntry.known_label_name(entry))
+  );
 let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
-  literal_entries(Exp.strip_wrappers(e))
-  |> Option.filter(
-       ~f=
-         List.exists(~f=entry =>
-           Option.is_some(TupleEntry.known_label_name(entry))
-         ),
-     );
+  literal_entries(Exp.strip_wrappers(e)) |> Option.filter(~f=has_own_label);
+
+/* The same for patterns: `(b=x)` is not for a type (a=(b=Int)), and `x` and
+   `(x, y)` are put into a tuple of one label. A pattern that repeats a label is
+   wrong by itself. */
+let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Tuple(entries) =>
+    Option.some_if(
+      has_own_label(entries)
+      && count_distinct(entries) == List.length(entries),
+      entries,
+    )
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_)
+  | LabelLit(_)
+  | Asc(_) => None
+  };
 
 /* A literal in a branch is as much written where the type is expected as one
    that is the whole expression. */
@@ -319,7 +344,7 @@ let rec gives_labeled_literal = (e: Exp.t): bool =>
    literal's one entry. In (b=(x=1, y=2)) for (a=(x=Int, y=Int)), b is written
    for a. */
 let rec labels_missing_around =
-        (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t(Exp.t)))
+        (ctx: Ctx.t, ana: Typ.t, entries: list(TupleEntry.t('e)))
         : option((list(LabeledTuple.label), Typ.t)) => {
   let is_only_entry_for = field =>
     switch (entries) {

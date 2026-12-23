@@ -3302,6 +3302,47 @@ and upat_to_info_map =
     (info, elab, add_info(IdTagged.ids(lifted), InfoPat(info), m));
   };
 
+  /* refused_literal for a tuple pattern with labels of its own. Such a rule may
+     not match, as any other with an error. */
+  let refused_pattern = (entries, inner_ty, l, m) => {
+    let (info, elab, m) = elaborate_singleton_tuple(inner_ty, l, m);
+    let expected_labels =
+      LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
+    let (is_label_wrong, m) =
+      List.fold(entries, ~init=(false, m), ~f=((is_wrong, m), entry) =>
+        switch (entry) {
+        | Grammar.Labeled(_, label, _) =>
+          let marks =
+            LabeledTupleStaticsHelpers.check_label(
+              ~expected_labels,
+              ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+              label,
+            );
+          (
+            is_wrong || !List.is_empty(marks),
+            set_marks_label(m, label, marks),
+          );
+        | Unlabeled(_) => (is_wrong, m)
+        }
+      );
+    let info =
+      is_label_wrong
+        ? {
+          ...info,
+          constraint_: Coverage.Constraint.Hole(Some(info.constraint_)),
+        }
+        : prepend_pat_mark(
+            info,
+            ExpectationMismatch({
+              ana,
+              syn: info.syn_ty,
+              written_size: Some(List.length(entries)),
+            }),
+            (),
+          );
+    (info, elab, add_info(Pat.info_ids(upat), InfoPat(info), m));
+  };
+
   let default_case = () =>
     switch (term) {
     | MultiHole(tms) =>
@@ -3885,35 +3926,46 @@ and upat_to_info_map =
   } else {
     switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
     | Some((ana_entry, l1, ana_ty)) =>
-      // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
-      // So for performance reasons we'll just do it here.
-      let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
-
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
-      | Entries([entry])
-          when
-            Typ.may_line_up(ana_entry, entry)
-            || LabeledTupleStaticsHelpers.mislabels_sole_field(
-                 ctx,
-                 ~field=ana_ty,
-                 entry,
-               ) =>
-        default_case()
-      | MayBeTuple =>
-        /* Unknown type could be a singleton labeled tuple. Only elaborate
-           (destructure) if the pattern is a Var whose name matches the label.
-           Otherwise, the pattern should have the full tuple type. */
-        switch (Pat.strip_wrappers(upat).term) {
-        | Var(name) when String.equal(name, l1) =>
-          /* Pattern name matches label - this is destructuring */
-          elaborate_singleton_tuple(ana_ty, l1, m)
-        | _ =>
-          /* Pattern name doesn't match label - use full tuple type */
-          default_case()
+      switch (LabeledTupleStaticsHelpers.labeled_pattern(upat)) {
+      | Some(entries) =>
+        switch (
+          LabeledTupleStaticsHelpers.labels_missing_around(ctx, ana, entries)
+        ) {
+        | Some(([_, ..._], _)) => refused_pattern(entries, ana_ty, l1, m)
+        | Some(([], _))
+        | None => default_case()
         }
-      | Entries(_)
-      | NoTuple => elaborate_singleton_tuple(ana_ty, l1, m)
-      };
+      | None =>
+        // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
+        // So for performance reasons we'll just do it here.
+        let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
+
+        switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
+        | Entries([entry])
+            when
+              Typ.may_line_up(ana_entry, entry)
+              || LabeledTupleStaticsHelpers.mislabels_sole_field(
+                   ctx,
+                   ~field=ana_ty,
+                   entry,
+                 ) =>
+          default_case()
+        | MayBeTuple =>
+          /* Unknown type could be a singleton labeled tuple. Only elaborate
+             (destructure) if the pattern is a Var whose name matches the label.
+             Otherwise, the pattern should have the full tuple type. */
+          switch (Pat.strip_wrappers(upat).term) {
+          | Var(name) when String.equal(name, l1) =>
+            /* Pattern name matches label - this is destructuring */
+            elaborate_singleton_tuple(ana_ty, l1, m)
+          | _ =>
+            /* Pattern name doesn't match label - use full tuple type */
+            default_case()
+          }
+        | Entries(_)
+        | NoTuple => elaborate_singleton_tuple(ana_ty, l1, m)
+        };
+      }
     | None => default_case()
     };
   };
