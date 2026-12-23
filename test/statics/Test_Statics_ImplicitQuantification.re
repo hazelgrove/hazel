@@ -1479,6 +1479,27 @@ y@<Int>|},
       },
     ),
     test_case(
+      "an applied constructor with written type arguments gets an implicit typfun (2955/F36)",
+      `Quick,
+      () => {
+        let box = "type Box(b) = + Box(b) in ";
+        let src = box ++ {|let f : Box(a) = Box@<a>(?) in f@<Int>|};
+        no_errors(src);
+        check(binders, "typfun", [("a", true)], fst(elab_binders(src)));
+        no_errors(box ++ {|let f : a -> Box(Int) = fun _ -> Box(1) in f|});
+        no_errors(
+          box ++ {|let f : (Box(Int), [a]) = (Box@<Int>(1), []) in f|},
+        );
+        no_errors(
+          {|type E(b, c) = + L(b) + R(c) in let f : E(Int, a) = (L@<Int, ?>)(1) in f@<Bool>|},
+        );
+        /* A function's result can be a `poly`, whatever it is applied to. */
+        no_errors(
+          {|let k = typfun b -> fun (x : b) -> typfun c -> fun (y : c) -> y in let f : a -> a = k@<Int>(1) in f@<Bool>(true)|},
+        );
+      },
+    ),
+    test_case(
       "free variables are quantified around deferred type arguments",
       `Quick,
       () => {

@@ -532,8 +532,16 @@ let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
      `poly a -> Option(a)`, and no `poly a -> Option([a])`. */
   | Constructor(ctr, ty) =>
     !is_bound_var(ctx, ctr, ty) && !ctr_has_type(ctx, ctr, ty, ana)
-  /* Applied, it makes a value of a sum type. A function can return a `poly`. */
+  /* Applied, it makes a value of a sum type, also if its type arguments are
+     written. A function can return a `poly`. */
   | Ap(_, fn, _) =>
+    let fn =
+      switch (Exp.strip_wrappers(fn).term) {
+      | TypAp(fn, _) => fn
+      /* Any other form, one added later too, is itself what is applied, and
+         ctr_name says of each whether it is a constructor. */
+      | _ => fn
+      };
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) => !is_bound_var(ctx, ctr, None)
     | None => false
