@@ -4144,6 +4144,18 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
+      /* Where ana does not say what the constructor holds, the value matched
+         need not hold what is said of it here, and it is cast. */
+      let arg_elab =
+        switch (
+          Option.bind(
+            ctr,
+            ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
+          )
+        ) {
+        | Some(_) => arg_elab
+        | None => ascribe_pat(ctx, arg_elab, ty_in)
+        };
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =
