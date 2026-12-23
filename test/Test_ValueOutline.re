@@ -499,11 +499,7 @@ let test_drawer_width_floor = () => {
         elaborated: None,
         utility: u,
       },
-      str(
-        ProbeProj.sexp_of_action(
-          ProbeProj.DrawerWidth.resize(ProbeProj.init_probe_model, Probe, w),
-        ),
-      ),
+      str(ProbeProj.sexp_of_action(ProbeProj.DrawerWidth.resize(Probe, w))),
     )
     |> Sexplib.Sexp.of_string
     |> ProbeProj.probe_model_of_sexp
@@ -553,14 +549,15 @@ let test_drawer_widths = () =>
         expected,
         ProbeProj.DrawerWidth.(of_sample(model, a), of_sample(model, b)),
       );
-    let drag = (model, ~first: Language.Sample.t, sample, width) =>
+    let drag = (model, ~first: Language.Sample.t, sample, columns) =>
       act(
         model,
-        ProbeProj.DrawerWidth.drag(
-          model,
-          ~first=Some(first.id),
-          sample,
-          width,
+        ProbeProj.DrawerWidth.(
+          drag(
+            model,
+            dragged(model, ~first=Some(first.id), sample),
+            columns,
+          )
         ),
       );
     let step = (model, indicated, columns) =>
@@ -586,6 +583,13 @@ let test_drawer_widths = () =>
         /* `b` alone, as in One mode, or first */
         let m = drag(m, ~first=b, b, 40);
         check_widths("also once it is shown first", (54, 40), m);
+        let m = step(step(m, b, 14), b, 4);
+        check_widths("past the probe's, the keys on it", (54, 58), m);
+        let m = drag(m, ~first=a, b, 54);
+        let m = drag(step(m, a, 4), ~first=a, b, 40);
+        check_widths("a drag to the probe's shares it", (58, 40), m);
+        let m = drag(m, ~first=a, b, 58);
+        let m = drag(step(m, a, -4), ~first=a, b, 40);
         let m = step(m, a, -4);
         check_widths("the others keep the probe's", (50, 40), m);
         let m = step(m, b, -40);

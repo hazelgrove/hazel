@@ -147,15 +147,27 @@ let probe = (m: History.Model.t): Haz3lcore.ProbeProj.probe_model =>
     Sexplib.Sexp.of_string(probe_model(m)),
   );
 
-/* The drawer's sizes, and what gives a model one of them. */
+/* The drawer's sizes, and what sets one of them. */
 type size =
   | Rows
   | Width(Haz3lcore.ProbeProj.DrawerWidth.owner);
-let resize = (m: History.Model.t, size, n: int): Haz3lcore.ProbeProj.action =>
+let resize = (size, n: int): Haz3lcore.ProbeProj.action =>
   switch (size) {
   | Rows => SetDrawerRows(n)
-  | Width(owner) =>
-    Haz3lcore.ProbeProj.DrawerWidth.resize(probe(m), owner, n)
+  | Width(owner) => Haz3lcore.ProbeProj.DrawerWidth.resize(owner, n)
+  };
+/* As a drag does, on this render of the probe. */
+let drag_to = (m: History.Model.t, size, n: int): Haz3lcore.ProbeProj.action =>
+  switch (size) {
+  | Rows => SetDrawerRows(n)
+  | Width(owner) => Haz3lcore.ProbeProj.DrawerWidth.drag(probe(m), owner, n)
+  };
+
+/* The size that it has, set or not. */
+let size_of = (m: History.Model.t, size): int =>
+  switch (size) {
+  | Rows => Haz3lcore.ProbeProj.DrawerHeight.cap(probe(m))
+  | Width(owner) => Haz3lcore.ProbeProj.DrawerWidth.width(probe(m), owner)
   };
 
 /* A drag through these sizes. A move marked as early comes before the render
@@ -169,7 +181,8 @@ let drag_through =
       ~init=(m, m),
       ~f=((rendered, now), (early, n)) => {
         let rendered = early ? rendered : now;
-        let action = probe_local(~drag=id, rendered, resize(m, size, n));
+        let action =
+          probe_local(~drag=id, rendered, drag_to(rendered, size, n));
         (rendered, apply(now, action));
       },
     );
@@ -271,14 +284,21 @@ let gen_step: QCheck.Gen.t(step) = {
   ]);
 };
 
-/* What undo restores of a probe. */
+/* What undo restores of a probe; and what of it is seen, where a size that is
+   not set is the usual one. */
 type shown_state = {
   model: string,
   pin: bool,
+  seen: Haz3lcore.ProbeProj.probe_model,
 };
 let state = (m: History.Model.t): shown_state => {
   model: probe_model(m),
   pin: pinned(m),
+  seen: {
+    ...probe(m),
+    drawer_rows: Some(size_of(m, Rows)),
+    drawer_width: Some(size_of(m, Width(Probe))),
+  },
 };
 
 /* The states before and after the one shown, the nearest first; and whether
@@ -368,27 +388,42 @@ let undo_is_a_list_of_states =
             && undo_len(m) == base
             + List.length(t.past)
             && redo_len(m) == List.length(t.future);
-          ok
-            ? (m, t)
-            : QCheck.Test.fail_reportf(
-                "%d undo steps for %d, %d redo steps for %d",
-                undo_len(m) - base,
-                List.length(t.past),
-                redo_len(m),
-                List.length(t.future),
-              );
+          let seen =
+            switch (t.past) {
+            | [before, ..._] =>
+              !
+                Poly.equal(
+                  (before.seen, before.pin),
+                  (t.now.seen, t.now.pin),
+                )
+            | [] => true
+            };
+          !seen
+            ? QCheck.Test.fail_report("an undo step that shows nothing")
+            : ok
+                ? (m, t)
+                : QCheck.Test.fail_reportf(
+                    "%d undo steps for %d, %d redo steps for %d",
+                    undo_len(m) - base,
+                    List.length(t.past),
+                    redo_len(m),
+                    List.length(t.future),
+                  );
         };
-        let resized = (size, m, m') =>
-          sets_only(size, m, m')
-            ? m' : QCheck.Test.fail_report("it set another size as well");
+        let resized = (size, n, m, m') =>
+          !sets_only(size, m, m')
+            ? QCheck.Test.fail_report("it set another size as well")
+            : size_of(m', size) == n
+                ? m' : QCheck.Test.fail_report("it is not the size asked for");
         let change = ((m, t), c) => {
           let m' =
             switch (c) {
             | Resize(size, n) =>
               resized(
                 size,
+                n,
                 m,
-                apply(m, probe_local(m, resize(m, size, n))),
+                apply(m, probe_local(m, resize(size, n))),
               )
             | Do(a) => apply(m, probe_local(m, a))
             | Pin => apply(m, pin)
@@ -423,7 +458,6 @@ let undo_is_a_list_of_states =
           | (Change(c), _) => change(at, c)
           | (Drag(size, moves), _) =>
             let drag = Haz3lcore.Id.mk();
-            let start = m;
             let (at, _) =
               List.fold(
                 moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
@@ -436,10 +470,14 @@ let undo_is_a_list_of_states =
                   let m' =
                     apply(
                       m,
-                      probe_local(~drag, rendered, resize(start, size, n)),
+                      probe_local(
+                        ~drag,
+                        rendered,
+                        drag_to(rendered, size, n),
+                      ),
                     );
                   /* one from an older render has what that had */
-                  let m' = early ? m' : resized(size, m, m');
+                  let m' = early ? m' : resized(size, n, m, m');
                   (agree((m', after(~move=true, t, state(m')))), rendered);
                 }
               );
@@ -1123,16 +1161,16 @@ let tests = (
         let id = Haz3lcore.Id.mk();
         let twice =
           List.fold([14, 15], ~init=m0, ~f=(m, n) =>
-            apply(m, probe_local(~drag=id, m0, resize(m0, Rows, n)))
+            apply(m, probe_local(~drag=id, m0, resize(Rows, n)))
           );
         check(int, "back within a frame", steps(m0), steps(twice));
         /* a key while the button is held */
         let held =
           List.fold(
             [
-              (Some(id), resize(m0, Rows, 12)),
+              (Some(id), resize(Rows, 12)),
               (None, SetFold("0", true)),
-              (Some(id), resize(m0, Rows, 11)),
+              (Some(id), resize(Rows, 11)),
             ],
             ~init=m0,
             ~f=(m, (drag, a)) =>

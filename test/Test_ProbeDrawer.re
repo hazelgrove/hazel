@@ -364,6 +364,142 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* Shift-drags of a sample's text through the handlers of the view, while the
+   samples shown change: it sets the width that it did when pressed. */
+type meanwhile =
+  | Move(int)
+  | OtherMode
+  | PinOrUnpin
+  | WidenProbe(int);
+let a_drag_keeps_what_it_drags = {
+  let show =
+    fun
+    | Move(n) => sprintf("to %d", n)
+    | OtherMode => "One or Many"
+    | PinOrUnpin => "pin or unpin"
+    | WidenProbe(n) => sprintf("probe to %d", n);
+  let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
+  /* what the handlers ask of the page; without its specimen a column is 10px
+     wide */
+  let element =
+    js(
+      Js_of_ocaml.Js.Unsafe.eval_string(
+        {|(() => { const text = {classList: {contains: () => true},
+             getBoundingClientRect: () => ({left: 0, top: 0})};
+             return {firstChild: text, setPointerCapture: () => {},
+               releasePointerCapture: () => {}, hasPointerCapture: () => true}})()|},
+      ): Js_of_ocaml.Js.Unsafe.any,
+    );
+  let gen =
+    QCheck.Gen.(
+      oneof_weighted([
+        (4, map(n => Move(n), oneof([20 -- 90, oneof_list([80, 84])]))),
+        (1, return(OtherMode)),
+        (1, return(PinOrUnpin)),
+        (1, map(n => WidenProbe(n), oneof_list([60, 80, 84]))),
+      ])
+    );
+  let run = ((many, steps)) => {
+    let values = [tall_text(3), tall_text(4)];
+    let model = ref(model_of("drawer"));
+    let pinned = ref(false);
+    let info = () => {
+      let hidden = hiding(~from=1, values);
+      let focused = probe(~focus=1, values);
+      pinned^ ? hidden : focused;
+    };
+    let fire = (event, x) => {
+      let local = action =>
+        Ui_effect.of_thunk(() =>
+          model := ProbeProj.M.update(model^, info(), action)
+        );
+      let texts =
+        view(~local, info(), model^).below
+        |> Option.value_exn
+        |> H.unsafe_convert_exn
+        |> H.select(~selector=".value");
+      H.trigger(
+        List.last_exn(texts),
+        ~event_name=event,
+        ~extra_fields=
+          List.Assoc.add(
+            no_modifiers,
+            ~equal=String.equal,
+            "shiftKey",
+            js(Js_of_ocaml.Js._true),
+          )
+          @ [
+            ("currentTarget", element),
+            ("clientX", js(Js_of_ocaml.Js.float(Float.of_int(10 * x)))),
+            ("clientY", js(Js_of_ocaml.Js.float(0.))),
+            ("button", js(0)),
+            ("buttons", js(1)),
+            ("pointerId", js(1)),
+            ("preventDefault", nothing),
+            ("stopPropagation", nothing),
+          ],
+      );
+    };
+    /* the second sample is the first in One mode, which shows it alone */
+    let owner: ProbeProj.DrawerWidth.owner = many ? Sample(1) : Probe;
+    let widths = () => (
+      ProbeProj.DrawerWidth.width(read(model^), Probe),
+      List.Assoc.find(read(model^).sample_widths, 1, ~equal=Int.equal),
+    );
+    in_window(
+      many ? Many : Single,
+      () => {
+        fire("onpointerdown", 80);
+        List.for_all(
+          steps,
+          ~f=step => {
+            let (probes, own) = widths();
+            switch (step) {
+            | Move(n) =>
+              fire("onmousemove", n);
+              switch (owner) {
+              | Probe => Poly.equal(widths(), (n, own))
+              | Sample(_) =>
+                Poly.equal(widths(), (probes, n == probes ? None : Some(n)))
+              };
+            | OtherMode =>
+              ProbeProj.Settings.go(ToggleWindow);
+              true;
+            | PinOrUnpin =>
+              pinned := ! pinned^;
+              true;
+            | WidenProbe(n) =>
+              model := update(info(), SetDrawerWidth(n), model^);
+              true;
+            };
+          },
+        );
+      },
+    );
+  };
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="a drag keeps what it drags, whatever is shown meanwhile",
+      ~count=100,
+      QCheck.make(
+        ~print=
+          ((many, steps)) =>
+            String.concat(
+              ~sep=", ",
+              [many ? "Many" : "One", ...List.map(steps, ~f=show)],
+            ),
+        QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
+      ),
+      input => {
+        let ok = ref(false);
+        with_keyboard(_ => ok := run(input));
+        ok^;
+      },
+    ),
+  );
+};
+
 let tests = (
   "ProbeDrawer",
   [
@@ -1757,5 +1893,6 @@ let tests = (
         shows("typing in a text field", false);
       })
     ),
+    a_drag_keeps_what_it_drags,
   ],
 );

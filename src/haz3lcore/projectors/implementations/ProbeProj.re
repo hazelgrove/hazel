@@ -262,7 +262,7 @@ type probe_ctx = {
   p_info: info,
   /* drawer folds, height and width live in the model */
   model: probe_model,
-  /* the first sample shown, for DrawerWidth.drag */
+  /* the first sample shown, for DrawerWidth.dragged */
   first_sample: option(int),
   /* the one with the focus, of those shown (shown_samples) */
   focused_sample: option(Sample.t),
@@ -457,44 +457,36 @@ module DrawerWidth = {
   let of_sample = (model: probe_model, sample: Sample.t): int =>
     width(model, owner(model, sample));
 
-  /* Sets this width. A sample that has it already keeps what it has, which can
-     be that of the probe. */
-  let resize = (model: probe_model, owner: owner, columns: int): action => {
+  let resize = (owner: owner, columns: int): action => {
     let columns = max(ValueOutline.min_width, columns);
     switch (owner) {
     | Probe => SetDrawerWidth(columns)
-    | Sample(id) =>
-      SetSampleWidth(
-        id,
-        columns == width(model, owner) ? own(model, id) : Some(columns),
-      )
+    | Sample(id) => SetSampleWidth(id, Some(columns))
     };
   };
 
   /* What Shift+Left/Right does, by columns. */
   let step = (model: probe_model, sample: Sample.t, columns: int): action => {
     let owner = owner(model, sample);
-    resize(model, owner, width(model, owner) + columns);
+    resize(owner, width(model, owner) + columns);
   };
 
-  /* What a drag of the sample to this width does, given the model as it was
-     when the drag began. */
-  let drag =
-      (
-        model: probe_model,
-        ~first: option(int),
-        sample: Sample.t,
-        columns: int,
-      )
-      : action => {
-    let is_first = Option.equal(Int.equal, first, Some(sample.id));
-    let owner =
-      switch (owner(model, sample)) {
-      | Probe when !is_first => Sample(sample.id)
-      | (Probe | Sample(_)) as owner => owner
-      };
-    resize(model, owner, columns);
-  };
+  /* Whose width a drag of the sample sets, settled when it is pressed: another
+     sample can be the first before the drag ends. */
+  let dragged =
+      (model: probe_model, ~first: option(int), sample: Sample.t): owner =>
+    Option.equal(Int.equal, first, Some(sample.id))
+      ? owner(model, sample) : Sample(sample.id);
+
+  /* What a drag to this width does. A sample back at the width that the probe
+     has now shares it again; the keys don't do this, or the next press would
+     resize the probe. */
+  let drag = (model: probe_model, owner: owner, columns: int): action =>
+    switch (resize(owner, columns)) {
+    | SetSampleWidth(id, Some(n)) when n == width(model, Probe) =>
+      SetSampleWidth(id, None)
+    | action => action
+    };
 };
 
 module DrawerHeight = {
@@ -845,8 +837,8 @@ let find_best_budget = (width_at: int => int, target_width: int): int => {
 };
 
 module ValueState = {
-  /* the shift-drag in progress: its undo step, and the model from before it */
-  let drag = ref(None: option((Id.t, probe_model)));
+  /* the shift-drag in progress: its undo step, and whose width it sets */
+  let drag = ref(None: option((Id.t, DrawerWidth.owner)));
 };
 
 /* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
@@ -961,7 +953,9 @@ let value_view =
       let target =
         e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
       JsUtil.setPointerCapture(target, e##.pointerId);
-      ValueState.drag := Some((Id.mk(), ctx.model));
+      let owner =
+        DrawerWidth.dragged(ctx.model, ~first=ctx.first_sample, sample);
+      ValueState.drag := Some((Id.mk(), owner));
       ResizeCursor.dragging(true);
     };
     ctx.parent(
@@ -988,7 +982,7 @@ let value_view =
       ValueState.drag^,
       Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
     ) {
-    | (Some((step, start)), Some(goal)) =>
+    | (Some((step, owner)), Some(goal)) =>
       let target_width = max(1, goal.col);
       /* Inline: width isn't linear in budget (Abbreviate is discrete), so
        * bisect. Block: wrap width is target_width directly. */
@@ -1000,14 +994,7 @@ let value_view =
         local(ChangeLength(sample.id, budget));
       | Block =>
         DragStep.within(step, () =>
-          local(
-            DrawerWidth.drag(
-              start,
-              ~first=ctx.first_sample,
-              sample,
-              target_width,
-            ),
-          )
+          local(DrawerWidth.drag(ctx.model, owner, target_width))
         )
       };
     | _ => Effect.Ignore

@@ -101,7 +101,7 @@ type probe_ctx = {
   p_info: ProjectorBase.info,
   /* drawer folds, height and width live in the model */
   model: probe_model,
-  /* the first sample shown, for DrawerWidth.drag */
+  /* the first sample shown, for DrawerWidth.dragged */
   first_sample: option(int),
   /* the one with the focus, of those shown: whole in the drawer, where the
      others are previews */
@@ -133,14 +133,15 @@ module DrawerWidth: {
   type owner =
     | Probe
     | Sample(int);
-  /* Sets this width; a sample that has it already keeps what it has. */
-  let resize: (probe_model, owner, int) => action;
+  /* The width that it has, set or not. */
+  let width: (probe_model, owner) => int;
+  let resize: (owner, int) => action;
   /* What Shift+Left/Right does, by columns. */
   let step: (probe_model, Language.Sample.t, int) => action;
-  /* What a drag of the sample to this width does, given the model as it was
-     when the drag began. */
-  let drag:
-    (probe_model, ~first: option(int), Language.Sample.t, int) => action;
+  /* Whose width a drag of the sample sets, asked when it is pressed. */
+  let dragged: (probe_model, ~first: option(int), Language.Sample.t) => owner;
+  /* What a drag to this width does, given the model as it is now. */
+  let drag: (probe_model, owner, int) => action;
 };
 module DrawerHeight: {
   /* The height cap until the drawer's edge is dragged. */
