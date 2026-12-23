@@ -51,8 +51,11 @@ let tests =
           List.range(80, 101),
         )
       ),
+      /* Test_ParserPieces finds wrong splits. These are what it does not see:
+         where splits are made at all, and comments and projectors, which it
+         does not generate. */
       test_case(
-        "Long text is split only after a tile expecting a root operand",
+        "Where long text is split: past a comment, not after a projector",
         `Quick,
         () =>
         List.iter(
@@ -75,11 +78,6 @@ let tests =
             ("a; ", true),
             ("a + ", true),
             ("let a = 1 in # comment # ", true),
-            ("a ", false),
-            ("let a = 1 ", false),
-            ("a : ", false),
-            ("a : (T) ", false),
-            ("a : (T) ... ", false),
             ("a + ^^fold(b) ", false),
             ("^^fold(a) + ", true),
           ],
