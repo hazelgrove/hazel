@@ -204,34 +204,43 @@ let declared_by = (items: list(Sig.t)): list(declared) =>
        )
   );
 
-/* [scopes]: the signatures around the type, the innermost first. */
-let rec called =
-        (
-          ~fuel=1000,
-          ~scopes: list(scope)=[],
-          ~definitions,
-          ctx: Ctx.t,
-          ty: Typ.t,
-        )
-        : Typ.t => {
-  let go = called(~fuel, ~scopes, ~definitions, ctx);
-  let definitions_of = (scopes, ctx) =>
+/* Where a type is shown. */
+type place = {
+  ctx: Ctx.t,
+  /* The signatures around the type, the innermost first. */
+  scopes: list(scope),
+  /* definitions_in, for the first name that needs them. */
+  definitions: Lazy.t(list((Typ.t, Typ.t))),
+  /* What is called already: a part that a type has many times is the same
+     object. */
+  done_: TypHash.table(Typ.t),
+};
+
+let place = (~scopes=[], ctx: Ctx.t): place => {
+  ctx,
+  scopes,
+  definitions:
     lazy(
-      definitions_in(
-        ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
-        ctx,
+      /* Which of them is taken is asked again (can_read, same_type), and that
+         is what the type shown depends on. */
+      Ctx.untraced(() =>
+        definitions_in(
+          ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
+          ctx,
+        )
       )
-    );
-  let under = (tp: TPat.t, body: Typ.t): Typ.t => {
-    let ctx = Typ.bind_shown(ctx, tp);
-    called(
-      ~fuel,
-      ~scopes,
-      ~definitions=definitions_of(scopes, ctx),
-      ctx,
-      body,
-    );
-  };
+    ),
+  done_: TypHash.table(),
+};
+
+let rec called = (~fuel=1000, place: place, ty: Typ.t): Typ.t =>
+  TypHash.find_or_add(place.done_, ty, () => called_anew(~fuel, place, ty))
+and called_anew =
+    (~fuel, { ctx, scopes, definitions, done_: _ } as here: place, ty: Typ.t)
+    : Typ.t => {
+  let go = called(~fuel, here);
+  let under = (tp: TPat.t, body: Typ.t): Typ.t =>
+    called(~fuel, place(~scopes, Typ.bind_shown(ctx, tp)), body);
   let (term, rewrap) = Typ.unwrap(ty);
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
@@ -278,7 +287,7 @@ let rec called =
     /* A variable that is no alias is its own definition, and what nothing
        binds has none. */
     fuel <= 0 || Typ.fast_equal(definition, ty) || Typ.is_unknown(definition)
-      ? ty : called(~fuel=fuel - 1, ~scopes, ~definitions, ctx, definition);
+      ? ty : called(~fuel=fuel - 1, here, definition);
   };
   /* A reference to a member of a signature around the type: by the name it is
      declared with, unless a member of one further in has that name, and then as
@@ -313,13 +322,7 @@ let rec called =
           |> Option.filter(~f=ty => !Typ.is_unknown(ty));
         switch (definition) {
         | Some(definition) when hidden && fuel > 0 =>
-          called(
-            ~fuel=fuel - 1,
-            ~scopes,
-            ~definitions,
-            ctx,
-            Typ.further_in(~by=up, definition),
-          )
+          called(~fuel=fuel - 1, here, Typ.further_in(~by=up, definition))
         /* A type the signature hides has no other name in it: it shows with a
            tag where a member further in has its own. */
         | Some(_)
@@ -356,8 +359,7 @@ let rec called =
       let reduct =
         fuel > 0 && !is_abs(fn) && is_abs(fn') ? Typ.beta(fn', arg') : None;
       switch (reduct) {
-      | Some(reduct) =>
-        called(~fuel=fuel - 1, ~scopes, ~definitions, ctx, reduct)
+      | Some(reduct) => called(~fuel=fuel - 1, here, reduct)
       | None => TypParamAp(fn', arg') |> rewrap
       };
     | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
@@ -405,11 +407,7 @@ let rec called =
               | Some(TypeManifest(_) | TypeAbstract(_))
               | None => ctx
               };
-            let definitions = definitions_of(scopes, ctx);
-            (
-              after,
-              Sig.map_typ(called(~fuel, ~scopes, ~definitions, ctx), item),
-            );
+            (after, Sig.map_typ(called(~fuel, place(~scopes, ctx)), item));
           },
         );
       Sig(
@@ -436,11 +434,18 @@ let rec called =
   };
 };
 
-/* Once for all the types shown in one place: what is defined there is looked
-   through for the first name that needs it. */
-let called_here = (ctx: Ctx.t): (Typ.t => Typ.t) => {
-  let definitions = lazy(definitions_in(~within=[], ctx));
-  ty => called(~definitions, ctx, ty);
+let called_here = (ctx: Ctx.t): (Typ.t => Typ.t) => called(place(ctx));
+
+let ask = (): ((Ctx.t, list(Typ.t)) => unit) => {
+  let called_here = Ctx.once_for_each(called_here);
+  (ctx, tys) =>
+    List.iter(tys, ~f=ty
+      /* No name is looked for in any other. */
+      =>
+        if (!List.is_empty(Typ.shown_vars(ty))) {
+          ignore(called_here(ctx, ty): Typ.t);
+        }
+      );
 };
 
 /* ctx for showing the definition of the alias [name] in it, which is not to be

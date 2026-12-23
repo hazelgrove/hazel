@@ -455,6 +455,69 @@ let edits = [
       (2, 2),
     ),
   ),
+  /* a type that nothing names but what shows it: the item that does is checked
+     again when its name comes to mean another type */
+  edit_case(
+    "a type only a message names, shadowed",
+    same_as_fresh(
+      ~at=`First,
+      ~analyzed=2,
+      "type T = (Int, Int) in let x : T = (1, 2) in type U = Bool in let y = x + 1 in y",
+      "U",
+      "T",
+      (1, 1),
+    ),
+  ),
+  edit_case(
+    "a type only a result names, renamed",
+    same_as_fresh(
+      ~at=`First,
+      "type T = Int in type U = T in let f = fun (x : ?) -> (x : U) in let y = f(1) in y",
+      "U",
+      "V",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "the name of a type written out, shadowed",
+    same_as_fresh(
+      ~at=`First,
+      "type Tag(a) = Int in let x : Tag(Bool) = 1 in type U(a) = Bool in let y = x in (y, y)",
+      "U",
+      "Tag",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "another name of a shadowed type, shadowed",
+    same_as_fresh(
+      ~at=`Last,
+      "type T = + A + B in type U = T in let x : T = A in type T = Bool in type V = Bool in let y = x in (y, y)",
+      "V",
+      "U",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "the module of a hidden type, shadowed",
+    same_as_fresh(
+      ~at=`Last,
+      "module A : { type T; let x : T } = { type T = Int; let x = 1 } in let y = A.x in module B = { let z = 0 } in let w = y in (w, w)",
+      "B",
+      "A",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "the module of a member's type, shadowed inside a module",
+    same_as_fresh(
+      ~at=`Last,
+      "module A = { type T = + K; let x : T = K } in let y = A.x in module P = { module B = { let z = 0 }; let w = y; let v = (w, w) } in P.v",
+      "B",
+      "A",
+      (0, 0),
+    ),
+  ),
   /* the answer "nothing" */
   edit_case(
     "a name bound where there was none",
@@ -646,9 +709,14 @@ let poisoning = (f: unit => unit): (int, list(string)) => {
             switch (Id.Map.find(again.d_map, id)) {
             | None => note("no info " ++ Id.str8(id))
             | Some(b) =>
-              Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=d =>
-                note(d ++ " at " ++ Cls.show(Info.cls_of(a)))
-              )
+              let at = d => note(d ++ " at " ++ Cls.show(Info.cls_of(a)));
+              Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=at);
+              Option.iter(
+                Ctx.untraced(() =>
+                  DefStaticsCheck.shown_differs(~exactly=false, b, a)
+                ),
+                ~f=at,
+              );
             };
           }
         );

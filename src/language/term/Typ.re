@@ -589,10 +589,11 @@ let declarations =
    root its paths (`m` in `m.T`). A binder is named by its site, so one name
    never means both. They are kept for each object of the forms that can hold one
    twice, so what substitutes for a variable can leave alone the parts it is not
-   in. With [in_names], those in the arguments of the names a type was written by
-   as well. */
+   in. Those in what [in_name] picks of each name a type was written by as
+   well. */
 let vars_free_in =
-    (~in_names: bool): ((~bound: list(TyVar.t)=?, t) => list(TyVar.t)) => {
+    (~in_name: option(IdTagged.IdTag.called => list(t)))
+    : ((~bound: list(TyVar.t)=?, t) => list(TyVar.t)) => {
   let table = TypHash.table();
   let named = TypHash.table();
   let without = (names, xs) =>
@@ -601,15 +602,16 @@ let vars_free_in =
   let rec of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
-    switch (IdTagged.called(ty)) {
-    | [_, ..._] as names when in_names =>
+    switch (IdTagged.called(ty), in_name) {
+    | ([_, ..._] as names, Some(in_name)) =>
       TypHash.find_or_add(named, ty, () =>
-        List.concat_map(names, ~f=({ args, _ }) => args)
-        |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
-             union(xs, free(arg))
+        List.concat_map(names, ~f=in_name)
+        |> List.fold(~init=free_in_term(ty), ~f=(xs, part) =>
+             union(xs, free(part))
            )
       )
-    | _ => free_in_term(ty)
+    | ([], _)
+    | (_, None) => free_in_term(ty)
     }
   and free_in_term = (ty: t): list(TyVar.t) =>
     switch (term_of(ty)) {
@@ -681,12 +683,15 @@ let vars_free_in =
   (~bound=[], ty) => without(bound, free(ty));
 };
 
-let free_vars = vars_free_in(~in_names=false);
+let free_vars = vars_free_in(~in_name=None);
 
 /* What a substitution or a renaming has to look at: it goes into the arguments
    of names too (subst), where a variable can be that the type itself has not,
    as in `Tag(c)` where `type Tag(a) = Int`. */
-let mentioned_vars = vars_free_in(~in_names=true);
+let mentioned_vars = vars_free_in(~in_name=Some(({ args, _ }) => args));
+
+let shown_vars =
+  vars_free_in(~in_name=Some(({ name, args }) => [name, ...args]));
 
 /* [ty], called [names] first of all, and then what it was called already. */
 let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>

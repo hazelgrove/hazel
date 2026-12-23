@@ -138,6 +138,10 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    these, as a substitution goes into such arguments too. */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* All that how [ty] is shown can depend on: mentioned_vars, and those of the
+   names themselves (`M` of `M.T`). */
+let shown_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
 /* [ty] without the names that it and its parts were written by. What is
    remembered for a type by its hash has none, as they are not in the hash. */
 let nameless: t => t;

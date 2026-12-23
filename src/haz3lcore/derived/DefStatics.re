@@ -657,6 +657,14 @@ let alias_of = (it: item): option((Typ.t, TPat.t)) =>
       | LivelitEntry(_) => None,
   );
 
+/* what a check made is shown by the names its types have where it is: those are
+   looked up as a part of it, so that it is made again when one comes to mean
+   another type (Naming.ask) */
+let ask_names = (map: Statics.Map.t): unit => {
+  let ask = Naming.ask();
+  Id.Map.iter(map, ~f=i => ask(Info.ctx_of(i), Info.types_of(i)));
+};
+
 /* [it] summed over the sum below. item statics hollows the continuation,
    so a spine root's info misses later items. the evaluator's reuse
    gating reads a root's elab_term, probe_targets and co_ctx, so each
@@ -783,6 +791,9 @@ let summarize =
       )
     | (Some(_), Some(_), None) => None
     };
+  Option.iter(s_syn, ~f=((elab_syn_ty, syn_ty)) =>
+    Naming.ask((), it.d_ctx_in, [elab_syn_ty, syn_ty])
+  );
   /* a binder's scope is the items below: its uses there, and so its
      unused warning */
   let binders =
@@ -863,6 +874,9 @@ let summarize =
         ...raw,
         user_term: node,
         ancestors: parent,
+        /* the names of its type, which comes from below, are read where it is
+           now: the item can have been checked in an earlier ctx (d_ctx_seen) */
+        ctx: it.d_ctx_in,
       };
       let raw =
         switch (s_syn) {
@@ -1983,6 +1997,7 @@ and calc_plain_item =
           Exp.rep_id(hole),
           Id.Map.remove(map, Exp.rep_id(hole)),
         );
+  ask_names(map);
   {
     d_id: Exp.rep_id(node),
     d_node: node,
@@ -2094,6 +2109,7 @@ and calc_member =
     | Some(InfoExp({ co_ctx, _ })) => CoCtx.names(co_ctx)
     | _ => ["*"]
     };
+  ask_names(map);
   {
     d_id: rep,
     d_node: node,
@@ -2437,6 +2453,8 @@ and calc_module_item =
         );
       | _ => wrap
       };
+    /* the members' have asked for theirs */
+    ask_names(wrap);
     let (d_map, touched) =
       nest_map(~prev=prev_nest, ~touched, chain_map, wrap);
     let (errors, warnings, unused, free) =

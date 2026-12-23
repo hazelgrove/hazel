@@ -623,6 +623,22 @@ let recording = (ctx: t, f: unit => 'a): ('a, reads) => {
 
 let untraced = (f: unit => 'a): 'a => within(None, f);
 
+let once_for_each = (f: t => 'a): (t => 'a) => {
+  /* by size, which tells most ctxs of one program apart */
+  let table: Hashtbl.t(int, list((t, 'a))) =
+    Hashtbl.create(~size=16, (module Int));
+  ctx => {
+    let same_size = Hashtbl.find_multi(table, ctx.size);
+    switch (List.Assoc.find(same_size, ctx, ~equal=phys_equal)) {
+    | Some(v) => v
+    | None =>
+      let v = f(ctx);
+      Hashtbl.add_multi(table, ~key=ctx.size, ~data=(ctx, v));
+      v;
+    };
+  };
+};
+
 let same_answers = (ctx: t, reads: reads): bool =>
   reads.again
   && Poly.equal(reads.from_mode, ctx.use_mode)

@@ -185,6 +185,74 @@ type t =
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
 
+/* The types a mark tells of, those of the marks in it as well. */
+let rec types = (mark: t): list(Typ.t) =>
+  switch (mark) {
+  | BuiltinError(ToLvsMissingLabelsOnTuple(ty) | PivotLabelIsNotString(ty))
+  | BadTrivAp(ty)
+  | BadLivelitModel(ty)
+  | BadTheorem(ty)
+  | IsLivelitName({ exp_t: ty, _ })
+  | TypParamApplyArityMismatch({ callee: ty, _ })
+  | TypDuplicateLabels(_, ty)
+  | TypWantProduct(ty)
+  | TypWantModule({ typ: ty, _ })
+  | TypWantConstructorFoundType(ty)
+  | TupleLabelError({ typ: ty, _ })
+  | CompareFun({ ty, _ })
+  | DuplicateLabel(_, ty)
+  | DuplicateVar(_, ty) => [ty]
+  | InvalidUseMode({ bad_typ: ty1, inner_typ: ty2 })
+  | ExpectationMismatch({ ana: ty1, syn: ty2, _ })
+  | ModuleTypeMemberMismatch({ expected: ty1, actual: ty2, _ }) => [ty1, ty2]
+  | NoMeet(_, sources) =>
+    List.map(sources, ~f=({ ty, _ }: Typ.source) => ty)
+  | InexhaustiveMatch(marks, _) => List.concat_map(marks, ~f=types)
+  | BuiltinError(
+      ProjectLabelsMissingLabels(_) | MissingLabels(_) | ArgumentMustBeTuple |
+      ArgumentMustBeListOfTuples |
+      AtLeast2Arguments |
+      Exactly2Arguments,
+    )
+  | Free(_)
+  | IsBadPartialAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | ModuleMissingMembers(_)
+  | ModuleMemberNotFound(_)
+  | ModuleMemberIsType(_)
+  | SigDuplicateMember(_)
+  | SigLetNotAName
+  | BadOperator(_)
+  | BadToken(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFreeTypeVariable(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypFunApplyArityMismatch(_)
+  | TypDuplicateConstructor(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | ModuleTypeMemberNotFound(_)
+  | TypFreePathRoot(_)
+  | TypAbstractMemberOfSignature(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | Redundant
+  | ExpectedConstructor
+  | IsMulti => []
+  };
+
 /* Declaration-order tag index, derived by ppx_variants_conv. */
 let compare = (a: t, b: t): int =>
   Int.compare(Variants.to_rank(a), Variants.to_rank(b));

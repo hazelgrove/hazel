@@ -168,6 +168,8 @@ type t =
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
 let compare: (t, t) => int;
+/* The types a mark tells of, those of the marks in it as well. */
+let types: t => list(Typ.t);
 let highest: list(t) => option(t);
 /* A module's missing members are its first error, and the Module arm in Statics
    can mark it with a member that doesn't fit its signature as well: the

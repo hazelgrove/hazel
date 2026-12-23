@@ -8,7 +8,8 @@ open Poly;
    its co_ctx (and a module item's scope_co_ctx) holds. not compared:
    [ctx], which divergences compares on a refreshed calc (a reused item
    keeps entries for names it doesn't use until read: DefStatics.refresh),
-   and the marks' contents (types, ids) beyond their kinds */
+   and the marks' contents (types, ids) beyond their kinds, which shown_differs
+   compares as they are shown */
 let sorted = xs => List.dedup_and_sort(~compare=Poly.compare, xs);
 let runtime = co =>
   sorted(List.filter(~f=IncrEval.is_runtime_dependency, CoCtx.names(co)));
@@ -149,6 +150,51 @@ let differ = (~types, a: Info.t, b: Info.t): option(string) =>
       };
     };
   };
+
+/* the types an info tells of, as they are called where it is. An unknown type
+   shows as `?`, whatever it is made of */
+let shown = (i: Info.t): list(Typ.t) =>
+  List.map(Info.types_of(i), ~f=ty =>
+    Naming.called_here(Info.ctx_of(i), ty)
+    |> Typ.map_term(~f_typ=(continue, ty) =>
+         switch (Typ.term_of(ty)) {
+         | Unknown(_) => Typ.temp(Unknown(Internal))
+         | _ => continue(ty)
+         }
+       )
+  );
+
+/* how what [got] shows differs from what [reference] does, if it does: with
+   [exactly], in any name; else in a name that [reference]'s ctx has for
+   something else, or for nothing */
+let shown_differs =
+    (~exactly, reference: Info.t, got: Info.t): option(string) => {
+  let ctx = Info.ctx_of(reference);
+  let here = Info.ctx_of(got);
+  let reads = (ctx, x) =>
+    Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x));
+  let misread = ty =>
+    List.find(Typ.free_vars(ty), ~f=x => reads(here, x) && !reads(ctx, x));
+  let types = shown(got);
+  switch (
+    List.find_map(types, ~f=ty => Option.map(misread(ty), ~f=x => (x, ty)))
+  ) {
+  | Some((x, ty)) =>
+    Some(
+      "shows "
+      ++ Typ.pretty_print(ty)
+      ++ ", where "
+      ++ TyVar.written(x)
+      ++ " is another there",
+    )
+  | None when exactly =>
+    let texts = List.map(~f=Typ.pretty_print);
+    let (a, b) = (texts(shown(reference)), texts(types));
+    let show = String.concat(~sep=", ");
+    a == b ? None : Some("shows " ++ show(a) ++ " / " ++ show(b));
+  | None => None
+  };
+};
 
 let rec dedup_adjacent = (ids: list(Id.t)): list(Id.t) =>
   switch (ids) {
@@ -362,6 +408,14 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
       | (Some(got), c) =>
         Option.iter(differ(~types=true, m, got), ~f=d =>
           at(d ++ " vs monolithic")
+        );
+        Option.iter(shown_differs(~exactly=false, m, got), ~f=d =>
+          at(d ++ " vs monolithic")
+        );
+        Option.iter(Id.Map.find(fresh.merged, id), ~f=f =>
+          Option.iter(shown_differs(~exactly=true, m, f), ~f=d =>
+            at(d ++ " vs monolithic, refreshed")
+          )
         );
         Option.iter(
           place_differs(~own, ~a_map=mono, m, ~b_map=t.merged, got), ~f=d =>

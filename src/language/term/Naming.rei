@@ -27,6 +27,11 @@
    Completion shows no types. */
 let called_here: (Ctx.t, Typ.t) => Typ.t;
 
+/* Looks up in a ctx all that calling types there does (called_here): what shows
+   them has to be checked again when a name of theirs comes to mean another type
+   (Ctx.recording). For one check, which asks once of each type in each ctx. */
+let ask: (unit, Ctx.t, list(Typ.t)) => unit;
+
 /* [exp], evaluated or elaborated, with each type in it as it is called where
    [ctx], and the type variables bound around it, are in scope. A type as
    written in [exp] stays so. */

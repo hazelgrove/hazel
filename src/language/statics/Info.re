@@ -293,6 +293,42 @@ let ctx_of: t => Ctx.t =
   | InfoMPat({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
 
+/* The types an info tells of where it is shown (hovered, or in a message). What
+   its message says is made of these. */
+let types_of = (i: t): list(Typ.t) => {
+  let marked = List.concat_map(~f=Mark.types);
+  switch (i) {
+  | InfoExp({ ana, elab_syn_ty, syn_ty, marks, _ }) => [
+      ana,
+      elab_syn_ty,
+      syn_ty,
+      ...marked(marks),
+    ]
+  | InfoPat({ ana, ty, syn_ty, marks, _ }) => [
+      ana,
+      ty,
+      syn_ty,
+      ...marked(marks),
+    ]
+  | InfoTyp({ ty, marks, _ }) => [ty, ...marked(marks)]
+  | InfoTPat({ marks, _ }) => marked(marks)
+  | InfoMod({ ty, marks, _ }) => Option.to_list(ty) @ marked(marks)
+  | InfoSig({ member, marks, _ }) =>
+    (
+      switch (member) {
+      | Some(Val(_, ty) | TypeManifest(_, ty)) => [ty]
+      | Some(TypeAbstract(_))
+      | None => []
+      }
+    )
+    @ marked(marks)
+  /* The sorts of a derivation are builtin. */
+  | InfoDrv(_)
+  | InfoMPat(_)
+  | Secondary(_) => []
+  };
+};
+
 /* Replace every ctx an info holds, including those of the pre-labeled
    infos kept for label inference. None from F means the info cannot be
    mapped, and so neither can the whole. InfoDrv holds no ctx. */

@@ -132,6 +132,9 @@ let cls_of: t => Cls.t;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
+/* The types an info tells of where it is shown (hovered, or in a message). What
+   its message says is made of these. */
+let types_of: t => list(Typ.t);
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 let ancestors_of: t => ancestors;

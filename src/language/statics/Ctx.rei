@@ -123,6 +123,9 @@ let answered_by: (reads, list(entry)) => bool;
    result, as the key of a memo that replays its hits' reads. */
 let untraced: (unit => 'a) => 'a;
 
+/* [f], computed once for each ctx object it is given. */
+let once_for_each: (t => 'a, t) => 'a;
+
 /* For tests. A ctx with everything the reads do not cover replaced: each
    entry that is no answer in ctx, and bindings of the names [decoys] of
    every kind not asked about. And whether asking again tells if the
