@@ -13,7 +13,12 @@
      valid fill of the hole gives the same value, up to the filled label.
    - Precision: if a program gives a finished value, it has no errors with some
      of its types made unknown either, and gives the same value or shows why
-     not.
+     not. Except that a tuple does not get from an unknown type what it got
+     from the known one and does not say itself: a label for an entry that has
+     none, and for entries that all have a name, another order. They go on
+     without, and may get other labels from the next type (2782/F108). Nothing
+     else is lost with the type: with the tuple written as the type has it, the
+     law holds.
    - Plainness: a program without labels shows none, nor a `_` for one.
 
    Ascription, filling and precision are about programs without marks as well
@@ -352,8 +357,11 @@ let with_unknowns = (src: string): string =>
 let without_unknowns = (src: string): string =>
   String.filter(src, ~f=c => !Char.equal(c, '{') && !Char.equal(c, '}'));
 
-let precision = (raw: string): verdict => {
-  let (more, less) = (without_unknowns(raw), with_unknowns(raw));
+/* `as_typed` is the program with each tuple written as its unknown types have
+   it, if they have it in another way (see Precision above). */
+let precision = (~as_typed=?, raw: string): verdict => {
+  let more = without_unknowns(raw);
+  let less = with_unknowns(Option.value(as_typed, ~default=raw));
   let finished = src =>
     switch (result(src)) {
     | None => None
@@ -525,10 +533,26 @@ let written = (es: list((string, string))): string =>
 
 let entries = entries_of(weighted([(1, 1), (5, 2), (1, 3)]));
 
+/* The entries' own type, unknown as a whole */
+let unknown_type_of = (es: list((string, string))): string =>
+  "{"
+  ++ written(
+       List.map(es, ~f=((l, v)) =>
+         (l, String.equal(v, "true") ? "Bool" : "Int")
+       ),
+     )
+  ++ "}";
+
 /* A type that may be the entries' or miss them: mostly it knows less. Some
-   of it may be one of the type variables `vars`. */
+   of it may be one of the type variables `vars`. What is unknown as a whole is
+   the type of the entries `as_typed`. */
 let type_near =
-    (~vars: list(string)=[], es: list((string, string))): Gen.t(string) => {
+    (
+      ~vars: list(string)=[],
+      ~as_typed: option(list((string, string)))=?,
+      es: list((string, string)),
+    )
+    : Gen.t(string) => {
   let entry = ((l, v)) => {
     let* l' = label;
     let* l = weighted([(5, l), (2, ""), (2, l')]);
@@ -550,16 +574,7 @@ let type_near =
       | _ => written(tys)
       },
     ),
-    (
-      1,
-      "{"
-      ++ written(
-           List.map(es, ~f=((l, v)) =>
-             (l, String.equal(v, "true") ? "Bool" : "Int")
-           ),
-         )
-      ++ "}",
-    ),
+    (1, unknown_type_of(Option.value(as_typed, ~default=es))),
   ]);
 };
 
@@ -584,11 +599,28 @@ let pattern_near = (es: list((string, string))): Gen.t(string) => {
   );
 };
 
+let is_name = (l: string): bool =>
+  List.mem(["a=", "b=", "c="], l, ~equal=String.equal);
+
+/* The entries as a type may have them that names those without a label, or, if
+   all have a name, has them in another order */
+let named_by_type =
+    (es: list((string, string))): Gen.t(list((string, string))) => {
+  let* names = Gen.shuffle_list(["a=", "b=", "c="]);
+  Gen.return(
+    List.for_all(es, ~f=((l, _)) => is_name(l))
+      ? List.rev(es)
+      : List.mapi(es, ~f=(i, (l, v)) =>
+          (String.is_empty(l) ? List.nth_exn(names, i) : l, v)
+        ),
+  );
+};
+
 /* What a program does with x, a tuple of the entries */
-let body = (es: list((string, string))): Gen.t(string) => {
+let body = (~as_typed=?, es: list((string, string))): Gen.t(string) => {
   let* l = pick(["a", "b"]);
   let* other = entries;
-  let* ty = type_near(es);
+  let* ty = type_near(~as_typed?, es);
   let* pat = pattern_near(es);
   let* default = pick(["0", "false"]);
   let* e =
@@ -610,16 +642,24 @@ let body = (es: list((string, string))): Gen.t(string) => {
   weighted([(2, e), (3, "(" ++ e ++ ")." ++ l)]);
 };
 
-/* A program with a tuple left out, as `$`, and that tuple */
-let open_program = (entries): Gen.t((string, string)) => {
+/* A program with a tuple left out, as `$`, that tuple, and the tuple as the
+   types that are unknown as a whole have it */
+type open_program = {
+  program: string,
+  tuple: string,
+  as_typed: string,
+};
+let open_program = (entries): Gen.t(open_program) => {
   let* es = entries;
-  let* ty = type_near(es);
-  let* poly_ty = type_near(~vars=["A"], es);
+  let* named = named_by_type(es);
+  let* as_typed = weighted([(3, es), (2, named)]);
+  let* ty = type_near(~as_typed, es);
+  let* poly_ty = type_near(~vars=["A"], ~as_typed, es);
   let* arg = weighted([(3, "?"), (1, "Int"), (1, "Bool")]);
-  let* body = body(es);
+  let* body = body(~as_typed, es);
   let* p1 = pattern_near(es);
   let* p2 = pattern_near(es);
-  let* ty2 = type_near(es);
+  let* ty2 = type_near(~as_typed, es);
   let* taken = pick(["true", "false"]);
   /* The other branch: of a type near the tuple's, or written out, with a `_`
      where the tuple has nothing for a label */
@@ -628,14 +668,7 @@ let open_program = (entries): Gen.t((string, string)) => {
     written(
       List.map(es, ~f=((l, v)) => (String.is_empty(l) ? "_=" : l, v)),
     );
-  let exact =
-    "{"
-    ++ written(
-         List.map(es, ~f=((l, v)) =>
-           (l, String.equal(v, "true") ? "Bool" : "Int")
-         ),
-       )
-    ++ "}";
+  let exact = unknown_type_of(as_typed);
   let* w_ty = pick([ty, exact]);
   let* deferrals = pick(["_, _", "a=_, b=_", "_, _, _"]);
   let (branch1, branch2) = {
@@ -681,15 +714,83 @@ let open_program = (entries): Gen.t((string, string)) => {
       ),
       Printf.sprintf("case $ | %s => p0 | %s => p0 | _ => 0 end", p1, p2),
     ]);
-  Gen.return((program, written(es)));
+  Gen.return({
+    program,
+    tuple: written(es),
+    /* where such a type is in the program */
+    as_typed:
+      written(
+        String.is_substring(program, ~substring=exact) ? as_typed : es,
+      ),
+  });
 };
 
-let raw_program: Gen.t(string) = {
-  let* (program, tuple) = open_program(entries);
-  let* tuple = pick([tuple, "(" ++ tuple ++ " : ?)"]);
-  Gen.return(String.substr_replace_all(program, ~pattern="$", ~with_=tuple));
+/* A program, and the same one with its tuple as its unknown types have it */
+let raw_program: Gen.t((string, string)) = {
+  let* { program, tuple, as_typed } = open_program(entries);
+  let* ascribed = pick([true, false]);
+  let with_tuple = tuple =>
+    String.substr_replace_all(
+      program,
+      ~pattern="$",
+      ~with_=ascribed ? "(" ++ tuple ++ " : ?)" : tuple,
+    );
+  Gen.return((with_tuple(tuple), with_tuple(as_typed)));
 };
-let program = Gen.map(with_unknowns, raw_program);
+let program = Gen.map(((raw, _)) => with_unknowns(raw), raw_program);
+
+/* An unknown type that names the entries of a tuple without labels, or has those
+   of one with labels in another order, and a use of the tuple at the same names
+   in this order or another. With it, the program with the tuple written as the
+   type has it. */
+let raw_named_by_type: Gen.t((string, string)) = {
+  let* n = pick([2, 2, 3]);
+  let numbered = ls =>
+    List.mapi(ls, ~f=(i, l) => (l, Int.to_string(i + 1)));
+  let names = List.take(["a=", "b=", "c="], n);
+  let* names_of_type = Gen.shuffle_list(names);
+  let* labels =
+    weighted([
+      (3, List.map(names, ~f=_ => "")),
+      /* some are written, in their place */
+      (1, List.mapi(names_of_type, ~f=(i, l) => i == 0 ? l : "")),
+      (1, names),
+    ]);
+  let es = numbered(labels);
+  let as_typed =
+    List.for_all(labels, ~f=is_name)
+      ? List.map(names_of_type, ~f=l =>
+          (l, List.Assoc.find_exn(es, l, ~equal=String.equal))
+        )
+      : numbered(names_of_type);
+  let* names_of_use = Gen.shuffle_list(names);
+  let of_use = f =>
+    written(List.mapi(names_of_use, ~f=(i, l) => (l, f(i))));
+  let use_ty = of_use(_ => "Int");
+  let use_pat = of_use(i => "p" ++ Int.to_string(i));
+  let* l = pick(["a", "b"]);
+  let* use =
+    pick([
+      Printf.sprintf("((x : ?) : %s)", use_ty),
+      Printf.sprintf("((x : ?) : %s).%s", use_ty, l),
+      Printf.sprintf("case (x : ?) | %s => p0 | _ => 0 end", use_pat),
+      Printf.sprintf("let f = fun %s -> p0 in f((x : ?))", use_pat),
+      "x." ++ l,
+      "((a=7) ... x).b",
+      "omit_all_labels(x)",
+    ]);
+  let ty = unknown_type_of(as_typed);
+  let* program =
+    pick([
+      Printf.sprintf("let x : %s = $ in %s", ty, use),
+      Printf.sprintf("let x = ($ : %s) in %s", ty, use),
+      Printf.sprintf("let g = fun (x : %s) -> %s in g($)", ty, use),
+      Printf.sprintf("let g = fun (x : %s) -> %s in g(($ : ?))", ty, use),
+    ]);
+  let with_tuple = es =>
+    String.substr_replace_all(program, ~pattern="$", ~with_=written(es));
+  Gen.return((with_tuple(es), with_tuple(as_typed)));
+};
 
 /* A value that is the only entry of a labeled tuple, or the tuple, or neither,
    put where the tuple is expected, in each way there is. A label that only a
@@ -1038,9 +1139,19 @@ let tests = (
       "A program gives the same with some of its types unknown",
       ~count=320,
       ~enough=20,
-      ~print=Fn.id,
+      ~print=
+        ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_program,
-      precision,
+      ((raw, as_typed)) => precision(~as_typed, raw),
+    ),
+    law(
+      "And where such a type gave a tuple its labels, with these written",
+      ~count=160,
+      ~enough=60,
+      ~print=
+        ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
+      raw_named_by_type,
+      ((raw, as_typed)) => precision(~as_typed, raw),
     ),
     law(
       "A value put where a labeled tuple is expected gives the same with types unknown",
@@ -1048,7 +1159,8 @@ let tests = (
       ~enough=60,
       ~print=Fn.id,
       raw_lift,
-      precision,
+      raw =>
+      precision(raw)
     ),
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
@@ -1105,7 +1217,7 @@ let tests = (
       ~enough=20,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
       Gen.map(
-        ((program, tuple)) => (with_unknowns(program), tuple),
+        ({ program, tuple, _ }) => (with_unknowns(program), tuple),
         open_program(entries),
       ),
       ascription,
@@ -1124,7 +1236,8 @@ let tests = (
       ~enough=10,
       ~print=Fn.id,
       raw_branches,
-      precision,
+      raw =>
+      precision(raw)
     ),
     law(
       "And a value of their type, or a reason",
@@ -1210,6 +1323,42 @@ let tests = (
     holds("Also where an alias of ? is what takes none", () =>
       soundness(
         "type A = ? in let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
+      )
+    ),
+    /* 2782/F108: the exception to Precision, which is to stay. The first type
+       to name the entries of a tuple without labels gives them their labels,
+       and a type that is unknown leaves that to the next one. */
+    test_case(
+      "A tuple without labels takes those of the first type that has some",
+      `Quick,
+      () => {
+        let gives = (expected, src) =>
+          check(
+            option(string),
+            src,
+            Some(expected),
+            Option.map(result(src), ~f=show),
+          );
+        gives(
+          "2",
+          "let x : (a=Int, b=Int) = (1, 2) in ((x : ?) : (b=Int, a=Int)).b",
+        );
+        gives("1", "let x : ? = (1, 2) in ((x : ?) : (b=Int, a=Int)).b");
+        gives(
+          "2",
+          "let x : (a=Int, b=Int) = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
+        );
+        gives(
+          "1",
+          "let x : ? = (1, 2) in case (x : ?) | (b=u, a=v) => u | _ => 0 end",
+        );
+        gives("2", "let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)");
+        gives("1", "let x : ? = (a=1, b=2) in fst(x)");
+      },
+    ),
+    holds("One that has them, in the type's order, does not depend on it", () =>
+      precision(
+        "let x : {(a=Int, b=Int)} = (a=1, b=2) in ((x : ?) : (b=Int, a=Int)).b",
       )
     ),
     /* 2782/F109: these were stuck and did not say why */
