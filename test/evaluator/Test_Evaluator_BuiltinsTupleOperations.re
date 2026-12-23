@@ -326,6 +326,19 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         );
       },
     ),
+    test_case(
+      "Group by label to rows of an unlabeled singleton",
+      `Quick,
+      () => {
+        let program = {|group_by_label([(k="a", 1)], `k`)|};
+        check(
+          dhexp_typ,
+          program,
+          parse_exp({|(a=[(_=1)])|}),
+          parse_and_evaluate(program),
+        );
+      },
+    ),
     /* a labeled deferral fills in a labeled argument */
     test_case(
       "A partial application with a labeled deferral fills its label",

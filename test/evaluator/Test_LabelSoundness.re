@@ -534,13 +534,15 @@ let written = (es: list((string, string))): string =>
 let entries = entries_of(weighted([(1, 1), (5, 2), (1, 3)]));
 
 /* The entries' own type, unknown as a whole */
+let type_of_value =
+  fun
+  | "true" => "Bool"
+  | "\"v\"" => "String"
+  | _ => "Int";
+
 let unknown_type_of = (es: list((string, string))): string =>
   "{"
-  ++ written(
-       List.map(es, ~f=((l, v)) =>
-         (l, String.equal(v, "true") ? "Bool" : "Int")
-       ),
-     )
+  ++ written(List.map(es, ~f=((l, v)) => (l, type_of_value(v))))
   ++ "}";
 
 /* A type that may be the entries' or miss them: mostly it knows less. Some
@@ -556,7 +558,7 @@ let type_near =
   let entry = ((l, v)) => {
     let* l' = label;
     let* l = weighted([(5, l), (2, ""), (2, l')]);
-    let known = String.equal(v, "true") ? "Bool" : "Int";
+    let known = type_of_value(v);
     let* ty =
       weighted(
         [(8, known), (6, "{" ++ known ++ "}"), (1, "({" ++ known ++ "})")]
@@ -1039,7 +1041,7 @@ type label_operation = {
   call: string,
   use: string,
 };
-let raw_label_operation: Gen.t(label_operation) = {
+let label_operation_of = (~grouped: bool): Gen.t(label_operation) => {
   let* n = pick([1, 2, 2, 3]);
   let* names = Gen.shuffle_list(["a=", "b=", "c="]);
   let* labels =
@@ -1048,17 +1050,22 @@ let raw_label_operation: Gen.t(label_operation) = {
         weighted([(4, l), (1, ""), (1, "_=")])
       ),
     );
-  /* one of them is there to ask for */
+  /* one of them is there to ask for, unless `k` is */
   let labels =
-    List.mapi(labels, ~f=(i, l) => i == 0 ? List.hd_exn(names) : l);
+    List.mapi(labels, ~f=(i, l) =>
+      i == 0 && !grouped ? List.hd_exn(names) : l
+    );
   let* es =
     Gen.shuffle_list(
       List.mapi(labels, ~f=(i, l) => (l, i == 1 ? "true" : "1")),
     );
-  let* ty = type_near(es);
+  /* a row to group has what it is grouped by too */
+  let row = grouped ? [("k=", "\"v\""), ...es] : es;
+  let* ty = type_near(row);
   let named = List.filter(es, ~f=((l, _)) => is_name(l));
   let* asked = Gen.shuffle_list(named);
-  let* k = Gen.int_range(1, List.length(asked));
+  let* k =
+    Gen.int_range(Int.min(1, List.length(asked)), List.length(asked));
   let asked = List.take(asked, k);
   let args =
     String.concat(
@@ -1069,13 +1076,22 @@ let raw_label_operation: Gen.t(label_operation) = {
   let left = List.filter(es, ~f=e => !List.mem(asked, e, ~equal=Poly.equal));
   let unlabeled = List.map(~f=((_, v)) => ("_=", v));
   let* (call, returned) =
-    pick([
-      ("project_labels(x" ++ args ++ ")", unlabeled(asked)),
-      ("select_labels(x" ++ args ++ ")", asked),
-      ("omit_labels(x" ++ args ++ ")", left),
-      ("omit_all_labels(x)", unlabeled(es)),
-    ]);
-  let returned = List.is_empty(returned) ? [("a=", "1")] : returned;
+    pick(
+      grouped
+        ? [("case group_by_label([x], `k`).v | [y] => y | _ => ? end", es)]
+        : [
+          ("project_labels(x" ++ args ++ ")", unlabeled(asked)),
+          ("select_labels(x" ++ args ++ ")", asked),
+          ("omit_labels(x" ++ args ++ ")", left),
+          ("omit_all_labels(x)", unlabeled(es)),
+        ],
+    );
+  let returned =
+    switch (returned) {
+    | [] => [("a=", "1")]
+    | [("", v)] => [("_=", v)]
+    | returned => returned
+    };
   let* pat =
     Gen.map(
       String.substr_replace_all(~pattern="?=", ~with_="_="),
@@ -1083,6 +1099,15 @@ let raw_label_operation: Gen.t(label_operation) = {
     );
   let* ty2 = type_near(returned);
   let ty2 = String.substr_replace_all(ty2, ~pattern="?=", ~with_="_=");
+  /* `?` leaves the entries in the order x's type gave them */
+  let ty2 =
+    String.equal(ty2, unknown_type_of(returned))
+    && List.count(returned, ~f=((l, _)) => is_name(l)) > 1
+      ? String.strip(
+          ~drop=c => Char.equal(c, '{') || Char.equal(c, '}'),
+          ty2,
+        )
+      : ty2;
   let* use =
     pick([
       call,
@@ -1092,12 +1117,30 @@ let raw_label_operation: Gen.t(label_operation) = {
       Printf.sprintf("(fun (y : %s) -> y)(%s)", ty2, call),
     ]);
   Gen.return({
-    bind: Printf.sprintf("let x : %s = %s in ", ty, written(es)),
+    bind: Printf.sprintf("let x : %s = %s in ", ty, written(row)),
     call,
     use,
   });
 };
+let raw_label_operation =
+  Gen.bind(weighted([(4, false), (1, true)]), grouped =>
+    label_operation_of(~grouped)
+  );
 let used = Gen.map(({ bind, use, _ }) => bind ++ use, raw_label_operation);
+
+/* A row that group_by_label leaves is the tuple omit_labels leaves of it. */
+let grouped_as_omitted = ({ bind, call, use }): verdict => {
+  let omitted =
+    String.substr_replace_all(
+      use,
+      ~pattern=call,
+      ~with_="(omit_labels(x, `k`) : ?)",
+    );
+  gives_the_same(
+    with_unknowns(bind ++ use),
+    with_unknowns(bind ++ omitted),
+  );
+};
 
 /* The type of what a builtin on labels returns leaves no label open that the
    value cannot have: only omit_labels keeps entries that may have any. */
@@ -1372,8 +1415,16 @@ let tests = (
       ~count=200,
       ~enough=60,
       ~print=({ bind, call, _ }) => with_unknowns(bind ++ call),
-      raw_label_operation,
+      label_operation_of(~grouped=false),
       label_operation_type,
+    ),
+    law(
+      "A row that group_by_label leaves is what omit_labels leaves of it",
+      ~count=200,
+      ~enough=40,
+      ~print=({ bind, use, _ }) => with_unknowns(bind ++ use),
+      label_operation_of(~grouped=true),
+      grouped_as_omitted,
     ),
     law(
       "An arm marked Redundant never runs",
@@ -1703,6 +1754,15 @@ let tests = (
         | Fails(message) => fail(message)
         }
       )
+    ),
+    /* 2782/F118: the row left had an entry that took any label */
+    waits(
+      "What group_by_label leaves of a row matches no other label",
+      "let g = group_by_label([(k=\"a\", 1)], `k`) in case g.a | [(b=x)] => x | _ => 0 end",
+    ),
+    waits(
+      "Nor does a cast give it one",
+      "let g = group_by_label([(k=\"a\", 1)], `k`) in (g.a : [(b=Int)])",
     ),
     /* 2782/F87: these gave p by its place, or 0 */
     waits(

@@ -53,7 +53,7 @@ let builtins: list(BuiltinsUtil.fn) = [
             ~f=
               e => {
                 let-unbox (name, es) = (TupleElementPivot(name), e);
-                Some((name, Tuple(es) |> Exp.fresh));
+                Some((name, LabelOperations.(value(rest(es)))));
               },
             l,
           )

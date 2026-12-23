@@ -1,5 +1,6 @@
 /* What the builtins on a tuple's labels return: project_labels, select_labels,
-   omit_labels and omit_all_labels. It is said once, for entries of any kind. The builtins (BuiltinsTupleOperations) make a
+   omit_labels, omit_all_labels and, for each row, group_by_label. It is said
+   once, for entries of any kind. The builtins (BuiltinsTupleOperations) make a
    value of it, and their statics (CustomStatics) a type, so that the type says
    of each entry's label what the value has. */
 
