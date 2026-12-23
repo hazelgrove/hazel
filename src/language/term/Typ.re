@@ -382,11 +382,16 @@ let rec free_vars = (~bound=[], ty: t): list(TyVar.t) =>
     free_vars(~bound=(x |> TPat.tyvar_of_utpat |> Option.to_list) @ bound, ty)
   | ProofOf(_) => []
   | Sig(items) =>
-    /* Type members bind their name for the items that follow. */
+    /* Type members bind their name for the items that follow, and so do
+       value and module members, as the roots of paths (`Inner.T`), as in
+       modules II part 3. */
     items
     |> List.fold_left(~init=(bound, []), ~f=((bound, acc), item) =>
          switch (Sig.member_of_item(item)) {
-         | Some(Val(_, ty)) => (bound, acc @ free_vars(~bound, ty))
+         | Some(Val(name, ty)) => (
+             [TyVar.of_written(name), ...bound],
+             acc @ free_vars(~bound, ty),
+           )
          | Some(TypeManifest(name, ty)) => (
              [TyVar.of_written(name), ...bound],
              acc @ free_vars(~bound, ty),
@@ -580,6 +585,11 @@ let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
 let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
   List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
     is_bound(ctx, name)
+    /* The root of a path (`N` in `N.T`) is a module variable, bound in the
+       value namespace, as in modules II part 3. */
+    || Option.is_some(
+         Option.bind(TyVar.as_written(name), ~f=Ctx.lookup_var(ctx)),
+       )
       ? ty
       : subst(
           Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
@@ -1850,19 +1860,50 @@ and path_sig =
     | Parens(t)
     | Projector(_, t) => path_sig(~rec_counter=rec_counter + 1, ctx, t)
     | Var(n) =>
+      /* The root is whichever binding of its written name is latest: a
+         module bound after an alias of that name (renamed apart, `N/1`)
+         roots the path, and an alias bound after a module does. Only when
+         both exist is the context searched for the later one. */
+      let as_module = lazy(Ctx.lookup_var(ctx, TyVar.written(n)));
+      let module_is_latest = () =>
+        List.find_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry({ name, _ })
+                when String.equal(TyVar.written(name), TyVar.written(n)) =>
+              Some(false)
+            | VarEntry({ name, _ })
+                when String.equal(name, TyVar.written(n)) =>
+              Some(true)
+            | TVarEntry(_)
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        )
+        |> Option.value(~default=false);
+      let module_root = () =>
+        switch (Lazy.force(as_module)) {
+        | Some({ typ, _ }) =>
+          as_sig(~rec_counter, ctx, typ)
+          |> Option.map(~f=items =>
+               (
+                 items,
+                 Some(Var(TyVar.of_written(TyVar.written(n))) |> temp),
+               )
+             )
+        | None => None
+        };
       switch (Ctx.lookup_tvar(ctx, n)) {
+      | Some(_)
+          when Option.is_some(Lazy.force(as_module)) && module_is_latest() =>
+        module_root()
       | Some(Singleton(alias)) =>
         as_sig(~rec_counter, ctx, alias)
         |> Option.map(~f=items => (items, None))
       | Some(Abstract) => None
-      | None =>
-        switch (Option.bind(TyVar.as_written(n), ~f=Ctx.lookup_var(ctx))) {
-        | Some({ typ, _ }) =>
-          as_sig(~rec_counter, ctx, typ)
-          |> Option.map(~f=items => (items, Some(Var(n) |> temp)))
-        | None => None
-        }
-      }
+      | None => module_root()
+      };
     | ProdProjection(p, { term: Label(l), _ } as label) =>
       switch (path_sig(~rec_counter=rec_counter + 1, ctx, p)) {
       | Some((items, Some(self))) =>
@@ -1945,54 +1986,6 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) =>
        | None => false
        }
      );
-
-/* The field a signature's `let` item declares: `let x : T` gives
-   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Splice(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | ExplicitNonlabel
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
-  switch (Pat.strip_wrappers(pat).term) {
-  | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
-  | Splice(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | ExplicitNonlabel
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
-  };
-};
 
 let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t => {
   let normalize = normalize(~rec_counter=rec_counter + 1, ~expand);
@@ -2081,38 +2074,40 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   };
 };
 
+/* A written type with each module path to a manifest type member (`N.U`
+   where the module N has `type U = Int`) replaced by what it names where it is written, so a
+   module bound later under the same name does not capture it. Paths to
+   abstract members, and paths that do not resolve, stay as written. */
+let resolve_manifest_paths = (ctx: Ctx.t, ty: t): t =>
+  map_term(
+    ~f_typ=
+      (continue, ty: t) =>
+        switch (ty.term) {
+        | ProdProjection(head, _)
+            when
+              switch (path_sig(ctx, head)) {
+              | Some((_, Some(_))) => true
+              | _ => false
+              } =>
+          let w = weak_head_normalize(ctx, ty);
+          switch (w.term) {
+          | ProdProjection(_)
+          | Unknown(_) => ty
+          | _ => w
+          };
+        | _ => continue(ty)
+        },
+    ty,
+  );
+
+/* A written type read as the type it stands for: projectors (folds and the
+   like) are looked through. modules II: a signature stays a signature, so
+   it meets the Sig types modules synthesize; dev read it as a labeled
+   tuple here. */
 let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
   let (term, rewrap) = unwrap(ty);
   switch (term) {
-  | Sig(items) =>
-    let fields =
-      items
-      |> List.filter_map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(pat) =>
-             sig_let_field(pat)
-             |> Option.map(~f=((name, typ)) =>
-                  TupLabel(
-                    Label(name) |> temp,
-                    switch (typ) {
-                    | Some(typ) => desugar_sig(ctx, typ)
-                    | None => Unknown(Internal) |> temp
-                    },
-                  )
-                  |> temp
-                )
-           | SigType(_, _)
-           | SigTypeAbstract(_)
-           | SigModule(_)
-           | Invalid(_)
-           | EmptyHole
-           | MultiHole(_) => None
-           }
-         );
-    switch (fields) {
-    | [] => Prod([]) |> rewrap
-    | _ => Prod(fields) |> rewrap
-    };
+  | Sig(_) => ty
   | Parens(t) => Parens(desugar_sig(ctx, t)) |> rewrap
   | Projector(_, t) => desugar_sig(ctx, t)
   | Arrow(t1, t2) =>
@@ -2547,11 +2542,14 @@ let rec coercion = (ctx: Ctx.t, ~from: t, ~to_: t): option(t) =>
     /* forall a. F coerces to forall b. T when F does to T, b renamed to
        a, with a in scope as an abstract type. */
     | (Poly(pf, f), Poly(pt, t)) =>
+      /* The binder is named apart from ctx first: bound as written, a
+         binder that shares its name with a later alias would capture
+         that alias's meaning (an alias X = T under `poly T`). */
       switch (TPat.tyvar_of_utpat(pf), TPat.tyvar_of_utpat(pt)) {
-      | (Some(a), Some(_)) =>
-        let t = subst(Var(a) |> temp, pt, t);
-        let+ r = coercion(bind_apart(ctx, pf), ~from=f, ~to_=t);
-        Poly(pf, r) |> temp;
+      | (Some(_), Some(_)) =>
+        let (tp, f, t) = shared_binder(ctx, pf, f, pt, t);
+        let+ r = coercion(bind_apart(ctx, tp), ~from=f, ~to_=t);
+        Poly(tp, r) |> temp;
       | _ => None
       }
     | (Prod(fs), Prod(ts)) when List.length(fs) == List.length(ts) =>

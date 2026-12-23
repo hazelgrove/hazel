@@ -390,14 +390,38 @@ let shadowed_type_names = (items: list(Mod.t)): list(Var.t) => {
 let module_sig_type =
     (~ctx: Ctx.t, items: list(Mod.t), m: StaticsBase.Map.t): Typ.t => {
   let shadowed = shadowed_type_names(items);
+  /* A renamed alias (one that shadowed an outer name, bound apart as
+     `T/1`) cannot be written outside the body, so it is expanded too. */
   let expand = n =>
-    List.mem(shadowed, TyVar.written(n), ~equal=String.equal);
+    Option.is_none(TyVar.as_written(n))
+    || List.mem(shadowed, TyVar.written(n), ~equal=String.equal);
+  /* The body's value and module members, as roots of paths in its type
+     items (`type V = Inner.T`). */
+  let siblings = ctx =>
+    List.fold(collect_later_names(items), ~init=ctx, ~f=(ctx, name) =>
+      Ctx.extend(
+        ctx,
+        Ctx.VarEntry({
+          name,
+          id: Id.invalid,
+          typ: Typ.temp(Unknown(Internal)),
+          custom_statics: None,
+        }),
+      )
+    );
   let rec go = (ctx: Ctx.t, items: list(Mod.t), acc: list(Sig.t)) =>
     switch (items) {
     | [] => List.rev(acc)
     | [item, ...rest] =>
       switch (item.term) {
       | ModType({ term: Var(name), _ } as tpat, def) =>
+        /* A name unbound where the item is written is unknown, so a later
+           alias of that name does not capture it. */
+        let def =
+          Typ.unbound_to_unknown(
+            Ctx.extend_alias(siblings(ctx), name, TPat.rep_id(tpat), def),
+            def,
+          );
         let def_ty =
           List.mem(Typ.free_vars(def), name, ~equal=TyVar.equal)
             ? Rec(Var(name) |> TPat.fresh, def) |> Typ.temp : def;

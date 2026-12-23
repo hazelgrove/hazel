@@ -431,7 +431,25 @@ type typ =
   | IndicationTyp(typ)
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
-  | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
+  /* Items the generator switches off are dropped: at fuel 0 the derived
+     sig_item generator has only SigItemTypeAbstract, its one constructor
+     outside the recursive group, to draw, weight 0 or not. */
+  | Sig(
+      [@gen
+        QCheck.Gen.map(
+          List.filter(
+            ~f=
+              fun
+              | SigItemTypeAbstract(_)
+              | SigItemModule(_) => false
+              | SigItemLet(_)
+              | SigItemType(_) => true,
+          ),
+          gen_ppx_list(gen_sig_item_sized(n / 2)),
+        )
+      ]
+      list(sig_item),
+    )
 and sumterm =
   | Variant([@gen Constructor.gen] string, option(typ))
   /* No distinct surface syntax — prints as the inner typ. Menhir classifies
@@ -601,7 +619,11 @@ and sig_item =
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
   /* Modules II: not generated (yet). */
-  | [@weight 0] SigItemTypeAbstract([@gen not_generated] tpat)
+  /* Drawn as a leaf at fuel 0, so its payload is drawn too; Sig's generator
+     drops it. */
+  | [@weight 0] SigItemTypeAbstract(
+      [@gen QCheck.Gen.pure(EmptyHoleTPat)] tpat,
+    )
   | [@weight 0] SigItemModule([@gen not_generated] pat);
 
 /* The derived generators build their whole frequency tree before the first

@@ -1026,11 +1026,14 @@ r + knob|};
     | Module([first, ..._]) => Mod.rep_id(first)
     | _ => failwith("lib's definition is not a module")
     };
+  /* modules II may elaborate the module to one value rather than nested
+     lets of its items: then the module's own definition is the entry. */
   check(
     bool,
     "the module, unchanged, is reused",
     true,
-    directly_reused(first_item_id, plan2),
+    directly_reused(first_item_id, plan2)
+    || directly_reused(Exp.rep_id(nth_top_level_rhs(0, exp2)), plan2),
   );
   check(
     bool,

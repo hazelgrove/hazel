@@ -192,6 +192,9 @@ let match_synswitch =
 
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
   switch (venn_regions(same_constructor(eq), m1, m2)) {
+  /* venn_regions drops an entry whose name repeats one already paired, so
+     a sum with a repeated name would equal one without the repeat. */
+  | (_, [], []) when List.length(m1) != List.length(m2) => false
   | (inter, [], []) =>
     List.for_all(
       ~f=
