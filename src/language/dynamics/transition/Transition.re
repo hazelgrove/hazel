@@ -691,6 +691,21 @@ module Transition = (EV: EV_MODE) => {
         DHExp.ty_subst_many(args, binders, body);
       };
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
+        Step({
+          expr:
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Under a cast that failed, and one more. */
       | (Some((d'', tpat, body)), _) =>
         let (binders, args) = DHExp.type_args(tpat, tau);
         Step({
