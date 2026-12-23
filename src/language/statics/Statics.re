@@ -109,13 +109,13 @@ let rec any_to_info_map =
         p,
         m,
       );
-    (CoCtx.empty, Pat(elab), m);
+    (ModuleHelpers.pat_refs(ctx, m, p), Pat(elab), m);
   | TPat(tp) =>
     let m = utpat_to_info_map(~ctx, ~ancestors, tp, m) |> snd;
-    (CoCtx.empty, TPat(tp), m);
+    (ModuleHelpers.tpat_refs(ctx, m, tp), TPat(tp), m);
   | Typ(ty) =>
     let m = utyp_to_info_map(~ctx, ~ancestors, ty, m) |> snd;
-    (CoCtx.empty, Typ(ty), m);
+    (ModuleHelpers.typ_refs(ctx, m, ty), Typ(ty), m);
   | Drv(drv) =>
     let m = drv_to_info_map(drv, m, ~ctx, ~ancestors, ~sort=Jdmt);
     (CoCtx.empty, Drv(drv), m);
@@ -336,6 +336,10 @@ and uexp_to_info_map =
         (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
       | _ => (elab_syn_ty, elab_term)
       };
+    /* Every expression's co-context is made here, so no form can leave out
+       what its types and patterns use. */
+    let co_ctx =
+      CoCtx.union([co_ctx, ModuleHelpers.exp_refs(ctx, m, user_term)]);
     let self_id = Exp.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
@@ -475,7 +479,7 @@ and uexp_to_info_map =
          in scope at the pattern's type (? when unannotated). When the
          definition does not mention its own binders (its co_ctx: every
          variable lookup records one there, and so does every type path
-         rooted at a value (collect_module_refs_in_typ), but a
+         rooted at a value (ModuleHelpers.exp_refs), but a
          derivation's quotes do not, so a definition holding a derivation
          is never reused), what the ctx says about them changed nothing
          the probe computed but the ctxs it recorded. So the probe IS the
@@ -659,7 +663,7 @@ and uexp_to_info_map =
           ]
         };
       };
-    let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, b.p);
+    let pat_typ_refs = ModuleHelpers.pat_refs(ctx, m, b.p);
     let scope_co_ctx = CoCtx.mk(ctx, p_ana.ctx, scope_co_ctx);
     let requires_fixf =
       b.is_rec
@@ -786,8 +790,7 @@ and uexp_to_info_map =
        the info names each binder as ty_def does. */
     let (def_info, m) =
       resolved_utyp_to_info_map(~ctx=ctx_def, ~ancestors, def_written, m);
-    let typ_refs =
-      ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(utyp), utyp);
+    let typ_refs = ModuleHelpers.typ_refs(ctx, m, utyp);
     (
       {
         bound,
@@ -932,8 +935,6 @@ and uexp_to_info_map =
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
-      let typ_refs =
-        ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       /* If the ascribed type does not fit what is expected, the mark goes
          on the part of the written type that does not fit. Whether it fits
          is decided on the desugared type, which meets at least as much as
@@ -948,7 +949,7 @@ and uexp_to_info_map =
         ~elab_syn_ty=t_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
-        ~co_ctx=CoCtx.union([e.co_ctx, typ_refs]),
+        ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
       );
@@ -2489,7 +2490,6 @@ and uexp_to_info_map =
         };
       };
     | Fun(p, e, typ, n) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (mode_pat, mode_body) = MatchedTyp.arrow_tolerant(ctx, ana);
       let mode_pat = Option.value(~default=mode_pat, typ);
       let (p', _, _) =
@@ -2530,7 +2530,7 @@ and uexp_to_info_map =
           Arrow(p.ty, Typ.leave_scope(~inner=p.ctx, ~outer=ctx, e.syn_ty))
           |> Typ.temp,
         ~marks=marks_fun,
-        ~co_ctx=CoCtx.union([CoCtx.mk(ctx, p.ctx, e.co_ctx), pat_typ_refs]),
+        ~co_ctx=CoCtx.mk(ctx, p.ctx, e.co_ctx),
         ~probe_targets=
           SubexpProbeTargets.union_all([p.probe_targets, e.probe_targets]),
         m,
@@ -2610,7 +2610,6 @@ and uexp_to_info_map =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
         go_pat(
@@ -2639,7 +2638,6 @@ and uexp_to_info_map =
             p'.co_ctx,
             e1'.co_ctx,
             CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
           ]),
         ~probe_targets=
           SubexpProbeTargets.union_all([
@@ -2650,7 +2648,6 @@ and uexp_to_info_map =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let (p', _, _) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana=syn, p, m);
@@ -2673,7 +2670,6 @@ and uexp_to_info_map =
             p'.co_ctx,
             e1'.co_ctx,
             CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-            pat_typ_refs,
           ]),
         ~probe_targets=
           SubexpProbeTargets.union_all([
@@ -2684,14 +2680,14 @@ and uexp_to_info_map =
         m,
       );
     | ProofObject(e) =>
-      let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+      let (e_info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=Typ.temp(ProofOf(e)),
         ~marks=[],
-        ~co_ctx=CoCtx.empty,
+        ~co_ctx=e_info.co_ctx,
         m,
-      ); // TODO[Matt]: do types need coctxs now?
+      );
     | FixF(p, e, env) =>
       let (p', p_elab, m_pat) =
         go_pat(~is_synswitch=false, ~co_ctx=CoCtx.empty, ~ana, p, m);
@@ -2703,7 +2699,6 @@ and uexp_to_info_map =
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
-      let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       /* The elaborated binder keeps the type it is written with, so the
          body is ascribed with what it was checked against, and the fix has
          the binder's syn type. Where that does not fit ana, the binder is
@@ -2722,8 +2717,7 @@ and uexp_to_info_map =
         ~elab_syn_ty=p'.syn_ty,
         ~mark_mismatch=false,
         ~marks=[],
-        ~co_ctx=
-          CoCtx.union([CoCtx.mk(ctx, p''.ctx, e'.co_ctx), pat_typ_refs]),
+        ~co_ctx=CoCtx.mk(ctx, p''.ctx, e'.co_ctx),
         ~probe_targets=
           SubexpProbeTargets.union_all([p''.probe_targets, e'.probe_targets]),
         m,
@@ -2935,7 +2929,7 @@ and uexp_to_info_map =
           ~elab_syn_ty=ty_escape,
           ~syn_ty=Typ.subst(a.ty_def, a.bound, syn_ty_body),
           ~marks=[],
-          ~co_ctx=CoCtx.union([co_ctx, a.typ_refs]),
+          ~co_ctx,
           ~probe_targets,
           m,
         );
@@ -2960,18 +2954,12 @@ and uexp_to_info_map =
           go(~ctx, ~ana, body, m);
         let (_, m) =
           utyp_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utyp, m);
-        let typ_refs =
-          ModuleHelpers.collect_module_refs_in_typ(
-            ctx,
-            Typ.rep_id(utyp),
-            utyp,
-          );
         add(
           ~elab_term=body_elab,
           ~elab_syn_ty=ty_body,
           ~syn_ty=syn_ty_body,
           ~marks=[],
-          ~co_ctx=CoCtx.union([co_ctx, typ_refs]),
+          ~co_ctx,
           ~probe_targets,
           m,
         );
@@ -3308,17 +3296,28 @@ and uexp_to_info_map =
           | ModType(tpat, def) =>
             let m = utpat_to_info_map(~ctx, ~ancestors, tpat, m) |> snd;
             let m = utyp_to_info_map(~ctx, ~ancestors, def, m) |> snd;
+            let refs = [
+              ModuleHelpers.tpat_refs(ctx, m, tpat),
+              ModuleHelpers.typ_refs(ctx, m, def),
+            ];
             let (c, m) = go_rest(~ctx, m);
+            let co_ctx = CoCtx.union(refs @ [c.co_ctx]);
             let m =
               add_item(
                 ~ctx,
                 ~ty=None,
-                ~co_ctx=c.co_ctx,
+                ~co_ctx,
                 ~scope_co_ctx=c.co_ctx,
                 item,
                 m,
               );
-            (c, m);
+            (
+              {
+                ...c,
+                co_ctx,
+              },
+              m,
+            );
           | ModExp(e) =>
             /* A bare expression item is its expression: they share ids, the
                expression's info is the item's, and its parent is the
@@ -5460,24 +5459,24 @@ and mod_to_info_map =
   | ModLet(p, e) =>
     let (co_ctx_e, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
-    let (_, _, m) =
+    let (co_ctx_p, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Pat(p), m);
-    (co_ctx_e, Mod(m_term), add_mod_info(m));
+    (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
-    (CoCtx.empty, Mod(m_term), add_mod_info(m));
+    let (co_ctx_tp, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
+    let (co_ctx_t, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    (CoCtx.union([co_ctx_tp, co_ctx_t]), Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
     /* Its expression's info is the item's: they share ids. */
     let (co_ctx, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     (co_ctx, Mod(m_term), m);
   | ModuleMod(mp, e) =>
-    let (_, _, m) =
+    let (co_ctx_mp, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
-    let (co_ctx, _, m) =
+    let (co_ctx_e, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
-    (co_ctx, Mod(m_term), add_mod_info(m));
+    (CoCtx.union([co_ctx_mp, co_ctx_e]), Mod(m_term), add_mod_info(m));
   | ModVal(_, e) =>
     let (co_ctx, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
@@ -5535,14 +5534,14 @@ and sig_to_info_map =
         p,
         m,
       );
-    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+    (ModuleHelpers.pat_refs(ctx, m, p), Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
-    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+    let (co_ctx_tp, _, m) = any_to_info_map(~ctx, ~ancestors, TPat(tp), m);
+    let (co_ctx_t, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(t), m);
+    (CoCtx.union([co_ctx_tp, co_ctx_t]), Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, MPat(mp), m);
-    (CoCtx.empty, Sig(s_term), add_sig_info(m));
+    let (co_ctx, _, m) = any_to_info_map(~ctx, ~ancestors, MPat(mp), m);
+    (co_ctx, Sig(s_term), add_sig_info(m));
   };
 }
 and mpat_to_info_map =
@@ -5577,10 +5576,14 @@ and mpat_to_info_map =
     let (co_ctxs, _, m) = multi(~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
   | Asc(inner, typ) =>
-    let (_, _, m) =
+    let (co_ctx_inner, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, MPat(inner), m);
-    let (_, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(typ), m);
-    (CoCtx.empty, MPat(mp_term), add_mpat_info(m));
+    let (co_ctx_typ, _, m) = any_to_info_map(~ctx, ~ancestors, Typ(typ), m);
+    (
+      CoCtx.union([co_ctx_inner, co_ctx_typ]),
+      MPat(mp_term),
+      add_mpat_info(m),
+    );
   };
 };
 

@@ -2,41 +2,165 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (Typ.close). */
 
-/* The module variables a type [typ], as written at [id], refers to as path
-   roots (`M` in `M.T`): its free variables that are bound as values. */
-let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
-  Typ.free_vars(typ)
-  |> List.filter_map(~f=TyVar.as_written)
-  |> List.filter_map(~f=name =>
-       Ctx.lookup_var(ctx, name)
-       |> Option.map(~f=_ =>
-            CoCtx.singleton(name, id, Unknown(Internal) |> Typ.temp)
-          )
-     )
-  |> CoCtx.union;
+/* What an expression analyzed into [m] uses, as the co-context of a term it
+   stands in where ctx is in scope. */
+let analyzed_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t =>
+  switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
+  | Some(InfoExp(info)) => CoCtx.mk(ctx, info.ctx, info.co_ctx)
+  | Some(
+      InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => CoCtx.empty
+  };
+
+/* What a type analyzed into [m] uses itself, its parts aside: the module it
+   names, if it is the root of a path (`M` in `M.T`). Only a path's root can
+   name a value. */
+let root_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
+  switch (StaticsBase.Map.lookup(Typ.rep_id(ty), m)) {
+  | Some(
+      InfoTyp({
+        user_term: { term: Var(x), _ },
+        expects: ProductExpected,
+        ctx: ctx_root,
+        _,
+      }),
+    ) =>
+    switch (Ctx.newest_tvar_or_var(ctx_root, x)) {
+    | Some(`Var(_)) =>
+      CoCtx.singleton(
+        TyVar.written(x),
+        Typ.rep_id(ty),
+        Unknown(Internal) |> Typ.temp,
+      )
+      |> CoCtx.mk(ctx, ctx_root)
+    | Some(`TVar(_))
+    | None => CoCtx.empty
+    }
+  | Some(
+      InfoTyp(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => CoCtx.empty
+  };
+
+/* What the types and expressions in a type or pattern use. [walk] is its
+   map_term. Each is read at its own info in [m], so what it names, and
+   whether a binder between it and ctx binds that, is as statics found. */
+let refs_within =
+    (
+      ctx: Ctx.t,
+      m: StaticsBase.Map.t,
+      walk:
+        (
+          ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t,
+          ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t
+        ) =>
+        unit,
+    )
+    : CoCtx.t => {
+  let refs = ref([]);
+  let add = co_ctx => refs := [co_ctx, ...refs^];
+  walk(
+    /* its co-context covers all that is in it */
+    ~f_exp=
+      (_, e) => {
+        add(analyzed_co_ctx(ctx, m, e));
+        e;
+      },
+    ~f_typ=
+      (continue, ty) => {
+        add(root_co_ctx(ctx, m, ty));
+        continue(ty);
+      },
+  );
+  CoCtx.union(List.rev(refs^));
 };
 
-/* The module variables the annotations in [pat] refer to. */
-let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
-  switch (pat.term) {
-  | Asc(p, ann) =>
-    CoCtx.union([
-      collect_module_refs_in_typ(ctx, Typ.rep_id(ann), ann),
-      collect_pat_type_refs(ctx, p),
-    ])
-  | Tuple(ps)
-  | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
-  | Cons(p1, p2)
-  | TupLabel(p1, p2)
-  | Ap(p1, p2) =>
-    CoCtx.union([
-      collect_pat_type_refs(ctx, p1),
-      collect_pat_type_refs(ctx, p2),
-    ])
-  | Parens(p)
-  | Projector(_, p) => collect_pat_type_refs(ctx, p)
-  | _ => CoCtx.empty
+let typ_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(Typ.map_term(~f_exp, ~f_typ, ty))
+  );
+
+let pat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, p: Pat.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(Pat.map_term(~f_exp, ~f_typ, p))
+  );
+
+let tpat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, tp: TPat.t): CoCtx.t =>
+  refs_within(ctx, m, (~f_exp, ~f_typ) =>
+    ignore(TPat.map_term(~f_exp, ~f_typ, tp))
+  );
+
+/* What the types and patterns written directly in an expression use: its
+   co-context has this beside those of the expressions in it. */
+let exp_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t => {
+  let typ = typ_refs(ctx, m);
+  let pat = pat_refs(ctx, m);
+  let tpat = tpat_refs(ctx, m);
+  switch (e.term) {
+  | Asc(_, ty)
+  | TypAp(_, ty)
+  | Use(ty, _) => typ(ty)
+  | TyAlias(tp, ty, _) => CoCtx.union([tpat(tp), typ(ty)])
+  | TypFun(tp, _, _) => tpat(tp)
+  /* The type a function holds is its elaboration's, not written in it. */
+  | Fun(p, _, _, _)
+  | FixF(p, _, _)
+  | Forall(p, _)
+  | Theorem(p, _, _) => pat(p)
+  | Match(_, rules) => CoCtx.union(List.map(rules, ~f=((p, _)) => pat(p)))
+  /* What stands where a label should is analyzed as an expression. */
+  | TupLabel(label, _) => analyzed_co_ctx(ctx, m, label)
+  /* A binding's pattern is read with the binding (Statics' let_finish), and
+     a module's items one after another (Statics' go_items). */
+  | Let(_)
+  | Module(_)
+  | ModuleExp(_)
+  /* Its parts are analyzed one by one (Statics' any_to_info_map). */
+  | MultiHole(_)
+  /* Its type is put there by elaboration, not written. */
+  | Constructor(_)
+  /* Only expressions stand directly in the rest. */
+  | Invalid(_)
+  | EmptyHole
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | LivelitName(_)
+  | ListLit(_)
+  | Tuple(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | Dot(_)
+  | Var(_)
+  | ProofObject(_)
+  | Ap(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_) => CoCtx.empty
   };
+};
 
 /* Type names the body declares. The exported signature is closed: these
    are expanded in the exported member types. */
