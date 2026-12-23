@@ -423,6 +423,9 @@ let replay_regressions = (
     typed_between_case("case 1 | x => ", "f(", "x) end"),
     typed_between_case("f @< Int >", " (", "1)"),
     typed_between_case("of_alfa_typ ", "rec ", "a -> a + 1 end"),
+    /* A form typed where a derivation's `end` is still missing. */
+    typed_between_case("of_alfa_typ a ", "end ", "; let y = - 2 in y"),
+    typed_between_case("of_alfa_exp a ", "end ", "; type t = Int in 1"),
     hole_between_delimiters,
     replay_case(
       "complete non-ctor post-parens at typ",
