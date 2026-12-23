@@ -95,6 +95,14 @@ let renderer_of_model_string = (model: string): option(string) =>
   | exception _ => None
   };
 
+/* Where an open sample menu floats: below the sample chip, or at the
+ * right-click point on a rich view standing in for the chips (offset from
+ * its top-left, see rich_sample_view). */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type menu_float =
+  | BelowChip
+  | AtPointer(float, float);
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
@@ -104,8 +112,8 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
+  | ToggleDropdown(string, menu_float)
+  | SetDropdown(option((string, menu_float)))
   | ResetSettings;
 
 type sample_display =
@@ -225,9 +233,9 @@ module Settings = {
     version := version^ + 1;
   };
 
-  /* DOM id of the open right-click dropdown (None = closed). */
-  let open_dropdown: ref(option(string)) = ref(None);
-  let set_open_dropdown = (o: option(string)) => {
+  /* DOM id and anchor of the open right-click dropdown (None = closed). */
+  let open_dropdown: ref(option((string, menu_float))) = ref(None);
+  let set_open_dropdown = (o: option((string, menu_float))) => {
     open_dropdown := o;
     version := version^ + 1;
   };
@@ -616,6 +624,34 @@ module ValueState = {
   let mousedown = ref(None: option(Js.t(Dom_html.element)));
 };
 
+/* What a pointerdown on a sample surface asks for: Ctrl + right-click
+   defers to the native menu, right/alt-click opens the sample menu. */
+type menu_gesture =
+  | NativeMenu
+  | SampleMenu
+  | NoMenu;
+
+let menu_gesture = (evt): menu_gesture => {
+  let button: int = Js.Unsafe.coerce(evt)##.button;
+  let alt = Js.to_bool(Js.Unsafe.coerce(evt)##.altKey);
+  if (button == 2 && Key.ctrl_held(evt)) {
+    NativeMenu;
+  } else if (button == 2 || alt) {
+    SampleMenu;
+  } else {
+    NoMenu;
+  };
+};
+
+/* Suppress the native menu on a sample surface (Ctrl is the escape hatch
+   to it). */
+let suppress_native_menu =
+  Attr.on_contextmenu_js_of_ocaml(evt =>
+    Key.ctrl_held(evt)
+      ? Effect.Ignore
+      : Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
+  );
+
 let value_view =
     (
       ~display: sample_display,
@@ -711,40 +747,32 @@ let value_view =
       Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
       ),
-      /* Suppress the native menu (Ctrl is the escape hatch to it). */
-      Attr.on_contextmenu_js_of_ocaml(evt =>
-        Key.ctrl_held(evt)
-          ? Effect.Ignore
-          : Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
+      suppress_native_menu,
+      Attr.on_pointerdown_js_of_ocaml(evt =>
+        switch (menu_gesture(evt)) {
+        | NativeMenu => Effect.Ignore
+        | SampleMenu =>
+          /* Open the sample dropdown; stop the event before the editor's
+             own pointerdown menu. Also fires the Focus + sample-capture a
+             normal click would. */
+          Effect.Many([
+            ctx.parent(FocusById(ctx.id)),
+            val_pointerdown(evt),
+            alt_toggle(),
+            Effect.Stop_propagation,
+            Effect.Prevent_default,
+          ])
+        | NoMenu =>
+          Key.meta_held(evt)
+            /* Stop propagation: Pin can reorder the refractor list,
+               invalidating the wrapper's render-time Focus idx. */
+            ? Effect.Many([
+                Effect.Stop_propagation,
+                Option.is_some(ctx.ap_id) ? pin_call(ctx) : focus_call(ctx),
+              ])
+            : val_pointerdown(evt)
+        }
       ),
-      Attr.on_pointerdown_js_of_ocaml(evt => {
-        let button: int = Js.Unsafe.coerce(evt)##.button;
-        let alt = Js.to_bool(Js.Unsafe.coerce(evt)##.altKey);
-        let ctrl = Key.ctrl_held(evt);
-        button == 2 && ctrl
-          /* Ctrl + right-click defers to the native menu. */
-          ? Effect.Ignore
-          : button == 2 || alt
-              /* Right-click/alt-click opens the sample dropdown; stop the
-                 event before the editor's own pointerdown menu. Also fires
-                 the Focus + sample-capture a normal click would. */
-              ? Effect.Many([
-                  ctx.parent(FocusById(ctx.id)),
-                  val_pointerdown(evt),
-                  alt_toggle(),
-                  Effect.Stop_propagation,
-                  Effect.Prevent_default,
-                ])
-              : Key.meta_held(evt)
-                  /* Stop propagation: Pin can reorder the refractor list,
-                     invalidating the wrapper's render-time Focus idx. */
-                  ? Effect.Many([
-                      Effect.Stop_propagation,
-                      Option.is_some(ctx.ap_id)
-                        ? pin_call(ctx) : focus_call(ctx),
-                    ])
-                  : val_pointerdown(evt);
-      }),
       Attr.on_pointerup_js_of_ocaml(val_pointerup),
       Attr.on_mousemove_js_of_ocaml(val_mousemove),
     ],
@@ -975,10 +1003,13 @@ let rich_probe_action =
     ~attrs=[
       Attr.classes(["action-item", "rich-probe-action"]),
       Attr.on_pointerdown_js_of_ocaml(_
-        /* Stop propagation so the wrapper's Focus doesn't also fire. */
+        /* Stop propagation so the wrapper's Focus doesn't also fire. Close
+           the menu like the other actions: toggling the view can move
+           the sample into or out of the drawer's rich view. */
         =>
           Effect.Many([
             Effect.Stop_propagation,
+            ctx.local(SetDropdown(None)),
             ctx.local(ToggleRenderer(r.init_model(ctx.sort, sample.value))),
           ])
         ),
@@ -1238,24 +1269,47 @@ let sample_context_sections =
   (has_env, has_call, nodes);
 };
 
+/* A FloatingElement (position: fixed, tracked to its anchor), as the boxes
+ * around a sample clip vertically: the box a cell's code scrolls in
+ * (cell.css) and, in drawer mode, `.below-wrapper`. */
 let sample_context_menu =
-    (~show_env, ctx: probe_ctx, view_seg, sample: Sample.t): list(Node.t) => {
+    (
+      ~show_env,
+      ~float: menu_float,
+      ctx: probe_ctx,
+      view_seg,
+      sample: Sample.t,
+    )
+    : list(Node.t) => {
   let (has_env, has_call, nodes) =
     sample_context_sections(ctx, view_seg, sample);
-  /* A FloatingElement (position: fixed, tracked to its sample), as the
-   * boxes around a sample clip vertically: the box a cell's code scrolls
-   * in (cell.css) and, in drawer mode, `.below-wrapper`. */
-  let float_attrs = [
-    Attr.create("data-float-anchor-class", "sample"),
-    Attr.create("data-float-anchor-edge", "bottom"),
-    Attr.create("data-float-local-top", "0"),
-    Attr.create("data-float-local-left", "3"),
-    /* Start hidden; update_all() positions + reveals after measuring. */
-    Attr.create(
-      "style",
-      "position: fixed; visibility: hidden; top: 0; left: 0;",
-    ),
-  ];
+  let float_attrs = (~anchor, ~edge, ~top, ~left) =>
+    [Attr.create("data-float-anchor-class", anchor)]
+    @ (
+      switch (edge) {
+      | Some(e) => [Attr.create("data-float-anchor-edge", e)]
+      | None => []
+      }
+    )
+    @ [
+      Attr.create("data-float-local-top", Printf.sprintf("%.0f", top)),
+      Attr.create("data-float-local-left", Printf.sprintf("%.0f", left)),
+      /* Start hidden; update_all() positions + reveals after measuring. */
+      Attr.create(
+        "style",
+        "position: fixed; visibility: hidden; top: 0; left: 0;",
+      ),
+    ];
+  let float_attrs =
+    switch (float) {
+    | BelowChip =>
+      float_attrs(~anchor="sample", ~edge=Some("bottom"), ~top=0., ~left=3.)
+    | AtPointer(x, y) =>
+      /* No anchor-edge: FloatingElement then treats (x, y) as a point in
+       * .rich-sample instead of clamping the anchor's box to its visible
+       * part, keeping the menu at the pointer even when the drawer scrolls. */
+      float_attrs(~anchor="rich-sample", ~edge=None, ~top=y, ~left=x)
+    };
   switch (nodes) {
   | [] => []
   | _ => [
@@ -1288,7 +1342,11 @@ let sample_view =
     ) => {
   let is_indicated = indicated_sample_id == Some(sample.id);
   let did = dropdown_id(sample);
-  let show_env = Settings.open_dropdown^ == Some(did);
+  let show_env =
+    switch (Settings.open_dropdown^) {
+    | Some((cur, _)) => String.equal(cur, did)
+    | None => false
+    };
   /* Only build the dropdown when something can reveal it (open or sticky):
    * building it for every sample dominated render cost in auto-probe All
    * mode. open_dropdown/sticky bump Settings.version to invalidate the cache. */
@@ -1326,7 +1384,7 @@ let sample_view =
     [
       value_view(
         ~display,
-        ~alt_toggle=() => local(ToggleDropdown(did)),
+        ~alt_toggle=() => local(ToggleDropdown(did, BelowChip)),
         ctx,
         ~num_total,
         view_seg,
@@ -1337,7 +1395,70 @@ let sample_view =
     @ pin_view(ctx, sample)
     @ (
       render_dropdown
-        ? sample_context_menu(~show_env, ctx, view_seg, sample) : []
+        ? sample_context_menu(
+            ~show_env,
+            ~float=BelowChip,
+            ctx,
+            view_seg,
+            sample,
+          )
+        : []
+    ),
+  );
+};
+
+/* A rich view replacing the drawer's sample chips renders one sample (see
+   rich_content), so it stands in for that sample's chip: right/alt-click
+   opens the sample's context menu at the pointer — including `Hide …` —
+   instead of falling through to the editor menu (#2520). */
+let rich_sample_view =
+    (ctx: probe_ctx, view_seg, local, sample: Sample.t, content: Node.t)
+    : Node.t => {
+  let did = dropdown_id(sample);
+  let open_float =
+    switch (Settings.open_dropdown^) {
+    | Some((cur, AtPointer(x, y))) when String.equal(cur, did) =>
+      Some(AtPointer(x, y))
+    | Some((cur, BelowChip)) when String.equal(cur, did) =>
+      Some(AtPointer(0., 0.))
+    | Some(_)
+    | None => None
+    };
+  div(
+    ~attrs=[
+      Attr.classes(["rich-sample"]),
+      suppress_native_menu,
+      Attr.on_pointerdown_js_of_ocaml(evt =>
+        switch (menu_gesture(evt)) {
+        | SampleMenu =>
+          let (x, y) =
+            switch (Js.Opt.to_option(evt##.currentTarget)) {
+            | Some(target) =>
+              let rect = target##getBoundingClientRect;
+              (
+                Js.to_float(evt##.clientX) -. Js.to_float(rect##.left),
+                Js.to_float(evt##.clientY) -. Js.to_float(rect##.top),
+              );
+            | None => (0., 0.)
+            };
+          Effect.Many([
+            ctx.parent(FocusById(ctx.id)),
+            local(ToggleDropdown(did, AtPointer(x, y))),
+            Effect.Stop_propagation,
+            Effect.Prevent_default,
+          ]);
+        | NativeMenu
+        | NoMenu => Effect.Ignore
+        }
+      ),
+    ],
+    [content]
+    @ (
+      switch (open_float) {
+      | Some(float) =>
+        sample_context_menu(~show_env=true, ~float, ctx, view_seg, sample)
+      | None => []
+      }
     ),
   );
 };
@@ -1938,8 +2059,9 @@ let live_offside_view =
       ~include_nav_bar: bool,
       ~drawer_mode_active: bool,
       /* When set (drawer mode, rich renderer active), replaces the sample
-       * views entirely — the drawer shows the rich rendering instead. */
-      ~rich_content: option(Node.t)=None,
+       * views entirely — the drawer shows the rich rendering of that
+       * sample instead. */
+      ~rich_content: option((Sample.t, Node.t))=None,
       /* Content taller than the drawer cap; gates the wrapper's
        * scroll-affordance fade via the drawer-overflow class. */
       ~scrollable: bool=false,
@@ -1968,6 +2090,8 @@ let live_offside_view =
     ~on_close=() => local(SetDropdown(None)),
     (),
   );
+  let view_seg_line = (~text_only, segment) =>
+    view_seg(~background=false, ~text_only, Sort.Exp, segment);
   Node.div(
     ~attrs=[
       Attr.id(Id.cls(id)),
@@ -1986,10 +2110,10 @@ let live_offside_view =
     ],
     switch (empty_status, rich_content) {
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
-    | (None, Some(content)) => [content]
+    | (None, Some((sample, content))) => [
+        rich_sample_view(ctx, view_seg_line, local, sample, content),
+      ]
     | (None, None) =>
-      let view_seg_line = (~text_only, segment) =>
-        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
@@ -2032,25 +2156,20 @@ let live_offside_view =
   );
 };
 
-let get_current = (~settings, info: info) => {
+/* The sample a rich view renders: the one most aligned with the cursor
+ * (the first sample when none is), as in the menu's `Hide …` item. */
+let get_current = (info: info): option(Sample.t) =>
   switch (info.dynamics, info.statics) {
   | (Some(di), Some(statics)) =>
-    let ap_id = Sample.Focus.cur_var_ap(statics);
-    switch (Dynamics.Info.most_aligned_sample(ap_id, di)) {
-    | Some(closure) => Some(closure.value)
-    | None =>
-      let samples = select_samples(~settings, ~id=info.id, ~ap_id, di);
-      List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.value);
-    };
-  | _ => None
+    Dynamics.Info.most_aligned_sample(Sample.Focus.cur_var_ap(statics), di)
+  | (Some(_), None)
+  | (None, _) => None
   };
-};
 
 /* The active rich renderer's rendering of the indicated sample's value,
- * if that renderer still applies to it. */
+ * if that renderer still applies to it, with that sample. */
 let rich_content =
     (
-      ~settings,
       model: probe_model,
       info: info,
       ~local: action => Ui_effect.t(unit),
@@ -2058,24 +2177,27 @@ let rich_content =
       ~view_seg,
       ~sort,
     )
-    : option(Node.t) =>
-  switch (model.active_renderer, get_current(~settings, info)) {
-  | (Some(pm), Some(exp)) =>
+    : option((Sample.t, Node.t)) =>
+  switch (model.active_renderer, get_current(info)) {
+  | (Some(pm), Some(sample)) =>
     switch (find(RichProbe.renderer_id_of_model(pm))) {
-    | Some(renderer) when renderer.can_handle(sort, exp) =>
+    | Some(renderer) when renderer.can_handle(sort, sample.value) =>
       renderer.render_model(
         pm,
         ~info,
-        ~exp,
+        ~exp=sample.value,
         ~view_seg,
         ~local=pa => local(RendererAction(pa)),
         ~parent,
         ~sort,
         (),
       )
-    | _ => None
+      |> Option.map(~f=content => (sample, content))
+    | Some(_)
+    | None => None
     }
-  | _ => None
+  | (Some(_), None)
+  | (None, _) => None
   };
 
 /* Chrome around a rich rendering replacing the drawer's sample view.
@@ -2086,7 +2208,6 @@ let rich_drawer_view =
     (
       ~local: action => Ui_effect.t(unit),
       ~overflowing: bool,
-      ~closable: bool=true,
       content: Node.t,
     )
     : Node.t =>
@@ -2094,21 +2215,17 @@ let rich_drawer_view =
     ~attrs=[
       Attr.classes(["rich-drawer"] @ (overflowing ? ["overflowing"] : [])),
     ],
-    (
-      closable
-        ? [
-          div(
-            ~attrs=[
-              Attr.classes(["rich-drawer-close"]),
-              Attr.title("Close"),
-              Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
-            ],
-            [text("×")],
-          ),
-        ]
-        : []
-    )
-    @ [content],
+    [
+      div(
+        ~attrs=[
+          Attr.classes(["rich-drawer-close"]),
+          Attr.title("Close"),
+          Attr.on_click_js_of_ocaml(_ => local(ToggleRenderer(None))),
+        ],
+        [text("×")],
+      ),
+      content,
+    ],
   );
 
 /* Rows the active rich renderer wants in the drawer, when it applies to
@@ -2121,16 +2238,14 @@ let rich_drawer_rows = (model: probe_model, info: info): option(int) => {
     };
   switch (model.active_renderer) {
   | Some(pm) =>
-    switch (
-      find(RichProbe.renderer_id_of_model(pm)),
-      get_current(~settings=Settings.s^, info),
-    ) {
-    | (Some(r), Some(exp)) => r.drawer_rows(sort, exp)
-    | _ => None
+    switch (find(RichProbe.renderer_id_of_model(pm)), get_current(info)) {
+    | (Some(r), Some(sample)) => r.drawer_rows(sort, sample.value)
+    | (Some(_), None)
+    | (None, _) => None
     }
   | None when model.auto_rich =>
-    switch (get_current(~settings=Settings.s^, info)) {
-    | Some(exp) =>
+    switch (get_current(info)) {
+    | Some({ value: exp, _ }) =>
       List.find(renderers, ~f=(r: packed_renderer) =>
         r.auto_applies(sort, exp)
       )
@@ -2164,7 +2279,7 @@ let set_drawer_mode =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 
-module M: Projector = {
+module M: Projector with type model = probe_model and type action = action = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = probe_model;
   let init_model: model = init_probe_model;
@@ -2240,9 +2355,13 @@ module M: Projector = {
       Settings.version := Settings.version^ + 1;
       FocusEffect.schedule(info.id);
       set_drawer_mode(model, info, b);
-    | ToggleDropdown(did) =>
+    | ToggleDropdown(did, float) =>
       Settings.set_open_dropdown(
-        Settings.open_dropdown^ == Some(did) ? None : Some(did),
+        switch (Settings.open_dropdown^) {
+        | Some((cur, _)) when String.equal(cur, did) => None
+        | Some(_)
+        | None => Some((did, float))
+        },
       );
       {
         ...model,
@@ -2354,23 +2473,15 @@ module M: Projector = {
       && Option.exists(rich_drawer_rows(model, info), ~f=n =>
            n > inline_rows_cap
          )
-        ? rich_content(
-            ~settings,
-            model,
-            info,
-            ~local,
-            ~parent,
-            ~view_seg,
-            ~sort,
-          )
-          |> Option.map(~f=content =>
-               rich_drawer_view(
-                 ~local,
-                 ~overflowing=drawer_overflow,
-                 /* auto-rich (no explicit renderer) has nothing to close:
-                    dismissal would just re-trigger */
-                 ~closable=Option.is_some(model.active_renderer),
-                 content,
+        ? rich_content(model, info, ~local, ~parent, ~view_seg, ~sort)
+          |> Option.map(~f=((sample, content)) =>
+               (
+                 sample,
+                 rich_drawer_view(
+                   ~local,
+                   ~overflowing=drawer_overflow,
+                   content,
+                 ),
                )
              )
         : None;

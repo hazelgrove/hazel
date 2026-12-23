@@ -583,7 +583,7 @@ let tests = (
       `Quick,
       () => {
         let m1 = with_probe();
-        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d")));
+        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d", BelowChip)));
         check(
           bool,
           "the model changed (repaint counter)",

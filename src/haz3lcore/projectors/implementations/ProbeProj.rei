@@ -11,6 +11,10 @@ let renderer_of_model_string: string => option(string);
 /* Equal up to dropdown_redraw, which only forces a repaint. */
 let same_for_history: (string, string) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type menu_float =
+  | BelowChip
+  | AtPointer(float, float);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | ChangeLength(int, int)
   | ToggleRenderer(option(RichProbe.packed_model))
@@ -19,8 +23,8 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | ToggleDropdown(string)
-  | SetDropdown(option(string))
+  | ToggleDropdown(string, menu_float)
+  | SetDropdown(option((string, menu_float)))
   | ResetSettings;
 type sample_display =
   | Inline
@@ -64,8 +68,8 @@ module Settings: {
   let sticky: ref(bool);
   let on_sticky_toggle: ref(unit => Virtual_dom.Vdom.Effect.t(unit));
   let set_sticky: bool => unit;
-  let open_dropdown: ref(option(string));
-  let set_open_dropdown: option(string) => unit;
+  let open_dropdown: ref(option((string, menu_float)));
+  let set_open_dropdown: option((string, menu_float)) => unit;
   let reset_mode: unit => unit;
   let go: set_action => unit;
 };
@@ -126,6 +130,16 @@ module ValueState: {
 };
 let show_pin: (probe_ctx, Language.Sample.t) => bool;
 let show_focus: (probe_ctx, Language.Sample.t) => bool;
+let dropdown_id: Language.Sample.t => string;
+let rich_sample_view:
+  (
+    probe_ctx,
+    (~text_only: bool, Segment.t) => Virtual_dom.Vdom.Node.t,
+    action => Ui_effect.t(unit),
+    Language.Sample.t,
+    Virtual_dom.Vdom.Node.t
+  ) =>
+  Virtual_dom.Vdom.Node.t;
 let move_cursor: (probe_ctx, int) => Virtual_dom.Vdom.Effect.t(unit);
 type offside_data = {
   ctx: probe_ctx,
@@ -138,4 +152,6 @@ type offside_data = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
-module M: ProjectorBase.Projector;
+module M:
+  ProjectorBase.Projector with
+    type model = probe_model and type action = action;
