@@ -470,6 +470,15 @@ let programs = [
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
   ),
+  /* Its item is checked against the line, in which each name of the signature
+     is replaced by what it stands for. */
+  program("a program with a signature of types that double", n =>
+    "module M : { type R0 = Int; "
+    ++ chain(~between="; ", n, (i, before) =>
+         Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+       )
+    ++ Printf.sprintf("let v : R%d } = { let v = ? } in M.v", n)
+  ),
   program("a program that compares", n =>
     pairs(n) ++ Printf.sprintf("let x : R%d = ? in let y = x == x in 1", n)
   ),

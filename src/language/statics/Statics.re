@@ -4307,8 +4307,23 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
+      /* The type that a signature's line gives an item of a module
+         (ModuleHelpers.modlet_pat) is no written one, to be looked at place by
+         place: statics made it, and what is wrong with it is marked in the
+         line. Written out, it can be larger than there is memory for. */
       let (ann, ann_ty, m) =
-        utyp_to_ty_and_info_map(~ctx, ~ancestors=ancestors_inclusive, ann, m);
+        if (ImplicitQuantification.has_implicit_id(ids)) {
+          (ann, ann, m);
+        } else {
+          let (info, ty, m) =
+            utyp_to_ty_and_info_map(
+              ~ctx,
+              ~ancestors=ancestors_inclusive,
+              ann,
+              m,
+            );
+          (info.user_term, ty, m);
+        };
       let (p, p_elab, m) =
         go(
           ~ctx,
@@ -4323,9 +4338,7 @@ and upat_to_info_map =
          written type that does not fit what is expected. */
       let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
       let (marked_in_type, m) =
-        misfit
-          ? mark_misfit_ascription(ctx, ~ann=ann.user_term, ~ana, m)
-          : (false, m);
+        misfit ? mark_misfit_ascription(ctx, ~ann, ~ana, m) : (false, m);
       add(
         ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
         ~rule_ty=ann_ty,
@@ -4446,6 +4459,7 @@ and resolved_utyp_to_info_map =
     )
     : (Info.typ, Map.t) => {
   open TypExpectation;
+  incr(TypWalk.work);
   /* When called with `AnyKindExpected`, skip the strict-Type check —
      the surrounding context (an alias body) is happy with any kind. */
   let kind_marks_for_expected_type =
@@ -4759,11 +4773,7 @@ and resolved_utyp_to_info_map =
       warnings,
       user_term: utyp,
     };
-    /* A node with the temporary id is nowhere in the program, and so has no
-       place in the map: it is of a type that statics made an annotation
-       (ModuleHelpers.modlet_pat). What is wrong with that type is marked
-       where it was written. */
-    (info, IdTagged.is_temp(utyp) ? m : add_info(ids, InfoTyp(info), m));
+    (info, add_info(ids, InfoTyp(info), m));
   };
   let add =
       (

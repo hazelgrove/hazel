@@ -92,6 +92,10 @@ let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
    it. Every place that exports a module literal's aliases asks this. */
 let quantifies_module: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;
 
+/* Whether a node with these ids is nowhere in the program, as statics made it
+   there. */
+let has_implicit_id: list(Id.t) => bool;
+
 /* Whether a binder was inserted by implicit quantification. */
 let is_implicit_tpat: TPat.t => bool;
 
