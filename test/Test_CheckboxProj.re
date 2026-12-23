@@ -1,72 +1,169 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
-module H = Virtual_dom_test_helpers.Node_helpers;
+open Js_of_ocaml;
+module Node = Virtual_dom.Vdom.Node;
 
-/* Clicking a checkbox sets the browser's dirty checkedness flag, so a
-   subsequent vdom patch (e.g. on undo) leaves the DOM `checked` property
-   stale unless every view sets it explicitly -- including to false. */
+/* Clicking a checkbox changes the element and not the virtual DOM, so
+   `checked` has to be compared with the element at every patch. That takes a
+   hook (a plain property is written only when it differs between two views),
+   and a new one each time (the differ skips a property that is the same
+   object in both views). */
 
-let checkbox_view = (b: bool): H.t => {
-  let syntax =
-    ProjectorInfo.utility.term_to_seg(
-      ~inline=true,
-      Exp(Atom(Bool(b)) |> Exp.fresh),
-    );
-  let info: ProjectorBase.info = {
-    id: Id.invalid,
-    syntax,
-    statics: None,
-    dynamics: None,
-    elaborated: None,
-    utility: ProjectorInfo.utility,
-  };
+let literal = (b: bool) => Exp.fresh(Atom(Bool(b)));
+
+let info = (b: bool): ProjectorBase.info => {
+  id: Id.invalid,
+  syntax: ProjectorInfo.utility.term_to_seg(~inline=true, Exp(literal(b))),
+  statics: None,
+  dynamics: None,
+  elaborated: None,
+  utility: ProjectorInfo.utility,
+};
+
+let status: ProjectorBase.View.status = {
+  kind: Checkbox,
+  sort: Exp,
+  indication: None,
+  selected: false,
+  error: false,
+  warning: false,
+};
+
+let checkbox_view = (b: bool): Node.t => {
   let model =
-    switch (CheckboxProj.M.init(Exp(Atom(Bool(b)) |> Exp.fresh))) {
+    switch (CheckboxProj.M.init(Exp(literal(b)))) {
     | Some(m) => m
     | None => fail("a boolean literal is a checkbox")
     };
   let args: ProjectorBase.View.args(_, _) = {
     model,
-    info,
+    info: info(b),
     local: _ => Ui_effect.Ignore,
     parent: _ => Ui_effect.Ignore,
     view_seg:
       (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) =>
       failwith("checkbox embeds no syntax"),
-    status: {
-      kind: Checkbox,
-      sort: Exp,
-      indication: None,
-      selected: false,
-      error: false,
-      warning: false,
-    },
+    status,
     core_settings: CoreSettings.off,
   };
-  H.unsafe_convert_exn(CheckboxProj.M.view(args).inline);
+  CheckboxProj.M.view(args).inline;
 };
 
-let checked = (node: H.t): option(bool) =>
-  switch (node) {
-  | Element({ bool_properties, _ }) =>
-    List.Assoc.find(bool_properties, ~equal=String.equal, "checked")
-  | Text(_)
-  | Widget => None
+/* The checkbox as an editor renders it, through the projector view cache */
+let editor_view = (): (unit => Node.t) => {
+  let info = info(false);
+  let statics_map = Statics.Map.empty;
+  let dynamics_map = Dynamics.Map.empty;
+  let data: Web.ProjectorView.Model.projector_data = {
+    p: {
+      id: Id.mk(),
+      kind: Checkbox,
+      syntax: List.hd_exn(info.syntax),
+      model: "()",
+    },
+    info,
+    measurement: {
+      origin: {
+        row: 0,
+        col: 0,
+      },
+      last: {
+        row: 0,
+        col: 2,
+      },
+    },
+    offside_base: 0,
+    status,
+    statics_map,
+    dynamics_map,
+    sample_focus: Sample.Focus.init,
+    elaborated: None,
+  };
+  () =>
+    fst(
+      Web.ProjectorView.split_views(
+        _ => Ui_effect.Ignore,
+        Ui_effect.Ignore,
+        Web.FontMetrics.init,
+        ~core_settings=CoreSettings.off,
+        ~skip_inline=false,
+        data,
+        [data.p.id],
+      ),
+    );
+};
+
+/* The `checked` property of the first node with one, as virtual-dom sees it */
+let rec checked_property = (node: Js.Unsafe.any): option(Js.Unsafe.any) => {
+  let get = (o, field): Js.Unsafe.any => Js.Unsafe.get(o, Js.string(field));
+  let checked = get(get(node, "properties"), "checked");
+  Js.Optdef.test(Obj.magic(checked))
+    ? Some(checked)
+    : Array.find_map(
+        Js.to_array(Obj.magic(get(node, "children"))),
+        ~f=checked_property,
+      );
+};
+
+let checked = (node: Node.t): Js.Unsafe.any =>
+  switch (checked_property(Js.Unsafe.inject(Node.to_raw(node)))) {
+  | Some(property) => property
+  | None => fail("no `checked` property")
   };
 
-let sets_checked = (b: bool, ()) =>
+/* Apply the property's hook to an element the browser has flipped */
+let resets_element = (b: bool, ()) => {
+  let property = checked(checkbox_view(b));
   check(
-    option(bool),
-    "the checked property is set explicitly",
-    Some(b),
-    checked(checkbox_view(b)),
+    string,
+    "`checked` is a hook",
+    "function",
+    Js.to_string(
+      Js.typeof(Js.Unsafe.get(property, Js.string("hook")): Js.Unsafe.any),
+    ),
   );
+  let element =
+    Js.Unsafe.obj([|("checked", Js.Unsafe.inject(Js.bool(!b)))|]);
+  let () =
+    Js.Unsafe.meth_call(
+      property,
+      "hook",
+      [|element, Js.Unsafe.inject(Js.string("checked"))|],
+    );
+  check(
+    bool,
+    "the element is set back to the program's value",
+    b,
+    Js.to_bool(Js.Unsafe.get(element, Js.string("checked"))),
+  );
+};
+
+let new_each_render = () => {
+  let render = editor_view();
+  let first = checked(render());
+  let second = checked(render());
+  check(
+    bool,
+    "the differ sees a new property",
+    false,
+    phys_equal(first, second),
+  );
+};
 
 let tests = (
   "CheckboxProj",
   [
-    test_case("checked sets the property", `Quick, sets_checked(true)),
-    test_case("unchecked clears the property", `Quick, sets_checked(false)),
+    test_case(
+      "a flipped box is unchecked again",
+      `Quick,
+      resets_element(false),
+    ),
+    test_case(
+      "a flipped box is checked again",
+      `Quick,
+      resets_element(true),
+    ),
+    test_case("each render compares anew", `Quick, new_each_render),
   ],
 );

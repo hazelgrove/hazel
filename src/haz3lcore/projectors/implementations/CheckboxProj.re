@@ -42,6 +42,22 @@ module M: Projector = {
     | None => failwith("Checkbox: Toggle: lift failed")
     };
 
+  /* A click flips the element without changing the virtual DOM, so a plain
+   * `checked` property, written only when it differs between two views, can
+   * leave the box wrong. As `Attr.string_property("value", _)` does for text
+   * inputs, use virtual_dom's SoftSetHook, which compares with the element. */
+  let checked = (b: bool): Attr.t =>
+    Attr.property(
+      "checked",
+      Js_of_ocaml.Js.Unsafe.(
+        meth_call(
+          global,
+          "SoftSetHook",
+          [|inject(Js_of_ocaml.Js.bool(b))|],
+        )
+      ),
+    );
+
   let focusable = Focusable.non;
   let elaborate_syntax = false;
   let placeholder = (_, _) => ProjectorCore.Shape.inline(2);
@@ -53,11 +69,7 @@ module M: Projector = {
       Node.input(
         ~attrs=[
           Attr.create("type", "checkbox"),
-          /* Always set the DOM `checked` property, even when false: clicking
-           * the checkbox sets the browser's dirty checkedness flag, so a
-           * vdom patch that only omits the `checked` attribute (e.g. on undo)
-           * leaves the old DOM state visible. */
-          Attr.checked_prop(get(info)),
+          checked(get(info)),
           Attr.on_input_js_of_ocaml((_, _) =>
             parent(SetSyntax(toggle(info)))
           ),

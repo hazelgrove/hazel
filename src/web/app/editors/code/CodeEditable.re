@@ -645,6 +645,8 @@ module View = {
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
+        /* for a caller whose `inject` drops edits */
+        ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
         ~predicted_reuse: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
@@ -1216,7 +1218,7 @@ module View = {
           @ (
             switch (edit_mode) {
             | ReadOnly => ["read-only"]
-            | Editable(_) => []
+            | Editable(_) => read_only ? ["read-only"] : []
             }
           )
           @ (display_line_numbers ? ["has-line-numbers"] : []),
