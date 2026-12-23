@@ -110,7 +110,20 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
+let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
+  let bind = (tpat: TPat.t) =>
+    switch (TPat.tyvar_of_utpat(tpat)) {
+    | Some(name) =>
+      Ctx.extend_tvar(
+        ctx,
+        {
+          name,
+          id: TPat.rep_id(tpat),
+          kind: Abstract,
+        },
+      )
+    | None => ctx
+    };
   switch (Typ.weak_head_normalize(ctx, ana).term) {
   | Prod(entries) =>
     List.exists(entries, ~f=entry =>
@@ -120,8 +133,17 @@ let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
   | List(ty) => asks_for_labels(ctx, ty)
   | Arrow(ty_in, ty_out) =>
     asks_for_labels(ctx, ty_in) || asks_for_labels(ctx, ty_out)
-  /* What is in a constructor has been cast to its type. */
-  | Sum(_)
+  | Rec(tpat, body)
+  | Poly(tpat, body) => asks_for_labels(bind(tpat), body)
+  | Sum(m) =>
+    List.exists(
+      m,
+      ~f=
+        fun
+        | ConstructorMap.Variant(_, _, Some(ty)) => asks_for_labels(ctx, ty)
+        | Variant(_, _, None)
+        | BadEntry(_) => false,
+    )
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -129,13 +151,12 @@ let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
   | Label(_)
   | Parens(_)
   | Projector(_)
-  | Rec(_)
-  | Poly(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
   };
+};
 
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
@@ -545,7 +566,7 @@ let repeats_explain_misfit =
 type partial_application = {
   placed: list((TupleEntry.t(Typ.t), TupleEntry.t(Exp.t))),
   left: Typ.t,
-  takes: Typ.t,
+  takes: option(Typ.t),
 };
 
 /* Whether the only argument left, if `is_only`, or all of them, are expected
@@ -584,7 +605,9 @@ let partial_application =
   let is_unnamed = entry =>
     is_only && Option.is_none(TupleEntry.known_label_name(entry));
   let bare = entry =>
-    is_unnamed(entry) && List.length(fields) > 1
+    is_unnamed(entry)
+    && !TupleEntry.label_unknown(entry)
+    && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
   let placed =
     Exp.number_deferrals(written)
@@ -592,12 +615,23 @@ let partial_application =
     |> List.map2_exn(fields, ~f=(field, arg) =>
          (
            field,
+           switch (number(arg), field, arg) {
+           | (None, _, _) => arg
+           /* The hole shows, also as the program runs, that the name is not
+              known yet. */
+           | (Some(_), Labeled(eq, l, _), Unlabeled(d))
+               when
+                 TupleEntry.label_unknown(field) && List.length(fields) > 1 =>
+             Grammar.Labeled(eq, l, d)
            /* A `_` where the field has a name stays, and misfits. */
-           Option.is_some(number(arg))
-           && Option.is_none(TupleEntry.known_label_name(field))
-             ? bare(arg) : arg,
+           | (Some(_), _, _) =>
+             Option.is_none(TupleEntry.known_label_name(field))
+               ? bare(arg) : arg
+           },
          )
        );
+  let waits =
+    List.exists(placed, ~f=((_, arg)) => TupleEntry.label_unknown(arg));
   let left =
     List.filter(placed, ~f=((_, arg)) => Option.is_some(number(arg)))
     |> List.sort(~compare=((_, x), (_, y)) =>
@@ -621,21 +655,26 @@ let partial_application =
   let with_labels = !expects_no_labels(ctx, ~ana, ~is_only);
   {
     placed,
-    left: type_left(~with_labels),
-    takes: type_left(~with_labels=with_labels || is_only),
+    left: waits ? Unknown(Internal) |> Typ.temp : type_left(~with_labels),
+    takes:
+      waits ? None : Some(type_left(~with_labels=with_labels || is_only)),
   };
 };
 
 let ascribe_partial_application =
     (ctx: Ctx.t, ~ty_out: Typ.t, { left, takes, _ }, d: Exp.t): Exp.t => {
   let from = (ty: Typ.t) => Arrow(ty, ty_out) |> Typ.temp;
-  let own =
-    IdTagged.derived(
-      ~salt="partial-application-type",
-      Exp.rep_id(d),
-      Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
-    );
-  StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
+  switch (takes) {
+  | None => d
+  | Some(takes) =>
+    let own =
+      IdTagged.derived(
+        ~salt="partial-application-type",
+        Exp.rep_id(d),
+        Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
+      );
+    StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
+  };
 };
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:

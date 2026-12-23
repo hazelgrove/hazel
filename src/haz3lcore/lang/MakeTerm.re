@@ -230,18 +230,35 @@ let kids_of_unsorted =
 // TODO unhack
 let map: ref(TermMap.t) = ref(Id.Map.empty);
 
+/* The segment a skeleton was made from. The skeleton names its pieces by
+ * index, and List.nth for each of them would be quadratic, so they are in an
+ * array too, one for all the terms of the segment. */
+type level = {
+  seg: Segment.t,
+  pieces: array(Piece.t),
+};
+let level_of = (seg: Segment.t): level => {
+  seg,
+  pieces: Array.of_list(seg),
+};
+/* The sort of the first piece at the root, as Segment.sort_of */
+let sort_of = (skel: Skel.t, level: level): Sort.t =>
+  fst(Piece.sort(level.pieces[Aba.first_a(Skel.root(skel))]));
+
 let term_data: ref(TermData.t) = ref(Id.Map.empty);
-let record_term_data = (sort: Sort.t, seg: Segment.t, skel: Skel.t): unit =>
+let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
   term_data :=
-    Aba.get_as(Aba.map_a(List.nth_exn(seg), Skel.root(skel)))
+    Aba.get_as(Skel.root(skel))
     |> List.fold_left(
          ~f=
-           (map, p) =>
+           (map, i) => {
+             let p = level.pieces[i];
              Id.Map.set(
                map,
                ~key=Piece.id(p),
-               ~data=TermData.mk(p, sort, skel, seg),
-             ),
+               ~data=TermData.mk(p, sort, skel, level.seg),
+             );
+           },
          ~init=term_data^,
        );
 
@@ -539,7 +556,7 @@ let list_element =
     singleton;
   };
 
-let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
+let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
     Drv(
@@ -547,36 +564,36 @@ let rec go_s = (s: Sort.t, skel: Skel.t, seg: Segment.t): Any.t =>
       | Jdmt
       | Ctx
       | Prop
-      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, seg)))
-      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, seg)))
-      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, seg)))
-      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, seg)))
+      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, level)))
+      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, level)))
+      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, level)))
+      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, level)))
       },
     )
-  | Pat => Pat(pat(unsorted(Pat, skel, seg)))
-  | TPat => TPat(tpat(unsorted(TPat, skel, seg)))
-  | Typ => Typ(typ(unsorted(Typ, skel, seg)))
-  | Exp => Exp(exp(unsorted(Exp, skel, seg)))
-  | Rul => Rul(rul(unsorted(Rul, skel, seg)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, seg))) /* Phase 1.2: proper module parsing */
-  | Sig => Sig(sig_(unsorted(Sig, skel, seg)))
-  | MPat => MPat(mpat(unsorted(MPat, skel, seg)))
+  | Pat => Pat(pat(unsorted(Pat, skel, level)))
+  | TPat => TPat(tpat(unsorted(TPat, skel, level)))
+  | Typ => Typ(typ(unsorted(Typ, skel, level)))
+  | Exp => Exp(exp(unsorted(Exp, skel, level)))
+  | Rul => Rul(rul(unsorted(Rul, skel, level)))
+  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Sig => Sig(sig_(unsorted(Sig, skel, level)))
+  | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
     /* Parse at the root tile's own sort, which is Label only for a real
        label: `x + y` left of a lone `=` stays an Exp and is not shown as
        misplaced. An unresolved root defaults to Exp, as below. */
     let root =
-      switch (Segment.sort_of(skel, seg)) {
+      switch (sort_of(skel, level)) {
       | Any => Sort.Exp
       | sort => sort
       };
-    Label(label(root, unsorted(root, skel, seg)));
+    Label(label(root, unsorted(root, skel, level)));
   | Any =>
-    let sort = Segment.sort_of(skel, seg);
+    let sort = sort_of(skel, level);
     if (sort == Any) {
-      Exp(exp(unsorted(Exp, skel, seg)));
+      Exp(exp(unsorted(Exp, skel, level)));
     } else {
-      go_s(sort, skel, seg);
+      go_s(sort, skel, level);
     };
   }
 and drv_exp = unsorted => {
@@ -1792,7 +1809,7 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
+and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -1803,7 +1820,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       let _ = log_projector(pr);
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
-      let inner = go_s(sort, Segment.skel(seg), seg);
+      let inner = go_s(sort, Segment.skel(seg), level_of(seg));
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -1853,15 +1870,15 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           go_s(s, Segment.skel(~sort=s, kid), kid);
+           go_s(s, Segment.skel(~sort=s, kid), level_of(kid));
          })
     };
 
   /* Capture term ranges */
-  record_term_data(sort, seg, skel);
+  record_term_data(sort, level, skel);
 
   let root: Aba.t(Piece.t, Skel.t) =
-    Skel.root(skel) |> Aba.map_a(List.nth_exn(seg));
+    Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
   // maintaining this alternating ordered structure
   // for handling incomplete forms later
@@ -1871,7 +1888,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, seg);
+         go_s(s, kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -1888,11 +1905,15 @@ and unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted => {
 
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, seg))
-  | Post(l, _) => Post(go_s(l_sort, l, seg), tiles)
-  | Bin(l, _, r) => Bin(go_s(l_sort, l, seg), tiles, go_s(r_sort, r, seg))
+  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
+  | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
+  | Bin(l, _, r) =>
+    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
   };
 };
+
+let unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted =>
+  unsorted(sort, skel, level_of(seg));
 
 /* Consolidate term_data for adopted IDs (see adopted_ids comment above).
  * Updates each adopted ID's term_data entry to match the rep_id's entry,

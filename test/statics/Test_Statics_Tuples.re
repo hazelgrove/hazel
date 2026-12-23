@@ -247,6 +247,15 @@ module LetPatternLabels = {
         "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
       ],
     ),
+    /* 2782/F149 */
+    marks(
+      "Also with a `_` alone",
+      "to_lvs(_=_)",
+      [
+        "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
+      ],
+    ),
+    no_marks("But without one the argument is the tuple", "to_lvs(_)"),
     marks(
       "And in its partial application",
       "to_lvs(_=?, a=_)",

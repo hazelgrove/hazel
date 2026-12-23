@@ -516,7 +516,8 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
-    /* If the call is stuck and its argument lacks a label, the cast shows it. */
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
     let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
       switch (f()) {
       | Indet =>
@@ -707,7 +708,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: "No hint available.",
+            hint: None,
           }),
         ],
         kind: UpdateTest,
@@ -722,10 +723,11 @@ module Transition = (EV: EV_MODE) => {
         | IndetMatch => Indet
         | Matches(b) => b ? Pass : Fail
         };
-      let h: string =
-        switch (h.term) {
-        | Atom(String(s)) => s
-        | _ => "No hint available."
+      let hint =
+        switch (Unboxing.unbox(Atom(String), Exp.strip_wrappers(h))) {
+        | Matches(s) => Some(s)
+        | DoesNotMatch
+        | IndetMatch => None
         };
       Step({
         expr: generated(Tuple([])),
@@ -733,7 +735,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: h,
+            hint,
           }),
         ],
         kind: UpdateTest,
@@ -889,6 +891,10 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
+        /* Where the arguments go is not known before the label is. */
+        | DeferredAp(_, d4s)
+            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
+          Indet
         | DeferredAp(d3, d4s) =>
           let d4s = Exp.number_deferrals(d4s);
           let n_left =

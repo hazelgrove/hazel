@@ -33,6 +33,10 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
      Where a value's type leaves a label or a size open, no cast asks for it.
+   - Soundness: `type T = + C(a=Int, b=Int) in map([(1, 2)], C)` gives
+     [C(1, 2)], without the labels, and does not say why. A function's argument is
+     cast when its call is stuck; a constructor's never is, and a cast of each one
+     would cost too much where nearly all have what they ask for.
    - Precision: `let x : (a=Int, b=Int) = (1, 2) in
      case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
      program runs, no type gives a tuple labels.
@@ -102,7 +106,9 @@ let shows_why = (d: Exp.t): bool => {
           | term =>
             switch (term) {
             | Asc(_) => found := true
-            | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+            | Tuple(es)
+            | DeferredAp(_, es)
+                when List.exists(es, ~f=TupleEntry.label_unknown) =>
               found := true
             | Match(scrut, rules) =>
               let waits = ((p, _)) =>
@@ -2872,11 +2878,11 @@ let tests = (
       "A value of another label is not put into a parameter's field",
       "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in f(v)",
     ),
-    stops(
+    waits(
       "Nor if the function is ascribed `?`",
       "let v : ? = (b=2) in let f = fun (a=(_ : Int)) -> 42 in (f : ?)(v)",
     ),
-    stops(
+    waits(
       "Nor where the field is used",
       "let v : ? = (b=2) in let f = fun (a=y : Int) -> y in (f : ?)(v)",
     ),
@@ -3007,6 +3013,205 @@ let tests = (
     ),
     holds("A wildcard after labeled entries is not redundant", () =>
       coverage(["(a=p, b=q)", "_"], "(c=1, d=2)", "(?, ?)")
+    ),
+    /* 2782/F144: these had no cast */
+    test_case(
+      "So does a value in a sum, a recursive or a polymorphic type", `Quick, () =>
+      List.iter(
+        [
+          "type T = (a=Int, b=[T]) in type U = + Box(T) in let v : ? = (1, []) in Box(v)",
+          "type U = + Box(poly a -> (x=Int, y=Int)) in let v : ? = typfun a -> (1, 2) in case Box(v) | Box(f) => f@<Int> end",
+          "type U = + Box(+ Some((a=Int, b=Int))) in let v : ? = Some((1, 2)) in Box(v)",
+          "let v : ? = Some((1, 2)) in type S = + Some((a=Int, b=Int)) in let f = fun (Some(a=p : Int, b=q : Int)) -> p in f(v)",
+        ],
+        ~f=src =>
+        switch (result(src)) {
+        | None => failf("`%s` has errors", src)
+        | Some(v) =>
+          check(bool, src ++ " gives " ++ show(v), true, shows_why(v))
+        }
+      )
+    ),
+    /* 2782/F146: 16 lists in each other took ten seconds */
+    test_case(
+      "Nested list patterns and long cons chains at ? check quickly",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let nested_list =
+          List.fold(
+            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
+            Pat.list_lit([acc])
+          );
+        let nested_cons =
+          List.fold(
+            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
+            Pat.cons(acc, Pat.list_lit([]))
+          );
+        let long_cons =
+          List.fold(
+            List.init(300, ~f=i => i + 1),
+            ~init=Pat.list_lit([]),
+            ~f=(acc, i) =>
+            Pat.cons(Pat.int(i), acc)
+          );
+        List.iter(
+          [nested_list, nested_cons, long_cons],
+          ~f=pat => {
+            let exp =
+              Exp.(
+                fn(
+                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
+                  match(
+                    var("x"),
+                    [(pat, int(0)), (Pat.wild(), int(1))],
+                  ),
+                  None,
+                  None,
+                )
+              );
+            let t0 = Stdlib.Sys.time();
+            let (map, _) = statics(exp);
+            let elapsed = (Stdlib.Sys.time() -. t0) *. 1000.;
+            check(bool, "no errors", false, has_errors(map));
+            check(
+              bool,
+              Printf.sprintf("checked in %.0f ms (< 5000 ms)", elapsed),
+              true,
+              Float.(elapsed < 5000.),
+            );
+          },
+        );
+      },
+    ),
+    /* 2782/F143: these did not end */
+    test_case(
+      "A stuck if or case as argument is not cast without end", `Quick, () =>
+      List.iter(
+        [
+          "g(if ? then (a=10, b=3) else (a=0, b=0))",
+          "g(case ? | 1 => (a=10, b=3) | _ => (a=0, b=0) end)",
+        ],
+        ~f=call =>
+        if (Option.is_none(
+              result(
+                "let sub = fun (a=x : Int, b=y : Int) -> x - y in let g : ? = sub in "
+                ++ call,
+              ),
+            )) {
+          failf("`%s` has errors", call);
+        }
+      )
+    ),
+    /* 2782/F147: these stopped without a word, as a tuple of one entry, or one
+       without labels around those asked for, was not cast */
+    holds("A cast at a call gives the labels asked for further in", () =>
+      gives_the_same(
+        "1",
+        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+      )
+    ),
+    holds("Also in a tuple without labels", () =>
+      gives_the_same(
+        "3",
+        "let f = fun ((a=x : Int), y : Int) -> x + y in case map([(1, 2)], f) | [x] => x | _ => 0 end",
+      )
+    ),
+    test_case(
+      "A tuple of one entry shows the labels that it lacks", `Quick, () =>
+      List.iter(["[(a=1)]", "[(b=1)]"], ~f=l =>
+        switch (
+          result(
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in map("
+            ++ l
+            ++ ", sub)",
+          )
+        ) {
+        | None => failf("%s has errors", l)
+        | Some(v) =>
+          check(bool, l ++ " gives " ++ show(v), true, shows_why(v))
+        }
+      )
+    ),
+    /* The cast goes through, and the call is stuck as before. Such a parameter
+       has a mark, and the program runs all the same. */
+    test_case(
+      "A call that no cast helps ends",
+      `Quick,
+      () => {
+        let is_call = v =>
+          switch (Exp.strip_wrappers(v).term) {
+          | Ap(_, _, arg) => !shows_why(arg)
+          | _ => false
+          };
+        List.iter(
+          [
+            "let f = fun (a=1, b=y : Int) -> y in let g : ? = f in g((a=2, b=3))",
+            "let f = fun (a=1, b=h : (Int -> Int)) -> h(1) in let g : ? = f in g((a=2, b=fun x -> x))",
+            "let f = fun (a=[1]) -> 0 in let g : ? = f in g([2])",
+          ],
+          ~f=src => {
+            let v = evaluate(snd(statics(parse_exp(src))));
+            check(bool, src ++ " gives " ++ show(v), true, is_call(v));
+          },
+        );
+      },
+    ),
+    /* 2782/F145: the hole was given a label, by which the rest was placed or
+       cast: the first gave a value, and the others failed, or put one label into
+       another. With the label written in they give a value. */
+    test_case(
+      "A partial application with a label hole waits for the label",
+      `Quick,
+      () => {
+        let sub = "let sub = fun (a=x : Int, b=y : Int) -> x - y in ";
+        List.iter(
+          [
+            ("let f = fun (p : (?, ?)) -> p in f(1, ?=_)(2)", ["b"]),
+            (sub ++ "sub(a=1, ?=_)(b=2)", ["b"]),
+            (sub ++ "sub(a=1, ?=_)(2)", ["b"]),
+            (
+              "let f = fun (a=x : Int, ?=y : Int) -> x + y in f(a=1, _)(b=2)",
+              ["b"],
+            ),
+            (sub ++ "sub(?=1, _)(a=3)", ["b"]),
+            (sub ++ "sub(?=1, _)(3)", ["a", "b"]),
+            (sub ++ "let g : ? = sub(?=1, _) in g(3)", ["a", "b"]),
+          ],
+          ~f=((src, labels)) => {
+            switch (result(src)) {
+            | None => failf("`%s` has errors", src)
+            | Some(v) =>
+              let rec waits = v =>
+                switch (Exp.strip_wrappers(v).term) {
+                | Asc(v, _) => waits(v)
+                | Ap(_, { term: DeferredAp(_), _ }, arg) =>
+                  Option.is_some(same_value(~holes=false, arg, arg))
+                | _ => false
+                };
+              check(bool, src ++ " gives " ++ show(v), true, waits(v));
+            };
+            List.iter(
+              labels,
+              ~f=label => {
+                let filled =
+                  Str.global_replace(
+                    Str.regexp_string("?="),
+                    label ++ "=",
+                    src,
+                  );
+                switch (result(filled)) {
+                | None => failf("`%s` has errors", filled)
+                | Some(v) =>
+                  if (Option.is_none(same_value(~holes=false, v, v))) {
+                    failf("`%s` gives %s", filled, show(v));
+                  }
+                };
+              },
+            );
+          },
+        );
+      },
     ),
   ],
 );

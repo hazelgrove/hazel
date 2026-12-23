@@ -195,16 +195,6 @@ module Operators = {
   };
 };
 
-/* Convert an indicated Pat to an indicated MPat for module name position */
-let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
-  switch (p.term) {
-  | Var(name) => IndicatedG.MPat.var(name)
-  | Asc(inner, typ) => IndicatedG.MPat.asc(mpat_of_pat(inner), typ)
-  | Parens(inner) => mpat_of_pat(inner)
-  | _ => IndicatedG.MPat.empty_hole()
-  };
-};
-
 /* Concave grout (the `⧖` operator-hole marker). Menhir parses a chain
    `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
@@ -315,7 +305,6 @@ module BinHoleChain = {
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
-  let pat_of_mpat: Language.Grammar.mpat_t(bool) => AST.pat;
   let get_indicated_ids:
     IndicatedG.exp => (Language.Exp.t, list(Language.Id.t));
 } = {
@@ -541,9 +530,12 @@ module rec Exp: {
         term: of_menhir_ast(e).term,
       }
     | Module(items) => module_(List.map(~f=ModItem.of_menhir_ast, items))
-    | ModuleExp(p, e1, e2) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_exp(mp, of_menhir_ast(e1), of_menhir_ast(e2));
+    | ModuleExp(mp, e1, e2) =>
+      module_exp(
+        MPat.of_menhir_ast(mp),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     };
   }
   and entry_of_menhir_ast =
@@ -670,14 +662,6 @@ module rec Exp: {
     | BinHole(_) => IndicatedG.Label.multi_hole(bin_hole_items(exp))
     };
 
-  let rec pat_of_mpat = (mp: Language.Grammar.mpat_t(bool)): AST.pat => {
-    switch (mp.term) {
-    | Var(name) => VarPat(name)
-    | Asc(inner, typ) => AscPat(pat_of_mpat(inner), Typ.of_core(typ))
-    | _ => WildPat
-    };
-  };
-
   let rec of_core = (exp: IndicatedG.exp): AST.exp => {
     switch (exp.term) {
     | Invalid(_) => InvalidExp("Invalid")
@@ -753,7 +737,7 @@ module rec Exp: {
     | Projector(_, e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
-      ModuleExp(pat_of_mpat(mp), of_core(def), of_core(body))
+      ModuleExp(MPat.of_core(mp), of_core(def), of_core(body))
     };
   }
   and entry_of_core =
@@ -1079,6 +1063,30 @@ and TPat: {
     };
   };
 }
+and MPat: {
+  let of_menhir_ast: AST.mpat => Language.Grammar.mpat_t(bool);
+  let of_core: Language.Grammar.mpat_t(bool) => AST.mpat;
+} = {
+  open IndicatedG.MPat;
+  let rec of_menhir_ast = (mp: AST.mpat): Language.Grammar.mpat_t(bool) => {
+    switch (mp) {
+    | InvalidMPat(s) => invalid(s)
+    | EmptyHoleMPat => empty_hole()
+    | VarMPat(x) => var(x)
+    | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
+    };
+  };
+
+  let rec of_core = (mp: Language.Grammar.mpat_t(bool)): AST.mpat => {
+    switch (mp.term) {
+    | Invalid(s) => InvalidMPat(s)
+    | EmptyHole => EmptyHoleMPat
+    | Var(x) => VarMPat(x)
+    | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
+    | MultiHole(_) => raise(Failure("MultiHole not supported"))
+    };
+  };
+}
 and Pat: {
   let of_menhir_ast: AST.pat => IndicatedG.pat;
   let of_core: IndicatedG.pat => AST.pat;
@@ -1246,9 +1254,8 @@ and ModItem: {
        reads it */
     | ModItemExp(EmptyHole) => empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
-    | ModItemModule(p, e) =>
-      let mp = mpat_of_pat(Pat.of_menhir_ast(p));
-      module_mod(mp, Exp.of_menhir_ast(e));
+    | ModItemModule(mp, e) =>
+      module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
   };
 
@@ -1257,8 +1264,7 @@ and ModItem: {
     | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
-    | ModuleMod(mp, e) =>
-      ModItemModule(Exp.pat_of_mpat(mp), Exp.of_core(e))
+    | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)

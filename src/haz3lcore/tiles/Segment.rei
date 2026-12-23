@@ -90,12 +90,6 @@ let to_string:
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect_before: (t, int) => list(Secondary.t);
-  let collect_after: (t, int) => list(Secondary.t);
-  let piece_id: (t, int) => option(Util.Id.t);
-  let collect_from_seg_direct: (t, secondary_map) => secondary_map;
-  let collect_from_seg: (t, secondary_map) => secondary_map;
-  let collect_from_skel: (t, Skel.t, secondary_map) => secondary_map;
   let collect: t => secondary_map;
 };
 let ptr_eq: (t, t) => bool;
