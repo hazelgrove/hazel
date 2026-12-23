@@ -461,8 +461,7 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   };
 };
 
-let added_bindings = (ctx_after: t, ctx_before: t): t => {
-  /* Precondition: new_ctx is old_ctx plus some new bindings */
+let added_bindings_by_count = (ctx_after: t, ctx_before: t): t => {
   let new_count =
     List.length(ctx_after.entries) - List.length(ctx_before.entries);
   switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
@@ -474,6 +473,28 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
       ...ctx_after,
       entries: [],
     }
+  };
+};
+
+let added_bindings = (ctx_after: t, ctx_before: t): t => {
+  /* Precondition: new_ctx is old_ctx plus some new bindings. They are
+     usually consed onto it, so they end where its entries begin: found
+     that way, the cost is the new bindings', not the builtins' too. */
+  let rec consed = (entries: list(entry), acc) =>
+    if (phys_equal(entries, ctx_before.entries)) {
+      Some(List.rev(acc));
+    } else {
+      switch (entries) {
+      | [] => None
+      | [e, ...rest] => consed(rest, [e, ...acc])
+      };
+    };
+  switch (consed(ctx_after.entries, [])) {
+  | Some(entries) => {
+      ...ctx_after,
+      entries,
+    }
+  | None => added_bindings_by_count(ctx_after, ctx_before)
   };
 };
 
