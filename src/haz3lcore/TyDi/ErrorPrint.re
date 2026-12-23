@@ -357,7 +357,46 @@ let tpat_mark_string: Mark.t => string =
   fun
   | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
-  | _ => "(static error)";
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | ExpectationMismatch(_)
+  | BadToken(_)
+  | BadLabel(_)
+  | InvalidLabel(_)
+  | UnexpectedLabelSort(_)
+  | ExplicitNonlabel
+  | TypFreeTypeVariable(_)
+  | TypDuplicateConstructor(_)
+  | TypDuplicateLabels(_)
+  | TypWantTypeFoundAp
+  | TypWantLabel
+  | TypWantProduct(_)
+  | TypWantConstructorFoundType(_)
+  | TypWantConstructorFoundAp
+  | TypParseFailure
+  | TupleLabelError(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedStringLiteral
+  | IsMulti
+  | DuplicateLabel(_)
+  | DuplicateVar(_) => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
