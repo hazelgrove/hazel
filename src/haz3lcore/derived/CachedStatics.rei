@@ -11,6 +11,8 @@ type t = {
   pins: Language.Id.Map.t(unit),
 };
 let empty: t;
+/* Every id automatic probing may put a probe on. */
+let all_probeable_ids: Language.Statics.Map.t => Language.Id.Map.t(unit);
 let compute_targets:
   (
     ~settings: Language.CoreSettings.t,

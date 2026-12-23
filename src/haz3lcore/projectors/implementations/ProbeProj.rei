@@ -21,6 +21,12 @@ type action =
   | SetDrawerMode(bool)
   | ToggleDropdown(string)
   | SetDropdown(option(string))
+  /* the "View as" list: the view for every sample of the probe (None is
+     Text). The menu stays open. */
+  | SetView(option(RichProbe.packed_model))
+  /* open the list in a sample's menu (by dropdown id) with an optional
+     keyboard-highlighted row, or close it (None) */
+  | SetViewList(option(string), option(int))
   | ResetSettings;
 type sample_display =
   | Inline
@@ -78,8 +84,9 @@ type probe_ctx = {
   utility: ProjectorBase.utility,
   parent: ProjectorBase.external_action => Ui_effect.t(unit),
   local: action => Ui_effect.t(unit),
+  /* local without an undo entry, for menu state */
+  local_quiet: action => Ui_effect.t(unit),
   sort: Language.Sort.t,
-  active_renderer_id: option(string),
   auto_rich_ready: bool,
   rich_model: option(RichProbe.packed_model),
   auto_rich_on: bool,
@@ -100,6 +107,11 @@ module SampleLength: {
   let get: (Language.Sample.Window.mode, Language.Sample.t) => int;
   let set: (int, int) => unit;
 };
+/* Whether a view fills the whole drawer rather than one sample's chip. */
+let fills_drawer: RichProbe.packed_renderer => bool;
+/* Whether a view this many rows tall goes in a sample chip. */
+let fits_chip:
+  (~display: sample_display, RichProbe.packed_renderer, int) => bool;
 module DrawerHeight: {
   let max_rows: int;
   let row_count: Segment.t => int;

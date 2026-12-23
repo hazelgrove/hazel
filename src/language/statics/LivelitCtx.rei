@@ -26,6 +26,8 @@ type raw_livelit = {
      (init, update, view, expand); `update`/`view` above are then unused
      placeholders. */
   user_def: option(TermBase.Exp.t),
+  /* User-defined livelits only: whether `view` also takes a ViewContext. */
+  view_takes_ctx: bool,
 };
 module type BuiltinLivelit = {
   let name: string;

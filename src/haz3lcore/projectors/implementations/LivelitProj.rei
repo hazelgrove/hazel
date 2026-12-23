@@ -8,6 +8,16 @@ let commit_decision:
     | `Commit
     | `Ephemeral
   ];
+/* The update redex an action commits: over the newest model value, or over
+   the syntax model while that is a commit still evaluating. */
+let update_redex:
+  (
+    ~ll_name: string,
+    ~base_value: option(Language.TermBase.Exp.t),
+    ~model: Language.TermBase.Exp.t,
+    Language.TermBase.Exp.t
+  ) =>
+  option(Language.TermBase.Exp.t);
 module Shape: {
   /* The single definition of what a livelit application looks like,
      looking through the Projector node and a slide's Parens layer. */

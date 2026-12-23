@@ -41,7 +41,10 @@ let of_field: Language.DHExp.t => option((string, Language.DHExp.t));
 let detect_app_kind: Language.DHExp.t => option(app_kind);
 let looks_like_mvu_app: Language.DHExp.t => bool;
 let is_html_constructor: string => bool;
+/* Whether a value is HTML; a typed constructor counts by its type. */
 let is_html: Language.DHExp.t => bool;
+/* Whether a value is finished all the way down, function bodies aside. */
+let is_settled: Language.DHExp.t => bool;
 /* Whether a model carries no captured environment, so can be serialized. */
 let is_checkpointable: Language.DHExp.t => bool;
 let serialize_model: Language.DHExp.t => option(string);

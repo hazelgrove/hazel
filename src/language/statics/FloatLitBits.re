@@ -263,6 +263,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
       view: _,
       shape: _,
       user_def,
+      view_takes_ctx: _,
     }) =>
     let acc =
       typ(

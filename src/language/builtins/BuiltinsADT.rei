@@ -24,6 +24,11 @@ module Option: {
 module HTML: {
   let t: Typ.t;
 };
+/* What a livelit's `view` may take beside its model. */
+module ViewContext: {
+  let room: Typ.t;
+  let t: Typ.t;
+};
 module JSON: {
   let self: Typ.t;
   let t: Typ.t;
