@@ -508,7 +508,14 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
       note(what ++ ": " ++ string_of_int(n^) ++ " keys in all");
     };
   };
-  let ids = xs => List.sort(~compare=Poly.compare, List.map(~f=Id.str8, xs));
+  /* of a term made by the check, that there is one */
+  let ids = xs =>
+    List.sort(
+      ~compare=Poly.compare,
+      List.map(xs, ~f=id =>
+        Stdlib.Hashtbl.mem(written, id) ? Id.str8(id) : "made"
+      ),
+    );
   maps(~places=true, "merged", t.merged, cold.merged);
   same(
     "errors",

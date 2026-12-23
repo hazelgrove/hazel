@@ -38,6 +38,14 @@ type gap =
   | No_eq
   | No_def;
 
+/* how a tuple holds a module: `(M, 1)`, `((M, 2), 1)`, `(a=M, 1)`,
+   `((M), 1)` */
+type holder =
+  | Pair
+  | Nested
+  | Labeled
+  | Wrapped;
+
 type ex =
   | Lit(string)
   | Var(string)
@@ -58,6 +66,11 @@ type ex =
      quotes the value $p */
   | Truth
   | Quote(string)
+  /* the module M in a tuple; `let n = Tupled(M, _)` binds n by a pattern of
+     that form: `let (n, k) = (M, 1)` */
+  | Tupled(string, holder)
+  /* `case (M, 1) | (n, k) => n.x end` */
+  | Arm(string, holder)
 and item = {
   uid: int,
   gap,
@@ -122,6 +135,42 @@ let tokens = (p: t): list(token) => {
     sp(" ");
     tok(k ++ "end", "end");
   };
+  let tuple = (k, how, ~rest, ~rest', part) => {
+    let around = (k, inner, rest) => {
+      tok(k ++ "(", "(");
+      inner();
+      tok(k ++ ",", ",");
+      sp(" ");
+      tok(k ++ "r", rest);
+      tok(k ++ ")", ")");
+    };
+    switch (how) {
+    | Pair => around(k, part, rest)
+    | Nested => around(k, () => around(k ++ "i", part, rest'), rest)
+    | Labeled =>
+      around(
+        k,
+        () => {
+          tok(k ++ "a", "a");
+          tok(k ++ "=", "=");
+          part();
+        },
+        rest,
+      )
+    | Wrapped =>
+      around(
+        k,
+        () => {
+          tok(k ++ "i(", "(");
+          part();
+          tok(k ++ "i)", ")");
+        },
+        rest,
+      )
+    };
+  };
+  let tupled = (k, how, m) =>
+    tuple(k ++ "m", how, ~rest="1", ~rest'="2", () => tok(k, m));
   let rec ty = (k, t: ty) =>
     switch (t) {
     | Base(b) => tok(k, b)
@@ -262,6 +311,21 @@ let tokens = (p: t): list(token) => {
     | Proof_object(x) => proposition(k, "proof_object", x)
     | Truth => derivation(k, "Truth")
     | Quote(x) => derivation(k, x)
+    | Tupled(m, how) => tupled(k, how, m)
+    | Arm(m, how) =>
+      tok(k ++ "case", "case");
+      sp(" ");
+      tupled(k, how, m);
+      sp(" ");
+      tok(k ++ "|", "|");
+      sp(" ");
+      tuple(k ++ "p", how, ~rest="k", ~rest'="j", () => tok(k ++ "n", "n"));
+      sp(" ");
+      tok(k ++ "=>", "=>");
+      sp(" ");
+      path(k ++ "e", ["n"], "x");
+      sp(" ");
+      tok(k ++ "end", "end");
     | Call(f, e) =>
       tok(k ++ "f", f);
       tok(k ++ "(", "(");
@@ -270,9 +334,7 @@ let tokens = (p: t): list(token) => {
     }
   and item = (~ind, ~ends, i: item) => {
     let k = string_of_int(i.uid);
-    let head = (kw, n, ann) => {
-      tok(k, kw);
-      sp(" ");
+    let named = (n, ann) => {
       tok(k ++ "n", n);
       Option.iter(
         ann,
@@ -283,6 +345,11 @@ let tokens = (p: t): list(token) => {
           ty(k ++ "a", t);
         },
       );
+    };
+    let head = (kw, n, ann) => {
+      tok(k, kw);
+      sp(" ");
+      named(n, ann);
     };
     let def = f =>
       switch (i.gap) {
@@ -302,6 +369,11 @@ let tokens = (p: t): list(token) => {
     | Type(n, t) =>
       head("type", n, None);
       def(k => ty(k, t));
+    | Let(n, ann, Tupled(_, how) as e) =>
+      tok(k, "let");
+      sp(" ");
+      tuple(k ++ "p", how, ~rest="k", ~rest'="j", () => named(n, ann));
+      def(k => ex(~ind, k, e));
     | Let(n, ann, e) =>
       head("let", n, ann);
       def(k => ex(~ind, k, e));
@@ -681,6 +753,7 @@ let graph = (p: t): graph => {
     | Case(x)
     | Proof_object(x)
     | Quote(x)
+    | Tupled(x, _)
     | Var(x) =>
       switch (find(scope.s_vals, x)) {
       | None => ([], None)
@@ -700,6 +773,13 @@ let graph = (p: t): graph => {
         List.map(
           ~f=((hs, uid)) => ([Value, ...hs], uid),
           path_uses(scope, ms, sh => find(sh.vals, x)),
+        ),
+        None,
+      )
+    | Arm(m, _) => (
+        List.map(
+          ~f=((hs, uid)) => ([Value, Module_alias, ...hs], uid),
+          path_uses(scope, [m], sh => find(sh.vals, "x")),
         ),
         None,
       )
@@ -1101,6 +1181,8 @@ let flip_lit = (e: ex): ex =>
   | Truth
   | Proof_object(_)
   | Quote(_)
+  | Tupled(_)
+  | Arm(_)
   | Lit(_)
   | Var(_)
   | Get(_)
@@ -1112,6 +1194,7 @@ let flip_lit = (e: ex): ex =>
 
 let type_names = ["T", "U"];
 let val_names = ["x", "y"];
+let holders = [Pair, Nested, Labeled, Wrapped];
 /* what a derivation can quote */
 let quoted = "$p";
 let module_names = ["M", "N"];
@@ -1373,6 +1456,8 @@ let edits = (p: t): list(edit) => {
           | Truth
           | Proof_object(_)
           | Quote(_)
+          | Tupled(_)
+          | Arm(_)
           | Lit(_)
           | Var(_)
           | Get(_)
@@ -1396,6 +1481,8 @@ let edits = (p: t): list(edit) => {
           | Truth
           | Proof_object(_)
           | Quote(_)
+          | Tupled(_)
+          | Arm(_)
           | Lit(_)
           | Var(_)
           | Get(_)
@@ -1405,6 +1492,33 @@ let edits = (p: t): list(edit) => {
             List.map(List.take(other, 2), ~f=t =>
               set("change let", Let(n, Some(t), e))
             )
+          }
+        )
+        @ (
+          switch (e) {
+          | Var(m)
+          | Tupled(m, _)
+          | Arm(m, _) when Option.is_some(find(scope.s_shapes, m)) =>
+            List.filter_map(module_names, ~f=m' =>
+              String.equal(m, m')
+                ? None
+                : Some(
+                    set(
+                      "change the module in a let",
+                      Let(
+                        n,
+                        ann,
+                        switch (e) {
+                        | Tupled(_, how) => Tupled(m', how)
+                        | Arm(_, how) => Arm(m', how)
+                        | _ => Var(m')
+                        },
+                      ),
+                    ),
+                  )
+            )
+          /* no module */
+          | _ => []
           }
         )
         @ rename(val_names, n => Let(n, ann, e))
@@ -1445,7 +1559,9 @@ let edits = (p: t): list(edit) => {
             | Two
             | Truth
             | Proof_object(_)
-            | Quote(_) => []
+            | Quote(_)
+            | Tupled(_)
+            | Arm(_) => []
             }
           }
         )
@@ -1467,7 +1583,9 @@ let edits = (p: t): list(edit) => {
           | Two
           | Truth
           | Proof_object(_)
-          | Quote(_) => []
+          | Quote(_)
+          | Tupled(_)
+          | Arm(_) => []
           }
         )
       | Use(t) => [
@@ -1679,6 +1797,9 @@ let choices = (scope: scope): list(node) => {
         String.equal(n, m) ? None : Some(Module(n, None, Var(m)))
       )
       @ [Let("n", None, Var(m))]
+      @ List.concat_map(holders, ~f=how =>
+          [Let("n", None, Tupled(m, how)), Let("y", None, Arm(m, how))]
+        )
     );
   let signatures =
     [Type("S", Sg([SHide("T"), SLet("x", Name("T"))]))]
@@ -1755,6 +1876,11 @@ let more_choices = (scope: scope): list(node) => {
       ),
     ]
   )
+  @ List.concat_map(tys, ~f=t =>
+      List.map(List.take(scope.s_shapes, 2), ~f=((m, _)) =>
+        Let("y", Some(t), Arm(m, Pair))
+      )
+    )
   /* a value of one module at the type of another, which only hiding tells
      apart, and a module made by a function */
   @ List.concat_map(tys, ~f=t =>
@@ -1840,7 +1966,9 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
       | Two
       | Truth
       | Proof_object(_)
-      | Quote(_) => e
+      | Quote(_)
+      | Tupled(_)
+      | Arm(_) => e
       };
     {
       uid,
@@ -1866,6 +1994,8 @@ let build = (~root: Sort.t, nodes: list(node)): t => {
               _,
               Lit(_) | Var(_) | Get(_) | Plus(_) | Call(_) | Two | Case(_) |
               Quote(_) |
+              Tupled(_) |
+              Arm(_) |
               Proof_object(_),
             ) =>
             Var(x)

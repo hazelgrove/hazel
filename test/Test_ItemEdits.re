@@ -134,36 +134,33 @@ let program = (seed: int): P.t => {
 };
 
 /* between them these programs have every pair of a kind of edit and a way
-   that 12,000 have */
+   that 6,000 have */
 let every_way_seeds = [
-  10593,
-  3794,
-  1969,
-  7169,
-  3433,
-  289,
-  7876,
-  2423,
-  6124,
-  144,
-  1241,
-  494,
-  922,
-  4264,
-  10,
-  143,
-  149,
-  432,
+  3849,
+  462,
+  1814,
+  4609,
+  5844,
+  1299,
+  4803,
+  83,
+  5083,
+  503,
+  539,
   640,
-  698,
-  1101,
-  1298,
+  1241,
+  718,
+  923,
+  1129,
+  1154,
+  1851,
+  194,
+  606,
+  2839,
   4532,
-  8279,
-  8843,
-  11424,
+  5907,
 ];
-let every_way_pairs = 374;
+let every_way_pairs = 392;
 
 /* each pair once; fails if a change to the generator loses one */
 let every_way = () => {
@@ -188,6 +185,109 @@ let every_way = () => {
   );
   check(int, "pairs", every_way_pairs, Stdlib.Hashtbl.length(tried));
 };
+
+/* two modules that hide a type, a name for the first by every form of
+   binding, and a value of the name at the type of each: which module a name
+   stands for reaches its uses */
+let every_name = (~stride=1, ~from=0, ~kinds, ()) => {
+  let n = ref(0);
+  let item = (uid, node): P.item => {
+    uid,
+    gap: Whole,
+    node,
+  };
+  let hidden: P.ty = Sg([SHide("T"), SLet("x", Name("T"))]);
+  let module_ = (uid, name, t, value): P.item =>
+    item(
+      uid,
+      Module(
+        name,
+        Some(hidden),
+        Body([
+          item(uid + 1, Type("T", Base(t))),
+          item(uid + 2, Let("x", None, Lit(value))),
+        ]),
+      ),
+    );
+  let at = (t: string): option(P.ty) => Some(Path([t], "T"));
+  let by_name = (name): list(P.item) =>
+    List.map(["M", "N"], ~f=m =>
+      item(8, Let("y", at(m), Get([name], "x")))
+    );
+  let forms: list((option(P.item), list(P.item))) =
+    [
+      (Some(item(7, Let("n", None, Var("M")))), by_name("n")),
+      (Some(item(7, Module("B", None, Var("M")))), by_name("B")),
+    ]
+    @ List.concat_map(P.holders, ~f=how =>
+        [
+          (Some(item(7, Let("n", None, Tupled("M", how)))), by_name("n")),
+          (
+            Some(
+              item(
+                7,
+                Let(
+                  "n",
+                  Some(
+                    Sg([
+                      SType("T", Path(["M"], "T")),
+                      SLet("x", Name("T")),
+                    ]),
+                  ),
+                  Tupled("M", how),
+                ),
+              ),
+            ),
+            by_name("n"),
+          ),
+          (
+            None,
+            List.map(["M", "N"], ~f=m =>
+              item(8, Let("y", at(m), Arm("M", how)))
+            ),
+          ),
+        ]
+      );
+  List.iter(forms, ~f=((name, uses)) =>
+    List.iter(
+      uses,
+      ~f=use => {
+        let p: P.t = {
+          root: Exp,
+          items:
+            [module_(1, "M", "Int", "1"), module_(4, "N", "Bool", "true")]
+            @ Option.to_list(name)
+            @ [use],
+          tail: Var("y"),
+        };
+        let t = trial(p);
+        List.iter(
+          List.filter(edits(~nth=1, p), ~f=e => kinds(e.kind)),
+          ~f=e => {
+            incr(n);
+            if (n^ mod stride == from) {
+              ignore(try_edit(t, e): trial);
+            };
+          },
+        );
+      },
+    )
+  );
+};
+
+/* which module it is, and what of it is hidden */
+let of_the_module = kind =>
+  List.mem(
+    [
+      "change the module in a let",
+      "change module",
+      "change type",
+      "signature: show type member",
+      "remove signature",
+    ],
+    kind,
+    ~equal=String.equal,
+  );
 
 /* ITEM_EDITS=stride,from runs that part of the programs instead */
 let part =
@@ -220,6 +320,11 @@ let tests = (
       `Quick,
       every_way,
     ),
+    test_case(
+      "another name for a module, and which module it is",
+      `Quick,
+      every_name(~kinds=of_the_module),
+    ),
     test_case("every edit of a program of one item", `Quick, every_edit(1)),
     test_case(
       "every edit of programs of two items",
@@ -230,6 +335,13 @@ let tests = (
       "every edit after every edit of a program of one item",
       `Slow,
       some(~stride=20, (~stride, ~from) => every_pair(~stride, ~from, 1)),
+    ),
+    test_case(
+      "every edit around another name for a module",
+      `Slow,
+      some(~stride=4, (~stride, ~from) =>
+        every_name(~stride, ~from, ~kinds=_ => true)
+      ),
     ),
     test_case(
       "every edit of some programs of three items",

@@ -344,6 +344,26 @@ let edits = [
     ),
   ),
   edit_case(
+    "the module a part of a tuple is",
+    same_as_fresh(
+      ~at=`Last,
+      "type S = { type T; let x : T } in module A : S = { type T = Int; let x = 1 } in module O : S = { type T = Int; let x = 2 } in module C = A in let ((b, j), k) = ((C, 2), 1) in let y : A.T = b.x in (y, j, k)",
+      "C",
+      "O",
+      (0, 1),
+    ),
+  ),
+  edit_case(
+    "the module a part of a tuple is, in a case",
+    same_as_fresh(
+      ~at=`Last,
+      "type S = { type T; let x : T } in module A : S = { type T = Int; let x = 1 } in module O : S = { type T = Int; let x = 2 } in module C = A in let y : A.T = case (C, 1) | (b, 0) => A.x | (b, _) => b.x end in y",
+      "C",
+      "O",
+      (0, 1),
+    ),
+  ),
+  edit_case(
     "a type that a signature shows, hidden",
     same_as_fresh(
       ~at=`Last,
@@ -788,17 +808,7 @@ exception Differs(string);
 let session = (~edits, ~poison, seed): unit => {
   let r = Random.State.make([|seed|]);
   let compare_to_fresh = (~prev=?, was, p: EditSession.program) => {
-    let t = DefStatics.calc(~settings, ~prev?, EditSession.term(p));
-    let diffs =
-      switch (
-        DefStaticsCheck.delta_diffs(~settings, ~prev?, t)
-        @ DefStaticsCheck.divergences(~settings, ~cold=false, t)
-        @ named_aliases(t)
-      ) {
-      | [] => []
-      | diffs => List.take(diffs, 6)
-      };
-    if (!List.is_empty(diffs)) {
+    let differs = why =>
       raise(
         Differs(
           Printf.sprintf(
@@ -806,12 +816,26 @@ let session = (~edits, ~poison, seed): unit => {
             seed,
             was,
             EditSession.show(p),
-            String.concat(~sep="\n  ", diffs),
+            why,
           ),
         ),
       );
+    switch (
+      {
+        let t = DefStatics.calc(~settings, ~prev?, EditSession.term(p));
+        (
+          t,
+          DefStaticsCheck.delta_diffs(~settings, ~prev?, t)
+          @ DefStaticsCheck.divergences(~settings, ~cold=false, t)
+          @ named_aliases(t),
+        );
+      }
+    ) {
+    | (t, []) => t
+    | (_, diffs) =>
+      differs(String.concat(~sep="\n  ", List.take(diffs, 6)))
+    | exception Stack_overflow => differs("a check without an end")
     };
-    t;
   };
   let run = () => {
     let p = EditSession.program(r);
