@@ -96,6 +96,9 @@ let retail: (~from: t, ~onto: t, t) => option(t);
    comparison that decides whether what was read has changed. */
 let entry_equal: (entry, entry) => bool;
 
+/* An entry with [f] of the type it is of, or stands for. */
+let map_entry_typ: (TermBase.typ_t => TermBase.typ_t, entry) => entry;
+
 /* What a computation read of the ctx it started from: the questions its
    own bindings did not answer, each with its answer then, "nothing"
    included. */

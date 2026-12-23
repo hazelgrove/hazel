@@ -1342,6 +1342,31 @@ let edits = (p: t): list(edit) => {
         [i.uid],
         lazy(at_level(pl.inside, without(i.uid), p)),
       );
+    /* the same again, all in it new, as pasted over itself */
+    let again = {
+      let next = ref(new_uid - 1);
+      let anew = (i: item): item => {
+        incr(next);
+        {
+          ...i,
+          uid: next^,
+        };
+      };
+      edit(
+        "write again " ++ sort,
+        [i.uid],
+        lazy(
+          at_level(
+            pl.inside,
+            List.map(~f=j =>
+              j.uid == i.uid
+                ? List.hd_exn(map_items(List.map(~f=anew), [j])) : j
+            ),
+            p,
+          )
+        ),
+      );
+    };
     let other =
       List.filter(~f=t => !is_signature(scope, t), types_in(scope));
     let rename = (names, f) =>
@@ -1686,7 +1711,7 @@ let edits = (p: t): list(edit) => {
               ),
             )
           );
-    [delete, ...of_node] @ moves @ unfinished;
+    [delete, again, ...of_node] @ moves @ unfinished;
   };
   inserts @ List.concat_map(~f=of_item, ps);
 };

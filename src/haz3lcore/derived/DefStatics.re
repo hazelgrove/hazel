@@ -621,12 +621,19 @@ let alias_of = (it: item): option((Typ.t, TPat.t)) =>
       | LivelitEntry(_) => None,
   );
 
-/* what a check made is shown by the names its types have where it is: those are
-   looked up as a part of it, so that it is made again when one comes to mean
-   another type (Naming.ask) */
-let ask_names = (map: Statics.Map.t): unit => {
+/* what a check made is shown by the names its types have where it is, and
+   leads to the places that declare the names in it: all of these are looked up
+   as a part of it, so that it is made again when one comes to mean another type
+   (Naming.ask), or is declared elsewhere */
+let ask_shown = (map: Statics.Map.t): unit => {
   let ask = Naming.ask();
-  Id.Map.iter(map, ~f=i => ask(Info.ctx_of(i), Info.types_of(i)));
+  Id.Map.iter(
+    map,
+    ~f=i => {
+      ask(Info.ctx_of(i), Info.types_of(i));
+      ignore(Statics.Map.binding_site_of(map, i));
+    },
+  );
 };
 
 /* [it] summed over the sum below. item statics hollows the continuation,
@@ -1169,7 +1176,7 @@ let input_equal = (a: member_input, b: member_input): bool => {
     switch (x, y) {
     | (Val(n1, t1), Val(n2, t2))
     | (TypeManifest(n1, t1), TypeManifest(n2, t2)) =>
-      String.equal(n1, n2) && Equality.syntactic.typ(t1, t2)
+      String.equal(n1, n2) && TypVersion.same(t1, t2)
     /* its arity is the module's to check */
     | (TypeAbstract(n1, _), TypeAbstract(n2, _)) => String.equal(n1, n2)
     | (Val(_) | TypeManifest(_) | TypeAbstract(_), _) => false
@@ -1325,12 +1332,12 @@ let member_level =
 };
 
 /* the module's signature from its members' (Statics' `Module` arm), the
-   previous object while it is syntactically equal, so the surrogate keyed
-   on it is reused too */
+   previous object while it is the same to every reader, so the surrogate
+   keyed on it is reused too */
 let sig_type = (~prev: option(Typ.t), sig_items: list(Sig.t)): Typ.t => {
   let ty = Typ.temp(Sig(Closed(ClosedSig.of_items(sig_items))));
   switch (prev) {
-  | Some(p) when Equality.syntactic.typ(p, ty) => p
+  | Some(p) when TypVersion.same(p, ty) => p
   | _ => ty
   };
 };
@@ -1544,7 +1551,7 @@ let surrogate =
   | Some(u)
       when
         phys_equal(u.u_ty, ty)
-        && Option.equal(Equality.syntactic.typ, u.u_ana, ana)
+        && Option.equal(TypVersion.same, u.u_ana, ana)
         && phys_equal(u.u_ctx, ctx_in)
         && (phys_equal(u.u_settings, settings) || u.u_settings == settings)
         && Id.equal(u.u_def, Exp.rep_id(def))
@@ -1650,9 +1657,19 @@ let surrogate =
       );
       List.filter(~f=id => id != Exp.rep_id(def), acc^);
     };
+    /* what is read further down of the module's type declares its members where
+       the program does, not where the copy did */
+    let as_declared = TypVersion.declared_as(~copy=ty_copy, ty);
     let ctx_out =
       switch (Statics.Map.lookup_exp(Exp.rep_id(body_hole), map)) {
-      | Some(info) => info.ctx
+      | Some(info) =>
+        Ctx.prepend_entries(
+          ctx_in,
+          List.map(
+            Ctx.added(info.ctx, ctx_in),
+            ~f=Ctx.map_entry_typ(as_declared),
+          ),
+        )
       | None => ctx_in
       };
     let u_sig =
@@ -1661,7 +1678,7 @@ let surrogate =
       | Member(mc, _) =>
         switch (Statics.Map.lookup_exp(Exp.rep_id(mc.mc_module), map)) {
         | Some(info) =>
-          switch (Typ.term_of(info.elab_syn_ty)) {
+          switch (Typ.term_of(as_declared(info.elab_syn_ty))) {
           | Sig(Closed(cs)) => ClosedSig.items(cs)
           | _ => []
           }
@@ -1893,7 +1910,7 @@ and calc_plain_item =
           Exp.rep_id(hole),
           Id.Map.remove(map, Exp.rep_id(hole)),
         );
-  ask_names(map);
+  ask_shown(map);
   {
     d_id: Exp.rep_id(node),
     d_node: node,
@@ -1996,7 +2013,7 @@ and calc_member =
     | _ => map
     };
   let (map, binders) = hollow_binders(tail_id, map);
-  ask_names(map);
+  ask_shown(map);
   {
     d_id: rep,
     d_node: node,
@@ -2332,7 +2349,7 @@ and calc_module_item =
       | _ => wrap
       };
     /* the members' have asked for theirs */
-    ask_names(wrap);
+    ask_shown(wrap);
     let (d_map, touched) =
       nest_map(~prev=prev_nest, ~touched, chain_map, wrap);
     let (errors, warnings, unused) =

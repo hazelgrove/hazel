@@ -436,13 +436,14 @@ let find = (q: question, entries: list(entry)): list(entry) => {
    what an answer is compared by across an edit: an item is reused where it
    holds of every answer the item got. So whatever a look-up can tell of an
    entry has to be compared here, or an edit that changes only that reuses a
-   check it should not. A type is compared up to ids: a recursive alias gets
-   a fresh binder each analysis. */
+   check it should not. A type is compared up to ids but those of the places
+   that a use can jump to (TypVersion): a recursive alias gets a fresh binder
+   each analysis. */
 let entry_equal = (a: entry, b: entry): bool => {
   let var_equal = (a: var_entry, b: var_entry) =>
     TyVar.equal(a.name, b.name)
     && Id.equal(a.id, b.id)
-    && Equality.syntactic.typ(a.typ, b.typ)
+    && TypVersion.same(a.typ, b.typ)
     && Option.equal(
          (x: custom_statics, y) =>
            switch (x, y) {
@@ -464,7 +465,7 @@ let entry_equal = (a: entry, b: entry): bool => {
        )
     /* `module B = A` and a copy of A with the same signature differ in
        nothing else. */
-    && Option.equal(Equality.syntactic.typ, a.stands_for, b.stands_for);
+    && Option.equal(TypVersion.same, a.stands_for, b.stands_for);
   phys_equal(a, b)
   || (
     switch (a, b) {
@@ -478,7 +479,7 @@ let entry_equal = (a: entry, b: entry): bool => {
       && (
         switch (a.kind, b.kind) {
         | (Singleton(a), Singleton(b)) =>
-          Equality.syntactic.typ(a, b)
+          TypVersion.same(a, b)
           /* Other names of it leave what it is the same; this says how it
              shows where they are out of scope. */
           && Bool.equal(
@@ -496,6 +497,24 @@ let entry_equal = (a: entry, b: entry): bool => {
       false
     }
   );
+};
+
+let map_entry_typ = (f: TermBase.typ_t => TermBase.typ_t, entry: entry): entry => {
+  let var = (v: var_entry) => {
+    ...v,
+    typ: f(v.typ),
+  };
+  switch (entry) {
+  | VarEntry(v) => VarEntry(var(v))
+  | ConstructorEntry(v) => ConstructorEntry(var(v))
+  | TVarEntry({ kind: Singleton(ty), _ } as v) =>
+    TVarEntry({
+      ...v,
+      kind: Singleton(f(ty)),
+    })
+  | TVarEntry({ kind: Abstract, _ })
+  | LivelitEntry(_) => entry
+  };
 };
 
 /* What a computation read of the ctx it started from: each question it

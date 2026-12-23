@@ -27,12 +27,22 @@ let named_aliases = (t: DefStatics.t): list(string) =>
 
 /* [term]: from the program's, for syntax that has no concrete form */
 let same_as_fresh =
-    (~at=?, ~term=Fn.id, ~analyzed=?, src, needle, repl, errors, ()) => {
+    (
+      ~at=?,
+      ~keep_id=?,
+      ~term=Fn.id,
+      ~analyzed=?,
+      src,
+      needle,
+      repl,
+      errors,
+      (),
+    ) => {
   let calc = (~prev=?, seg) =>
     DefStatics.calc(~settings, ~prev?, term(MakeTerm.Incr.term_of(seg)));
   let seg = CorpusUtil.seg_of(src);
   let before = calc(seg);
-  let after = calc(~prev=before, edited(~at?, needle, repl, seg));
+  let after = calc(~prev=before, edited(~at?, ~keep_id?, needle, repl, seg));
   Option.iter(analyzed, ~f=n =>
     check(int, "items checked", n, DefStatics.last_analyzed^)
   );
@@ -76,7 +86,92 @@ let quoting = (term: Exp.t): Exp.t =>
   );
 
 let edit_case = (name, test) => test_case(name, `Quick, test);
+/* a name deleted and written again: another place declares it */
+let retyped = (~at=?, ~analyzed, src, name) =>
+  same_as_fresh(~at?, ~keep_id=false, ~analyzed, src, name, name, (0, 0));
 let edits = [
+  /* the words of what is no type */
+  edit_case(
+    "an unknown operator in an alias",
+    same_as_fresh(
+      ~analyzed=3,
+      "type T = @@ in let x : T = ? in x",
+      "@@",
+      "@@@",
+      (1, 1),
+    ),
+  ),
+  edit_case(
+    "an unknown operator in a proof type",
+    same_as_fresh(
+      ~analyzed=3,
+      "type P = proof_of 1 @@ 2 end in let x : P = ? in x",
+      "@@",
+      "@@@",
+      (1, 1),
+    ),
+  ),
+  edit_case(
+    "how a number in a proof type is written",
+    same_as_fresh(
+      ~analyzed=3,
+      "type P = proof_of 1.0 == 1. end in let x : P = ? in x",
+      "1.0",
+      "1.00",
+      (0, 0),
+    ),
+  ),
+  /* where what a type declares is */
+  edit_case(
+    "a type member written again",
+    retyped(
+      ~at=`First,
+      ~analyzed=4,
+      "module M = { type T = Int } in let x : M.T = 1 in x",
+      "T",
+    ),
+  ),
+  edit_case(
+    "a module in a module written again",
+    retyped(
+      ~at=`First,
+      ~analyzed=4,
+      "module M = { module N = { type T = Int } } in let x : M.N.T = 1 in x",
+      "N",
+    ),
+  ),
+  edit_case(
+    "a type member of a sealed module written again",
+    retyped(
+      ~at=`First,
+      ~analyzed=3,
+      "module M : { type T = Int; let y : T } = { type T = Int; let y = 1 } in let x : M.T = 1 in x",
+      "T",
+    ),
+  ),
+  edit_case(
+    "a label written again",
+    retyped(
+      ~at=`First,
+      ~analyzed=3,
+      "type R = (a=Int, b=Bool) in let x : R.a = 1 in x",
+      "a",
+    ),
+  ),
+  edit_case(
+    "a constructor in a module written again",
+    retyped(
+      ~at=`First,
+      ~analyzed=4,
+      "module M = { type T = + A + B } in let x : M.T = A in x",
+      "A",
+    ),
+  ),
+  /* it declares the same, but another place does: who uses it by name */
+  edit_case(
+    "a value written again",
+    retyped(~at=`First, ~analyzed=2, "let x = 1 in let y = 2 in x", "x"),
+  ),
   /* a type two modules away */
   edit_case(
     "the alias inside a module's type member",
@@ -720,7 +815,19 @@ let poisoning = (f: unit => unit): (int, list(string)) => {
             | None => note("no info " ++ Id.str8(id))
             | Some(b) =>
               let at = d => note(d ++ " at " ++ Cls.show(Info.cls_of(a)));
-              Option.iter(DefStaticsCheck.differ(~types=true, a, b), ~f=at);
+              Option.iter(
+                Ctx.untraced(() =>
+                  DefStaticsCheck.differ(
+                    ~exact=true,
+                    ~own=Stdlib.Hashtbl.mem(own),
+                    ~a_map=it.d_map,
+                    a,
+                    ~b_map=again.d_map,
+                    b,
+                  )
+                ),
+                ~f=at,
+              );
               Option.iter(
                 Ctx.untraced(() => DefStaticsCheck.shown_differs(b, a)),
                 ~f=at,

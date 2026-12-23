@@ -203,6 +203,10 @@ let plain = (r: rand): string =>
       "{ type T; let x : T }",
       "{ type T = A; let x : T }",
       "proof_of x == 1 end",
+      "@@",
+      "@@@",
+      "proof_of x @@ 1 end",
+      "proof_of x @@@ 1 end",
     ],
   );
 let type_ = (r: rand): string =>
@@ -500,6 +504,28 @@ let rewrite = (r: rand, i: item): item => {
   };
 };
 
+/* [i] deleted and written again: the same text, and all in it new */
+let again = (i: item): item => {
+  ...
+    switch (i.form) {
+    | Module(_, ids, items) =>
+      let j = module_(String.chop_prefix_exn(i.text, ~prefix="module "), []);
+      switch (j.form) {
+      | Module(mp, _, _) => {
+          ...i,
+          form: Module(mp, ids, items),
+        }
+      | Value(_)
+      | Alias(_)
+      | Named(_) => i
+      };
+    | Value(_)
+    | Alias(_)
+    | Named(_) => item(i.text)
+    },
+  ids: i.ids,
+};
+
 /* one edit among [items], or inside one of its modules */
 let rec edit_items = (~depth=0, r: rand, items: list(item)): list(item) => {
   let n = List.length(items);
@@ -513,7 +539,7 @@ let rec edit_items = (~depth=0, r: rand, items: list(item)): list(item) => {
       | Named(_) => None
       }
     );
-  switch (Random.State.int(r, 14)) {
+  switch (Random.State.int(r, 16)) {
   | 12 when !List.is_empty(nested) =>
     /* a member moves out of its module */
     let (k, mp, ids, inner) = pick(r, nested);
@@ -576,6 +602,8 @@ let rec edit_items = (~depth=0, r: rand, items: list(item)): list(item) => {
     let rest = List.filteri(items, ~f=(j, _) => j != at);
     let (above, below) = List.split_n(rest, Random.State.int(r, n));
     above @ [i, ...below];
+  | 14
+  | 15 => List.mapi(items, ~f=(j, i) => j == at ? again(i) : i)
   | _ => List.mapi(items, ~f=(j, i) => j == at ? rewrite(r, i) : i)
   };
 };

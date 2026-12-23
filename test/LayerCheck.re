@@ -46,6 +46,17 @@ let name =
 
 type diff = (layer, string);
 
+let layer_of = (part: ReadInfo.part): layer =>
+  switch (part) {
+  | Types => Types
+  | Marks => Marks
+  | Warnings => Warnings
+  | Context => Context
+  | Elaboration => Elaboration
+  | Probes => Probes
+  | Infos => Infos
+  };
+
 let is_statics =
   fun
   | Types
@@ -73,154 +84,8 @@ let layers = (ds: list(diff)): list(layer) =>
 
 /* ---- statics ---- */
 
-/* a mark with the types and names it reports, which the inspector shows.
-   Types print by name: two runs may bind a recursive type afresh */
-let mark = (m: Mark.t): string => {
-  let ty = Typ.pretty_print;
-  let names = String.concat(~sep=",");
-  let detail =
-    switch (m) {
-    | ExpectationMismatch({ ana, syn, written_size }) =>
-      ty(ana)
-      ++ " / "
-      ++ ty(syn)
-      ++ Option.value_map(written_size, ~default="", ~f=n =>
-           " of " ++ string_of_int(n)
-         )
-    | InvalidUseMode({ bad_typ, inner_typ }) =>
-      ty(bad_typ) ++ " / " ++ ty(inner_typ)
-    | ModuleTypeMemberMismatch({ name, expected, actual }) =>
-      name ++ " " ++ ty(expected) ++ " / " ++ ty(actual)
-    | TypWantModule({ name, typ }) => name ++ " " ++ ty(typ)
-    | BadTrivAp(t)
-    | BadLivelitModel(t)
-    | TypWantProduct(t) => ty(t)
-    | IsLivelitName({ name, exp_t }) => name ++ " " ++ ty(exp_t)
-    | Free(x)
-    | ModuleMemberIsType(x)
-    | TypFreeTypeVariable(x)
-    | BadOperator(x)
-    | BadToken(x) => x
-    | ModuleMissingMembers(xs) => names(xs)
-    | TypKindMismatch({ expected, actual }) =>
-      TypKind.show(expected) ++ " / " ++ TypKind.show(actual)
-    | TypParamApplyNonArrowKind(kind) => TypKind.show(kind)
-    | TypParamApplyArityMismatch({ callee, callee_kind, expected, actual }) =>
-      ty(callee)
-      ++ " "
-      ++ TypKind.show(callee_kind)
-      ++ Printf.sprintf(" %d / %d", expected, actual)
-    | TypFunApplyArityMismatch({ expected, actual }) =>
-      Printf.sprintf("%d / %d", expected, actual)
-    | LabelNotFound(l, ls)
-    | InvalidLabel(l, ls) => names([l, ...ls])
-    | UnexpectedLabelSort(l) => l
-    | BadTheorem(t)
-    | TypWantConstructorFoundType(t)
-    | DuplicateVar(_, t)
-    | DuplicateLabel(_, t)
-    | TypDuplicateLabels(_, t) => ty(t)
-    | TypFreePathRoot(x)
-    | TypAbstractMemberOfSignature(x)
-    | TPatParamNotAtAliasHead(x)
-    | FreeConstructor(x)
-    | CtrPatMissingArg(x)
-    | TypDuplicateConstructor(x)
-    | TPatShadowsType(x, _) => x
-    /* shown by its kind alone, or a report of syntax the item holds */
-    | BuiltinError(_)
-    | IsBadPartialAp(_)
-    | InexhaustiveMatch(_)
-    | DotOperatorRequiresTuple
-    | TupleExtensionRequiresTuples
-    | ModuleMemberNotFound(_)
-    | SigDuplicateMember(_)
-    | SigLetNotAName
-    | BadLabel(_)
-    | ExplicitNonlabel
-    | TPatNotAVar(_)
-    | TypWantTypeFoundAp
-    | TypWantLabel
-    | ModuleTypeMemberNotFound(_)
-    | TypWantConstructorFoundAp
-    | TypParseFailure
-    | TupleLabelError(_)
-    | IsDeferral(_)
-    | CompareFun(_)
-    | NoMeet(_)
-    | Redundant
-    | ExpectedConstructor
-    | IsMulti => ""
-    };
-  Mark.Variants.to_name(m) ++ (detail == "" ? "" : "(" ++ detail ++ ")");
-};
-
-let marks = (i: Info.t): list(string) =>
-  switch (i) {
-  /* a derivation's errors are its status, not marks */
-  | InfoDrv(d) => [DrvInfo.is_error(d) ? "derivation error" : "none"]
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoMod(_)
-  | InfoSig(_)
-  | InfoMPat(_)
-  | Secondary(_) =>
-    Info.marks_of(i)
-    |> List.sort(~compare=Mark.compare)
-    |> List.map(~f=mark)
-  };
-
-/* Typ.fast_equal and the same names: it takes the name of a signature's
-   type member for a binder's, so `{ type T = Int }` for `{ type U = Int }`.
-   Printed only where the ids of a recursive type's binder may differ */
-let same_type = (a: Typ.t, b: Typ.t): bool =>
-  phys_equal(a, b)
-  || Typ.equal(a, b)
-  || Typ.fast_equal(a, b)
-  && String.equal(Typ.pretty_print(a), Typ.pretty_print(b));
-
-let types = (~same=same_type, a: Info.t, b: Info.t): option(string) => {
-  let first =
-    List.find_map(~f=((what, x, y)) =>
-      same(x, y)
-        ? None
-        : Some(
-            what
-            ++ " "
-            ++ Typ.pretty_print(x)
-            ++ " / "
-            ++ Typ.pretty_print(y),
-          )
-    );
-  switch (a, b) {
-  | (InfoExp(a), InfoExp(b)) =>
-    first([
-      ("type", a.syn_ty, b.syn_ty),
-      ("elaborated type", a.elab_syn_ty, b.elab_syn_ty),
-      ("expected type", a.ana, b.ana),
-    ])
-  | (InfoPat(a), InfoPat(b)) =>
-    first([
-      ("pattern type", a.ty, b.ty),
-      ("pattern expected type", a.ana, b.ana),
-    ])
-  | (InfoTyp(a), InfoTyp(b)) => first([("written type", a.ty, b.ty)])
-  /* of two sorts, reported as that, or of a sort that has no type */
-  | (
-      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      InfoDrv(_) |
-      Secondary(_),
-      _,
-    ) =>
-    None
-  };
-};
-
 /* not a recursive alias's binder, fresh each analysis (Typ.fast_equal) */
+let same_type = ReadInfo.same_type;
 let entry_equal = (a: Ctx.entry, b: Ctx.entry): bool =>
   switch (a, b) {
   | (VarEntry(a), VarEntry(b))
@@ -314,24 +179,6 @@ let own_ids = (term: Exp.t): Stdlib.Hashtbl.t(Id.t, unit) => {
   own;
 };
 
-/* Not compared: how the hole of an unknown type name is spelled. An item
-   whose type reaches one through another item isn't analyzed again when the
-   name changes to another unknown one (Typ.fast_equal takes the holes for
-   equal), so its elaboration spells the old */
-let same_elab: (Exp.t, Exp.t) => bool = {
-  let up_to_holes =
-    Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-        ignore_unknown_provenance: true,
-      })
-    ).
-      exp;
-  (a, b) => Exp.fast_equal(a, b) || up_to_holes(a, b);
-};
-
 /* at most this many reported per layer: one stale item differs at each of
    its nodes */
 let per_layer = 3;
@@ -347,9 +194,8 @@ type statics = {
    minted by each run (compared in number); and the ctx of an item reused
    below a change it doesn't read, which the inspector brings up to date
    where it reads one (DefStatics.refresh): so ctxs are compared after a
-   refresh of every such item. Not compared: which words of an unfinished
-   item were typed, which its elaboration here doesn't record though the
-   whole program's does. Only a comparison of two elaborations reads it */
+   refresh of every such item. What else is left out of an info's comparison
+   is said at ReadInfo */
 let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
   let out = ref([]);
   let ids_out = ref([]);
@@ -429,7 +275,7 @@ let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
   switch (DefStatics.whole_elab(t)) {
   | None => note(Elaboration, "no elaboration of the program")
   | Some(e) =>
-    if (!same_elab(elab, e)) {
+    if (!ReadInfo.same_elab(elab, e)) {
       note(Elaboration, "the program's elaboration");
     }
   };
@@ -442,55 +288,18 @@ let statics_of = (~settings: CoreSettings.t, t: DefStatics.t): statics => {
       switch (Id.Map.find(t.merged, id)) {
       | None => at(Infos, "no info")
       | Some(got) =>
-        let show = (what, xs, ys) =>
-          what
-          ++ " ["
-          ++ String.concat(~sep=" ", xs)
-          ++ "] / ["
-          ++ String.concat(~sep=" ", ys)
-          ++ "]";
-        Option.iter(types(want, got), ~f=at(Types));
+        List.iter(
+          ReadInfo.differs(
+            ~own=Stdlib.Hashtbl.mem(own),
+            ~want_map=mono,
+            want,
+            ~got_map=t.merged,
+            got,
+          ),
+          ~f=((part, what)) =>
+          at(layer_of(part), what)
+        );
         Option.iter(DefStaticsCheck.shown_differs(want, got), ~f=at(Types));
-        let (ma, mb) = (marks(want), marks(got));
-        if (ma != mb) {
-          at(Marks, show("marks", ma, mb));
-        };
-        let warnings = i =>
-          List.map(~f=Warning.show_list_item, Info.warnings_of(i));
-        if (warnings(want) != warnings(got)) {
-          at(Warnings, show("warnings", warnings(want), warnings(got)));
-        };
-        /* what the evaluator reads: elaboration, free names, witnesses */
-        switch (want, got) {
-        | (InfoExp(a), InfoExp(b)) =>
-          if (!same_elab(a.elab_term, b.elab_term)) {
-            at(Elaboration, "elaboration");
-          };
-          /* more targets than the whole program's only evaluate more again:
-             a probe in a signature counts for the items above it here */
-          if (!
-                SubexpProbeTargets.equal(
-                  SubexpProbeTargets.union(a.probe_targets, b.probe_targets),
-                  b.probe_targets,
-                )) {
-            at(Probes, "probe targets missing");
-          };
-          if (a.cls != b.cls) {
-            at(Infos, "class");
-          };
-        /* the evaluator reads expressions' infos */
-        | (_, _) => ()
-        };
-        if (Info.sort_of(want) != Info.sort_of(got)) {
-          at(Infos, "sort");
-        };
-        switch (
-          DefStaticsCheck.co_names(want),
-          DefStaticsCheck.co_names(got),
-        ) {
-        | (Some(a), Some(b)) when a != b => at(Context, show("uses", a, b))
-        | _ => ()
-        };
         Option.iter(
           DefStaticsCheck.place_differs(
             ~own,

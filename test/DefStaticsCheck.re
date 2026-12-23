@@ -2,153 +2,31 @@ open Haz3lcore;
 open Language;
 open Poly;
 
-/* how two infos for one id differ, if they do: type and expected type
-   ([types]), elaboration, class, runtime free variables, probe targets,
-   and for every sort the kinds of its marks, its warnings and the names
-   its co_ctx (and a module item's scope_co_ctx) holds. not compared:
-   [ctx], which divergences compares on a refreshed calc (a reused item
-   keeps entries for names it doesn't use until read: DefStatics.refresh),
-   and the marks' contents (types, ids) beyond their kinds, which shown_differs
-   compares as they are shown */
 let sorted = xs => List.dedup_and_sort(~compare=Poly.compare, xs);
-let runtime = co =>
-  sorted(List.filter(~f=IncrEval.is_runtime_dependency, CoCtx.names(co)));
-/* an info's marks by kind, in Mark's priority order */
-let mark_kinds = (i: Info.t): list(string) =>
-  Info.marks_of(i)
-  |> List.sort(~compare=Mark.compare)
-  |> List.map(~f=Mark.Variants.to_name);
-let differ_parts = (~types, a: Info.t, b: Info.t): option(string) =>
-  switch (a, b) {
-  | (InfoExp(a), InfoExp(b)) =>
-    if (types && !Typ.fast_equal(a.syn_ty, b.syn_ty)) {
-      Some(
-        "type "
-        ++ Typ.pretty_print(a.syn_ty)
-        ++ " / "
-        ++ Typ.pretty_print(b.syn_ty),
-      );
-    } else if (types && !Typ.fast_equal(a.elab_syn_ty, b.elab_syn_ty)) {
-      Some(
-        "elaborated type "
-        ++ Typ.pretty_print(a.elab_syn_ty)
-        ++ " / "
-        ++ Typ.pretty_print(b.elab_syn_ty),
-      );
-    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
-      Some(
-        "expected type "
-        ++ Typ.pretty_print(a.ana)
-        ++ " / "
-        ++ Typ.pretty_print(b.ana),
-      );
-    } else if (!Exp.fast_equal_with_annotations(a.elab_term, b.elab_term)) {
-      Some("elaboration");
-    } else if (a.cls != b.cls) {
-      /* the inspector and ExplainThis read it */
-      Some(
-        "class " ++ Cls.show(a.cls) ++ " / " ++ Cls.show(b.cls),
-      );
-    } else if (runtime(a.co_ctx) != runtime(b.co_ctx)) {
-      let names = co => String.concat(~sep=" ", runtime(co));
-      Some(
-        "free variables {"
-        ++ names(a.co_ctx)
-        ++ "} / {"
-        ++ names(b.co_ctx)
-        ++ "}",
-      );
-    } else if (!SubexpProbeTargets.equal(a.probe_targets, b.probe_targets)) {
-      Some("probe targets");
-    } else {
-      None;
-    }
-  | (InfoPat(a), InfoPat(b)) =>
-    if (types && !Typ.fast_equal(a.ty, b.ty)) {
-      Some(
-        "pattern type "
-        ++ Typ.pretty_print(a.ty)
-        ++ " / "
-        ++ Typ.pretty_print(b.ty),
-      );
-    } else if (types && !Typ.fast_equal(a.ana, b.ana)) {
-      Some(
-        "pattern expected type "
-        ++ Typ.pretty_print(a.ana)
-        ++ " / "
-        ++ Typ.pretty_print(b.ana),
-      );
-    } else {
-      None;
-    }
-  | _ => Info.sort_of(a) == Info.sort_of(b) ? None : Some("sort")
-  };
-
 /* the names in an info's ctx, innermost first */
 let ctx_names = (i: Info.t): list(string) =>
   List.map(~f=DefStatics.entry_name, Ctx.entries(Info.ctx_of(i)));
 
-/* every name an info's co_ctx holds, "$hole" (a hole's use) included */
-let co_names = (i: Info.t): option(list(string)) =>
-  switch (i) {
-  | InfoExp({ co_ctx, _ })
-  | InfoPat({ co_ctx, _ })
-  | InfoMod({ co_ctx, _ }) => Some(sorted(CoCtx.names(co_ctx)))
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoSig(_)
-  | InfoMPat(_)
-  | InfoDrv(_)
-  | Secondary(_) => None
-  };
-
-/* a module item's scope: the members after it */
-let scope_co_names = (i: Info.t): option(list(string)) =>
-  switch (i) {
-  | InfoMod({ scope_co_ctx, _ }) => Some(sorted(CoCtx.names(scope_co_ctx)))
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoTPat(_)
-  | InfoSig(_)
-  | InfoMPat(_)
-  | InfoDrv(_)
-  | Secondary(_) => None
-  };
-
-let differ = (~types, a: Info.t, b: Info.t): option(string) =>
-  switch (differ_parts(~types, a, b)) {
-  | Some(d) => Some(d)
-  | None =>
-    let (ka, kb) = (mark_kinds(a), mark_kinds(b));
-    let show = (what, xs, ys) =>
-      Some(
-        what
-        ++ " ["
-        ++ String.concat(~sep=" ", xs)
-        ++ "] / ["
-        ++ String.concat(~sep=" ", ys)
-        ++ "]",
-      );
-    let warnings = i =>
-      List.map(~f=Warning.show_list_item, Info.warnings_of(i));
-    if (ka != kb) {
-      show("marks", ka, kb);
-    } else if (warnings(a) != warnings(b)) {
-      show("warnings", warnings(a), warnings(b));
-    } else {
-      let names = (what, f) =>
-        switch (f(a), f(b)) {
-        | (Some(xs), Some(ys)) when xs != ys => show(what, xs, ys)
-        | (Some(_), Some(_))
-        | (None, _)
-        | (_, None) => None
-        };
-      switch (names("co_ctx", co_names)) {
-      | Some(d) => Some(d)
-      | None => names("scope_co_ctx", scope_co_names)
-      };
-    };
+/* how two infos for one id differ to a reader, if they do (ReadInfo), or in
+   their elaborations or probe targets, which two runs item by item give alike
+   to the word ([exact]) */
+let differ =
+    (~exact, ~own, ~a_map, a: Info.t, ~b_map, b: Info.t): option(string) =>
+  switch (ReadInfo.differs(~own, ~want_map=a_map, a, ~got_map=b_map, b)) {
+  | [(_, d), ..._] => Some(d)
+  | [] =>
+    switch (a, b) {
+    | (InfoExp(a), InfoExp(b)) when exact =>
+      if (!Exp.fast_equal_with_annotations(a.elab_term, b.elab_term)) {
+        Some("elaboration, to the word");
+      } else if (!SubexpProbeTargets.equal(a.probe_targets, b.probe_targets)) {
+        Some("probe targets");
+      } else {
+        None;
+      }
+    /* only an expression's are read outside its item */
+    | _ => None
+    }
   };
 
 /* the types an info tells of, as they are called where it is. An unknown type
@@ -404,7 +282,16 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
       ) {
       | (None, _) => at("no info")
       | (Some(got), c) =>
-        Option.iter(differ(~types=true, m, got), ~f=d =>
+        Option.iter(
+          differ(
+            ~exact=true,
+            ~own=Stdlib.Hashtbl.mem(own),
+            ~a_map=mono,
+            m,
+            ~b_map=t.merged,
+            got,
+          ),
+          ~f=d =>
           at(d ++ " vs monolithic")
         );
         Option.iter(shown_differs(m, got), ~f=d =>
@@ -430,7 +317,16 @@ let divergences = (~settings, ~cold=true, t: DefStatics.t): list(string) => {
         | None => ()
         | Some(None) => at("no cold info")
         | Some(Some(c)) =>
-          Option.iter(differ(~types=true, c, got), ~f=d =>
+          Option.iter(
+            differ(
+              ~exact=true,
+              ~own=Stdlib.Hashtbl.mem(own),
+              ~a_map=Option.value_exn(cold).merged,
+              c,
+              ~b_map=t.merged,
+              got,
+            ),
+            ~f=d =>
             at(d ++ " vs cold")
           );
           Option.iter(
@@ -527,7 +423,16 @@ let delta_diffs = (~settings, ~prev=?, t: DefStatics.t): list(string) => {
         ~f=(~key as id, change) => {
           switch (change) {
           | `Both(g, w) when infos =>
-            Option.iter(differ(~types=true, w, g), ~f=d =>
+            Option.iter(
+              differ(
+                ~exact=true,
+                ~own=Stdlib.Hashtbl.mem(written),
+                ~a_map=want,
+                w,
+                ~b_map=got,
+                g,
+              ),
+              ~f=d =>
               at(id, d ++ " at " ++ cls(w))
             );
             if (places) {
