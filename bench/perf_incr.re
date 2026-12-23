@@ -27,7 +27,9 @@
    Usage: node --expose-gc --stack-size=8192 perf_incr.bc.js
             [--reps N] [--budget-ms MS] [--step-limit N] [--out FILE]
             FILE_OR_DIR...
-   Directories are searched recursively for .hz and .hzt files. */
+   Directories are searched recursively for .hz and .hzt files.
+   perf_incr.bc.js --same-result A B is for the smoke tests: it compares
+   two programs' final results as a repetition compares its two. */
 
 open Haz3lcore;
 open Language;
@@ -56,6 +58,7 @@ let rec find_programs = (path: string): list(string) =>
     |> List.sort(compare)
     |> List.concat_map(entry => find_programs(Filename.concat(path, entry)))
   | false => is_program(path) ? [path] : []
+  /* Skip inaccessible entries such as dangling links inside a corpus. */
   | exception (Sys_error(_)) => []
   };
 
@@ -99,60 +102,91 @@ let lesson_program = (text: string): string => {
   String.trim(solution) == "" ? section("@code") : solution;
 };
 
-let parse = (path: string): option((MakeTerm.t, list(Id.t))) => {
-  let text = read_file(path);
-  let text =
-    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text;
+let parse_text = text => {
   text
   |> Util.StringUtil.trim_leading
   |> PersistentZipper.parse_text(~source="perf_incr", ~root=Exp)
   |> Option.map(z => {
        let (parsed, snapshot) =
          MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
-       (parsed, Segment.ids(snapshot.source));
+       (parsed, Segment.IDs.all(snapshot.source));
      });
 };
 
-/* --- The edit --- */
+let parse = path => {
+  let text = read_file(path);
+  parse_text(
+    Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text,
+  );
+};
+
+/* Change a dependency of the left branch while the right remains reusable. */
+let fixture = {
+  let branch = name =>
+    String.concat(
+      "",
+      List.init(24, i =>
+        Printf.sprintf("let %s%d = %s%d + 1 in\n", name, i + 1, name, i)
+      ),
+    );
+  "let a0 = 2 in let b0 = 10 in\n"
+  ++ branch("a")
+  ++ branch("b")
+  ++ "(a24, b24)";
+};
+
+type scenario =
+  | Last
+  | Early
+  | Structural;
 
 /* The literal the edit changes, and what it becomes: the same type, so the
    edited program typechecks as the original did. Bool is not one: there
    are two of them, and a flipped condition is a different program rather
-   than a different value. */
+   than a different value. Nor is a float that adding 1 leaves as it was
+   (nan, an infinity, or one too large for 1 to register): that "edit"
+   would not change the program. */
 let bumped = (a: Atom.t): option(Atom.t) =>
   switch (a) {
   | Int(n) => Some(Int(Util.Bigint.(n + of_int(1))))
   | SInt(n) => Some(SInt(n + 1))
   | Nat(n) => Some(Nat(Util.Bigint.(n + of_int(1))))
-  | Float(f) => Some(Float(f +. 1.0))
+  | Float(f) => Float.equal(f +. 1.0, f) ? None : Some(Float(f +. 1.0))
   | String(s) => Some(String(s ++ "!"))
   | Bool(_) => None
   };
 
-/* Segment.ids visits sibling tiles and their children in source order.
-   Look up expression literals from the end, skipping e.g. patterns. */
-let last_literal =
-    ((parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
+/* Segment.IDs.all visits sibling tiles and their children in source order,
+   including the syntax inside projectors. Search from the end for corpus edits
+   and the start for generated edits, skipping e.g. patterns. */
+let literal =
+    (scenario, (parsed: MakeTerm.t, ids)): option((Id.t, Atom.t, Atom.t)) =>
   List.find_map(
     id =>
       switch (Id.Map.find(parsed.terms, id)) {
       | Some(Exp({ term: Atom(a), _ } as e)) =>
         Option.map(a' => (Exp.rep_id(e), a, a'), bumped(a))
-      /* All tiles except expression atoms are ineligible for the edit. */
+      /* Skip patterns, types and non-atom expressions: only an expression
+         atom has a value that can be bumped in place. */
       | _ => None
       },
-    List.rev(ids),
+    scenario == Last ? List.rev(ids) : ids,
   );
 
-/* exp with the literal at target replaced, every id kept */
-let edit = (~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
+/* Keep the original literal as the left operand of a new subtree. */
+let edit = (scenario, ~target: Id.t, ~to_: Atom.t, exp: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t): Exp.t =>
     switch (e.term) {
+    | Atom(_) when scenario == Structural && Id.equal(Exp.rep_id(e), target) =>
+      Exp.fresh(
+        BinOp(Int(Plus), e, Exp.fresh(Atom(Int(Util.Bigint.of_int(1))))),
+      )
     | Atom(_) when Id.equal(Exp.rep_id(e), target) => {
         ...e,
         term: Atom(to_),
       }
-    /* not the literal, whatever form it is: keep it, and look inside */
+    /* Not the edit's target: leave this node's own form to the recursive
+       expression mapper, which visits its children. */
     | _ => continue(e)
     };
   TermBase.Exp.map_term(~f_exp, exp);
@@ -198,6 +232,7 @@ type outcome =
       counts,
     })
   | NoLiteral
+  | ZeroSteps
   | OverLimit
   | Unparsed
   | Indeterminate
@@ -253,13 +288,52 @@ let timed_evaluation = (~step_limit, ~prev, (elab, eval_info)) => {
   };
 };
 
+/* A finished result in the form the evaluator returns it: functions
+   substituted into, not closed over, so checked in substitution mode. In
+   environment mode a substituted function would still step to a closure,
+   and a finished program would count as indeterminate. */
+let rec check_value = (~in_closure=?, env, d) =>
+  ValueChecker.CV.transition(
+    check_value,
+    ~mode=`Substitution,
+    ~in_closure?,
+    env,
+    d,
+  );
+let is_value = (exp: Exp.t): bool =>
+  check_value(Environment.empty, exp) == ValueChecker.Value;
+
+/* Equality.semantic compares literals with (==), under which nan is not
+   nan. Both sides computing nan at the same place is agreement, so each
+   nan becomes the same free variable before comparing. Not a hole: the
+   comparison takes every hole (Invalid too) as equal to every other, so a
+   nan would agree with a ?. No parse can produce this name (it has a
+   space), and a free variable without an environment equals only a
+   variable of the same name, so it matches nothing but another nan. */
+let nan_marker = "perf_incr nan";
+let without_nans = (exp: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Atom(Float(f)) when Float.is_nan(f) => {
+        ...e,
+        term: Var(nan_marker),
+      }
+    /* not a nan, whatever form it is: keep it, and look inside */
+    | _ => continue(e)
+    };
+  TermBase.Exp.map_term(~f_exp, exp);
+};
+let same_exp = (a: Exp.t, b: Exp.t): bool =>
+  Equality.semantic.exp(without_nans(a), without_nans(b));
+/* ~a_is_value: is_value(a), for a caller that has already computed it. */
+let same_result = (a: Exp.t, ~a_is_value=is_value(a), b: Exp.t): bool =>
+  a_is_value == is_value(b) && same_exp(a, b);
+
 /* The parses have different ids. Match test sites by source position and
    compare every instance, including repeated executions of the same test. */
 let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
   let same_instance = (a: TestMap.instance_report, b: TestMap.instance_report) =>
-    a.status == b.status
-    && a.hint == b.hint
-    && Equality.semantic.exp(a.exp, b.exp);
+    a.status == b.status && a.hint == b.hint && same_exp(a.exp, b.exp);
   List.equal(
     ((id, reports), (other_id, other_reports)) =>
       List.find_index(Id.equal(id), ids)
@@ -272,9 +346,8 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
 
 let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
-  let is_value = ValueChecker.is_value(scratch);
-  if (is_value != ValueChecker.is_value(incr)
-      || !Equality.semantic.exp(scratch, incr)) {
+  let finished = is_value(scratch);
+  if (!same_result(scratch, ~a_is_value=finished, incr)) {
     raise(Unmeasured(Mismatch("final result")));
   };
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
@@ -283,10 +356,13 @@ let check_results =
   let has_status = status =>
     List.exists(
       ((_, reports)) =>
-        List.exists(r => TestMap.get_status(r) == status, reports),
+        List.exists(
+          (r: TestMap.instance_report) => r.status == status,
+          reports,
+        ),
       tests,
     );
-  if (!is_value || has_status(Indet)) {
+  if (!finished || has_status(Indet)) {
     raise(Unmeasured(Indeterminate));
   };
   if (has_status(Fail)) {
@@ -307,6 +383,11 @@ let rep = (~step_limit, ~fresh): rep => {
     timed_evaluation(~step_limit, ~prev, incr);
   check_results(scratch_ids, incr_ids, scratch_result, incr_result);
   let (_, scratch_steps) = count_work(~step_limit, scratch);
+  /* Already a value (a lesson that is a bare 0): nothing to re-evaluate,
+     and a ratio of two empty runs' overheads would only skew the report. */
+  if (scratch_steps == 0) {
+    raise(Unmeasured(ZeroSteps));
+  };
   let (_, incr_steps) = count_work(~step_limit, ~prev, incr);
   let (_, eval_info) = incr;
   {
@@ -324,21 +405,23 @@ let rep = (~step_limit, ~fresh): rep => {
   };
 };
 
-let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
+let measure =
+    (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
+  let load = () => scenario == Last ? parse(path) : parse_text(fixture);
   try(
-    switch (parse(path)) {
+    switch (load()) {
     | None => Unparsed
     | Some(original) =>
-      switch (last_literal(original)) {
+      switch (literal(scenario, original)) {
       | None => NoLiteral
       | Some((_, from, to_)) =>
         let fresh = () =>
-          switch (parse(path)) {
+          switch (load()) {
           | Some((parsed, ids) as input) =>
-            switch (last_literal(input)) {
+            switch (literal(scenario, input)) {
             | Some((target, _, to_)) => (
                 parsed.term,
-                edit(~target, ~to_, parsed.term),
+                edit(scenario, ~target, ~to_, parsed.term),
                 ids,
               )
             | None => failwith("perf_incr: a second parse differs")
@@ -358,7 +441,9 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
             go(remaining - 1, [next, ...acc]);
           };
         Measured({
-          literal: describe(from) ++ " -> " ++ describe(to_),
+          literal:
+            scenario == Structural
+              ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
           reps: go(reps - 1, [first]),
           counts: first.counts,
         });
@@ -368,11 +453,13 @@ let measure = (~reps, ~budget_ms, ~step_limit, path: string): outcome =>
   | Unmeasured(outcome) => outcome
   | e => Failed(Printexc.to_string(e))
   };
+};
 
 let status = outcome =>
   switch (outcome) {
   | Measured(_) => "ok"
   | NoLiteral => "no-literal"
+  | ZeroSteps => "zero-steps"
   | OverLimit => "over-limit"
   | Unparsed => "unparsed"
   | Indeterminate => "indet"
@@ -400,7 +487,14 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
           ("incr_ms", floats(r => r.incr_ms, reps)),
           ("pass_ms", floats(r => r.pass_ms, reps)),
         ]
-      | _ => []
+      | NoLiteral
+      | ZeroSteps
+      | OverLimit
+      | Unparsed
+      | Indeterminate
+      | FailedTest
+      | Mismatch(_)
+      | Failed(_) => []
       }
     ),
   );
@@ -409,7 +503,36 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
 /* Same limit as the work counter (perf_work.re). */
 let default_step_limit = 20_000_000;
 
+/* For the smoke tests (test_perf_incr.py): evaluate two programs from
+   scratch and say whether their final results agree as check_results
+   compares them: "same" on stdout and exit 0 if so, "different" and exit
+   1 if not. The output, not just the code, is the verdict: an uncaught
+   exception exits nonzero too. */
+let same_result_of_files = (a: string, b: string) => {
+  let result = path =>
+    switch (parse(path)) {
+    | Some((parsed, _)) =>
+      let ((exp, _), _, _, _) =
+        timed_evaluation(
+          ~step_limit=default_step_limit,
+          ~prev=IncrEval.empty,
+          StandaloneProgram.prepare(parsed.term),
+        );
+      exp;
+    | None => failwith("perf_incr: cannot parse " ++ path)
+    };
+  let same = same_result(result(a), result(b));
+  print_endline(same ? "same" : "different");
+  exit(same ? 0 : 1);
+};
+
 let () = {
+  switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--same-result", a, b] => same_result_of_files(a, b)
+  /* Only the comparison mode is special: leave any other argv untouched
+     for the option parser below. */
+  | _ => ()
+  };
   let invalid_reps = () => {
     prerr_endline("perf_incr: --reps must be a positive integer");
     exit(2);
@@ -422,7 +545,8 @@ let () = {
       switch (int_of_string_opt(n)) {
       | Some(n) when n > 0 =>
         parse_args((n, budget_ms, step_limit, out, paths), rest)
-      | _ => invalid_reps()
+      | Some(_)
+      | None => invalid_reps()
       }
     | ["--budget-ms", n, ...rest] =>
       parse_args((reps, float_of_string(n), step_limit, out, paths), rest)
@@ -437,7 +561,8 @@ let () = {
       );
   let (reps, budget_ms, step_limit, out, roots) =
     parse_args(
-      (5, 1000.0, default_step_limit, None, []),
+      /* Standalone runs check repeatability. The PR report passes --reps. */
+      (3, 1000.0, default_step_limit, None, []),
       List.tl(Array.to_list(Sys.argv)),
     );
   List.iter(
@@ -449,11 +574,16 @@ let () = {
     roots,
   );
   let results =
-    List.concat_map(find_programs, roots)
-    |> List.map(path => {
+    List.map(path => (Last, path), List.concat_map(find_programs, roots))
+    @ [
+      (Early, "generated/early-literal"),
+      (Structural, "generated/structural"),
+    ]
+    |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
-         let outcome = measure(~reps, ~budget_ms, ~step_limit, path);
+         let outcome =
+           measure(~reps, ~budget_ms, ~step_limit, scenario, path);
          Printf.eprintf(
            "%s\n%!",
            switch (outcome) {
@@ -464,7 +594,14 @@ let () = {
                counts.incr_steps,
                List.length(reps),
              )
-           | _ => status(outcome)
+           | NoLiteral
+           | ZeroSteps
+           | OverLimit
+           | Unparsed
+           | Indeterminate
+           | FailedTest
+           | Mismatch(_)
+           | Failed(_) => status(outcome)
            },
          );
          json_of_outcome(path, outcome);

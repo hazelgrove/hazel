@@ -30,7 +30,12 @@ module Constraint = {
     fun
     | Truth => true
     | Tuple(cs) => List.for_all(~f=is_irrefutable, cs)
-    | _ => false;
+    | Hole(_)
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_) => false;
 };
 
 module Ctr = {
@@ -72,10 +77,24 @@ module Ctr = {
   let num_args_of = (ctr: t): int => ctr.num_args;
 
   // Ctrs for primitive types
-  // Names here should not be anotherwise valid sum type constructor names.
+  /* Names here should not be otherwise valid sum type constructor names.
+     The prefixes keep primitive keys apart: a double quote for strings, f for
+     floats; ints are bare numerals. */
   let of_int = n => mk(Bigint.to_string(n), 0);
   let of_sint = n => mk(string_of_int(n), 0);
-  let of_float = x => mk(string_of_float(x), 0);
+  /* Keyed by `FloatUtil.bits`, as `Atom.same` compares floats; the "f"
+     matters since 0.0 has bits 0. `float_of_ctr` inverts it, with `None`
+     for any ctr it didn't make: one without the "f" prefix, with a payload
+     that isn't an int64, or with one `of_float` wouldn't write (e.g. "f007",
+     "f+5", "f0x10", which `Int64.of_string` accepts) or with arguments. So
+     it checks the payload re-encodes to exactly `ctr`. */
+  let of_float_bits = bits => mk("f" ++ Int64.to_string(bits), 0);
+  let of_float = x => of_float_bits(FloatUtil.bits(x));
+  let float_of_ctr = (ctr): option(float) =>
+    String.chop_prefix(ctr.ctr, ~prefix="f")
+    |> Option.bind(~f=Stdlib.Int64.of_string_opt)
+    |> Option.filter(~f=bits => compare(of_float_bits(bits), ctr) == 0)
+    |> Option.map(~f=Int64.float_of_bits);
   let of_string = s => mk("\"" ++ s, 0); // don't need closing quote, just need to distinguish from others
   let tuple_ctr = n => mk("tuple", n);
   let nil_ctr = mk("nil", 0);
@@ -222,7 +241,7 @@ module Seen = {
   type t = {
     seen_ints: Bigint.Set.t,
     seen_sints: Int.Set.t,
-    seen_floats: Float.Set.t,
+    seen_floats: Int64.Set.t, // by `FloatUtil.bits`: -0.0 is not 0.0
     seen_strings: String.Set.t,
     seen_ctrs: Ctr.Set.t,
     seen_all_ctrs: bool,
@@ -234,7 +253,7 @@ module Seen = {
   let init: t = {
     seen_ints: Bigint.Set.empty,
     seen_sints: Int.Set.empty,
-    seen_floats: Float.Set.empty,
+    seen_floats: Int64.Set.empty,
     seen_strings: String.Set.empty,
     seen_ctrs: Ctr.Set.empty,
     seen_all_ctrs: false,
@@ -407,8 +426,9 @@ module UnseenPatternList: UnseenPatternList = {
       )
     | Atom(Float) =>
       cons_pat_t(
-        try(float(float_of_string(ctr.ctr))) {
-        | _ => wild()
+        switch (Ctr.float_of_ctr(ctr)) {
+        | Some(x) => float(x)
+        | None => wild() // not a float ctr: show a wildcard, as for Int
         },
         unseen_pattern,
       )
@@ -560,7 +580,7 @@ module UnseenPatternList: UnseenPatternList = {
       cons_ctr(first_unused_sint(0), col_type, unseen_pattern);
     | Atom(Float) =>
       let rec first_unused_float = n => {
-        Set.mem(seen_in_col.seen_floats, n)
+        Set.mem(seen_in_col.seen_floats, FloatUtil.bits(n))
           ? first_unused_float(n +. 1.) : Ctr.of_float(n);
       };
 
@@ -725,10 +745,10 @@ module Submatrices = {
         }
       | [Float(x), ..._] => {
           ...seen,
-          seen_floats: seen.seen_floats |> Set.add(_, x),
+          seen_floats: seen.seen_floats |> Set.add(_, FloatUtil.bits(x)),
           first_col_redundant_rows:
             add_redundant_row_if(
-              Set.mem(seen.seen_floats, x) || seen.seen_truth,
+              Set.mem(seen.seen_floats, FloatUtil.bits(x)) || seen.seen_truth,
               row.idx,
               seen.first_col_redundant_rows,
             ),
@@ -952,7 +972,7 @@ module Submatrices = {
                )
             |> update_ctrs_with_truth(
                  ctr_set_of_list(
-                   elt => {Ctr.of_float(elt)},
+                   Ctr.of_float_bits,
                    Set.to_list(seen_floats),
                  ),
                )

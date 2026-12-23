@@ -20,7 +20,7 @@ open Virtual_dom.Vdom;
    base render position (ProjectorView.offside_base) is reproduced as the
    single-row floor, so nothing moves unless staggering demands it. */
 
-/* keep in sync with ProjectorView.offside_offset / stack_gap */
+/* keep in sync with ProjectorView.offside_offset */
 let offside_offset = 4;
 let stack_gap = 2;
 

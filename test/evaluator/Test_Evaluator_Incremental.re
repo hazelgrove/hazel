@@ -2057,10 +2057,200 @@ let test_reuse_keeps_function_env = () =>
 let test_reuse_keeps_type_function_env = () =>
   check_reuse_keeps_env("let a = 1 in let b = 2 in typfun T -> a");
 
+/* Replace the float literal `from` with `to_` everywhere in `exp`, keeping
+ * ids, as `replace_int_lit` does for ints. */
+let replace_float_lit = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, t: Exp.t) =>
+        switch (t.term) {
+        | Atom(Float(x)) =>
+          Util.FloatUtil.same(x, from)
+            ? {
+              ...t,
+              term: Atom(Float(to_)),
+            }
+            : t
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So an expression form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Reuse gates on term equality, which compares floats by bits, so
+ * replacing the literal `from` with `to_` (same ids) must not reuse the stale
+ * result, and the incremental run must agree with a fresh one. `1e-9` and
+ * `2e-9` both print as 0.000000 under "%f"; `0.0` and `-0.0` are equal under
+ * polymorphic equality, which `Statics.mk`'s memo key would otherwise use. */
+let float_literal_edit_test = (~from: float, ~to_: float) =>
+  test_case(
+    Printf.sprintf(
+      "float literal edit %h -> %h invalidates reuse",
+      from,
+      to_,
+    ),
+    `Quick,
+    () => {
+      let exp1 =
+        IdTagged.FreshGrammar.(
+          Exp.let_(
+            Pat.var("x"),
+            Exp.float(from),
+            Exp.tuple([
+              Exp.var("x"),
+              Exp.bin_op(
+                Operators.Float(Divide),
+                Exp.float(1.0),
+                Exp.var("x"),
+              ),
+            ]),
+          )
+        );
+      let (_, _, incr1) = eval_incr(exp1);
+      let root = Exp.rep_id(exp1);
+      check(
+        bool,
+        "unchanged program is reused",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      let exp2 = replace_float_lit(~from, ~to_, exp1);
+      check(
+        bool,
+        "edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+      let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      let expected =
+        IdTagged.FreshGrammar.(
+          Exp.tuple([Exp.float(to_), Exp.float(1.0 /. to_)])
+        );
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", expected, r2);
+    },
+  );
+
+/* Replace the float pattern literal `from` with `to_` everywhere in `exp`,
+ * keeping ids; expression literals are left alone. */
+let replace_float_pat = (~from: float, ~to_: float, exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_pat=
+      (continue, t: Pat.t) =>
+        switch (t.term) {
+        | Atom(Float(x)) =>
+          Util.FloatUtil.same(x, from)
+            ? {
+              ...t,
+              term: Atom(Float(to_)),
+            }
+            : t
+        /* Intentionally a wildcard: only float literals change, and every
+           other form, leaf or not, goes to `continue`, the standard
+           traversal, which recurses into its children. So a pattern form
+           this doesn't name is still searched for floats rather than
+           skipped, and listing them all would only add churn here. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Patterns match floats by bits, so an id-preserving edit of a signed-zero
+ * pattern flips which arm `0.0` takes. The edit changes only a pattern, so
+ * it must still reach statics (whose memo key carries pattern float bits)
+ * and invalidate reuse, and the incremental run must agree with a fresh
+ * one. */
+let signed_zero_pattern_edit_test = (~from: float, ~to_: float) =>
+  test_case(
+    Printf.sprintf(
+      "float pattern edit %h -> %h invalidates reuse",
+      from,
+      to_,
+    ),
+    `Quick,
+    () => {
+      let exp1 =
+        IdTagged.FreshGrammar.(
+          Exp.match(
+            Exp.float(0.0),
+            [
+              (Pat.float(from), Exp.bool(true)),
+              (Pat.wild(), Exp.bool(false)),
+            ],
+          )
+        );
+      let takes_first = x =>
+        IdTagged.FreshGrammar.Exp.bool(Util.FloatUtil.same(x, 0.0));
+      let (r1, _, incr1) = eval_incr(exp1);
+      check(dhexp_typ, "before the edit", takes_first(from), r1);
+      let root = Exp.rep_id(exp1);
+      check(
+        bool,
+        "unchanged program is reused",
+        true,
+        directly_reused(root, reuse_plan(~prev=incr1, exp1)),
+      );
+      let exp2 = replace_float_pat(~from, ~to_, exp1);
+      check(
+        bool,
+        "edited program is re-evaluated",
+        false,
+        directly_reused(root, reuse_plan(~prev=incr1, exp2)),
+      );
+      let (r2, _, _) = eval_incr(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", takes_first(to_), r2);
+    },
+  );
+
+/* `==` takes `nan` as equal to itself, and an incremental run must agree
+ * with a fresh one about that after the list's first element changes from
+ * 0.0 to 1.0. */
+let nan_edit_test =
+  test_case(
+    "[0.0, nan] -> [1.0, nan]: nan equality agrees with a fresh run",
+    `Quick,
+    () => {
+      let exp1 =
+        parse_exp(
+          "let n = [nan] in let xs = [0.0, nan] in (xs == [1.0, nan], n == [nan], xs)",
+        );
+      let exp2 = replace_float_lit(~from=0.0, ~to_=1.0, exp1);
+      /* The result tuple, as a value. */
+      let expected = (eq, head) =>
+        IdTagged.FreshGrammar.(
+          Exp.tuple([
+            Exp.bool(eq),
+            Exp.bool(true),
+            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+          ])
+        );
+      let (r1, _, incr1) = eval_incr(exp1);
+      let (r2, _, _, plan2) = eval_incr_with_plan(~prev=incr1, exp2);
+      let (fresh, _, _) = eval_incr(exp2);
+      check(dhexp_typ, "before the edit", expected(false, 0.0), r1);
+      check(bool, "second run reused entries", true, has_reuse(plan2));
+      check(dhexp_typ, "incremental result matches a fresh run", fresh, r2);
+      check(dhexp_typ, "after the edit", expected(true, 1.0), r2);
+    },
+  );
+
 let tests = (
   "Evaluator.Incremental",
   [
     lexeme_edit_test,
+    float_literal_edit_test(~from=1e-9, ~to_=2e-9),
+    float_literal_edit_test(~from=0.0, ~to_=-0.0),
+    float_literal_edit_test(~from=-0.0, ~to_=0.0),
+    signed_zero_pattern_edit_test(~from=0.0, ~to_=-0.0),
+    signed_zero_pattern_edit_test(~from=-0.0, ~to_=0.0),
+    nan_edit_test,
     completion_edit_test,
     partial_completion_edit_test,
     test_case(

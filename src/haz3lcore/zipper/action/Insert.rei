@@ -1,7 +1,10 @@
+/* `~id` overrides the new shard's id, which is otherwise the adjacent
+ * monotile's or a fresh one. */
 let replace_shard:
   (
     ~auto_indent: bool=?,
     ~regrout: bool=?,
+    ~id: Util.Id.t=?,
     Util.Direction.t,
     Token.t,
     Zipper.t,

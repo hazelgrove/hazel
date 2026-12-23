@@ -1,6 +1,7 @@
-# Builds and tests Hazel on an arm64 macOS runner (issue #1366). Every other
-# job runs on ubuntu-latest (x86_64 Linux), so nothing else notices when an
-# x86_64- or Linux-only entry makes its way into hazel.opam.locked -- which has
+# Builds and tests Hazel on an arm64 macOS runner (issue #1366). Other CI
+# jobs run on Linux (checks.yml on self-hosted batcat ARM64, fplab X64, or ubuntu-24.04-arm;
+# deploy/perf on ubuntu-latest), so nothing else notices when a Linux-only entry makes its way
+# into hazel.opam.locked -- which has
 # caused portability problems before (discussed on #1341). The setup action's
 # `opam install --locked` is the step that catches that; the release build and
 # the quick suite after it catch anything platform-specific further on.
@@ -27,10 +28,11 @@
 # Fork pull requests run here too: the job needs no secrets and only reads the
 # repository.
 #
-# setup-hazel-toolchain keys its _opam cache on runner.os, so this job's macOS
-# switch is cached separately from the Linux one. On an exact-key miss it
-# warm-starts from the newest macOS switch it can restore (restore-keys
-# `macOS-opam-5.4.1-`), so `opam install` is incremental; it is cold only when
+# setup-hazel-toolchain keys its _opam cache on runner.os and runner.arch, so
+# this job's macOS arm64 switch is cached separately from Linux ones. On an
+# exact-key miss it warm-starts from the newest macOS arm64 switch it can
+# restore (restore-keys `macOS-ARM64-opam-5.4.1-`), so `opam install` is
+# incremental; it is cold only when
 # there is none. Only runs on dev or bot-update-deps save the switch, so a PR
 # that changes the key repeats that install on every run.
 name: macOS arm64

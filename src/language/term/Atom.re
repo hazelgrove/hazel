@@ -107,6 +107,22 @@ let repack = (type a, kind: kind(a), x: a): t =>
   | String => String(x)
   };
 
+let same = (a: t, b: t): bool =>
+  switch (a, b) {
+  | (Int(m), Int(n))
+  | (Nat(m), Nat(n)) => Bigint.equal(m, n)
+  | (SInt(m), SInt(n)) => Int.equal(m, n)
+  | (Float(x), Float(y)) => FloatUtil.same(x, y)
+  | (Bool(p), Bool(q)) => Bool.equal(p, q)
+  | (String(s), String(t)) => String.equal(s, t)
+  | (Int(_), _)
+  | (SInt(_), _)
+  | (Nat(_), _)
+  | (Float(_), _)
+  | (Bool(_), _)
+  | (String(_), _) => false
+  };
+
 // Mpte[Matt]: return wrapper needed for polymorphic types
 type cls_wrapper =
   | W(kind('a)): cls_wrapper;

@@ -623,21 +623,24 @@ let go =
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
-      /* Strip trailing whitespace/newlines before parenthesizing,
-       * as lift_syntax(~inline=false) may append trailing newlines */
+      /* Trim padding added by lift_syntax(~inline=false), then wrap.
+       * Only refractors (which sit on ordinary source syntax, with no
+       * storage wrapper) drop an existing paren layer first. A syntax
+       * projector's stored syntax gets an extra wrapper that mk_info
+       * removes, so its value keeps its own parens: stripping a card
+       * tuple's here would leave its next view a bare comma sequence. */
+      let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
-        seg
-        |> Segment.unparenthesize
-        |> Segment.trim_secondary(Right)
-        |> Segment.trim_secondary(Left);
-      /* A single convex piece needs no parenthesization; wrapping it
-       * anyway would leave a visible paren layer behind on unprojection. */
+        seg |> Segment.trim_secondary(Right) |> Segment.trim_secondary(Left);
+      /* A refractor's single convex piece needs no parenthesization;
+       * wrapping it anyway would leave a visible paren layer behind on
+       * unprojection. */
       let parenthesized_piece =
-        switch (trimmed_seg) {
-        | [piece] when Piece.is_convex(piece) => piece
-        | _ => Segment.parenthesize(trimmed_seg)
+        switch (is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg) {
+        | [piece] when is_refractor && Piece.is_convex(piece) => piece
+        | inner => Segment.parenthesize(inner)
         };
-      if (ProjectorCore.Kind.is_refractor(kind)) {
+      if (is_refractor) {
         let parenthesized_seg = [parenthesized_piece];
         let manual_model =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)

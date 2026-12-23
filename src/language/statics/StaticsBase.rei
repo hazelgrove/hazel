@@ -37,6 +37,9 @@ let syn: Typ.t;
 let subsume: (~coercible: bool, Ctx.t, Typ.t, Typ.t) => option(Typ.t);
 let fixed_typ_of: (Typ.t, Typ.t, option(Typ.t)) => Typ.t;
 let fixed_typ: (~coercible: bool=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
+let refined_where_consistent:
+  (~seen: list((Typ.t, Typ.t))=?, Ctx.t, Typ.t, Typ.t) => Typ.t;
+let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
@@ -55,11 +58,14 @@ let expectation_mismatch_mark:
   (
     ~coercible: bool=?,
     ~subsumed: Lazy.t(option(Typ.t))=?,
+    ~written_size: int=?,
     Ctx.t,
     Typ.t,
     Typ.t
   ) =>
   option(Mark.t);
+let mark_misfit_ascription:
+  (Ctx.t, ~ann: Typ.t, ~ana: Typ.t, Map.t) => (bool, Map.t);
 let prepend_pat_mark:
   (Info.pat, Mark.t, ~warnings: list(Warning.list_item)=?, unit) => Info.pat;
 let compact_builtin_types: Typ.t => Typ.t;
@@ -122,6 +128,7 @@ module type ExpressionStatics = {
       ~label_sort: bool=?,
       ~dot_labels: list(string)=?,
       ~mark_mismatch: bool=?,
+      ~written_size: int=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

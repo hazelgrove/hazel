@@ -130,6 +130,9 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
+      /* How many entries the marked tuple is written with, if it is one:
+         syn leaves out those that repeat a label. */
+      written_size: option(int),
     })
   | ModuleTypeMemberMismatch({
       name: Var.t,
@@ -289,6 +292,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
           },
       marks,
     )
+  /* No other sort's statics emits BadToken, IsMulti or TypParseFailure. */
   | Drv(_)
   | Any
   | TPat

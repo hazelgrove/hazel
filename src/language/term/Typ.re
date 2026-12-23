@@ -210,7 +210,8 @@ let rec has_fun = (typ: t) =>
       ~f=
         fun
         | ConstructorMap.Variant(_, _, Some(t)) => has_fun(t)
-        | _ => false,
+        | Variant(_, _, None)
+        | BadEntry(_) => false,
       sm,
     )
   | Prod(tys) => List.exists(~f=has_fun, tys)
@@ -1793,7 +1794,14 @@ let rec weak_head_normalize = (~rec_counter=0, ctx: Ctx.t, ty: t): t =>
           let normalized_t =
             weak_head_normalize(~rec_counter=rec_counter + 1, ctx, t);
           switch (normalized_t.term) {
-          | Prod(tys) => project_type(tys, l) |> Option.value(~default)
+          | Prod(tys) =>
+            /* The field is in the program's own form, such as an alias or a
+               tuple type in parentheses. */
+            project_type(tys, l)
+            |> Option.map(
+                 ~f=weak_head_normalize(~rec_counter=rec_counter + 1, ctx),
+               )
+            |> Option.value(~default)
           | _ => default // It would be better to do this via a more direct error recovery mechanism in statics
           };
         }
@@ -2187,7 +2195,8 @@ let has_fun_up_to_aliases = (ctx: Ctx.t, ty: t): bool => {
               fun
               | ConstructorMap.Variant(_, _, Some(t)) =>
                 go(~depth=depth + 1, ctx, t)
-              | _ => false,
+              | Variant(_, _, None)
+              | BadEntry(_) => false,
             sm,
           )
         | Prod(tys) => List.exists(~f=go(~depth=depth + 1, ctx), tys)

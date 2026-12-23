@@ -91,12 +91,14 @@ let mk_splice_map =
        )
      );
 
-/* fallback Secondary covers ids with no resolvable segment yet
- * (early frames before MakeTerm has populated term_data). */
+/* The refractor's syntax in the storage wrapper that ProjectorInfo.mk_info
+ * removes. The term keeps its own parens: unwrapping them as well would
+ * leave a tuple (e.g. a card) as a bare comma sequence, which no renderer
+ * can read back. The fallback Secondary covers ids with no resolvable
+ * segment yet (early frames before MakeTerm has populated term_data). */
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
     TermData.segment(id, term_data)
-    |> Option.map(~f=Segment.unparenthesize)
     |> Option.map(~f=Segment.trim_secondary(Left))
     |> Option.map(~f=Segment.trim_secondary(Right))
     |> Option.map(~f=Segment.parenthesize),

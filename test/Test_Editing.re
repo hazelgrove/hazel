@@ -200,7 +200,12 @@ let mk = (init: string): list(Action.t) => {
  * 2. Build zippers for both: type their shared text once, then move
  *    the caret left to each version's caret
  * 3. Get Point.t coordinates from each via Measured
- * 4. Apply Select(PointToPoint) to create the selection */
+ * 4. Apply Select(PointToPoint) to create the selection
+ *
+ * Carets are placed by counting the literal's characters, here and in
+ * parse_zipper, but a hole the editor adds is one more caret stop. Write
+ * it as ? in the literal if it follows a caret, or that caret lands one
+ * character too far right. */
 let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
   let chars = Token.to_list(init);
   let has_anchor =
@@ -942,6 +947,24 @@ let insertion_tests = [
     ~acts=mk({|string_capitalize¦1)|}) @ [Insert("(")],
     ~goal={|string_capitalize(¦1)|},
   ),
+  /* Regression for #2373: the () glommed from ( and an orphan ) replaces
+     the ) and its grout, rather than sitting beside stale convex grout
+     (?¦()). Fixed by #2392 (put_down_core keeps the caret Outer). */
+  test(
+    ~name="Glom ( onto orphan ) leaves no stale grout (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")],
+    ~goal={|(¦)|},
+  ),
+  test(
+    ~name="Move out of ( glommed onto orphan ) (#2373)",
+    ~acts=[Insert(")")] @ mv_l(1) @ [Insert("(")] @ mv_l(1),
+    ~goal={|¦()|},
+  ),
+  test(
+    ~name="Glom ( onto orphan ) operand in a binop (#2373)",
+    ~acts=mk({|1 + )¦|}) @ mv_l(1) @ [Insert("(")] @ mv_r(1),
+    ~goal={|1 + ()¦|},
+  ),
   /* Regression for #2074. */
   test(
     ~name="Tuple label keyword-expanding to `let` doesn't crash",
@@ -1004,6 +1027,42 @@ let destruct_tests = [
       mk({|if¦ 1 then 2 else 3|})
       @ [Destruct(Local(Left, ByChar)), Destruct(Local(Left, ByChar))],
     ~goal={|¦ 1 then 2 else 3|},
+  ),
+  /* DESTRUCTION: RE-LEXING OPERATOR TOKENS (#2988) */
+  test(
+    ~name="Backspace inside operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Delete inside operator re-lexes the remainder",
+    ~acts=mk({|1 ¦=>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 ¦>?> 2|},
+  ),
+  test(
+    ~name="Backspace inside longer operator re-lexes the remainder",
+    ~acts=mk({|1 =¦>>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 ¦>?>?> 2|},
+  ),
+  test(
+    ~name="Delete mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Right, ByChar))],
+    ~goal={|1 =>¦> 2|},
+  ),
+  test(
+    ~name="Backspace mid-operator (inner caret) re-lexes the remainder",
+    ~acts=mk({|1 =>¦>> 2|}) @ [Destruct(Local(Left, ByChar))],
+    ~goal={|1 =¦>> 2|},
+  ),
+  test(
+    ~name="Backspace a float's leading digit, then retype it",
+    ~acts=mk({|1¦.5|}) @ [Destruct(Local(Left, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
+  ),
+  test(
+    ~name="Delete a float's leading digit, then retype it",
+    ~acts=mk({|¦1.5|}) @ [Destruct(Local(Right, ByChar)), Insert("2")],
+    ~goal={|2¦.5|},
   ),
   /* DESTRUCTION: AMPHIBIOUS PREFIX/INFIX OP */
   test(
@@ -5127,19 +5186,27 @@ let test_cut_paste =
     },
   );
 
-/* Helper: destruct test for char-level selections. Selects the range,
- * destructs, and checks the resulting text. */
-let test_destruct_char = (~name, ~init: string, ~goal: string): test_case(_) =>
+/* Helper: test for char-level selections. Selects the range, performs the
+ * action over it, and checks the resulting text. */
+let test_char_selection =
+    (~action: Action.t, ~name, ~init: string, ~goal: string): test_case(_) =>
   test_case(
     name,
     `Quick,
     () => {
       let z = mk_zipper(init);
-      let z = perform(z, [Destruct(Local(Left, ByChar))]);
+      let z = perform(z, [action]);
       let actual = printer(z);
       check(testable(Fmt.string, String.equal), name, goal, actual);
     },
   );
+
+let test_destruct_char =
+  test_char_selection(~action=Destruct(Local(Left, ByChar)));
+
+/* Types a character over the selection. */
+let test_insert_char = (~insert: string) =>
+  test_char_selection(~action=Insert(insert));
 
 /* Q. Cross-boundary cut-paste tests */
 let cross_boundary_tests = [
@@ -5290,6 +5357,72 @@ let cross_boundary_tests = [
     ~name="Delete selection including closing comment hash",
     ~init={|#hel§lo#¦?|},
     ~goal={|#hel¦#?|},
+  ),
+  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  test_destruct_char(
+    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~goal={|1 #a#¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a comment keeps its opening hash",
+    ~init={|§1 + #ab¦c# 2|},
+    ~goal={|¦#c# 2|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~goal={|"a"¦|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection entering a string keeps its opening quote",
+    ~init={|§"a" ++ "bc¦d"|},
+    ~goal={|¦"d"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection spanning two strings keeps both outer quotes",
+    ~init={|"a§b" ++ "c¦d"|},
+    ~goal={|"a"¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from just inside a string into another keeps both outer quotes",
+    ~init={|"§ab" ++ "¦cd"|},
+    ~goal={|""¦~"cd"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from comment into string keeps both outer delimiters",
+    ~init={|1 #a§b# ++ "c¦d"|},
+    ~goal={|1 #a#¦~"d"|},
+  ),
+  test_destruct_char(
+    ~name=
+      "Delete selection from string into comment keeps both outer delimiters",
+    ~init={|"a§b" ++ #c¦d#|},
+    ~goal={|"a"¦#d#|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only an opening quote leaves the string intact",
+    ~init={|§"¦ab"|},
+    ~goal={|"¦ab"|},
+  ),
+  test_destruct_char(
+    ~name="Delete selection of only a closing quote leaves the string intact",
+    ~init={|"ab§"¦|},
+    ~goal={|"ab¦"|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a string keeps its closing quote",
+    ~init={|"a§bc" ++ "d"¦|},
+    ~insert="X",
+    ~goal={|"a"~X¦|},
+  ),
+  test_insert_char(
+    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~init={|1 #a§bc# + 2¦|},
+    ~insert="X",
+    ~goal={|1 #a#~X¦|},
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
@@ -7695,6 +7828,77 @@ let table_decoration_tests = [
   ),
 ];
 
+/* Probe the term ending at the caret, edit it, and check what the probe is
+ * on afterwards: ProbeText brackets that code as ⟦code⟧. */
+let probe_survives = (name, ~start, ~edit, ~expected) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = mk(start) |> perform(Zipper.init());
+      let z = perform(z, [Action.Probe(ToggleManual), ...edit]);
+      check(
+        testable(Fmt.string, String.equal),
+        "probe text",
+        expected ++ "     ≡ ∅",
+        ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
+      );
+    },
+  );
+
+let backspace = Action.Destruct(Local(Left, ByChar));
+
+let shard_merge_tests = [
+  probe_survives(
+    "Probe survives backspacing the argument of f(x) (#2410)",
+    ~start="f(x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives forward-deleting the argument",
+    ~start="f(x)¦",
+    ~edit=mv_l(2) @ [Action.Destruct(Local(Right, ByChar))],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives in a call written with a space",
+    ~start="f (x)¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦f ()⟧",
+  ),
+  probe_survives(
+    "Probe survives deleting a selected tuple argument",
+    ~start="f(x, y)¦",
+    ~edit=mv_l(1) @ sel_l(4) @ [backspace],
+    ~expected="⟦f()⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a list literal",
+    ~start="[x]¦",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="⟦[]⟧",
+  ),
+  probe_survives(
+    "Probe survives emptying a constructor pattern",
+    ~start="fun Some(x)¦ -> 1",
+    ~edit=mv_l(1) @ [backspace],
+    ~expected="fun ⟦Some()⟧ -> 1",
+  ),
+  /* The merged `ifthen` or `thenelse` must not take the id of the if-tile,
+   * whose third delimiter is still there: reassembly would crash. */
+  test(
+    ~name="Deleting all between `if` and `then` merges without crashing",
+    ~acts=mk("if x ¦then y else z") @ sel_l(3) @ [backspace],
+    ~goal="if¦then~ y else z",
+  ),
+  test(
+    ~name="Deleting all between `then` and `else` merges without crashing",
+    ~acts=mk("if x then y ¦else z") @ sel_l(3) @ [backspace],
+    ~goal="if x~ then¦else~ z",
+  ),
+];
+
 let fold = Action.Project(SetIndicated(Specific(Fold)));
 
 let has_fold = (z: Zipper.t): bool =>
@@ -7791,4 +7995,5 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.ShardMerge", shard_merge_tests),
 ];

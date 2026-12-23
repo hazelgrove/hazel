@@ -41,6 +41,24 @@ let find_ancestor_with_class:
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let adjust_scroll:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+/** The computed `overflow-<axis>` of an element, axis "X" or "Y". */
+let computed_overflow:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) => string;
+module CodeScroll: {
+  let class_name: string;
+  let containing:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+    option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+  let visible_x:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => (float, float);
+  let scroll_by:
+    (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+  /** Pixels to scroll right (negative: left) to bring the element spanning
+      [el_left, el_right] within [left, right], less a 10% margin each side;
+      zero if it already is. */
+  let reveal_delta:
+    (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
+};
 let caret_in_view: unit => bool;
 let scroll_cursor_into_view_if_needed: unit => unit;
 let main_scroll_top: unit => float;
@@ -61,8 +79,6 @@ let releasePointerCapture:
 let hasPointerCapture:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), int) => bool;
 let set_css_custom_property: (string, string) => unit;
-let update_main_scroll_width: unit => unit;
-let grow_main_scroll_width: unit => bool;
 let play_tone: (~freq: float, ~ms: float) => unit;
 let say: string => unit;
 let sync_at_bottom_class:
@@ -81,8 +97,9 @@ let on_dpr_change: (unit => unit) => unit;
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  let set_param: (string, string) => unit;
   let url_with: list((string, string)) => string;
+  /* `None` removes the param */
+  let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:
   (
