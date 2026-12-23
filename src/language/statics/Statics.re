@@ -3186,6 +3186,21 @@ and upat_to_info_map =
   };
   let unknown = Unknown(is_synswitch ? SynSwitch : Internal) |> Typ.temp;
 
+  /* The constraint of a list's element or tail, given its pattern's info and
+     elaboration at the type refined by its siblings. The elaboration has the
+     labels of that type, but coverage is about the type that is `known`: a label
+     that only a sibling says need not be the value's. */
+  let constraint_of_elab =
+      (~refined, ~known, ~ctx, info: Info.pat, elab, m): Coverage.Constraint.t =>
+    switch (info.constraint_) {
+    | Hole(_) => info.constraint_
+    | _ when Typ.fast_equal(refined, known) => info.constraint_
+    /* fits, and may ask for labels */
+    | _ =>
+      let (info, _, _) = go(~ctx, ~ana=known, elab, m);
+      info.constraint_;
+    };
+
   /* This lifts a pattern into a singleton labeled tuple, as
      autolabel_singleton_tuple does an expression: the value's pattern is
      analyzed once, and the tuple has what the tuple rule would make of it. */
@@ -3383,9 +3398,8 @@ and upat_to_info_map =
       /* First pass: analyze each element with the initial mode, so sibling
          elements can contribute to the refined element type via meet. We
          discard the intermediate info map and only use the synthesized types
-         to compute the refined mode, and the constraints: a label that only
-         a sibling says is not known to be the value's. */
-      let (_, tys_first, cons_first, _, _, _) =
+         to compute the refined mode. */
+      let (_, tys_first, _, _, _, _) =
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
@@ -3404,7 +3418,7 @@ and upat_to_info_map =
         Typ.meet_all(~empty=unknown, ctx, tys_first)
         |> Option.value(~default=mode);
       let refined_modes = List.init(List.length(ps), ~f=_ => refined_mode);
-      let (ctx, tys, _, m, infos, ps_elabs) =
+      let (ctx', tys, _, m, infos, ps_elabs) =
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
@@ -3414,6 +3428,18 @@ and upat_to_info_map =
           refined_modes,
           m,
         );
+      let constraints =
+        List.map2_exn(infos, ps_elabs, ~f=(info, elab) =>
+          constraint_of_elab(
+            ~refined=refined_mode,
+            ~known=mode,
+            ~ctx,
+            info,
+            elab,
+            m,
+          )
+        );
+      let ctx = ctx';
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -3440,7 +3466,7 @@ and upat_to_info_map =
               ? [NoMeet(List, Typ.add_source(ids, tys))] : [],
           ~ctx,
           ~probe_targets,
-          ~constraint_=list_constraint(cons_first),
+          ~constraint_=list_constraint(constraints),
           m,
         );
       | Some(ty) =>
@@ -3451,7 +3477,7 @@ and upat_to_info_map =
           ~marks=[],
           ~ctx,
           ~probe_targets,
-          ~constraint_=list_constraint(cons_first),
+          ~constraint_=list_constraint(constraints),
           m,
         )
       };
@@ -3468,8 +3494,26 @@ and upat_to_info_map =
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. */
       let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
-      let (tl, tl_elab, m) =
-        go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+      let refined_tail = List(refined_inner) |> Typ.fresh;
+      let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=refined_tail, tl, m);
+      let hd_constraint =
+        constraint_of_elab(
+          ~refined=refined_inner,
+          ~known=inner_ty,
+          ~ctx,
+          hd,
+          hd_elab,
+          m,
+        );
+      let tl_constraint =
+        constraint_of_elab(
+          ~refined=refined_tail,
+          ~known=List(inner_ty) |> Typ.temp,
+          ~ctx,
+          tl,
+          tl_elab,
+          m,
+        );
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
@@ -3486,8 +3530,7 @@ and upat_to_info_map =
         ~ctx=tl.ctx,
         ~probe_targets=
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
-        ~constraint_=
-          Coverage.Constraint.cons(hd_first.constraint_, tl.constraint_),
+        ~constraint_=Coverage.Constraint.cons(hd_constraint, tl_constraint),
         m,
       );
     | Wild =>

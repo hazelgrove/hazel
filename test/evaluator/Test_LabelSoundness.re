@@ -1976,6 +1976,40 @@ let arms: Gen.t((list(string), string, string)) = {
   Gen.return(([p1, p2, "_"], written(es), with_unknowns(ty)));
 };
 
+/* The same for lists of two tuples: a rule may say the type of one of them, which
+   says nothing of the other */
+let list_arms: Gen.t((list(string), string, string)) = {
+  let two = entries_of(Gen.return(2));
+  let* es = two;
+  let* es' = two;
+  let element = (~name, es) => {
+    let* p = pattern_near(es);
+    let* ty = type_near(es);
+    pick([
+      String.substr_replace_all(p, ~pattern="p", ~with_=name),
+      Printf.sprintf("(%s : %s)", name, with_unknowns(ty)),
+      "_",
+    ]);
+  };
+  let arm = {
+    let* p = element(~name="p", es);
+    let* q = element(~name="q", es');
+    pick([
+      Printf.sprintf("[%s, %s]", p, q),
+      Printf.sprintf("%s :: %s :: []", p, q),
+      Printf.sprintf("%s :: [%s]", p, q),
+    ]);
+  };
+  let* arms = Gen.list_size(Gen.return(3), arm);
+  let* ty = type_near(es);
+  let* ty = weighted([(3, "?"), (1, with_unknowns(ty))]);
+  Gen.return((
+    arms @ ["_"],
+    Printf.sprintf("[%s, %s]", written(es), written(es')),
+    "[" ++ ty ++ "]",
+  ));
+};
+
 /* The law on random programs, of which at least [enough] have to say
    something: those with marks do not, nor do those whose value the law needs
    finished and is not */
@@ -2229,6 +2263,40 @@ let tests = (
           ),
       arms,
       ((arms, arg, ty)) => coverage(arms, arg, ty),
+    ),
+    law(
+      "Nor does one for a list of tuples",
+      ~count=300,
+      ~enough=60,
+      ~print=
+        ((arms, arg, ty)) =>
+          Printf.sprintf(
+            "%s : %s | %s",
+            arg,
+            ty,
+            String.concat(~sep=" | ", arms),
+          ),
+      list_arms,
+      ((arms, arg, ty)) => coverage(arms, arg, ty),
+    ),
+    /* 2782/F130: the second arm was marked, and ran */
+    holds("What one element is said to be is not known of the next", () =>
+      coverage(
+        [
+          "(x : (a=Int, b=Int)) :: (p, q) :: []",
+          "_ :: (c=p, d=q) :: []",
+          "_",
+        ],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
+    ),
+    holds("Nor where the list is written whole", () =>
+      coverage(
+        ["[x : (a=Int, b=Int), (p, q)]", "[_, (c=p, d=q)]", "_"],
+        "[(a=1, b=2), (c=3, d=4)]",
+        "[?]",
+      )
     ),
     law(
       "A case takes the first rule with the labels of its value",
