@@ -91,16 +91,31 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
+/* What the argument of [d] is cast to where [d], cast to a function of [t], is
+   applied. A constructor holds its argument as it is, so it is also of the type
+   the constructor takes. */
+let argument_type = (d: DHExp.t, t: Typ.t): Typ.t =>
+  switch (DHExp.term_of(d)) {
+  | Constructor(_, Some(Some(ty_con))) =>
+    switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+    | Some(Arrow(ty_in, _)) =>
+      Typ.meet(Ctx.empty, t, ty_in) |> Option.value(~default=t)
+    /* It takes none. */
+    | _ => t
+    }
+  /* Anything else looks at its argument itself. */
+  | _ => t
+  };
+
 /* A function under a cast that stays on it, with the argument and result type it
    is cast to: a builtin, a partial application or a constructor, which have no
    body to put the cast in. The type can be a recursive one that unrolls to a
    function type, as `F` is in `type F = Int -> F`. */
 let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
   switch (DHExp.term_of(d)) {
-  | Asc(d, { term: Arrow(t1, t2), _ }) => Some((d, t1, t2))
   | Asc(d, ty) =>
     switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(t1, t2)) => Some((d, t1, t2))
+    | Some(Arrow(t1, t2)) => Some((d, argument_type(d, t1), t2))
     /* A cast to a type of any other form is no function's. */
     | Some(_)
     | None => None
@@ -340,43 +355,56 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
       let* refinement = refinement(ty_con, t);
-      let refined =
-        switch (refinement) {
-        | Same => None
-        | To(ty) => unroll(ty) |> Option.map(~f=Typ.term_of)
-        };
-      switch (refinement, refined) {
-      | (Same, _) => Some(e)
-      /* A constructor that takes an argument, cast to a function type: the
-         argument is cast where it is applied, so the ascription stays, as one
-         on any other function that is no [Fun] does. */
-      | (To(_), Some(Arrow(_))) => None
-      /* The same under type arguments, which the ascription has to wait for.
-         They are those of the refined type, which has the constructor's where
-         the ascription does not say how many. */
-      | (To(_), Some(Poly(tp, body_ty))) =>
-        let args =
-          List.map(TPat.binders_of(tp), ~f=b =>
-            switch (TPat.tyvar_of_utpat(b)) {
-            | Some(x) => Var(x) |> Typ.temp
-            | None => Unknown(Internal) |> Typ.temp
-            }
-          );
-        let arg =
-          switch (args) {
-          | [arg] => arg
-          | args => TypTuple(args) |> Typ.temp
+      switch (Option.map(unroll(ty_con), ~f=Typ.term_of), refinement) {
+      /* One that takes an argument is a function that does not look at it, so its
+         own type is no cast: whoever calls it by the type [t] may give it what
+         [t] lets through (cast_function). Only if [t] says of the argument all
+         that its own type does, is there nothing to keep. */
+      | (Some(Arrow(ty_in, _)), _) =>
+        let looks_at_argument =
+          switch (Typ.term_of(t_unrolled)) {
+          | Arrow(t_in, _) => Typ.is_more_precise(Ctx.empty, t_in, ty_in)
+          /* The two are consistent, so it is a function type or `?`, above. */
+          | _ => false
           };
-        let body = Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
-        Some(
+        switch (refinement) {
+        | Same when looks_at_argument => Some(e)
+        | Same
+        | To(_) => None
+        };
+      /* The same under type arguments, which the cast has to wait for. They are
+         the constructor's, as the cast may not say how many. */
+      | (Some(Poly(tp, _)), _) =>
+        switch (refinement, Typ.term_of(t_unrolled)) {
+        | (Same, _) when Typ.is_more_precise(Ctx.empty, t, ty_con) =>
+          Some(e)
+        | (_, Poly(tp', body_ty)) =>
+          let+ (tp, body_ty) = binders_for_cast(tp, tp', body_ty);
+          let arg =
+            switch (
+              List.map(TPat.binders_of(tp), ~f=b =>
+                switch (TPat.tyvar_of_utpat(b)) {
+                | Some(x) => Var(x) |> Typ.temp
+                | None => Unknown(Internal) |> Typ.temp
+                }
+              )
+            ) {
+            | [arg] => arg
+            | args => TypTuple(args) |> Typ.temp
+            };
+          let body =
+            Asc(TypAp(e, arg) |> DHExp.fresh, body_ty) |> DHExp.fresh;
           IdTagged.fast_copy(
             DHExp.rep_id(e),
             TypFun(tp, body, None) |> DHExp.fresh,
-          ),
-        );
-      /* A constructor without an argument is a value of the sum: it has the
-         type from here on. */
-      | (To(ty), _) =>
+          );
+        /* As above, it is no other form. */
+        | (Same | To(_), _) => None
+        }
+      /* A constructor without an argument is a value of the sum: it has what the
+         two types say from here on. */
+      | (_, Same) => Some(e)
+      | (_, To(ty)) =>
         let (_, rewrap) = DHExp.unwrap(e);
         Some(Constructor(c, Some(Some(ty))) |> rewrap);
       };
