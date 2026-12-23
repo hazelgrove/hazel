@@ -1225,30 +1225,120 @@ type fault =
   | Raises(string)
   | Other_text(string)
   | Stale_molds
-  | Stale_holes;
+  | Stale_holes
+  | Read_otherwise;
 
 /* What is wrong with a program just edited, whatever it says: broken or not,
-   it has the text it should have, and every tile the mold of its place. */
+   it has the text it should have, a term, and every tile the mold of its
+   place. */
+let fault_of = (text, z): option(fault) => {
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let remolded = molded(seg, Exp);
+  let concave = Nib.Shape.concave();
+  if (!String.equal(print(seg), text)) {
+    Some(Other_text(print(seg)));
+  } else if (!EditingPrelude.equal_segment(seg, remolded)) {
+    Some(Stale_molds);
+  } else if (!
+               EditingPrelude.equal_segment(
+                 holes_first(seg),
+                 holes_first(Segment.regrout((concave, concave), seg)),
+               )) {
+    Some(Stale_holes);
+  } else {
+    let _: MakeTerm.t = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    None;
+  };
+};
+
+let rec tokens_in = (seg: Segment.t): list(string) =>
+  List.concat_map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      List.concat_mapi(t.shards, ~f=(i, shard) =>
+        [
+          List.nth_exn(Tile.label(t), shard),
+          ...Option.value_map(
+               List.nth(t.children, i),
+               ~default=[],
+               ~f=tokens_in,
+             ),
+        ]
+      )
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => []
+    }
+  );
+
+/* Whether the program reads otherwise than its text read whole, where the text
+   had all its delimiters before the edit and has them after it. An edit is not
+   the text typed anew, so it may where:
+   - two tokens came to touch, or one letter was put before a word: they stay
+     two until something is typed at their end;
+   - a delimiter was deleted, or typed or wrapped into: the form's others stay
+     its own, and so do the two of a form that a wrapping comes between;
+   - deleting made a keyword of a longer word: only typing expands one;
+   - an `=` was put before a form's own, or a `>` before that of an `@<`, as
+     when an arrow is taken apart;
+   - a form or a symbol got another place, which would not have read as that
+     there: a `rec` where no type is, the `|` of what is now a `case`. */
+let reads_otherwise = (~before: string, edit, text, z): bool => {
+  let whole = seg => List.is_empty(Segment.incomplete_tiles_deep(seg));
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let read = read_whole(text);
+  let touches = i =>
+    List.exists([i - 1, i], ~f=i =>
+      i >= 0 && i < String.length(before) && !Char.is_whitespace(before.[i])
+    );
+  let has = List.exists(~f=List.mem(tokens_in(read), ~equal=String.equal));
+  let read_by_place = ["|", "=>", "@<", "rec", "poly"];
+  let may =
+    has(read_by_place)
+    || (
+      switch (edit) {
+      | Type(i, _) => touches(i) && !whole(seg)
+      | Cut(_)
+      | Over(_)
+      | Wrap(_) => !whole(seg) || has(["=", "in"])
+      }
+    );
+  whole(read)
+  && whole(read_whole(before))
+  && List.equal(String.equal, tokens_in(seg), tokens_in(read))
+  && FastParse.reads_as_typed(seg)
+  && !may
+  && Option.is_some(difference(text, read, z));
+};
+
+/* After each key, and as the caret leaves the place, which takes what was
+   edited apart and puts it together again. */
 let fault_after = (text, edit): option(fault) =>
-  switch (edited(text, edit)) {
+  switch (
+    {
+      let steps = steps(text, edit);
+      let (last_text, last) = List.last_exn(steps);
+      let left =
+        List.folding_map(
+          List.range(0, 3),
+          ~init=last,
+          ~f=(z, _) => {
+            let z = perform(z, Move(Local(Right, ByToken)));
+            (z, (last_text, z));
+          },
+        );
+      List.find_map(steps @ left, ~f=((now, z)) =>
+        switch (fault_of(now, z)) {
+        | Some(fault) => Some(fault)
+        | None =>
+          reads_otherwise(~before=text, edit, now, z)
+            ? Some(Read_otherwise) : None
+        }
+      );
+    }
+  ) {
   | exception e => Some(Raises(Exn.to_string(e)))
-  | z =>
-    let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-    let remolded = molded(seg, Exp);
-    let concave = Nib.Shape.concave();
-    if (!String.equal(print(seg), text_after(text, edit))) {
-      Some(Other_text(print(seg)));
-    } else if (!EditingPrelude.equal_segment(seg, remolded)) {
-      Some(Stale_molds);
-    } else if (!
-                 EditingPrelude.equal_segment(
-                   holes_first(seg),
-                   holes_first(Segment.regrout((concave, concave), seg)),
-                 )) {
-      Some(Stale_holes);
-    } else {
-      None;
-    };
+  | fault => fault
   };
 
 let show_edit = ((text, edit)): string =>
