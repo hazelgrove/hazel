@@ -46,6 +46,7 @@ let update_reuse_map_after_effects =
           );
         | RecordTest(_)
         | RecordStackFrame(_)
+        | RecordPartialCall(_)
         | RecordTheorem(_)
         | RecordPrint(_) => reuse_map
         },

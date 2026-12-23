@@ -88,8 +88,9 @@ let fold_step = (acc: fold, ev: event): fold =>
     /* Attach to the open span this enter belongs to: same id, same
      * call-stack instance. Unique if present (delegation law), and
      * usually at or near the head (the entered ap's own span), so stop
-     * at the first match and share the tail. A later enter for the same
-     * span overwrites (matching the old most-recent lookup semantics). */
+     * at the first match and share the tail. A second enter for the same
+     * span is the function that a partial application calls: the argument
+     * stays the one written at the call. */
     let rec attach = (opens: list(open_span)) =>
       switch (opens) {
       | [] => []
@@ -99,7 +100,8 @@ let fold_step = (acc: fold, ev: event): fold =>
             && CallStack.equal(o.stack, stack) => [
           {
             ...o,
-            app: Some((arg, frame)),
+            app:
+              Some((Option.value_map(o.app, ~default=arg, ~f=fst), frame)),
           },
           ...rest,
         ]

@@ -161,7 +161,6 @@ let provenance_of_kind: step_kind => provenance =
   | UpdateTest
   | TypFunAp
   | FunAp
-  | DeferredAp
   | BuiltinAp(_)
   | UnOp(_)
   | BinOp(_)
@@ -183,6 +182,7 @@ let provenance_of_kind: step_kind => provenance =
   | MarkIncomparable
   | RecordTheorem
   | RemoveParens => Administrative({ may_delegate: false })
+  | DeferredAp
   | Ascription
   | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
@@ -861,8 +861,10 @@ module Transition = (EV: EV_MODE) => {
             go(d4s, args);
           };
           Step({
+            /* The same call, now with all its arguments, so it keeps its id;
+               its frame is the one that applying the function records. */
             expr:
-              ap(
+              Ap(
                 Forward,
                 d3,
                 switch (new_args) {
@@ -870,10 +872,11 @@ module Transition = (EV: EV_MODE) => {
                 | [d] => d
                 | _ => tuple(new_args)
                 },
-              ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
+              )
+              |> rewrap,
+            side_effects: [
+              RecordPartialCall(fn_name, Some(d2'), fn_def_id),
+            ],
             kind: DeferredAp,
             is_value: false,
           });

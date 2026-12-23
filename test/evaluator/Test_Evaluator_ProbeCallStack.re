@@ -482,6 +482,54 @@ in apply(add(_, 10), 5)|},
     },
   ),
   test_case(
+    "A partial application's call is one frame, with the argument given there",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let add = fun (a, b) -> ^^probe(a + b) in
+let p = add(10, _) in
+^^probe(p(5))|},
+        );
+      let in_call =
+        List.filter(samples, ~f=(s: Sample.t) =>
+          !List.is_empty(s.call_stack)
+        );
+      let call =
+        List.find_exn(samples, ~f=(s: Sample.t) =>
+          List.is_empty(s.call_stack)
+        );
+      check(
+        list(int),
+        "one frame around a + b",
+        [1],
+        List.map(in_call, ~f=(s: Sample.t) => List.length(s.call_stack)),
+      );
+      check(
+        list(bool),
+        "of the call p(5)",
+        [true],
+        List.map(in_call, ~f=(s: Sample.t) =>
+          CallStack.equal(
+            s.call_stack,
+            CallStack.extend(~callee=call.frame, call.syntax_id, []),
+          )
+        ),
+      );
+      check(
+        option(string),
+        "its argument",
+        Some("5"),
+        switch (call.args) {
+        | Some(Val(arg)) =>
+          Some(Test_Evaluator_Probes.format_sample_value(arg))
+        | Some(Opaque)
+        | None => None
+        },
+      );
+    },
+  ),
+  test_case(
     "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
     `Quick,
     () => {

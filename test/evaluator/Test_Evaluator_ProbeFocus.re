@@ -3401,5 +3401,20 @@ classify(5)|},
         );
       },
     ),
+    test_case(
+      "The lines of a partially applied function show its call",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let add(x, y) =\n  let s = x + y in\n  s\nin\nlet p = add(10, _) in\np(5)",
+          );
+        let body = [(0, "(10, 5)"), (1, "15"), (2, "15"), (5, "15")];
+        Live.shows(Live.act(Project(SampleFocus(Reset)), t), body);
+        let t = Live.click(5, 0, t);
+        Live.shows(t, body);
+        Live.shows(Live.press_p(t), List.take(body, 3));
+      },
+    ),
   ],
 );
