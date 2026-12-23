@@ -42,6 +42,8 @@ let get_all_items:
   ) =>
   list(Util.Menu.item(command));
 
+/* The DOM id of the menu. */
+let element_id: string;
 let view:
   (
     ~inject: command => Ui_effect.t(unit),

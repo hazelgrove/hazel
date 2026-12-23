@@ -17,45 +17,31 @@ open Poly;
  * `ContextMenu.Model.{t, action, Open, Close, Toggle}` keep working. */
 module Model = Menu;
 
-/* Menu dimensions for viewport calculations */
-let menu_height_estimate = 260.0; /* px */
-let menu_width_estimate = 180.0; /* px - based on min-width: 160px + padding */
-
-/* CSS class for the editor menu's open direction. The column menu has its
- * own `cm-*` class scheme keyed to th-anchored transforms, so this mapping
- * stays local to the editor menu. */
-let direction_class = (dir: Menu.open_direction): string =>
-  switch (dir) {
-  | { vertical: `Down, horizontal: `Right } => "open-down-right"
-  | { vertical: `Down, horizontal: `Left } => "open-down-left"
-  | { vertical: `Up, horizontal: `Right } => "open-up-right"
-  | { vertical: `Up, horizontal: `Left } => "open-up-left"
-  };
-
-let caret_menu_gap = 0.0;
-
-let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
+let caret_line_height = (font_metrics: FontMetrics.t): float => {
   let row_height = font_metrics.row_height;
   let shadow = ShardDec.shadow_dy *. row_height;
   row_height +. shadow;
 };
 
-let pos_style =
-    (
-      point: Point.t,
-      font_metrics: FontMetrics.t,
-      direction: Menu.open_direction,
-    )
-    : string => {
+/* The menu hangs from the caret's line, below it or, where there is no room,
+ * above it. In pixels from the code container's origin. It is position: fixed
+ * (see FloatingElement): it usually extends past the code's top or bottom edge,
+ * where the box a cell's code scrolls in (cell.css) would clip it. */
+let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
-  let caret_top = Float.of_int(point.row) *. font_metrics.row_height;
-  let caret_bottom = caret_top +. caret_bottom_offset(font_metrics);
-  let top =
-    switch (direction.vertical) {
-    | `Down => caret_bottom +. caret_menu_gap
-    | `Up => caret_top -. caret_menu_gap
-    };
-  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  let top = Float.of_int(point.row) *. font_metrics.row_height;
+  let line_height = caret_line_height(font_metrics);
+  [
+    Attr.create("data-float-anchor-class", "code-container"),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-height", Float.to_string(line_height)),
+    Attr.create("data-float-local-left", Float.to_string(left)),
+    Attr.create("data-float-flip", "true"),
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
 };
 
 /* ============================================================
@@ -549,44 +535,8 @@ module WithContext = {
  * View
  * ============================================================ */
 
-/* Pick a direction by treating the caret as a zero-size anchor at
- * (caret_left, caret_bottom) in viewport coordinates, then routing
- * through the shared `Menu.{space_from, direction_of}` helpers. */
-let get_direction =
-    (point: Point.t, font_metrics: FontMetrics.t): Menu.open_direction => {
-  let container_opt =
-    try(Some(JsUtil.get_elem_by_selector(".code-container"))) {
-    | _ => None
-    };
-  switch (container_opt) {
-  | None => {
-      vertical: `Down,
-      horizontal: `Right,
-    }
-  | Some(container) =>
-    let rect = container##getBoundingClientRect;
-    let caret_left =
-      Js_of_ocaml.Js.to_float(rect##.left)
-      +. Float.of_int(point.col)
-      *. font_metrics.col_width;
-    let caret_top =
-      Js_of_ocaml.Js.to_float(rect##.top)
-      +. Float.of_int(point.row + 1)
-      *. font_metrics.row_height;
-    let space =
-      Menu.space_from(
-        ~anchor_top=caret_top,
-        ~anchor_bot=caret_top,
-        ~anchor_left=caret_left,
-        ~anchor_right=caret_left,
-      );
-    Menu.direction_of(
-      ~menu_height=menu_height_estimate,
-      ~menu_width=menu_width_estimate,
-      space,
-    );
-  };
-};
+/* The selected cell draws the menu, and no other. */
+let element_id = "editor-context-menu";
 
 let view =
     (
@@ -614,14 +564,11 @@ let view =
   if (List.is_empty(menu_items)) {
     div([]);
   } else {
-    let direction = get_direction(caret_point, font_metrics);
-    let dir_class = direction_class(direction);
-    let style = pos_style(caret_point, font_metrics, direction);
-
     div(
       ~attrs=[
-        Attr.classes(["context-menu", "nut-menu", dir_class]),
-        Attr.create("style", style),
+        Attr.id(element_id),
+        Attr.classes(["context-menu", "nut-menu", "floating-fixed"]),
+        ...pos_attrs(caret_point, font_metrics),
       ],
       [div_c("group", [div_c("contents", menu_items)])],
     );
