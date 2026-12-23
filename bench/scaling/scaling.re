@@ -117,11 +117,6 @@ let known: list(exception_) = {
         "nested parens",
       ],
     ),
-    /* Skel.push_shunted pops a whole chain of commas (or of a sum's `+`s)
-       off the stack, and puts it back, for each one it adds. */
-    hold(2., MakeTerm, ["list", "tuple", "sum type"]),
-    hold(2., Syntax, ["list", "tuple", "sum type"]),
-    hold(2., Edit, ["list", "tuple", "sum type"]),
     /* Statics' reuse_probe repairs the ctx of every info inside a
        definition, at each level of nesting. What is left of #2603. */
     hold(2., Statics, ["nested functions"]),
