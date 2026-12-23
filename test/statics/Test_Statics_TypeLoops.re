@@ -234,9 +234,35 @@ let module_chain =
        "module M = { type Fst(a, b) = a; type F0(a) = [a]%s } in let x : M.F12(Int) = [1] in x",
      );
 
+/* A type function that gives itself, so that it takes arguments without end. */
+let endless = [
+  "type T = abs a -> T in let x : T(Int) = ? in x",
+  "type T(a) = abs b -> T(a) in let x : T(Int)(Bool) = ? in x",
+  "type T = abs a -> abs b -> T(b) in let x : T(Int)(Bool)(Int) = ? in x",
+  "module M = { type T = abs a -> T } in let x : M.T(Int) = ? in x",
+  "type T = abs a -> T in let x : T(Int) = ? in let y : T(Bool) = x in y",
+];
+
 let tests = (
   "Statics.TypeLoops",
   [
+    Alcotest.test_case(
+      "a type function that gives itself is compared in finite time",
+      `Quick,
+      () =>
+      List.iter(
+        endless,
+        ~f=src => {
+          let (ctx, ty) = annotation(src);
+          Alcotest.check(
+            Alcotest.bool,
+            src,
+            false,
+            Typ.is_consistent(ctx, ty, Atom(Int) |> Typ.temp),
+          );
+        },
+      )
+    ),
     /* Deciding each family twice would double the work at every one. */
     Alcotest.test_case(
       "a chain of families is decided in one pass", `Quick, () =>

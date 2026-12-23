@@ -323,10 +323,11 @@ let map_m2 = (f, xs, ys, m: Map.t) =>
 let syn = Unknown(SynSwitch) |> Typ.temp;
 
 /* Type after hole fixing: best type consistent with analysis expectation and
-   statics synthetic type (Typ.meet). On meet failure, prefer syn under
-   synthesis and ana under analysis. */
-let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
-  switch (Typ.meet(ctx, ana, elab_syn_ty)) {
+   statics synthetic type ([met], their Typ.meet). On meet failure, prefer syn
+   under synthesis and ana under analysis. */
+let settled_typ =
+    (~met: option(Typ.t), ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
+  switch (met) {
   | Some(ty) => ty
   | None =>
     if (Typ.is_syn_plus(ana)) {
@@ -335,6 +336,9 @@ let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
       ana;
     }
   };
+
+let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
+  settled_typ(~met=Typ.meet(ctx, ana, elab_syn_ty), ana, elab_syn_ty);
 
 /* Whether two callees of type applications are the same type function, though
    possibly at other arguments: `Result(String)` and `Result(Int)` are. */
@@ -796,12 +800,12 @@ let should_emit_nomeet_mark =
 };
 
 let syn_ana_ok_common =
-    (ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
+    (~met: option(Typ.t), ty_ana: Typ.t, syn_ty: Typ.t): Message.ok_common => {
   let ana = ana_skip_explicit_nonlabel(ty_ana);
   if (Typ.is_syn_switch(ana)) {
     Message.Syn(syn_ty);
   } else {
-    switch (Typ.meet(ctx, ana, syn_ty)) {
+    switch (met) {
     | None =>
       Message.Ana(
         Message.Inconsistent({
@@ -822,26 +826,19 @@ let syn_ana_ok_common =
 };
 
 let expectation_mismatch_mark =
-    (~written_size=?, ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t)
-    : option(Mark.t) => {
-  let ana' = ana_skip_explicit_nonlabel(ana);
-  let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
-  if (Typ.is_syn_switch(ana')) {
-    None;
-  } else {
-    switch (Typ.meet(ctx, ana', syn')) {
-    | Some(_) => None
-    | None =>
-      Some(
-        Mark.ExpectationMismatch({
-          ana: ana',
-          syn: syn',
-          written_size,
-        }),
-      )
-    };
+    (~written_size=?, ~met: option(Typ.t), ana: Typ.t, elab_syn_ty: Typ.t)
+    : option(Mark.t) =>
+  switch (met) {
+  | Some(_) => None
+  | None =>
+    Some(
+      Mark.ExpectationMismatch({
+        ana: ana_skip_explicit_nonlabel(ana),
+        syn: ana_skip_explicit_nonlabel(elab_syn_ty),
+        written_size,
+      }),
+    )
   };
-};
 
 /* The smallest part of the written type `ann` that holds everything in it
    that does not fit `ana`, with the part of ana it was expected to be. Steps

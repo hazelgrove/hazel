@@ -586,6 +586,11 @@ let is_more_precise: (Ctx.t, t, t) => bool;
    to unfold. */
 let unfold_recursive: (Ctx.t, t) => option(t);
 
+/* Whether [ty] is certain, by its form alone, to be its own weak head normal
+   form and not recursive, so that there is nothing to unfold. False for a
+   tuple, which can have duplicate labels to remove. */
+let is_own_head: t => bool;
+
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;

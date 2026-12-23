@@ -62,7 +62,7 @@ and print_sum = entries =>
   )
   |> String.concat(~sep=" ");
 
-let source = ({ defs, left, right }) =>
+let print_defs = defs =>
   List.mapi(defs, ~f=(i, { arity, body }) =>
     Printf.sprintf(
       "type T%d%s = %s in ",
@@ -76,15 +76,14 @@ let source = ({ defs, left, right }) =>
       },
     )
   )
-  |> String.concat
-  |> (
-    defs =>
-      Printf.sprintf(
-        "%slet x : (%s, %s) = ? in 0",
-        defs,
-        print(left),
-        print(right),
-      )
+  |> String.concat;
+
+let source = ({ defs, left, right }) =>
+  Printf.sprintf(
+    "%slet x : (%s, %s) = ? in 0",
+    print_defs(defs),
+    print(left),
+    print(right),
   );
 
 /* The reference. */
@@ -407,6 +406,84 @@ let two_definitions = (~changes, rs): case => {
   };
 };
 
+/* [ty] with `?` for some of its parts. */
+let rec with_holes = (ty: typ, rs): typ => {
+  let go = ty => with_holes(ty, rs);
+  switch (ty) {
+  | _ when below(5, rs) == 0 => Hole
+  | Int
+  | Bool
+  | Hole
+  | Param(_) => ty
+  | List(ty) => List(go(ty))
+  | Arrow(t1, t2) => Arrow(go(t1), go(t2))
+  | Tuple(tys) => Tuple(List.map(tys, ~f=go))
+  | Sum(entries) =>
+    Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=go))))
+  | Use(i, args) => Use(i, List.map(args, ~f=go))
+  };
+};
+
+/* Two type functions that are one but for `?`, which either can have where the
+   other uses a parameter or hands it on, at arguments that are alike but for
+   `?` and sometimes not alike. What each of the two says of a place is then not
+   what the other says, at one depth and not at another. */
+let two_with_holes = (rs): case => {
+  let defs = definitions(rs);
+  let n = List.length(defs);
+  let shared = n - 1;
+  let last = List.nth_exn(defs, shared);
+  let one = name => {
+    ...last,
+    body: {
+      let holes = ty => with_holes(ty, rs);
+      let rec renamed = ty =>
+        switch (ty) {
+        | Use(i, args) =>
+          Use(i == shared ? name : i, List.map(args, ~f=renamed))
+        | Int
+        | Bool
+        | Hole
+        | Param(_) => ty
+        | List(ty) => List(renamed(ty))
+        | Arrow(t1, t2) => Arrow(renamed(t1), renamed(t2))
+        | Tuple(tys) => Tuple(List.map(tys, ~f=renamed))
+        | Sum(entries) =>
+          Sum(
+            List.map(entries, ~f=((c, ty)) =>
+              (c, Option.map(ty, ~f=renamed))
+            ),
+          )
+        };
+      /* The definition itself stays a type former. */
+      switch (renamed(last.body)) {
+      | Sum(entries) =>
+        Sum(
+          List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f=holes))),
+        )
+      | Tuple(tys) => Tuple(List.map(tys, ~f=holes))
+      | List(ty) => List(holes(ty))
+      | ty => ty
+      };
+    },
+  };
+  let args =
+    List.init(last.arity, ~f=_ => closed(List.take(defs, shared), rs));
+  let at = args =>
+    List.map(args, ~f=ty =>
+      switch (below(4, rs)) {
+      | 0 => Hole
+      | 1 => with_holes(ty, rs)
+      | _ => ty
+      }
+    );
+  {
+    defs: List.take(defs, shared) @ [one(shared), one(shared + 1)],
+    left: Use(shared, at(args)),
+    right: Use(shared + 1, at(args)),
+  };
+};
+
 let show_case = c =>
   Printf.sprintf(
     "%s\nreference: %s",
@@ -572,6 +649,67 @@ let large = (name, left, right, expected) =>
     },
   );
 
+/* `Q` with an Int in it, or with a Bool, and a type function `H` that holds it.
+   `H`'s argument does not matter. Meeting the two `H` by their definitions
+   first, statics meets `Q` while it assumes that `U` does, and rejects `U` after
+   that. The answer about `Q` reaches the assumption about `U` only through that
+   about `W`, and is asked for again when the `H` are unrolled. The types are
+   made here, as those of a program have other names in the two places. */
+let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => {
+  let name = TyVar.of_written;
+  let binder = (x): TPat.t => Var(name(x)) |> TPat.temp;
+  let var = (x): Typ.t => Var(name(x)) |> Typ.temp;
+  let recursive = (x, body): Typ.t => Rec(binder(x), body) |> Typ.temp;
+  let abs = (body): Typ.t => TypAbs(binder("a"), body) |> Typ.temp;
+  let apply = (fn, arg): Typ.t => TypParamAp(fn, arg) |> Typ.temp;
+  let int: Typ.t = Atom(Int) |> Typ.temp;
+  let sum = (entries): Typ.t =>
+    Sum(
+      List.map(entries, ~f=((c, ty)) =>
+        ConstructorMap.Variant(c, ConstructorMap.empty_variant_ann, ty)
+      ),
+    )
+    |> Typ.temp;
+  let put = (ty, x, body) => Typ.subst(ty, binder(x), body);
+  let q =
+    recursive(
+      "Q",
+      sum([("Qa", Some(var("Z"))), ("Qb", Some(var("W")))]),
+    );
+  let w =
+    recursive("W", sum([("Wa", Some(q)), ("Wb", Some(var("U")))]));
+  let g =
+    recursive(
+      "G",
+      abs(
+        sum([
+          ("G0", None),
+          ("Ga", Some(apply(var("G"), w))),
+          ("Gb", Some(apply(var("G"), leaf))),
+        ]),
+      ),
+    );
+  let z = recursive("Z", sum([("Za", Some(apply(g, int)))]));
+  let u = recursive("U", sum([("Ua", Some(z)), ("Ub", Some(leaf))]));
+  let z = put(u, "U", z);
+  let w = put(u, "U", put(z, "Z", w));
+  let q = put(w, "W", put(z, "Z", q));
+  /* So many entries that the pairs after them are kept. */
+  let many: Typ.t = Prod(List.init(200, ~f=_ => filler)) |> Typ.temp;
+  let h =
+    recursive(
+      "H",
+      abs(
+        sum([
+          ("H0", Some(many)),
+          ("Ha", Some(apply(var("H"), u))),
+          ("Hb", Some(q)),
+        ]),
+      ),
+    );
+  (q, apply(h, int));
+};
+
 let tests = (
   "Statics.TypeEquality",
   [
@@ -607,6 +745,20 @@ let tests = (
     compared(
       "an argument handed to one that uses it",
       "type L(a) = + N + C(a, L(a)) in type T(a) = + E + C(L(a), T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      false,
+    ),
+    compared(
+      "an argument whose entry another takes the place of",
+      "type T(a) = + N(((x=a) ... (x=Int)).x) + C((x=a, x=Int, y=Int)) + D((x=a) ... (x=Bool)) + E(T(a)) in",
+      "T(Int)",
+      "T(Bool)",
+      true,
+    ),
+    compared(
+      "an argument beside such an entry",
+      "type T(a) = + N(((x=a, y=a) ... (x=Int)).y) + E(T(a)) in",
       "T(Int)",
       "T(Bool)",
       false,
@@ -714,6 +866,72 @@ let tests = (
         );
       },
     ),
+    /* Both have `?` one step down, so nothing is known there: not the argument
+       that one of them is given here, and that the other hands on. */
+    test_case("the meet says no more than the two", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type A(a) = + N + C(a, A(?)) in type B(a) = + N + C(?, B(a)) in",
+            "A(Int)",
+            "B(Bool)",
+          ),
+          (
+            "type A(a, b) = + N + C(a, A(?, b)) in type B(a, b) = + N + C(?, B(b, ?)) in",
+            "A(Int, Int)",
+            "B(Bool, Int)",
+          ),
+          (
+            "type A(a) = + N + C(a, a) + D(?) in type B(a) = + N + C(a, ?) + D(B(a)) in",
+            "A(?)",
+            "B(Int)",
+          ),
+        ],
+        ~f=((defs, left, right)) => {
+          let (ctx, left, right) =
+            pair_of(
+              Printf.sprintf(
+                "%s let x : (%s, %s) = ? in 0",
+                defs,
+                left,
+                right,
+              ),
+            );
+          let met = (l, r) =>
+            Option.exists(
+              Typ.meet(ctx, l, r),
+              ~f=is_meet(ctx, left, right),
+            );
+          check(bool, defs, true, met(left, right));
+          check(bool, "swapped", true, met(right, left));
+        },
+      )
+    ),
+    /* One large argument is one object, and does not grow by changing places.
+       Without names, as in a running program or a module, too. */
+    test_case(
+      "large arguments that change places",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            String.substr_replace_all(
+              record("T", "Int") ++ "; ",
+              ~pattern="; ",
+              ~with_=" in ",
+            )
+            ++ "type A(a, b) = + N + C(a, A(b, a)) in type B(a, b) = + N + C(a, (+ N + C(b, B(a, b)))) in let x : (A(T6, Bool), B(T6, Bool)) = ? in 0",
+          );
+        let normal = Typ.normalize(ctx);
+        check(bool, "by name", true, Typ.is_consistent(ctx, left, right));
+        check(
+          bool,
+          "written out",
+          true,
+          Typ.is_consistent(ctx, normal(left), normal(right)),
+        );
+      },
+    ),
     /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
@@ -722,10 +940,37 @@ let tests = (
       "Q(Int)",
       false,
     ),
+    test_case(
+      "an answer that rests on a pair found to differ later",
+      `Quick,
+      () => {
+        let (q1, h1) =
+          resting_on_a_failed_pair(
+            ~filler=Atom(Int) |> Typ.temp,
+            Atom(Int) |> Typ.temp,
+          );
+        let (q2, h2) =
+          resting_on_a_failed_pair(
+            ~filler=Unknown(Internal) |> Typ.temp,
+            Atom(Bool) |> Typ.temp,
+          );
+        let meet = Typ.is_consistent(Ctx.empty);
+        check(bool, "Q", false, meet(q1, q2));
+        check(bool, "H, which holds Q", false, meet(h1, h2));
+        check(bool, "swapped", false, meet(h2, h1));
+      },
+    ),
     agrees("one type written twice", two_definitions(~changes=false)),
     agrees(
       "one type written twice, and changed",
       two_definitions(~changes=true),
+    ),
+    agrees("two definitions with holes", two_with_holes),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=2000,
+      "two definitions with holes, more",
+      two_with_holes,
     ),
     agrees(
       ~speed_level=`Slow,
