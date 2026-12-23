@@ -1788,10 +1788,12 @@ and uexp_to_info_map =
           };
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
+        let elab_ty = embedded_typ(ctx, ctor_ty);
         add(
           ~elab_term=
-            Constructor(ctr, Some(Some(embedded_typ(ctx, ctor_ty))))
-            |> rewrap,
+            Constructor(ctr, Some(Some(elab_ty)))
+            |> rewrap
+            |> as_function(_, elab_ty),
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
           ~marks=marks_res,
@@ -1890,6 +1892,8 @@ and uexp_to_info_map =
           | None => Arrow(syn, syn) |> Typ.temp
           };
         let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+        let applied_ctr = applied_constructor(fn_elab);
+        let fn_elab = Option.value(applied_ctr, ~default=fn_elab);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -1912,6 +1916,12 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
+          /* A constructor keeps its argument as it comes, where a function
+             casts it by its parameter. */
+          let arg_elab =
+            Option.is_some(applied_ctr)
+              ? ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in))
+              : arg_elab;
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =

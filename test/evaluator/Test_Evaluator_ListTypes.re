@@ -90,8 +90,9 @@ let rec exp = (~size: int, ty: ty, rs): string => {
       );
     | 1 =>
       f(
-        "(type S = + Box(%s) in let x : ? = Box(%s) in type S = + Box(%s) in case x | Box(y) => y | _ => %s end)",
+        "(type S = + Box(%s) in let x : ? = %s(%s) in type S = + Box(%s) in case x | Box(y) => y | _ => %s end)",
         print_ty(less(ty, rs)),
+        below(2, rs) == 0 ? "Box" : "(Box : ?)",
         hidden(ty),
         print_ty(ty),
         sub(ty),
@@ -205,6 +206,15 @@ let keeps_type = (src: string): bool => {
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
   | [] =>
+    switch (Test_ElabTypes.missing_casts(info_map, elab)) {
+    | [] => ()
+    | [_, ..._] as missing =>
+      QCheck.Test.fail_reportf(
+        "a cast is missing: %s\n%s",
+        src,
+        String.concat(~sep="\n", missing),
+      )
+    };
     let ty = Test_Evaluator_Prelude.elaborated_type(info_map, uexp);
     let value = Test_Evaluator_Prelude.evaluate(elab);
     let (value_map, _) = StandaloneProgram.statics_and_elab(value);
@@ -389,6 +399,30 @@ type S2 = + Box(Int) in case x | Box(y) => [y] | _ => [] end|},
     one(
       {|type F = + F((?, [?]) -> [?]) in
 case F(fun (x, xs) -> x :: xs) | F(g) => g("a", [1]) end|},
+    ),
+    one(
+      {|type S = + Box(Int) in
+let xs = (let Box(y) = Box("a" : ?) in [y]) in xs : [Int]|},
+    ),
+    one(
+      {|type S = + Box(Int) in
+let xs = (let Box(y) = Box("a" : ?) in [y]) in (fun (zs : [Int]) -> zs)(xs)|},
+    ),
+    one({|type S = + Box([Int]) in case Box([] : [?]) | Box(ys) => ys end|}),
+    one(
+      {|type S = + Box([Int]) in case Box(["a"] : [?]) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in let b = Box in
+case b([] : [?]) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in let b : ? = Box in
+case (b(["a"]) : S) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in
+case map([[]] : [?], Box) | Box(ys) :: _ => ys | _ => [] end|},
     ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),

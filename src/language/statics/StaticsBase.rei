@@ -53,6 +53,8 @@ let prepend_pat_mark:
 let embedded_typ: (Ctx.t, Typ.t) => Typ.t;
 let elab_typ: (Ctx.t, Typ.t) => Typ.t;
 let ascribe: (Ctx.t, Exp.t, Typ.t, option(Typ.t)) => Exp.t;
+let as_function: (Exp.t, Typ.t) => Exp.t;
+let applied_constructor: Exp.t => option(Exp.t);
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let cast_pat_unless_equal: (Ctx.t, Pat.t, Typ.t, Typ.t) => Pat.t;

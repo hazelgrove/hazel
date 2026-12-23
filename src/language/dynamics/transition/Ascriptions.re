@@ -444,6 +444,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Some(None)
       | None => None
       };
+    /* One that takes an argument stays under its cast, which casts it. */
+    | (Constructor(_), Arrow(_)) => None
     | (Constructor(_, Some(Some(ty_con))), _)
         when consistent_by_hash(ty_con, t) =>
       Some(e)

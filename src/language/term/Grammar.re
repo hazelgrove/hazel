@@ -45,9 +45,12 @@ and exp_term('a) =
      that the steps for Cons and ListConcat only have to keep what their
      operands carry. A cast to `[t]` leaves `t`, whatever the list carried
      (Ascriptions). So wherever a value is given a type that it may not have
-     come with, it is cast to it. These are the places:
+     come with, it is cast to it. The tests check every elaboration for that
+     (Test_ElabTypes). These are the places:
      - the elements of a literal, the operands of Cons and ListConcat, and
        branches (Statics, by StaticsBase.ascribe);
+     - the argument of a constructor (Statics, by StaticsBase.ascribe where it
+       is applied by name, and else by StaticsBase.as_function);
      - what the parts of a pattern match, and a function's parameter
        (Statics, by StaticsBase.cast_pat_unless_equal). What a pattern matches
        as a whole has the type of the definition or scrutinee;

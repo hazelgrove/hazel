@@ -1060,6 +1060,35 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   };
 };
 
+/* A constructor `d` of type `ty`, as a value. One that takes an argument keeps
+   it as it comes, so where it may be applied as any function is, it is under
+   a cast to its own type, which casts the argument. That cast is not one to
+   what is expected of `d`, which an ascription around `d` would repeat, so
+   its id has a salt of its own. */
+let as_function = (d: Exp.t, ty: Typ.t): Exp.t =>
+  switch (Typ.term_of(ty)) {
+  | Arrow(_) =>
+    IdTagged.derived(
+      ~salt="elab-constructor",
+      Exp.rep_id(d),
+      Asc(d, Typ.all_ids_temp(ty)): Exp.term,
+    )
+  /* A constant. */
+  | _ => d
+  };
+
+/* The constructor that `d`, the elaboration of what is applied, is. Its
+   argument is cast where it is applied, so it needs no cast itself. */
+let applied_constructor = (d: Exp.t): option(Exp.t) =>
+  switch (d.term) {
+  | Constructor(_) => Some(d)
+  | Asc({ term: Constructor(_, Some(Some(own))), _ } as ctr, ty)
+      when Typ.fast_equal(own, ty) =>
+    Some(ctr)
+  /* A function, or a constructor cast to another type. */
+  | _ => None
+  };
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is
