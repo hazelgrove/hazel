@@ -4011,9 +4011,10 @@ let test_missing_sub_module_message =
 
 let test_sig_items_carry_their_members =
   Alcotest.test_case(
-    "A signature item's info carries the member it declares, closed, naming an earlier type member by its leaf",
+    "A signature item's info carries the member it declares, which names an earlier type member as the program does",
     `Quick,
     () => {
+      let shown = (ctx, ty) => Haz3lcore.ErrorPrint.Print.typ(~ctx, ty);
       let members =
         Language.Id.Map.to_alist(
           statics(
@@ -4024,30 +4025,19 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({ member: Some(TypeManifest(name, ty)), _ }) =>
-               Some(("type " ++ name, ty))
-             | InfoSig({ member: Some(Val(name, ty)), _ }) =>
-               Some(("let " ++ name, ty))
+             | InfoSig({ member: Some(TypeManifest(name, ty)), ctx, _ }) =>
+               Some(("type " ++ name, shown(ctx, ty)))
+             | InfoSig({ member: Some(Val(name, ty)), ctx, _ }) =>
+               Some(("let " ++ name, shown(ctx, ty)))
              | _ => None
              }
            )
         |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
              String.compare(a, b)
            );
-      Alcotest.(check(list(pair(string, testable_typ))))(
+      Alcotest.(check(list(pair(string, string))))(
         "members",
-        [
-          (
-            "let x",
-            Language.Typ.temp(
-              TypeMember({
-                up: 0,
-                path: ["T"],
-              }),
-            ),
-          ),
-          ("type T", int()),
-        ],
+        [("let x", "T"), ("type T", "Int")],
         members,
       );
     },

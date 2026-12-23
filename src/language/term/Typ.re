@@ -691,7 +691,7 @@ let free_vars = vars_free_in(~in_name=None);
 let mentioned_vars = vars_free_in(~in_name=Some(({ args, _ }) => args));
 
 let shown_vars =
-  vars_free_in(~in_name=Some(({ name, args }) => [name, ...args]));
+  vars_free_in(~in_name=Some(({ name, args, _ }) => [name, ...args]));
 
 /* [ty], called [names] first of all, and then what it was called already. */
 let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
@@ -699,6 +699,94 @@ let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   | [] => ty
   | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
   };
+
+/* What [ty] was written by before it was written out: an application of a type
+   with names is that of each name. */
+let rec earlier_names = (ty: t): list(IdTagged.IdTag.called) =>
+  IdTagged.called(ty)
+  @ (
+    switch (term_of(ty)) {
+    | TypParamAp(fn, arg) when List.is_empty(IdTagged.called(ty)) =>
+      List.map(earlier_names(fn), ~f=({ args, _ } as called) =>
+        {
+          ...called,
+          args: args @ [arg],
+        }
+      )
+    /* No other form is made of what a name stands for in part. */
+    | _ => []
+    }
+  );
+
+/* The names it was written by that a signature hides. */
+let hidden_names = (ty: t): list(IdTagged.IdTag.called) =>
+  List.filter(earlier_names(ty), ~f=({ of_, _ }) =>
+    switch (of_) {
+    | Hidden
+    | PartOfHidden => true
+    | Known => false
+    }
+  );
+
+let hidden_as = (name: t, def: t): t => {
+  let def = strip_wrappers(def);
+  also_called(
+    [
+      {
+        name,
+        args: [],
+        of_: Hidden,
+      },
+    ],
+    def,
+  );
+};
+
+let as_hidden_as = (~from: t, ty: t): t =>
+  IdTagged.is_called_hidden(ty) ? ty : also_called(hidden_names(from), ty);
+
+/* [ty], a head normal form, with its parts marked if it is hidden. */
+let with_hidden_parts: t => t = {
+  let table = TypHash.table();
+  let marked = (whole: IdTagged.IdTag.called) =>
+    map_term(~f_typ=(continue, part) =>
+      switch (term_of(part)) {
+      /* Its label is no type. */
+      | TupLabel(_) => continue(part)
+      | Label(_)
+      | ExplicitNonlabel => part
+      /* Any other part of the type is a type. */
+      | _ =>
+        IdTagged.is_called_hidden(part)
+          ? part
+          : also_called(
+              [
+                {
+                  ...whole,
+                  of_: PartOfHidden,
+                },
+              ],
+              part,
+            )
+      }
+    );
+  ty =>
+    switch (hidden_names(ty), term_of(ty)) {
+    /* What a recursive type or a type function has in it is the type again,
+       unfolded or applied. */
+    | ([], _)
+    | (_, Rec(_) | TypAbs(_)) => ty
+    | ([whole, ..._], _) =>
+      TypHash.find_or_add(table, ty, () =>
+        map_term(
+          ~f_typ=
+            (continue, ty') =>
+              phys_equal(ty', ty) ? continue(ty') : marked(whole, ty'),
+          ty,
+        )
+      )
+    };
+};
 
 /* [ty] without the names that it and its parts were written by. */
 let nameless: t => t = {
@@ -2969,7 +3057,9 @@ let normal_called =
     (~forms, names: list(IdTagged.IdTag.called), normal: t): t => {
   let same_names =
     List.equal((a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-      fast_equal(a.name, b.name) && List.equal(phys_equal, a.args, b.args)
+      fast_equal(a.name, b.name)
+      && List.equal(phys_equal, a.args, b.args)
+      && Poly.equal(a.of_, b.of_)
     );
   switch (names) {
   | [] => normal
@@ -3210,7 +3300,8 @@ let rec weak_head_normalize =
     | Some(abs) => abs
     | None =>
       switch (beta(fn_whnf, arg)) {
-      | Some(ty) => go(ty)
+      | Some(reduct) =>
+        go(reduct) |> as_hidden_as(~from=TypParamAp(fn_whnf, arg) |> temp)
       /* Stuck, or a recursive family at an argument: that is a normal
          form, peered into one step at a time by `unfold`. */
       | None => TypParamAp(fn_whnf, arg) |> rewrap
@@ -3237,6 +3328,7 @@ let rec weak_head_normalize =
             {
               name,
               args: [],
+              of_: Known,
             },
           ],
           head,
@@ -3626,6 +3718,7 @@ and normalize_term =
          {
            name,
            args: [],
+           of_: Known,
          }
        )
     |> Option.to_list;
@@ -3745,6 +3838,11 @@ and normalize_term =
   };
 };
 
+let weak_head_normalize =
+    (~rec_counter=?, ~apply=?, ~recursive_names=?, ctx: Ctx.t, ty: t): t =>
+  weak_head_normalize(~rec_counter?, ~apply?, ~recursive_names?, ctx, ty)
+  |> with_hidden_parts;
+
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(~expand?, ~apply?, ctx, ty);
 
@@ -3856,7 +3954,10 @@ let unfold = (ctx: Ctx.t, ty: t): unfolding => {
     Loop(ty)
   | Some(spine) =>
     Unfolded(
-      by_definition(~self=callee(named), spine) |> weak_head_normalize(ctx),
+      by_definition(~self=callee(named), spine)
+      |> weak_head_normalize(ctx)
+      |> as_hidden_as(~from=named)
+      |> with_hidden_parts,
     )
   };
 };
@@ -6160,7 +6261,13 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
    that is unknown. */
 let member_arity = (ctx: Ctx.t, def: t): option(int) => {
   let def = weak_head_normalize(ctx, def);
-  switch (hidden_type_params(ctx, def), term_of(def)) {
+  let head =
+    switch (term_of(def)) {
+    /* A recursive family, `rec T -> abs a -> ...`. */
+    | Rec(_, body) => term_of(strip_wrappers(body))
+    | head => head
+    };
+  switch (hidden_type_params(ctx, def), head) {
   | (Some(params), _) => Some(List.length(params))
   | (None, TypAbs(tp, _)) => Some(List.length(TPat.binders_of(tp)))
   | (None, Unknown(_)) => None
@@ -6286,6 +6393,41 @@ let fill_hidden = (ctx: Ctx.t, ~from: t, ty: t): t => {
 type coercion = {
   filled: t,
   ty: t,
+};
+
+let rec mark_hidden = (ctx: Ctx.t, ~hidden_by: t, ty: t): t => {
+  let (term, rewrap) = unwrap(ty);
+  switch (term, term_of(head_type(ctx, hidden_by))) {
+  | (Sig(Closed(items)), Sig(_)) =>
+    let members =
+      signature_named(ctx, hidden_by)
+      |> Option.value_map(~default=[], ~f=s => sig_members(s));
+    let mark = (item: Sig.t): Sig.t =>
+      switch (Sig.member_of_item(item)) {
+      | Some(TypeManifest(label, _))
+          when Option.is_some(Sig.find_hidden_type(members, label)) =>
+        Sig.map_typ(hidden_as(Var(TyVar.of_written(label)) |> temp), item)
+      | Some(Val(label, _)) =>
+        switch (Sig.find_value(members, label)) {
+        | Some(hidden_by) => Sig.map_typ(mark_hidden(ctx, ~hidden_by), item)
+        | None => item
+        }
+      | Some(TypeManifest(_) | TypeAbstract(_))
+      | None => item
+      };
+    Sig(Closed(ClosedSig.map(mark, items))) |> rewrap;
+  | (Prod(tys), Prod(hidden_by)) =>
+    Util.ListUtil.map2_opt(
+      (ty, hidden_by) => mark_hidden(ctx, ~hidden_by, ty),
+      tys,
+      hidden_by,
+    )
+    |> Option.value_map(~default=ty, ~f=tys => Prod(tys) |> rewrap)
+  | (TupLabel(label, ty), TupLabel(_, hidden_by)) =>
+    TupLabel(label, mark_hidden(ctx, ~hidden_by, ty)) |> rewrap
+  /* Only these are coerced to hide a type (coerce). */
+  | _ => ty
+  };
 };
 
 /* [within]: whether these are parts of the types to coerce. A recursive type in

@@ -39,7 +39,7 @@ let names_in = (ty: Typ.t): list(string) => {
           | [] => ()
           | names =>
             let shown =
-              List.map(names, ~f=({ name, args }) =>
+              List.map(names, ~f=({ name, args, _ }) =>
                 Typ.pretty_print(name)
                 ++ String.concat(
                      List.map(args, ~f=arg =>
@@ -127,6 +127,7 @@ let kept_tests = [
           {
             name: Var(TyVar.of_written("Tag")) |> Typ.temp,
             args: [Var(x) |> Typ.temp],
+            of_: Known,
           },
         ],
         Atom(Int) |> Typ.temp,

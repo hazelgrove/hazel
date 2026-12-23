@@ -1186,9 +1186,11 @@ let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d` cast to `ty`. The cast's id derives from `d`'s. */
-let cast = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
-  let ty = embedded_typ(ctx, ty) |> Typ.all_ids_temp;
+/* `d` cast to `ty`, shown as `shown` makes of it. The cast's id derives from
+   `d`'s. */
+let cast =
+    (~shown: Typ.t => Typ.t=Fn.id, ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
+  let ty = embedded_typ(ctx, ty) |> shown |> Typ.all_ids_temp;
   IdTagged.derived(
     ~salt=elab_ascription_salt,
     Exp.rep_id(d),
@@ -1224,7 +1226,8 @@ let coerced =
     (ctx: Ctx.t, d: Exp.t, t: Typ.t, { filled, ty }: Typ.coercion): Exp.t =>
   Typ.equal_up_to_aliases(ctx, filled, ty)
     ? cast_unless_equal(ctx, d, t, ty)
-    : cast(ctx, d, filled) |> cast(ctx, _, ty);
+    : cast(~shown=Typ.mark_hidden(ctx, ~hidden_by=ty), ctx, d, filled)
+      |> cast(ctx, _, ty);
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

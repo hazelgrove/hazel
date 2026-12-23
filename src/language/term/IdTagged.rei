@@ -28,7 +28,16 @@ module IdTag: {
   and called = {
     name: Grammar.typ_t(t),
     args: list(Grammar.typ_t(t)),
-  };
+    of_: named,
+  }
+  /* What the type is of what the name stands for: that, or that where a
+     signature hides it, or a part of what a signature hides. A hidden one shows
+     as it is defined only in its module, where the name is in scope: elsewhere
+     it shows by the name all the same, and a part as `?`. */
+  and named =
+    | Known
+    | Hidden
+    | PartOfHidden;
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
@@ -73,6 +82,8 @@ let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
 let called: t('a) => list(IdTag.called);
+/* Whether one of them is of what a signature hides, or of a part of it. */
+let is_called_hidden: t('a) => bool;
 let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;

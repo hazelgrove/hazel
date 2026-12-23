@@ -77,7 +77,16 @@ module IdTag = {
   and called = {
     name: Grammar.typ_t(t),
     args: list(Grammar.typ_t(t)),
-  };
+    of_: named,
+  }
+  /* What the type is of what the name stands for: that, or that where a
+     signature hides it, or a part of what a signature hides. A hidden one shows
+     as it is defined only in its module, where the name is in scope: elsewhere
+     it shows by the name all the same, and a part as `?`. */
+  and named =
+    | Known
+    | Hidden
+    | PartOfHidden;
 
   /* Constructors for IdTag.t */
 
@@ -285,6 +294,16 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
 };
 
 let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
+let is_called_hidden = (x: t('a)): bool =>
+  Stdlib.List.exists(
+    ({ of_, _ }: IdTag.called) =>
+      switch (of_) {
+      | Hidden
+      | PartOfHidden => true
+      | Known => false
+      },
+    called(x),
+  );
 let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
   incr(built);
   {

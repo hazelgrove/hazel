@@ -1168,9 +1168,9 @@ let member_inputs =
       ~f=((vs, ts), m: Sig.member) =>
       switch (m) {
       | Val(x, _) => (SMap.add(x, m, vs), ts)
-      | TypeManifest(t, _) => (vs, SMap.add(t, m, ts))
-      /* any definition of a hidden type is as expected */
-      | TypeAbstract(_) => (vs, ts)
+      | TypeManifest(t, _)
+      /* any definition of it is as expected, but shows as hidden */
+      | TypeAbstract(t, _) => (vs, SMap.add(t, m, ts))
       }
     );
   let exports = ModuleHelpers.exported_names(members);
@@ -1216,7 +1216,8 @@ let input_equal = (a: member_input, b: member_input): bool => {
     | (Val(n1, t1), Val(n2, t2))
     | (TypeManifest(n1, t1), TypeManifest(n2, t2)) =>
       String.equal(n1, n2) && Equality.syntactic.typ(t1, t2)
-    /* member_inputs leaves hidden types out */
+    /* its arity is the module's to check */
+    | (TypeAbstract(n1, _), TypeAbstract(n2, _)) => String.equal(n1, n2)
     | (Val(_) | TypeManifest(_) | TypeAbstract(_), _) => false
     };
   List.equal(Id.equal, a.i_module, b.i_module)

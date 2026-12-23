@@ -738,7 +738,14 @@ module Transition = (EV: EV_MODE) => {
               DHExp.assign_name_if_none(
                 instantiate(utpat, tfbody),
                 Option.map(
-                  ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
+                  ~f=
+                    x =>
+                      x
+                      ++ "@<"
+                      ++ Typ.pretty_print(
+                           Naming.called_here(Ctx.empty, tau),
+                         )
+                      ++ ">",
                   name,
                 ),
               ),
@@ -766,7 +773,13 @@ module Transition = (EV: EV_MODE) => {
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
       switch (d1'.term) {
-      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
+      | Asc(d1'', { term: Arrow(_), _ } as ty) =>
+        let (t1, t2) =
+          switch (Typ.term_of(Typ.with_hidden_parts(ty))) {
+          | Arrow(t1, t2) => (t1, t2)
+          /* Marking parts leaves the form as it is. */
+          | _ => assert(false)
+          };
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
              keeps identity through the cast — probes/step-into still resolve */
@@ -781,7 +794,7 @@ module Transition = (EV: EV_MODE) => {
           kind: Ascription,
           is_value: false,
           at: None,
-        })
+        });
       | _ =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');

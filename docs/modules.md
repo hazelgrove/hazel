@@ -114,6 +114,11 @@ so what has no path has none:
   members of another module still name it, it becomes a type of the first of
   them.
 
+The definition is shown nowhere outside the module. Where the path can be read
+the type shows by it, and else by a name for the hidden type: `A'.T` below
+another `A`, `T` in a result. Values show as they are:
+`A.start` is `0`.
+
 ### Member Access and `module`
 
 ```
@@ -383,7 +388,10 @@ type, which can only come from one of unknown type, is not caught at `A.T`. It
 is caught by the module: where a signature hides types, the module is cast
 twice, to the signature with the module's own definitions, then to the hiding
 one. The first cast checks what `A.next` is given and gives, the second hides
-it. A member whose declared type has a `?` keeps that type beside its value
+it. The definitions in the first are marked (`Typ.mark_hidden`), and what
+evaluation makes of them stays so (`Typ.as_hidden_as`): `true : A.T` that fails
+in a module where `T` is `Float` shows as `true : T`, and a part of a type like
+`(Int, Float)`, which has no name, as `?`. A member whose declared type has a `?` keeps that type beside its value
 (`ModVal(x, v : ty)`), so that a sealed module, printed and checked again,
 shows no more than it did. `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized

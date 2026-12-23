@@ -36,6 +36,7 @@ type sig_item_closed =
 type sig_item_scope = {
   written: Sig.t,
   closed: sig_item_closed,
+  member: option(Sig.member),
   ctx: Ctx.t,
 };
 
@@ -203,6 +204,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           {
             written,
             closed,
+            member: Option.bind(declares, ~f=_ => Sig.member_of_item(read)),
             ctx,
           },
         );
@@ -237,6 +239,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
                       term: SigType(TPat.rename(label, decl.binder), typ),
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
+              member:
+                Option.map(declares, ~f=_ =>
+                  Sig.TypeManifest(TyVar.written(label), decl.typ)
+                ),
               /* A type's name is in scope in its own definition. */
               ctx: ctx_after,
             },
@@ -275,6 +281,8 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
                       term: hidden.term,
                     })
                   : Duplicate(TypeAbstract(label, params)),
+              member:
+                Option.map(declares, ~f=_ => Sig.TypeAbstract(label, params)),
               ctx: ctx_after,
             },
           );

@@ -13,6 +13,8 @@
    - the name it has, if that can be
    - another name of that name: `U` where `type U = T`, `P.T` where `P` has
      `type T = A.T`
+   - outside a module whose signature hides it (Typ.hidden_as), the name it has
+     there, which cannot be read, and `?` for a part of it
    - what it is defined as, the names in it as they are there.
    A variable that stands for no type has only its name: Typ.show_vars_in tags
    it where another has that name. An argument a type does not depend on, that

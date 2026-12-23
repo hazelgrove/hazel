@@ -420,7 +420,14 @@ let entry_equal = (a: entry, b: entry): bool => {
       && TypKind.equal(a.typ_kind, b.typ_kind)
       && (
         switch (a.kind, b.kind) {
-        | (Singleton(a), Singleton(b)) => Equality.syntactic.typ(a, b)
+        | (Singleton(a), Singleton(b)) =>
+          Equality.syntactic.typ(a, b)
+          /* Other names of it leave what it is the same; this says how it
+             shows where they are out of scope. */
+          && Bool.equal(
+               IdTagged.is_called_hidden(a),
+               IdTagged.is_called_hidden(b),
+             )
         | (Abstract, Abstract) => true
         | (Singleton(_), Abstract)
         | (Abstract, Singleton(_)) => false

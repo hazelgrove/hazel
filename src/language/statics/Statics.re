@@ -3698,7 +3698,6 @@ and uexp_to_info_map =
                   m,
                 )
                 |> snd;
-              let (a, m) = alias_binding(~ctx, ~ancestors, decl, def, m);
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
@@ -3710,12 +3709,31 @@ and uexp_to_info_map =
                   ~select=
                     (m: Sig.member) =>
                       switch (m) {
-                      | TypeManifest(l, _) =>
+                      | TypeManifest(l, _)
+                      | TypeAbstract(l, _) =>
                         String.equal(l, label) ? [m] : []
-                      | TypeAbstract(_)
                       | Val(_) => []
                       },
                   expected_with(redefined),
+                );
+              let hidden =
+                exported
+                && Option.is_some(Sig.find_hidden_type(expected, label));
+              /* What the items after it know it by. */
+              let known_as =
+                hidden
+                  ? Typ.hidden_as(Var(decl.name) |> Typ.temp, decl.typ)
+                  : decl.typ;
+              let (a, m) =
+                alias_binding(
+                  ~ctx,
+                  ~ancestors,
+                  {
+                    ...decl,
+                    typ: known_as,
+                  },
+                  def,
+                  m,
                 );
               let (mismatched, m) =
                 switch (Sig.find_type_def(expected, label)) {
@@ -6105,11 +6123,7 @@ and resolved_utyp_to_info_map =
                   scope.ctx,
                   scope.written,
                   marks(scope.closed),
-                  switch (scope.closed) {
-                  | Item(item) => Sig.member_of_item(item)
-                  | Duplicate(_)
-                  | NotAName => None
-                  },
+                  scope.member,
                 ),
             scopes,
           ),

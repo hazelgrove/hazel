@@ -1,7 +1,7 @@
 open Core;
 
 /* A name and its arguments, as a type. */
-let applied = ({ name, args }: IdTagged.IdTag.called): Typ.t =>
+let applied = ({ name, args, _ }: IdTagged.IdTag.called): Typ.t =>
   List.fold(args, ~init=name, ~f=(fn, arg) =>
     TypParamAp(fn, arg) |> Typ.temp
   );
@@ -18,6 +18,30 @@ let is_as_written = (name: Typ.t): bool =>
   Typ.long_path_root(name)
   |> Option.exists(~f=root => Option.is_some(TyVar.as_written(root)));
 
+/* How a type shows by a name that a signature hides, where that cannot be read:
+   None in the module, where the name is bound. A name as written is none of the
+   program's, but that of the member (Typ.mark_hidden). */
+let shown_hidden =
+    (ctx: Ctx.t, { name, of_, _ } as called: IdTagged.IdTag.called)
+    : option(IdTagged.IdTag.called) => {
+  let in_scope =
+    !is_as_written(name)
+    && Option.exists(Typ.long_path_root(name), ~f=Typ.is_bound(ctx));
+  switch (of_) {
+  | Known => None
+  | Hidden => Option.some_if(!in_scope, called)
+  | PartOfHidden =>
+    Option.some_if(
+      !in_scope,
+      {
+        ...called,
+        name: Unknown(Internal) |> Typ.temp,
+        args: [],
+      },
+    )
+  };
+};
+
 let same_type = (ctx: Ctx.t, a: Typ.t, b: Typ.t): bool =>
   Typ.equal_up_to_aliases(ctx, a, b);
 
@@ -29,6 +53,7 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
       Some({
         name,
         args,
+        of_: Known,
       })
     | (None, TypParamAp(fn, arg)) => go(~args=[arg, ...args], fn)
     | (None, Parens(ty) | Projector(_, ty)) => go(~args, ty)
@@ -37,24 +62,6 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
     };
   go(~args=[], ty);
 };
-
-/* What [ty] was written by before it was written out: an application of a type
-   with names is that of each name. */
-let rec earlier_names = (ty: Typ.t): list(IdTagged.IdTag.called) =>
-  IdTagged.called(ty)
-  @ (
-    switch (Typ.term_of(ty)) {
-    | TypParamAp(fn, arg) when List.is_empty(IdTagged.called(ty)) =>
-      List.map(earlier_names(fn), ~f=({ args, _ } as called) =>
-        {
-          ...called,
-          args: args @ [arg],
-        }
-      )
-    /* No other form is made of what a name stands for in part. */
-    | _ => []
-    }
-  );
 
 /* How many modules deep a type member is looked for. */
 let depth_of_members = 3;
@@ -120,16 +127,17 @@ let other_names =
     (
       definitions: Lazy.t(list((Typ.t, Typ.t))),
       ctx: Ctx.t,
-      { name, args }: IdTagged.IdTag.called,
+      { name, args, _ }: IdTagged.IdTag.called,
     )
     : list(IdTagged.IdTag.called) => {
   let name = Typ.hidden_path(ctx, name) |> Option.value(~default=name);
   List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
     switch (written_name(def)) {
-    | Some({ name: name', args: args' }) when Typ.fast_equal(name, name') =>
+    | Some({ name: name', args: args', _ }) when Typ.fast_equal(name, name') =>
       let called = (args): IdTagged.IdTag.called => {
         name: other,
         args,
+        of_: Known,
       };
       switch (args') {
       | [] => Some(called(args))
@@ -242,28 +250,35 @@ and called_anew =
   let under = (tp: TPat.t, body: Typ.t): Typ.t =>
     called(~fuel, place(~scopes, Typ.bind_shown(ctx, tp)), body);
   let (term, rewrap) = Typ.unwrap(ty);
+  let as_called = ({ args, _ } as called: IdTagged.IdTag.called): Typ.t =>
+    applied({
+      ...called,
+      args: List.map(args, ~f=go),
+    });
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
-    List.find_map(names, ~f=({ name, args } as called) =>
+    List.find_map(names, ~f=({ name, args, _ } as called) =>
       if (can_read(ctx, name)) {
         let by = {
           ...called,
           args: List.map(args, ~f=nameable_arg(ctx, ~of_=ty)),
         };
-        same_type(ctx, applied(by), ty)
-          ? Some(
-              applied({
-                name,
-                args: List.map(by.args, ~f=go),
-              }),
-            )
-          : None;
+        same_type(ctx, applied(by), ty) ? Some(as_called(by)) : None;
       } else {
         None;
       }
     );
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
-    let names = itself @ earlier_names(ty);
+    let names = itself @ Typ.earlier_names(ty);
+    let hidden = List.find_map(names, ~f=shown_hidden(ctx));
+    let names =
+      List.filter(names, ~f=({ of_, _ }) =>
+        switch (of_) {
+        | Known
+        | Hidden => true
+        | PartOfHidden => false
+        }
+      );
     switch (by_name(names)) {
     | Some(ty) => ty
     | None =>
@@ -271,7 +286,11 @@ and called_anew =
         by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
       ) {
       | Some(ty) => ty
-      | None => written_out()
+      | None =>
+        switch (hidden) {
+        | Some(called) => as_called(called)
+        | None => written_out()
+        }
       }
     };
   };
@@ -392,6 +411,21 @@ and called_anew =
         },
         ...scopes,
       ];
+      /* What the signature hides stays so where its definition is known, as in
+         the cast to a module's own definitions. */
+      let as_known = (item: Sig.t): Sig.t =>
+        switch (item.term) {
+        | SigType(tp, def)
+            when
+              List.exists(IdTagged.called(def), ~f=called =>
+                Option.is_some(shown_hidden(ctx, called))
+              ) => {
+            ...item,
+            term: SigTypeAbstract(tp),
+          }
+        /* Any other item says all it does. */
+        | _ => item
+        };
       /* A value is in scope in the items after its own, where it can root a
          path. */
       let items =
@@ -407,7 +441,13 @@ and called_anew =
               | Some(TypeManifest(_) | TypeAbstract(_))
               | None => ctx
               };
-            (after, Sig.map_typ(called(~fuel, place(~scopes, ctx)), item));
+            (
+              after,
+              Sig.map_typ(
+                called(~fuel, place(~scopes, ctx)),
+                as_known(item),
+              ),
+            );
           },
         );
       Sig(
@@ -420,7 +460,7 @@ and called_anew =
     };
   switch (written_name(ty)) {
   /* A name as written means what it reads as. */
-  | Some({ name, args }) when can_read(ctx, name) || is_as_written(name) =>
+  | Some({ name, args, _ }) when can_read(ctx, name) || is_as_written(name) =>
     /* It can be all that is left of another name, as `a` is of `F(a)` where
        `type F(a) = a`. */
     switch (by_name(IdTagged.called(ty))) {

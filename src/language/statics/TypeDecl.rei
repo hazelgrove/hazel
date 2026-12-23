@@ -53,11 +53,14 @@ type sig_item_closed =
   | NotAName;
 
 /* An item of a signature as written, its closed form, and the context it is
-   read in: the one outside the signature extended with the earlier members. */
+   read in: the one outside the signature extended with the earlier members.
+   [member] is the member it declares as it is told of there: the members
+   before it, which the closed form refers to by where they are, are names. */
 type sig_item_scope =
   pri {
     written: Sig.t,
     closed: sig_item_closed,
+    member: option(Sig.member),
     ctx: Ctx.t,
   };
 

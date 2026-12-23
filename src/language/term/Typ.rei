@@ -142,6 +142,22 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    names themselves (`M` of `M.T`). */
 let shown_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* What [ty] was written by before it was written out: an application of a type
+   with names is that of each name. */
+let earlier_names: t => list(IdTagged.IdTag.called);
+
+/* What a signature hides shows by its name outside the module, where the
+   program still works with its definition: in the casts and the code that are
+   left of the module when it runs. So the definition is marked
+   (IdTagged.IdTag.called), and what evaluation makes of it stays so. */
+
+/* [def], what a module defines as the type [name] that its signature hides. */
+let hidden_as: (t, t) => t;
+/* [ty], another form of [from], marked as that is. */
+let as_hidden_as: (~from: t, t) => t;
+/* [ty], a head normal form. If it is marked, so are its parts. */
+let with_hidden_parts: t => t;
+
 /* [ty] without the names that it and its parts were written by. What is
    remembered for a type by its hash has none, as they are not in the hash. */
 let nameless: t => t;
@@ -615,6 +631,10 @@ type coercion = {
      it, [filled]. */
   ty: t,
 };
+
+/* [ty], to which a module is cast before it is cast to [hidden_by], with the
+   definitions of the types that this hides marked (hidden_as). */
+let mark_hidden: (Ctx.t, ~hidden_by: t, t) => t;
 
 /* The coercion of a value of type [from] to [to_], if there is one: of a module,
    or of a tuple of them. Types that meet need none. */

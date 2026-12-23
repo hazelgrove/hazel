@@ -83,6 +83,14 @@ let literal =
   | Truth => "{ type T = Bool; let start = true; let next(b) = !b; let read(b) = if b then 1 else 0 }"
   | Both => "{ type T = (Int, Bool); let start = (0, true); let next(p) = let (n, b) = p in (n + 1, !b); let read(p) = let (n, b) = p in n }";
 
+/* The same modules, but that every definition has `Float` or `Secret` in it,
+   which are nowhere else in a program. */
+let secret =
+  fun
+  | Whole => "{ type P = Float; type T = P; let start = 0.5; let next = fun (n : T) -> n +. 1.; let read(n) = if n >. 1. then 1 else 0 }"
+  | Truth => "{ type T = + SecretNone + SecretMore(Float, T); let start = SecretNone; let next(l) = SecretMore(0.5, l); let read(l) = case l | SecretNone => 0 | SecretMore(_, _) => 1 end }"
+  | Both => "{ type T = (Int, Float); let start = (0, 0.5); let next = fun (p : T) -> let (n, x) = p in (n + 1, x); let read(p) = let (n, x) = p in n }";
+
 let names: modul => list(string) =
   fun
   | A => ["A", "B", "P.Inner", "R.Inner", "(A)"]
@@ -91,8 +99,9 @@ let names: modul => list(string) =
   | Q => ["Q"];
 
 /* Every way to print a program: `~first` calls each module by the first of its
-   names. */
-let print = (~first: bool, p: program): string => {
+   names. The result is read below modules that take the names [shadowed] from
+   those of the program. */
+let print = (~first: bool, ~literal=literal, ~shadowed=[], p: program): string => {
   let cased = s => p.by_let ? String.lowercase(s) : s;
   let sprintf = Printf.sprintf;
   let name = ({ modul, nth }) =>
@@ -162,7 +171,15 @@ let print = (~first: bool, p: program): string => {
   (p.named ? ["type S = " ++ hiding] : [])
   @ modules
   @ defs
-  @ [exp(p.result)]
+  @ (
+    List.is_empty(shadowed)
+      ? [exp(p.result)]
+      : [sprintf("let result = %s", exp(p.result))]
+        @ List.map(shadowed, ~f=m =>
+            bind(~sealed=false, m, "{ let other = 0 }")
+          )
+        @ ["(result + 1, result)"]
+  )
   |> String.concat(~sep=" in ");
 };
 
@@ -615,9 +632,321 @@ let property = (~name, ~count, ~slip, holds) =>
     ),
   );
 
+/* What a program shows of the types in it, outside the modules that hide them */
+
+/* The written names of the modules, which [print] can write in lower case. */
+let module_of_root = (root: string): option(modul) =>
+  switch (String.capitalize(root)) {
+  | "A" => Some(A)
+  | "O" => Some(O)
+  | "P" => Some(Own)
+  | "Q" => Some(Q)
+  | _ => None
+  };
+
+let has_signature = (ty: Typ.t): bool => {
+  let found = ref(false);
+  let _: Typ.t =
+    Typ.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          switch (ty.term) {
+          | Sig(_) =>
+            found := true;
+            ty;
+          /* Any other type may have one in it. */
+          | _ => continue(ty)
+          },
+      ty,
+    );
+  found^;
+};
+
+/* The hidden types in [ty], by their paths. */
+let hidden_in = (ctx: Ctx.t, ty: Typ.t): list(Typ.t) => {
+  let found = ref([]);
+  let _: Typ.t =
+    Typ.map_term(
+      ~f_typ=
+        (continue, ty) =>
+          switch (Typ.hidden_path(ctx, ty)) {
+          | Some(path) =>
+            found := [path, ...found^];
+            ty;
+          | None => continue(ty)
+          },
+      Typ.normalize(ctx, ty),
+    );
+  found^;
+};
+
+/* Whether a name of the module that has the hidden type [path] is read as one
+   of that module where [ctx] is in scope. */
+let is_nameable = (ctx: Ctx.t, path: Typ.t): bool => {
+  let reads = (name: string) =>
+    switch (String.split(name, ~on='.')) {
+    | [root, ...labels] =>
+      Ctx.newest_type_or_value_written(ctx, root)
+      |> Option.bind(~f=x =>
+           Typ.hidden_path(
+             ctx,
+             Typ.project(Var(x) |> Typ.temp, labels @ ["T"])
+             |> Typ.weak_head_normalize(ctx),
+           )
+         )
+      |> Option.exists(~f=Typ.fast_equal(path))
+    | [] => false
+    };
+  Typ.long_path_root(path)
+  |> Option.bind(~f=root => module_of_root(TyVar.written(root)))
+  |> Option.exists(~f=m =>
+       List.exists(names(m), ~f=name =>
+         reads(name) || reads(String.lowercase(name))
+       )
+     );
+};
+
+/* [secrets] are what gives a definition away. */
+let shows = (~secrets=["Float", "Secret"], what: string, text: string): unit =>
+  if (List.exists(secrets, ~f=substring =>
+        String.is_substring(text, ~substring)
+      )) {
+    QCheck.Test.fail_reportf("%s shows what is hidden: %s", what, text);
+  };
+
+/* The ids of the term that are in no module literal. */
+let outside = (exp: Exp.t): (Id.t => bool) => {
+  let inside = Stdlib.Hashtbl.create(256);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Module(_) =>
+            Stdlib.Hashtbl.iter(
+              (id, ()) => Stdlib.Hashtbl.replace(inside, id, ()),
+              DefStaticsCheck.ids_in(e),
+            );
+            e;
+          /* Any other expression can have one in it. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let written = DefStaticsCheck.ids_in(exp);
+  id => Stdlib.Hashtbl.mem(written, id) && !Stdlib.Hashtbl.mem(inside, id);
+};
+
+/* [e] as the stepper and a result show it, but for the module literals. */
+let shown_outside = (e: Exp.t): string =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | Module(_) => {
+            ...e,
+            term: Module([]),
+          }
+        | _ => continue(e)
+        },
+    e,
+  )
+  |> Test_Evaluator_Prelude.printed_with_ascriptions;
+
+/* What statics shows: on hover, in messages, in the context inspector and as
+   completions. */
+let check_statics = (exp: Exp.t, map: Statics.Map.t): unit => {
+  let outside = outside(exp);
+  let size = ctx => List.length(Ctx.entries(ctx));
+  let completed = Hash_set.create((module Int));
+  /* What reads as the type it shows, and where: parsing takes long. */
+  let read_back = Stdlib.Hashtbl.create(64);
+  let reads_as = (ctx, ty, text) => {
+    let here = (text, size(ctx));
+    Stdlib.Hashtbl.mem(read_back, here)
+    || Typ.equal_up_to_aliases(ctx, Test_Statics_Naming.read(ctx, text), ty)
+    && {
+      Stdlib.Hashtbl.replace(read_back, here, ());
+      true;
+    };
+  };
+  let check_type = (what, ctx, ty) => {
+    let text = ErrorPrint.Print.typ(~ctx, ty);
+    let what = what ++ " type";
+    shows(what, text);
+    let tagged = String.exists(text, ~f=c => Char.(c == '~' || c == '\''));
+    let nameless =
+      List.exists(hidden_in(ctx, ty), ~f=path => !is_nameable(ctx, path));
+    /* In what `P` is, `type T = P.Inner.T` says nothing (Naming), so there a
+       type with no other name is tagged. */
+    if (!Bool.equal(tagged, nameless) && !(tagged && has_signature(ty))) {
+      QCheck.Test.fail_reportf(
+        "%s is %s: %s",
+        what,
+        nameless
+          ? "shown by a name that means another type"
+          : "tagged, though it has a name",
+        text,
+      );
+    };
+    /* A label's type is shown as the label. */
+    let is_label =
+      switch (Typ.term_of(ty)) {
+      | Label(_) => true
+      | _ => false
+      };
+    if (!tagged && !is_label && !reads_as(ctx, ty, text)) {
+      QCheck.Test.fail_reportf("%s is shown as another: %s", what, text);
+    };
+  };
+  Id.Map.iteri(map, ~f=(~key as id, ~data as info: Info.t) =>
+    if (outside(id)) {
+      let ctx = Info.ctx_of(info);
+      let what = Cls.show(Info.cls_of(info));
+      List.iter(Info.types_of(info), ~f=check_type(what, ctx));
+      switch (Info.marks_of(info)) {
+      | [] => ()
+      | marks =>
+        shows(what ++ " message", ErrorPrint.string_of_marks(info, marks))
+      };
+      switch (info) {
+      /* Asked once for all that is in scope, as it takes long. */
+      | InfoExp(_) when !Hash_set.mem(completed, size(ctx)) =>
+        Hash_set.add(completed, size(ctx));
+        List.iter(TyDiCtx.suggest_variable(info), ~f=({ content, _ })
+          /* `Float` is also a constructor of Json, which is suggested. */
+          => shows(~secrets=["Secret"], what ++ " completion", content));
+      /* Where a type is written, the base types are suggested. */
+      | _ => ()
+      };
+    }
+  );
+  switch (Statics.Map.lookup_exp(Exp.rep_id(innermost(exp)), map)) {
+  | Some({ ctx, _ }) =>
+    Ctx.added(ctx, Builtins.ctx_init(Some(Int)))
+    |> List.iter(
+         ~f=
+           fun
+           | Ctx.VarEntry({ typ, _ }) =>
+             check_type("context entry", ctx, typ)
+           | TVarEntry(_)
+           | ConstructorEntry(_)
+           | LivelitEntry(_) => (),
+       )
+  | None => QCheck.Test.fail_reportf("no info of the result")
+  };
+};
+
+/* What running it shows, at the end and at each step on the way. A running
+   program has the values themselves, and shows them (docs/modules.md), so a
+   constructor may be seen, but no type: every definition has `Float` in it. */
+let check_running = (elab: Exp.t): unit => {
+  let shows = shows(~secrets=["Float"]);
+  shows("result", shown_outside(Test_Evaluator_Prelude.evaluate(elab)));
+  let rec go = (n, e) => {
+    shows("step " ++ string_of_int(n), shown_outside(e));
+    if (n < 60) {
+      Option.iter(Test_Evaluator_Prelude.single_step(e), ~f=go(n + 1));
+    };
+  };
+  go(0, elab);
+};
+
+let secret_program = (rs): (program, list(string)) => (
+  random_program(~slip=Some(12), rs),
+  pick([[], ["A"], ["A", "B"], ["P", "R"], ["A", "B", "P", "R"]], rs),
+);
+let print_secret = ((p, shadowed)) =>
+  print(~first=false, ~literal=secret, ~shadowed, p);
+
+let hides = (~count) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="A hidden type's definition is seen nowhere outside its module",
+      ~count,
+      QCheck.make(secret_program, ~print=print_secret),
+      p => {
+        let exp = parse(print_secret(p));
+        let (map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        check_statics(exp, map);
+        check_running(elab);
+        true;
+      },
+    ),
+  );
+
+/* A program, the type of what it ends in, as shown there, and its result. */
+let shown_where_hidden =
+  Alcotest.test_case(
+    "A hidden type shows by its path, and in a result by its name", `Quick, () =>
+    List.iter(
+      [
+        (
+          "module A : { type T; let f : T -> T } = { type T = Float; let f = fun x -> x } in A.f(true : ?)",
+          "A.T",
+          "true:T",
+        ),
+        /* An alias of an alias of the same module. */
+        (
+          "module A : { type T; let f : T -> T } = { type P = Float; type T = P; let f = fun x -> x } in A.f(true : ?)",
+          "A.T",
+          "true:T",
+        ),
+        /* Its parts have no name. */
+        (
+          "module A : { type T; let f : T -> T } = { type T = (Int, Float); let f = fun (x : T) -> let (a, b) = x in x } in A.f((1, true) : ?)",
+          "A.T",
+          "(1, true:?)",
+        ),
+        /* In a nested module, and under the name of another. */
+        (
+          "module P = { module A : { type T; let f : T -> T } = { type T = Float; let f = fun x -> x } } in module B = P.A in (P.A.f(true : ?), B.f(false : ?))",
+          "(P.A.T, B.T)",
+          "(true:T, false:T)",
+        ),
+        /* What `A` means there is another module. */
+        (
+          "module A : { type T; let f : T -> T } = { type T = Float; let f = fun x -> x } in let y = A.f(true : ?) in module A = { let z = 1 } in y",
+          "A'.T",
+          "true:T",
+        ),
+        /* A recursive type with a parameter. */
+        (
+          "module A : { type T(a); let x : T(Int); let f : T(Int) -> Int } = { type T(a) = + N + L(a, T(a)); let x = L(1, N); let f = fun (l : T(Int)) -> case l | N => 0 | L(n, _) => n end } in (A.x, A.f(A.x))",
+          "(A.T(Int), Int)",
+          "(L(1, N), 1)",
+        ),
+      ],
+      ~f=((source, type_, result)) => {
+        let exp = parse(source);
+        let (map, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        switch (Statics.Map.lookup_exp(Exp.rep_id(innermost(exp)), map)) {
+        | Some({ ctx, syn_ty, _ }) =>
+          Alcotest.(check(string))(
+            "type in " ++ source,
+            type_,
+            ErrorPrint.Print.typ(~ctx, syn_ty),
+          )
+        | None => Alcotest.fail("no info of the end of " ++ source)
+        };
+        Alcotest.(check(string))(
+          "result of " ++ source,
+          result,
+          Test_Evaluator_Prelude.printed_with_ascriptions(
+            Test_Evaluator_Prelude.evaluate(elab),
+          ),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.HiddenTypes",
   [
+    hides(~count=15),
+    shown_where_hidden,
     property(
       ~name="Another name for a module changes no type and no result",
       ~count=60,

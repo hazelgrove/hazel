@@ -139,8 +139,10 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         transition(~recursive, e)
         |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh));
       } else {
-        let* t' = unroll(t');
-        let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
+        let* t'_unrolled = unroll(t');
+        let+ met = Typ.meet(Ctx.empty, t_unrolled, t'_unrolled);
+        let t =
+          met |> Typ.as_hidden_as(~from=t) |> Typ.as_hidden_as(~from=t');
         recur(
           IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
         );
