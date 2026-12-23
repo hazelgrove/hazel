@@ -10,6 +10,8 @@ type call = {
   frame: CallStack.frame,
   /* the first step that anything in or beneath it ran */
   mutable entered: int,
+  /* and the last */
+  mutable left: int,
   /* the lines with a sample taken in it */
   mutable lines: list(Id.t),
 };
@@ -29,10 +31,11 @@ type run = {
   callees: Hashtbl.t((int, Id.t), call),
   calls: array(call), /* by uid */
   samples: Id.Map.t(list((Sample.t, call))), /* each line's */
-  /* The functions with probed lines. Library functions (map, fold_left) and
-     unprobed helpers have none, so they never cut the path: a nested or
-     iterating map call is no recursive call of anything the user sees. */
-  has_lines: Id.t => bool,
+  /* Whether a call is one of a function with probed lines, also if it did not
+     come to any. Library functions (map, fold_left) and unprobed helpers have
+     none, so they never cut the path: a nested or iterating map call is no
+     recursive call of anything the user sees. */
+  has_lines: call => bool,
 };
 
 let work = ref(0);
@@ -52,6 +55,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
     depth: Option.value_map(caller, ~default=0, ~f=c => c.depth + 1),
     frame,
     entered: Int.max_value,
+    left: Int.min_value,
     lines: [],
   };
   let top = mk(~uid=0, ~caller=None, top_frame);
@@ -103,6 +107,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
           | Probe =>
             let c = call_of(s.call_stack);
             c.entered = min(c.entered, s.step_start);
+            c.left = max(c.left, s.step_end);
             c.lines = [s.syntax_id, ...c.lines];
             Option.iter(s.frame, ~f=frame => ignore(callee(c, frame)));
             Some((s, c));
@@ -112,8 +117,12 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
   let calls = Array.of_list_rev(calls^);
   for (uid in Array.length(calls) - 1 downto 1) {
     let c = calls[uid];
-    Option.iter(c.caller, ~f=caller =>
-      caller.entered = min(caller.entered, c.entered)
+    Option.iter(
+      c.caller,
+      ~f=caller => {
+        caller.entered = min(caller.entered, c.entered);
+        caller.left = max(caller.left, c.left);
+      },
     );
     if (!List.is_empty(c.lines)) {
       Option.iter(c.frame.fn_def_id, ~f=Hash_set.add(fns));
@@ -124,7 +133,7 @@ let run_of = (all: Id.Map.t(list(Sample.t))): run => {
     callees,
     calls,
     samples,
-    has_lines: Hash_set.mem(fns),
+    has_lines: c => Option.exists(c.frame.fn_def_id, ~f=Hash_set.mem(fns)),
   };
 };
 
@@ -156,10 +165,14 @@ type t = {
   focus: Sample.Focus.t,
   lines: Id.Map.t(line),
   here: list(Id.t),
+  clicked: option(list(Id.t)),
   chosen: option(Sample.t),
+  steps: option((int, int)),
   bar: CallStack.t,
+  bar_from: int,
+  bar_pin: option(int),
   n_ran: int,
-  has_focused_call: bool,
+  is_on_something: bool,
   has_pinned_call: bool,
 };
 
@@ -167,20 +180,86 @@ let is_beneath = List.is_suffix(~equal=Id.equal);
 
 let answer = (run: run, focus: Sample.Focus.t): t => {
   let { calls, index, probe, pinned }: Sample.Focus.t = focus;
+  let n_calls = Array.length(run.calls);
   let n_pinned = Option.value_map(pinned, ~default=0, ~f=List.length);
 
-  /* THE PATH: the user's, or the pinned call's when that does not run through
-     the pinned call (they clicked another sample of its line, which shows them
-     all). Where you are is the focus bar's position, and under a pin at least
-     the pinned call: the lines of the calls above it are hidden. */
-  let runs_through_pin =
-    Option.for_all(pinned, ~f=pin => is_beneath(calls, ~suffix=pin));
-  let stored =
-    runs_through_pin ? calls : Option.value(pinned, ~default=calls);
-  let n_here = runs_through_pin ? max(index + 1, n_pinned) : n_pinned;
+  /* THE PIN leaves the samples taken while the pinned call was evaluated, its
+     arguments with it, and those of calls whose evaluation contains it; if its
+     own line has none, those beneath it, and of the calls that lead to it. */
+  let pinned_path = Option.value_map(pinned, ~default=[], ~f=calls_on(run));
+  let leads_to_pin = Array.create(~len=n_calls, false);
+  List.iter(pinned_path, ~f=c => leads_to_pin[c.uid] = true);
+  let pinned_call =
+    List.last(pinned_path) |> Option.filter(~f=c => c.depth == n_pinned);
+  let in_pinned = Array.create(~len=n_calls, false);
+  Option.iter(pinned_call, ~f=pin =>
+    Array.iter(run.calls, ~f=c =>
+      in_pinned[c.uid] =
+        c.uid == pin.uid
+        || Option.exists(c.caller, ~f=caller => in_pinned[caller.uid])
+    )
+  );
+  let samples_of = id =>
+    Id.Map.find(run.samples, id) |> Option.value(~default=[]);
+  let pinned_line = Option.bind(pinned, ~f=List.hd);
+  let pinned_sample =
+    Option.both(pinned_line, Option.bind(pinned_call, ~f=c => c.caller))
+    |> Option.bind(~f=((id, caller)) =>
+         List.find(samples_of(id), ~f=((_, c)) => c.uid == caller.uid)
+       )
+    |> Option.map(~f=fst);
+  let is_visible = ((s: Sample.t, c)) =>
+    Option.is_none(pinned)
+    || Option.equal(Id.equal, Some(s.syntax_id), pinned_line)
+    || (
+      switch (pinned_sample) {
+      | Some(pin) =>
+        s.step_start >= pin.step_start
+        && s.step_end <= pin.step_end
+        || Option.is_some(s.frame)
+        && s.step_start <= pin.step_start
+        && s.step_end >= pin.step_end
+      | None =>
+        in_pinned[c.uid]
+        || Option.exists(s.frame, ~f=frame =>
+             Hashtbl.find(run.callees, (c.uid, frame.id))
+             |> Option.exists(~f=callee => leads_to_pin[callee.uid])
+           )
+      }
+    );
+
+  /* Whether the call was made for an argument of the pinned one. Those that
+     lead to it are not as deep. */
+  let is_in_argument = c =>
+    Option.exists(pinned_sample, ~f=(pin: Sample.t) =>
+      !in_pinned[c.uid]
+      && c.depth >= n_pinned
+      && c.entered >= pin.step_start
+      && c.entered <= pin.step_end
+    );
+
+  /* THE PATH: the user's, if it comes to a call that the pin leaves, or else the
+     pinned call's (they clicked another sample of its line, which shows them
+     all). Where you are is the focus bar's position, but never above the first
+     such call: the lines of those are hidden. */
+  let calls_that_ran = calls_on(run, calls);
+  let n_outside =
+    switch (pinned) {
+    | None => Some(0)
+    | Some(pin) when is_beneath(calls, ~suffix=pin) => Some(n_pinned)
+    | Some(_) =>
+      List.find(calls_that_ran, ~f=is_in_argument)
+      |> Option.map(~f=c => c.depth)
+    };
+  let (stored, n_here) =
+    switch (n_outside, pinned) {
+    | (Some(n), _) => (calls, max(index + 1, n))
+    | (None, Some(pin)) => (pin, n_pinned)
+    | (None, None) => (calls, index + 1)
+    };
   let here = List.drop(stored, List.length(stored) - n_here);
-  let ran = calls_on(run, stored);
-  let fn_of = c => Option.filter(c.frame.fn_def_id, ~f=run.has_lines);
+  let ran = Option.is_some(n_outside) ? calls_that_ran : pinned_path;
+  let fn_of = c => run.has_lines(c) ? c.frame.fn_def_id : None;
   let (outer, below) = List.split_n(ran, n_here + 1);
   /* below where you are, the path goes on up to the first call of a function
      that is on it already */
@@ -197,24 +276,16 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
     );
   /* THE ROOT: where you are, or the call that was clicked where it is called.
      Not a call of a function that is shown where you are. */
-  let is_clicked_call = {
-    let inner = List.drop(calls, List.length(calls) - index - 2);
-    index
-    + 2 <= List.length(calls)
-    && Option.equal(Id.equal, List.hd(inner), probe);
-  };
+  let is_at_call_site = Sample.Focus.is_at_call_site(focus);
+  let is_clicked_call =
+    is_at_call_site && Option.is_some(n_outside) && index + 1 == n_here;
   let n_path = List.length(path) - 1;
   let n_root =
-    is_clicked_call
-    && runs_through_pin
-    && index
-    + 1 == n_here
-    && (n_path > n_here || List.length(ran) - 1 <= n_here)
+    is_clicked_call && (n_path > n_here || List.length(ran) - 1 <= n_here)
       ? n_here + 1 : n_here;
 
   /* By uid: whether the call is shown (its function's lines show it, and those
      of its callees may), and how deep the path leads to it. */
-  let n_calls = Array.length(run.calls);
   let shown = Array.create(~len=n_calls, false);
   let path_depth = Array.create(~len=n_calls, -1);
   List.iter(path, ~f=c => path_depth[c.uid] = c.depth);
@@ -248,12 +319,12 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
 
   /* THE CHOICE beneath the root, made once for all lines: made line by line,
      neighbouring ones would show different calls (both branches of an if). Only
-     in calls that are shown, where one without lines does not count. */
+     in calls that are shown, where one of a function without lines does not
+     count. */
   let around = Array.create(~len=n_calls, 0);
   Array.iter(run.calls, ~f=c =>
     Option.iter(c.caller, ~f=caller =>
-      around[c.uid] =
-        List.is_empty(caller.lines) ? around[caller.uid] : caller.uid
+      around[c.uid] = run.has_lines(caller) ? caller.uid : around[caller.uid]
     )
   );
   let is_inside_shown = c => {
@@ -283,57 +354,8 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
        }
      );
 
-  /* THE PIN leaves the samples taken while the pinned call was evaluated, and
-     those of calls whose evaluation contains it; if its own line has none, those
-     beneath it, and of the calls that lead to it. */
-  let pinned_path = Option.map(pinned, ~f=calls_on(run));
-  let pinned_call =
-    Option.bind(pinned_path, ~f=List.last)
-    |> Option.filter(~f=c => c.depth == n_pinned);
-  let in_pinned = Array.create(~len=n_calls, false);
-  Option.iter(pinned_call, ~f=pin =>
-    Array.iter(run.calls, ~f=c =>
-      in_pinned[c.uid] =
-        c.uid == pin.uid
-        || Option.exists(c.caller, ~f=caller => in_pinned[caller.uid])
-    )
-  );
-  let samples_of = id =>
-    Id.Map.find(run.samples, id) |> Option.value(~default=[]);
-  let pinned_line = Option.bind(pinned, ~f=List.hd);
-  let pinned_sample =
-    Option.both(pinned_line, Option.bind(pinned_call, ~f=c => c.caller))
-    |> Option.bind(~f=((id, caller)) =>
-         List.find(samples_of(id), ~f=((_, c)) => c.uid == caller.uid)
-       )
-    |> Option.map(~f=fst);
-  let is_visible = ((s: Sample.t, c)) =>
-    Option.is_none(pinned)
-    || Option.equal(Id.equal, Some(s.syntax_id), pinned_line)
-    || (
-      switch (pinned_sample) {
-      | Some(pin) =>
-        s.step_start >= pin.step_start
-        && s.step_end <= pin.step_end
-        || Option.is_some(s.frame)
-        && s.step_start <= pin.step_start
-        && s.step_end >= pin.step_end
-      | None =>
-        in_pinned[c.uid]
-        || Option.exists(s.frame, ~f=frame =>
-             Hashtbl.find(run.callees, (c.uid, frame.id))
-             |> Option.exists(~f=callee =>
-                  List.exists(Option.value(pinned_path, ~default=[]), ~f=c =>
-                    c.uid == callee.uid
-                  )
-                )
-           )
-      }
-    );
-
   /* THE CHOSEN SAMPLE: the clicked line's, in the call where the bar stands. */
-  let bar = calls_on(run, calls);
-  let bar_call = List.nth(bar, index + 1);
+  let bar_call = List.nth(calls_that_ran, index + 1);
   let is_chosen = ((s: Sample.t, c)) =>
     Option.equal(Id.equal, Some(s.syntax_id), probe)
     && Option.exists(bar_call, ~f=b => b.uid == c.uid);
@@ -365,10 +387,16 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
   /* The up and down arrows stop at a line that has a sample in a call around or
      beneath where you are. Under a pin, only in another function's or in the
      same one: a move to another call of the function where you are would change
-     what its other lines show; the focus bar moves along a recursion. */
-  let here_fn = Option.bind(List.nth(ran, n_here), ~f=c => c.frame.fn_def_id);
+     what its other lines show; the focus bar moves along a recursion. And from
+     the pinned call they lead to those of its arguments, and back. */
+  let here_call = List.nth(ran, n_here);
+  let here_fn = Option.bind(here_call, ~f=c => c.frame.fn_def_id);
+  let is_here_in_argument = Option.exists(here_call, ~f=is_in_argument);
   let is_related = c =>
-    min(path_depth[c.uid], n_here) == min(c.depth, n_here);
+    min(path_depth[c.uid], n_here) == min(c.depth, n_here)
+    || is_in_argument(c)
+    || is_here_in_argument
+    && in_pinned[c.uid];
   let line = samples => {
     let samples = List.filter(samples, ~f=is_visible);
     let shows =
@@ -378,9 +406,9 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
       samples: List.map(samples, ~f=fst),
       index: Option.map(shows, ~f=((i, _, _)) => i),
       goes_to:
-        Option.first_some(
-          shows,
-          first_with_most(samples, ~f=shared_with_root),
+        (
+          Option.is_some(shows)
+            ? shows : first_with_most(samples, ~f=shared_with_root)
         )
         |> Option.map(~f=((_, _, (s, _))) => s),
       has_focus:
@@ -397,24 +425,44 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
     };
   };
   let lines = Id.Map.map(run.samples, ~f=line);
-  let n_ran = List.length(bar) - 1;
+  let chosen =
+    Option.bind(probe, ~f=Id.Map.find(lines))
+    |> Option.bind(~f=line => line.has_focus ? line.goes_to : None);
+  let n_ran = List.length(calls_that_ran) - 1;
   {
     focus,
     lines,
     here,
-    chosen:
-      Option.bind(probe, ~f=Id.Map.find(lines))
-      |> Option.bind(~f=line => line.has_focus ? line.goes_to : None),
+    clicked:
+      is_clicked_call
+        ? Some(List.drop(calls, List.length(calls) - n_here - 1)) : None,
+    chosen,
+    steps:
+      switch (chosen, here_call) {
+      | (Some(s), _) => Some((s.step_start, s.step_end))
+      | (None, Some(c)) when c.depth > 0 && c.entered <= c.left =>
+        Some((c.entered, c.left))
+      | (None, Some(_) | None) => None
+      },
     bar:
-      List.map(List.take(calls, List.length(calls) - n_ran), ~f=id =>
+      List.map(
+        List.take(stored, List.length(stored) - List.length(ran) + 1), ~f=id =>
         {
           ...top_frame,
           id,
         }
       )
-      @ List.rev_map(List.drop(bar, 1), ~f=c => c.frame),
+      @ List.rev_map(List.drop(ran, 1), ~f=c => c.frame),
+    bar_from: Option.value(n_outside, ~default=n_pinned) - 1,
+    bar_pin:
+      Option.bind(pinned, ~f=pin =>
+        is_beneath(stored, ~suffix=pin) ? Some(n_pinned - 1) : None
+      ),
     n_ran,
-    has_focused_call: n_ran >= index + (is_clicked_call ? 2 : 1),
+    is_on_something:
+      n_ran >= index
+      + (is_at_call_site ? 2 : 1)
+      && (n_ran > 0 || Option.is_some(chosen)),
     has_pinned_call: Option.is_none(pinned) || Option.is_some(pinned_call),
   };
 };
@@ -427,7 +475,10 @@ let of_run = (focus: Sample.Focus.t, all: Id.Map.t(list(Sample.t))): t => {
   let (run, answers) =
     PhysMemo.find_or_add(runs, all, ~compute=() => (run_of(all), ref([])));
   switch (
-    List.find(answers^, ~f=known => Sample.Focus.equal(known.focus, focus))
+    List.find(answers^, ~f=known =>
+      phys_equal(known.focus, focus)
+      || Sample.Focus.equal(known.focus, focus)
+    )
   ) {
   | Some(known) => known
   | None =>

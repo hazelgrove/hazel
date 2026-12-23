@@ -113,6 +113,33 @@ let focus_on_pinned = (pinned: list(Id.t)): Sample.Focus.t => {
   pinned: Some(pinned),
 };
 
+/* The pinned call becomes the focus, if there is one; or else there is none. */
+let lose_focus = (z: Zipper.t): Zipper.t =>
+  update(z, focus =>
+    Option.value_map(
+      focus.pinned,
+      ~default=Sample.Focus.init,
+      ~f=focus_on_pinned,
+    )
+  );
+
+let forget_line = (z: Zipper.t): Zipper.t => {
+  let forgotten =
+    update(z, focus =>
+      {
+        ...focus,
+        probe: None,
+      }
+    );
+  if (Sample.Focus.is_set(forgotten.refractors.sample_focus)) {
+    forgotten;
+  } else {
+    let lost = lose_focus(forgotten);
+    Option.is_none(z.refractors.pending_probe_cursor) && auto_focus(lost)
+      ? set_pending_probe(~kind=If_lost, [], lost) : lost;
+  };
+};
+
 let toggle_pin_call = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
   switch (z.refractors.sample_focus.pinned) {
   | Some(existing) when List.equal(Id.equal, call, existing) =>
@@ -136,11 +163,12 @@ let toggle_pin_call = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
 let reset = (z: Zipper.t): Zipper.t =>
   move_by_hand(z, _ => Sample.Focus.init);
 
-let set_index = (z: Zipper.t, i: int): Zipper.t =>
+let move_to = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
   move_by_hand(z, focus =>
     {
       ...focus,
-      index: max(-1, min(i, List.length(focus.calls) - 1)),
+      calls: runs_through(focus.calls, call) ? focus.calls : call,
+      index: List.length(call) - 1,
     }
   );
 
@@ -148,6 +176,6 @@ let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
   switch (a) {
   | Capture(sample) => capture(z, sample)
   | TogglePin(call) => toggle_pin_call(z, call)
-  | SetIndex(i) => set_index(z, i)
+  | MoveTo(call) => move_to(z, call)
   | Reset => reset(z)
   };

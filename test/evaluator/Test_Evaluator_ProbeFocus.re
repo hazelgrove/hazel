@@ -211,6 +211,7 @@ let edit_on_row =
 let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
     ~run=Finished(ed.targets),
+    ~autoprobe_mode=Off,
     ~dynamics=ed.dynamics,
     ~info_map=ed.info_map,
     z,
@@ -355,9 +356,13 @@ map([-1, 5], fun n ->
   double(n)
 )|};
 
-/* The stack focus bar's click on its i-th entry from the outer end. */
+/* The i-th entry of the focus bar from the outer end, without a pin. */
+let on_bar = (z: Haz3lcore.Zipper.t, i: int): list(Id.t) => {
+  let calls = z.refractors.sample_focus.calls;
+  List.drop(calls, List.length(calls) - i - 1);
+};
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
-  Haz3lcore.SampleFocusPerform.set_index(z, i);
+  Haz3lcore.SampleFocusPerform.move_to(z, on_bar(z, i));
 
 /* The page's setting of that name. */
 let probe_all = ref(false);
@@ -621,6 +626,9 @@ module Live = {
 
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
+
+  let bar = (i, t) =>
+    act(Project(SampleFocus(MoveTo(on_bar(cell_zipper(t.cell), i)))), t);
 
   /* P on the caret's line, as ProbeProj does it with the sample shown there */
   let press_p = t => {
@@ -1790,6 +1798,7 @@ let tests = (
         let stopped = (ed: editor) =>
           Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
             ~run=Stopped,
+            ~autoprobe_mode=Off,
             ~dynamics=ed.dynamics,
             ~info_map=ed.info_map,
           );
@@ -1866,7 +1875,7 @@ let tests = (
         let focus_action = a => Live.act(Project(SampleFocus(a)));
         let by_hand = [
           ("click", Live.click(0, 2)),
-          ("focus bar", focus_action(SetIndex(-1))),
+          ("focus bar", focus_action(MoveTo([]))),
           ("reset", focus_action(Reset)),
           ("Step into", Live.step_into(9, 0)),
           ("pin", Live.pin_enclosing_call(0, 0)),
@@ -2045,7 +2054,16 @@ let tests = (
             List.map(cell_zipper(t.cell).refractors.manuals, ~f=fst),
           ),
         );
-        Live.same_focus("the focus stays", before, t);
+        /* in that call, without the line that has its probe no more */
+        check(
+          focus_testable,
+          "the focus stays",
+          {
+            ...Live.focus(before),
+            probe: None,
+          },
+          Live.focus(t),
+        );
       },
     ),
     test_case(
@@ -2302,6 +2320,7 @@ let tests = (
           let z =
             Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
               ~run=Finished(targets),
+              ~autoprobe_mode=Off,
               ~dynamics=ed.dynamics,
               ~info_map=ed.info_map,
               z,
@@ -2907,8 +2926,7 @@ classify(5)|},
                         finished && dies
                           ? Option.is_some(pin') ? `Pinned : `None
                           : had ? `Same : `None;
-                      let lost =
-                        Poly.equal(focus', `None) || is_gone(focused);
+                      let lost = Poly.equal(focus', `None) || dies;
                       /* 3 */
                       let shown = row =>
                         ran(row)
@@ -3212,7 +3230,7 @@ classify(5)|},
         check_pin(
           "in fact(1), the line shows its call of fact(0)",
           Some(4),
-          t |> Live.act(Project(SampleFocus(SetIndex(2)))) |> Live.press_p,
+          t |> Live.bar(2) |> Live.press_p,
         );
         check_pin(
           "from a line inside fact(1), which is no call",
@@ -3275,7 +3293,7 @@ classify(5)|},
         Live.shows(t, [(1, "⊖"), (3, "0"), (5, "0"), (6, "⊖")]);
         /* in f(2): g shows its outermost call, with the call of h in it */
         let in_f = [(1, "20"), (3, "2"), (5, "⊖"), (6, "30")];
-        Live.shows(Live.act(Project(SampleFocus(SetIndex(0))), t), in_f);
+        Live.shows(Live.bar(0, t), in_f);
         Live.shows(Live.click(11, 0, t), in_f);
       },
     ),
@@ -3309,7 +3327,7 @@ classify(5)|},
           )
           |> Live.click(2, 0);
         let id = probe_on_row(Live.editor(t), 2);
-        let up = Live.act(Project(SampleFocus(SetIndex(0))), t);
+        let up = Live.bar(0, t);
         Live.shows(up, [(0, "2"), (2, "⊖")]);
         Live.shows(Live.focus_probe(id, up), [(0, "0"), (2, "0")]);
         /* where the sample was clicked, the focus stays */
@@ -3536,6 +3554,170 @@ p(1)|},
           "with the call clicked",
           ["⊖", "0"],
           arms(Live.click(8, 0, t)),
+        );
+      },
+    ),
+    test_case(
+      "Under a pin, the calls of its arguments can be gone into",
+      `Quick,
+      () => {
+        /* rows: 1 x + 1, 2 a * 2, 5 y + 10, 8 g(3), 9 f(..) */
+        let t =
+          Live.load(
+            "let g(x) =\n  let a = x + 1 in\n  a * 2\nin\nlet f(y) =\n  y + 10\nin\nf(\n  g(3)\n)",
+          )
+          |> Live.pin_call(9, 0);
+        Live.shows(t, [(1, "⊖"), (2, "⊖"), (5, "18"), (8, "8")]);
+        let bar = t => {
+          let shown = Shown.of_run(Live.focus(t), Live.editor(t).dynamics);
+          (
+            List.map(shown.bar, ~f=f => Option.value(f.name, ~default="?")),
+            shown.bar_pin,
+          );
+        };
+        let bar_testable = pair(list(string), option(int));
+        check(
+          bar_testable,
+          "the pin is on the bar",
+          (["f"], Some(0)),
+          bar(t),
+        );
+        let in_g = [(1, "4"), (2, "8"), (5, "⊖"), (8, "8")];
+        let is_reachable = (row, t) => {
+          let ed = Live.editor(t);
+          line(ed, ed.z, probe_on_row(ed, row)).is_reachable;
+        };
+        check(bool, "g is come to with an arrow", true, is_reachable(1, t));
+        List.iter(
+          [("a line of g", (1, 0)), ("the call of g", (8, 0))],
+          ~f=((name, (row, k))) => {
+            let t = Live.click(row, k, t);
+            Live.shows(t, in_g);
+            check(bar_testable, name, (["g"], None), bar(t));
+            check(bool, "and f from there", true, is_reachable(5, t));
+            Live.shows(Live.click(5, 0, t), [(1, "⊖"), (5, "18")]);
+          },
+        );
+      },
+    ),
+    test_case(
+      "The bar and the colors have the pinned call where the lines have it",
+      `Quick,
+      () => {
+        let shown = t =>
+          Shown.of_run(Live.focus(t), Live.editor(t).dynamics);
+        /* rows: 1 y + 1, 4 g(x), 6 f(10) */
+        let t =
+          Live.load("let g(y) =\n  y + 1\nin\nlet f(x) =\n  g(x)\nin\nf(10)")
+          |> Live.click(4, 0);
+        check(
+          option(int),
+          "the call of g was clicked",
+          Some(2),
+          Option.map(shown(t).clicked, ~f=List.length),
+        );
+        let in_f = Live.sample(4, 0, t);
+        let after_step = Live.step_into(6, 0, t);
+        let t = Live.press_p(t);
+        let { here, clicked, bar_from, bar_pin, _ }: Shown.t = shown(t);
+        check(
+          pair(int, pair(int, option(int))),
+          "you are in the call of g, and not above it",
+          (2, (1, Some(1))),
+          (List.length(here), (bar_from, bar_pin)),
+        );
+        check(
+          bool,
+          "which is not clicked beyond",
+          true,
+          Option.is_none(clicked),
+        );
+        /* no sample is chosen after Step into */
+        check(
+          bool,
+          "the steps are those in f",
+          true,
+          Option.exists(shown(after_step).steps, ~f=((first, last)) =>
+            first <= in_f.step_start && last >= in_f.step_end
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A focus on a line at the top level ends with the line's probe",
+      `Quick,
+      () => {
+        let after = change =>
+          Live.load("let a = 1 + 2 in\nlet b = 3 + 4 in\na + b")
+          |> Live.click(0, 0)
+          |> change
+          |> Live.finish
+          |> Live.focus;
+        let hide = Live.act(Probe(ToggleManual));
+        check(
+          focus_testable,
+          "none, as the caret's line has no probe",
+          Sample.Focus.init,
+          after(hide),
+        );
+        let row_1 = ref(Id.invalid);
+        let focus =
+          after(t => {
+            row_1 := probe_on_row(Live.editor(t), 1);
+            t |> hide |> Live.caret_to(1, 9);
+          });
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "or on the line that the caret has come to",
+          Some(row_1^),
+          focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "Unpinning leaves no focus on a line that a stopped run did not come to",
+      `Quick,
+      () => {
+        /* rows: 0 10 + 1, 1 x * 2, 3 2 + 3, 4 f(..) */
+        let t =
+          Live.load("let a = 10 + 1 in\nlet f(x) = x * 2 in\nf(\n  2 + 3\n)")
+          |> Live.pin_call(4, 0)
+          |> Live.click(3, 0);
+        let ed = Live.editor(t);
+        let first = probe_on_row(ed, 0);
+        let pinned = Option.value_exn(ed.z.refractors.sample_focus.pinned);
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            caret_on_row(ed, ed.z, 0),
+            pinned,
+          )
+          |> effects(
+               ~run=Stopped,
+               ~dynamics=Id.Map.filter_keys(ed.dynamics, ~f=Id.equal(first)),
+               ed,
+             );
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "it goes to the caret's line",
+          Some(first),
+          z.refractors.sample_focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "A pin ends when an edit makes the call one that does not match",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f = fun 1 ->\n  2 in\nlet p = f(_) in\np(1)")
+          |> Live.pin_call(3, 0);
+        let t = Live.retype(~row=3, ~from=2, ~until=3, "3", t);
+        check(bool, "pinned", true, Option.is_some(Live.focus(t).pinned));
+        check(
+          bool,
+          "and not when the run is there",
+          true,
+          Option.is_none(Live.focus(Live.finish(t)).pinned),
         );
       },
     ),

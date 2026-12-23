@@ -5,6 +5,7 @@ let request_due:
 let resolve_pending_probe_cursor:
   (
     ~run: Language.Dynamics.run,
+    ~autoprobe_mode: AutoProbe.t,
     ~dynamics: Language.Dynamics.Map.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t

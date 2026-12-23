@@ -314,6 +314,40 @@ let deepest = (ss: list(Sample.t)): Sample.t =>
 
 let choice_tests = [
   test_case(
+    "Beneath a call that is not shown nothing is, also if it came to no probe",
+    `Quick,
+    () => {
+      let all =
+        get_probes_map(
+          {|let h = fun x -> ^^probe(x * 10) in
+let g = fun x ->
+  if x == 0
+  then h(0)
+  else
+    let a = ^^probe(x + 1) in
+    h(a)
+in
+let run = fun z ->
+  let r1 = g(0) in
+  let r2 = g(5) in
+  r1 + r2
+in
+^^probe(run(0))|},
+        );
+      check(
+        list(string),
+        "h is shown in g(5), as g is",
+        ["6", "60", "60"],
+        Id.Map.to_alist(all)
+        |> List.filter_map(~f=pick(~focus=Sample.Focus.init, all))
+        |> List.map(~f=(s: Sample.t) =>
+             Test_Evaluator_Probes.format_sample_value(s.value)
+           )
+        |> List.sort(~compare=String.compare),
+      );
+    },
+  ),
+  test_case(
     "Deep recursion: the outermost call is chosen, by one pass over the samples",
     `Quick,
     () => {

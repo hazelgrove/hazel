@@ -23,16 +23,26 @@ type t = {
   focus: Sample.Focus.t,
   /* of each probe with samples */
   lines: Util.Id.Map.t(line),
-  /* the call where the user is, under a pin at least the pinned one */
+  /* the call where the user is, under a pin the pinned one or one inside it or
+     its arguments */
   here: list(Util.Id.t),
+  /* the call that they clicked where it is called, which is here */
+  clicked: option(list(Util.Id.t)),
   /* the sample that the user chose, if this run has it */
   chosen: option(Sample.t),
-  /* Sample.Focus.calls with the functions of this run, and how many of them,
-     from the outermost, ran */
+  /* the steps of that sample, or else those that ran here */
+  steps: option((int, int)),
+  /* the focus bar: the path to here and beyond, with the functions of this run,
+     innermost first, and counted from the outermost, 0, the first call that the
+     user can be in (-1 is the top level) and the pinned one, if it is on it */
   bar: CallStack.t,
+  bar_from: int,
+  bar_pin: option(int),
+  /* how many of Sample.Focus.calls ran, from the outermost */
   n_ran: int,
-  /* the focused call ran: the clicked one, or the one where the bar stands */
-  has_focused_call: bool,
+  /* the focus has the chosen sample, or a call that ran: the clicked one, or the
+     one where the bar stands, or at the top level one that is remembered */
+  is_on_something: bool,
   /* the pinned call ran, if there is one */
   has_pinned_call: bool,
 };

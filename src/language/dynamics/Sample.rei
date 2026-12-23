@@ -95,6 +95,8 @@ module Focus: {
   };
   let init: t;
   let is_set: t => bool;
+  /* A call was clicked where it is called: the next one on the path. */
+  let is_at_call_site: t => bool;
   type relative_level =
     | Above(int)
     | Below(int)

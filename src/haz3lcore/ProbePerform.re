@@ -290,7 +290,9 @@ let add_ids_from_multi_term =
 
 /* A change of the probes by the user, or by an edit that puts two on one line:
  * it ends the pin if it takes away the probe of the pinned call, in whatever
- * way, and leaves none there. Auto Probe's lines follow only in the next pass,
+ * way, and leaves none there. The clicked line is forgotten likewise, unless a
+ * call was clicked there, which stays the focus; if that was all there was, the
+ * focus ends. Auto Probe's lines follow only in the next pass,
  * so they are looked up ahead, before the change too: a line that an edit has
  * taken away is not this change's doing. */
 let changing_probes =
@@ -307,17 +309,22 @@ let changing_probes =
       id,
       add_ids_from_multi_term(~syntax, ~info_map, z),
     );
-  phys_equal(changed, z)
-    ? z
-    : SampleFocusPerform.update_pinned_call(
+  let is_left = id => has(id, changed) || !has(id, z);
+  if (phys_equal(changed, z)) {
+    z;
+  } else {
+    let changed =
+      SampleFocusPerform.update_pinned_call(
         changed,
         Option.filter(~f=pinned =>
-          switch (pinned) {
-          | [id, ..._] => has(id, changed) || !has(id, z)
-          | [] => true
-          }
+          List.hd(pinned) |> Option.for_all(~f=is_left)
         ),
       );
+    let focus = changed.refractors.sample_focus;
+    Option.for_all(focus.probe, ~f=is_left)
+    || Sample.Focus.is_at_call_site(focus)
+      ? changed : SampleFocusPerform.forget_line(changed);
+  };
 };
 
 /* The Auto Probe lines that were not there before join an automatic request

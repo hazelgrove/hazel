@@ -417,15 +417,7 @@ let color_clss = (~settings, shown: Shown.t, sample: Sample.t): list(string) => 
   let call = CallStack.ids_of_stack(sample.call_stack);
   let is_here = List.equal(Id.equal, call, here);
   let step_range_clss = () =>
-    switch (
-      Sample.Focus.step_containment(
-        ~focus_range=
-          Option.map(shown.chosen, ~f=(s: Sample.t) =>
-            (s.step_start, s.step_end)
-          ),
-        sample,
-      )
-    ) {
+    switch (Sample.Focus.step_containment(~focus_range=shown.steps, sample)) {
     | StepEqual => ["focus"]
     | StepContains => ["related-before"]
     | StepContainedWithin => ["related-after"]
@@ -442,9 +434,7 @@ let color_clss = (~settings, shown: Shown.t, sample: Sample.t): list(string) => 
         Sample.Focus.is_below(CallStack.ids_of_stack(call), here)
       );
     let below =
-      Option.bind(shown.focus.probe, ~f=probe =>
-        Sample.Focus.is_below([probe, ...here], call)
-      );
+      Option.bind(shown.clicked, ~f=Sample.Focus.is_below(_, call));
     switch (is_here, above, below) {
     | (true, _, _) => ["focus"]
     | (_, Some(0), _) => ["related-before"]

@@ -41,7 +41,8 @@ type sample_focus =
   | Capture(Language.Sample.Capture.t)
   /* a call, by the ids of the applications that lead to it, innermost first */
   | TogglePin(list(Util.Id.t))
-  | SetIndex(int)
+  /* a call on the focus bar; the top level is [] */
+  | MoveTo(list(Util.Id.t))
   | Reset;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type chooser =

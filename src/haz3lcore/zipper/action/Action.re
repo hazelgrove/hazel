@@ -57,7 +57,7 @@ type sample_focus =
   | Capture(Language.Sample.Capture.t)
   /* a call, by the ids of the applications that lead to it, innermost first */
   | TogglePin(list(Id.t))
-  | SetIndex(int) /* Navigate to a specific depth in the call stack */
+  | MoveTo(list(Id.t)) /* a call on the focus bar */
   | Reset;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

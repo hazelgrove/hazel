@@ -35,25 +35,12 @@ let legend_sample =
     step_start,
     step_end,
   };
-  let shown: Shown.t = {
-    focus: {
-      ...Sample.Focus.init,
-      probe: indicated_call,
-    },
-    lines: Id.Map.empty,
-    here: CallStack.ids_of_stack(cursor_stack),
-    chosen:
-      Option.map(focus_step_range, ~f=((step_start, step_end)) =>
-        {
-          ...sample,
-          step_start,
-          step_end,
-        }
-      ),
-    bar: cursor_stack,
-    n_ran: List.length(cursor_stack),
-    has_focused_call: true,
-    has_pinned_call: true,
+  let here = CallStack.ids_of_stack(cursor_stack);
+  let shown = {
+    ...Shown.of_run(Sample.Focus.init, Id.Map.empty),
+    here,
+    clicked: Option.map(indicated_call, ~f=id => [id, ...here]),
+    steps: focus_step_range,
   };
   let settings = {
     ...ProbeProj.Settings.s^,

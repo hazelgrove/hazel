@@ -257,6 +257,14 @@ module Focus = {
   let is_set = (focus: t): bool =>
     Option.is_some(focus.probe) || !List.is_empty(focus.calls);
 
+  let is_at_call_site = ({ calls, index, probe, _ }: t): bool =>
+    Option.is_some(probe)
+    && Option.equal(
+         Id.equal,
+         probe,
+         List.nth(calls, List.length(calls) - index - 2),
+       );
+
   /* Relative call-stack depth between two samples */
   type relative_level =
     | Above(int)

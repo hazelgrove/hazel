@@ -521,7 +521,7 @@ let tests = (
       () => {
         let m1 = apply(mk_model(), insert("1"));
         let t1 = text_of(m1);
-        let m2 = apply(m1, focus_action(SetIndex(0)));
+        let m2 = apply(m1, focus_action(MoveTo([])));
         let m3 = apply(m2, focus_action(Reset));
         check(int, "focus moves pushed nothing", 1, undo_len(m3));
         let m4 = apply(m3, pin);
