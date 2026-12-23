@@ -418,7 +418,7 @@ let in_drawer = (r: packed_renderer, rows: int): bool =>
 /* Whose width a sample in the drawer has. The probe has one, which is every
    sample's until that sample is resized by itself; its own width then goes
    with it, whether it is shown first, later or alone. A resize changes:
-   - by Shift+Left/Right, the width that the indicated sample has;
+   - by Shift+Left/Right, the width that the focused sample has;
    - by a drag, the same, but a sample shown after others, which has the
      probe's, gets its own: resizing them all would move it out from under
      the pointer.
@@ -465,10 +465,8 @@ module DrawerWidth = {
   };
 
   /* What Shift+Left/Right does, by columns. */
-  let step =
-      (model: probe_model, ~indicated: option(Sample.t), columns: int)
-      : action => {
-    let owner = Option.value_map(indicated, ~default=Probe, ~f=owner(model));
+  let step = (model: probe_model, sample: Sample.t, columns: int): action => {
+    let owner = owner(model, sample);
     resize(model, owner, width(model, owner) + columns);
   };
 
@@ -1985,7 +1983,7 @@ let key_handler =
       ctx: probe_ctx,
       ~id: Id.t,
       ~drawer_mode_active: bool,
-      ~rich_live: bool,
+      ~outlined: option(Sample.t),
       local,
       evt,
     ) => {
@@ -2029,18 +2027,16 @@ let key_handler =
   | D("Home") =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | D("ArrowRight" | "ArrowLeft") when key.shift == Down && rich_live =>
-    /* a rich view has its own width: setting the samples' would show nothing
-       and still be an undo step */
-    Many([Stop_propagation, Prevent_default])
   | D(("ArrowRight" | "ArrowLeft") as dir)
       when key.shift == Down && drawer_mode_active =>
-    /* in the drawer, 4 columns a step */
+    /* 4 columns a step. A rich view has a width of its own, and an empty
+       drawer none: setting one would show nothing and be an undo step. */
     let step = dir == "ArrowRight" ? 4 : (-4);
     Many([
-      local(
-        DrawerWidth.step(ctx.model, ~indicated=ctx.focused_sample, step),
-      ),
+      switch (outlined) {
+      | Some(sample) => local(DrawerWidth.step(ctx.model, sample, step))
+      | None => Ignore
+      },
       Stop_propagation,
       Prevent_default,
     ]);
@@ -2383,8 +2379,8 @@ let live_offside_view =
       /* When set (drawer mode, rich renderer active), replaces the sample
        * views entirely — the drawer shows the rich rendering instead. */
       ~rich_content: option(Node.t)=None,
-      /* Whether the live sample is drawn by the rich view, not as text. */
-      ~rich_live: bool=false,
+      /* in a drawer: see outlined */
+      ~outlined: option(Sample.t)=None,
       /* Content taller than the drawer cap; gates the wrapper's
        * scroll-affordance fade via the drawer-overflow class. */
       ~scrollable: bool=false,
@@ -2417,7 +2413,7 @@ let live_offside_view =
       ),
       Attr.tabindex(0),
       Attr.on_keydown_js_of_ocaml(
-        key_handler(ctx, ~id, ~drawer_mode_active, ~rich_live, local),
+        key_handler(ctx, ~id, ~drawer_mode_active, ~outlined, local),
       ),
       Attr.on_focus_js_of_ocaml(
         indicate_on_focus(
@@ -2612,6 +2608,8 @@ let probed_sort = (info: info): Sort.t =>
 type drawer = {
   rich: bool,
   parts: list((Sample.t, drawn)),
+  /* the sample with the focus, if any is shown */
+  focused: option((Sample.t, drawn)),
 };
 
 let drawer_of = (model: probe_model, info: info): drawer => {
@@ -2660,9 +2658,14 @@ let drawer_of = (model: probe_model, info: info): drawer => {
       }
     | None => chip(sample)
     };
+  let parts = List.map(samples, ~f=s => (s, part(s)));
   {
     rich: Option.is_some(picked),
-    parts: List.map(samples, ~f=s => (s, part(s))),
+    parts,
+    focused:
+      Option.bind(focused, ~f=focused =>
+        List.find(parts, ~f=((s: Sample.t, _)) => s.id == focused.id)
+      ),
   };
 };
 
@@ -2674,6 +2677,15 @@ let content_rows = (drawer: drawer): int =>
     | Outline(_, n) => max(rows, n)
     }
   );
+
+/* The focused sample if it is drawn as an outline, whose width Shift+Left/Right
+   sets. */
+let outlined = (drawer: drawer): option(Sample.t) =>
+  switch (drawer.focused) {
+  | Some((sample, Outline(_))) => Some(sample)
+  | Some((_, View(_)))
+  | None => None
+  };
 
 /* Leaving the drawer hides a rich view that only fits there, so drop the
    renderer with it: the menu then offers `View as` again and choosing it
@@ -3000,11 +3012,11 @@ module M: Projector = {
       );
     /* Many mode: every sample side by side, those the renderer can't draw as
        they are without it, folds and all. The indicated sample is live; the
-       others are previews, and a click focuses their sample. Also whether the
-       live one is a rich view.        A preview is no taller than the drawer, so that a drawer costs as much
+       others are previews, and a click focuses their sample.
+       A preview is no taller than the drawer, so that a drawer costs as much
        to draw as its samples are many, however long they are; the live view
        is whole, for scrolling, Cmd+F and copying. */
-    let rich_samples = (data: offside_data, parts): (Node.t, bool) => {
+    let rich_samples = (data: offside_data, parts): Node.t => {
       let live_id =
         Option.map(data.ctx.focused_sample, ~f=(s: Sample.t) => s.id);
       let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
@@ -3073,38 +3085,32 @@ module M: Projector = {
           | Outline(_) => (sample, None)
           }
         );
-      (
-        div(
-          ~attrs=[Attr.classes(["rich-samples"])],
-          List.map(~f=((s, view)) => place(s, view), views),
-        ),
-        List.exists(views, ~f=((s, view)) =>
-          is_live(s) && Option.is_some(view)
-        ),
+      div(
+        ~attrs=[Attr.classes(["rich-samples"])],
+        List.map(~f=((s, view)) => place(s, view), views),
       );
     };
     let rich_drawer =
       (
         switch (data_opt, contents) {
-        | (Some(data), Some({ rich: true, parts: [_, _, ..._] as parts })) =>
+        | (
+            Some(data),
+            Some({ rich: true, parts: [_, _, ..._] as parts, _ }),
+          ) =>
           Some(rich_samples(data, parts))
-        | (_, Some({ rich: true, _ })) =>
-          rich_of() |> Option.map(~f=view => (view, true))
+        | (_, Some({ rich: true, _ })) => rich_of()
         | (_, Some({ rich: false, _ }) | None) => None
         }
       )
-      |> Option.map(~f=((content, live)) =>
-           (
+      |> Option.map(
+           ~f=
              rich_drawer_view(
                ~local,
                ~overflowing=drawer_overflow,
                /* auto-rich (no explicit renderer) has nothing to close:
                   dismissal would just re-trigger */
                ~closable=Option.is_some(model.active_renderer),
-               content,
              ),
-             live,
-           )
          );
     View.{
       inline: Node.div([]),
@@ -3121,8 +3127,8 @@ module M: Projector = {
                   ~display=Block,
                   ~include_nav_bar=false,
                   ~drawer_mode_active=true,
-                  ~rich_content=Option.map(~f=fst, rich_drawer),
-                  ~rich_live=Option.exists(~f=snd, rich_drawer),
+                  ~rich_content=rich_drawer,
+                  ~outlined=Option.bind(contents, ~f=outlined),
                   ~scrollable=drawer_overflow,
                   data,
                   local,

@@ -136,8 +136,7 @@ module DrawerWidth: {
   /* Sets this width: to what the model has, if it is this already. */
   let resize: (probe_model, owner, int) => action;
   /* What Shift+Left/Right does, by columns. */
-  let step:
-    (probe_model, ~indicated: option(Language.Sample.t), int) => action;
+  let step: (probe_model, Language.Sample.t, int) => action;
   /* What a drag of the sample to this width does, given the model as it was
      when the drag began. */
   let drag:

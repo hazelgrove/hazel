@@ -67,6 +67,24 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
   };
 };
 
+/* A probe with a pin that hides its samples before the [from]-th. By itself the
+   first is the one aligned with the focus. */
+let hiding = (~from: int, values): ProjectorBase.info => {
+  let info = probe(values);
+  let pin = (d: Dynamics.Info.t): Dynamics.Info.t => {
+    ...d,
+    pinned_interval: Some((from, 99)),
+    sample_focus: {
+      ...d.sample_focus,
+      pinned_stack: Some([frame("pinned")]),
+    },
+  };
+  {
+    ...info,
+    dynamics: Option.map(info.dynamics, ~f=pin),
+  };
+};
+
 let model_of = (rid: string): ProbeProj.M.model =>
   ProbeProj.model_string_for_renderer(rid)
   |> Option.value_exn
@@ -1252,6 +1270,33 @@ let tests = (
       },
     ),
     test_case(
+      "Shift+Right resizes only an outline that is drawn",
+      `Quick,
+      () => {
+        let picked =
+          model_of("card") |> update(probe([card]), SetDrawerMode(true));
+        let text = model_of("drawer");
+        check(int, "a card by itself", 0, resizes(probe([card]), text));
+        check(int, "a card picked", 0, resizes(probe([card]), picked));
+        in_window(
+          Many,
+          () => {
+            let mixed = focus => probe(~focus, [card, tall_text(10)]);
+            check(int, "a card beside text", 0, resizes(mixed(0), text));
+            check(int, "the text", 1, resizes(mixed(1), text));
+            check(
+              int,
+              "the text, a card picked",
+              1,
+              resizes(mixed(1), picked),
+            );
+          },
+        );
+        let hidden = hiding(~from=5, [tall_text(10)]);
+        check(int, "no sample shown", 0, resizes(hidden, text));
+      },
+    ),
+    test_case(
       "Shift+Esc resets the probe and the focus at once",
       `Quick,
       () => {
@@ -1279,23 +1324,7 @@ let tests = (
       "a sample that a pin hides has no say in the drawer",
       `Quick,
       () => {
-        /* by itself the first is the one aligned with the focus */
-        let hiding = (values): ProjectorBase.info => {
-          let info = probe(values);
-          let pin = (d: Dynamics.Info.t): Dynamics.Info.t => {
-            ...d,
-            pinned_interval: Some((1, 9)),
-            sample_focus: {
-              ...d.sample_focus,
-              pinned_stack: Some([frame("pinned")]),
-            },
-          };
-          {
-            ...info,
-            dynamics: Option.map(info.dynamics, ~f=pin),
-          };
-        };
-        let info = hiding([table(20), table(2)]);
+        let info = hiding(~from=1, [table(20), table(2)]);
         List.iter([Sample.Window.Single, Many], ~f=window =>
           in_window(
             window,

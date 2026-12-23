@@ -564,14 +564,7 @@ let test_drawer_widths = () =>
         ),
       );
     let step = (model, indicated, columns) =>
-      act(
-        model,
-        ProbeProj.DrawerWidth.step(
-          model,
-          ~indicated=Some(indicated),
-          columns,
-        ),
-      );
+      act(model, ProbeProj.DrawerWidth.step(model, indicated, columns));
     let saved = ProbeProj.Settings.s^;
     Fun.protect(
       ~finally=
