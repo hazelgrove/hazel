@@ -116,6 +116,7 @@ let suites =
       Test_HazelJson_JsonADT.tests,
       Test_PatternMatch.tests,
       Test_Equality.tests,
+      Test_Printed.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_CodeScroll.tests,
