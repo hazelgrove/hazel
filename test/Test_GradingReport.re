@@ -219,6 +219,86 @@ let grading_box_has_largest_number = () => {
   check(option(string), "max", Some("2147483647"), max);
 };
 
+/* All three point editors can be open at once, and Confirm looks its box up
+   by id, so no two may share one. */
+let grading_boxes_have_distinct_ids = () => {
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        instructor_mode: true,
+      },
+      (),
+    );
+  let ignore = Virtual_dom.Vdom.Effect.Ignore;
+  let syntax_report: Web.CodeGrading.SyntaxReport.t = {
+    hinted_results: [],
+    percentage: 0.0,
+  };
+  let panels = [
+    Web.CodeGrading.TestValidationReport.view(
+      ~globals,
+      ~signal_jump=_ => ignore,
+      ~signal_editing_test_val_rep=ignore,
+      ~signal_update_test_val=(_, _) => ignore,
+      ~signal_textbox_active=ignore,
+      ~editing_test_val_rep=true,
+      {
+        test_results: None,
+        required: 0,
+        provided: 0,
+      },
+      1,
+      1,
+    ),
+    Web.CodeGrading.MutationTestingReport.summary(
+      ~globals,
+      ~editing_mut_test_rep=true,
+      ~inject_editing_mut_test_rep=ignore,
+      ~inject_update_mut_test_rep=(_, _) => ignore,
+      ~select_textbox=ignore,
+      ~eval_pending=false,
+      ~report={ results: [] },
+      ~max_points=1,
+    ),
+    Web.CodeGrading.ImplGradingReport.view(
+      ~globals,
+      ~editing_impl_grd_rep=true,
+      ~signal_jump=_ => ignore,
+      ~inject_set_editing_impl_grd_rep=ignore,
+      ~inject_update_impl_grd_rep=(_, _) => ignore,
+      ~select_textbox=ignore,
+      ~eval_pending=false,
+      ~report={
+        hints: [],
+        test_results: None,
+        hinted_results: [],
+      },
+      ~syntax_report,
+      ~max_points=1,
+    ),
+  ];
+  let ids =
+    Virtual_dom.Vdom.Node.div(panels)
+    |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+    |> Virtual_dom_test_helpers.Node_helpers.select(~selector="input")
+    |> List.filter_map(~f=(input: Virtual_dom_test_helpers.Node_helpers.t) =>
+         switch (input) {
+         | Element({ attributes, _ }) =>
+           List.Assoc.find(attributes, ~equal=String.equal, "id")
+         | Text(_)
+         | Widget => None
+         }
+       );
+  check(int, "boxes", 4, List.length(ids));
+  check(
+    list(string),
+    "ids used twice",
+    [],
+    List.find_all_dups(ids, ~compare=String.compare),
+  );
+};
+
 let tests = (
   "GradingReport",
   [
@@ -231,6 +311,11 @@ let tests = (
       "a grading box names the largest number",
       `Quick,
       grading_box_has_largest_number,
+    ),
+    test_case(
+      "grading boxes have distinct ids",
+      `Quick,
+      grading_boxes_have_distinct_ids,
     ),
     test_case("max_points_of Code", `Quick, max_points_code),
     test_case("max_points_of Derivation", `Quick, max_points_derivation),

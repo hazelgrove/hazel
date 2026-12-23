@@ -56,6 +56,9 @@ let read_int_input = (id: string): option(int) =>
   );
 
 module TestValidationReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "test-val-point-max-input";
+
   type t = {
     test_results: option(TestResults.t),
     required: int,
@@ -162,7 +165,7 @@ module TestValidationReport = {
                         [
                           label([text("Points:")]),
                           int_input(
-                            ~id="point-max-input",
+                            ~id=points_input_id,
                             ~value=max_points,
                             ~on_focus=signal_textbox_active,
                           ),
@@ -183,7 +186,7 @@ module TestValidationReport = {
                         ~attrs=[Attr.class_("edit-icon")],
                         [
                           Widgets.button(Icons.confirm, _ =>
-                            switch (read_int_input("point-max-input")) {
+                            switch (read_int_input(points_input_id)) {
                             | None => Virtual_dom.Vdom.Effect.Ignore
                             | Some(dist) =>
                               switch (read_int_input("test-required-input")) {
@@ -247,6 +250,9 @@ module TestValidationReport = {
 };
 
 module MutationTestingReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "mut-test-point-max-input";
+
   type t = {results: list((TestStatus.t, hint))};
 
   let hidden_bug_status =
@@ -363,7 +369,7 @@ module MutationTestingReport = {
                 [
                   label([text("Points:")]),
                   int_input(
-                    ~id="point-max-input",
+                    ~id=points_input_id,
                     ~value=max_points,
                     ~on_focus=select_textbox,
                   ),
@@ -373,7 +379,7 @@ module MutationTestingReport = {
                 ~attrs=[Attr.class_("edit-icon")],
                 [
                   Widgets.button(Icons.confirm, _ =>
-                    switch (read_int_input("point-max-input")) {
+                    switch (read_int_input(points_input_id)) {
                     | Some(dist) =>
                       let new_hints =
                         List.init(total, ~f=i =>
@@ -829,6 +835,9 @@ module SyntaxReport = {
 };
 
 module ImplGradingReport = {
+  /* Its own, as other panels' point editors can be open at the same time. */
+  let points_input_id = "impl-grd-point-max-input";
+
   type t = {
     hints: list(hint),
     test_results: option(TestResults.t),
@@ -1085,7 +1094,7 @@ module ImplGradingReport = {
                               [
                                 label([text("Points:")]),
                                 int_input(
-                                  ~id="point-max-input",
+                                  ~id=points_input_id,
                                   ~value=max_points,
                                   ~on_focus=select_textbox,
                                 ),
@@ -1095,7 +1104,7 @@ module ImplGradingReport = {
                               ~attrs=[Attr.class_("edit-icon")],
                               [
                                 Widgets.button(Icons.confirm, _ =>
-                                  switch (read_int_input("point-max-input")) {
+                                  switch (read_int_input(points_input_id)) {
                                   | Some(dist) =>
                                     let new_hints =
                                       List.init(
