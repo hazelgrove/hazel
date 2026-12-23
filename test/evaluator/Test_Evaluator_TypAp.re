@@ -716,6 +716,36 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* None of these has a body to put the cast in. */
+    test_case("a function cast to a recursive function type", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type F(a) = a -> F(a) in let h : ? = string_of_int in let g : F(Int) = h in g(1)",
+            "\"1\" : (rec F -> (abs a -> a -> F(a)))(Int)",
+          ),
+          (
+            "type F = Int -> [F] in let mk = fun (x : Int, y : Int) -> [] in let h : ? = mk(1, _) in let g : F = h in g(2)",
+            "[]",
+          ),
+          (
+            "type F(a) = a -> [F(a)] in let mk = fun (x : Int, y : ?) -> [y] in let h : ? = mk(1, _) in let g : F(Int) = h in g(2)",
+            "[2 : (rec F -> (abs a -> a -> [F(a)]))(Int)]",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     /* `poly ? -> …` does not say how many types it takes, and `typfun ? -> …`
        not what it calls them. */
     test_case(

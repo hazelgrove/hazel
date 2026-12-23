@@ -87,6 +87,24 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 
+/* A function under a cast that stays on it, with the argument and result type it
+   is cast to: a builtin, a partial application or a constructor, which have no
+   body to put the cast in. The type can be a recursive one that unrolls to a
+   function type, as `F` is in `type F = Int -> F`. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, { term: Arrow(t1, t2), _ }) => Some((d, t1, t2))
+  | Asc(d, ty) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(t1, t2)) => Some((d, t1, t2))
+    /* A cast to a type of any other form is no function's. */
+    | Some(_)
+    | None => None
+    }
+  /* Nothing else is a cast. */
+  | _ => None
+  };
+
 /* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
    [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
    and binders of which one side does not say the number are the other's. A
