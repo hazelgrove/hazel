@@ -42,6 +42,7 @@ module IdTag: {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
   };
+  let annotation_entry_of: t => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
