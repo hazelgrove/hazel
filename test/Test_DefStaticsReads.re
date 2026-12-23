@@ -381,6 +381,38 @@ let edits = [
       (0, 0),
     ),
   ),
+  /* `x` is Int by its own annotation, and T by the signature: which T, only
+     the signature asks */
+  edit_case(
+    "a hidden type's definition declared again above an annotated member",
+    same_as_fresh(
+      ~at=`Last,
+      "module M : { type T; let x : T } = { type T = Int; type U = Int; let x : Int = 1 } in M.x",
+      "U",
+      "T",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "a hidden type's definition declared again above a module in the module",
+    same_as_fresh(
+      ~at=`Last,
+      "module M : { type T; module N : { let x : T } } = { type T = Bool; type U = Int; module N = { let x = 1 } } in M.N.x",
+      "U",
+      "T",
+      (1, 0),
+    ),
+  ),
+  edit_case(
+    "a signature that its module does not fit",
+    same_as_fresh(
+      ~at=`Last,
+      "type A = { type T; let x : T } in type F = { type T(a); let x : T } in module M : F = { type T(a) = Int; let x = 1 } in M.x",
+      "F",
+      "A",
+      (1, 2),
+    ),
+  ),
   edit_case(
     "a hidden type without the argument it takes",
     same_as_fresh(
