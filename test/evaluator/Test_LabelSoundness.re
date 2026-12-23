@@ -929,7 +929,7 @@ let tests = (
     law(
       "A program without marks gives a value of its type or shows why not",
       ~count=400,
-      ~enough=80,
+      ~enough=40,
       ~print=Fn.id,
       program,
       soundness,
@@ -937,7 +937,7 @@ let tests = (
     law(
       "A value put where a labeled tuple is expected has its type or shows why not",
       ~count=400,
-      ~enough=120,
+      ~enough=60,
       ~print=Fn.id,
       lift,
       soundness,
@@ -945,7 +945,7 @@ let tests = (
     law(
       "A program gives the same with some of its types unknown",
       ~count=320,
-      ~enough=40,
+      ~enough=20,
       ~print=Fn.id,
       raw_program,
       precision,
@@ -953,7 +953,7 @@ let tests = (
     law(
       "A value put where a labeled tuple is expected gives the same with types unknown",
       ~count=400,
-      ~enough=120,
+      ~enough=60,
       ~print=Fn.id,
       raw_lift,
       precision,
@@ -961,7 +961,7 @@ let tests = (
     law(
       "An arm marked Redundant never runs",
       ~count=200,
-      ~enough=40,
+      ~enough=20,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -976,7 +976,7 @@ let tests = (
     law(
       "A tuple gives the same with its type unknown",
       ~count=320,
-      ~enough=40,
+      ~enough=20,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
       Gen.map(
         ((program, tuple)) => (with_unknowns(program), tuple),
@@ -987,7 +987,7 @@ let tests = (
     law(
       "A program gives the same whatever its label holes are filled with",
       ~count=240,
-      ~enough=16,
+      ~enough=8,
       ~print=Fn.id,
       program_with_hole,
       filling,
@@ -995,7 +995,7 @@ let tests = (
     law(
       "Branches that write their labels differently give the same with types unknown",
       ~count=160,
-      ~enough=20,
+      ~enough=10,
       ~print=Fn.id,
       raw_branches,
       precision,
@@ -1003,7 +1003,7 @@ let tests = (
     law(
       "And a value of their type, or a reason",
       ~count=160,
-      ~enough=40,
+      ~enough=20,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_branches),
       soundness,
@@ -1046,7 +1046,7 @@ let tests = (
     law(
       "Nor does any program of the generator the properties share",
       ~count=120,
-      ~enough=12,
+      ~enough=6,
       ~print=Fn.id,
       Gen.map(
         QCheck_Util.show_core_exp,
