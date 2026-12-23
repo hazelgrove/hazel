@@ -126,6 +126,10 @@ let read_file = path => {
   s;
 };
 
+/* gone on with from one ctx to the next */
+let folded_definitions =
+  Ctx.fold_definitions(~init=[], ~f=(_, newer, entry) => [entry, ...newer]);
+
 /* Whether [entry] can say what a type is: an alias, or a module as a value's
    type shows it. */
 let scan_definitions = (ctx: Ctx.t): list(Ctx.entry) =>
@@ -217,13 +221,19 @@ let check_ctxs = (what, ctxs) => {
     ctxs,
   );
   check(bool, what ++ ": some lookups", true, checked^ > 0);
-  List.iteri(ctxs, ~f=(i, ctx) =>
-    check(
-      bool,
-      Printf.sprintf("%s: ctx %d, definitions", what, i),
-      true,
-      List.equal(phys_equal, Ctx.definitions(ctx), scan_definitions(ctx)),
-    )
+  List.iteri(
+    ctxs,
+    ~f=(i, ctx) => {
+      let same = (how, definitions) =>
+        check(
+          bool,
+          Printf.sprintf("%s: ctx %d, definitions %s", what, i, how),
+          true,
+          List.equal(phys_equal, definitions, scan_definitions(ctx)),
+        );
+      same("asked for", Ctx.definitions(ctx));
+      same("folded", folded_definitions(ctx));
+    },
   );
 };
 
