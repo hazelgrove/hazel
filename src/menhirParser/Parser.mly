@@ -1,5 +1,37 @@
 %{
 open AST
+
+(* Whether a type contains an unparenthesized form looser than `:` in the
+   editor (leading `+`, bare `+` sums, `poly`, `rec`, or `⧖`) at its edge
+   before a second `:` in mpat. Checking the left side too rejects forms like
+   `+A -> Int : Bool`, where MakeTerm and Menhir disagree. *)
+let rec open_for_colon = function
+  | PolyType (_, _)
+  | RecType (_, _)
+  | SumTyp _
+  | BinHoleTyp (_, _) -> true
+  | ArrowType (t1, t2)
+  | ProdExtension (t1, t2)
+  | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
+  | ParenTyp _
+  | IntType
+  | SIntType
+  | StringType
+  | FloatType
+  | BoolType
+  | NatType
+  | VoidType
+  | UnknownType _
+  | TupleType _
+  | ArrayType _
+  | TypVar _
+  | InvalidTyp _
+  | ProofOfType _
+  | LabelType _
+  | ExplicitNonlabelType
+  | TupLabelType (_, _)
+  | IndicationTyp _
+  | Sig _ -> false
 %}
 
 
@@ -595,8 +627,14 @@ mpat:
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
-       MakeTerm. */
-    | mp = mpat; COLON; t = typ { AscMPat(mp, t) }
+       MakeTerm. Reject a second `:` after a type with an unparenthesized
+       form looser than `:` in the editor. */
+    | mp = mpat; COLON; t = typ {
+        match mp with
+        | AscMPat(_, t1) when open_for_colon t1 ->
+            raise Stdlib.Parsing.Parse_error
+        | _ -> AscMPat(mp, t)
+      }
 
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
