@@ -55,12 +55,12 @@
  *
  *               | automatic (Fill_gap)         | the user's (Explicit)
  *   ------------+------------------------------+--------------------------
- *   set by      | an edit, for Auto Probe's    | adding a probe, showing a
- *               | line at the caret; Auto      | hidden one again, focusing
- *               | Probe, when it is turned on  | one that does not have the
- *               | or follows the caret, for    | focus
- *               | its lines; a focus that      |
- *               | ended, for the caret's line  |
+ *   set by      | an edit, for the caret's     | adding a probe, showing a
+ *               | line; Auto Probe, when it is | hidden one again, focusing
+ *               | turned on or follows the     | one that does not have the
+ *               | caret, for its lines; a      | focus
+ *               | focus that ended, for the    |
+ *               | caret's line                 |
  *   asks for    | its lines, the caret's first,| its probes from the top
  *               | then from the top            |
  *               | in the order chosen when it is set: moving the caret later
@@ -88,6 +88,9 @@
  * way: no other run need follow an unpinning. The line takes the focus only
  * if that run has no sample of the focused call. By hand it ends as the
  * others do, and any later one replaces it.
+ *
+ * The caret's line is the probe on the caret's row, put there by the user or by
+ * Auto Probe, wherever the caret is on the row (ProbePerform.caret_line).
  *
  * A click on a sample is a move by hand; that the click focuses its probe as
  * well, and brings the caret and so Auto Probe there, asks for nothing more.
@@ -340,12 +343,12 @@ let resolve_pending_probe_cursor =
 
 /* An automatic request for the caret's line. */
 let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
+  switch (ProbePerform.caret_line(~syntax, z)) {
   | Some(id) => ProbePerform.set_pending_probe(~kind=Fill_gap, [id], z)
   | None => z
   };
 
-/* An edit's request, for the line edited: Auto Probe's line at the caret. While
+/* An edit's request, for the line edited, the caret's. While
  * statics are deferred it may not be there yet; the request then waits with no
  * line, for those that the refresh finds. */
 let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
@@ -354,7 +357,7 @@ let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
       |> ProbePerform.set_pending_probe(
            ~kind=Fill_gap,
            ~replace=true,
-           Option.to_list(ProbePerform.caret_nearest_ephemeral(~syntax, z)),
+           Option.to_list(ProbePerform.caret_line(~syntax, z)),
          )
       |> Zipper.update_refractors(_, r =>
            {
@@ -368,7 +371,7 @@ let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
 let request_if_lost = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.pending_probe_cursor) {
   | Some({ kind: If_lost, ids: [] }) =>
-    switch (ProbePerform.caret_nearest_ephemeral(~syntax, z)) {
+    switch (ProbePerform.caret_line(~syntax, z)) {
     | Some(id) => ProbePerform.set_pending_probe(~kind=If_lost, [id], z)
     | None => z
     }

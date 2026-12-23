@@ -8,9 +8,14 @@ open ProbeTargets;
 let auto_focus = (z: Zipper.t): bool =>
   Option.is_none(z.refractors.sample_focus.pinned_stack);
 
+let probes = (z: Zipper.t): list(Id.t) =>
+  List.filter_map(z.refractors.manuals, ~f=((id, entry: Refractors.entry)) =>
+    ProjectorCore.Kind.equal(entry.kind, Probe) ? Some(id) : None
+  )
+  @ Id.Map.keys(z.refractors.multis.ephemerals);
+
 let has_probe = (id: Id.t, z: Zipper.t): bool =>
-  Option.is_some(List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal))
-  || Id.Map.mem(z.refractors.multis.ephemerals, id);
+  List.mem(probes(z), id, ~equal=Id.equal);
 
 /* See THE LIFE OF A REQUEST in ProbeFocus.re. An automatic request (Fill_gap)
  * never replaces a pending explicit one, which would make that request
@@ -47,37 +52,27 @@ let set_pending_probe =
   };
 };
 
-/* The Auto Probe line at the caret. */
-let caret_nearest_ephemeral =
-    (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) =>
-  switch (Indicated.index(z)) {
-  | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
-    Some(piece_id)
-  | _ =>
-    let caret_pt = Zipper.Caret.point(syntax.measured, z);
-    Id.Map.to_alist(z.refractors.multis.ephemerals)
-    |> List.find_map(~f=((id, _)) =>
-         switch (
-           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
-         ) {
-         | Some((start_pt, end_pt))
-             when
-               start_pt.row == caret_pt.row
-               && caret_pt.col >= start_pt.col
-               && caret_pt.col <= end_pt.col
-               + 1 =>
-           Some(id)
-         | _ => None
-         }
-       );
-  };
+/* The caret's line: the probe drawn on the caret's row, wherever the caret is
+ * on it, whether the user or Auto Probe put it there. A probe is drawn on its
+ * term's last row, and a row has one. On another row of such a term, the probe
+ * of the term that the caret is at. */
+let caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
+  let row = Zipper.Caret.point(syntax.measured, z).row;
+  let is_on_row = id =>
+    TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+    |> Option.exists(~f=((_, end_pt: Point.t)) => end_pt.row == row);
+  Option.first_some(
+    List.find(probes(z), ~f=is_on_row),
+    Indicated.index(z) |> Option.filter(~f=id => has_probe(id, z)),
+  );
+};
 
 /* The order in which an automatic request tries lines: the caret's, then the
  * others from the top. */
 let request_order =
     (~syntax: CachedSyntax.t, z: Zipper.t, ids: list(Id.t)): list(Id.t) => {
   let sorted = sort_ids_lexically(~syntax, ids);
-  switch (caret_nearest_ephemeral(~syntax, z)) {
+  switch (caret_line(~syntax, z)) {
   | Some(id) when List.mem(ids, id, ~equal=Id.equal) => [
       id,
       ...List.filter(~f=id' => !Id.equal(id, id'), sorted),

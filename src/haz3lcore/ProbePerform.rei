@@ -12,8 +12,8 @@ let set_pending_probe:
   Zipper.t;
 /* Not under a pin. */
 let auto_focus: Zipper.t => bool;
-/* The Auto Probe line at the caret. */
-let caret_nearest_ephemeral:
+/* The probed line that the caret is on, probed by hand or by Auto Probe. */
+let caret_line:
   (~syntax: CachedSyntax.t, Zipper.t) => option(Language.Id.t);
 let has_probe: (Language.Id.t, Zipper.t) => bool;
 let maybe_reset_cursor: Zipper.t => Zipper.t;

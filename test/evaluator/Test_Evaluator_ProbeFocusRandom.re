@@ -150,7 +150,7 @@ let check_step = (s: session, step: step, before: state) => {
       has_followed || !mem(probes(before.cell), id)
     );
   let caret_line =
-    Haz3lcore.ProbePerform.caret_nearest_ephemeral(~syntax=ed.syntax, ed.z);
+    Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z);
   let none = {
     focus,
     lost: false,

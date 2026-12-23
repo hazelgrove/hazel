@@ -2677,5 +2677,128 @@ f(399)|};
         shows(ed, z, 0, "10");
       },
     ),
+    test_case(
+      "Lines probed by hand take the focus as Auto Probe's do",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let act = Live.act(~autoprobe_mode=off);
+        let caret = (row, col): Haz3lcore.Action.t =>
+          Move(Point(Live.point(row, col), None));
+        let finish = Live.finish(~autoprobe_mode=off);
+        /* the user's probe that ends on a row */
+        let on_row = (t: Live.t, row) => {
+          let ed = Live.editor(t);
+          List.map(ed.z.refractors.manuals, ~f=fst)
+          |> List.find_exn(~f=id =>
+               Haz3lcore.TermData.extreme_measures(
+                 id,
+                 ed.syntax.term_data,
+                 ed.syntax.measured,
+               )
+               |> Option.exists(~f=((_, p: Util.Point.t)) => p.row == row)
+             );
+        };
+        let shows = (t, l) => {
+          let ed = Live.editor(t);
+          List.iter(l, ~f=((row, expected)) =>
+            check(
+              string,
+              sprintf("row %d shows", row),
+              expected,
+              switch (snd(selection(ed, ed.z, on_row(t, row)))) {
+              | Some(s) => Test_Evaluator_Probes.format_sample_value(s.value)
+              | None => "⊖"
+              },
+            )
+          );
+        };
+        let click = (t: Live.t, row) => {
+          let ed = Live.editor(t);
+          let id = on_row(t, row);
+          let sample = List.hd_exn(samples_of(ed, id));
+          act(
+            Project(
+              SampleFocus(
+                Capture(Sample.capture_of_sample(sample), ap_id_of(ed, id)),
+              ),
+            ),
+            t,
+          );
+        };
+        let probed =
+          List.fold(
+            [(2, 8), (3, 8), (6, 1), (7, 1)],
+            ~init=
+              Live.load(
+                {|let classify(x) =
+  if x < 0
+  then "neg"
+  else "pos"
+in
+0;
+classify(-1);
+classify(5)|},
+              )
+              |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+              |> Live.calculate(~autoprobe_mode=off, ~is_edited=false),
+            ~f=(t, (row, col)) =>
+            t |> act(caret(row, col)) |> act(Probe(ToggleManual))
+          )
+          |> finish;
+        let focused = click(probed, 6);
+        shows(focused, [(2, "\"neg\""), (3, "⊖")]);
+        /* an edit of a gap */
+        let t =
+          focused |> act(caret(3, 11)) |> act(Insert("!")) |> finish;
+        shows(t, [(2, "⊖"), (3, "\"pos!\"")]);
+        /* the focused call goes, with the caret at the other */
+        let without_first = t =>
+          t
+          |> act(
+               Select(
+                 PointToPoint((Live.point(6, 0), Live.point(6, 12))),
+               ),
+             )
+          |> act(Destruct(Local(Left, ByChar)))
+          |> act(Insert("7"));
+        let t =
+          focused |> without_first |> act(caret(7, 1)) |> finish;
+        shows(t, [(2, "⊖"), (3, "\"pos\"")]);
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the focus is on the caret's line",
+          Some(on_row(t, 7)),
+          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+        );
+      },
+    ),
+    test_case(
+      "The caret is on its line also before the probed term",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let line = (row, col) => {
+          let z =
+            Haz3lcore.Move.to_point(
+              ~measured=ed.syntax.measured,
+              ~goal=Live.point(row, col),
+              ed.z,
+            )
+            |> Option.value_exn;
+          Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, z);
+        };
+        List.iter(
+          [(2, 0), (2, 4), (2, 8), (4, 1), (4, 4), (5, 3), (0, 2)],
+          ~f=((row, col)) =>
+          check(
+            option(testable(Id.pp, Id.equal)),
+            sprintf("at %d:%d", row, col),
+            Some(probe_on_row(ed, row)),
+            line(row, col),
+          )
+        );
+      },
+    ),
   ],
 );
