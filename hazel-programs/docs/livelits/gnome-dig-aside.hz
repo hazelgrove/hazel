@@ -1,6 +1,6 @@
 # Gnome Dig (^ticket(998)): Gnome dig's rules as a livelit, its state #
 # FOREIGN data: init allocates it with foreign_new, update reads it with #
-# foreign_query, steps it with the pure step_state and writes it with #
+# foreign_get, steps it with the pure step_state and writes it with #
 # foreign_set, and view reads it and draws the ground as SVG, a square a #
 # cell. Click the ground, then: arrows to dig, F the lantern, L the love #
 # blast, R for the robot (🤖 Hazel plays, Dig's own robot in Hazel). The #
@@ -400,9 +400,7 @@ let ^dig = {
   # update reads the state, steps it and stores it; the model, the ref, #
   # is as it was #
   let update = fun r : Model -> fun a : Action ->
-    # (on this stack a do over foreign_get has no command type, so it #
-    # would not run; foreign_query reads the store now, period 0) #
-    let m : State = foreign_query(r, fun s : State -> s, 0.) in
+    do m <- foreign_get(r) in
     do _u <- foreign_set(r, step_state(m)(a)) in
     Pure(r);
   let num : Float -> String = fun x -> string_of_int(int_of_float(x));
@@ -453,9 +451,7 @@ let ^dig = {
       ])
     ]));
   let view = fun r : Model ->
-    # (on this stack a do over foreign_get has no command type, so it #
-    # would not run; foreign_query reads the store now, period 0) #
-    let m : State = foreign_query(r, fun s : State -> s, 0.) in
+    do m <- foreign_get(r) in
     Pure(draw_state(m));
   # expand builds the program's query: the ref, how stale an answer #
   # may be (2 seconds), and a projection from the state #
