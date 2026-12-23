@@ -172,6 +172,39 @@ let unseen_tests = [
       names_in(Typ.nameless(ty)),
     );
   }),
+  test("A meet that is remembered has no names of an equal one", () => {
+    /* Enough parts for a meet to remember its answers, by the hashes of the
+       types; then one question twice, of types with other names. */
+    let parts = last_two =>
+      List.init(400, ~f=_ => "[Int]") @ last_two |> String.concat(~sep=", ");
+    let ty = last_two =>
+      written_out(
+        sprintf(
+          "type Age = (Int, Int) in type Size = (Int, Int) in let it : (%s) = ? in it",
+          parts(last_two),
+        ),
+      );
+    let met =
+      Typ.meet(
+        Builtins.ctx_init(Some(Int)),
+        ty(["(?, Age)", "(?, Size)"]),
+        ty(["(Size, ?)", "(Age, ?)"]),
+      );
+    switch (met) {
+    | Some({ term: Prod(tys), _ }) =>
+      Alcotest.(check(list(string)))(
+        "of the first",
+        ["Size", "Age"],
+        names_in(List.nth_exn(tys, 400)),
+      );
+      Alcotest.(check(list(string)))(
+        "of the second",
+        [],
+        names_in(List.nth_exn(tys, 401)),
+      );
+    | _ => Alcotest.fail("no meet")
+    };
+  }),
   /* The answers of the two are remembered by the hashes of the types. */
   test("A constructor ascribed equal types has the names of each", () => {
     let ascribed = name => {
