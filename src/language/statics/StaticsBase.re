@@ -968,8 +968,7 @@ let builtin_type_paths: Lazy.t(list((Typ.t, Typ.t))) =
       BuiltinsADT.HtmlModules.homes,
       ~f=((_alias, (m, t))) => {
         /* named as statics names it: its root by the builtin site */
-        let path =
-          Typ.resolve_vars(ctx, BuiltinsADT.HtmlModules.path(m, t));
+        let path = Typ.resolve_vars(ctx, BuiltinsADT.HtmlModules.path(m, t));
         let resolved = Typ.weak_head_normalize(ctx, path);
         switch (Typ.term_of(resolved)) {
         /* As it resolves, with its own references still paths, and fully

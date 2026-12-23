@@ -751,15 +751,14 @@ type free_type_hint =
 
 let free_type_hint = (ctx: Ctx.t, name: string): option(free_type_hint) =>
   switch (
-    Typ.path_sig(
-      ctx,
-      Typ.resolve_vars(ctx, Var(TyVar.of_written(name)) |> Typ.temp),
+    Option.bind(Ctx.lookup_var(ctx, name), ~f=(v: Ctx.var_entry) =>
+      Typ.head_sig(ctx, v.typ)
     )
   ) {
-  | Some(items) =>
+  | Some(s) =>
     Some(
       ModuleTypes(
-        Sig.type_names(Sig.members(ClosedSig.items(items)))
+        Sig.type_names(Typ.sig_members(s))
         |> List.map(~f=t => name ++ "." ++ t),
       ),
     )

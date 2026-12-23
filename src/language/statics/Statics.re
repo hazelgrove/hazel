@@ -3657,7 +3657,11 @@ and uexp_to_info_map =
             Fn.id,
           )
         };
-      let (body, body_elab, m) = go(~ctx=ctx_body, ~ana=mode_body, body, m);
+      /* At a coercion site the body is too, as a function's is: a
+         type-parameterized livelit's module is sealed to the Livelit
+         signature under the forall. */
+      let (body, body_elab, m) =
+        go(~ctx=ctx_body, ~ana=mode_body, ~coercible, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=
