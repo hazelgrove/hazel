@@ -472,7 +472,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (
         Ap(
-          Forward,
+          dir,
           {
             term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
             _,
@@ -491,7 +491,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           : Some(
               IdTagged.fast_copy(
                 DHExp.rep_id(e),
-                Ap(Forward, con, payload') |> DHExp.fresh,
+                Ap(dir, con, payload') |> DHExp.fresh,
               ),
             );
       | Some(None)

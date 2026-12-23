@@ -161,6 +161,17 @@ let loop = fix loop -> fun n -> fun x ->
   if n == 0 then x else loop(n - 1)(f(g(x))) in
 loop(20)(? : (Int, ?))|},
   ),
+  cast_case(
+    "a constructor applied by a pipe, on a hole",
+    ~expect="?:[Int]:[?] |> C",
+    {|type S = + C([Int]) in type S2 = + C([?]) in
+let x : ? = (? |> C) in ((x : S) : S2)|},
+  ),
+  cast_case(
+    "a constructor applied by a pipe, on a list",
+    ~expect={|["a":Int] |> C|},
+    {|type S = + C([Int]) in let x : ? = (["a"] |> C) in (x : S)|},
+  ),
   /* A type that is its own part two steps down, cast to the one between. */
   cast_case(
     "a recursive sum and its unrolling, on a hole",
