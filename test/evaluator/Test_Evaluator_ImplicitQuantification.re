@@ -59,6 +59,44 @@ let tests = (
       },
     ),
     test_case(
+      "the lines of a signature inside another type quantify, too",
+      `Quick,
+      () => {
+        let m = "{ let id = fun x -> x; let k = 1 }";
+        let sig_ = "{ let id : a -> a; let k : Int }";
+        List.iter(
+          ((expected, src)) => parse_and_evaluate_test(expected, src),
+          [
+            (
+              "1",
+              "let xs : ["
+              ++ sig_
+              ++ "] = ["
+              ++ m
+              ++ "] in case xs | m :: _ => m.id@<Int>(m.k) | [] => 0 end",
+            ),
+            (
+              "1",
+              "type R = + Mk("
+              ++ sig_
+              ++ ") in let r : R = Mk("
+              ++ m
+              ++ ") in case r | Mk(m) => m.id@<Int>(m.k) end",
+            ),
+            (
+              "1",
+              {|type R = + Nil + Mk({ let id : a -> a; let next : R }) in let r : R = Mk({ let id = fun x -> x; let next = Nil }) in case r | Mk(m) => m.id@<Int>(1) | Nil => 0 end|},
+            ),
+            /* `t` is the definition's, `a` the line's */
+            (
+              "5",
+              {|let f : t -> { let get : a -> t; let k : Int } = fun (y : t) -> { let get = fun x -> y; let k = 1 } in f@<Int>(5).get@<Bool>(true)|},
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
       "a quantified module literal can be instantiated (2955/F9)",
       `Quick,
       () => {
