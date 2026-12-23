@@ -36,6 +36,17 @@ module Constraint = {
     | Float(_)
     | String(_)
     | Ap(_) => false;
+
+  let rec has_hole =
+    fun
+    | Hole(_) => true
+    | Tuple(cs) => List.exists(~f=has_hole, cs)
+    | Ap(_, arg) => Option.exists(~f=has_hole, arg)
+    | Truth
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_) => false;
 };
 
 module Ctr = {
@@ -1194,10 +1205,36 @@ module CheckMatrix: CheckMatrix = {
     };
   };
 
+  /* A row is redundant only "if that branch will never be matched no matter
+     how he/she fills the pattern holes" (Yuan et al., Theorem 4.10): its own
+     holes count as wildcards, and those of the rows before it as refuted. As a
+     row with a refuted part matches nothing, only the rows without a hole count
+     as rows before. */
+  let redundant_rows = (m: Matrix.t, col_tys: list(Typ.t)): redundant_rows => {
+    let (with_hole, complete) =
+      List.partition_tf(m, ~f=row =>
+        List.exists(row.cols, ~f=Constraint.has_hole)
+      );
+    let is_redundant = (row: Matrix.row) => {
+      let before = List.filter(complete, ~f=r => r.idx < row.idx);
+      let { redundant_rows, _ }: result =
+        check_matrix(before @ [row], col_tys);
+      List.mem(redundant_rows, row.idx, ~equal=Int.equal);
+    };
+    check_matrix(complete, col_tys).redundant_rows
+    @ List.filter_map(with_hole, ~f=row =>
+        is_redundant(row) ? Some(row.idx) : None
+      );
+  };
+
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
-    let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(Matrix.of_constraints(xis), [ty]);
+    let m = Matrix.of_constraints(xis);
+    let { is_exhaustive, unseen_pattern, redundant_rows: rows } =
+      check_matrix(m, [ty]);
+    let redundant_rows =
+      List.exists(xis, ~f=Constraint.has_hole)
+        ? redundant_rows(m, [ty]) : rows;
     {
       exhaustiveness:
         is_exhaustive

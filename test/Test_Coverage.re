@@ -836,6 +836,44 @@ let exhaustive_column_tests =
     ),
   ];
 
+/* An arm is redundant only "if that branch will never be matched no matter how
+   he/she fills the pattern holes" (Peanut paper, Theorem 4.10): its own holes
+   count as wildcards, and an arm with a hole covers nothing for later ones. */
+let holes_redundancy_tests =
+  [
+    ("a hole before", "case 5 | ? => 1 | 5 => 2 | _ => 3 end", false),
+    (
+      "a hole before, in a column that another arm covers",
+      "case (5, true) | (?, true) => 1 | (_, false) => 2 | (5, true) => 3 | _ => 4 end",
+      false,
+    ),
+    (
+      "the same without the arm that covers the column",
+      "case (5, true) | (?, true) => 1 | (5, true) => 3 | _ => 4 end",
+      false,
+    ),
+    (
+      "a hole before, in a constructor's argument",
+      "type T = A + B((Int, Bool)) in case A | B((?, true)) => 1 | A => 2 | B((_, false)) => 3 | B((3, true)) => 4 | B(_) => 5 end",
+      false,
+    ),
+    (
+      "a hole before, and an arm that covers alone",
+      "case (true, 5) | (true, ?) => 1 | (_, 5) => 2 | (true, 5) => 3 | _ => 4 end",
+      true,
+    ),
+    ("only the arm itself", "case 5 | _ => 1 | ? => 2 end", true),
+    (
+      "only the arm itself, after arms that cover together",
+      "case true | true => 1 | false => 2 | ? => 3 end",
+      true,
+    ),
+    ("both", "case 5 | ? => 1 | ? => 2 end", false),
+  ]
+  |> List.map(~f=((name, src, expected)) =>
+       has_redundant_arm("Redundancy with holes: " ++ name, src, expected)
+     );
+
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */
 let sint_in_int_column =
@@ -1840,6 +1878,7 @@ let tests = (
   @ foreign_ctr_no_row_tests
   @ literal_named_ctr_with_arg_tests
   @ [sint_in_int_column, void_column_redundant]
+  @ holes_redundancy_tests
   @ exhaustive_column_tests
   @ recursive_non_sum_tests,
 );

@@ -95,6 +95,20 @@ let rec values = (ty: ty): list(C.t) =>
     product(List.map(tys, ~f=values)) |> List.map(~f=vs => C.Tuple(vs))
   };
 
+let rec has_hole = (p: C.t): bool =>
+  switch (p) {
+  | Hole(_) => true
+  | Tuple(ps) => List.exists(ps, ~f=has_hole)
+  | Ap(_, Some(p)) => has_hole(p)
+  | Truth
+  | BigInt(_)
+  | SInt(_)
+  | Float(_)
+  | String(_)
+  | Ap(_, None) => false
+  };
+
+/* Whether some filling of the holes of [p] matches [v] */
 let rec matches = (p: C.t, v: C.t): bool =>
   switch (p, v) {
   | (Truth | Hole(_), _) => true
@@ -174,6 +188,7 @@ let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
     oneof_weighted([
       (3, return(C.Truth)),
+      (1, return(C.Hole(None))),
       (1, oneof_list(small_types) >>= gen_own_pat),
       (6, gen_own_pat(ty)),
     ])
@@ -232,6 +247,11 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(_, v));
 
+/* Whether an arm matches [v] however the holes are filled: one with a hole does
+   not, as the hole may be filled with a pattern that matches nothing in [v]. */
+let surely_covered = (arms: list(C.t), v: C.t): bool =>
+  List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
+
 let law = (name, holds) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
@@ -266,7 +286,7 @@ let tests = (
       }
     ),
     law(
-      "Every value of an arm marked redundant has an earlier arm",
+      "Every value of an arm marked redundant has an earlier arm, however holes are filled",
       ((ty, arms)) =>
       List.for_all(
         check((ty, arms)).redundant_rows,
@@ -274,7 +294,7 @@ let tests = (
           let earlier = List.take(arms, idx);
           let arm = List.nth_exn(arms, idx);
           List.for_all(values(ty), ~f=v =>
-            !matches(arm, v) || covered(earlier, v)
+            !matches(arm, v) || surely_covered(earlier, v)
           );
         },
       )
@@ -283,7 +303,8 @@ let tests = (
       "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
       List.for_alli(arms, ~f=(idx, arm) =>
-        !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        has_hole(arm)
+        || !List.mem(List.take(arms, idx), arm, ~equal=(==))
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),

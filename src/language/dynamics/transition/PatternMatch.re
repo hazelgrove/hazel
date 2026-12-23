@@ -24,9 +24,12 @@ let match_pattern =
     (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
     : match_result =>
   switch (DHPat.term_of(dp)) {
+  /* "Considering a pattern hole, either empty or non-empty, Rules MMEHole and
+     MMHole specify that all expressions indeterminately match it": "Live
+     Pattern Matching with Typed Holes" (Yuan et al., OOPSLA 2023), Fig. 9. */
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_)
+  | MultiHole(_) => IndetMatch
   | Wild => Matches([])
   | ExplicitNonlabel =>
     raise(
@@ -44,9 +47,7 @@ let match_pattern =
     |> List.fold_left(~f=combine_result, ~init=Matches([]));
   | Cons(x, xs) =>
     let* (x', xs') = Unboxing.unbox(Cons, d);
-    let* m_x = recur(x, x');
-    let* m_xs = recur(xs, xs');
-    Matches(m_x @ m_xs);
+    combine_result(recur(x, x'), recur(xs, xs'));
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
