@@ -872,6 +872,28 @@ let test_long_chain = () => {
   check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 2.));
 };
 
+/* Code as someone wrote it can have blank lines and comments. */
+let test_one_line_of_source = () =>
+  List.iter(
+    [
+      (
+        "let x = 1 in\n\nlet y = 2 in\nx + y",
+        "let x = 1 in let y = 2 in x + y",
+      ),
+      ("[1,\n\n  # two #\n  2]", "[1, # two # 2]"),
+    ],
+    ~f=((source, expected)) =>
+    check(
+      string,
+      expected,
+      expected,
+      Parser.to_segment(source, ~root=Exp)
+      |> Option.value_exn
+      |> PrettySegment.on_one_line
+      |> u.seg_to_string,
+    )
+  );
+
 /* A layout is kept for the same value made afresh by another run, and for as
    many values as a page of Many-mode drawers shows. */
 let test_memo = () => {
@@ -2022,6 +2044,11 @@ let tests = (
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
     test_case("a long chain of lets", `Quick, test_long_chain),
+    test_case(
+      "source with blank lines on one line",
+      `Quick,
+      test_one_line_of_source,
+    ),
     test_case("memo", `Quick, test_memo),
     test_case("fingerprints", `Quick, test_fingerprints),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
