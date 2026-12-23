@@ -3,8 +3,9 @@ open Language;
 open MenhirParser;
 
 /* The law of [Parser.to_segment]: parsing a text in pieces gives what typing
-   it whole gives, up to ids. With pieces of one character or more, every
-   split point of a short program is cut, and counterexamples shrink far. */
+   it whole gives, up to ids. With pieces of one character or more, a short
+   program is cut at every blank where it can be, and counterexamples shrink
+   far. */
 
 /* [to_zipper]'s segment, finished as [to_segment] finishes its last piece. */
 let typed_segment = (text, ~root) =>
@@ -165,9 +166,111 @@ let lengthen = program => {
   grow(program) ++ "; " ++ program;
 };
 
+/* Texts that no program prints as: strings and quoted labels left open at a
+   line's end (the reader then closes them behind the caret), comments side by
+   side, probes on unfinished operands, delimiters without the rest of their
+   form, and both kinds of line ends. Each token is followed by a gap. The
+   shrinker drops tokens. */
+let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
+let arb_tokens = {
+  let tokens = [
+    "a",
+    "1",
+    "x",
+    "T",
+    "+",
+    "-",
+    ";",
+    ",",
+    ":",
+    "...",
+    "?",
+    "|",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "let",
+    "=",
+    "in",
+    "type",
+    "fun",
+    "->",
+    "if",
+    "case",
+    "=>",
+    "end",
+    "\"",
+    "\"s",
+    "\"s\"",
+    "`",
+    "`l",
+    "`l`",
+    "#",
+    "#c#",
+    "#c##d#",
+    "^^probe(",
+    "^^probe(a +)",
+    "^^probe(- a )",
+    "^^fold(",
+    "^^fold(a)",
+  ];
+  let gaps = [" ", " ", " ", " ", " ", "\n", "\n", "\r\n", "  ", ""];
+  QCheck.(
+    list_size(
+      Gen.int_range(2, 14),
+      pair(oneof_list(tokens), oneof_list(gaps)),
+    )
+    |> set_print(tokens_text)
+  );
+};
+
+let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
+  Alcotest.test_case(name, `Quick, () =>
+    Alcotest.(check(bool))(
+      name,
+      true,
+      reads_as_whole(~min_segment_size?, text, ~root),
+    )
+  );
+
+let long = c => String.make(100, c);
+
 let tests = (
   "Parser: pieces read as the whole",
   [
+    same("an unclosed string", "\"" ++ long('a') ++ "\n + b"),
+    same("an unclosed label", "`" ++ long('a') ++ "\n + b"),
+    same(
+      "an unclosed string, in a module body",
+      ~root=Mod,
+      "\"" ++ long('a') ++ "\n ; let y = 2",
+    ),
+    same("two comments side by side", "a + # " ++ long('c') ++ " ## d # b"),
+    same(
+      "a probe on an unfinished operand",
+      "^^probe(" ++ long('a') ++ " +) ; 2",
+    ),
+    law(
+      ~name="any tokens, cut everywhere",
+      ~count=500,
+      ~min_segment_size=1,
+      ~min_cut_percent=20,
+      ~root=Exp,
+      arb_tokens,
+      tokens_text,
+    ),
+    law(
+      ~name="any tokens in a module body, cut everywhere",
+      ~count=300,
+      ~min_segment_size=1,
+      ~min_cut_percent=10,
+      ~root=Mod,
+      arb_tokens,
+      tokens_text,
+    ),
     law(
       ~name="Exp programs, cut everywhere",
       ~count=40,
