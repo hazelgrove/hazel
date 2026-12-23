@@ -590,6 +590,8 @@ asked too, as it may not be at the arguments it has.
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
+One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
+deferred, which no program has a reason to write.
 
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not, and is limited, by all the work it

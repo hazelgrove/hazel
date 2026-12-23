@@ -1793,13 +1793,6 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | Sig(_) => TypDeferral.expand(~annotation=IdTagged.IdTag.temp(), fn, arg)
   };
 
-let is_unknown = (ty: t): bool =>
-  switch (term_of(ty)) {
-  | Unknown(_) => true
-  /* Only a hole is unknown. */
-  | _ => false
-  };
-
 /* Whether [ty] is a written `abs`, or one applied to arguments. */
 let rec headed_by_abs = (ty: t): bool =>
   switch (term_of(ty)) {
@@ -2141,18 +2134,6 @@ let may_project: t => bool =
     }
   );
 
-/* Whether [ty] takes an entry of a variable, which it can only once that is known. */
-let takes_of_variable: t => bool =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | ProdProjection(tuple, _) => Option.is_some(var_of(tuple))
-    | ProdExtension(t1, t2) =>
-      Option.is_some(var_of(t1)) || Option.is_some(var_of(t2))
-    /* No other form takes entries. */
-    | _ => false
-    }
-  );
-
 /* What a name stands for, past every name on the way. As in
    weak_head_normalize, names in a raw ctx can stand for each other. */
 let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
@@ -2326,13 +2307,6 @@ let rec weak_head_normalize =
       | _ => Unknown(Internal) |> rewrap
       }
     };
-  /* A recursion whose definition is a hole is a hole, also at arguments. */
-  | Rec(tp, body) =>
-    let body = strip_wrappers(body);
-    let is_own =
-      Option.equal(TyVar.equal, var_of(body), TPat.tyvar_of_utpat(tp));
-    let body = is_own ? body : without_names(ctx, body);
-    is_unknown(body) ? body : ty;
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -2342,6 +2316,7 @@ let rec weak_head_normalize =
   | ExplicitNonlabel
   | Label(_)
   | TupLabel(_)
+  | Rec(_)
   | Poly(_)
   | TypAbs(_)
   | TypTuple(_)
@@ -2551,14 +2526,8 @@ and normalize_term =
        `T(String, _)` normalizes as `abs d -> T(String, d)` (`beta`).
        Reduced within even when it is itself kept: what the arguments
        discard or repeat would otherwise pile up in each type built on it. */
+    let t1 = normalize_with(~apply=true, ctx, t1);
     let t2 = normalize_with(~apply=true, ctx, t2);
-    let head =
-      apply && forms.all_names
-        ? weak_head_normalize(~forms=?shared, ctx, t1) : t1;
-    /* An entry of a parameter is known only once that is applied. */
-    let t1 =
-      headed_by_abs(head) && takes_of_variable(head)
-        ? head : normalize_with(~apply=true, ctx, t1);
     switch (apply ? beta(t1, t2) : None) {
     | Some(ty) => normalize(ctx, ty)
     | None => TypParamAp(t1, t2) |> rewrap
@@ -3463,6 +3432,13 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   };
   go(~bound=[], ~calls=[], ~visits=TypWalk.visits(), fn);
 };
+
+let is_unknown = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_) => true
+  /* Only a hole is unknown. */
+  | _ => false
+  };
 
 /* The argument of a type application with these slots. */
 let argument_group = (slots: list(t)): t =>

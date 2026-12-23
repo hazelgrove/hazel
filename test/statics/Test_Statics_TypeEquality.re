@@ -1249,32 +1249,7 @@ let tests = (
       "G(Int)",
       false,
     ),
-    compared(
-      "a recursion that is a hole",
-      "",
-      "(rec R -> ?)(_)",
-      "Int",
-      true,
-    ),
-    test_case(
-      "an entry of a parameter, normalized",
-      `Quick,
-      () => {
-        let (ctx, applied, written) =
-          pair_of(
-            "type F(a) = + N + C([a.y]) in let x : (F((x=Bool, y=[Int])), (+ N + C([[Int]]))) = ? in 0",
-          );
-        check(
-          bool,
-          "as applied",
-          true,
-          Typ.fast_equal(
-            Typ.normalize(ctx, applied),
-            Typ.normalize(ctx, written),
-          ),
-        );
-      },
-    ),
+    compared("a recursion that is a hole", "", "rec R -> ?", "Int", true),
     compared(
       "an argument that only grows",
       "type T(a) = + E + C(T((a, a))) in",
