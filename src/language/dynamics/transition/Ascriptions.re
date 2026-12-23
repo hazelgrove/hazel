@@ -171,9 +171,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
       );
     | (_, Parens(t)) =>
-      /* Of a normalized type only an entry's `(?)` has parentheses. e as it is, not a fresh copy: its id is kept, as
-         everywhere here, and an e that already has the type comes back
-         as itself. */
+      /* Of a normalized type only an entry's `(?)` has parentheses. e as it
+         is, not a fresh copy: its id is kept, as everywhere here, and an e
+         that already has the type comes back as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
     /* At the type as written, as in statics: a recursive type that unrolls to
        such a tuple would lift without end. The tuple is new, and the value
