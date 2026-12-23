@@ -1150,6 +1150,37 @@ let test_sig_type_member_in_scope =
     )
   );
 
+/* An item is checked against its line, so an unannotated `g` has the line's
+   type, also where the signature is given by an alias, or the item says its
+   return type. */
+let test_sig_line_reaches_item =
+  Alcotest.test_case(
+    "A signature's line reaches its item through an alias, and one with a return type",
+    `Quick,
+    () => {
+      let line = "{ let f : (Int -> Int) -> Int; let k : Int }";
+      let errors = src =>
+        statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd);
+      List.iter(
+        ~f=
+          ((head, item)) => {
+            let src = arg =>
+              head ++ " = { " ++ item(arg) ++ "; let k = 1 } in M";
+            let check = Alcotest.check(Alcotest.int);
+            check(src("1"), 0, List.length(errors(src("1"))));
+            check(src("true"), 1, List.length(errors(src("true"))));
+          },
+        [
+          (
+            "type S = " ++ line ++ " in module M : S",
+            arg => "let f = fun g -> g(" ++ arg ++ ")",
+          ),
+          ("module M : " ++ line, arg => "let f(g) : Int = g(" ++ arg ++ ")"),
+        ],
+      );
+    },
+  );
+
 let test_definition_type_exports =
   Alcotest.test_case(
     "a let and a module's item export the same types of a definition (2955/F15)",
@@ -1405,5 +1436,6 @@ let tests = (
     test_sig_type_member_in_scope,
     test_sig_type_member_errors,
     test_definition_type_exports,
+    test_sig_line_reaches_item,
   ],
 );

@@ -178,8 +178,8 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
-let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(ana).term) {
+let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
+  switch (Typ.strip_wrappers(MatchedTyp.head(ctx, ana)).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
   | _ => []
   };
@@ -414,12 +414,16 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
     | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
     | None => pat
     }
-  | Ap(_) =>
+  | Ap(_)
+  | Asc(_) when Option.is_some(FunctionSugar.detect(pat)) =>
     let rec annotate_name = (p: Pat.t): option(Pat.t) => {
       let (term, rewrap) = Pat.unwrap(p);
       switch (term) {
       | Ap(fn, arg) =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
+      /* the return type */
+      | Asc(fn, ty) =>
+        annotate_name(fn) |> Option.map(~f=fn => Asc(fn, ty) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
         |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
@@ -436,8 +440,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
       | Label(_)
       | TupLabel(_)
       | Parens(_)
-      | Projector(_)
-      | Asc(_) => None
+      | Projector(_) => None
       };
     };
     annotate_name(pat) |> Option.value(~default=pat);
@@ -455,6 +458,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | TupLabel(_)
   | Parens(_)
   | Projector(_)
+  | Ap(_)
   | Asc(_) => pat
   };
 
@@ -491,8 +495,10 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
-  let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
+let lower =
+    (~ctx: Ctx.t, ~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+  let ana_labels =
+    Option.value_map(ana, ~default=[], ~f=extract_ana_labels(ctx));
   let value_exports = value_exports(items);
   {
     expanded:

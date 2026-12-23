@@ -23,7 +23,7 @@ let single_bound_var: Pat.t => option(Var.t);
    name it is bound to, as one labeled tuple type. None when it exports
    none: it is not a module, or is one under an implicit `typfun`. */
 let definition_type_exports: (Ctx.t, ~ana: Typ.t, Exp.t) => option(Typ.t);
-let lower: (~ana: Typ.t=?, list(Mod.t)) => lowered;
+let lower: (~ctx: Ctx.t, ~ana: Typ.t=?, list(Mod.t)) => lowered;
 let reclassify_expanded_module_items:
   (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
 let module_actual_type:
