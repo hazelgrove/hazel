@@ -3516,6 +3516,11 @@ and upat_to_info_map =
         |> Option.value(~default=mode);
       let (ctx, tys, cons, m, infos, ps_elabs) =
         Typ.equal(refined_mode, mode) ? first : analyze_at(refined_mode);
+      /* What an element says of the others is not known of the values. */
+      let ps_elabs =
+        List.map(ps_elabs, ~f=p =>
+          ascribe_pat(ctx, p, ~of_=mode, refined_mode)
+        );
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -3575,6 +3580,11 @@ and upat_to_info_map =
           ? first : go(~ctx, ~ana=refined_inner, hd, m);
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=List(refined_inner) |> Typ.fresh, tl, m);
+      /* As in a list literal. */
+      let list = ty => List(ty) |> Typ.temp;
+      let hd_elab = ascribe_pat(ctx, hd_elab, ~of_=inner_ty, refined_inner);
+      let tl_elab =
+        ascribe_pat(ctx, tl_elab, ~of_=list(inner_ty), list(refined_inner));
       add(
         ~elab_term=Cons(hd_elab, tl_elab) |> rewrap,
         ~rule_ty=List(hd.ty) |> Typ.temp,
