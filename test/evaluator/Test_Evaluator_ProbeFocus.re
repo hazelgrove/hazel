@@ -578,10 +578,11 @@ module Live = {
     };
   };
 
-  let click = (row, k, t) => {
+  let click = (~autoprobe_mode=?, row, k, t) => {
     let ed = editor(t);
     let id = probe_on_row(ed, row);
     act(
+      ~autoprobe_mode?,
       Project(
         SampleFocus(
           Capture(
@@ -592,7 +593,7 @@ module Live = {
       ),
       t,
     )
-    |> focus_probe(id);
+    |> focus_probe(~autoprobe_mode?, id);
   };
 
   /* P on the k-th sample of a row: pin the call it was taken in */
@@ -2798,6 +2799,36 @@ classify(5)|},
             line(row, col),
           )
         );
+      },
+    ),
+    test_case(
+      "The line edited is not forgotten while Auto Probe is at another definition",
+      `Quick,
+      () => {
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=caret);
+        let move = (row, col): Haz3lcore.Action.t =>
+          Move(Point(Live.point(row, col), None));
+        let t =
+          Live.load(clamp)
+          |> act(move(2, 8))
+          |> Live.finish(~autoprobe_mode=caret);
+        /* clamp(-45): row 2 is a gap */
+        let t = Live.click(~autoprobe_mode=caret, 0, 1, t);
+        Live.shows(t, [(0, "-45"), (2, "⊖")]);
+        let t =
+          t
+          |> act(move(2, 10))
+          |> act(~statics_mode=Defer, Insert("0"))
+          |> act(move(8, 4))
+          |> act(move(2, 4))
+          |> Live.calculate(
+               ~autoprobe_mode=caret,
+               ~statics_mode=Force,
+               ~is_edited=false,
+             )
+          |> Live.finish(~autoprobe_mode=caret);
+        Live.shows(t, [(0, "150"), (2, "1000")]);
       },
     ),
   ],

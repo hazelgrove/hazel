@@ -44,7 +44,9 @@ let set_pending_probe =
   | (Fill_gap, _) when !auto_focus(z) => z
   | (Fill_gap, Some({ kind: Explicit, _ })) => z
   | (Fill_gap, Some({ kind: Fill_gap, ids: waiting })) when !replace =>
-    let waiting = List.filter(~f=id => has_probe(id, z), waiting);
+    /* Also those with no probe now: Auto Probe may be at another definition
+       for a while, and one that has none when the run finishes is passed
+       over. */
     let is_new = id => !List.mem(waiting, id, ~equal=Id.equal);
     set(waiting @ List.filter(~f=is_new, ids));
   | (Fill_gap, Some({ kind: Fill_gap | If_lost, _ }) | None)
