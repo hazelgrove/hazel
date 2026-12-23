@@ -7,7 +7,8 @@ module Info: {
     /* how this line picks a sample when it has none on the sightline */
     below: Sample.Selection.below,
   };
-  let is_in: t => option(Sample.t);
+  /* The samples that the pin leaves. */
+  let samples_shown: (option(Util.Id.t), t) => list(Sample.t);
   let most_aligned_sample: (option(Util.Id.t), t) => option(Sample.t);
 };
 module Map: {

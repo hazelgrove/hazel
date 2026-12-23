@@ -29,7 +29,9 @@
  *                 | the samples of the pinned call and of calls beneath it are
  *                 | shown at all; the other lines show ⍟, except those whose
  *                 | evaluation contains the pinned call, and its own, which
- *                 | shows it and keeps the samples of its other calls.
+ *                 | keeps the samples of its other calls and shows the
+ *                 | pinned one; or, in a recursive function, the call that
+ *                 | is made there inside the pinned one.
  *
  * THE LIFE OF A FOCUS (Refractors.sample_focus)
  *

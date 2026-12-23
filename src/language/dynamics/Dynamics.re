@@ -23,25 +23,23 @@ module Info = {
     below: Sample.Selection.below,
   };
 
-  let is_in = (di: t): option(Sample.t) => {
-    let cursor_stack = Sample.Focus.shown_stack(di.sample_focus);
-    List.find(
-      ~f=
-        (sample: Sample.t) =>
-          CallStack.equal(sample.call_stack, cursor_stack),
+  /* The samples that the pin leaves. */
+  let samples_shown = (ap_id: option(Id.t), di: t): list(Sample.t) =>
+    Sample.Selection.filter_by_pin(
+      ~ap_id,
+      ~pinned=di.sample_focus.pinned_stack,
+      ~pinned_interval=di.pinned_interval,
       di.samples,
     );
-  };
 
-  /* Find the sample most aligned with the cursor's call path.
-   * Uses the same suffix-first principle as Selection.most_aligned_index
-   * but returns the sample directly. */
+  /* The sample that this probe shows, or the one that a click on its ⊖ goes
+   * to; see WHAT A LINE SHOWS in ProbeFocus. */
   let most_aligned_sample = (ap_id: option(Id.t), di: t): option(Sample.t) =>
     Sample.Selection.most_aligned_sample(
       ~ap_id,
       ~below=di.below,
       ~cursor=di.sample_focus,
-      di.samples,
+      samples_shown(ap_id, di),
     );
 };
 

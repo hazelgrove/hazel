@@ -297,13 +297,7 @@ let select_samples =
   let samples =
     switch (filtered) {
     | Some(s) => s
-    | None =>
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      )
+    | None => Dynamics.Info.samples_shown(ap_id, dynamics)
     };
   let first_idx =
     Sample.Selection.most_aligned_index(
@@ -561,15 +555,6 @@ module Debug = {
     ++ Printf.sprintf("%.0f", sample.time);
 };
 
-let pin_call = (ctx: probe_ctx) =>
-  switch (ctx.ap_id, Dynamics.Info.is_in(ctx.dynamics)) {
-  | (Some(ap_id), Some(sample)) =>
-    let call_stack =
-      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack);
-    ctx.parent(Probe(Pin(call_stack, ap_id)));
-  | _ => Effect.Ignore
-  };
-
 /* Pin enclosing call: pin the call that produced the sample, the head of
  * its stack. Sample.Focus.pinned_span derives the pin's span from that call;
  * the sample's own span would pin just the sample's evaluation and hide (⍟)
@@ -580,13 +565,24 @@ let enclosing_call_pin = (sample: Sample.t): option(Action.sample_focus) =>
   | call_stack => Some(TogglePin(call_stack))
   };
 
-let focus_call = (ctx: probe_ctx) =>
-  switch (
-    Option.bind(Dynamics.Info.is_in(ctx.dynamics), ~f=enclosing_call_pin)
-  ) {
-  | Some(pin) => ctx.parent(SampleFocus(pin))
-  | None => Effect.Ignore
+/* Pin the call that this sample is the result of, on a call's line, or else
+ * the enclosing call; unpin it if it is pinned. The sample is the one the user
+ * acts on: under a pin it is not in the call where you are, but around it. */
+let pin = (~ap_id: option(Id.t), sample: Sample.t): option(external_action) =>
+  switch (ap_id) {
+  | Some(ap_id) =>
+    let call =
+      CallStack.extend(~callee=sample.frame, ap_id, sample.call_stack);
+    Some(Probe(Pin(call, ap_id)));
+  | None =>
+    enclosing_call_pin(sample) |> Option.map(~f=pin => SampleFocus(pin))
   };
+let pin_sample = (ctx: probe_ctx, sample: Sample.t): Effect.t(unit) =>
+  Option.value_map(
+    pin(~ap_id=ctx.ap_id, sample),
+    ~default=Effect.Ignore,
+    ~f=ctx.parent,
+  );
 
 let find_best_budget = (width_at: int => int, target_width: int): int => {
   let rec find_upper = (b: int): int =>
@@ -822,8 +818,7 @@ let value_view =
                      invalidating the wrapper's render-time Focus idx. */
                   ? Effect.Many([
                       Effect.Stop_propagation,
-                      Option.is_some(ctx.ap_id)
-                        ? pin_call(ctx) : focus_call(ctx),
+                      pin_sample(ctx, sample),
                     ])
                   : val_pointerdown(evt);
       }),
@@ -1006,7 +1001,7 @@ let pin_action = (ctx: probe_ctx, sample: Sample.t) => {
       Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: Pin can reorder the refractor list, invalidating
            the wrapper's render-time Focus idx. */
-        => Effect.Many([Effect.Stop_propagation, pin_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_pinned ? "Unpin this call" : "Pin this call"),
@@ -1024,7 +1019,7 @@ let focus_action = (ctx: probe_ctx, sample: Sample.t) => {
       ),
       Attr.on_pointerdown_js_of_ocaml(_
         /* Stop propagation: see pin_action above */
-        => Effect.Many([Effect.Stop_propagation, focus_call(ctx)])),
+        => Effect.Many([Effect.Stop_propagation, pin_sample(ctx, sample)])),
     ],
     [
       text(is_focused ? "Unpin enclosing call" : "Pin enclosing call"),
@@ -1445,21 +1440,7 @@ let sample_view =
  * sample focus. */
 let mv_least_distant_sample = (ctx: probe_ctx, _evt): Effect.t(unit) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
-  switch (
-    Sample.Selection.most_aligned_sample(
-      ~ap_id,
-      ~below=dynamics.below,
-      ~cursor=dynamics.sample_focus,
-      samples,
-    )
-  ) {
+  switch (Dynamics.Info.most_aligned_sample(ap_id, dynamics)) {
   | Some(selected) =>
     parent(SampleFocus(Capture(Sample.capture_of_sample(selected), ap_id)))
   | None => Effect.Ignore
@@ -1520,13 +1501,7 @@ let empty_status_view =
 
 let move_cursor = (ctx: probe_ctx, offset: int) => {
   let { ap_id, dynamics, parent, _ } = ctx;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=dynamics.sample_focus.pinned_stack,
-      ~pinned_interval=dynamics.pinned_interval,
-      dynamics.samples,
-    );
+  let samples = Dynamics.Info.samples_shown(ap_id, dynamics);
   let cursor_idx =
     Sample.Selection.most_aligned_index(
       ~ap_id,
@@ -1556,13 +1531,7 @@ let move_cursor = (ctx: probe_ctx, offset: int) => {
  * corners; shape centered at (0,0) so CSS `scaleY(-1)` flips it in drawer mode. */
 let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
   let (disable_left, disable_right) = {
-    let samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id=ctx.ap_id,
-        ~pinned=ctx.dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=ctx.dynamics.pinned_interval,
-        ctx.dynamics.samples,
-      );
+    let samples = Dynamics.Info.samples_shown(ctx.ap_id, ctx.dynamics);
     switch (
       Sample.Selection.most_aligned_index(
         ~ap_id=ctx.ap_id,
@@ -1831,13 +1800,13 @@ let key_handler =
   | D("k" | "K") when key.meta == Down || key.ctrl == Down => Ignore /* Command palette (document-level hotkey) */
   | D("p") =>
     /* Pin/Unpin the indicated sample, or Focus/Unfocus for non-ap probes */
-    switch (indicated_sample(ctx), ap_id) {
-    | (Some(_), Some(_)) =>
-      Many([pin_call(ctx), Stop_propagation, Prevent_default])
-    | (Some(_), None) =>
-      Many([focus_call(ctx), Stop_propagation, Prevent_default])
-    | _ => Many([Stop_propagation, Prevent_default])
-    }
+    let pin =
+      Option.value_map(
+        indicated_sample(ctx),
+        ~default=Ignore,
+        ~f=pin_sample(ctx),
+      );
+    Many([pin, Stop_propagation, Prevent_default]);
   | D("Enter") =>
     /* Step into the indicated sample */
     switch (indicated_sample(ctx), ap_id) {
@@ -1951,13 +1920,7 @@ let prepare_offside =
       editor_active,
       p_info: info,
     };
-    let filtered_samples =
-      Sample.Selection.filter_by_pin(
-        ~ap_id,
-        ~pinned=dynamics.sample_focus.pinned_stack,
-        ~pinned_interval=dynamics.pinned_interval,
-        dynamics.samples,
-      );
+    let filtered_samples = Dynamics.Info.samples_shown(ap_id, dynamics);
     let num_total = List.length(filtered_samples);
     /* Arrow Up/Down probe-navigation reachability. When pinned, this
      * restricts motion to probes that won't silently realign the dynamic

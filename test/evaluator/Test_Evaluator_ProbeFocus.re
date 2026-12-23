@@ -618,6 +618,29 @@ module Live = {
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
 
+  /* As ProbeProj does it: P, Cmd-click, or the sample's menu */
+  let pin_sample = (ed, id, sample, t) =>
+    switch (Haz3lcore.ProbeProj.pin(~ap_id=ap_id_of(ed, id), sample)) {
+    | Some(Probe(pin)) => act(Probe(pin), t)
+    | Some(SampleFocus(pin)) => act(Project(SampleFocus(pin)), t)
+    | Some(_) => fail("P only pins")
+    | None => fail("nothing to pin")
+    };
+
+  /* P on the caret's line, as ProbeProj does it with the sample shown there */
+  let press_p = t => {
+    let ed = editor(t);
+    let id =
+      switch (Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z)) {
+      | Some(id) => id
+      | None => fail("no probe at the caret")
+      };
+    switch (snd(selection(ed, ed.z, id))) {
+    | Some(sample) => pin_sample(ed, id, sample, t)
+    | None => fail("the line shows no sample")
+    };
+  };
+
   let unpin = t =>
     switch (focus(t).pinned_stack) {
     | Some(pinned) => act(Project(SampleFocus(TogglePin(pinned))), t)
@@ -3336,6 +3359,46 @@ classify(5)|},
           );
         shows(ed, z, 8, "\"pos\"");
         shows(ed, z, 0, "5");
+      },
+    ),
+    test_case(
+      "P on a pinned call's line unpins it",
+      `Quick,
+      () => {
+        let pinned = (t): option(int) =>
+          Option.map(Live.focus(t).pinned_stack, ~f=List.length);
+        let check_pin = (msg, expected, t) =>
+          check(option(int), msg, expected, pinned(t));
+        let t = Live.load("let f(x) =\n  x + 1\nin\nf(1);\nf(2)");
+        let t = t |> Live.click(3, 0) |> Live.press_p;
+        check_pin("f(1) is pinned", Some(1), t);
+        check_pin("and unpinned", None, Live.press_p(t));
+        /* a recursive call: fact(1), called by fact(2) */
+        let t =
+          Live.load(
+            "let fact(n) =\n  if n == 0\n  then 1\n  else\n    let sub = fact(n - 1) in\n    n * sub\nin\nfact(3)",
+          );
+        let ed = Live.editor(t);
+        let id = probe_on_row(ed, 4);
+        let (k, in_fact_2) =
+          List.findi_exn(samples_of(ed, id), ~f=(_, s: Sample.t) =>
+            List.length(s.call_stack) == 2
+          );
+        let t = t |> Live.click(4, k) |> Live.press_p;
+        check_pin("fact(1) is pinned", Some(3), t);
+        /* its line has a sample for each call; in One mode it now shows the
+           call of fact(0), which fact(1) makes */
+        check_pin(
+          "and unpinned by its own sample",
+          None,
+          Live.pin_sample(ed, id, in_fact_2, t),
+        );
+        check_pin("fact(0) is pinned by its", Some(4), Live.press_p(t));
+        check_pin(
+          "from a line inside fact(1), which is no call",
+          None,
+          t |> Live.caret_to(1, 4) |> Live.press_p,
+        );
       },
     ),
   ],

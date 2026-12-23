@@ -121,7 +121,12 @@ module Debug: {
 };
 /* The pin on the call that produced the sample, if any did. */
 let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
-let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
+/* What P does with a sample: pin the call that it is the result of, if this is
+   the line of a call (~ap_id), or else the call that produced it, or unpin
+   it. */
+let pin:
+  (~ap_id: option(Language.Id.t), Language.Sample.t) =>
+  option(ProjectorBase.external_action);
 module ValueState: {
   let mousedown:
     ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
