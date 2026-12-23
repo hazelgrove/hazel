@@ -2992,7 +2992,14 @@ and uexp_to_info_map =
     | Entries(_)
     | NoTuple => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
-  | None => default_case()
+  | None =>
+    switch (LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)) {
+    /* The value does not get these labels as the program runs. If it does not
+       have them, the cast shows what was asked for. */
+    | Some([_, ..._]) => cast_unknown(default_case())
+    | Some([])
+    | None => default_case()
+    }
   };
 }
 and upat_to_info_map =

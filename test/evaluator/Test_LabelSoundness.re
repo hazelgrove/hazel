@@ -8,9 +8,9 @@
      it. An exception (2782/F122): where a pattern asks for a label or a size
      that the value's type leaves open, and the value has another, the program
      stops at that match and does not say why, as in
-     let t : ? = (a=1, 2) in let (b=x, y) = t in x.
-     Precision has the same one, also where the type would have told the order
-     of a pattern's entries, not all of which have a name.
+     let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x.
+     Only where nothing at all is known of the type, and a let or a function's
+     type asks for labels, a cast shows them. Precision has the same exception.
    - Coverage: an arm marked Redundant never gives the result.
    - Ascription: if a program gives a finished value with a tuple ascribed
      `: ?`, it gives the same value without the ascription.
@@ -2185,10 +2185,6 @@ let tests = (
     /* 2782/F122: the exception to soundness, by the smallest program first */
     stops(
       "A let stops at a label that its value's type leaves open",
-      "let t : ? = (a=1, 2) in let (b=x, y) = t in x",
-    ),
-    stops(
-      "Also where the type knows the others",
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
     stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
@@ -2204,9 +2200,19 @@ let tests = (
       "Also for a tuple within the value",
       "type T = + A((a=Int, ?)) + B in case A((a=1, c=2)) | A((a=_, b=x : Int)) => x | B => 0 end",
     ),
-    stops(
-      "And at an order that the type would have told",
-      "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+    /* 2782/F108: a cast shows the labels asked for in these */
+    holds("A value of unknown type shows the labels that a let asks for", () =>
+      soundness("let t : ? = (a=1, 2) in let (b=x, y) = t in x")
+    ),
+    holds("And those that a function asks for", () =>
+      soundness(
+        "let sub = fun (a=x : Int, b=y : Int) -> x - y in let twice = fun p -> 2 * sub(p) in twice((10, 3))",
+      )
+    ),
+    holds("Also in an order that the type would have told", () =>
+      soundness(
+        "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
+      )
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was

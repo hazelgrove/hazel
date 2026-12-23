@@ -179,8 +179,8 @@ let label_tests = [
   ),
   cast_case(
     "a value's label in another place than the type's stays stuck",
-    ~expect="(1, a=2):(a=Int, ?)",
-    "let f = fun (x : (a=Int, ?)) -> x in f((1, a=2) : ?)",
+    ~expect="(1, a=2):(a=Int, Int)",
+    "let f = fun (x : (a=Int, Int)) -> x in f((1, a=2) : ?)",
   ),
   /* An explicit _ is no missing label (2782/F76) */
   cast_case(
