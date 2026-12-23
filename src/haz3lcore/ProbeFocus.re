@@ -244,26 +244,27 @@ let resolve_pending_probe_cursor =
                    samples,
                  )
             };
-          if (no_gap) {
+          if (List.is_empty(samples)) {
+            /* the pin hides them all */
+            resolve(rest);
+          } else if (no_gap) {
             switch (kind) {
             | Fill_gap => clear_pending_probe_cursor(z)
             | Explicit => resolve(rest)
             };
           } else {
             switch (
-              List.is_empty(samples)
-                ? None
-                : Sample.Selection.most_aligned_sample(
-                    ~ap_id,
-                    ~below=
-                      Sample.Selection.below_of(
-                        ~cursor=z.refractors.sample_focus,
-                        ~probe_id,
-                        dynamics,
-                      ),
+              Sample.Selection.most_aligned_sample(
+                ~ap_id,
+                ~below=
+                  Sample.Selection.below_of(
                     ~cursor=z.refractors.sample_focus,
-                    samples,
-                  )
+                    ~probe_id,
+                    dynamics,
+                  ),
+                ~cursor=z.refractors.sample_focus,
+                samples,
+              )
             ) {
             | Some(sample) =>
               SampleFocusPerform.capture(

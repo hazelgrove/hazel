@@ -1474,6 +1474,22 @@ let tests = (
           true,
           Option.is_none(z'.refractors.pending_probe_cursor),
         );
+        /* one for that line and then the 100 of clamp(150) goes on to it */
+        let z' =
+          resolve(
+            ed,
+            Haz3lcore.ProbePerform.set_pending_probe(
+              [probe_on_row(ed, 4), probe_on_row(ed, 2)],
+              z,
+            ),
+          );
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the focus is on the second line",
+          Some(probe_on_row(ed, 2)),
+          Option.map(z'.refractors.sample_focus.anchor, ~f=a => a.probe_id),
+        );
+        shows(ed, z', 2, "100");
       },
     ),
     test_case(
