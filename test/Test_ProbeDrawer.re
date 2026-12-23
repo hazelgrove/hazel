@@ -1046,6 +1046,27 @@ let tests = (
       },
     ),
     test_case(
+      "an empty line of a string has its row in a preview",
+      `Quick,
+      () => {
+        let text = G.string("a\n\n" ++ String.make(30, '\n') ++ "b");
+        let texts =
+          in_window(Many, () =>
+            drawer(probe([G.int(1), text]), model_of("drawer"))
+          )
+          |> H.select(~selector=".fold-pretty .fold-row")
+          |> List.map(~f=H.inner_text);
+        let cap = ProbeProj.DrawerHeight.max_rows;
+        check(int, "its rows", cap - 1, List.length(texts));
+        check(
+          bool,
+          "none is empty",
+          false,
+          List.mem(texts, "", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
       "the drawer reserves the rows of what it draws",
       `Quick,
       () => {

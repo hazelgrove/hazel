@@ -176,6 +176,10 @@ let head =
 let row = (nodes: list(Node.t)) =>
   div(~attrs=[Attr.classes(["fold-row"])], nodes);
 
+/* A line of a string, which may be empty: it is as tall as any other. */
+let line = (l: string): Node.t =>
+  row([tok(String.is_empty(l) ? {js|\u{200B}|js} : l)]);
+
 let rec view =
         (
           ~tabbable: bool,
@@ -250,7 +254,7 @@ let rec view =
   | Row(label, Pretty(key, seg, _), _) =>
     opened_leaf(label, key, [view_seg(seg)])
   | Row(label, Cut(key, lines), _) =>
-    opened_leaf(label, key, List.map(lines, ~f=l => row([tok(l)])))
+    opened_leaf(label, key, List.map(lines, ~f=line))
   | Row(_, More(key, hidden, next), _) => row([more(key, hidden, next)])
   | Block(b) =>
     let fold = _ => on_fold(b.key, false);
