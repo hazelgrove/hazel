@@ -517,24 +517,17 @@ let tests = (
       },
     ),
     test_case(
-      "Float negation produces -0.0 -. e",
+      "Float negation is a unary minus on a literal",
       `Quick,
       () => {
-        /* UnOp(Float(Minus), e) should be rewritten to -0.0 -. e
-           so it round-trips through MakeTerm correctly (MakeTerm
-           parses unary - as Int(Minus), breaking float evaluation) */
+        /* MakeTerm parses a unary - as Int(Minus), which Statics makes
+           Float(Minus) again for an operand like this one */
         let seg =
           exp_to_segment(
             IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
           );
         let serialized = print_seg(seg);
-        check(string, "Float negation text", "-0.0 -. 3.14", serialized);
-        /* Verify round-trip: segment → term → segment preserves float minus */
-        switch (MakeTerm.for_projection(seg)) {
-        | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
-        | _ =>
-          Alcotest.fail("Expected BinOp(Float(Minus), ...) after round-trip")
-        };
+        check(string, "Float negation text", "- 3.14", serialized);
       },
     ),
     test_case("Dot operator on float", `Quick, () => {
@@ -2403,7 +2396,129 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
         g -. (-. f),
       ),
     ),
+    (
+      "a negated sum",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.parens(Exp.bin_op(Float(Plus), Exp.float(f), Exp.float(g))),
+        ),
+        -. (f +. g),
+      ),
+    ),
+    (
+      "a negation raised",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Power),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+          Exp.float(g),
+        ),
+        Float.(-. f ** g),
+      ),
+    ),
+    (
+      "raised to a negation",
+      (f, g) => (
+        Exp.bin_op(
+          Float(Power),
+          Exp.float(g),
+          Exp.un_op(Float(Minus), Exp.float(f)),
+        ),
+        Float.(g ** (-. f)),
+      ),
+    ),
+    (
+      "a negated power",
+      (f, g) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.bin_op(Float(Power), Exp.float(f), Exp.float(g)),
+        ),
+        -. Float.(f ** g),
+      ),
+    ),
+    (
+      "a negated variable of a known type",
+      (f, _) => (
+        Exp.let_(
+          Pat.var("x"),
+          Exp.float(f),
+          Exp.un_op(Float(Minus), Exp.var("x")),
+        ),
+        -. f,
+      ),
+    ),
+    /* An operand of unknown type: only where a float is expected, here by
+       `*.`, is its negation a float's, as `use Int` is the default */
+    (
+      "a negated variable of an unknown type",
+      (f, _) => (
+        Exp.ap(
+          Forward,
+          Exp.fn(
+            Pat.var("x"),
+            Exp.bin_op(
+              Float(Times),
+              Exp.un_op(Float(Minus), Exp.var("x")),
+              Exp.float(1.0),
+            ),
+            None,
+            None,
+          ),
+          Exp.float(f),
+        ),
+        -. f,
+      ),
+    ),
+    (
+      "a negated application of an unknown type",
+      (f, _) => (
+        Exp.bin_op(
+          Float(Times),
+          Exp.un_op(
+            Float(Minus),
+            Exp.ap(
+              Forward,
+              Exp.parens(Exp.fn(Pat.var("x"), Exp.var("x"), None, None)),
+              Exp.float(f),
+            ),
+          ),
+          Exp.float(1.0),
+        ),
+        -. f,
+      ),
+    ),
+    (
+      "a negated application of a known type",
+      (f, _) => (
+        Exp.un_op(
+          Float(Minus),
+          Exp.ap(
+            Forward,
+            Exp.parens(
+              Exp.fn(
+                Pat.asc(Pat.var("x"), Typ.float()),
+                Exp.var("x"),
+                None,
+                None,
+              ),
+            ),
+            Exp.float(f),
+          ),
+        ),
+        -. f,
+      ),
+    ),
   ];
+
+/* `text` parsed and elaborated, as a program is read */
+let elaborated = (text: string): Exp.t =>
+  switch (Parser.to_term(text, ~root=Exp)) {
+  | Some(term) =>
+    snd(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term))
+  | None => Alcotest.fail("Failed to parse " ++ text)
+  };
 
 /* Any 64 bits, and the values that are seldom among them. */
 let gen_float: QCheck.Gen.t(float) =
@@ -2429,6 +2544,41 @@ let gen_float: QCheck.Gen.t(float) =
 let float_text_tests = (
   "ExpToSegment.Floats",
   [
+    test_case(
+      "a float negation keeps its minus where the operand shows it is a float",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("fun y -> -1.5", true),
+          ("fun y -> -(y +. 1.0)", true),
+          ("fun y -> -(-(1.5))", true),
+          ("fun y -> 2.0 **. -1.5", true),
+          ("fun y -> -1.5 **. 2.0", true),
+          ("use Int in fun y -> -1.5", true),
+          /* floats by their types, or by what is around them */
+          ("fun x : Float -> -x", false),
+          ("fun y -> -(fun x : Float -> x)(y)", false),
+          ("fun x -> 1.0 +. -x", false),
+        ],
+        ~f=((source, kept)) => {
+          let term = elaborated(source);
+          let text = as_result(term);
+          check(
+            bool,
+            source ++ " printed " ++ text,
+            kept,
+            !String.is_substring(text, ~substring="-0.0"),
+          );
+          check(
+            bool,
+            text ++ " reads back as the same term",
+            kept,
+            Exp.fast_equal(term, elaborated(text)),
+          );
+        },
+      )
+    ),
     test_case(
       "a float's spelling is kept only if it spells the same float",
       `Quick,
