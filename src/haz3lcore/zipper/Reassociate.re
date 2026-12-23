@@ -267,6 +267,46 @@ let freshen_ancestor_shards =
     seg,
   );
 
+/* As freshen_ancestor_shards, for a form that crack_siblings took apart: all
+   its shards are loose here. Its first shard keeps the id, and rescan may give
+   it a nearer closing delimiter than the one it had. With `(` typed before
+   `(1))`, the first `)` then closes the inner bracket and the second one the
+   new bracket. */
+let freshen_cracked_shards =
+    (fresh_map: Id.Map.t(Id.t), (pre, suf): Siblings.t)
+    : (Siblings.t, Id.Map.t(Id.t)) => {
+  let loose =
+    List.fold(
+      Segment.incomplete_tiles(pre @ suf), ~init=Id.Map.empty, ~f=(m, tile) =>
+      Id.Map.update(m, tile.id, ~f=n =>
+        Option.value(n, ~default=0) + List.length(tile.shards)
+      )
+    );
+  let freshen = (fresh_map, piece: Piece.t) =>
+    switch (piece) {
+    | Tile(tile)
+        when
+          !Tile.is_complete(tile)
+          && !Tile.has_end(Left, tile)
+          && Id.Map.find(loose, tile.id) == Some(Tile.arity(tile)) =>
+      let id = Id.mk();
+      (
+        Id.Map.set(fresh_map, ~key=id, ~data=tile.id),
+        Piece.Tile({
+          ...tile,
+          id,
+        }),
+      );
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (fresh_map, piece)
+    };
+  let (fresh_map, pre) = List.fold_map(pre, ~init=fresh_map, ~f=freshen);
+  let (fresh_map, suf) = List.fold_map(suf, ~init=fresh_map, ~f=freshen);
+  ((pre, suf), fresh_map);
+};
+
 /* Flatten one ancestor generation into the sibling scope, freshening the
    generation's right-side shard ids (see freshen_ancestor_shards). */
 let flatten_generation =
@@ -399,6 +439,7 @@ let crack_rescan_repair =
   let cracked = crack_siblings(siblings);
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
+  let (cracked, fresh_map) = freshen_cracked_shards(fresh_map, cracked);
   cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
 };
 
@@ -619,7 +660,7 @@ let go_request = (z: t): t =>
       if (cracked == z.relatives.siblings) {
         z;
       } else {
-        let siblings = Siblings.rescan(cracked);
+        let siblings = crack_rescan_repair(cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],

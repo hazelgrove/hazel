@@ -3165,6 +3165,22 @@ let shard_theft_tests = [
       @ [Insert("l")],
     ~goal={|l¦et x = 1 in x|},
   ),
+  /* The form that keeps its opener is complete, and the orphaned closer is
+   * inside it: both closers must be matched again. */
+  test_complete(
+    ~name="Delete an inner bracket and type it before the outer one",
+    ~acts=
+      mk({|(¦(1))|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("(")],
+    ~goal={|(¦(1))|},
+  ),
+  test_complete(
+    ~name="Delete an inner list bracket and type it before the outer one",
+    ~acts=
+      mk({|[¦[1], 2]|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("[")],
+    ~goal={|[¦[1], 2]|},
+  ),
   /* Type identifier before complete let — guard blocks merge,
    * identifier stays separate. Grout (~) inserted between y and let. */
   test_complete(
