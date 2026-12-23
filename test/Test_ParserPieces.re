@@ -168,9 +168,9 @@ let lengthen = program => {
 
 /* Texts that no program prints as: strings and quoted labels left open at a
    line's end (the reader then closes them behind the caret), comments side by
-   side, probes on unfinished operands, delimiters without the rest of their
-   form, and both kinds of line ends. Each token is followed by a gap. The
-   shrinker drops tokens. */
+   side, projectors, probes on unfinished operands, delimiters without the rest
+   of their form, and both kinds of line ends. Each token is followed by a gap.
+   The shrinker drops tokens. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
 let arb_tokens = {
   let tokens = [
@@ -216,6 +216,11 @@ let arb_tokens = {
     "^^probe(- a )",
     "^^fold(",
     "^^fold(a)",
+    "^^fold(a)",
+    "^^fold(a + 1)",
+    "^^fold(T)",
+    "^^fold()",
+    "(a)",
   ];
   let gaps = [" ", " ", " ", " ", " ", "\n", "\n", "\r\n", "  ", ""];
   QCheck.(
@@ -259,6 +264,22 @@ let tests = (
       ~min_segment_size=1,
       ~min_cut_percent=20,
       ~root=Exp,
+      arb_tokens,
+      tokens_text,
+    ),
+    /* A projector is an operand: the parentheses are its argument. */
+    same(
+      "a projector applied, in a derivation",
+      ~root=Drv(Exp),
+      ~min_segment_size=1,
+      "a ^^fold(a) (b) (c) ",
+    ),
+    law(
+      ~name="any tokens in a derivation, cut everywhere",
+      ~count=300,
+      ~min_segment_size=1,
+      ~min_cut_percent=10,
+      ~root=Drv(Exp),
       arb_tokens,
       tokens_text,
     ),

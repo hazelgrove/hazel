@@ -254,8 +254,9 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
   | [hd, ...tl] =>
     switch (hd) {
     | Secondary(_)
-    | Grout(_)
-    | Projector(_) => remold_template(sort, [hd, ...acc], shape, tl)
+    | Grout(_) => remold_template(sort, [hd, ...acc], shape, tl)
+    | Projector(p) =>
+      remold_template(sort, [hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None =>
@@ -287,8 +288,14 @@ and remold_template_uni =
   | [hd, ...tl] =>
     switch (hd) {
     | Secondary(_)
-    | Grout(_)
-    | Projector(_) => remold_template_uni(sort, [hd, ...acc], shape, tl)
+    | Grout(_) => remold_template_uni(sort, [hd, ...acc], shape, tl)
+    | Projector(p) =>
+      remold_template_uni(
+        sort,
+        [hd, ...acc],
+        snd(ProjectorCore.shapes(p)),
+        tl,
+      )
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None => (acc, shape, seg)

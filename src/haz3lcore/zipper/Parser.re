@@ -114,9 +114,10 @@ let to_zipper =
        `+`), and after the blanks and comments that follow that tile, up to a
        hole: a hole's place among the blanks is settled from the tile on;
      + before an operand of the root sort, if the tile before it also has that
-       sort, and expects nothing or something of it. The same operand after an
-       operand of another sort, as in `x : (T) ... U`, is not one: there the
-       sort is another.
+       sort, and expects nothing or something of it. A projector is such an
+       operand at any sort: it is convex, and remolding does not change it.
+       The same operand after an operand of another sort, as in
+       `x : (T) ... U`, is not one: there the sort is another.
 
    The left siblings must also be as remolding and regrouting leave them, which
    is not so just after a `)` that expanded a `^^probe(...)`. They are after a
@@ -154,8 +155,14 @@ let split_settled =
         before,
         rest,
       );
-    | [(Grout(_) | Projector(_)) as p, ...rest] =>
+    | [Grout(_) as p, ...rest] =>
       go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest)
+    | [Projector(pr) as p, ...rest] =>
+      let (l, r) = ProjectorCore.shapes(pr);
+      let is_operand =
+        Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
+      let next = at_root && is_operand ? Some((before, seg)) : next;
+      go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest);
     | [Tile(t), ..._] when !Tile.is_complete(t) => cut
     | [Tile(t) as p, ...rest] =>
       let next = at_root && is_operand(t) ? Some((before, seg)) : next;

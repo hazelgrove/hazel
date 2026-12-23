@@ -88,6 +88,8 @@ let tests =
             "a;| ",
             "let a = 1 in # comment #| ",
             "a + |^^fold(b) ",
+            "^^fold(a) |^^fold(b) ",
+            "a : ^^fold(b) ^^fold(c) ",
             /* before the last operand */
             "a b |c ",
             "f (1) |f (1) ",
