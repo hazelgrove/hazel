@@ -33,28 +33,9 @@ module Print = {
      messages go through the editor's own type printer (parenthesized
      tuples, etc.); an unknown type or type hole is shown as "?". */
   let typ_among =
-      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
-    let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
-    let tagged: ZipperBase.MapPiece.updater =
-      fun
-      | Tile(t) as piece =>
-        switch (Id.Map.find(shown, t.id)) {
-        | Some({ written, tag: Some(tag), _ }) =>
-          let (form, sort) = Form.classify_label(t.sort, [written ++ tag]);
-          [
-            Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          ];
-        | Some({ tag: None, _ })
-        | None => [piece]
-        }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
-    segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
-  };
+      (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) =>
+    TypToSegment.typ_to_segment_tagged(~settings, ~show, ty)
+    |> seg(~holes="?");
 
   let typ = (~ctx: Ctx.t, ty: Typ.t): string =>
     typ_among(Naming.show(~ctx, [ty]), ty);

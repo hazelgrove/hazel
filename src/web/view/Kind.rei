@@ -1,1 +1,2 @@
-let view: (~globals: Globals.t, Language.Ctx.kind) => Util.WebUtil.Node.t;
+/* The kind of a type variable that stands for no type, shown. */
+let abstract: Util.WebUtil.Node.t;

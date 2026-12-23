@@ -9,8 +9,9 @@
    passed in.
 
    [ctx], what is in scope where the type is shown, says what it is called
-   there (Naming.called_here). By default it is what is in scope
-   everywhere, the builtins. */
+   there (Naming.show); a variable that a name there does not mean has its tag
+   in its token. Without it, for a place not known, the builtins are in scope,
+   and variables written the same print apart (Typ.written_apart_by). */
 
 open Language;
 
@@ -27,6 +28,15 @@ let typ_to_segment_shown:
     Typ.t
   ) =>
   (Base.segment, Id.Map.t(Typ.shown_var));
+
+/* The same, with each tag in the token of its variable. */
+let typ_to_segment_tagged:
+  (
+    ~settings: ExpToSegment.Settings.t,
+    ~show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)),
+    Typ.t
+  ) =>
+  Base.segment;
 
 /* Print [typ], and report which of its tokens [against] does not account
    for. The segment is the one printing those ids describe: preparing mints

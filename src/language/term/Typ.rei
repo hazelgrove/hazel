@@ -322,12 +322,36 @@ type shown_var = {
    signatures: its references to members lead as much further out. */
 let further_in: (~by: int, t) => t;
 
-/* The binding that the written name of a variable means where a ctx is in
-   scope: another than the variable's own, if a later one has its name. */
-let read_in: (Ctx.t, TyVar.t) => option(TyVar.t);
+/* Whether the written name of a variable means it where a ctx is in scope: a
+   later binding can have that name. [root]: read as the root of a path (`M` in
+   `M.T`), where a value has the name as well, and not as a type. All that shows
+   a type by a name asks this, in the scope of the place it is shown at. */
+let reads_as_itself: (Ctx.t, ~root: bool, TyVar.t) => bool;
 
 /* A ctx with the variables a binder binds, for reading the type under it. */
 let bind_shown: (Ctx.t, TPat.t) => Ctx.t;
+
+/* An item of a signature, with the scope its types are read in, and the
+   variable that mentions of the member it declares are shown as. */
+type item_scope = {
+  item: Sig.t,
+  ctx: Ctx.t,
+  member: option(TyVar.t),
+};
+
+/* The items of a signature shown where a ctx is in scope. A type is taken to be
+   in scope in all of them, so that no name outside is read next to a member of
+   that name. A value, which can root a path, is in scope after its own item. A
+   member of a closed signature, the [depth]th around the item in the type
+   shown, is a variable of its own. */
+let item_scopes:
+  (~depth: int, Ctx.t, Grammar.signature(IdTagged.IdTag.t)) =>
+  list(item_scope);
+
+/* The item that declares what a reference with this label means: as the root of a
+   path a value, if one has the label, and else a type. */
+let find_declared:
+  (list(item_scope), ~label: string, ~root: bool) => option(item_scope);
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */

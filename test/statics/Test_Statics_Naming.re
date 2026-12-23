@@ -254,17 +254,31 @@ let one_line = (s: string): string =>
 let shown = (ctx: Ctx.t, ty: Typ.t): string =>
   Haz3lcore.ErrorPrint.Print.typ(~ctx, ty) |> one_line;
 
+/* The same, whichever ids its tags show: `A~4d7.T` as `A~.T`, and `A'.T` too */
+let without_sites = (shown: string): string =>
+  shown
+  |> Str.global_replace(Str.regexp("~[0-9a-f]+"), "~")
+  |> Str.global_replace(Str.regexp("'+"), "~");
+
+/* A module `A` that hides its type `T` */
+let hidden_a = "module A : { type T; let start : T } = { type T = Int; let start = 0 }";
+let hidden_start = hidden_a ++ " in ";
+
 /* The type of `it` in [source], as it is, and written out. */
 let shows = (name, source, expected) =>
   test(
     name,
     () => {
       let (ctx, ty) = last(source);
-      Alcotest.(check(string))(source, expected, shown(ctx, ty));
+      Alcotest.(check(string))(
+        source,
+        expected,
+        without_sites(shown(ctx, ty)),
+      );
       Alcotest.(check(string))(
         "written out, " ++ source,
         expected,
-        shown(ctx, Typ.normalize(ctx, ty)),
+        without_sites(shown(ctx, Typ.normalize(ctx, ty))),
       );
     },
   );
@@ -421,6 +435,39 @@ let shown_tests = [
     );
   }),
   shows(
+    "Not by the path of an alias below a module of its name",
+    "type S = { type T = Int } in let it : S.T = ? in module S = { type T = Bool } in it",
+    "Int",
+  ),
+  shows(
+    "Nor by a label of a tuple's alias",
+    "type P = (x=Int) in let it : P.x = ? in module P = { type x = Bool } in it",
+    "Int",
+  ),
+  shows(
+    "An alias below a module of its name, which is no type",
+    "type S = Int in let it : S = ? in module S = { type T = Bool } in it",
+    "S",
+  ),
+  shows(
+    "A hidden type in a signature with a module of its module's name",
+    hidden_start
+    ++ "let s = A.start in let it = { module A = { type T = Bool }; let x = s } in it",
+    "{ module A:{ type T = Bool }; let x:A~.T }",
+  ),
+  shows(
+    "A hidden type of a signature, in one further in with a module of that name",
+    "let it = { "
+    ++ hidden_a
+    ++ "; let s = A.start; let m = { module A = { type T = Bool }; let x = s } } in it",
+    "{ module A:{ type T; let start:T }; let s:A.T; let m:{ module A:{ type T = Bool }; let x:A~.T } }",
+  ),
+  shows(
+    "A builtin type below an alias of its name",
+    "let it : Ord = ? in type Ord = Int in it",
+    "+ Lt + Eq+ Gt",
+  ),
+  shows(
     "A binder of the name of an outer alias",
     "type T = Int in type U = T in type F = poly T -> (T, U) in let it : F = ? in type F = Int in type U = Int in it",
     "poly T -> (T, Int)",
@@ -505,6 +552,14 @@ let without = (x, xs) =>
   List.filter(xs, ~f=y =>
     !String.equal(x, y) && !String.is_prefix(y, ~prefix=x ++ ".")
   );
+/* The paths from [x] are gone, as below a module [x], but not a type [x]. */
+let below_module = (x, names) => {
+  let kept = List.filter(~f=y => !String.is_prefix(y, ~prefix=x ++ "."));
+  {
+    types: kept(names.types),
+    families: kept(names.families),
+  };
+};
 /* [x], bound anew, as whatever [names] adds; what it was is no more to be
    named by it. */
 let bind = (x, ~types=[], ~families=[], names) => {
@@ -514,7 +569,7 @@ let bind = (x, ~types=[], ~families=[], names) => {
 
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
-  switch (fuel <= 0 ? below(4, rs) : below(14, rs)) {
+  switch (fuel <= 0 ? below(4, rs) : below(16, rs)) {
   | 0 => "Int"
   | 1 => "Bool"
   | 4
@@ -533,14 +588,36 @@ let rec gen_type = (~fuel, names, rs): string => {
     let def = sub(bind(x, names));
     let y = sub(bind(x, ~types=[x], names));
     sprintf("{ type %s = %s; let y : %s; let z : %s }", x, def, y, x);
+  | 12
+  | 13 =>
+    let m = pick(["M", "N"], rs);
+    let before = sub(names);
+    let def = sub(bind("T", names));
+    let inside = below_module(m, names);
+    let after =
+      sub({
+        ...inside,
+        types: [m ++ ".T", ...inside.types],
+      });
+    sprintf(
+      "{ let x : %s; module %s : { type T = %s }; let y : %s; let z : %s.T }",
+      before,
+      m,
+      def,
+      after,
+      m,
+    );
   | _ => List.is_empty(names.types) ? "Int" : pick(names.types, rs)
   };
 };
 
+/* How a module that hides a type starts, in a program made here */
+let hiding = "module  ";
+
 /* A binding, and the names after it. A type's own name is not used in its
    definition, where it would mean the type itself. */
 let gen_binding = (names, rs): (string, names) =>
-  switch (below(3, rs)) {
+  switch (below(6, rs)) {
   | 0 =>
     let x = pick(["T", "U", "V"], rs);
     (
@@ -553,6 +630,35 @@ let gen_binding = (names, rs): (string, names) =>
     (
       sprintf("type %s(b) = %s in ", f, gen_type(~fuel=2, inside, rs)),
       bind(f, ~families=[f], names),
+    );
+  /* An alias that a type is projected from, of the name of a module or two */
+  | 2 =>
+    let s = pick(["M", "N"], rs);
+    let inside = bind("T", bind(s, names));
+    let t = gen_type(~fuel=1, inside, rs);
+    let (def, member) =
+      below(2, rs) == 0
+        ? (sprintf("{ type T = %s }", t), "T")
+        : (sprintf("(x=%s, y=Int)", t), "x");
+    (
+      sprintf("type %s = %s in ", s, def),
+      bind(s, ~types=[s, s ++ "." ++ member], names),
+    );
+  | 3 =>
+    let m = pick(["M", "N"], rs);
+    let t = gen_type(~fuel=1, bind("T", names), rs);
+    let after = below_module(m, names);
+    (
+      sprintf(
+        "%s%s : { type T; let v : T } = { type T = %s; let v = ? } in ",
+        hiding,
+        m,
+        t,
+      ),
+      {
+        ...after,
+        types: [m ++ ".T", ...after.types],
+      },
     );
   | _ =>
     let m = pick(["M", "N"], rs);
@@ -571,13 +677,19 @@ let gen_binding = (names, rs): (string, names) =>
       );
     (
       sprintf(
-        "module %s = { type T = %s; type U = %s; type F(b) = %s } in ",
+        "module %s = { type T = %s; type U = %s; type F(b) = %s; type x = T } in ",
         m,
         t,
         u,
         f,
       ),
-      bind(m, ~types=[m ++ ".T", m ++ ".U"], ~families=[m ++ ".F"], names),
+      {
+        let after = below_module(m, names);
+        {
+          types: [m ++ ".T", m ++ ".U", m ++ ".x"] @ after.types,
+          families: [m ++ ".F", ...after.families],
+        };
+      },
     );
   };
 
@@ -643,11 +755,17 @@ let same = (what, a, b) =>
   String.equal(a, b)
   || QCheck.Test.fail_reportf("%s: %s, not %s", what, a, b);
 
-/* Whether what is shown reads as [ty]. No variable here stands for no type but
-   those bound in the type, so nothing needs a tag. */
-let reads_as = (ctx, ty, shown) =>
-  !String.exists(shown, ~f=c => Char.equal(c, '~') || Char.equal(c, '\''))
-  && Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+let hides = program =>
+  String.is_substring(source_of(program), ~substring=hiding);
+
+/* Whether what is shown reads as [ty], or has a tag that says it cannot be
+   written there. Only a hidden type can need one: no variable here stands for
+   no type but those bound in the type. */
+let reads_as = (~hides, ctx, ty, shown) =>
+  (
+    String.exists(shown, ~f=c => Char.equal(c, '~') || Char.equal(c, '\''))
+      ? hides : Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+  )
   || QCheck.Test.fail_reportf("shown as %s", shown);
 
 let laws = [
@@ -679,15 +797,27 @@ let laws = [
   law(
     ~count=600,
     "what is shown, read where it is shown, is the type",
-    (_, ctx, ty) =>
-    reads_as(ctx, ty, shown(ctx, ty))
-    && reads_as(ctx, ty, shown(ctx, Typ.normalize(ctx, ty)))
+    (program, ctx, ty) => {
+      let reads_as = reads_as(~hides=hides(program), ctx);
+      /* The types of the modules in scope too, as the context inspector shows
+         them. */
+      let modules =
+        List.filter_map(["M", "N"], ~f=m =>
+          Ctx.lookup_var(ctx, m)
+          |> Option.map(~f=(v: Ctx.var_entry) => v.typ)
+        );
+      List.for_all([ty, ...modules], ~f=ty =>
+        reads_as(ty, shown(ctx, ty))
+        && reads_as(ty, shown(ctx, Typ.normalize(ctx, ty)))
+      );
+    },
   ),
   law(
     ~count=300,
     "what is shown where nothing is in scope has no name in it",
-    (_, ctx, ty) =>
+    (program, ctx, ty) =>
     reads_as(
+      ~hides=hides(program),
       Ctx.empty,
       Typ.normalize(ctx, ty),
       shown(Ctx.empty, Typ.normalize(ctx, ty)),

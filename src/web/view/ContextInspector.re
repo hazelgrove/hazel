@@ -16,7 +16,7 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
   let view_type = (~ctx) =>
-    CodeViewable.view_typ(
+    CodeViewable.view_typ_at(
       ~globals,
       ~ctx,
       ~settings={
@@ -58,7 +58,7 @@ let context_entry_view =
     | Abstract => [
         div_name([alias_view(name)]),
         div_c("seperator", [text("::")]),
-        Kind.view(~globals, kind),
+        Kind.abstract,
       ]
     | Singleton(ty) =>
       let unwrapped =

@@ -6,12 +6,12 @@ let applied = ({ name, args, _ }: IdTagged.IdTag.called): Typ.t =>
     TypParamAp(fn, arg) |> Typ.temp
   );
 
-let is_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
-  Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x));
-
-/* Whether the path [name] (`T`, `M.T`) can be read where ctx is in scope. */
+/* Whether the name [name] (`T`, `M.T`) can be read where ctx is in scope. */
 let can_read = (ctx: Ctx.t, name: Typ.t): bool =>
-  Option.exists(Typ.long_path_root(name), ~f=is_readable(ctx));
+  Option.exists(
+    Typ.long_path_root(name),
+    ~f=Typ.reads_as_itself(ctx, ~root=Option.is_none(Typ.var_of(name))),
+  );
 
 /* Whether [name] is a variable no binding was found for. */
 let is_as_written = (name: Typ.t): bool =>
@@ -104,10 +104,11 @@ let definitions_in =
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when is_readable(ctx, name) => [
+          when Typ.reads_as_itself(ctx, ~root=false, name) => [
           (Var(name) |> Typ.temp, def),
         ]
-      | VarEntry({ name, typ, _ }) when is_readable(ctx, name) =>
+      | VarEntry({ name, typ, _ })
+          when Typ.reads_as_itself(ctx, ~root=true, name) =>
         members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
       | TVarEntry(_)
       | VarEntry(_)
@@ -168,49 +169,11 @@ let rec is_abs = (ty: Typ.t): bool =>
   | _ => false
   };
 
-/* What an item of a signature declares: its label, the variable its mentions
-   are shown as if it is a type, and what it is, or is the type of. */
-type declared = {
-  label: string,
-  var: option(TyVar.t),
-  /* None for a type it hides. */
-  typ: option(Typ.t),
-};
-
-/* A signature around a type, and what its items declare. */
+/* A signature around a type, and its items, each in its scope. */
 type scope = {
   signature: Typ.t,
-  declared: list(declared),
+  items: list(Typ.item_scope),
 };
-
-let declared_by = (items: list(Sig.t)): list(declared) =>
-  List.filter_map(items, ~f=(item: Sig.t) =>
-    Sig.member_of_item(item)
-    |> Option.map(~f=(member: Sig.member) =>
-         switch (member, item.term) {
-         | (TypeManifest(label, typ), SigType(tp, _)) => {
-             label,
-             var: TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x),
-             typ: Some(typ),
-           }
-         | (TypeAbstract(label, _), SigTypeAbstract(tp)) => {
-             label,
-             var: TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x),
-             typ: None,
-           }
-         | (TypeAbstract(label, _), _) => {
-             label,
-             var: None,
-             typ: None,
-           }
-         | (TypeManifest(label, typ) | Val(label, typ), _) => {
-             label,
-             var: None,
-             typ: Some(typ),
-           }
-         }
-       )
-  );
 
 /* Where a type is shown. */
 type place = {
@@ -307,49 +270,39 @@ and called_anew =
       ? ty : called(~fuel=fuel - 1, here, definition);
   };
   /* A reference to a member of a signature around the type: by the name it is
-     declared with, unless a member of one further in has that name, and then as
-     it is defined, which is read where it is declared. */
-  let member = ({ up, path }: Grammar.member_ref): Typ.t => {
-    let as_written =
-      Typ.member_as_written({
-        up,
-        path,
-      });
+     declared with, unless that is read as something further in, and then as it
+     is defined, which is read where it is declared. */
+  let member = ({ up, path }: Grammar.member_ref): Typ.t =>
     switch (path, List.nth(scopes, up)) {
-    | ([label, ...labels], Some({ declared, _ })) =>
-      switch (
-        List.find(declared, ~f=declared =>
-          String.equal(declared.label, label)
-        )
-      ) {
-      | Some({ var, typ, _ }) =>
-        let hidden =
-          List.exists(List.take(scopes, up), ~f=({ declared, _ }) =>
-            List.exists(declared, ~f=declared =>
-              String.equal(declared.label, label)
-            )
-          );
-        let mention =
-          Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels));
+    | ([label, ...labels], Some({ items, _ })) =>
+      let root = !List.is_empty(labels);
+      switch (Typ.find_declared(items, ~label, ~root)) {
+      | Some({ member: Some(x), item, _ })
+          when !Typ.reads_as_itself(ctx, ~root, x) =>
         let definition =
-          Option.map(typ, ~f=typ =>
-            List.is_empty(labels)
-              ? typ : Typ.path_definition(ctx, Typ.project(typ, labels))
-          )
-          |> Option.filter(~f=ty => !Typ.is_unknown(ty));
+          switch (Sig.member_of_item(item)) {
+          | Some(Val(_, typ) | TypeManifest(_, typ)) =>
+            let ty =
+              root
+                ? Typ.path_definition(ctx, Typ.project(typ, labels)) : typ;
+            Option.some_if(!Typ.is_unknown(ty), ty);
+          | Some(TypeAbstract(_))
+          | None => None
+          };
         switch (definition) {
-        | Some(definition) when hidden && fuel > 0 =>
+        | Some(definition) when fuel > 0 =>
           called(~fuel=fuel - 1, here, Typ.further_in(~by=up, definition))
         /* A type the signature hides has no other name in it: it shows with a
-           tag where a member further in has its own. */
+           tag. */
         | Some(_)
-        | None => Option.value(mention, ~default=as_written)
+        | None => ty
         };
-      | None => as_written
-      }
-    | _ => as_written
+      | Some(_)
+      | None => ty
+      };
+    | ([], _)
+    | (_, None) => ty
     };
-  };
   let structure = (): Typ.t =>
     switch (term) {
     | TypeMember(path) => member(path)
@@ -383,29 +336,11 @@ and called_anew =
     | Prod(tys) => Prod(List.map(~f=go, tys)) |> rewrap
     | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
     | Sig(s) =>
-      let items = Sig.items(s);
-      /* A type is taken to be in scope in all of them, so that no name outside
-         is read next to a member of that name. */
-      let ctx =
-        List.fold(items, ~init=ctx, ~f=(ctx, item) =>
-          switch (item.term) {
-          | SigType(tp, _)
-          | SigTypeAbstract(tp) =>
-            TPat.alias_head(tp)
-            |> Option.value_map(~default=ctx, ~f=((_, head, _)) =>
-                 Typ.bind_shown(ctx, head)
-               )
-          | SigLet(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => ctx
-          }
-        );
+      let items = Typ.item_scopes(~depth=List.length(scopes), ctx, s);
       let scopes = [
         {
           signature: ty,
-          declared: declared_by(items),
+          items,
         },
         ...scopes,
       ];
@@ -424,29 +359,9 @@ and called_anew =
         /* Any other item says all it does. */
         | _ => item
         };
-      /* A value is in scope in the items after its own, where it can root a
-         path. */
       let items =
-        List.folding_map(
-          items,
-          ~init=ctx,
-          ~f=(ctx, item) => {
-            let after =
-              switch (Sig.member_of_item(item)) {
-              | Some(Val(name, typ)) =>
-                Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(item), ~typ, ())
-                |> fst
-              | Some(TypeManifest(_) | TypeAbstract(_))
-              | None => ctx
-              };
-            (
-              after,
-              Sig.map_typ(
-                called(~fuel, place(~scopes, ctx)),
-                as_known(item),
-              ),
-            );
-          },
+        List.map(items, ~f=({ item, ctx, _ }) =>
+          Sig.map_typ(called(~fuel, place(~scopes, ctx)), as_known(item))
         );
       Sig(
         switch (s) {

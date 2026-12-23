@@ -171,7 +171,8 @@ let shown_differs = (reference: Info.t, got: Info.t): option(string) => {
   let ctx = Info.ctx_of(reference);
   let here = Info.ctx_of(got);
   let reads = (ctx, x) =>
-    Option.exists(Typ.read_in(ctx, x), ~f=TyVar.equal(x));
+    Typ.reads_as_itself(ctx, ~root=false, x)
+    || Typ.reads_as_itself(ctx, ~root=true, x);
   let misread = ty =>
     List.find(Typ.free_vars(ty), ~f=x => reads(here, x) && !reads(ctx, x));
   let types = shown(got);

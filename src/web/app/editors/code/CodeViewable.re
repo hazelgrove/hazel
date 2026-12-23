@@ -1,5 +1,6 @@
 open Util.WebUtil;
 open Haz3lcore;
+open Virtual_dom.Vdom;
 
 /* Read-only code viewer, no interaction and no statics. All four
    functions do the same thing but take differently-typed inputs. */
@@ -49,10 +50,49 @@ let view_segment = (~extras=?, ~globals: Globals.t, segment: Segment.t) => {
   );
 };
 
-let view_typ = (~globals: Globals.t, ~settings, ~ctx=?, typ: Language.Typ.t) =>
-  typ
-  |> TypToSegment.typ_to_segment(~settings, ~ctx?)
-  |> view_segment(~globals);
+let view_typ = (~globals: Globals.t, ~settings, typ: Language.Typ.t) =>
+  typ |> TypToSegment.typ_to_segment(~settings) |> view_segment(~globals);
+
+let view_typ_at =
+    (
+      ~globals: Globals.t,
+      ~settings,
+      ~ctx: Language.Ctx.t,
+      ~together=?,
+      typ: Language.Typ.t,
+    )
+    : Node.t => {
+  let tys = Option.value(together, ~default=[typ]);
+  let (segment, vars) =
+    TypToSegment.typ_to_segment_shown(
+      ~settings,
+      ~show=Language.Naming.show(~ctx, tys),
+      typ,
+    );
+  /* The click is the link's alone: a type is also shown inside things that
+     are themselves clicked, such as a row of the problems sidebar. */
+  let link = site => [
+    Attr.class_("binding-link"),
+    Attr.on_click(_ =>
+      Effect.Many([
+        Effect.Stop_propagation,
+        globals.inject_global(JumpToTileInActiveEditor(site)),
+      ])
+    ),
+  ];
+  let after_tag = tag => [span_c("binder-tag", [Node.text(tag)])];
+  let extras = (tile: Id.t): option(Code.extras) =>
+    switch (Id.Map.find(vars, tile)) {
+    | Some({ site: None, tag: None, _ })
+    | None => None
+    | Some({ site, tag, _ }) =>
+      Some({
+        attrs: Option.value_map(site, ~default=[], ~f=link),
+        after: Option.value_map(tag, ~default=[], ~f=after_tag),
+      })
+    };
+  view_segment(~extras, ~globals, segment);
+};
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
   any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
