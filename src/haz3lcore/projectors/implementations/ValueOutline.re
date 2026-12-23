@@ -357,8 +357,8 @@ let rec summary = (u, n: node, b: int): string =>
     switch (n.shape) {
     | Leaf =>
       switch (Exp.term_of(n.exp)) {
-      /* strings and code shorten */
-      | Atom(String(_))
+      /* strings, numbers and code shorten */
+      | Atom(String(_) | Int(_) | SInt(_) | Nat(_) | Float(_))
       | Fun(_)
       | Closure(_)
       | TypFun(_)
@@ -398,8 +398,8 @@ let rec summary = (u, n: node, b: int): string =>
         let (seg, _) = ProbeUtil.abbreviated_seg_of(u, b, exp);
         let s = u.seg_to_string(seg);
         cols(s) <= b && !has_line_break(s) ? s : ellipsis;
-      /* names, numbers and holes don't */
-      | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | Bool(_))
+      /* names, truth values and holes don't */
+      | Atom(Bool(_))
       | Var(_)
       | Constructor(_)
       | Label(_)
@@ -884,14 +884,9 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       limits := SMap.add(key, n, limits^);
       height() <= h;
     };
-    let rec bisect = (lo, hi) =>
-      if (lo >= hi) {
-        lo;
-      } else {
-        let mid = (lo + hi + 1) / 2;
-        fits_at(mid) ? bisect(mid, hi) : bisect(lo, mid - 1);
-      };
-    if (fits_at(bisect(1, min(most, Array.length(items))))) {
+    let longest =
+      ProbeUtil.last_passing(fits_at, 1, min(most, Array.length(items)));
+    if (fits_at(longest)) {
       folded := snd(go());
     } else {
       opened := SSet.remove(key, opened^);

@@ -747,6 +747,23 @@ let test_code_leaf_summaries = () => {
   );
 };
 
+/* A folded number shows its size, as the same number does in the offside row. */
+let test_number_summaries = () => {
+  let at = (code, b) => summary(u, build(u, value(code)), b);
+  let sum = "^^probe((a = 0.1 +. 0.2, b = 1))";
+  List.iter(
+    [
+      ("a float", "^^probe(0.1 +. 0.2)", 8, "0.30000…"),
+      ("an integer", "^^probe(123456789)", 8, "1.234…e8"),
+      ("no room for its size", "^^probe(123456789)", 3, "…"),
+      ("in a record", sum, 19, "(a = 0.30000…, …+1)"),
+      ("in a list", "^^probe([0.1 +. 0.2, 1.])", 14, "[0.3000…, …+1]"),
+    ],
+    ~f=((name, code, b, expected)) =>
+    check(string, name, expected, at(code, b))
+  );
+};
+
 /* A labeled field cut to a few columns shows a plain … */
 let test_labeled_scraps = () => {
   let record = value({|^^probe((tags = ["vine", "summer", "red"], n = 1))|});
@@ -2069,6 +2086,7 @@ let tests = (
     test_case("chunk", `Quick, test_chunk),
     test_case("chunk of a mixed list", `Quick, test_chunk_of_mixed_list),
     test_case("code leaf summaries", `Quick, test_code_leaf_summaries),
+    test_case("number summaries", `Quick, test_number_summaries),
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
