@@ -24,8 +24,9 @@ module Any = TermBase.Any;
      - not traverse big environments for performance reasons
      - have the equality check look up free variables in an environment
 
- At the bottom of this file, you will find two convenience records, syntactic and semantic equality,
- which hopefuly provide sensible defaults for most use cases.
+ At the bottom of this file, you will find convenience records which hopefully provide sensible
+ defaults for most use cases: syntactic and semantic equality, and semantic equality ignoring
+ ascriptions.
  */
 
 type equality = {
@@ -81,7 +82,7 @@ type settings = {
   ignore_function_types: bool,
   ignore_constructor_types: bool,
   ignore_function_names: bool,
-  ignore_explicit_unlabelling: bool,
+  ignore_explicit_unlabelling: bool, // TupLabel(ExplicitNonlabel, e) ≈ e
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
@@ -520,7 +521,7 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
+    | (Atom(c1), Atom(c2)) => Atom.equal(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -688,6 +689,7 @@ let equality =
     | Parens(_) => ignore_parens
     | Projector(_) => ignore_projectors
     | Asc(_) => ignore_ascriptions
+    | TupLabel({ term: ExplicitNonlabel, _ }, _) => ignore_explicit_unlabelling
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -747,6 +749,18 @@ let equality =
       one_sided ? pat'(x, p2) : None
     | (_, Asc(x, _)) when ignore_ascriptions =>
       one_sided ? pat'(p1, x) : None
+    | (
+        TupLabel({ term: ExplicitNonlabel, _ }, x),
+        TupLabel({ term: ExplicitNonlabel, _ }, y),
+      )
+        when ignore_explicit_unlabelling =>
+      lex(p1, p2) ? pat'(x, y) : None
+    | (TupLabel({ term: ExplicitNonlabel, _ }, x), _)
+        when ignore_explicit_unlabelling =>
+      one_sided ? pat'(x, p2) : None
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, x))
+        when ignore_explicit_unlabelling =>
+      one_sided ? pat'(p1, x) : None
 
     // Wrappers otherwise: compare.
     | (Parens(x), Parens(y)) => pat'(x, y)
@@ -803,7 +817,7 @@ let equality =
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.equal(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
