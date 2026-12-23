@@ -388,12 +388,12 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
-  let ctx =
-    List.fold([0, 1], ~init=ctx, ~f=(ctx, i) =>
-      Typ.bind_apart(ctx, Var(placeholder(i)) |> TPat.temp)
-    );
+  let ctx = ref(ctx);
+  let next_id = ref(0);
   let expose = ty =>
-    Typ.unfold_recursive(ctx, ty) |> Option.value(~default=ty) |> Typ.term_of;
+    Typ.unfold_recursive(ctx^, ty)
+    |> Option.value(~default=ty)
+    |> Typ.term_of;
   let small = (ty: Typ.t) => {
     let count = ref(0);
     let f_typ = (continue, ty) => {
@@ -499,12 +499,12 @@ let is_meet =
          }
        );
   };
-  /* The body, with its variables by their place. */
-  let by_place = (tp, body) => {
+  /* The body, with its variables by their place from [base]. */
+  let by_place = (~base, tp, body) => {
     let binders = TPat.binders_of(tp);
     Typ.subst_many(
       List.mapi(binders, ~f=(i, _): Typ.t =>
-        Var(placeholder(i)) |> Typ.temp
+        Var(placeholder(base + i)) |> Typ.temp
       ),
       binders,
       body,
@@ -513,7 +513,17 @@ let is_meet =
   let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
     let any = TPat.binds_any_number;
     let count = tp => List.length(TPat.binders_of(tp));
-    add(by_place(tpl, l), by_place(tpr, r), by_place(tpm, m));
+    let base = next_id^;
+    let n = max(max(count(tpl), count(tpr)), count(tpm));
+    next_id := base + n;
+    for (i in 0 to n - 1) {
+      ctx := Typ.bind_apart(ctx^, Var(placeholder(base + i)) |> TPat.temp);
+    };
+    add(
+      by_place(~base, tpl, l),
+      by_place(~base, tpr, r),
+      by_place(~base, tpm, m),
+    );
     Bool.equal(any(tpm), any(tpl) && any(tpr))
     && (any(tpl) || count(tpm) == count(tpl))
     && (any(tpr) || count(tpm) == count(tpr));
@@ -999,14 +1009,13 @@ let two_with_labels = (rs): case => {
   below(3, rs) == 0 ? case_written_through(case, rs) : case;
 };
 
-/* Two type functions of records, of which they use an entry, that are one but
-   for `?`. Such a `?` can be written as an entry that mentions a parameter. So
-   on either side there are types that are not known before the parameter is, and
-   others that are `?` whatever it is. */
+/* Two type functions that are one but for `?`, with entries of tuples that hold a
+   parameter. Such a `?` can be written as one that mentions a parameter. An entry
+   of a parameter itself is an error, and `?` (Kinding). */
 let two_with_entries = (rs): case => {
   let rec entries = ty =>
     switch (ty) {
-    | Param(_) when below(2, rs) == 0 => Get(ty)
+    | Param(_) when below(2, rs) == 0 => Get(record(ty, Int))
     | Hole when below(2, rs) == 0 => Dropped(Param(0))
     | _ => map_parts(entries, ty)
     };
@@ -1433,6 +1442,28 @@ let tests = (
       true,
     ),
     compared(
+      "an argument that is never used, under a `poly`",
+      "type F(a) = [poly p -> [poly q -> F(p)]] in",
+      "F(Int)",
+      "[poly p -> F(Int)]",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of a `poly`, a step written out",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (p, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of another `poly`",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (q, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      false,
+    ),
+    compared("a recursion that is a hole", "", "rec R -> ?", "Int", true),
+    compared(
       "an argument that only grows",
       "type T(a) = + E + C(T((a, a))) in",
       "T(Int)",
@@ -1558,6 +1589,28 @@ let tests = (
           Option.exists(met, ~f=is_meet(ctx, left, right));
         check(bool, "A(Int)", true, is_left(Typ.meet(ctx, left, right)));
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
+      },
+    ),
+    test_case(
+      "is_meet distinguishes nested poly binders",
+      `Quick,
+      () => {
+        let (ctx, original, swapped) =
+          pair_of(
+            "let x : (poly p -> [poly q -> (p, q)], poly p -> [poly q -> (q, p)]) = ? in 0",
+          );
+        check(
+          bool,
+          "same",
+          true,
+          is_meet(ctx, original, original, original),
+        );
+        check(
+          bool,
+          "swapped",
+          false,
+          is_meet(ctx, original, original, swapped),
+        );
       },
     ),
     /* The arguments double at each step. This is to end, whatever the answer. */
@@ -1701,12 +1754,26 @@ let tests = (
       "G(Int)",
       true,
     ),
-    /* `r.x` is not known before `r` is, also where an alias hides it. */
+    /* `r.x` is not known where it is written, which is an error, and is `?`. */
     compared(
       "an entry of a parameter, taken by a type function",
       "type P(r) = r.x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
       "F((x=Bool, y=Int))",
       "G((x=Bool, y=Int))",
+      true,
+    ),
+    compared(
+      "an entry of a variable of a `poly`",
+      "type Id(a) = a in",
+      "poly p -> [Id(p).x]",
+      "poly q -> [Int]",
+      true,
+    ),
+    compared(
+      "an entry of a recursive type, inside it",
+      "type T = (x=Int, y=[T.x]) in",
+      "T",
+      "(x=Int, y=[Bool])",
       false,
     ),
     /* Both have `?` one step down, so nothing is known there: not the argument

@@ -579,8 +579,10 @@ on the parameters that matter. A difference in one that matters shows at a
 finite depth: follow the calls that pass it on to the place that uses it. A
 difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
-`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
-used only in part, as in `a.x`, counts as a whole: two types can then be told
+`type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. An
+entry `a.x` of a parameter, or of a variable of a `poly`, is an error and is `?`
+(`Kinding`), as it cannot be known where it is written. A parameter used only in
+part, as in `P(a).x` inside `P`, counts as a whole: two types can then be told
 apart that are the same, never the other way round. Of two arguments
 that do not matter, the meet keeps one if they are the same or the other is `?`,
 and has `?` if not.
@@ -589,8 +591,10 @@ Any other pair with a recursive type in it is unrolled on both sides, with or
 without parameters, and assumed to meet while that goes on (Amadio and
 Cardelli). A pair that comes up again is not unrolled again. This is sound
 only if a type former was matched in between, and as only contractive types
-unroll, one always was. Arguments that do not matter are left out when a pair
-is looked for, so that types that differ only there are found again.
+unroll, one always was. A pair is the same if only the names of variables
+bound on the way differ: for `type F(b) = [poly p -> (b, F(p))]` each step
+brings a new `p`. And a function hands on `?` to itself for an argument that
+does not matter, so no such argument is in either side of a pair.
 
 Before it unrolls two recursive functions, the meet compares their
 definitions, with one name for both. That decides functions whose arguments
@@ -599,15 +603,25 @@ grow alike. The meet of the definitions is that of the types if neither has a
 two, and the meet of the arguments is those of the same one. Any other meet of
 definitions can say more than the two types do: that of `F(a) = + N + C(a)` and
 `G(a) = + N + C(?)` has `a`, but `F(?)` and `G(Int)` both have `?` there.
+Where the definitions say that one type is less precise, the unrollings are
+asked too, as it may not be at the arguments it has.
 
 How a type is written says nothing: a type is what it reduces to. So where the
 meet asks whether a type is `?`, or whether a call has come up before, it asks
 that of the reduced type. `Const(?, Int)` is a `?`, and `T(Id(a))` hands on `a`.
+One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
+deferred, which no program has a reason to write.
 
 If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
+pairs, and this ends. Otherwise it may not. So what is below a function that is
+called again in another pair is limited, by all the work it takes: pairs,
+reductions and unrollings (`TypWalk.work`). Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this.
+there is no simple way to decide this. An argument that does not matter counts
+as one that does where it is inside another argument, as `Ph([b])` in
+`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
+parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
+grows there, the limit is reached.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and

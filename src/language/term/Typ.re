@@ -3360,7 +3360,7 @@ type usage = {
    shows. No unrolling is needed to see it, which for a function that calls
    itself at a changing argument, `T(a) = + E + C(T((a, a)))`, would not end.
 
-   Where a parameter is used only in part, `a.x`, all of it counts: two
+   Where a parameter is used only in part, `P(a).x` in `P`, all of it counts: two
    arguments that differ in another entry only are then told apart, and types
    that differ are never taken for the same. So the rule above holds one way
    only there, and such a type can equal a third that both of the two equal,
@@ -3672,6 +3672,22 @@ let without_idle_arguments = (~idle: int => bool, name: TyVar.t, ty: t): t => {
   go(ty);
 };
 
+/* The recursive type or function [fn], handing on `?` for each argument to itself
+   that does not matter. */
+let without_idle_calls = (used: usage, fn: t): t =>
+  switch (unwrap(fn)) {
+  | (Rec(tp, body), rewrap) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) =>
+      let idle = i => !parameter_matters(used, i);
+      let body' = without_idle_arguments(~idle, name, body);
+      phys_equal(body', body) ? fn : Rec(tp, body') |> rewrap;
+    | None => fn
+    }
+  /* Only a `rec` calls itself. */
+  | _ => fn
+  };
+
 /* The types [ty] is made of, itself included, one object once, however often it
    is held, counted no further than [limit].
 
@@ -3696,10 +3712,11 @@ let size_up_to = (limit: int, ty: t): int => {
   count^;
 };
 
-/* The most work a meet does below a recursive function called at arguments
-   that changed, in types met plus nodes of the arguments; and how many such
-   calls it follows into each other. */
-let max_growing_work = 20_000;
+/* The most work a meet does below a recursive function called again in another
+   pair: all that TypWalk.work counts, which is types met, gone through,
+   reduced and unfolded, plus the nodes of the arguments; and how many such calls
+   it follows into each other. */
+let max_growing_work = 50_000;
 let max_growing_calls = 64;
 
 /* What a meet of two types found. [left] says that the meet is the first of
@@ -3820,20 +3837,46 @@ let with_unknown =
 /* A recursive type, or recursive function at arguments, as one side of a pair:
    [fn] is the recursion, and [at] the type, `?` for each argument that does
    not matter. Types that differ in those only are the same ([usage]). The
-   arguments are reduced ([reduce_within]), so that one that is only written in
-   another way is seen not to have changed. */
+   definition hands on `?` for them too ([without_idle_calls]), so no type that
+   it unfolds to has one. The arguments are reduced ([reduce_within]), so that one
+   that is only written in another way is seen not to have changed. */
 type call = {
   fn: t,
   at: t,
 };
 
+/* [tys] with the [i]th of the variables of [bound] in them, in the order that they
+   come up in, called `#i`, and those variables. What a variable bound on the way
+   is called says nothing, so types that are the same so are the same but for
+   that. Only for comparing them. */
+let anonymous =
+    (~bound: list(TyVar.t), tys: list(t)): (list(t), list(TyVar.t)) =>
+  switch (
+    List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, among(bound, ty)))
+  ) {
+  | [] => (tys, [])
+  | variables =>
+    let names =
+      List.mapi(variables, ~f=(i, _) =>
+        Var(TyVar.of_written("#" ++ Int.to_string(i))) |> temp
+      );
+    let binders =
+      List.map(variables, ~f=x => (Var(x): TPat.term) |> TPat.temp);
+    (List.map(tys, ~f=subst_many(names, binders)), variables);
+  };
+
 /* A pair of types assumed to meet, as they are being met: their own meet, where
    it comes up again below, is called [name]. [as_both]: it is first taken to be
    both of the two, as it is wherever nothing tells them apart. [is1] and [is2]:
-   whether it is, of the types (as in [met]). */
+   whether it is, of the types (as in [met]).
+
+   It comes up again where the two [sides] do, `?` for each argument that does not
+   matter, but for what the variables bound on the way are called: [variables] are
+   those in it, and the [sides] are [anonymous]. So [name] is a function of them. */
 type assumed = {
   calls: (option(call), option(call)),
-  sides: (t, t),
+  sides: list(t),
+  variables: list(TyVar.t),
   name: TyVar.t,
   as_both: bool,
   is1: Lazy.t(bool),
@@ -3879,7 +3922,15 @@ type known = {
   mutable resting: list(question),
   mutable steps: int,
   mutable given_up: int,
-  usages: Lazy.t(Hashtbl.t(TypHash.t, usage)),
+  /* What TypWalk.work was when it was last looked at. */
+  mutable counted: int,
+  /* Whether definitions are compared as written ([by_definitions]), and whether
+     that said of two types, at the arguments they have, that one says less than
+     it may. */
+  by_definitions: bool,
+  mutable said_less: bool,
+  /* And the function without idle calls. */
+  usages: Lazy.t(Hashtbl.t(TypHash.t, (usage, t))),
 };
 
 /* Whether two types are the same as written, but for how a `?` came about: by
@@ -3894,14 +3945,6 @@ let same = (ty1: t, ty2: t): bool =>
     | (_, None) => fast_equal(ty1, ty2)
     }
   );
-
-let equal_calls = (c1: option(call), c2: option(call)) =>
-  switch (c1, c2) {
-  | (Some(c1), Some(c2)) => same(c1.at, c2.at)
-  | (None, None) => true
-  | (Some(_), None)
-  | (None, Some(_)) => false
-  };
 
 /* Whether two entries say the same of their labels, as types: `_` is no label,
    and a label hole is one whatever was written there. And whether they say it in
@@ -3972,15 +4015,23 @@ let lists_all = (side: t, met: t): bool =>
    RECURSION. A recursive type is what it unfolds to, without end. Two uses of
    one recursive function are compared by the arguments that matter ([usage]).
    Any other pair with a recursive type in it is assumed to meet ([assumed])
-   while what the two unfold to is met. A pair that comes up again meets, as
+   while what the two unfold to is met. A pair that comes up again, by whatever
+   names for the variables bound on the way ([anonymous]), meets, as
    nothing has told the two apart: only a contractive type unfolds
    ([non_contractive]), so there was a type former on the way (Amadio and
    Cardelli). Its meet is then the type being made, `rec X -> …`, unless that
-   turns out to be one of the two.
+   turns out to be one of the two; with variables bound on the way in the pair,
+   `rec X -> abs p -> …` at them.
 
    Without arguments that change, finitely many pairs can come up, and this
-   ends. With them it may not: `P((a, a))` below `P(a)` is a new pair at every
-   step. What is below such a call is [growing], and limited by [work] and
+   ends: those that do not matter are left out of every call that a definition
+   makes to itself ([without_idle_calls]), so they are in neither side of a pair,
+   and a new name for a variable is no change.
+
+   With arguments that change it may not: `P((a, a))` below `P(a)` is a new pair
+   at every step, and seven that are permuted come in 5,040 orders. What is below
+   a function that is called again, in a pair that has not come up, is [growing],
+   and limited by [work] and
    [max_growing_calls]. When either runs out the answer is None: the two count
    as different, though they might be the same. That is the safe side. Some(_)
    lets a value of one type be used as the other, so it is only given for a pair
@@ -4083,8 +4134,9 @@ and meet_terms =
   let meet = meet_under(~bound);
   let spend = (cost: int) => work := work^ - cost;
   if (growing > 0) {
-    spend(1);
+    spend(TypWalk.work^ - known.counted);
   };
+  known.counted = TypWalk.work^;
 
   /* Whether what is found is kept by now, and types are looked at by their
      hashes only: from the start where arguments grow. */
@@ -4232,19 +4284,44 @@ and meet_terms =
       };
     known.resting = go(known.resting);
   };
-  let usage = fn =>
+  let usage_and_calls = fn => {
+    let find = () => {
+      let used = usage(ctx, fn);
+      (used, without_idle_calls(used, fn));
+    };
     switch (TypHash.hash(fn)) {
     | Some(key) =>
-      Hashtbl.find_or_add(Lazy.force(known.usages), key, ~default=() =>
-        usage(ctx, fn)
-      )
-    | None => usage(ctx, fn)
+      Hashtbl.find_or_add(Lazy.force(known.usages), key, ~default=find)
+    | None => find()
     };
+  };
+  let usage = fn => fst(usage_and_calls(fn));
+  /* The variables bound on the way that stand for types: those of a `poly` or an
+     `abs`, and no name of a function (by_definitions). */
+  let variables =
+    lazy(
+      List.filter(bound, ~f=x =>
+        switch (Ctx.lookup_tvar_typ_kind(ctx, x)) {
+        | Some(Type) => true
+        | Some(_)
+        | None => false
+        }
+      )
+    );
+  let anonymous = tys =>
+    List.is_empty(bound)
+      ? (tys, []) : anonymous(~bound=Lazy.force(variables), tys);
 
   /* A pair with a recursive type in it. */
   let call_of = (ty: t): option(call) => {
     let+ { head, args, _ } = recursive_spine(ty);
-    let used = lazy(usage(head));
+    let (used, fn) =
+      List.is_empty(args)
+        ? (lazy(usage(head)), head)
+        : {
+          let (used, fn) = usage_and_calls(head);
+          (lazy(used), fn);
+        };
     let (_, args) =
       List.fold_map(
         args,
@@ -4259,45 +4336,58 @@ and meet_terms =
           (i + List.length(slots), argument_group(slots'));
         },
       );
+    let at =
+      List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
     {
-      fn: head,
-      at:
-        List.fold(args, ~init=head, ~f=(fn, arg) =>
-          TypParamAp(fn, arg) |> temp
-        ),
+      fn,
+      at,
     };
   };
+  let at_variables = (fn, variables) =>
+    List.is_empty(variables)
+      ? fn
+      : TypParamAp(
+          fn,
+          argument_group(List.map(variables, ~f=x => Var(x) |> temp)),
+        )
+        |> temp;
   let through_recursion = (): option(met) => {
     forget();
     let calls = (call_of(ty1), call_of(ty2));
-    let met_before = ({ calls: (c1, c2), sides: (s1, s2), _ }) =>
-      equal_calls(c1, fst(calls))
-      && equal_calls(c2, snd(calls))
-      && (Option.is_some(c1) || same(s1, ty1))
-      && (Option.is_some(c2) || same(s2, ty2));
+    let side = (call, ty) =>
+      Option.value_map(call, ~default=ty, ~f=c => c.at);
+    let (sides, variables) =
+      anonymous([side(fst(calls), ty1), side(snd(calls), ty2)]);
+    let met_before = (pair: assumed) =>
+      List.for_all2_exn(pair.sides, sides, ~f=same);
     switch (List.findi(assumed, ~f=(_, pair) => met_before(pair))) {
     | Some((i, { name, as_both, is1, is2, _ } as pair)) =>
       pair.came_up = true;
       Some({
-        ty: Var(name) |> temp,
+        ty: at_variables(Var(name) |> temp, variables),
         left: as_both,
         right: as_both,
         is1,
         is2,
-        unmatched: [],
+        /* What is unmatched in the pair is found where it came up first, by the
+           names it has there. */
+        unmatched:
+          List.equal(TyVar.equal, variables, pair.variables) ? [] : variables,
         on: List.length(assumed) - 1 - i,
         blocked: false,
       });
     | None =>
-      let changed = (call, before) =>
+      /* The same function again, at arguments, in a pair that has not come up:
+         they have changed, by themselves or against the other side. */
+      let again = (call, before) =>
         switch (call, before) {
         | (Some(call), Some(before)) =>
-          same(call.fn, before.fn) && !same(call.at, before.at)
+          !phys_equal(call.at, call.fn) && same(call.fn, before.fn)
         | (Some(_) | None, Some(_) | None) => false
         };
       let grows =
         List.exists(assumed, ~f=({ calls: (c1, c2), _ }) =>
-          changed(fst(calls), c1) || changed(snd(calls), c2)
+          again(fst(calls), c1) || again(snd(calls), c2)
         );
       let growing = grows ? growing + 1 : growing;
       if (growing > 0) {
@@ -4332,12 +4422,29 @@ and meet_terms =
           |> Option.value(~default=TyVar.of_written("X"))
           |> TyVar.fresh(~taken=is_bound(ctx));
         let tp: TPat.t = Var(name) |> TPat.temp;
+        /* [name] in the meet made of the pair, bound. */
+        let closed = ty =>
+          switch (variables) {
+          | _ when !List.mem(free_vars(ty), name, ~equal=TyVar.equal) => ty
+          | [] => Rec(tp, ty) |> temp
+          | _ =>
+            let binders =
+              List.map(variables, ~f=x => (Var(x): TPat.term) |> TPat.temp);
+            let binder: TPat.t =
+              switch (binders) {
+              | [tp] => tp
+              | _ => (Tuple(binders): TPat.term) |> TPat.temp
+              };
+            let fn = Rec(tp, TypAbs(binder, ty) |> temp) |> temp;
+            at_variables(fn, variables);
+          };
         let place = List.length(assumed);
         let rec go = (~as_both, ~is1, ~is2) => {
           let before = known.resting;
           let pair = {
             calls,
-            sides: (ty1, ty2),
+            sides,
+            variables,
             name,
             as_both,
             is1,
@@ -4360,6 +4467,7 @@ and meet_terms =
             |> Option.map(~f=met =>
                  {
                    ...met,
+                   ty: met.left || met.right ? met.ty : closed(met.ty),
                    on: met.on >= place ? on_nothing : met.on,
                  }
                );
@@ -4388,12 +4496,7 @@ and meet_terms =
             : go(~as_both, ~is1=no, ~is2=no);
         let+ met = met;
         note(met);
-        whole(
-          met.left
-          || met.right
-          || !List.mem(free_vars(met.ty), name, ~equal=TyVar.equal)
-            ? met.ty : Rec(tp, met.ty) |> temp,
-        );
+        whole(met.ty);
       };
     };
   };
@@ -4453,7 +4556,12 @@ and meet_terms =
           ~at_top=false,
           ~as_both,
           ~bound=TPat.tyvars_of(tp) @ bound,
-          bind_apart(ctx, tp),
+          bind_apart(
+            ~typ_kind=
+              TypKind.of_param_count(List.length(usage(ty1).params)),
+            ctx,
+            tp,
+          ),
           body1,
           body2,
         );
@@ -4483,6 +4591,11 @@ and meet_terms =
               union(among(bound, arg), xs)
             ),
     });
+    /* A place where one says less can be one that says the same at these
+       arguments. */
+    if (!List.is_empty(own)) {
+      known.said_less = true;
+    };
     List.is_empty(own) || Lazy.force(is1^) || Lazy.force(is2^);
   };
   /* The meet of the arguments of two uses of recursive functions that meet. If a
@@ -4580,11 +4693,13 @@ and meet_terms =
             ty: call1.head,
           };
         }
-        : settle(
-            hashes => By_definitions(hashes),
-            (call1.head, call2.head),
-            () => by_definitions(call1.head, call2.head),
-          );
+        : !known.by_definitions
+            ? None
+            : settle(
+                hashes => By_definitions(hashes),
+                (call1.head, call2.head),
+                () => by_definitions(call1.head, call2.head),
+              );
     switch (fn) {
     | Some({ blocked: false, _ } as fn) =>
       let args = part_of_args(call1.head, call2.head, call1.args, call2.args);
@@ -4745,7 +4860,7 @@ and meet_terms =
       of_calls(call1, call2);
     /* Tried only once on the way, or types in types would be compared twice at
        every step inwards. */
-    | (Rec(_), Rec(_)) when at_top =>
+    | (Rec(_), Rec(_)) when at_top && known.by_definitions =>
       switch (by_definitions(ty1, ty2)) {
       | Some({ blocked: false, _ } as met) when holds_at(met, [], []) =>
         Some(whole(met.ty))
@@ -4867,26 +4982,54 @@ and meet_terms =
 };
 
 let found_meet =
-    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) =>
-  meet_within(
-    ~work=ref(max_growing_work),
-    ~known={
+    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+  let find = (~by_definitions) => {
+    let known = {
       labels_known,
       settled: lazy(Hashtbl.Poly.create()),
       resting: [],
       steps: 0,
       given_up: 0,
+      counted: 0,
+      by_definitions,
+      said_less: false,
       usages: lazy(Hashtbl.Poly.create()),
-    },
-    ~assumed=[],
-    ~growing=0,
-    ~at_top=true,
-    ~as_both=true,
-    ~bound=[],
-    ctx,
-    ty1,
-    ty2,
-  );
+    };
+    let met =
+      meet_within(
+        ~work=ref(max_growing_work),
+        ~known,
+        ~assumed=[],
+        ~growing=0,
+        ~at_top=true,
+        ~as_both=true,
+        ~bound=[],
+        ctx,
+        ty1,
+        ty2,
+      );
+    (met, known.said_less);
+  };
+  switch (find(~by_definitions=true)) {
+  /* Of definitions it is asked whether one says as much as the other at any
+     arguments. At those that the types have, only unfolding them can tell. */
+  | (Some(met), true) =>
+    let unfolded = lazy(fst(find(~by_definitions=false)));
+    let or_unfolded = (is, of_) =>
+      lazy(
+        Lazy.force(is)
+        || Option.exists(Lazy.force(unfolded), ~f=met =>
+             Lazy.force(of_(met))
+           )
+      );
+    Some({
+      ...met,
+      is1: or_unfolded(met.is1, met => met.is1),
+      is2: or_unfolded(met.is2, met => met.is2),
+    });
+  | (met, _) => met
+  };
+};
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   Option.map(found_meet(~labels_known?, ctx, ty1, ty2), ~f=({ ty, _ }: met) =>
     ty

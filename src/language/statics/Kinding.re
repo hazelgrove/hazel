@@ -173,10 +173,12 @@ let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 };
 
 /* What one judgement keeps: the judged form and the kind of each type, and the
-   normal forms that finding kinds takes. */
+   normal forms that finding kinds takes; and [own], the names in scope that
+   recursive types have for themselves. */
 type judged = {
   types: TypWalk.visits((Typ.t, TypKind.t)),
   forms: Typ.normal_forms,
+  own: list(TyVar.t),
 };
 
 /* [ty], a type that must be a proper type, with each ill-kinded part
@@ -192,7 +194,7 @@ type judged = {
    the type function that was written (Typ.ill_kinded), so that its
    constructors are known: a module's are in no context. With [any_kind],
    [ty] is an alias definition, which may itself be a type function
-   (`abs a -> …`, `Result(String)`).
+   (`abs a -> …`, `Result(String)`), and [own] the name it defines.
 
    INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
    no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
@@ -200,12 +202,14 @@ type judged = {
    by the tuple type it stands for, whose entries are judged as any other's,
    and a projection or an extension is of types already judged, as its own kind
    is found by reducing it. */
-let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let rec erase_kind_errors =
+        (~any_kind=false, ~own=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
   erase(
     ~any_kind,
     ~judged={
       types: TypWalk.visits(),
       forms: Typ.new_normal_forms(),
+      own,
     },
     ctx,
     ty,
@@ -231,9 +235,10 @@ and judge_within = (~judged, ctx, ty) => {
   let judge_under = judge;
   let judge = judge(~judged);
   /* The body of a binder [tp], in the ctx it is read in. */
-  let under = tp => {
+  let under = (~own=[], tp) => {
     types: TypWalk.under(TPat.tyvars_of(tp), judged.types),
     forms: Typ.under_names(TPat.tyvars_of(tp), judged.forms),
+    own: own @ judged.own,
   };
   let kind_of_judged = kind_of_judged(~forms=judged.forms);
   let at_unknown_args = at_unknown_args(~forms=judged.forms);
@@ -242,8 +247,20 @@ and judge_within = (~judged, ctx, ty) => {
     term,
   };
   let proper = (term: Typ.term) => (rewrap(term), TypKind.Type);
-  let reduced = (term: Typ.term) => {
-    let ty = rewrap(term);
+  /* What takes entries of [tys]. Those of a parameter, or of a variable of a
+     `poly`, cannot be known where they are taken: that is marked, and is `?`.
+     Those of a recursive type inside itself can. */
+  let reduced = (tys, term: Typ.term) => {
+    let is_unknown = ty =>
+      switch (Typ.weak_head_normalize(ctx, ty).term) {
+      | Var(x) =>
+        Ctx.is_abstract(ctx, x)
+        && !List.mem(judged.own, x, ~equal=TyVar.equal)
+      /* It has entries, or has none. */
+      | _ => false
+      };
+    let ty =
+      rewrap(List.exists(tys, ~f=is_unknown) ? Unknown(Internal) : term);
     (ty, kind_of_judged(ctx, ty));
   };
   switch (ty.term) {
@@ -300,14 +317,16 @@ and judge_within = (~judged, ctx, ty) => {
   | Rec(tp, body) =>
     let kind = kind_of_typ(ctx, ty);
     let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
-    (
-      rewrap(Rec(tp, erase(~any_kind=true, ~judged=under(tp), ctx, body))),
-      kind,
-    );
+    let judged = under(~own=TPat.tyvars_of(tp), tp);
+    (rewrap(Rec(tp, erase(~any_kind=true, ~judged, ctx, body))), kind);
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
   | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
-  | ProdProjection(t, label) => reduced(ProdProjection(go(t), label))
-  | ProdExtension(t1, t2) => reduced(ProdExtension(go(t1), go(t2)))
+  | ProdProjection(t, label) =>
+    let t = go(t);
+    reduced([t], ProdProjection(t, label));
+  | ProdExtension(t1, t2) =>
+    let (t1, t2) = (go(t1), go(t2));
+    reduced([t1, t2], ProdExtension(t1, t2));
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
