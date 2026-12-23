@@ -1738,11 +1738,12 @@ let printed_term_prints_alike = {
     ~name="printing printed_term gives the same text",
     ~count=500,
     QCheck_Util.arb_exp_full(),
-    exp =>
-    String.equal(
-      text(exp),
-      text(ExpToSegment.printed_term(~settings, exp)),
-    )
+    exp => {
+      let once = text(exp);
+      let again = text(ExpToSegment.printed_term(~settings, exp));
+      String.equal(once, again)
+      || QCheck.Test.fail_reportf("once: %s\nagain: %s", once, again);
+    },
   );
 };
 

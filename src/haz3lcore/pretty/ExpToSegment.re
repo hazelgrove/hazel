@@ -885,7 +885,11 @@ and parenthesize_pat =
   | Asc(p, t) when show_ascriptions =>
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      switch (parenthesize_typ(t)) {
+      | { term: Parens(_), _ } as t => t
+      /* airtight: only a Parens has its parentheses already */
+      | t => paren_typ_at(Precedence.max, t) // Hack[Matt]: always add parens to get the arrows right
+      },
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
