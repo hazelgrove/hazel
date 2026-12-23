@@ -12,7 +12,15 @@ let to_zipper:
    complete and expects an operand of the root sort (`in`, or an infix such
    as `;` or `+`). What follows then parses alone as it would in place. */
 let is_split_point: (~root: Sort.t, string, ZipperBase.t) => bool;
-let to_segment: (string, ~root: Sort.t) => option(Segment.t);
+/* The pieces [to_segment] parses alone, in order. Each ends at the first
+   split point at least [min_segment_size] characters (100 by default) after
+   the one before; the last is what is left. */
+let to_pieces:
+  (~min_segment_size: int=?, string, ~root: Sort.t) =>
+  option(list(Segment.t));
+/* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
+let to_segment:
+  (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

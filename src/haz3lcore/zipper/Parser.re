@@ -151,15 +151,14 @@ let strip_trailing_grout = (seg: Segment.t): Segment.t => {
 
 /* Segmented parser: splits into independent segments at top-level
    delimiter-complete boundaries to avoid O(n^2) scaling. Each segment
-   is parsed independently; trailing grout (from Zipper.init) is
-   stripped, segments are concatenated, and a final top-level regrout
-   ensures shape consistency across boundaries. */
-let to_segment = (str: string, ~root): option(Segment.t) => {
+   is parsed independently and its trailing grout (from Zipper.init) is
+   stripped. */
+let to_pieces =
+    (~min_segment_size=100, str: string, ~root): option(list(Segment.t)) => {
   let chars = str |> Token.to_list;
   let segments = ref([]);
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
-  let min_segment_size = 100;
 
   let insert_char = (z: option(Zipper.t), c: string): option(Zipper.t) => {
     let* z = z;
@@ -199,9 +198,14 @@ let to_segment = (str: string, ~root): option(Segment.t) => {
   let+ z = current_z^;
   let z = Zipper.remold_regrout(Left, z, ~root);
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let all_segments = List.rev([final_seg, ...segments^]);
-  let combined = List.concat(all_segments);
-  Segment.regrout(Nib.Shape.(concave(), concave()), combined);
+  List.rev([final_seg, ...segments^]);
+};
+
+/* The pieces, concatenated, with a final top-level regrout to make shapes
+   consistent across the boundaries. */
+let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) => {
+  let+ pieces = to_pieces(~min_segment_size?, str, ~root);
+  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 };
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
