@@ -81,12 +81,10 @@ let indentation_tests = [
     check(
       testable(Fmt.string, String.equal),
       "flush repro 2",
-      /* NOTE vs artifact-grout: there the same gesture suggests 2
-         (level_of derives the let's def hole fresh, so the fresh
-         line reads as the def slot); this branch's stored-grout
-         channel has no hole here, so the suggestion is flat. Both
-         are NON-ADDITIVE, which is the pinned property. */
-      "let a =\nlet b =\nlet c =\nlet d =\n9",
+      /* The caret is before the hole of the last definition, as when its
+         `let` is typed, so the new line is the definition's. That it is
+         one level in and not four is the pinned property. */
+      "let a =\nlet b =\nlet c =\nlet d =\n  9",
       [Action.Paste("let a =\nlet b =\nlet c =\nlet d =")]
       @ string_to_ltr_actions("\n9")
       |> perform(Zipper.init())

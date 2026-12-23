@@ -669,7 +669,7 @@ module Expansion = {
   /* The label of the form that a typed token opens, or is by itself, its sort,
      and the direction to expand it in: rightwards for leading delimiters,
      leftwards for trailing ones. Typing asks it (Insert), and so does paste of
-     what was parsed otherwise (FastParse.reads_as_typed). */
+     what was parsed otherwise (FastParse.as_typed). */
   let typed = (place: place, t: Token.t): (Sort.t, Label.t, Direction.t) => {
     let sort = effective_sort(place, t);
     let (label, d) =

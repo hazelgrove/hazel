@@ -111,7 +111,6 @@ module Update = {
         ~old_zipper: Zipper.t,
         ~old_statics: CachedStatics.t,
         ~old_dynamics: Dynamics.Map.t,
-        ~root: Sort.t,
         ~a: Action.t,
         state: Model.state,
         syntax: CachedSyntax.t,
@@ -137,7 +136,7 @@ module Update = {
       (
         {
           ...state,
-          zipper: Buffer.buffer_clear(state.zipper, ~root),
+          zipper: Buffer.buffer_clear(state.zipper),
         },
         CachedSyntax.mark_old(syntax),
       );
@@ -163,7 +162,6 @@ module Update = {
         ~old_zipper=state.zipper,
         ~old_statics,
         ~old_dynamics,
-        ~root,
         ~a,
         state,
         syntax,

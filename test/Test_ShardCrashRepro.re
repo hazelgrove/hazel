@@ -108,7 +108,7 @@ let eval_print_reassemble = (msg: string, program: string) => {
   /* Second: reassembly (as run during editor init / Calculate) must not
    * raise. Guard with an explicit try so the failure message names the
    * crash rather than aborting the runner. */
-  switch (Segment.reassemble(~since=Edited([]), seg)) {
+  switch (Segment.reassemble(seg)) {
   | _ => ()
   | exception (Failure(f)) => fail(msg ++ ": reassemble raised: " ++ f)
   | exception (Assert_failure(_)) =>
@@ -225,7 +225,7 @@ let check_result_seg = (msg: string, result: Language.Exp.t) => {
          ),
     );
   };
-  switch (Segment.reassemble(~since=Edited([]), seg)) {
+  switch (Segment.reassemble(seg)) {
   | _ => ()
   | exception (Failure(f)) => fail(msg ++ ": reassemble raised: " ++ f)
   | exception (Assert_failure(_)) =>
@@ -773,7 +773,7 @@ let dup_display_case = (msg: string) => {
          ),
     );
   };
-  switch (Segment.reassemble(~since=Edited([]), seg)) {
+  switch (Segment.reassemble(seg)) {
   | _ => ()
   | exception (Failure(f)) => fail(msg ++ ": reassemble raised: " ++ f)
   | exception (Assert_failure(_)) =>

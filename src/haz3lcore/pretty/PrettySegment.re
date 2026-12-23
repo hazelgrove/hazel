@@ -1438,7 +1438,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
     /* Step 6: Re-insert blank lines from original */
     let seg = reinsert_blank_lines(blank_lines, seg);
     /* Step 7: Reassemble tiles from single-shard pieces */
-    Segment.reassemble(~since=Same_code, seg);
+    Segment.reassemble(seg);
   };
 };
 
