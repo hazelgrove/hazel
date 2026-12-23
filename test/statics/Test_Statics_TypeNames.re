@@ -290,6 +290,11 @@ let place_tests = [
     [("p", "(Int, [Int]) -> [Int]")],
   ),
   check(
+    "The definition is the one written, an alias in scope kept",
+    "type Num = Int in let x = (module M = { type T = Num; let a : T = 1 } in M.a) in x",
+    [("x", "Num")],
+  ),
+  check(
     "A module in a module",
     "module P = { module Q = { module R = { type T = Bool; let x : T = true } } } in P.Q.R.x",
     [("P.Q.R.x", "P.Q.R.T")],

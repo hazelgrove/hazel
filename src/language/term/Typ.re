@@ -2379,6 +2379,40 @@ let rec path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
+/* What the type path [ty] denotes where [ctx] is in scope: the definition of
+   the type member it names, as its signature gives it, or, for a path into a
+   tuple type or to nothing, its weak head normal form, unknown for nothing. */
+let path_definition = (ctx: Ctx.t, ty: t): t => {
+  let member =
+    switch (term_of(ty)) {
+    | ProdProjection(prefix, { term: Label(l), _ }) =>
+      Option.bind(path_sig(ctx, prefix), ~f=items =>
+        Sig.find_type_def(Sig.members(ClosedSig.items(items)), l)
+      )
+    | ProdProjection(_)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ExplicitNonlabel
+    | Label(_)
+    | TupLabel(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => None
+    };
+  Option.value_or_thunk(member, ~default=() => weak_head_normalize(ctx, ty));
+};
+
 let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
   let escaping =
     Ctx.added_bindings(inner, outer).entries
@@ -2386,62 +2420,41 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {
          ~f=
            fun
            | Ctx.VarEntry({ name, _ }) => Some(name)
-           | ConstructorEntry(_)
            | TVarEntry(_)
+           | ConstructorEntry(_)
            | LivelitEntry(_) => None,
        );
-  let escapes = root => List.mem(escaping, root, ~equal=TyVar.equal);
+  let escapes = path =>
+    Option.exists(path_root(path), ~f=root =>
+      List.mem(escaping, root, ~equal=TyVar.equal)
+    );
   let rec go = ty =>
     map_term(
       ~f_typ=
         (continue, ty) =>
-          switch (term_of(ty), path_root(ty)) {
-          | (ProdProjection(_), Some(root)) when escapes(root) =>
-            let denoted = weak_head_normalize(inner, ty);
-            switch (term_of(denoted), path_root(denoted)) {
-            | (ProdProjection(_), Some(root')) when TyVar.equal(root, root') =>
-              let (_, rewrap) = unwrap(ty);
-              Unknown(Internal) |> rewrap;
-            | (ProdProjection(_), None | Some(_))
-            | (
-                Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
-                Arrow(_) |
-                Sum(_) |
-                Prod(_) |
-                ExplicitNonlabel |
-                Label(_) |
-                TupLabel(_) |
-                Parens(_) |
-                Projector(_) |
-                Rec(_) |
-                Poly(_) |
-                ProofOf(_) |
-                ProdExtension(_) |
-                Sig(_) |
-                TypeMember(_),
-                None | Some(_),
-              ) =>
-              go(denoted)
-            };
-          | (ProdProjection(_), None | Some(_))
-          | (
-              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
-              Sum(_) |
-              Prod(_) |
-              ExplicitNonlabel |
-              Label(_) |
-              TupLabel(_) |
-              Parens(_) |
-              Projector(_) |
-              Rec(_) |
-              Poly(_) |
-              ProofOf(_) |
-              ProdExtension(_) |
-              Sig(_) |
-              TypeMember(_),
-              None | Some(_),
-            ) =>
-            continue(ty)
+          switch (term_of(ty)) {
+          | ProdProjection(_) when escapes(ty) =>
+            go(path_definition(inner, ty))
+          | ProdProjection(_)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdExtension(_)
+          | Sig(_)
+          | TypeMember(_) => continue(ty)
           },
       ty,
     );
