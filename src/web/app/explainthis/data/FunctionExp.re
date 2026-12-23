@@ -253,7 +253,6 @@ let e = exp("e");
 let function_floatlit_exp_coloring_ids =
   pat_body_function_exp_coloring_ids(Piece.id(p), Piece.id(e));
 let function_floatlit_exp_id: form_id = FunctionExp(Float);
-// TODO print out the float literal nicer
 let function_floatlit_exp_form = [
   mk_fun([[space(), p, space()]]),
   space(),
@@ -268,7 +267,7 @@ let function_floatlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => 
     sprintf(
       "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      f |> string_of_float |> abbreviate,
+      Language.Atom.to_literal(Float(f)),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),

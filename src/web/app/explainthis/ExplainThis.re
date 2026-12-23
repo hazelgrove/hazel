@@ -1133,7 +1133,6 @@ let decide =
             ~fallback=basic,
             LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
           )
-        // TODO Make sure everywhere printing the float literal print it prettier
         | Atom(Float(f)) =>
           leveled(
             ~fallback=basic,
