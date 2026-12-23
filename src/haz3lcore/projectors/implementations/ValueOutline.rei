@@ -45,8 +45,6 @@ type out =
   | Block(block)
   /* short items packed across rows */
   | Packed(list(list(packed)))
-  /* a preview: the first rows, then how many it leaves out */
-  | Preview(out, int)
 and block = {
   /* the group's path into the value: "0.3" is item 3 of item 0 */
   key: string,
@@ -64,9 +62,17 @@ and packed =
 /* The height of a layout. */
 let rows: out => int;
 
-/* The outline itself if it has at most this many rows (two, for less), else a
-   Preview of so many, the last of them saying how many it leaves out. */
-let preview: (ProjectorBase.utility, out, ~max_rows: int) => out;
+/* An outline as it is drawn: a preview has its first rows, and one more that
+   says how many it leaves out. */
+type drawn = {
+  outline: out,
+  left_out: int,
+};
+let whole: out => drawn;
+/* Whole if it has at most this many rows (two, for less), else a preview of
+   so many. */
+let preview: (ProjectorBase.utility, out, ~max_rows: int) => drawn;
+let drawn_rows: drawn => int;
 
 /* Whether an opened leaf at this path folds back: all but the root. */
 let can_fold_leaf: string => bool;

@@ -1002,6 +1002,50 @@ let tests = (
       },
     ),
     test_case(
+      "a fold keeps its element when a press on it makes a preview whole",
+      `Quick,
+      () => {
+        /* the tag and classes of each element around the first item */
+        let around = focus => {
+          let info = probe(~focus, [tall_text(20), tall_text(20)]);
+          let model =
+            model_of("drawer")
+            |> update(info, SetFold("", true))
+            |> update(info, ShowItems("", 20));
+          let text =
+            in_window(Many, () => drawer(info, model))
+            |> H.select_first_exn(
+                 ~selector=".sample[data-sample-id=\"1\"] .code-text",
+               );
+          let rec first = (node: H.t): list(string) =>
+            switch (node) {
+            | Element({ tag_name, children, _ }) => [
+                tag_name
+                ++ "."
+                ++ (attribute(node, "class") |> Option.value(~default="")),
+                ...Option.value_map(
+                     List.hd(children),
+                     ~default=[],
+                     ~f=first,
+                   ),
+              ]
+            | Text(_)
+            | Widget => []
+            };
+          (count(text, ".rows-left-out"), first(text));
+        };
+        let (cut, preview) = around(0);
+        let (none, whole) = around(1);
+        check(
+          pair(int, int),
+          "a preview, then whole",
+          (1, 0),
+          (cut, none),
+        );
+        check(list(string), "the elements", whole, preview);
+      },
+    ),
+    test_case(
       "the drawer reserves the rows of what it draws",
       `Quick,
       () => {

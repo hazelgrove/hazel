@@ -8,6 +8,6 @@ let mk:
     ~on_fold: (string, bool) => Ui_effect.t(unit),
     ~on_show: (string, int) => Ui_effect.t(unit),
     ~view_seg: Segment.t => Virtual_dom.Vdom.Node.t,
-    ValueOutline.out
+    ValueOutline.drawn
   ) =>
   Virtual_dom.Vdom.Node.t;

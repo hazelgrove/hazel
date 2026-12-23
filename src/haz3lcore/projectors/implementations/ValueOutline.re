@@ -539,8 +539,6 @@ type out =
   | Block(block)
   /* short items packed across rows */
   | Packed(list(list(packed)))
-  /* a preview: the first rows, then how many it leaves out */
-  | Preview(out, int)
 and block = {
   key: string,
   label: option(string),
@@ -566,7 +564,6 @@ let rec rows = (o: out): int =>
       b.kids,
     )
   | Packed(rs) => List.length(rs)
-  | Preview(o, _) => rows(o) + 1
   };
 
 /* The first `n` rows, at least one, of an outline that has more. */
@@ -592,16 +589,32 @@ let rec first_rows = (u: ProjectorBase.utility, o: out, n: int): out =>
       suffix: "",
     });
   | Packed(rs) => Packed(List.take(rs, n))
-  | Row(_, Text(_) | Summary(_) | More(_) | Cut(_), _)
-  | Preview(_) => o
+  | Row(_, Text(_) | Summary(_) | More(_) | Cut(_), _) => o
   };
 
-let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): out => {
+type drawn = {
+  outline: out,
+  left_out: int,
+};
+
+let whole = (outline: out): drawn => {
+  outline,
+  left_out: 0,
+};
+
+let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): drawn => {
   let total = rows(o);
   let shown = max(1, max_rows - 1);
   total <= max(2, max_rows)
-    ? o : Preview(first_rows(u, o, shown), total - shown);
+    ? whole(o)
+    : {
+      outline: first_rows(u, o, shown),
+      left_out: total - shown,
+    };
 };
+
+let drawn_rows = ({ outline, left_out }: drawn): int =>
+  rows(outline) + (left_out > 0 ? 1 : 0);
 
 let child_key = (key: string, i: int): string =>
   key == "" ? string_of_int(i) : key ++ "." ++ string_of_int(i);

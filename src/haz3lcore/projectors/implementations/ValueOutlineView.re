@@ -294,14 +294,6 @@ let rec view =
         }
       ),
     );
-  | Preview(o, left_out) =>
-    div([
-      recur(o),
-      div(
-        ~attrs=[Attr.classes(["fold-row", "rows-left-out"])],
-        [text(sprintf("+%d %s", left_out, left_out == 1 ? "row" : "rows"))],
-      ),
-    ])
   | Packed(rows) =>
     div(
       ~attrs=[Attr.classes(["fold-packed"])],
@@ -325,13 +317,36 @@ let rec view =
 
 /* The root has class `code` so ProbeProj.pos_rel_to_target measures
    shift-drags from it, as it does for printed samples. */
-let mk = (~tabbable, ~on_fold, ~on_show, ~view_seg, o: out): Node.t =>
+let mk =
+    (~tabbable, ~on_fold, ~on_show, ~view_seg, { outline, left_out }: drawn)
+    : Node.t =>
   div(
     ~attrs=[Attr.classes(["code", "fold-outline"])],
     [
+      /* The outline is in the same place in a preview as when it is whole: a
+         press on one of its folds focuses the sample, which is then whole,
+         and the click needs the element that was pressed. */
       div(
         ~attrs=[Attr.classes(["code-text"])],
-        [view(~tabbable, ~on_fold, ~on_show, ~view_seg, o)],
+        [view(~tabbable, ~on_fold, ~on_show, ~view_seg, outline)]
+        @ (
+          left_out == 0
+            ? []
+            : [
+              div(
+                ~attrs=[Attr.classes(["fold-row", "rows-left-out"])],
+                [
+                  text(
+                    sprintf(
+                      "+%d %s",
+                      left_out,
+                      left_out == 1 ? "row" : "rows",
+                    ),
+                  ),
+                ],
+              ),
+            ]
+        ),
       ),
     ],
   );

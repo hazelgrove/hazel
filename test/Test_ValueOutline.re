@@ -42,7 +42,6 @@ let rec lines = (~indent="", o: out): list(string) =>
       | None => []
       }
     )
-  | Preview(o, n) => lines(~indent, o) @ [indent ++ sprintf("+%d rows", n)]
   | Packed(rows) =>
     List.map(rows, ~f=toks =>
       indent
@@ -330,7 +329,6 @@ let rec pretty_rows = (o: out): list((string, option(string))) =>
   | Row(_)
   | Packed(_) => []
   | Block(b) => List.concat_map(b.kids, ~f=pretty_rows)
-  | Preview(o, _) => pretty_rows(o)
   };
 
 let long_string = {|"the quick brown fox jumps over the lazy dog and keeps on running"|};
@@ -1255,7 +1253,6 @@ let rec heads = (o: out): list((string, bool)) =>
   | Row(_, Text(_) | More(_), _)
   | Packed(_) => []
   | Block(b) => [(b.key, true), ...List.concat_map(b.kids, ~f=heads)]
-  | Preview(o, _) => heads(o)
   };
 
 let rec counts = (o: out): int =>
@@ -1271,7 +1268,6 @@ let rec counts = (o: out): int =>
         | Item(_) => false,
     )
   | Block(b) => List.sum((module Int), b.kids, ~f=counts)
-  | Preview(o, _) => counts(o)
   };
 
 let rec blocks = (o: out): list(block) =>
@@ -1279,7 +1275,6 @@ let rec blocks = (o: out): list(block) =>
   | Row(_)
   | Packed(_) => []
   | Block(b) => [b, ...List.concat_map(b.kids, ~f=blocks)]
-  | Preview(o, _) => blocks(o)
   };
 
 let rec replace = (key, row: out, o: out): out =>
@@ -1290,7 +1285,6 @@ let rec replace = (key, row: out, o: out): out =>
       ...b,
       kids: List.map(b.kids, ~f=replace(key, row)),
     })
-  | Preview(o, n) => Preview(replace(key, row, o), n)
   | Row(_)
   | Packed(_) => o
   };
@@ -1301,7 +1295,6 @@ let rec summary_at = (key, o: out): option(string) =>
     String.equal(k, key) ? Some(Lazy.force(t)) : None
   | Row(_, Text(_) | Pretty(_) | Cut(_) | More(_), _)
   | Packed(_) => None
-  | Preview(o, _) => summary_at(key, o)
   | Block(b) => List.find_map(b.kids, ~f=summary_at(key))
   };
 
@@ -1409,7 +1402,9 @@ let test_heads_by_keyboard = () => {
       ~on_fold=(key, b) => call(sprintf("fold %s %b", key, b)),
       ~on_show=(key, n) => call(sprintf("show %s %d", key, n)),
       ~view_seg=_ => Virtual_dom.Vdom.Node.none,
-      layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
+      ValueOutline.whole(
+        layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
+      ),
     )
     |> H.unsafe_convert_exn;
   let fire = (~event="onkeydown", ~held="", node, key): list(string) => {
@@ -1528,7 +1523,7 @@ let tab_stops =
           ~on_fold=(_, _) => Ui_effect.Ignore,
           ~on_show=(_, _) => Ui_effect.Ignore,
           ~view_seg=_ => Virtual_dom.Vdom.Node.none,
-          o,
+          ValueOutline.whole(o),
         )
         |> H.unsafe_convert_exn
         |> H.select(_, ~selector="[tabindex=\"0\"]");
@@ -1724,7 +1719,6 @@ let rec bodies = (o: out): list(body) =>
   switch (o) {
   | Row(_, body, _) => [body]
   | Block(b) => List.concat_map(b.kids, ~f=bodies)
-  | Preview(o, _) => bodies(o)
   | Packed(rows) =>
     List.concat_map(
       List.concat(rows),
@@ -2006,18 +2000,21 @@ let preview_is_first_rows =
     ((v, (width, max_rows, folds))) => {
       let whole = layout(u, v, ~width, ~rows=max_rows, ~folds);
       let short = preview(u, whole, ~max_rows);
+      let drawn =
+        lines(short.outline)
+        @ (short.left_out == 0 ? [] : [sprintf("+%d rows", short.left_out)]);
       let rows = ValueOutline.rows(whole);
       let expected =
         rows <= max_rows
           ? lines(whole)
           : List.take(lines(whole), max_rows - 1)
             @ [sprintf("+%d rows", rows - max_rows + 1)];
-      List.equal(String.equal, lines(short), expected)
-      && ValueOutline.rows(short) == List.length(expected)
+      List.equal(String.equal, drawn, expected)
+      && ValueOutline.drawn_rows(short) == List.length(expected)
       || QCheck.Test.fail_reportf(
            "%s\n--\n%s",
            String.concat(~sep="\n", expected),
-           String.concat(~sep="\n", lines(short)),
+           String.concat(~sep="\n", drawn),
          );
     },
   );

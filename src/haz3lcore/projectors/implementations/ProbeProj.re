@@ -575,7 +575,7 @@ module DrawerHeight = {
 
   let outline =
       (model: probe_model, utility, ~whole: option(int), sample: Sample.t)
-      : ValueOutline.out => {
+      : ValueOutline.drawn => {
     let outline =
       ValueOutline.layout(
         utility,
@@ -585,7 +585,7 @@ module DrawerHeight = {
         ~folds=folds(model),
       );
     whole == Some(sample.id)
-      ? outline
+      ? ValueOutline.whole(outline)
       : ValueOutline.preview(utility, outline, ~max_rows=cap(model));
   };
 };
@@ -594,7 +594,7 @@ module DrawerHeight = {
    draws it or reserves room for it asks here, so that they agree. */
 type drawn =
   | View(packed_renderer, packed_model, int)
-  | Outline(ValueOutline.out, int);
+  | Outline(ValueOutline.drawn, int);
 
 /* The renderer's view in a sample's chip, if it has one: that of the renderer
    picked, unless it lives in the drawer; else, with auto-rich, that of the
@@ -654,7 +654,7 @@ let chip_in_drawer =
   | None =>
     let whole = Option.map(focused, ~f=(s: Sample.t) => s.id);
     let outline = DrawerHeight.outline(model, utility, ~whole, sample);
-    Outline(outline, ValueOutline.rows(outline));
+    Outline(outline, ValueOutline.drawn_rows(outline));
   };
 
 let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
