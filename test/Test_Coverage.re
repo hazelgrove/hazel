@@ -748,6 +748,13 @@ let exhaustive_column_tests =
     ),
   ];
 
+let void_column_redundant =
+  has_redundant_arm(
+    "Redundant arm before a column of a type with no values",
+    "fun v : Void -> case (true, v) | (false, _) => 1 | (true, _) => 2 | (true, _) => 3 end",
+    true,
+  );
+
 /* A recursive type can unroll to a type other than a sum. */
 let recursive_non_sum_tests =
   IdTagged.FreshGrammar.Pat.[
@@ -1733,6 +1740,7 @@ let tests = (
   @ label_typed_tests
   @ ctr_at_type_without_ctrs_tests
   @ foreign_ctr_tests
+  @ [void_column_redundant]
   @ exhaustive_column_tests
   @ recursive_non_sum_tests,
 );
