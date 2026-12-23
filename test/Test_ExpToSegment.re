@@ -638,30 +638,112 @@ let tests = (
       () => {
         let var = x => Typ.fresh(Var(TyVar.of_written(x)));
         let ext = (t1, t2) => Typ.fresh(ProdExtension(t1, t2));
-        let keeps_nesting = (name, expected, t) => {
-          let exp = Exp.fresh(Asc(Exp.fresh(Var("x")), t));
-          let printed = print_seg(exp_to_segment(exp));
-          check(string, name, expected, printed);
-          switch (Parser.to_term(printed, ~root=Exp)) {
+        let arrow = (t1, t2) => Typ.fresh(Arrow(t1, t2));
+        let menhir_parse = (s: string): Exp.t =>
+          Grammar.map_exp_annotation(
+            _ => IdTagged.IdTag.temp(),
+            MenhirParser.Conversion.Exp.of_menhir_ast(
+              MenhirParser.Interface.parse_program(s),
+            ),
+          );
+        let check_stable = (name, expected, exp) => {
+          let once = print_seg(exp_to_segment(exp));
+          check(string, name, expected, once);
+          switch (Parser.to_term(once, ~root=Exp)) {
           | Some(reread) =>
             check(
               bool,
-              name ++ ", read back",
+              name ++ ", MakeTerm read back",
               true,
               same_but_parens(exp, reread),
-            )
-          | None => Alcotest.fail("Failed to parse: " ++ printed)
+            );
+            check(
+              string,
+              name ++ ", MakeTerm second print",
+              once,
+              print_seg(exp_to_segment(reread)),
+            );
+          | None => Alcotest.fail("Failed to parse: " ++ once)
           };
+          (once, menhir_parse(once));
         };
-        keeps_nesting(
-          "nested to the left",
-          "x:(A ... B) ... C",
-          ext(ext(var("A"), var("B")), var("C")),
-        );
-        keeps_nesting(
-          "nested to the right",
-          "x:A ... B ... C",
-          ext(var("A"), ext(var("B"), var("C"))),
+        let (a, b, c) = (var("A"), var("B"), var("C"));
+        let cases = [
+          ("nested to the left", "(A ... B) ... C", ext(ext(a, b), c)),
+          ("nested to the right", "A ... (B ... C)", ext(a, ext(b, c))),
+          (
+            "arrow on left of extension",
+            "(A -> B) ... C",
+            ext(arrow(a, b), c),
+          ),
+          (
+            "arrow on right of extension",
+            "A ... (B -> C)",
+            ext(a, arrow(b, c)),
+          ),
+          (
+            "extension on left of arrow",
+            "(A ... B) -> C",
+            arrow(ext(a, b), c),
+          ),
+          (
+            "extension on right of arrow",
+            "A -> (B ... C)",
+            arrow(a, ext(b, c)),
+          ),
+        ];
+        List.iter(
+          cases,
+          ~f=((name, expected_typ, t)) => {
+            /* In an ascription, Menhir binds `:` tighter than `...`
+               (a separate Parser.mly issue), so check MakeTerm here and
+               both parsers in a type alias below. */
+            let asc = Exp.fresh(Asc(Exp.fresh(Var("x")), t));
+            let once = print_seg(exp_to_segment(asc));
+            check(string, name ++ " (asc)", "x:" ++ expected_typ, once);
+            switch (Parser.to_term(once, ~root=Exp)) {
+            | Some(reread) =>
+              check(
+                bool,
+                name ++ " (asc), MakeTerm read back",
+                true,
+                same_but_parens(asc, reread),
+              );
+              check(
+                string,
+                name ++ " (asc), second print",
+                once,
+                print_seg(exp_to_segment(reread)),
+              );
+            | None => Alcotest.fail("Failed to parse: " ++ once)
+            };
+            let alias =
+              Exp.fresh(
+                TyAlias(
+                  TPat.fresh(Var(TyVar.of_written("R"))),
+                  t,
+                  Exp.fresh(Atom(Int(Bigint.of_int(1)))),
+                ),
+              );
+            let (alias_once, mh) =
+              check_stable(
+                name ++ " (alias)",
+                "type R = " ++ expected_typ ++ " in 1",
+                alias,
+              );
+            check(
+              bool,
+              name ++ " (alias), Menhir read back",
+              true,
+              same_but_parens(alias, mh),
+            );
+            check(
+              string,
+              name ++ " (alias), Menhir second print",
+              alias_once,
+              print_seg(exp_to_segment(mh)),
+            );
+          },
         );
       },
     ),
