@@ -596,8 +596,9 @@ One is not seen: `(rec R -> ?)(_)`, a recursion that is a hole with an argument
 deferred, which no program has a reason to write.
 
 If no recursive call changes an argument that matters, there are finitely many
-pairs, and this ends. Otherwise it may not, and is limited, by all the work it
-takes: pairs, reductions and unrollings (`TypWalk.work`). Past the limit two
+pairs, and this ends. Otherwise it may not. So what is below a function that is
+called again in another pair is limited, by all the work it takes: pairs,
+reductions and unrollings (`TypWalk.work`). Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
 there is no simple way to decide this.
 

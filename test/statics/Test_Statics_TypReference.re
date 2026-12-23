@@ -51,7 +51,7 @@ let rec renamed = (t: TypReference.t): TypReference.t =>
   };
 
 /* The most a comparison may take, of what TypWalk.work counts. */
-let most_work = 40_000;
+let most_work = 60_000;
 
 /* What is wrong with the answers for [a] and [b], if something is. */
 let wrong = (a: TypReference.t, b: TypReference.t): option(string) => {
@@ -169,6 +169,40 @@ let family = (~written_out=false, { around, argument }): TypReference.t => {
     ),
   );
 };
+let rec permutations = (xs: list(string)): list(list(string)) =>
+  switch (xs) {
+  | [] => [[]]
+  | _ =>
+    List.concat_map(xs, ~f=x =>
+      List.filter(xs, ~f=y => !String.equal(x, y))
+      |> permutations
+      |> List.map(~f=rest => [x, ...rest])
+    )
+  };
+let at = (f, xs) => App(f, List.map(xs, ~f=x => Var(x)));
+
+/* Functions of these parameters that call themselves twice, with the parameters
+   in another order each time, and use the first beside, or have `?` there. */
+let permuting = (params: list(string)): list(TypReference.t) => {
+  let a = Var(List.hd_exn(params));
+  let calls = permutations(params) |> List.map(~f=at(Var("F")));
+  List.concat_map([[a, Hole], [Hole, a], [a, a]], ~f=beside =>
+    List.cartesian_product(calls, calls)
+    |> List.map(~f=((call1, call2)) =>
+         Rec("F", Abs(params, List(Prod(beside @ [call1, call2]))))
+       )
+  );
+};
+/* Each with each, at the variables of a `poly`; one in [every]. */
+let permuted = (~every, params: list(string)) => {
+  let functions = permuting(params);
+  List.cartesian_product(functions, functions)
+  |> List.filteri(~f=(i, _) => i % every == 0)
+  |> List.map(~f=((f, g)) =>
+       (Poly(params, at(f, params)), Poly(params, at(g, params)))
+     );
+};
+
 let tests = (
   "Statics.TypReference",
   [
@@ -206,6 +240,43 @@ let tests = (
            );
          })
       |> check_all
+    ),
+    test_case("calls that permute two and three parameters", `Quick, () =>
+      check_all(
+        permuted(~every=1, ["a", "b"])
+        @ permuted(~every=97, ["a", "b", "c"]),
+      )
+    ),
+    /* There are 5,040 orders of seven, so only the limit ends this. */
+    test_case(
+      "calls that permute seven parameters",
+      `Quick,
+      () => {
+        let params = ["a", "b", "c", "d", "e", "f", "g"];
+        let define = (beside, order) =>
+          at(
+            Rec(
+              "F",
+              Abs(
+                params,
+                Prod(
+                  beside
+                  @ [
+                    at(Var("F"), ["b", "c", "d", "e", "f", "g", "a"]),
+                    at(Var("F"), order @ ["d", "e", "f", "g"]),
+                  ],
+                ),
+              ),
+            ),
+            params,
+          );
+        check_all([
+          (
+            Poly(params, define([Var("a"), Hole], ["b", "a", "c"])),
+            Poly(params, define([Hole, Var("a")], ["a", "c", "b"])),
+          ),
+        ]);
+      },
     ),
     /* Three functions defined by each other, of arguments that swap. The limit
        on work has to end it, or it is decided. */
