@@ -203,9 +203,9 @@ let flatten_sumterms (l : sumterm list) : sumtype =
 %left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
 
 %right POWER POWER_FLOAT
-%nonassoc UMINUS   /* Unary minus (prefix) */
 /* COLON token: tighter than binops so `a ++ b:T` ⇒ `a ++ (b:T)`. */
 %left COLON
+%nonassoc UMINUS   /* Unary minus (prefix) */
 %nonassoc TYP_AP_SYMBOL
 
 %left OPEN_PAREN CLOSE_PAREN UNIT
