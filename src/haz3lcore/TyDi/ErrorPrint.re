@@ -445,20 +445,19 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
       name,
       name,
     )
-  | ModuleTypeMemberNotFound({ name, members, submodule }) => {
-      let what = submodule ? "sub-module" : "type member";
-      switch (members) {
-      | [] => prn("Module has no %s %s; it has no %ss", what, name, what)
-      | _ =>
-        prn(
-          "Module has no %s %s; its %ss are %s",
-          what,
-          name,
-          what,
-          String.concat(~sep=", ", members),
-        )
-      };
-    }
+  | ModuleTypeMemberNotFound({ name, members, submodule }) =>
+    let what = submodule ? "sub-module" : "type member";
+    switch (members) {
+    | [] => prn("Module has no %s %s; it has no %ss", what, name, what)
+    | _ =>
+      prn(
+        "Module has no %s %s; its %ss are %s",
+        what,
+        name,
+        what,
+        String.concat(~sep=", ", members),
+      )
+    };
   | TypWantModule({ name, typ }) =>
     prn("%s is a value of type %s, not a module", name, Print.typ(typ))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>

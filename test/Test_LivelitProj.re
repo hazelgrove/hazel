@@ -114,6 +114,13 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
     model,
     info,
     local: _ => Ui_effect.Ignore,
+    local_quiet: _ => Ui_effect.Ignore,
+    splices: [],
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => {
+      row: 0,
+      col: 0,
+    },
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)

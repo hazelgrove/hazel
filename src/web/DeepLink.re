@@ -131,21 +131,25 @@ let settings = (settings: Settings.Model.t): Settings.Model.t =>
   | Some(request) => {
       ...settings,
       sidebar:
-        List.fold(EditorMode.all, ~init=settings.sidebar, ~f=(sidebar, mode) => {
-          let current = SidebarModel.Settings.current(~mode, sidebar);
-          let state: SidebarModel.Settings.panel_state =
-            switch (request) {
-            | Closed => {
-                ...current,
-                show: false,
-              }
-            | Open(panel) => {
-                panel,
-                show: true,
-              }
-            };
-          SidebarModel.Settings.set_current(~mode, state, sidebar);
-        }),
+        List.fold(
+          EditorMode.all,
+          ~init=settings.sidebar,
+          ~f=(sidebar, mode) => {
+            let current = SidebarModel.Settings.current(~mode, sidebar);
+            let state: SidebarModel.Settings.panel_state =
+              switch (request) {
+              | Closed => {
+                  ...current,
+                  show: false,
+                }
+              | Open(panel) => {
+                  panel,
+                  show: true,
+                }
+              };
+            SidebarModel.Settings.set_current(~mode, state, sidebar);
+          },
+        ),
     }
   };
 

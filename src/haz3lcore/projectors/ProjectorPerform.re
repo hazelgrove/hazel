@@ -636,7 +636,9 @@ let go =
        * wrapping it anyway would leave a visible paren layer behind on
        * unprojection. */
       let parenthesized_piece =
-        switch (is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg) {
+        switch (
+          is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg
+        ) {
         | [piece] when is_refractor && Piece.is_convex(piece) => piece
         | inner => Segment.parenthesize(inner)
         };

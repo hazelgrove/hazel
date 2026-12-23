@@ -508,8 +508,11 @@ and exp =
   | UnOp(op_un, exp)
   | Let(pat, exp, exp)
   /* Livelits: not generated (yet). */
-  | [@weight 0]
-    Bind([@gen not_generated] pat, [@gen not_generated] exp, [@gen not_generated] exp)
+  | [@weight 0] Bind(
+      [@gen not_generated] pat,
+      [@gen not_generated] exp,
+      [@gen not_generated] exp,
+    )
   | Theorem(pat, exp, exp)
   /* Not generated, for the same reason as `ProofOfType`. */
   | [@weight 0] ProofObject([@gen not_generated] exp)

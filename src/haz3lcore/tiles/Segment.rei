@@ -19,8 +19,7 @@ let shape_affix:
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Remolds a signature body up to its closing delimiter (unused for now). */
-let remold_sig_uni:
-  (Nib.Shape.t, t, list(Sort.t)) => (t, Nib.Shape.t, t);
+let remold_sig_uni: (Nib.Shape.t, t, list(Sort.t)) => (t, Nib.Shape.t, t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;

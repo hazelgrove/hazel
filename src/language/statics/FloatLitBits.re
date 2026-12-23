@@ -278,7 +278,10 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     }) =>
     opt(
       exp,
-      typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t),
+      typ(
+        typ(exp(typ(acc, model_t), model_default), expansion_t),
+        action_t,
+      ),
       user_def,
     )
   };
