@@ -694,18 +694,46 @@ let equality =
     | (Ap(_, _), _) => None
     };
   }
-  and typ =
+  and typ = (alphas_exp, alphas_typ, t1, t2): bool =>
+    typ_among(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
+  /* [equal_to]: what each object was found to be equal to, by TypWalk.visits. */
+  and typ_among =
       (
+        equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         t1: Typ.t,
         t2: Typ.t,
       )
-      : bool => {
+      : bool =>
+    if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
+      let table = TypWalk.table_for([t1, t2], equal_to);
+      let equal_to_t1 =
+        Option.value(ObjectTable.find(table, t1), ~default=[]);
+      List.exists(equal_to_t1, ~f=phys_equal(t2))
+      || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
+      && {
+        ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
+        true;
+      };
+    } else {
+      typ_within(equal_to, alphas_exp, alphas_typ, t1, t2);
+    }
+  and typ_within = (equal_to, alphas_exp, alphas_typ, t1, t2) => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
+    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
+    let under = (bound: Alphas.t(TyVar.t), t1, t2) => {
+      let names = List.concat_map(bound, ~f=((x, y)) => [x, y]);
+      typ_among(
+        TypWalk.under(names, equal_to),
+        alphas_exp,
+        Alphas.combine(bound, alphas_typ),
+        t1,
+        t2,
+      );
+    };
     let tpat' = tpat(~type_alpha);
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
@@ -745,22 +773,19 @@ let equality =
     // Forms with type binders
     | (Rec(tp1, t1), Rec(tp2, t2)) =>
       switch (tpat'(tp1, tp2)) {
-      | Some(alphas_typ') =>
-        typ(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), t1, t2)
+      | Some(alphas_typ') => under(alphas_typ', t1, t2)
       | None => false
       }
     | (Rec(_, _), _) => false
     | (Poly(tp1, t1), Poly(tp2, t2)) =>
       switch (tpat'(tp1, tp2)) {
-      | Some(alphas_typ') =>
-        typ(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), t1, t2)
+      | Some(alphas_typ') => under(alphas_typ', t1, t2)
       | None => false
       }
     | (Poly(_, _), _) => false
     | (TypAbs(tp1, t1), TypAbs(tp2, t2)) =>
       switch (tpat'(tp1, tp2)) {
-      | Some(alphas_typ') =>
-        typ(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), t1, t2)
+      | Some(alphas_typ') => under(alphas_typ', t1, t2)
       | None => false
       }
     /* Two `TypAbs`es are paired just above, and types of unlike forms are never

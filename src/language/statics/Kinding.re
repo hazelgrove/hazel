@@ -169,8 +169,10 @@ let at_unknown_args = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    by the tuple type it stands for, whose entries are judged as any other's,
    and a projection or an extension is of types already judged, as its own kind
    is found by reducing it. */
-let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let (judged, kind) = judge(ctx, ty);
+let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  erase(~any_kind, ~judged=TypWalk.visits(), ctx, ty)
+and erase = (~any_kind=false, ~judged as visits, ctx, ty) => {
+  let (judged, kind) = judge(~judged=visits, ctx, ty);
   switch (kind) {
   | TypKind.Arrow(_) when !any_kind =>
     /* [judged] and not [ty], as what the `?` holds is normalized with it. */
@@ -183,8 +185,14 @@ let rec erase_kind_errors = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t => {
 /* [ty], of whatever kind, with its ill-kinded parts replaced, and the kind it
    has as written. Both at once, as finding the kind of a projection takes the
    other. */
-and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
-  let go = erase_kind_errors(~any_kind=false, ctx);
+and judge = (~judged, ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) =>
+  TypWalk.visit(judged, ty, () => judge_within(~judged, ctx, ty))
+and judge_within = (~judged, ctx, ty) => {
+  let go = erase(~judged, ctx);
+  let judge_under = judge;
+  let judge = judge(~judged);
+  /* The body of a binder [tp], in the ctx it is read in. */
+  let under = tp => TypWalk.under(TPat.tyvars_of(tp), judged);
   let rewrap = (term: Typ.term): Typ.t => {
     ...ty,
     term,
@@ -231,7 +239,8 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
     (rewrap(Parens(t)), kind);
   | Projector(_, t) => judge(ctx, t)
   | TypAbs(tp, body) =>
-    let (body, kind) = judge(Typ.bind_apart(ctx, tp), body);
+    let (body, kind) =
+      judge_under(~judged=under(tp), Typ.bind_apart(ctx, tp), body);
     let params = List.map(TPat.binders_of(tp), ~f=_ => TypKind.Type);
     (rewrap(TypAbs(tp, body)), TypKind.arrows(params, kind));
   | Arrow(t1, t2) => proper(Arrow(go(t1), go(t2)))
@@ -241,12 +250,17 @@ and judge = (ctx: Ctx.t, ty: Typ.t): (Typ.t, TypKind.t) => {
   | Sum(variants) =>
     proper(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
   | Poly(tp, body) =>
-    proper(Poly(tp, erase_kind_errors(Typ.bind_apart(ctx, tp), body)))
+    proper(
+      Poly(tp, erase(~judged=under(tp), Typ.bind_apart(ctx, tp), body)),
+    )
   /* A recursive type's name has the kind of the type. */
   | Rec(tp, body) =>
     let kind = kind_of_typ(ctx, ty);
     let ctx = Typ.bind_apart(~typ_kind=kind, ctx, tp);
-    (rewrap(Rec(tp, erase_kind_errors(~any_kind=true, ctx, body))), kind);
+    (
+      rewrap(Rec(tp, erase(~any_kind=true, ~judged=under(tp), ctx, body))),
+      kind,
+    );
   | TypTuple(ts) => proper(TypTuple(List.map(~f=go, ts)))
   | Sig(_) => judge(ctx, Typ.desugar_sig(ctx, ty))
   | ProdProjection(t, label) => reduced(ProdProjection(go(t), label))

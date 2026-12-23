@@ -719,7 +719,7 @@ module Transition = (EV: EV_MODE) => {
               DHExp.assign_name_if_none(
                 instantiate(utpat, tfbody),
                 Option.map(
-                  ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
+                  ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
                   name,
                 ),
               ),

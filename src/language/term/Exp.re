@@ -641,9 +641,26 @@ let (replace_all_ids, replace_all_ids_typ) = {
       },
     }
     |> continue;
+  /* A type object gets new ids once, wherever it is. */
   (
-    map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
-    Typ.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f),
+    e =>
+      map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        e,
+      ),
+    ty =>
+      Typ.map_term(
+        ~f_exp=f,
+        ~f_pat=f,
+        ~f_typ=TypWalk.once(f),
+        ~f_tpat=f,
+        ~f_rul=f,
+        ty,
+      ),
   );
 };
 

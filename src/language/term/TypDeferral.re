@@ -80,34 +80,13 @@ let has_deferral = (arg: Typ.t): bool =>
    of their free variables, so a name outside it captures nothing. */
 let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let names = ref([]);
-  let f_typ = (continue, ty: Typ.t) => {
+  let add = (ty: Typ.t) =>
     switch (ty.term) {
     | Var(x) => names := [x, ...names^]
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | ExplicitNonlabel
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => ()
+    /* Only a variable is a name. */
+    | _ => ()
     };
-    continue(ty);
-  };
-  List.iter(tys, ~f=ty => ignore(Typ.map_term(~f_typ, ty): Typ.t));
+  List.iter(tys, ~f=TypWalk.each(add));
   names^;
 };
 

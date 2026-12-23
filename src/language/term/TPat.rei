@@ -27,15 +27,6 @@ let unwrap_parens: t => t;
    binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
 let head_name_of: t => option(TyVar.t);
 
-/* The binders of a single or multi-binder pattern, after removing any
-   enclosing parentheses: `(a, b)` gives [a, b]; any other pattern gives
-   itself as a singleton, unwrapped (`(a)` gives the inner `a` node, with
-   its own id, not the `Parens` node). */
-let binders_of: t => list(t);
-
-/* The type variables bound by [binders_of]. */
-let tyvars_of: t => list(TyVar.t);
-
 /* Whether a binder list does not say how many it binds. A hole alone, as in
    `poly ? -> …`, is a list not yet written: it stands for any binders, one or
    more, and names none. In `poly ?, ? -> …` each stands for one. Whatever

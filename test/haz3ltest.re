@@ -110,6 +110,7 @@ let suites =
       Test_Equality.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
+      Test_TypWalk.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests

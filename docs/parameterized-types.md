@@ -588,7 +588,8 @@ what is written. Records whose fields name other records are written small and
 stand for types that are huge: with 8 fields on 5 levels, 40 fields stand for
 32,768. For the same reason `Typ.normalize` gives what a name stands for as one
 object, however often it is used. A pass over a normalized type should take
-each object once (`TypHash.table`).
+each object once: `TypWalk` has the ways to do so, and the list of what goes
+through types.
 
 ### Non-uniform recursion
 

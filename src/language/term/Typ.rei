@@ -101,7 +101,8 @@ let match_tup_label: t => option((string, t));
 
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
-let contains_unknown: t => bool;
+/* Whether a `?` is in the type. */
+let has_unknown: t => bool;
 
 /* A binder, or a group of them, and its scope, with each variable that would
    capture one free in what is substituted for [x] in the scope renamed. The
@@ -388,7 +389,7 @@ let weak_head_normalize:
    Without it, what each name stands for is one object in the result, however
    often the name is used. Records of records are small as such objects, and
    huge as a tree: what goes through a normalized type should take each object
-   once (TypHash.table), or look no further than it has to. */
+   once (TypWalk), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
 
 /* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
@@ -482,6 +483,8 @@ let pretty_print_tvar: TPat.t => string;
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;
+/* The same for a name given to something: `…` for a type that is long. */
+let pretty_print_short: t => string;
 
 /* The elements of a tuple of two or more. Written bare as an argument, in
    `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple

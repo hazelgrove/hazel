@@ -276,7 +276,7 @@ let classification_tests = [
       check_holding(
         "has an unknown",
         ["unknown", "synswitch", "hole", "invalid"],
-        Typ.contains_unknown,
+        Typ.has_unknown,
       );
     },
   ),

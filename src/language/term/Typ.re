@@ -60,10 +60,10 @@ let all_ids_temp = {
       annotation: IdTagged.IdTag.temp(),
     }
     |> continue;
-  /* One object stays one object, wherever the type holds it. */
-  let table = TypHash.table();
+  /* One object stays one object, wherever the type holds it, and whenever. */
+  let table = ObjectTable.create();
   let f_typ = (continue, ty) =>
-    TypHash.find_or_add(table, ty, () => f(continue, ty));
+    ObjectTable.find_or_add(table, ty, () => f(continue, ty));
   ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ, ~f_tpat=f, ~f_rul=f, ty);
 };
 
@@ -76,7 +76,15 @@ let replace_temp = {
          =
       (continue, exp) =>
     IdTagged.replace_temp(exp) |> continue;
-  ty => map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, ty);
+  ty =>
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=TypWalk.once(f),
+      ~f_tpat=f,
+      ~f_rul=f,
+      ty,
+    );
 };
 
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
@@ -354,186 +362,23 @@ let match_tup_label = ty => {
 let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
-/* The types [ty] is made of. A label is no such part, and neither are the types
-   in a proof's expression or a signature, which substitution leaves alone. */
-let parts = (ty: t): list(t) =>
-  switch (term_of(ty)) {
-  /* The type an ill-kinded one is held as is used where the `?` is */
-  | Unknown(Hole(MultiHole([Typ(ty)]))) => [ty]
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | ExplicitNonlabel
-  | ProofOf(_)
-  | Sig(_)
-  | Var(_) => []
-  | Parens(ty)
-  | Projector(_, ty)
-  | List(ty)
-  | TupLabel(_, ty)
-  | ProdProjection(ty, _)
-  | Rec(_, ty)
-  | Poly(_, ty)
-  | TypAbs(_, ty) => [ty]
-  | TypParamAp(t1, t2)
-  | ProdExtension(t1, t2)
-  | Arrow(t1, t2) => [t1, t2]
-  | TypTuple(tys)
-  | Prod(tys) => tys
-  | Sum(sm) =>
-    List.filter_map(
-      sm,
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, ty) => ty
-        | BadEntry(ty) => Some(ty),
-    )
-  };
+let parts = TypWalk.parts;
+let somewhere = TypWalk.somewhere;
+let free_vars = TypWalk.free_vars;
 
-/* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
-let map_parts = (f: t => t, ty: t): t => {
-  let changed = ref(false);
-  let f = ty => {
-    let ty' = f(ty);
-    if (!phys_equal(ty, ty')) {
-      changed := true;
-    };
-    ty';
-  };
-  let (term, rewrap) = unwrap(ty);
-  let term: term =
-    switch (term) {
-    | Unknown(Hole(MultiHole([Typ(ty)]))) =>
-      Unknown(Hole(MultiHole([Typ(f(ty))])))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | ProofOf(_)
-    | Sig(_)
-    | Var(_) => term
-    | Parens(ty) => Parens(f(ty))
-    | Projector(data, ty) => Projector(data, f(ty))
-    | List(ty) => List(f(ty))
-    | TupLabel(label, ty) => TupLabel(label, f(ty))
-    | ProdProjection(ty, label) => ProdProjection(f(ty), label)
-    | Rec(tp, ty) => Rec(tp, f(ty))
-    | Poly(tp, ty) => Poly(tp, f(ty))
-    | TypAbs(tp, ty) => TypAbs(tp, f(ty))
-    | TypParamAp(t1, t2) => TypParamAp(f(t1), f(t2))
-    | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
-    | Arrow(t1, t2) => Arrow(f(t1), f(t2))
-    | TypTuple(tys) => TypTuple(List.map(tys, ~f))
-    | Prod(tys) => Prod(List.map(tys, ~f))
-    | Sum(sm) =>
-      Sum(
-        List.map(
-          sm,
-          ~f=
-            fun
-            | ConstructorMap.Variant(c, ann, ty) =>
-              ConstructorMap.Variant(c, ann, Option.map(ty, ~f))
-            | BadEntry(ty) => BadEntry(f(ty)),
-        ),
-      )
-    };
-  changed^ ? term |> rewrap : ty;
-};
+/* Names, each once. What is collected from every place that holds one type
+   doubles with the type if it is not. */
+let union = (xs: list(TyVar.t), ys: list(TyVar.t)): list(TyVar.t) =>
+  List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=TyVar.equal)) @ ys;
 
-/* Whether [holds] of [ty] or of a type in it, found once for each type object. */
-let somewhere = (holds: t => bool): (t => bool) => {
-  let table = TypHash.table();
-  let rec go = ty =>
-    TypHash.find_or_add(table, ty, () =>
-      holds(ty) || List.exists(parts(ty), ~f=go)
-    );
-  go;
-};
-
-/* The free variables of [ty], each once. They are kept for each object of the
-   forms that can hold one twice, so what substitutes for a variable can leave alone
-   the parts it is not in. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
-  let table = TypHash.table();
-  let without = (names, xs) =>
-    List.filter(xs, ~f=x => !List.mem(names, x, ~equal=TyVar.equal));
-  let rec of_parts = (ty: t): list(TyVar.t) =>
-    List.fold(
-      parts(ty),
-      ~init=[],
-      ~f=(xs, ty) => {
-        let ys = free(ty);
-        List.is_empty(ys) ? xs : xs @ without(xs, ys);
-      },
-    )
-  and free = (ty: t): list(TyVar.t) =>
+let has_unknown =
+  somewhere(ty =>
     switch (term_of(ty)) {
-    | Var(x) => [x]
-    | Rec(tp, _)
-    | Poly(tp, _)
-    | TypAbs(tp, _) =>
-      TypHash.find_or_add(table, ty, () =>
-        without(TPat.tyvars_of(tp), of_parts(ty))
-      )
-    | Prod(_)
-    | Sum(_)
-    | Arrow(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | ProdExtension(_) => TypHash.find_or_add(table, ty, () => of_parts(ty))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | List(_)
-    | ExplicitNonlabel
-    | Label(_)
-    | TupLabel(_)
-    | Parens(_)
-    | Projector(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | Sig(_) => of_parts(ty)
-    };
-  (~bound=[], ty) => without(bound, free(ty));
-};
-
-/* Number of Unknown constructors in type AST */
-let rec count_unknowns = (ty: t): int =>
-  switch (ty.term) {
-  | Unknown(_) => 1
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_) => 0
-  | TypParamAp(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
-  | Arrow(t1, t2) => count_unknowns(t1) + count_unknowns(t2)
-  | TypTuple(tys)
-  | Prod(tys) => List.sum((module Int), tys, ~f=count_unknowns)
-  | Sum(sm) =>
-    List.sum((module Int), sm, ~f=variant =>
-      switch (variant) {
-      | ConstructorMap.BadEntry(_) => 0
-      | Variant(_, _, ty) =>
-        Option.value_map(ty, ~default=0, ~f=count_unknowns)
-      }
-    )
-  | Rec(_, ty) => count_unknowns(ty)
-  | List(ty) => count_unknowns(ty)
-  | Parens(ty)
-  | Projector(_, ty) => count_unknowns(ty)
-  | Poly(_, ty)
-  | TypAbs(_, ty) => count_unknowns(ty)
-  | ProofOf(_) => 0
-  | ExplicitNonlabel
-  | Label(_) => 0
-  | TupLabel(_, ty) => count_unknowns(ty)
-  | ProdProjection(ty1, _) => count_unknowns(ty1)
-  | ProdExtension(ty1, ty2) => count_unknowns(ty1) + count_unknowns(ty2)
-  | Sig(_) => 0
-  };
-
-let contains_unknown = (ty: t): bool => count_unknowns(ty) > 0;
+    | Unknown(_) => true
+    /* Only a hole is unknown. */
+    | _ => false
+    }
+  );
 
 /* The binder [tp], which may be a group `a, b`, and its scope [body], with each
    variable that would capture one free in what is substituted for [x] in the
@@ -607,7 +452,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     };
   switch (TPat.tyvar_of_utpat(x)) {
   | Some(str) =>
-    let rec go = (ty: t): t => {
+    /* What becomes of a type depends on nothing but the type, so an object in
+       many places becomes one, in as many. */
+    let visits = TypWalk.visits();
+    let rec go = (ty: t): t => TypWalk.visit(visits, ty, () => within(ty))
+    and within = (ty: t): t => {
       let (term, rewrap) = Annotated.unwrap(ty);
       switch (term) {
       | Prod(_)
@@ -728,7 +577,7 @@ let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
 let forget_tokens = (ty: t): t =>
   map_term(
     ~f_typ=
-      (continue, ty: t) =>
+      TypWalk.once((continue, ty: t) =>
         switch (ty.term) {
         | Unknown(Hole(Invalid(_) | MultiHole([Typ(_)]))) => {
             ...ty,
@@ -758,7 +607,8 @@ let forget_tokens = (ty: t): t =>
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_) => continue(ty)
-        },
+        }
+      ),
     ty,
   );
 
@@ -1098,7 +948,7 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
   };
   map_term(
     ~f_typ=
-      (continue, ty) => {
+      TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
         switch (term) {
         | Var(x) =>
@@ -1136,7 +986,7 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
         | TypParamAp(_)
         | TypTuple(_) => continue(ty)
         };
-      },
+      }),
     ty,
   );
 }
@@ -1977,7 +1827,7 @@ let rec headed_by_abs = (ty: t): bool =>
 let rec apply_written_abs = (ty: t): t =>
   map_term(
     ~f_typ=
-      (continue, ty) => {
+      TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
         switch (term) {
         | TypParamAp(fn, arg) when headed_by_abs(fn) =>
@@ -2016,7 +1866,7 @@ let rec apply_written_abs = (ty: t): t =>
         | ProdExtension(_)
         | Sig(_) => continue(ty)
         };
-      },
+      }),
     ty,
   );
 
@@ -2222,17 +2072,21 @@ let rec callee = ty =>
    at each use, records of records grow past all use. Found where applications
    are [reduced], and where they are [kept]. Names are looked for from the
    start, and other types after some [steps], as most are small, and gone
-   through in less than it takes to keep anything. */
+   through in less than it takes to keep anything.
+
+   Under a binder with the name of an alias, as that of the alias's own
+   definition has, the alias means the variable. A type with that name in it has
+   another normal form there. */
 type normal_forms = {
-  mutable steps: int,
-  reduced: Lazy.t(TypHash.table(t)),
-  kept: Lazy.t(TypHash.table(t)),
+  steps: ref(int),
+  reduced: TypWalk.visits(t),
+  kept: TypWalk.visits(t),
 };
 let steps_to_keep = 50;
 let new_normal_forms = (): normal_forms => {
-  steps: 0,
-  reduced: lazy(TypHash.table()),
-  kept: lazy(TypHash.table()),
+  steps: ref(0),
+  reduced: TypWalk.visits(),
+  kept: TypWalk.visits(),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2541,8 +2395,8 @@ and normalize =
   | Rec(_)
   | Poly(_)
   | TypAbs(_) =>
-    forms.steps = forms.steps + 1;
-    forms.steps < steps_to_keep
+    incr(forms.steps);
+    forms.steps^ < steps_to_keep
       ? normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
       : normalize_kept(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
   | Unknown(_)
@@ -2562,14 +2416,14 @@ and normalize =
 /* The normal form of [ty], found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
-  let table = Lazy.force(apply ? forms.reduced : forms.kept);
-  switch (TypHash.find(table, ty)) {
+  let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
     let normal =
       normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    TypHash.set(table, ty, normal);
-    TypHash.set(table, normal, normal);
+    ObjectTable.set(table, ty, normal);
+    ObjectTable.set(table, normal, normal);
     normal;
   };
 }
@@ -2578,13 +2432,18 @@ and normalize_term =
   let normalize_naming = normalize(~rec_counter=rec_counter + 1, ~expand);
   let normalize_with = normalize_naming(~forms);
   let normalize = normalize_with(~apply);
-  /* The body of a binder [tp]. Where it has the name of an alias, as that of
-     the alias's own definition has, the alias means the variable there. */
+  /* The body of a binder [tp]. */
   let under = (ctx, tp, body) => {
     let (ctx', tp', body) = under_binder(ctx, tp, body);
     let forms =
-      List.exists(TPat.tyvars_of(tp'), ~f=is_bound(ctx))
-        ? new_normal_forms() : forms;
+      switch (List.filter(TPat.tyvars_of(tp'), ~f=is_bound(ctx))) {
+      | [] => forms
+      | names => {
+          ...forms,
+          reduced: TypWalk.under(names, forms.reduced),
+          kept: TypWalk.under(names, forms.kept),
+        }
+      };
     (tp', normalize_naming(~forms, ~apply, ctx', body));
   };
   let (term, rewrap) = unwrap(ty);
@@ -2719,11 +2578,11 @@ let max_family_unfoldings = 64;
    Left as they are: what a type variable blocks, the function of a recursive
    call, and what is under a binder, which would have to be renamed. */
 let reduce_within = (ctx: Ctx.t, ty: t): t => {
-  let table = TypHash.table();
+  let table = ObjectTable.create();
   let rec go = ty =>
     !may_project(ty)
       ? ty
-      : TypHash.find_or_add(table, ty, () =>
+      : ObjectTable.find_or_add(table, ty, () =>
           switch (term_of(ty)) {
           | TypParamAp(_)
           | ProdProjection(_)
@@ -2737,10 +2596,10 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
                 ty,
               );
             switch (term_of(ty')) {
-            | _ when blocked^ => map_parts(go, ty)
+            | _ when blocked^ => TypWalk.map_parts(go, ty)
             | TypParamAp(_)
             | ProdProjection(_)
-            | ProdExtension(_) => map_parts(go, ty')
+            | ProdExtension(_) => TypWalk.map_parts(go, ty')
             /* Reduced to another form, whose parts are not yet. */
             | _ => go(ty')
             };
@@ -2762,7 +2621,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
           | Projector(_)
           | TypTuple(_)
           | ProofOf(_)
-          | Sig(_) => map_parts(go, ty)
+          | Sig(_) => TypWalk.map_parts(go, ty)
           }
         );
   go(ty);
@@ -2883,7 +2742,18 @@ let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
   | NotRecursive(_) => None
   };
 
-let rec desugar_sig = (ctx: Ctx.t, ty: t): t => {
+let holds_sig =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Sig(_)
+    | Projector(_) => true
+    /* No other form is changed by itself. */
+    | _ => false
+    }
+  );
+let rec desugar_sig = (ctx: Ctx.t, ty: t): t =>
+  holds_sig(ty) ? desugar_within(ctx, ty) : ty
+and desugar_within = (ctx, ty) => {
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   | Sig(items) =>
@@ -2950,18 +2820,46 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     phys_equal(x, y)
     || phys_equal(x.annotation, y.annotation)
     && equal(x, y);
-  let rec go = (~depth, ~seen, ~known, ctx: Ctx.t, ty: t): bool =>
+  /* An object in many places is gone through once: [visits] has the answers. A
+     type that holds one of [seen], or is too deep, is taken to have no function
+     in it, as the type around it will show if that has one. That is so only
+     inside it, and is kept in [resting]; [rested] counts these. */
+  let rested = ref(0);
+  let rec go =
+          (~depth, ~seen, ~known, ~visits, ~resting, ctx: Ctx.t, ty: t): bool =>
     if (depth > 256) {
+      incr(rested);
       false;
     } else {
       on_visit(ty);
+      let is_long = TypWalk.is_long(visits);
+      let inspect = () =>
+        inspect(~depth, ~seen, ~known, ~visits, ~resting, ctx, ty);
       switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
       | Some(flag) => flag
-      | None => inspect(~depth, ~seen, ~known, ctx, ty)
+      | None when !is_long => inspect()
+      | None =>
+        let table = TypWalk.table_for([ty], visits);
+        switch (ObjectTable.find(table, ty)) {
+        | Some(flag) => flag
+        | None =>
+          switch (ObjectTable.find(resting, ty)) {
+          | Some(flag) => flag
+          | None =>
+            let before = rested^;
+            let flag = inspect();
+            ObjectTable.set(
+              flag || rested^ == before ? table : resting,
+              ty,
+              flag,
+            );
+            flag;
+          }
+        };
       };
     }
-  and inspect = (~depth, ~seen, ~known, ctx, ty) => {
-    let visit = go(~depth=depth + 1, ~seen, ~known, ctx);
+  and inspect = (~depth, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
+    let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
@@ -2972,8 +2870,16 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | ProofOf(_) => true
     | Rec(tp, t)
     | TypAbs(tp, t) =>
-      let (ctx, _, t) = under_binder(ctx, tp, t);
-      go(~depth=depth + 1, ~seen, ~known=[], ctx, t);
+      let (ctx, tp, t) = under_binder(ctx, tp, t);
+      go(
+        ~depth=depth + 1,
+        ~seen,
+        ~known=[],
+        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+        ~resting=ObjectTable.create(),
+        ctx,
+        t,
+      );
     | Var(x) => Option.exists(Ctx.lookup_alias(ctx, x), ~f=visit)
     | TypParamAp(_) =>
       let app = weak_head_normalize(ctx, ty);
@@ -2992,6 +2898,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
                 fast_equal(head, r)
                 && List.equal(Bool.equal, flags, previous)
               )) {
+            incr(rested);
             false;
           } else {
             switch (unfold_once(ctx, app)) {
@@ -3004,6 +2911,8 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
                 ~depth=depth + 1,
                 ~seen=[(head, flags), ...seen],
                 ~known=List.zip_exn(params, flags) @ known,
+                ~visits,
+                ~resting=ObjectTable.create(),
                 ctx,
                 body,
               )
@@ -3056,7 +2965,15 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | ExplicitNonlabel => false
     };
   };
-  go(~depth=0, ~seen=[], ~known=[], ctx, ty);
+  go(
+    ~depth=0,
+    ~seen=[],
+    ~known=[],
+    ~visits=TypWalk.visits(),
+    ~resting=ObjectTable.create(),
+    ctx,
+    ty,
+  );
 };
 
 let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
@@ -3209,14 +3126,18 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
   let aliases: Hashtbl.t(TyVar.t, usage) = Hashtbl.create((module TyVar));
   /* [bound]: the parameters and other variables bound on the way, innermost
      first; [calls]: the recursive functions around [ty], as far as their
-     usage is known. */
-  let rec go = (~bound, ~calls: list((TyVar.t, usage)), ty: t): usage => {
-    let here = go(~bound, ~calls);
+     usage is known; [visits]: what each type was found to use, as far. */
+  let rec go =
+          (~bound, ~calls: list((TyVar.t, usage)), ~visits, ty: t): usage =>
+    TypWalk.visit(visits, ty, () => within(~bound, ~calls, ~visits, ty))
+  and within = (~bound, ~calls, ~visits, ty) => {
+    let here = go(~bound, ~calls, ~visits);
     let under = (tp, ty) => {
       let names = TPat.tyvars_of(tp);
       go(
         ~bound=names @ bound,
         ~calls=List.filter(calls, ~f=((x, _)) => !mem(names, x)),
+        ~visits=TypWalk.under(names, visits),
         ty,
       );
     };
@@ -3224,11 +3145,11 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     let all = (tys): usage => {
       ...none,
       vars:
-        List.concat_map(tys, ~f=ty =>
+        List.fold(tys, ~init=[], ~f=(vars, ty) =>
           List.exists(free_vars(ty), ~f=x =>
             mem(bound, x) || List.Assoc.mem(calls, x, ~equal=TyVar.equal)
           )
-            ? here(ty).vars : []
+            ? union(here(ty).vars, vars) : vars
         ),
     };
     let whole = (): usage => {
@@ -3246,7 +3167,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
           Option.value_map(
             Ctx.lookup_alias(ctx, x),
             ~default=none,
-            ~f=go(~bound=[], ~calls=[]),
+            ~f=go(~bound=[], ~calls=[], ~visits=TypWalk.visits()),
           )
         )
       }
@@ -3282,7 +3203,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
             (
               {
                 ...fn,
-                vars: here(slot).vars @ fn.vars,
+                vars: union(here(slot).vars, fn.vars),
               },
               deferred,
             );
@@ -3317,6 +3238,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
             go(
               ~bound=[name, ...bound],
               ~calls=[(name, call), ...calls],
+              ~visits=TypWalk.under([name], visits),
               body,
             );
           {
@@ -3417,7 +3339,7 @@ let usage = (ctx: Ctx.t, fn: t): usage => {
     | Label(_) => none
     };
   };
-  go(~bound=[], ~calls=[], fn);
+  go(~bound=[], ~calls=[], ~visits=TypWalk.visits(), fn);
 };
 
 let is_unknown = (ty: t): bool =>
@@ -3445,10 +3367,10 @@ let parameter_matters = (used: usage, i: int): bool =>
    at each, and too much to walk through as a tree after a few. */
 let size_up_to = (limit: int, ty: t): int => {
   let count = ref(0);
-  let seen = TypHash.table();
+  let seen = ObjectTable.create();
   let rec go = ty =>
     if (count^ < limit) {
-      TypHash.find_or_add(
+      ObjectTable.find_or_add(
         seen,
         ty,
         () => {
@@ -3634,8 +3556,6 @@ type known = {
   usages: Lazy.t(Hashtbl.t(TypHash.t, usage)),
 };
 
-let has_unknown = somewhere(is_unknown);
-
 /* Whether two types are the same as written, but for how a `?` came about: by
    hash, as a walk through types that hold one object in many places can be
    long. */
@@ -3802,7 +3722,7 @@ and meet_terms =
     is1 := both(is1^, met.is1);
     is2 := both(is2^, met.is2);
     if (!List.is_empty(met.unmatched)) {
-      unmatched := met.unmatched @ unmatched^;
+      unmatched := union(met.unmatched, unmatched^);
     };
     on := met.on < on^ ? met.on : on^;
     blocked := blocked^ || met.blocked;
@@ -4124,7 +4044,10 @@ and meet_terms =
       ...fn,
       unmatched:
         List.is_empty(own)
-          ? around : around @ List.concat_map(args1 @ args2, ~f=among(bound)),
+          ? around
+          : List.fold(args1 @ args2, ~init=around, ~f=(xs, arg) =>
+              union(among(bound, arg), xs)
+            ),
     });
     List.is_empty(own) || Lazy.force(is1^) || Lazy.force(is2^);
   };
@@ -4429,7 +4352,8 @@ and meet_terms =
       is1 := all1 ? is1^ : no;
       is2 := all2 ? is2^ : no;
       if (!all1 || !all2) {
-        unmatched := among(bound, ty1) @ among(bound, ty2) @ unmatched^;
+        unmatched :=
+          union(among(bound, ty1), union(among(bound, ty2), unmatched^));
       };
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
@@ -4470,7 +4394,17 @@ let meet = (ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   )
   |> Option.map(~f=({ ty, _ }: met) => ty);
 
-let rec match_synswitch = (t1: t, t2: t) => {
+let has_synswitch =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | Unknown(SynSwitch) => true
+    /* Any other form is what it says. */
+    | _ => false
+    }
+  );
+let rec match_synswitch = (t1: t, t2: t): t =>
+  has_synswitch(t1) ? match_within(t1, t2) : t1
+and match_within = (t1, t2) => {
   let (term1, rewrap1) = unwrap(t1);
   switch (term1, term_of(t2)) {
   | (Parens(t1), _) => Parens(match_synswitch(t1, t2)) |> rewrap1
@@ -4984,6 +4918,18 @@ and print_head = (ty: t): string =>
   };
 
 let pretty_print = (ty: t): string => print_written(written_apart(ty));
+
+/* Written out at every place that holds it, a type of a few objects can be a text
+   without end. */
+let max_short = 200;
+let pretty_print_short = (ty: t): string => {
+  let written = ref(0);
+  let rec is_short = ty => {
+    written := written^ + 1;
+    written^ <= max_short && List.for_all(parts(ty), ~f=is_short);
+  };
+  is_short(ty) ? pretty_print(ty) : "…";
+};
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
