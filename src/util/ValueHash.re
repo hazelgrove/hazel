@@ -152,9 +152,12 @@ let impl: Lazy.t(Js.Unsafe.any) =
   );
 
 /* Whether two values are built the same way, by their hashes. False when
-   either has no hash: the caller then compares them itself. */
+   either has no hash: the caller then compares them itself. The same
+   block is built the same way; the same number is not, for JS's `===`
+   takes 0.0 for -0.0, so numbers go to the hash. */
 let same = (a: 'a, b: 'a): bool =>
   phys_equal(a, b)
+  && Obj.is_block(Obj.repr(a))
   || Js.to_bool(
        Js.Unsafe.fun_call(
          Lazy.force(impl),

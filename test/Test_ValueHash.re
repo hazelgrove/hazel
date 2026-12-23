@@ -297,7 +297,7 @@ let tests = (
           bool,
           "[0.0] vs [-0.0]",
           false,
-          Util.ValueHash.same([0.0], [-0.0]),
+          Util.ValueHash.same([0.0], [(-0.0)]),
         );
         check(bool, "-0.0 vs -0.0", true, Util.ValueHash.same(-0.0, -0.0));
         check(

@@ -170,7 +170,9 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
+  /* 252 nodes on 2026-12-23, with #2673's hashed reuse check, which
+     visits only the paths to what changed. 800 on 2026-12-20, after
+     merging dev (#3011, as above). 799
      on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
      counted (52 of them). 747 on 2026-12-14,
      map_term's rebuilds counted: the re-run copies subtrees with
@@ -178,7 +180,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=880,
+    ~budget=277,
     rerun,
   );
 };
