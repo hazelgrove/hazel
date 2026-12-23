@@ -24,7 +24,7 @@ function post(method, params = {}) {
 post("enable");
 post("startPreciseCoverage", { callCount: true, detailed: true });
 const bundle = pathToFileURL(realpathSync(process.argv[1])).href;
-let best = { work: 0, fns: null };
+let snaps = [];
 globalThis.takeWork = () => {
   const { result } = post("takePreciseCoverage");
   const script = result.find((s) => s.url === bundle);
@@ -40,12 +40,17 @@ globalThis.takeWork = () => {
       fns.set(key, (fns.get(key) || 0) + w);
     }
   }
-  if (work > best.work) best = { work, fns };
+  snaps.push({ work, fns });
   return work;
 };
 process.on("exit", () => {
-  if (!best.fns) return;
-  const rows = [...best.fns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 120);
-  process.stderr.write(`LARGEST ${best.work}\n`);
-  for (const [k, v] of rows) process.stderr.write(`${v}\t${k}\n`);
+  // The last count is the edit at the largest size; 8 counts earlier, the
+  // edit at the size before (see bench/scaling/scaling.re, measure).
+  for (const [label, i] of [["EDIT_LAST", snaps.length - 1], ["EDIT_PREV", snaps.length - 9]]) {
+    const snap = snaps[i];
+    if (!snap) continue;
+    const rows = [...snap.fns.entries()].sort((a, b) => b[1] - a[1]).slice(0, 150);
+    process.stderr.write(`${label} ${snap.work}\n`);
+    for (const [k, v] of rows) process.stderr.write(`${label}\t${v}\t${k}\n`);
+  }
 });
