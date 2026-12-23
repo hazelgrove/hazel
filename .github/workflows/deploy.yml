@@ -99,9 +99,12 @@ jobs:
           CF_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
           CF_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_PURGE_TOKEN }}
         run: |
+          # Without this a fault in the pipeline below passes unseen, and the
+          # preview goes on showing the previous build.
+          set -o pipefail
           base="https://build.hazel.org/${BRANCH_NAME}/"
           (cd ./_build/default/src/web/www && find . -type f | sed "s#^\./#${base}#"; echo "$base") \
-            | jq -R . | jq -sc '_nwise(30) | {files: .}' \
+            | jq -R . | jq -sc 'range(0; length; 30) as $i | {files: .[$i:$i + 30]}' \
             | while read -r batch; do
                 curl -sS --fail-with-body -X POST \
                   "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
