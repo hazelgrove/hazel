@@ -1621,103 +1621,48 @@ module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Id.Map.t(secondary_runs);
 
+  /* A segment as an array, since a skeleton names its pieces by index:
+     List.nth for each of them would be quadratic. */
+  type pieces = array(Piece.t);
+
   /* Collect secondary pieces immediately before index `idx` in segment */
-  let collect_before = (seg: t, idx: int): list(Secondary.t) => {
+  let collect_before = (seg: pieces, idx: int): list(Secondary.t) => {
     /* Walk backwards from idx-1, collecting consecutive secondary pieces */
     let rec go = (i, acc) =>
       if (i < 0) {
         acc;
       } else {
-        switch (List.nth_exn(seg, i)) {
-        | Piece.Secondary(s) => go(i - 1, [s, ...acc])
-        | _ => acc
+        switch (seg[i]) {
+        | Secondary(s) => go(i - 1, [s, ...acc])
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => acc
         };
       };
     go(idx - 1, []);
   };
 
   /* Collect secondary pieces immediately after index `idx` in segment */
-  let collect_after = (seg: t, idx: int): list(Secondary.t) => {
-    let len = List.length(seg);
+  let collect_after = (seg: pieces, idx: int): list(Secondary.t) => {
+    let len = Array.length(seg);
     let rec go = (i, acc) =>
       if (i >= len) {
         List.rev(acc);
       } else {
-        switch (List.nth_exn(seg, i)) {
-        | Piece.Secondary(s) => go(i + 1, [s, ...acc])
-        | _ => List.rev(acc)
+        switch (seg[i]) {
+        | Secondary(s) => go(i + 1, [s, ...acc])
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => List.rev(acc)
         };
       };
     go(idx + 1, []);
   };
 
-  /* Get the representative ID for a piece (used as the key in the map) */
-  let piece_id = (seg: t, idx: int): option(Id.t) =>
-    switch (List.nth(seg, idx)) {
-    | Some(Piece.Tile(t)) => Some(t.id)
-    | Some(Piece.Projector(p)) => Some(p.id)
-    | Some(Piece.Grout(g)) => Some(g.id)
-    | _ => None
-    };
-
-  /* Collect secondary from a segment by directly walking through pieces.
-     This handles segments with embedded Secondary pieces (like projector children)
-     where skel() would throw Input_contains_secondary. */
-  let rec collect_from_seg_direct =
-          (seg: t, acc: secondary_map): secondary_map => {
-    /* Find all non-secondary pieces and collect their before/after secondary */
-    let rec find_pieces = (idx, pieces_acc) =>
-      if (idx >= List.length(seg)) {
-        List.rev(pieces_acc);
-      } else {
-        switch (List.nth_exn(seg, idx)) {
-        | Piece.Secondary(_) => find_pieces(idx + 1, pieces_acc)
-        | _ =>
-          find_pieces(
-            idx + 1,
-            [(idx, List.nth_exn(seg, idx)), ...pieces_acc],
-          )
-        };
-      };
-
-    let pieces = find_pieces(0, []);
-    List.fold_left(
-      ~f=
-        (acc, (idx, piece)) => {
-          let before = collect_before(seg, idx);
-          let after = collect_after(seg, idx);
-          switch (piece) {
-          | Piece.Tile({ id, children, _ }) =>
-            /* Add secondary for this tile and recurse into children */
-            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
-            List.fold_left(
-              ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
-              ~init=acc,
-              children,
-            );
-          | Piece.Projector({ id, syntax, _ }) =>
-            /* Add secondary for projector and recurse into its content */
-            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
-            let inner_seg = Piece.unparenthesize(syntax);
-            collect_from_seg(inner_seg, acc);
-          | Piece.Grout({ id, _ }) =>
-            Id.Map.set(acc, ~key=id, ~data=(before, after))
-          | _ => acc
-          };
-        },
-      ~init=acc,
-      pieces,
-    );
-  }
-
-  /* Recursively collect secondary from a segment (for compound tile children).
-     Falls back to direct collection when the segment contains Secondary pieces. */
-  and collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
-    try(collect_from_skel(child_seg, skel(child_seg), acc)) {
+  /* Recursively collect secondary from a segment (for compound tile children). */
+  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
+    try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
     | Skel.Nonconvex_segment => acc
-    | Skel.Input_contains_secondary =>
-      /* Segment has embedded Secondary pieces, use direct collection */
-      collect_from_seg_direct(child_seg, acc)
     }
   /* Recursively collect secondary for all terms in the skeleton.
 
@@ -1732,10 +1677,13 @@ module SecondaryCollection = {
      - Pre: before only (after = operand's after)
      - Post: after only (before = operand's before)
 
-     This ensures each piece of secondary is collected exactly once. */
+     This ensures each piece of secondary is collected exactly once.
+
+     An owned boundary is at the node's own root, so there is no need to walk
+     down the skeleton for its range. */
   and collect_from_skel =
-      (seg: t, skel: Skel.t, acc: secondary_map): secondary_map => {
-    let (start_idx, end_idx) = Skel.range(skel);
+      (seg: pieces, skel: Skel.t, acc: secondary_map): secondary_map => {
+    let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
     let (collect_before_boundary, collect_after_boundary) =
@@ -1747,21 +1695,17 @@ module SecondaryCollection = {
       };
 
     let before =
-      collect_before_boundary ? collect_before(seg, start_idx) : [];
-    let after = collect_after_boundary ? collect_after(seg, end_idx) : [];
+      collect_before_boundary ? collect_before(seg, Aba.first_a(root)) : [];
+    let after =
+      collect_after_boundary ? collect_after(seg, Aba.last_a(root)) : [];
 
     /* Add secondary for the root pieces of this skeleton node */
-    let root = Skel.root(skel);
-    let root_indices = Aba.get_as(root);
     let acc =
-      switch (List.hd(root_indices)) {
-      | Some(first_idx) =>
-        switch (piece_id(seg, first_idx)) {
-        | Some(id) => Id.Map.set(acc, ~key=id, ~data=(before, after))
-        | None => acc
-        }
-      | None => acc
-      };
+      Id.Map.set(
+        acc,
+        ~key=Piece.id(seg[Aba.first_a(root)]),
+        ~data=(before, after),
+      );
 
     /* Process children segments of compound tiles.
        For tiles like Let, Fun, etc., the children are in separate segments
@@ -1771,22 +1715,23 @@ module SecondaryCollection = {
       List.fold_left(
         ~f=
           (acc, idx) =>
-            switch (List.nth(seg, idx)) {
-            | Some(Piece.Tile({ children, _ })) =>
+            switch (seg[idx]) {
+            | Tile({ children, _ }) =>
               List.fold_left(
                 ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
                 ~init=acc,
                 children,
               )
-            | Some(Piece.Projector({ syntax, _ })) =>
+            | Projector({ syntax, _ }) =>
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
               collect_from_seg(inner_seg, acc);
-            | _ => acc
+            | Grout(_)
+            | Secondary(_) => acc
             },
         ~init=acc,
-        root_indices,
+        Aba.get_as(root),
       );
 
     /* Process children of this skeleton node (operands between operators) */
@@ -1811,9 +1756,8 @@ module SecondaryCollection = {
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect = (seg: t): secondary_map =>
-    try(collect_from_skel(seg, skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment
-    | Skel.Input_contains_secondary => Id.Map.empty
+    try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
+    | Skel.Nonconvex_segment => Id.Map.empty
     };
 };
 
