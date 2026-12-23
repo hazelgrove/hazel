@@ -45,6 +45,15 @@ let add_suppression: (list(Language.Id.t), Zipper.t) => Zipper.t;
 let add_ids_from_multi_term:
   (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
   Zipper.t;
+/* The Auto Probe lines not there before join an automatic request that
+   waits. */
+let new_lines_join_request:
+  (
+    ~syntax: CachedSyntax.t,
+    ~before: Language.Id.Map.t(Refractors.entry),
+    Zipper.t
+  ) =>
+  Zipper.t;
 let add_multi:
   (
     Language.Id.t,

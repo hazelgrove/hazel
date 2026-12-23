@@ -432,8 +432,9 @@ module Live = {
     });
   };
 
-  let act = (action: Haz3lcore.Action.t, { queued, cell }) =>
+  let act = (~statics_mode=?, action: Haz3lcore.Action.t, { queued, cell }) =>
     calculate(
+      ~statics_mode?,
       ~is_edited=Haz3lcore.Action.is_edit(action),
       {
         queued,
@@ -1909,6 +1910,7 @@ let tests = (
           ("focus bar", focus_action(SetIndex(-1))),
           ("reset", focus_action(Reset)),
           ("Step into", Live.step_into(9, 0)),
+          ("pin", Live.pin_enclosing_call(0, 0)),
         ];
         List.iter(
           [("automatic", edited), ("explicit", shown_again)],
@@ -1963,34 +1965,42 @@ let tests = (
       },
     ),
     test_case(
-      "A pin ends an automatic request, and limits the user's",
+      "Under a pin an edit requests nothing, also when the pin is taken away",
+      `Quick,
+      () => {
+        let t =
+          Live.load(clamp)
+          |> Live.click(7, 0)
+          |> Live.click(0, 0)
+          |> Live.pin_enclosing_call(0, 0)
+          |> Live.retype(~row=4, ~from=7, ~until=8, "7");
+        check(bool, "none", true, Option.is_none(Live.request(t)));
+        let t = t |> Live.pin_enclosing_call(0, 0) |> Live.finish;
+        Live.shows(t, [(0, "150"), (4, "⊖")]);
+      },
+    ),
+    test_case(
+      "Lines that statics find after an edit ask for the focus only while its request waits",
       `Quick,
       () => {
         let before =
           Live.load(clamp) |> Live.click(7, 0) |> Live.click(0, 0);
-        let t =
-          before
-          |> Live.retype(~row=4, ~from=7, ~until=8, "7")
-          |> Live.pin_enclosing_call(0, 2);
-        check(bool, "none left", true, Option.is_none(Live.request(t)));
-        /* nor may one come back when the pin is taken away */
-        let t = t |> Live.pin_enclosing_call(0, 2) |> Live.finish;
-        Live.shows(t, [(0, "150"), (4, "⊖")]);
-        let toggle = Live.act(Probe(ToggleManual));
-        let shown_again = row =>
-          before
-          |> Live.caret_to(row, 7)
-          |> toggle
-          |> Live.finish
-          |> toggle
-          |> Live.pin_enclosing_call(0, 2);
-        let t = shown_again(4);
-        check(bool, "the user's stays", true, Option.is_some(Live.request(t)));
-        /* clamp(92) is pinned: it never reaches row 4, but row 5 */
+        /* row 4's 0 made 0 + 7, a new term; its statics are deferred */
+        let deferred = t =>
+          List.fold([" ", "+", " ", "7"], ~init=t, ~f=(t, c) =>
+            Live.act(~statics_mode=Defer, Insert(c), t)
+          );
+        let refresh = Live.calculate(~statics_mode=Force, ~is_edited=false);
+        let edited = () => before |> Live.caret_to(4, 8) |> deferred;
+        let t = edited() |> Live.caret_to(2, 8) |> refresh |> Live.finish;
+        Live.shows(t, [(0, "-45"), (4, "7")]);
+        /* a click before the refresh */
+        let clicked = edited() |> Live.click(0, 2);
+        let t = refresh(clicked);
+        check(bool, "no request", true, Option.is_none(Live.request(t)));
         let t = Live.finish(t);
-        check(bool, "and ends", true, Option.is_none(Live.request(t)));
-        Live.same_focus("unmet", shown_again(4), t);
-        Live.shows(Live.finish(shown_again(5)), [(0, "92"), (5, "92")]);
+        Live.same_focus("the click's focus", clicked, t);
+        Live.shows(t, [(0, "92"), (4, "⊖")]);
       },
     ),
     /* With the worker, the edit's result stays pending (with the old

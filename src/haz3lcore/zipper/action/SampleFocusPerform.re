@@ -25,9 +25,9 @@ let clear_pending_probe_cursor = (z: Zipper.t): Zipper.t =>
     }
   );
 
-/* Every move of the focus by hand goes through this: it ends a request that
- * still waits, which would later move the focus away from where the user has
- * just put it. */
+/* Every move of the focus by hand goes through this (and a pin does the same):
+ * it ends a request that still waits, which would later move the focus away
+ * from where the user has just put it. */
 let move_by_hand = (z: Zipper.t, f): Zipper.t =>
   update(z, f) |> clear_pending_probe_cursor;
 
@@ -117,21 +117,15 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
-/* Under a pin nothing moves the focus by itself, so pinning ends an automatic
- * request. */
 let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
-  switch (z.refractors.sample_focus.pinned_stack) {
-  | Some(existing) when CallStack.equal(call_stack, existing) =>
-    update_pinned_call(z, _ => None)
-  | Some(_)
-  | None =>
-    let z = update_pinned_call(z, _ => Some(call_stack));
-    switch (z.refractors.pending_probe_cursor) {
-    | Some({ kind: Fill_gap, _ }) => clear_pending_probe_cursor(z)
-    | Some({ kind: Explicit, _ })
-    | None => z
-    };
-  };
+  update_pinned_call(z, existing =>
+    switch (existing) {
+    | Some(existing) when CallStack.equal(call_stack, existing) => None
+    | Some(_)
+    | None => Some(call_stack)
+    }
+  )
+  |> clear_pending_probe_cursor;
 
 let reset = (z: Zipper.t): Zipper.t =>
   move_by_hand(z, _ => Language.Sample.Focus.init);

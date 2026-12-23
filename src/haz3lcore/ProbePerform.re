@@ -373,13 +373,36 @@ let add_ids_from_multi_term =
     } else {
       Zipper.update_ephemerals(_ => new_ephemeral_map, z);
     };
-  let new_ids = List.filter(~f=id => !Id.Map.mem(old_ephemerals, id), ids);
-  switch (new_ids) {
-  | [] => z
-  | [_, ..._] =>
-    set_pending_probe(~kind=Fill_gap, request_order(~syntax, z, new_ids), z)
-  };
+  z;
 };
+
+/* The Auto Probe lines that were not there before join an automatic request
+ * that waits. Without one they ask for nothing: statics find an edit's lines
+ * some time after it, and by then the user may have ended its request. */
+let new_lines_join_request =
+    (
+      ~syntax: CachedSyntax.t,
+      ~before: Id.Map.t(Refractors.entry),
+      z: Zipper.t,
+    )
+    : Zipper.t =>
+  switch (z.refractors.pending_probe_cursor) {
+  | Some({ kind: Fill_gap, _ }) =>
+    let new_ids =
+      Id.Map.keys(z.refractors.multis.ephemerals)
+      |> List.filter(~f=id => !Id.Map.mem(before, id));
+    switch (new_ids) {
+    | [] => z
+    | [_, ..._] =>
+      set_pending_probe(
+        ~kind=Fill_gap,
+        request_order(~syntax, z, new_ids),
+        z,
+      )
+    };
+  | Some({ kind: Explicit, _ })
+  | None => z
+  };
 
 /* ~kind=Fill_gap makes the pending cursor request automatic (the
  * autoprobe re-anchoring); explicit probe toggles leave it Explicit. */

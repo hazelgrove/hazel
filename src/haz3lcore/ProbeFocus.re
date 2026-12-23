@@ -28,19 +28,25 @@
  *   ------------+------------------------------+--------------------------
  *   set by      | an edit, for Auto Probe's    | adding or focusing a
  *               | line at the caret; Auto      | probe, showing a hidden
- *               | Probe, for the lines it      | one again
- *               | adds; a focus that ended,    |
- *               | for the caret's line         |
+ *               | Probe, when it is turned on  | one again
+ *               | or follows the caret, for    |
+ *               | its lines; a focus that      |
+ *               | ended, for the caret's line  |
  *   asks for    | its lines in order, chosen when it is set, the caret's
  *               | first. Moving the caret later changes nothing.
+ *               | Lines that statics find      |
+ *               | later, after an edit, join   |
+ *               | it if it still waits, and    |
+ *               | else ask for nothing.        |
  *   met by      | a finished run: its first    | any run, finished or
  *               | line with samples takes the  | stopped: its first line
  *               | focus if it is a gap (⊖), or | with samples takes the
  *               | if there is no focus         | focus
  *   ends unmet  | with the first finished run that had all its probes; when
- *               | none of them is left; when the user moves the focus by hand
- *   a pin       | ends it, and none is set     | limits it to the samples
- *               |                              | that the pin shows
+ *               | the user moves the focus or pins by hand;
+ *               |                              | when no probe of it is left
+ *   under a pin | none is set                  | only the samples that the
+ *               |                              | pin shows count
  *   a later one | joins it: an edit's line     | is dropped if automatic,
  *               | first, other lines last. The | and else replaces it
  *               | user's replaces it           |
@@ -169,9 +175,9 @@ let resolve_pending_probe_cursor =
     };
   switch (z.refractors.pending_probe_cursor) {
   | None => z
-  /* none of its lines is left; it must not wait on, since each pass
-     calculates twice while one does */
-  | Some({ ids, _ })
+  /* none of its probes is left. (An automatic one may still get the lines
+     that statics find.) */
+  | Some({ ids, kind: Explicit })
       when !List.exists(~f=id => ProbePerform.has_probe(id, z), ids) =>
     clear(z)
   | Some(_) when !request_due(~run, z) => z
@@ -216,25 +222,34 @@ let request_caret_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
   | None => z
   };
 
-/* An edit's request, for the line edited: Auto Probe's line at the caret. It
- * may not be there yet, while statics are deferred; then a later pass finds
- * it. */
+/* An edit's request, for the line edited: Auto Probe's line at the caret. While
+ * statics are deferred it may not be there yet; the request then waits with no
+ * line, for those that the refresh finds. */
 let request_edited_line = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t =>
-  switch (
-    z.refractors.line_edited
-      ? ProbePerform.caret_nearest_ephemeral(~syntax, z) : None
-  ) {
-  | Some(id) =>
-    z
-    |> ProbePerform.set_pending_probe(~kind=Fill_gap, ~first=true, [id])
-    |> Zipper.update_refractors(_, r =>
-         {
-           ...r,
-           line_edited: false,
-         }
-       )
-  | None => z
-  };
+  z.refractors.line_edited
+    ? z
+      |> ProbePerform.set_pending_probe(
+           ~kind=Fill_gap,
+           ~first=true,
+           Option.to_list(ProbePerform.caret_nearest_ephemeral(~syntax, z)),
+         )
+      |> Zipper.update_refractors(_, r =>
+           {
+             ...r,
+             line_edited: false,
+           }
+         )
+    : z;
+
+let update_auto_lines =
+    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+  z
+  |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+  |> request_edited_line(~syntax)
+  |> ProbePerform.new_lines_join_request(
+       ~syntax,
+       ~before=z.refractors.multis.ephemerals,
+     );
 
 /* How many of the outermost frames these stacks have in common, and whether
  * those are all of the sample's. */
@@ -402,8 +417,7 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.remove_colliding_probes(~syntax)
-  |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
-  |> request_edited_line(~syntax)
+  |> update_auto_lines(~syntax, ~info_map)
   |> resolve_pending_focus(~dynamics)
   |> settle(~run, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor;

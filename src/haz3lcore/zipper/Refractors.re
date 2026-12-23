@@ -88,9 +88,8 @@ type t = {
   autoprobe_target: list(Id.t),
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
-     for the line it edited: which line that is, only the next pass can say,
-     from the program after the edit (ProbeFocus.request_edited_line). Kept in
-     the state, and set by the action, because undo and redo, which restore a
+     for the line it edited: the next pass, which has the program after the
+     edit, does that (ProbeFocus.request_edited_line). Kept in the state, and set by the action, because undo and redo, which restore a
      state, are no edits. */
   [@sexp.bool]
   line_edited: bool,

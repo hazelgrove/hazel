@@ -204,17 +204,18 @@ let update_autoprobe =
   /* drill=false so the anchor itself is multi-probed (expanded by row), not drilled into subterms. */
   let (current_anchors, add_new) =
     switch (mode) {
-    | Off => ([], (z => z))
+    | Off => ([], ((~set_pending_cursor as _, z) => z))
     | All =>
       switch (program_root_id(syntax)) {
-      | None => ([], (z => z))
+      | None => ([], ((~set_pending_cursor as _, z) => z))
       | Some(root_id) => (
           [root_id],
           (
-            z =>
+            (~set_pending_cursor, z) =>
               ProbePerform.add_multi(
                 root_id,
                 ~drill=false,
+                ~set_pending_cursor,
                 ~kind=Fill_gap,
                 ~syntax,
                 ~info_map,
@@ -232,7 +233,7 @@ let update_autoprobe =
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (only into a ⊖: re-anchoring is automatic); the param anchors are added without it, keeping focus on the body's first sample. */
-      let add = z =>
+      let add = (~set_pending_cursor, z) =>
         switch (current_def) {
         | None => z
         | Some(def_id) =>
@@ -240,6 +241,7 @@ let update_autoprobe =
             ProbePerform.add_multi(
               def_id,
               ~drill=false,
+              ~set_pending_cursor,
               ~kind=Fill_gap,
               ~syntax,
               ~info_map,
@@ -259,6 +261,22 @@ let update_autoprobe =
       (anchors, add);
     };
   let prev_anchors = z.refractors.autoprobe_target;
+  let before = z.refractors.multis.ephemerals;
+  /* An edit changed the anchor of the same code, rather than the caret or the
+     mode choosing other code: the old anchor is gone, or lies in the new one.
+     This can be long after the edit, when statics are refreshed, so its lines
+     only join the edit's request (new_lines_join_request). */
+  let same_code =
+    switch (prev_anchors, current_anchors) {
+    | ([prev, ..._], [current, ..._]) =>
+      switch (Statics.Map.lookup(prev, info_map)) {
+      | None => true
+      | Some(info) =>
+        List.mem(Info.ancestors_of(info), current, ~equal=Id.equal)
+      }
+    | ([], _)
+    | (_, []) => false
+    };
   /* Anchors can be removed from multis.ids while autoprobe_target still lists
      them (RemoveAll, or Cmd+E on a term that is an anchor); without this check
      the same-anchors short-circuit would be a permanent no-op. Self-heal. */
@@ -289,7 +307,9 @@ let update_autoprobe =
     /* Regenerate ephemerals: rm_multi(~drill=false) drops only the anchor id, not its expanded ephemerals; without this they'd persist a frame when transitioning to no-def. */
     let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
 
-    let z = add_new(z);
+    let z =
+      add_new(~set_pending_cursor=!same_code, z)
+      |> ProbePerform.new_lines_join_request(~syntax, ~before);
     Zipper.update_refractors(z, r =>
       {
         ...r,
