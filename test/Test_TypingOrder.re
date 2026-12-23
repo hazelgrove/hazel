@@ -1430,6 +1430,9 @@ let edits_out_of_order = [
   /* A form around the caret gets its end when another loses its own. */
   ("let 1 typfun a in = t -> a", Type(15, "let ")),
   ("let 1 typfun a in = t -> a", Cut(15, 17)),
+  /* 2888/F36: a delimiter that is wrapped, and the form it was of. */
+  ("let x = 1 in f(2)", Wrap(6, 7, "(")),
+  ("if a then 1 else f(2)", Wrap(5, 9, "(")),
   /* 2888/F37: a part of a delimiter, deleted or typed over. */
   ("let 1 typfun a in = t -> a", Cut(15, 16)),
   ("let 1 typfun ab in = t -> a", Cut(14, 17)),

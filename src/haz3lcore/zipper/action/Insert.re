@@ -529,13 +529,13 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
-  let (left_sibs, right_sibs) = z.relatives.siblings;
-  /* Taking the selection out takes forms and tokens apart */
-  let (left_sibs, right_sibs) =
-    (left_sibs @ left_rem, right_rem @ right_sibs)
-    |> Siblings.reassemble(
-         ~since=Edited(Siblings.zip(z.relatives.siblings)),
-       );
+  /* Taking the selection out takes forms and tokens apart, and lets others
+   * come together around it: the `let` and `in` that had the `=` between. */
+  let outside =
+    z.relatives
+    |> Relatives.prepend(Left, left_rem)
+    |> Relatives.prepend(Right, right_rem)
+    |> Relatives.reassemble(~edit=Zipper.edited(z, ~root));
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   let ancestor: Ancestor.t = {
@@ -546,12 +546,16 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     children: ([], []),
   };
   /* Re-ID incomplete shards in the content whose counterparts remain
-   * in the outer siblings. Wrapping places these at different nesting
+   * outside, beside or around it. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
    * terms, leading to infinite recursion in the elaborator. */
   let outer_ids =
-    Segment.incomplete_tiles(left_sibs @ right_sibs)
-    |> List.map(~f=(t: Tile.t) => t.id);
+    (
+      Siblings.zip(outside.siblings)
+      |> Segment.incomplete_tiles
+      |> List.map(~f=(t: Tile.t) => t.id)
+    )
+    @ List.map(outside.ancestors, ~f=((a, _)) => a.id);
   let content =
     List.map(
       ~f=
@@ -572,7 +576,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * now follows the new form: the `- 2` of `1 + - 2` is no longer negated
    * once the `+` is wrapped. */
   let was = {
-    ...z.relatives,
+    ...outside,
     siblings: ([], []),
   };
   let z = {
@@ -581,17 +585,23 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     selection: Selection.empty,
     relatives: {
       siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
+      ancestors: [(ancestor, outside.siblings), ...outside.ancestors],
     },
   };
   let z =
     {
       ...z,
-      relatives: Relatives.settle(~was, ~root, Right, z.relatives),
+      relatives:
+        Relatives.reassemble(
+          ~edit=
+            Edited({
+              was,
+              root,
+            }),
+          z.relatives,
+        ),
     }
+    |> remold_regrout(Right, ~root)
     |> Reassociate.go(~root);
   let right = snd(z.relatives.siblings);
   {
