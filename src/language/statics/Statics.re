@@ -1975,34 +1975,51 @@ and uexp_to_info_map =
           m,
         );
       let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
+      let unknown = Unknown(Internal) |> Typ.temp;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
       /* `e@<T1, T2>` (a `TypTuple`) instantiates every binder of a
          multi-binder `poly a, b -> …` at once. On an arity mismatch the
          result is unknown, so the body's binders don't leak out. */
-      let (elab_syn_ty, marks) =
+      let (elab_term, elab_syn_ty, marks) =
         switch (option_name) {
-        | None => (ty_body, []) /* invalid name matches with no free type variables. */
+        | None => (elab_term, ty_body, []) /* invalid name matches with no free type variables. */
         /* It takes any arguments, and names none in its body. */
-        | Some(name) when TPat.binds_any_number(name) => (ty_body, [])
+        | Some(name) when TPat.binds_any_number(name) => (
+            elab_term,
+            ty_body,
+            [],
+          )
         | Some(name) =>
           let binders = TPat.binders_of(name);
           let args = TypDeferral.slots(arg_ty);
-          let (n_expected, n_actual) = (
+          let (expected, actual) = (
             List.length(binders),
             List.length(args),
           );
-          n_expected == n_actual
-            ? (Typ.subst_many(args, binders, ty_body), [])
-            : (
-              Unknown(Internal) |> Typ.temp,
+          if (expected == actual) {
+            (elab_term, Typ.subst_many(args, binders, ty_body), []);
+          } else {
+            /* Evaluation goes on with `?` for each binder (DHExp.type_args), and
+               the type that gives is cast to `?`, so that the mark is the only
+               one. */
+            let ty =
+              Typ.subst_many(
+                List.map(binders, ~f=_ => unknown),
+                binders,
+                ty_body,
+              );
+            (
+              cast_unless_equal(ctx, elab_term, ty, unknown),
+              unknown,
               [
                 Mark.TypFunApplyArityMismatch({
-                  expected: n_expected,
-                  actual: n_actual,
+                  expected,
+                  actual,
                 }),
               ],
             );
+          };
         };
       add(
         ~elab_term,
