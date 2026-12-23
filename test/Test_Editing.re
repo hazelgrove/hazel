@@ -7758,6 +7758,37 @@ let projector_has_hidden_error =
              ~sep=",",
              List.map(~f=Language.Mark.show, Language.Info.marks_of(ci)),
            )
+        ++ " self_measured="
+        ++ Bool.to_string(
+             Option.is_some(Measured.find_opt_by_id(id, measured)),
+           )
+        ++ " ancestors="
+        ++ String.concat(
+             ~sep=";",
+             List.map(
+               Language.Statics.Map.ancestors_of(id, statics.info_map),
+               ~f=a =>
+               Id.show(a)
+               ++ (
+                 Option.is_some(Measured.find_opt_by_id(a, measured))
+                   ? "(m)" : ""
+               )
+               ++ (
+                 switch (Language.Statics.Map.lookup(a, statics.info_map)) {
+                 | Some(ai) =>
+                   ":" ++ Haz3lcore.ErrorPrint.term_string_of(ai)
+                 | None => ":?"
+                 }
+               )
+             ),
+           )
+        ++ " splices="
+        ++ String.concat(
+             ~sep=";",
+             List.map(splices_of(z), ~f=(sp: Base.splice) =>
+               Id.show(sp.id)
+             ),
+           )
     | None => last_chrome_flags := last_chrome_flags^ ++ " FLAG none"
     }
   );

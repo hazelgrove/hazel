@@ -509,11 +509,14 @@ let full_view_tests = (
           int,
           "member lines:\n" ++ laid,
           8,
-          List.count(String.split(laid, ~on='\n'), ~f=l => {
-            let t = StringUtil.trim_leading(l);
-            String.is_prefix(t, ~prefix="type ")
-            || String.is_prefix(t, ~prefix="let ");
-          }),
+          List.count(
+            String.split(laid, ~on='\n'),
+            ~f=l => {
+              let t = StringUtil.trim_leading(l);
+              String.is_prefix(t, ~prefix="type ")
+              || String.is_prefix(t, ~prefix="let ");
+            },
+          ),
         );
       },
     ),

@@ -100,20 +100,64 @@ let ctr_pat_missing_arg = () => {
     );
   /* TEMPORARY diagnostics: every error id's marks. */
   let dbg = {
-    let statics =
-      statics_of_editor(
-        editor_of_src(
-          "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
-        ),
+    let editor =
+      editor_of_src(
+        "type T = +A + B(Int) in case (A : T) | B => 1 | _ => 2 end",
       );
+    let statics = statics_of_editor(editor);
+    let measured = editor.syntax.main_splice.measured;
     statics.error_ids
     |> List.map(~f=id =>
          switch (Language.Statics.Map.lookup(id, statics.info_map)) {
          | Some(ci) =>
+           let shown =
+             Haz3lcore.ErrorSites.located(
+               ~info_map=statics.info_map,
+               ~measured,
+               id,
+             );
            String.concat(
              ~sep=",",
              List.map(~f=Language.Mark.show, Language.Info.marks_of(ci)),
            )
+           ++ " shown="
+           ++ (
+             switch (shown) {
+             | Some(s) =>
+               Util.Id.show(s)
+               ++ " in_editor="
+               ++ Bool.to_string(
+                    Option.is_some(
+                      Haz3lcore.TermData.root_piece(
+                        s,
+                        editor.syntax.term_data,
+                      ),
+                    ),
+                  )
+             | None => "none"
+             }
+           )
+           ++ " ancestors="
+           ++ String.concat(
+                ~sep=";",
+                List.map(
+                  ~f=
+                    a =>
+                      Util.Id.show(a)
+                      ++ (
+                        switch (Language.Statics.Map.lookup(a, statics.info_map)) {
+                        | Some(ai) =>
+                          phys_equal(
+                            Language.Info.marks_of(ai),
+                            Language.Info.marks_of(ci),
+                          )
+                            ? "=" : ""
+                        | None => "?"
+                        }
+                      ),
+                  Language.Statics.Map.ancestors_of(id, statics.info_map),
+                ),
+              );
          | None => "none"
          }
        )

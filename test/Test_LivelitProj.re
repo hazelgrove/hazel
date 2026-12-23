@@ -404,8 +404,19 @@ let tests = (
       "moving a slider under several layers keeps them",
       `Quick,
       () => {
+        /* The builtin slider is gone on this branch: the slider is a user
+           livelit, defined here as the playground's is. */
         let (p, info) =
-          info_of_first_projector("^^livelit((( ^slider(50) )))");
+          info_of_first_projector(
+            "let ^slider = {type Model = Int; type Action = Int; "
+            ++ "type Expansion = Int; let init = Pure(0); "
+            ++ "let update = fun _m : Model -> fun a : Action -> Pure(a); "
+            ++ "let view = fun m : Model -> Pure(Html.input([Attr.type_(\"range\"), "
+            ++ "Attr.value(string_of_int(m)), "
+            ++ "Attr.on_input(fun s -> int_of_string(s))])); "
+            ++ "let expand = Functional(fun m : Model -> m)} in "
+            ++ "^^livelit((( ^slider(50) )))",
+          );
         let sent = ref(None);
         let view = view_of(~on_syntax=s => sent := Some(s), info, p);
         Virtual_dom_test_helpers.Node_helpers.(
