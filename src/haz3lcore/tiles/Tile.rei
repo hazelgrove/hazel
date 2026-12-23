@@ -34,6 +34,9 @@ let nibs: t => (Nib.t, Nib.t);
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let has_concave_left_nib: t => bool;
 let to_piece: tile => piece;
+/* the tile with its children mapped; the same tile when every child comes
+   back as the same object */
+let map_children: (segment => segment, t) => t;
 let sorted_children: t => list((Sort.t, segment));
 let contained_children: t => list((t, Base.segment, t));
 let shard_of: (t, int) => t;
