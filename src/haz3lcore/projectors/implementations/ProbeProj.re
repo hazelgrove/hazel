@@ -232,8 +232,6 @@ type probe_ctx = {
   /* per-probe auto (canvas wells): embed regardless of size — the
      global default only auto-embeds content that fits inline_rows_cap */
   auto_unbounded: bool,
-  /* the parent editor's caret is on this probe's term */
-  indicated: bool,
   /* the parent editor is the selected one (ProjectorBase.View.status) */
   editor_active: bool,
   p_info: info,
@@ -1614,13 +1612,15 @@ let nav_bar_view = (ctx: probe_ctx, ~num_total, ~show_arrows: bool) => {
       "g",
       ~attrs=[
         Attr.classes(["drawer-mode-toggle"]),
-        Attr.on_pointerdown_js_of_ocaml(_ => {
-          /* Toggling moves the focusable .live-offside between DOM slots,
-           * which drops focus; schedule a restore via after_display. An
-           * open drawer keeps its chevron when the probe isn't indicated;
-           * closing it from there leaves focus with what has it: the
-           * editor, another probe, a text field. */
-          if (ctx.indicated || FocusEffect.has_focus(ctx.id)) {
+        Attr.on_pointerdown_js_of_ocaml(evt => {
+          /* Focus stays with what has it: the editor (even with its caret on
+           * this probe), another probe, a text field, or this probe. This
+           * one's focusable .live-offside moves between DOM slots, which
+           * drops focus, so it is found again after the render. */
+          let has_focus =
+            Js.Opt.to_option(evt##.target)
+            |> Option.exists(~f=FocusEffect.in_same_projector);
+          if (has_focus) {
             FocusEffect.schedule(ctx.id);
           } else {
             FocusEffect.schedule_stay();
@@ -1740,7 +1740,7 @@ let key_handler =
   /* expect_blur stops the focus keeper re-grabbing the probe; blur drops focus; schedule_editor restores it to .code-editor after render. */
   let blur_to_editor = () => {
     FocusEffect.expect_blur();
-    JsUtil.get_elem_by_id(Id.cls(id))##blur;
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
     FocusEffect.schedule_editor();
   };
   switch (key.key) {
@@ -1803,9 +1803,7 @@ let key_handler =
   | D("ArrowDown") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
-      switch (
-        JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Down)
-      ) {
+      switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Down)) {
       | Some(target_id) => parent(FocusById(target_id))
       | None => Ignore
       };
@@ -1813,7 +1811,7 @@ let key_handler =
   | D("ArrowUp") =>
     let skip = Settings.skip_unaligned_nav;
     let effect =
-      switch (JsUtil.navigate_probes(~skip_unaligned=skip, Id.cls(id), `Up)) {
+      switch (JsUtil.navigate_probes(~skip_unaligned=skip, `Up)) {
       | Some(target_id) => parent(FocusById(target_id))
       | None => Ignore
       };
@@ -1902,7 +1900,6 @@ let prepare_offside =
       ~settings: settings,
       ~sort: Sort.t,
       ~model: probe_model,
-      ~indicated: bool,
       ~editor_active: bool,
     )
     : option(offside_data) =>
@@ -1942,7 +1939,6 @@ let prepare_offside =
       auto_rich_on:
         (model.auto_rich || settings.auto_rich_default) && !model.rich_off,
       auto_unbounded: model.auto_rich,
-      indicated,
       editor_active,
       p_info: info,
     };
@@ -2403,16 +2399,7 @@ module M: Projector = {
 
   let focusable =
     Focusable.{
-      pointer:
-        Some(
-          id =>
-            /* A stale Focus idx may resolve to a probe with no DOM; a missed
-               focus beats a crash. */
-            switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
-            | Some(elem) => elem##focus
-            | None => ()
-            },
-        ),
+      pointer: Some(FocusEffect.schedule),
       keyboard: None,
     };
 
@@ -2521,7 +2508,6 @@ module M: Projector = {
         ~settings,
         ~sort,
         ~model,
-        ~indicated=status.indication != None,
         ~editor_active=status.editor_active,
       );
     let drawer = model.drawer_mode;

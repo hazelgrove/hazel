@@ -77,8 +77,6 @@ type probe_ctx = {
   rich_model: option(RichProbe.packed_model),
   auto_rich_on: bool,
   auto_unbounded: bool,
-  /* the parent editor's caret is on this probe's term */
-  indicated: bool,
   editor_active: bool,
   p_info: ProjectorBase.info,
 };

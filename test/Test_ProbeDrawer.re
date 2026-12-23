@@ -110,7 +110,9 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
-let view = (~parent=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
+let view =
+    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
     info,
@@ -123,7 +125,7 @@ let view = (~parent=_ => Ui_effect.Ignore, info, model): ProjectorBase.View.t =>
       kind: Probe,
       sort: Exp,
       editor_active: true,
-      indication: None,
+      indication,
       selected: false,
       error: false,
       warning: false,
@@ -306,30 +308,36 @@ let tests = (
       },
     ),
     test_case(
-      "closing another probe's drawer leaves focus where it was",
+      "the chevron leaves focus where it was",
       `Quick,
       () => {
         /* A page whose focus is in the element of this id; pressing the
-           chevron of the probe, whose caret is elsewhere, then rendering,
+           probe's chevron, with the caret on the probe or not, then rendering,
            which may drop focus. */
         let info = probe([table(2)]);
-        let focus_after = (~dropped, focused: string): string => {
+        let focus_after = (~indication, ~dropped, focused: string): string => {
           open Js_of_ocaml;
           let page =
             Js.Unsafe.fun_call(
               Js.Unsafe.eval_string(
-                {|(focused => {
+                {|((focused, probe) => {
                   const page = {};
                   const el = id => ({id, isConnected: true,
-                    closest: s => s === "#" + id ? {} : null,
                     focus() { page.active = this; }});
                   const all = {};
-                  page.get = id => all[id] ??= el(id);
-                  page.active = page.get(focused);
+                  const get = id => all[id] ??= el(id);
+                  /* the probe's element, in the selected cell */
+                  page.query = s =>
+                    s === `.code-editor.selected [id='${probe}']` ? get(probe) : null;
+                  page.chevron = {closest: () => ({contains: e => e.id === probe})};
+                  page.active = get(focused);
                   return page;
                 })|},
               ),
-              [|Js.Unsafe.inject(Js.string(focused))|],
+              [|
+                Js.Unsafe.inject(Js.string(focused)),
+                Js.Unsafe.inject(Js.string(Id.cls(info.id))),
+              |],
             );
           let active = () => Js.Unsafe.get(page, "active");
           let show_focus = f =>
@@ -337,13 +345,13 @@ let tests = (
               FakePage.document(),
               [
                 ("activeElement", active()),
-                ("getElementById", Js.Unsafe.get(page, "get")),
+                ("querySelector", Js.Unsafe.get(page, "query")),
               ],
               f,
             );
           show_focus(() => {
             let chevron =
-              view(info, model_of("table")).offside
+              view(~indication, info, model_of("table")).offside
               |> Option.value_exn
               |> H.unsafe_convert_exn
               |> H.select_first_exn(~selector=".drawer-mode-toggle");
@@ -354,6 +362,7 @@ let tests = (
                 ~extra_fields=[
                   ("preventDefault", nothing),
                   ("stopPropagation", nothing),
+                  ("target", Js.Unsafe.get(page, "chevron")),
                 ],
               );
             press(~event_name="onmousedown");
@@ -366,27 +375,86 @@ let tests = (
           Js.to_string(Js.Unsafe.get(active(), "id"));
         };
         List.iter(
-          [
-            "active-code-editor",
-            "another-probe",
-            "text-field",
-            Id.cls(info.id),
-          ],
-          ~f=focused => {
+          List.cartesian_product(
+            [
+              "active-code-editor",
+              "another-probe",
+              "text-field",
+              Id.cls(info.id),
+            ],
+            [None, Some(Util.Direction.Left)],
+          ),
+          ~f=((focused, indication)) => {
+            let msg =
+              focused
+              ++ (Option.is_some(indication) ? ", caret on the probe" : "");
             check(
               string,
+              msg,
               focused,
-              focused,
-              focus_after(~dropped=false, focused),
+              focus_after(~indication, ~dropped=false, focused),
             );
             check(
               string,
-              focused ++ ", moved by the render",
+              msg ++ ", moved by the render",
               focused,
-              focus_after(~dropped=true, focused),
+              focus_after(~indication, ~dropped=true, focused),
             );
           },
         );
+      },
+    ),
+    test_case(
+      "a click focuses a probe in the cell it selects, not its double",
+      `Quick,
+      () => {
+        /* Exercises draw the same probe in two cells. A click runs before the
+           cell it selects is drawn so: only the next render can tell. */
+        open Js_of_ocaml;
+        let id = Id.mk_str("drawn twice");
+        let focused = ref("nothing");
+        let probe_in = (cell: string) =>
+          Js.some(
+            Js.Unsafe.obj([|
+              (
+                "focus",
+                Js.Unsafe.inject(Js.wrap_callback(() => focused := cell)),
+              ),
+            |]),
+          );
+        let when_selected = (cell: string, f) =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              (
+                "getElementById",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(_ => probe_in("first cell")),
+                ),
+              ),
+              (
+                "querySelector",
+                Js.Unsafe.inject(
+                  Js.wrap_callback(selector =>
+                    String.is_substring(
+                      Js.to_string(selector),
+                      ~substring=".code-editor.selected",
+                    )
+                      ? probe_in(cell) : probe_in("first cell")
+                  ),
+                ),
+              ),
+            ],
+            f,
+          );
+        when_selected("cell before", () =>
+          (ProbeProj.M.focusable.pointer |> Option.value_exn)(id)
+        );
+        check(string, "not yet", "nothing", focused^);
+        when_selected("cell clicked", () =>
+          ignore(FocusEffect.execute(): bool)
+        );
+        check(string, "after the render", "cell clicked", focused^);
       },
     ),
     test_case(
