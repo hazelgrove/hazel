@@ -17,6 +17,32 @@ let prints_same: (Language.Exp.t, Language.Exp.t) => bool;
    Copies nothing. */
 let fingerprint: Language.Exp.t => int;
 
+/* What an item is in: a list, a tuple (labeled or not), or the arguments of a
+   constructor or builtin function with this name. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type kind =
+  | List
+  | Tuple
+  | Ctor(string);
+/* The item with this label, or without one, in a group: the `nth` of those
+   with the same, from 0. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type step = {
+  through: kind,
+  name: option(string),
+  nth: int,
+};
+/* A part of a value: the steps to it from the top, each naming the group it
+   goes through and the item's label, or its number if it has none, and then
+   what the part itself is (None: a leaf). So the samples of a probe share a
+   fold only where their values agree all the way down to it, whatever the
+   order of their fields and the length of their lists. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type path = {
+  steps: list(step),
+  part: option(kind),
+};
+
 let ellipsis: string;
 /* The `…+N` standing for N hidden items. */
 let count_note: int => string;
@@ -30,14 +56,14 @@ type body =
   /* a leaf, or a group shown whole */
   | Text(Lazy.t(string))
   /* a folded group, or a leaf too wide for its line */
-  | Summary(string, Lazy.t(string))
+  | Summary(path, Lazy.t(string))
   /* an opened wide leaf, pretty-printed with its suffix: path, segment,
      rows */
-  | Pretty(string, Segment.t, int)
+  | Pretty(path, Segment.t, int)
   /* the first lines of an opened leaf at path, in a preview */
-  | Cut(string, list(string))
+  | Cut(path, list(string))
   /* hidden items of the sequence at path; clicking shows `next` items */
-  | More(string, int, int);
+  | More(path, int, int);
 
 type out =
   /* label, body, suffix */
@@ -46,8 +72,7 @@ type out =
   /* short items packed across rows */
   | Packed(list(list(packed)))
 and block = {
-  /* the group's path into the value: "0.3" is item 3 of item 0 */
-  key: string,
+  key: path,
   label: option(string),
   opener: string,
   kids: list(out),
@@ -57,7 +82,7 @@ and block = {
 }
 and packed =
   | Item(string)
-  | PackedMore(string, int, int);
+  | PackedMore(path, int, int);
 
 /* The height of a layout. */
 let rows: out => int;
@@ -75,7 +100,7 @@ let preview: (ProjectorBase.utility, out, ~max_rows: int) => drawn;
 let drawn_rows: drawn => int;
 
 /* Whether an opened leaf at this path folds back: all but the root. */
-let can_fold_leaf: string => bool;
+let can_fold_leaf: path => bool;
 
 /* The narrowest drawer. */
 let min_width: int;
@@ -86,8 +111,8 @@ let chunk: (ProjectorBase.utility, node, ~line_w: int) => int;
 /* What the user set, by path: groups opened (true) or folded (false), and
    how many items a sequence shows. */
 type folds = {
-  opened: list((string, bool)),
-  shown: list((string, int)),
+  opened: list((path, bool)),
+  shown: list((path, int)),
 };
 let no_folds: folds;
 

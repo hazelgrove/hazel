@@ -25,16 +25,21 @@ let closest = (el: Js.t(Dom_html.element), sel: string) =>
     ),
   );
 
+/* Encoded, as it is also put in quotes in a selector and a label can have any
+   character. */
+let path_attr = (key: path): string =>
+  sexp_of_path(key) |> Sexplib.Sexp.to_string_mach |> Util.StringUtil.compress;
+
 /* Once an open has re-rendered, scroll the drawer so the opened group
    shows, without scrolling its head out of view. */
-let reveal_later = (head: Js.t(Dom_html.element), key: string): unit =>
+let reveal_later = (head: Js.t(Dom_html.element), key: path): unit =>
   switch (closest(head, ".value"), closest(head, ".below-wrapper")) {
   | (Some(chip), Some(wrapper)) =>
     let reveal = () =>
       switch (
         Js.Opt.to_option(
           chip##querySelector(
-            Js.string(sprintf("[data-fold=\"%s\"]", key)),
+            Js.string(sprintf("[data-fold=\"%s\"]", path_attr(key))),
           ),
         )
       ) {
@@ -67,13 +72,15 @@ let tok = (s: string): Node.t =>
 /* A re-render replaces the head acted on. Hands focus to its successor: for
    a group, the head that undoes the change; for a count, the next count, or
    the head of its group once every item shows. */
-let refocus = (head: Js.t(Dom_html.element), ~kind: string, key: string) =>
+let refocus = (head: Js.t(Dom_html.element), ~kind: string, key: path) =>
   Option.iter(closest(head, ".value"), ~f=chip =>
     FocusEffect.schedule_found(() => {
       let find = sel =>
         Js.Opt.to_option(
           chip##querySelector(
-            Js.string(sprintf("%s[data-fold-head=\"%s\"]", sel, key)),
+            Js.string(
+              sprintf("%s[data-fold-head=\"%s\"]", sel, path_attr(key)),
+            ),
           ),
         );
       let group = () => find(".fold-head:not(.more)");
@@ -93,7 +100,7 @@ let focus_probe = (head: Js.t(Dom_html.element)): unit =>
 /* What the keyboard needs of a head: the path it acts on, whether it is a
    Tab stop, and whether its group is open (a count has no such state). */
 type stop = {
-  key: string,
+  key: path,
   tabbable: bool,
   expanded: option(bool),
   on_key: unit => Effect.t(unit),
@@ -101,7 +108,7 @@ type stop = {
 
 let stop_attrs = ({ key, tabbable, expanded, _ }: stop): list(Attr.t) =>
   [
-    Attr.create("data-fold-head", key),
+    Attr.create("data-fold-head", path_attr(key)),
     Attr.create("role", "button"),
     Attr.tabindex(tabbable ? 0 : (-1)),
   ]
@@ -188,8 +195,8 @@ let rec view =
         (
           ~tabbable: bool,
           ~on_key: unit => Effect.t(unit),
-          ~on_fold: (string, bool) => Effect.t(unit),
-          ~on_show: (string, int) => Effect.t(unit),
+          ~on_fold: (path, bool) => Effect.t(unit),
+          ~on_show: (path, int) => Effect.t(unit),
           ~view_seg: Segment.t => Node.t,
           o: out,
         )
@@ -237,7 +244,10 @@ let rec view =
         ]
         : [];
     div(
-      ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", key)],
+      ~attrs=[
+        Attr.classes(["fold-row"]),
+        Attr.create("data-fold", path_attr(key)),
+      ],
       fold @ [div(~attrs=[Attr.classes(["fold-pretty"])], code)],
     );
   };
@@ -267,7 +277,7 @@ let rec view =
     div(
       ~attrs=[
         Attr.classes(["fold-block"]),
-        Attr.create("data-fold", b.key),
+        Attr.create("data-fold", path_attr(b.key)),
       ],
       [
         row([

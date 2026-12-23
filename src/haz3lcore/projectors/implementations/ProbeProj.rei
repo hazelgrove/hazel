@@ -7,8 +7,8 @@ type probe_model = {
   /* Drawer folds, by path into the value, shared by the probe's samples:
      groups the user opened (true) or folded (false), and the items a
      sequence shows. See ValueOutline. */
-  folds: list((string, bool)),
-  shown: list((string, int)),
+  folds: list((ValueOutline.path, bool)),
+  shown: list((ValueOutline.path, int)),
   /* the drawer's height cap in rows, once its edge is dragged */
   drawer_rows: option(int),
   /* the probe's sample width in the drawer (DrawerWidth), once resized */
@@ -31,8 +31,8 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | SetFold(string, bool)
-  | ShowItems(string, int)
+  | SetFold(ValueOutline.path, bool)
+  | ShowItems(ValueOutline.path, int)
   /* the drawer's height, its width, and that of a sample by itself, or None for
      the drawer's */
   | SetDrawerRows(int)

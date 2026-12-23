@@ -72,9 +72,12 @@ let _ = ^^probe_drawer(tree) in
 
 # A probe inside a function has a sample per call. #
 # Double-click a sample to show all of them. #
-# Folds are shared by path: fold `visits` in one sample #
-# and it folds in every sample. A group short enough to #
-# fit on its line shows whole, open or not. #
+# Fold `visits` in one sample and it folds in every sample #
+# that has a `visits` there, whatever the order of the #
+# fields. What has no label goes by its number: the second #
+# item of a list folds with the second of other lists. #
+# A group short enough to fit on its line shows whole, #
+# open or not. #
 # Width: shift-dragging the first sample sets the drawer's #
 # width; a later one gets its own, so it stays under the pointer. #
 let plots = [

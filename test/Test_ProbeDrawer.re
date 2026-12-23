@@ -283,6 +283,11 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
 let tall_text = (lines: int): Exp.t =>
   G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
 
+let root_list: ValueOutline.path = {
+  steps: [],
+  part: Some(List),
+};
+
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
 let run: Ui_effect.t(unit) => unit = Ui_effect.Expert.handle(~on_exn=raise);
@@ -1098,7 +1103,7 @@ let tests = (
           mixed;
         };
         let initial = same("as opened", []);
-        let folded = same("folded", [SetFold("", false)]);
+        let folded = same("folded", [SetFold(root_list, false)]);
         check(
           int,
           "folded: one summary",
@@ -1126,7 +1131,11 @@ let tests = (
         let opened =
           same(
             "opened by hand",
-            [SetDrawerRows(5), SetFold("", true), ShowItems("", 20)],
+            [
+              SetDrawerRows(5),
+              SetFold(root_list, true),
+              ShowItems(root_list, 20),
+            ],
           );
         let focused = probe(~focus=1, [table(1), tall_text(20)]);
         let shows = (msg, info, ~scrolls, ~rows) => {
@@ -1174,8 +1183,8 @@ let tests = (
           let info = probe(values);
           let model =
             model_of("drawer")
-            |> update(info, SetFold("", true))
-            |> update(info, ShowItems("", 1000));
+            |> update(info, SetFold(root_list, true))
+            |> update(info, ShowItems(root_list, 1000));
           in_window(Many, () => drawer(info, model))
           |> H.select(~selector=".sample")
           |> List.map(~f=count(_, ".fold-row"));
@@ -1207,8 +1216,8 @@ let tests = (
           let info = probe(~focus, [tall_text(20), tall_text(20)]);
           let model =
             model_of("drawer")
-            |> update(info, SetFold("", true))
-            |> update(info, ShowItems("", 20));
+            |> update(info, SetFold(root_list, true))
+            |> update(info, ShowItems(root_list, 20));
           let text =
             in_window(Many, () => drawer(info, model))
             |> H.select_first_exn(
@@ -1250,8 +1259,8 @@ let tests = (
         let info = probe(~focus=0, values);
         let model =
           model_of("drawer")
-          |> update(info, ShowItems("", 20))
-          |> update(info, SetFold("", false));
+          |> update(info, ShowItems(root_list, 20))
+          |> update(info, SetFold(root_list, false));
         let nothing = js(Js_of_ocaml.Js.wrap_callback(_ => ()));
         /* the head that a query finds in the sample, once drawn anew */
         let successor = js(Js_of_ocaml.Js.Unsafe.obj([||]));
@@ -1343,8 +1352,9 @@ let tests = (
             switch (click) {
             | [
                 `Focus(Capture(_, _) as capture),
-                `Local(SetFold("", true) as open_),
-              ] =>
+                `Local(SetFold(key, true) as open_),
+              ]
+                when ValueOutline.equal_path(key, root_list) =>
               let z =
                 SampleFocusPerform.go(
                   program(
@@ -1404,7 +1414,10 @@ let tests = (
                   check(
                     string,
                     "on this fold",
-                    ".fold-head:not(.more)[data-fold-head=\"\"]",
+                    sprintf(
+                      ".fold-head:not(.more)[data-fold-head=\"%s\"]",
+                      ValueOutlineView.path_attr(root_list),
+                    ),
                     asked^,
                   );
                 | _ => fail("expected the focus to stay on the fold")
@@ -1966,7 +1979,24 @@ let tests = (
       `Quick,
       () => {
         let info = probe([table(1)]);
-        let model = model_of("drawer") |> update(info, SetFold("0", true));
+        let model =
+          model_of("drawer")
+          |> update(
+               info,
+               SetFold(
+                 {
+                   steps: [
+                     {
+                       through: List,
+                       name: None,
+                       nth: 0,
+                     },
+                   ],
+                   part: None,
+                 },
+                 true,
+               ),
+             );
         let (actions, others) = shift_key("Escape", info, model);
         check(int, "nothing by itself", 0, List.length(actions));
         check(

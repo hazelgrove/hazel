@@ -246,6 +246,25 @@ let show_step = {
   | Redo => "redo";
 };
 
+/* A list, or an item of one. */
+let fold_key = (item: option(int)): Haz3lcore.ValueOutline.path =>
+  switch (item) {
+  | None => {
+      steps: [],
+      part: Some(List),
+    }
+  | Some(nth) => {
+      steps: [
+        {
+          through: List,
+          name: None,
+          nth,
+        },
+      ],
+      part: None,
+    }
+  };
+
 let gen_step: QCheck.Gen.t(step) = {
   open QCheck.Gen;
   /* on both sides of the default, and of the sizes that others have */
@@ -255,7 +274,8 @@ let gen_step: QCheck.Gen.t(step) = {
     | Width(_) => 78 -- 82;
   let size =
     oneof_list([Rows, Width(Probe), Width(Sample(1)), Width(Sample(2))]);
-  let key = oneof_list(["", "0", "1"]);
+  let key =
+    oneof_list([fold_key(None), fold_key(Some(0)), fold_key(Some(1))]);
   let change =
     oneof_weighted([
       (3, size >>= (size => map(n => Resize(size, n), near(size)))),
@@ -1092,7 +1112,8 @@ let tests = (
           ],
           () => {
             let on = (msg, from) => {
-              let step = probe_local(m0, SetFold("0", false));
+              let step =
+                probe_local(m0, SetFold(fold_key(Some(0)), false));
               let (m1, _) = act(~from, ~now=from, m0, step);
               check(int, msg ++ ": a step", undo_len(m0) + 1, undo_len(m1));
               let (_, n) = act(~from=elsewhere, ~now=elsewhere, m1, undo);
@@ -1169,7 +1190,7 @@ let tests = (
           List.fold(
             [
               (Some(id), resize(Rows, 12)),
-              (None, SetFold("0", true)),
+              (None, SetFold(fold_key(Some(0)), true)),
               (Some(id), resize(Rows, 11)),
             ],
             ~init=m0,

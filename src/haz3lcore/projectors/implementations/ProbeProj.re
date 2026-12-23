@@ -25,8 +25,8 @@ type probe_model = {
   /* Drawer folds, by path into the value, shared by the probe's samples:
      a group the user opened (true) or folded (false), and the items a
      sequence shows after `…+N` clicks. See ValueOutline. */
-  folds: list((string, bool)),
-  shown: list((string, int)),
+  folds: list((ValueOutline.path, bool)),
+  shown: list((ValueOutline.path, int)),
   /* the drawer's height cap in rows, once its edge is dragged */
   drawer_rows: option(int),
   /* the probe's sample width in the drawer (DrawerWidth), once resized */
@@ -99,8 +99,8 @@ type action =
   | ToggleAutoRich
   | ToggleDrawerMode
   | SetDrawerMode(bool)
-  | SetFold(string, bool)
-  | ShowItems(string, int)
+  | SetFold(ValueOutline.path, bool)
+  | ShowItems(ValueOutline.path, int)
   /* the drawer's height, its width, and that of a sample by itself, or None for
      the drawer's */
   | SetDrawerRows(int)
@@ -2863,14 +2863,22 @@ module M: Projector = {
         ...model,
         folds: [
           (key, b),
-          ...List.Assoc.remove(model.folds, ~equal=String.equal, key),
+          ...List.Assoc.remove(
+               model.folds,
+               ~equal=ValueOutline.equal_path,
+               key,
+             ),
         ],
       }
     | ShowItems(key, n) => {
         ...model,
         shown: [
           (key, n),
-          ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
+          ...List.Assoc.remove(
+               model.shown,
+               ~equal=ValueOutline.equal_path,
+               key,
+             ),
         ],
       }
     /* the usual size is None, so that one set back leaves no trace */

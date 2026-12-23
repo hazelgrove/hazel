@@ -61,6 +61,20 @@ let rec lines = (~indent="", o: out): list(string) =>
 let show = (~width=80, ~rows=15, ~folds=no_folds, exp) =>
   layout(u, exp, ~width, ~rows, ~folds) |> lines;
 
+/* The path of a leaf, or of a group. */
+let path = (~part=?, steps): path => {
+  steps,
+  part,
+};
+let step = (~name=?, ~nth=0, through): step => {
+  through,
+  name,
+  nth,
+};
+let root_list = path([], ~part=List);
+
+let path_t = testable(pp_path, equal_path);
+
 let set = (key, b): folds => {
   opened: [(key, b)],
   shown: [],
@@ -129,7 +143,7 @@ let test_user_folds_layer_on_fit = () => {
   let opened =
     show(
       ~folds={
-        opened: [("0", true)],
+        opened: [(path([step(List)], ~part=Tuple), true)],
         shown: [],
       },
       v,
@@ -144,7 +158,7 @@ let test_user_folds_layer_on_fit = () => {
   let root_folded =
     show(
       ~folds={
-        opened: [("", false)],
+        opened: [(root_list, false)],
         shown: [],
       },
       v,
@@ -159,7 +173,7 @@ let test_reopened_list_shows_whole = () => {
   let ls =
     show(
       ~folds={
-        opened: [("0", true)],
+        opened: [(path([step(Tuple)], ~part=List), true)],
         shown: [],
       },
       value(in_pair),
@@ -179,7 +193,7 @@ let test_reopened_list_shows_whole = () => {
   let reopened =
     show(
       ~folds={
-        opened: [("", true)],
+        opened: [(root_list, true)],
         shown: [],
       },
       value(squares(60)),
@@ -212,7 +226,7 @@ let test_refolded_list_shows_whole = () => {
     "and again once folded and opened",
     at(no_folds),
     at({
-      opened: [("", true)],
+      opened: [(root_list, true)],
       shown: [],
     }),
   );
@@ -251,7 +265,7 @@ let test_chunk_of_mixed_list = () => {
       ~width,
       ~rows=5,
       ~folds={
-        opened: [("0", true)],
+        opened: [(path([step(Tuple, ~name="xs")], ~part=List), true)],
         shown: [],
       },
       value(
@@ -298,7 +312,7 @@ let test_long_list_stops_at_count = () => {
     show(
       ~folds={
         opened: [],
-        shown: [("", 400)],
+        shown: [(root_list, 400)],
       },
       v,
     );
@@ -323,7 +337,7 @@ let test_constructor_slots = () => {
   );
 };
 
-let rec pretty_rows = (o: out): list((string, option(string))) =>
+let rec pretty_rows = (o: out): list((path, option(string))) =>
   switch (o) {
   | Row(label, Pretty(key, _, _), _) => [(key, label)]
   | Row(_)
@@ -336,30 +350,31 @@ let long_string = {|"the quick brown fox jumps over the lazy dog and keeps on ru
 /* The view draws a fold head on an opened leaf when can_fold_leaf(key);
    the head itself (ValueOutlineView) is not covered here. */
 let test_opened_item_leaf_folds_back = () => {
+  let first = path([step(List)]);
   let v = value(Printf.sprintf({|^^probe([%s, "b"])|}, long_string));
   let at = folds => layout(u, v, ~width=40, ~rows=15, ~folds);
   check(
-    list(pair(string, option(string))),
+    list(pair(path_t, option(string))),
     "the wide item starts as a summary",
     [],
     pretty_rows(at(no_folds)),
   );
   check(
-    list(pair(string, option(string))),
+    list(pair(path_t, option(string))),
     "opened, it is an unlabeled row with its own key",
-    [("0", None)],
+    [(first, None)],
     pretty_rows(
       at({
-        opened: [("0", true)],
+        opened: [(first, true)],
         shown: [],
       }),
     ),
   );
-  check(bool, "which folds back", true, can_fold_leaf("0"));
+  check(bool, "which folds back", true, can_fold_leaf(first));
   check(
-    list(pair(string, option(string))),
+    list(pair(path_t, option(string))),
     "a wide root leaf is open",
-    [("", None)],
+    [(path([]), None)],
     pretty_rows(
       layout(
         u,
@@ -370,7 +385,7 @@ let test_opened_item_leaf_folds_back = () => {
       ),
     ),
   );
-  check(bool, "with nothing to fold", false, can_fold_leaf(""));
+  check(bool, "with nothing to fold", false, can_fold_leaf(path([])));
 };
 
 let pairs = n =>
@@ -405,7 +420,7 @@ let click_root_count = (o: out): folds =>
   switch (root_more(o)) {
   | Some((_, next)) => {
       opened: [],
-      shown: [("", next)],
+      shown: [(root_list, next)],
     }
   | None => fail("no count to click")
   };
@@ -456,8 +471,8 @@ let test_reset_restores_drawer = () => {
   let changed: ProbeProj.probe_model = {
     ...ProbeProj.init_probe_model,
     drawer_mode: true,
-    folds: [("0", true)],
-    shown: [("", 24)],
+    folds: [(path([step(List)], ~part=Tuple), true)],
+    shown: [(root_list, 24)],
     drawer_rows: Some(5),
     drawer_width: Some(40),
     sample_widths: [(7, 30)],
@@ -657,7 +672,7 @@ let test_opened_leaf_comma = () => {
     ],
     show(
       ~width=24,
-      ~folds=set("0", true),
+      ~folds=set(path([step(List)]), true),
       value(sprintf("^^probe([(%s), (%s)])", f, f)),
     ),
   );
@@ -845,12 +860,12 @@ let test_strings_over_lines = () => {
   let opened = ["[", "  \"a", "    b\",", "  1", "]"];
   check_v("in a list", opened, pair);
   let folded = ["[", "  \"a…\",", "  1", "]"];
-  check_v("folded", folded, ~folds=set("0", false), pair);
+  check_v("folded", folded, ~folds=set(path([step(List)]), false), pair);
   check_v("where its lines don't fit", folded, ~rows=4, pair);
   check_v(
     "the list folded",
     ["[\"a…\", …+1]"],
-    ~folds=set("", false),
+    ~folds=set(root_list, false),
     pair,
   );
   check_v(
@@ -1158,22 +1173,38 @@ let rec to_exp = (v: value): Language.Exp.t => {
   };
 };
 
-/* Each part's path, with its number of items. */
-let rec parts = (~key="", v: value): list((string, int)) =>
-  switch (v) {
-  | Leaf(_) => [(key, 0)]
-  | Group(_, items) => [
+let part_of =
+  fun
+  | Leaf(_) => None
+  | Group(`List, _) => Some(List)
+  | Group(`Tuple, _) => Some(Tuple)
+  | Group(`Ctor(name), _) => Some(Ctor(name));
+
+/* Each part's path, with its number of items. The labels in a tuple differ, so
+   what has one is the first with it. */
+let rec parts = (~steps=[], v: value): list((path, int)) => {
+  let part = part_of(v);
+  let key = path(steps, ~part?);
+  switch (v, part) {
+  | (Leaf(_), _)
+  | (_, None) => [(key, 0)]
+  | (Group(_, items), Some(through)) => [
       (key, List.length(items)),
-      ...List.concat_mapi(items, ~f=(i, (_, v)) =>
-           parts(
-             ~key=
-               String.is_empty(key)
-                 ? Int.to_string(i) : sprintf("%s.%d", key, i),
-             v,
-           )
+      ...List.concat_mapi(
+           items,
+           ~f=(i, (name, v)) => {
+             let nth =
+               Option.is_some(name)
+                 ? 0
+                 : List.count(List.take(items, i), ~f=((name, _)) =>
+                     Option.is_none(name)
+                   );
+             parts(~steps=steps @ [step(through, ~name?, ~nth)], v);
+           },
          ),
     ]
   };
+};
 
 let gen_value: QCheck.Gen.t(value) = {
   open QCheck.Gen;
@@ -1196,16 +1227,27 @@ let gen_value: QCheck.Gen.t(value) = {
       map(vs => Group(`List, vs), list_size(1 -- 20, unnamed(leaf))),
       map(vs => Group(`List, vs), list_size(1 -- 5, unnamed(part))),
       map(vs => Group(`Tuple, vs), list_size(2 -- 5, unnamed(part))),
-      map(
-        vs =>
+      /* labels, after the first with entries that have none among them */
+      map2(
+        (names, vs) => {
+          let (named, _) = List.zip_with_remainder(names, vs);
           Group(
             `Tuple,
-            List.mapi(vs, ~f=(i, v) => (Some(sprintf("f%d", i)), v)),
-          ),
+            List.mapi(named, ~f=(i, ((name, bare), v)) =>
+              (Option.some_if(i == 0 || !bare, name), v)
+            ),
+          );
+        },
+        pair(
+          shuffle_list(["f0", "f1", "f2", "f3", "f4", "two words"]),
+          list_size(return(6), map(n => n == 0, 0 -- 4)),
+        )
+        |> map(((names, bare)) => List.zip_exn(names, bare)),
         list_size(1 -- 6, part),
       ),
-      map(
-        vs => Group(`Ctor("Node"), vs),
+      map2(
+        (name, vs) => Group(`Ctor(name), vs),
+        oneof_list(["Node", "Fork"]),
         list_size(2 -- 4, unnamed(part)),
       ),
     ]);
@@ -1245,7 +1287,7 @@ let property = (name, ~narrowest, holds) =>
 
 /* The groups and leaves that fold or open, with whether each is open, from
    top to bottom. */
-let rec heads = (o: out): list((string, bool)) =>
+let rec heads = (o: out): list((path, bool)) =>
   switch (o) {
   | Row(_, Summary(key, _), _) => [(key, false)]
   | Row(_, Pretty(key, _, _) | Cut(key, _), _) =>
@@ -1279,7 +1321,7 @@ let rec blocks = (o: out): list(block) =>
 
 let rec replace = (key, row: out, o: out): out =>
   switch (o) {
-  | Block(b) when String.equal(b.key, key) => row
+  | Block(b) when equal_path(b.key, key) => row
   | Block(b) =>
     Block({
       ...b,
@@ -1292,7 +1334,7 @@ let rec replace = (key, row: out, o: out): out =>
 let rec summary_at = (key, o: out): option(string) =>
   switch (o) {
   | Row(_, Summary(k, t), _) =>
-    String.equal(k, key) ? Some(Lazy.force(t)) : None
+    equal_path(k, key) ? Some(Lazy.force(t)) : None
   | Row(_, Text(_) | Pretty(_) | Cut(_) | More(_), _)
   | Packed(_) => None
   | Block(b) => List.find_map(b.kids, ~f=summary_at(key))
@@ -1368,8 +1410,7 @@ let fold_and_back =
       List.for_all(
         heads(o),
         ~f=((key, is_open)) => {
-          let state = o =>
-            List.Assoc.find(heads(o), key, ~equal=String.equal);
+          let state = o => List.Assoc.find(heads(o), key, ~equal=equal_path);
           Option.equal(
             Bool.equal,
             state(at(set(key, !is_open))),
@@ -1380,6 +1421,267 @@ let fold_and_back =
       );
     },
   );
+
+/* ===== What the samples of a probe share ===== */
+
+module E = Language.IdTagged.FreshGrammar.Exp;
+
+/* The way to each part, as it is read in the outline with everything open: the
+   label or number of each item, and the bracket that each opens with. */
+let trails = (v: value): list((list((string, string)), path)) => {
+  let rec go = (trail, name, o: out) =>
+    switch (o) {
+    | Row(_, Summary(key, _) | Pretty(key, _, _) | Cut(key, _), _) => [
+        (trail @ [(name, "")], key),
+      ]
+    | Row(_, Text(_) | More(_), _)
+    | Packed(_) => []
+    | Block(b) =>
+      let trail = trail @ [(name, b.opener)];
+      let label = (
+        fun
+        | Row(label, _, _) => label
+        | Block(b) => b.label
+        | Packed(_) => None
+      );
+      let (_, kids) =
+        List.fold_map(b.kids, ~init=0, ~f=(n, kid) =>
+          switch (label(kid)) {
+          | Some(l) => (n, go(trail, l, kid))
+          | None => (n + 1, go(trail, Int.to_string(n), kid))
+          }
+        );
+      [(trail, b.key), ...List.concat(kids)];
+    };
+  /* no column: so nothing is on the line of what it is in, without a path */
+  layout(
+    u,
+    to_exp(v),
+    ~width=0,
+    ~rows=1,
+    ~folds={
+      opened: List.map(parts(v), ~f=((key, _)) => (key, true)),
+      shown: parts(v),
+    },
+  )
+  |> go([], "");
+};
+
+/* A value of the same shape: labeled entries in another order, and longer
+   lists. */
+let rec reshaped = (v: value): QCheck.Gen.t(value) => {
+  open QCheck.Gen;
+  let items = vs =>
+    flatten_list(
+      List.map(vs, ~f=((name, v)) => map(v => (name, v), reshaped(v))),
+    );
+  switch (v) {
+  | Leaf(_) => return(v)
+  | Group(`List, vs) =>
+    let more =
+      list_size(0 -- 20, map(n => (None, Leaf(E.int(n))), 0 -- 99999));
+    map2((vs, more) => Group(`List, vs @ more), items(vs), more);
+  | Group(`Tuple, vs) =>
+    items(vs)
+    >>= (
+      vs => {
+        let is_bare = ((name, _)) => Option.is_none(name);
+        /* those without a label stay in order */
+        map(
+          shuffled =>
+            Group(
+              `Tuple,
+              List.fold_map(
+                shuffled, ~init=List.filter(vs, ~f=is_bare), ~f=(bare, item) =>
+                switch (bare) {
+                | [next, ...bare] when is_bare(item) => (bare, next)
+                | _ => (bare, item)
+                }
+              )
+              |> snd,
+            ),
+          shuffle_list(vs),
+        );
+      }
+    )
+  | Group(`Ctor(_) as ctor, vs) => map(vs => Group(ctor, vs), items(vs))
+  };
+};
+
+let two_samples = (name, gen, holds) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=300,
+      QCheck.make(
+        ~print=
+          ((a, b)) => sprintf("%s\n%s", print_value(a), print_value(b)),
+        gen,
+      ),
+      holds,
+    ),
+  );
+
+let gen_reshaped =
+  QCheck.Gen.(gen_value >>= (v => map(w => (v, w), reshaped(v))));
+
+let same_path_is_same_trail =
+  two_samples(
+    "two samples have a path in common just where they agree from the top",
+    QCheck.Gen.(oneof([pair(gen_value, gen_value), gen_reshaped])),
+    ((a, b)) => {
+      let (in_a, in_b) = (trails(a), trails(b));
+      List.for_all(in_a, ~f=((trail, key)) =>
+        List.for_all(in_b, ~f=((trail', key')) =>
+          Bool.equal(Poly.equal(trail, trail'), equal_path(key, key'))
+        )
+      );
+    },
+  );
+
+let same_shape_has_all_paths =
+  two_samples(
+    "a sample of the same shape has every path, in whatever order and length",
+    gen_reshaped,
+    ((a, b)) => {
+      let in_b = trails(b);
+      List.for_all(trails(a), ~f=((_, key)) =>
+        List.exists(in_b, ~f=((_, key')) => equal_path(key, key'))
+      );
+    },
+  );
+
+/* The outline without what is at the path. */
+let rec without = (key, o: out): out =>
+  switch (o) {
+  | Row(_, Summary(k, _) | Pretty(k, _, _) | Cut(k, _), _)
+      when equal_path(k, key) =>
+    Packed([])
+  | Block(b) when equal_path(b.key, key) => Packed([])
+  | Block(b) =>
+    Block({
+      ...b,
+      kids: List.map(b.kids, ~f=without(key)),
+    })
+  | Row(_)
+  | Packed(_) => o
+  };
+
+/* What each click on the outline sets. */
+let rec clicks = (o: out): list((path, folds)) => {
+  let shows = (key, n) => (
+    key,
+    {
+      opened: [],
+      shown: [(key, n)],
+    },
+  );
+  switch (o) {
+  | Row(_, More(key, _, next), _) => [shows(key, next)]
+  | Row(_, Summary(key, _), _) => [(key, set(key, true))]
+  | Row(_, Pretty(key, _, _) | Cut(key, _), _) => [
+      (key, set(key, false)),
+    ]
+  | Row(_, Text(_), _) => []
+  | Packed(rows) =>
+    List.filter_map(
+      List.concat(rows),
+      ~f=
+        fun
+        | PackedMore(key, _, next) => Some(shows(key, next))
+        | Item(_) => None,
+    )
+  | Block(b) => [
+      (b.key, set(b.key, false)),
+      ...List.concat_map(b.kids, ~f=clicks),
+    ]
+  };
+};
+
+let click_changes_its_place =
+  two_samples(
+    "a click in one sample changes another only at its own path",
+    QCheck.Gen.(oneof([pair(gen_value, gen_value), gen_reshaped])),
+    ((a, b)) => {
+      let at = (v, folds) =>
+        layout(u, to_exp(v), ~width=40, ~rows=8, ~folds);
+      let before = at(b, no_folds);
+      List.for_all(
+        clicks(at(a, no_folds)),
+        ~f=((key, folds)) => {
+          let after = at(b, folds);
+          same_lines(without(key, before), without(key, after));
+        },
+      );
+    },
+  );
+
+/* The samples behind a `?`, from the question that this answers. */
+let test_samples_of_other_shapes = () => {
+  let long = {|["a string that needs a row", "and another that needs one"]|};
+  let list = sprintf("[1, 2, %s]", long);
+  let record = sprintf("(first = 1, second = %s)", long);
+  let swapped = sprintf("(second = %s, first = 1)", long);
+  let at = (code, folds) =>
+    show(~width=40, ~folds, value(sprintf("^^probe(%s)", code)));
+  let second = path([step(Tuple, ~name="second")], ~part=List);
+  let check_change = (msg, changes, code, key) =>
+    check(
+      bool,
+      msg,
+      changes,
+      !
+        List.equal(
+          String.equal,
+          at(code, no_folds),
+          at(code, set(key, false)),
+        ),
+    );
+  let item = path([step(List, ~nth=2)], ~part=List);
+  check_change("item 2 folds", true, list, item);
+  check_change("and no field of a record", false, record, item);
+  check_change("the field folds", true, record, second);
+  check_change("also where it is first", true, swapped, second);
+  check_change("and no item", false, list, second);
+  check_change("a whole list", true, list, root_list);
+  check_change("is no whole record", false, record, root_list);
+  check_lines(
+    "folded, the field is a summary in its own place",
+    ["(", {|  second = ["a string that need…", …+1],|}, "  first = 1", ")"],
+    at(swapped, set(second, false)),
+  );
+};
+
+/* Entries that no label tells apart have paths of their own. */
+let test_paths_of_like_entries = () => {
+  let keys = entries =>
+    E.tuple(entries)
+    |> layout(
+         u,
+         _,
+         ~width=0,
+         ~rows=15,
+         ~folds=set(path([], ~part=Tuple), true),
+       )
+    |> heads
+    |> List.map(~f=fst);
+  let named = l => E.tup_label(E.label(l), E.int(1));
+  let bare = E.tup_label(E.explicit_non_label(), E.int(1));
+  let entry = (~name=?, nth) => path([step(Tuple, ~name?, ~nth)]);
+  let tuple = path([], ~part=Tuple);
+  check(
+    list(path_t),
+    "without a label, by number among those, marked as such or not",
+    [tuple, entry(0), entry(0, ~name="a"), entry(1), entry(2)],
+    keys([bare, named("a"), E.int(1), bare]),
+  );
+  check(
+    list(path_t),
+    "with the same one, which is an error, by number too",
+    [tuple, entry(0, ~name="a"), entry(1, ~name="a")],
+    keys([named("a"), named("a")]),
+  );
+};
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
@@ -1400,8 +1702,8 @@ let test_heads_by_keyboard = () => {
     ValueOutlineView.mk(
       ~tabbable,
       ~on_key=() => call("select"),
-      ~on_fold=(key, b) => call(sprintf("fold %s %b", key, b)),
-      ~on_show=(key, n) => call(sprintf("show %s %d", key, n)),
+      ~on_fold=(key, b) => call(sprintf("fold %s %b", show_path(key), b)),
+      ~on_show=(key, n) => call(sprintf("show %s %d", show_path(key), n)),
       ~view_seg=_ => Virtual_dom.Vdom.Node.none,
       ValueOutline.whole(
         layout(u, value(code), ~width=40, ~rows, ~folds=no_folds),
@@ -1471,12 +1773,14 @@ let test_heads_by_keyboard = () => {
     [],
   );
   let folded = {|^^probe([(a=1, b="long enough to need its own row"), (a=2, b="long enough to need its own row")])|};
+  let fold = (key, b) => sprintf("fold %s %b", show_path(key), b);
+  let record = nth => path([step(List, ~nth)], ~part=Tuple);
   check_stops(
     "the open list, then its two folded records",
     [
-      (Some("true"), acts("fold  false")),
-      (Some("false"), acts("fold 0 true")),
-      (Some("false"), acts("fold 1 true")),
+      (Some("true"), acts(fold(root_list, false))),
+      (Some("false"), acts(fold(record(0), true))),
+      (Some("false"), acts(fold(record(1), true))),
     ],
     drawer(~tabbable=true, folded, ~rows=5),
   );
@@ -1487,7 +1791,12 @@ let test_heads_by_keyboard = () => {
       List.nth_exn(stops(drawer(~tabbable=true, folded, ~rows=5)), 1),
       "",
     );
-  check(row, "a click opens a record", ["fold 0 true"], click(""));
+  check(
+    row,
+    "a click opens a record",
+    [fold(record(0), true)],
+    click(""),
+  );
   List.iter(["shiftKey", "ctrlKey", "altKey", "metaKey"], ~f=held =>
     check(row, "not with " ++ held, [], click(held))
   );
@@ -1536,7 +1845,13 @@ let tab_stops =
             Option.map(attr(n, "aria-expanded"), ~f=Bool.of_string),
           )
         );
-      List.equal(Poly.equal, folds, heads(o))
+      List.equal(
+        Poly.equal,
+        folds,
+        List.map(heads(o), ~f=((key, is_open)) =>
+          (ValueOutlineView.path_attr(key), is_open)
+        ),
+      )
       && List.length(stops) == List.length(folds)
       + counts(o);
     },
@@ -1600,8 +1915,6 @@ let test_focus_indicates_probe = () => {
 };
 
 /* ===== Laws over any value, by the full generator ===== */
-
-module E = Language.IdTagged.FreshGrammar.Exp;
 
 /* Any expression, in the forms whose parts fold: the generator alone would
    seldom put one inside another. */
@@ -1972,22 +2285,28 @@ let opened_is_printed =
     },
   );
 
-/* Folds of paths that the value has, and of others: samples share them. */
-let gen_folds: QCheck.Gen.t(folds) = {
+/* Folds of any value's parts, by where they are in it. */
+let gen_picks = {
   open QCheck.Gen;
-  let key =
-    list_size(0 -- 3, 0 -- 4)
-    |> map(path => String.concat(~sep=".", List.map(path, ~f=Int.to_string)));
-  let settings = value => list_size(0 -- 6, pair(key, value));
-  map2(
-    (opened, shown) =>
-      {
-        opened,
-        shown,
-      },
-    settings(bool),
-    settings(0 -- 700),
-  );
+  let picks = value => list_size(0 -- 6, pair(0 -- 20, value));
+  pair(picks(bool), picks(0 -- 700));
+};
+let folds_of = (v, (opened, shown)): folds => {
+  let keys =
+    open_all(
+      folds => layout(u, v, ~width=min_width, ~rows=1000, ~folds),
+      no_folds,
+    )
+    |> heads
+    |> Array.of_list_map(~f=fst);
+  let at = picks =>
+    Array.is_empty(keys)
+      ? []
+      : List.map(picks, ~f=((i, x)) => (keys[i % Array.length(keys)], x));
+  {
+    opened: at(opened),
+    shown: at(shown),
+  };
 };
 
 /* The rows of a preview, whatever is folded: the first of the outline, and how
@@ -1996,10 +2315,11 @@ let preview_is_first_rows =
   any_value(
     "a preview is the first rows of the outline",
     ~count=1000,
-    QCheck.Gen.(triple(20 -- 60, 2 -- 20, gen_folds)),
+    QCheck.Gen.(triple(20 -- 60, 2 -- 20, gen_picks)),
     ((width, max_rows, _)) =>
       sprintf("%d columns, %d rows", width, max_rows),
-    ((v, (width, max_rows, folds))) => {
+    ((v, (width, max_rows, picks))) => {
+      let folds = folds_of(v, picks);
       let whole = layout(u, v, ~width, ~rows=max_rows, ~folds);
       let short = preview(u, whole, ~max_rows);
       let drawn =
@@ -2025,19 +2345,20 @@ let layout_is_total =
   any_value(
     "any value has a layout, of as many rows as it says, at any width, rows and folds",
     ~count=1000,
-    QCheck.Gen.(triple(0 -- 120, 0 -- 30, gen_folds)),
-    ((width, rows, folds)) =>
+    QCheck.Gen.(triple(0 -- 120, 0 -- 30, gen_picks)),
+    ((width, rows, (opened, shown))) =>
       sprintf(
         "%d columns, %d rows, %s",
         width,
         rows,
         String.concat(
           ~sep=" ",
-          List.map(folds.opened, ~f=((k, b)) => sprintf("%s:%b", k, b))
-          @ List.map(folds.shown, ~f=((k, n)) => sprintf("%s:%d", k, n)),
+          List.map(opened, ~f=((i, b)) => sprintf("%d:%b", i, b))
+          @ List.map(shown, ~f=((i, n)) => sprintf("%d:%d", i, n)),
         ),
       ),
-    ((v, (width, rows, folds))) => {
+    ((v, (width, rows, picks))) => {
+      let folds = folds_of(v, picks);
       let o = layout(u, v, ~width, ~rows, ~folds);
       let one_row =
         fun
@@ -2098,6 +2419,12 @@ let tests = (
     ),
     test_case("memo", `Quick, test_memo),
     test_case("fingerprints", `Quick, test_fingerprints),
+    test_case(
+      "samples of other shapes",
+      `Quick,
+      test_samples_of_other_shapes,
+    ),
+    test_case("paths of like entries", `Quick, test_paths_of_like_entries),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
@@ -2143,6 +2470,9 @@ let tests = (
     unfolded_is_whole,
     fold_keeps_head,
     fold_and_back,
+    same_path_is_same_trail,
+    same_shape_has_all_paths,
+    click_changes_its_place,
     tab_stops,
     whole_line_is_printed,
     opened_is_printed,

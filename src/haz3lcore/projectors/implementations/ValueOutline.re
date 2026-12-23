@@ -12,21 +12,39 @@
    Which groups are open: a fit that goes level by level, left to right,
    opening each group if all of it still fits in the drawer and skipping
    any that don't, with the user's toggles on top. Folds are keyed by path
-   into the value ("0.3" is item 3 of item 0) because every run makes
-   fresh ids; a probe's samples share them. */
+   into the value because every run makes fresh ids; a probe's samples share
+   them. */
 
 open Util;
 open Language;
 open Poly;
 
-module SMap = Stdlib.Map.Make(String);
-module SSet = Stdlib.Set.Make(String);
-
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type kind =
   | List
   | Tuple
   /* the arguments of a constructor or a builtin function */
   | Ctor(string);
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type step = {
+  through: kind,
+  name: option(string),
+  nth: int,
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type path = {
+  steps: list(step),
+  part: option(kind),
+};
+
+module PathOrd = {
+  type t = path;
+  let compare = Stdlib.compare;
+};
+module PMap = Stdlib.Map.Make(PathOrd);
+module PSet = Stdlib.Set.Make(PathOrd);
 
 /* A leaf pretty-printed to a width. */
 type pretty = {
@@ -52,8 +70,21 @@ and shape =
   /* at least one item: made by `group` alone */
   | Group(kind, array(item))
 and item = {
+  /* as printed: a word that isn't a name is quoted */
   label: option(string),
+  /* from the group to this item */
+  at: step,
   node,
+};
+
+/* The path to a node that these steps lead to. */
+let path_to = (steps: list(step), n: node): path => {
+  steps,
+  part:
+    switch (n.shape) {
+    | Leaf => None
+    | Group(kind, _) => Some(kind)
+    },
 };
 
 let cols = Unicode.Width.columns_of_string;
@@ -71,16 +102,6 @@ let delims =
   | List => ("[", "]")
   | Tuple => ("(", ")")
   | Ctor(name) => (name ++ "(", ")");
-
-/* A tuple item's label, as printed: a word that isn't a name is quoted. */
-let label_text = (l: Exp.t): option(string) =>
-  switch (Exp.term_of(l)) {
-  | Label(s) => Some(Token.quote_label_when_necessary(s))
-  | ExplicitNonlabel => Some("_")
-  /* Any other form, now or later, is code: the item is then a leaf, printed
-     and shortened as a whole. */
-  | _ => None
-  };
 
 /* A callee that a group's opening delimiter can name. */
 let callee_name = (e: Exp.t): option(string) =>
@@ -104,29 +125,50 @@ let rec build_printed = (e: Exp.t): node => {
     wider_than: (-1),
     pretty: None,
   };
-  let item = (e: Exp.t): item => {
-    let unlabeled = () => {
-      label: None,
-      node: build_printed(e),
-    };
-    switch (Exp.term_of(e)) {
-    | TupLabel(l, v) =>
-      switch (label_text(l)) {
-      | Some(_) as label => {
-          label,
-          node: build_printed(v),
+  /* `seen` counts the items so far by name. */
+  let item = (through, seen, e: Exp.t) => {
+    let (label, name, value) =
+      switch (Exp.term_of(e)) {
+      | TupLabel(l, v) =>
+        switch (Exp.term_of(l)) {
+        | Label(s) => (
+            Some(Token.quote_label_when_necessary(s)),
+            Some(s),
+            v,
+          )
+        | ExplicitNonlabel => (Some("_"), None, v)
+        /* Any other form, now or later, is code: the item is then a leaf,
+           printed and shortened as a whole. */
+        | _ => (None, None, e)
         }
-      | None => unlabeled()
-      }
-    /* airtight: only a TupLabel has a label */
-    | _ => unlabeled()
-    };
+      /* airtight: only a TupLabel has a label */
+      | _ => (None, None, e)
+      };
+    let nth = Map.find(seen, name) |> Option.value(~default=0);
+    (
+      Map.set(seen, ~key=name, ~data=nth + 1),
+      {
+        label,
+        at: {
+          through,
+          name,
+          nth,
+        },
+        node: build_printed(value),
+      },
+    );
   };
   /* Without items there is nothing to open or fold: a leaf. */
   let group = (kind, es) =>
     mk(
       List.is_empty(es)
-        ? Leaf : Group(kind, Array.of_list(List.map(~f=item, es))),
+        ? Leaf
+        : Group(
+            kind,
+            List.fold_map(es, ~init=Map.Poly.empty, ~f=item(kind))
+            |> snd
+            |> Array.of_list,
+          ),
     );
   switch (Exp.term_of(e)) {
   | ListLit(es) => group(List, es)
@@ -525,14 +567,14 @@ type body =
   /* a leaf, or a group shown whole */
   | Text(Lazy.t(string))
   /* a folded group, or a leaf too wide for its line */
-  | Summary(string, Lazy.t(string))
+  | Summary(path, Lazy.t(string))
   /* an opened wide leaf, pretty-printed with its suffix: path, segment,
      rows */
-  | Pretty(string, Segment.t, int)
+  | Pretty(path, Segment.t, int)
   /* the first lines of an opened leaf at path, in a preview */
-  | Cut(string, list(string))
+  | Cut(path, list(string))
   /* hidden items of the sequence at path; clicking shows `next` items */
-  | More(string, int, int);
+  | More(path, int, int);
 
 type out =
   | Row(option(string), body, string)
@@ -540,7 +582,7 @@ type out =
   /* short items packed across rows */
   | Packed(list(list(packed)))
 and block = {
-  key: string,
+  key: path,
   label: option(string),
   opener: string,
   kids: list(out),
@@ -550,7 +592,7 @@ and block = {
 }
 and packed =
   | Item(string)
-  | PackedMore(string, int, int);
+  | PackedMore(path, int, int);
 
 let rec rows = (o: out): int =>
   switch (o) {
@@ -616,15 +658,11 @@ let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): drawn => {
 let drawn_rows = ({ outline, left_out }: drawn): int =>
   rows(outline) + (left_out > 0 ? 1 : 0);
 
-let child_key = (key: string, i: int): string =>
-  key == "" ? string_of_int(i) : key ++ "." ++ string_of_int(i);
+let depth = (key: path): int => List.length(key.steps);
 
 /* An opened leaf folds back, except the root: a root leaf prints as the
    drawer did before folds, always open. */
-let can_fold_leaf = (key: string): bool => key != "";
-
-let key_depth = (key: string): int =>
-  key == "" ? 0 : List.length(String.split(key, ~on='.'));
+let can_fold_leaf = (key: path): bool => depth(key) > 0;
 
 /* The narrowest drawer: opened leaves pretty-print at least this wide, and
    the probe's width doesn't go below it. */
@@ -632,14 +670,14 @@ let min_width = 20;
 
 type cfg = {
   width: int,
-  is_open: (string, node) => bool,
+  is_open: (path, node) => bool,
   /* items a sequence shows */
-  limit: (string, node) => int,
+  limit: (path, node) => int,
   /* items `…+N` adds when clicked */
-  step: (string, node) => int,
+  step: (path, node) => int,
   /* folded groups, and leaves that open as they do, in document order
      (reversed) */
-  folded: ref(list((string, node))),
+  folded: ref(list((path, node))),
 };
 
 let pretty = (u: ProjectorBase.utility, n: node, width: int): pretty =>
@@ -739,12 +777,13 @@ let rec emit =
           u,
           cfg: cfg,
           n: node,
-          ~key: string,
+          ~steps: list(step),
           ~indent: int,
           ~label: option(string),
           ~suffix: string,
         )
         : out => {
+  let key = path_to(steps, n);
   let pre = prefix(label);
   let avail = cfg.width - indent - cols(pre) - cols(suffix);
   if (fits(u, n, avail)) {
@@ -796,7 +835,7 @@ let rec emit =
                     u,
                     cfg,
                     items[i].node,
-                    ~key=child_key(key, i),
+                    ~steps=steps @ [items[i].at],
                     ~indent=indent + 2,
                     ~label=items[i].label,
                     ~suffix=i == count - 1 ? "" : ",",
@@ -823,8 +862,8 @@ let rec emit =
 /* ===== Fit ===== */
 
 type base = {
-  opened: SSet.t,
-  limits: SMap.t(int),
+  opened: PSet.t,
+  limits: PMap.t(int),
 };
 
 let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
@@ -836,7 +875,7 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
     step,
     folded,
   };
-  let o = emit(u, cfg, root, ~key="", ~indent=0, ~label=None, ~suffix="");
+  let o = emit(u, cfg, root, ~steps=[], ~indent=0, ~label=None, ~suffix="");
   (o, List.rev(folded^));
 };
 
@@ -850,8 +889,9 @@ let run = (u, root, ~width, ~is_open, ~limit, ~step) => {
      fields differ, so one that doesn't fit stays folded: its summary names
      more of them than a cut would. */
 let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
-  let opened = ref(SSet.empty);
-  let limits = ref(SMap.empty);
+  let top = path_to([], root);
+  let opened = ref(PSet.empty);
+  let limits = ref(PMap.empty);
   /* A packed row holds at most width / 3 items ("1, "), and any other row one,
      so this many never fit: no layout below looks at more. */
   let most = h * max(1, width / 3);
@@ -860,28 +900,28 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
       u,
       root,
       ~width,
-      ~is_open=(k, _) => SSet.mem(k, opened^),
+      ~is_open=(k, _) => PSet.mem(k, opened^),
       ~limit=
-        (k, _) => SMap.find_opt(k, limits^) |> Option.value(~default=most),
+        (k, _) => PMap.find_opt(k, limits^) |> Option.value(~default=most),
       ~step=(_, _) => 0,
     );
   let height = () => rows(fst(go()));
-  let folded = ref([("", root)]);
-  let open_whole = (key: string): bool => {
-    opened := SSet.add(key, opened^);
+  let folded = ref([(top, root)]);
+  let open_whole = (key: path): bool => {
+    opened := PSet.add(key, opened^);
     let (o, f) = go();
     let whole = rows(o) <= h;
     if (whole) {
       folded := f;
     } else {
-      opened := SSet.remove(key, opened^);
+      opened := PSet.remove(key, opened^);
     };
     whole;
   };
-  let open_cut = (key: string, items: array(item)): unit => {
-    opened := SSet.add(key, opened^);
+  let open_cut = (key: path, items: array(item)): unit => {
+    opened := PSet.add(key, opened^);
     let fits_at = n => {
-      limits := SMap.add(key, n, limits^);
+      limits := PMap.add(key, n, limits^);
       height() <= h;
     };
     let longest =
@@ -889,26 +929,26 @@ let fit = (u, root: node, ~width: int, ~rows as h: int): base => {
     if (fits_at(longest)) {
       folded := snd(go());
     } else {
-      opened := SSet.remove(key, opened^);
-      limits := SMap.remove(key, limits^);
+      opened := PSet.remove(key, opened^);
+      limits := PMap.remove(key, limits^);
     };
   };
-  let rec open_from = (depth: int): unit =>
-    if (List.exists(folded^, ~f=((k, _)) => key_depth(k) >= depth)) {
-      List.filter(folded^, ~f=((k, _)) => key_depth(k) == depth)
+  let rec open_from = (level: int): unit =>
+    if (List.exists(folded^, ~f=((k, _)) => depth(k) >= level)) {
+      List.filter(folded^, ~f=((k, _)) => depth(k) == level)
       |> List.iter(~f=((k, _)) => ignore(open_whole(k): bool));
-      open_from(depth + 1);
+      open_from(level + 1);
     };
   switch (root.shape) {
-  | Leaf => opened := SSet.singleton("")
+  | Leaf => opened := PSet.singleton(top)
   | Group(_, items) =>
-    if (!open_whole("")) {
-      open_cut("", items);
+    if (!open_whole(top)) {
+      open_cut(top, items);
     };
-    if (SSet.mem("", opened^)) {
+    if (PSet.mem(top, opened^)) {
       open_from(1);
       List.stable_sort(folded^, ~compare=((k, _), (k', _)) =>
-        Int.compare(key_depth(k), key_depth(k'))
+        Int.compare(depth(k), depth(k'))
       )
       |> List.iter(~f=((k, n: node)) =>
            switch (n.shape) {
@@ -968,8 +1008,8 @@ let chunk = (u, n: node, ~line_w: int): int =>
 /* ===== Entry point, with memos ===== */
 
 type folds = {
-  opened: list((string, bool)),
-  shown: list((string, int)),
+  opened: list((path, bool)),
+  shown: list((path, int)),
 };
 
 let no_folds = {
@@ -1154,33 +1194,33 @@ let layout =
   | Some((_, o)) => o
   | None =>
     let base = base_for(u, s, ~width, ~rows);
-    let opened = SMap.of_seq(Stdlib.List.to_seq(folds.opened));
-    let shown = SMap.of_seq(Stdlib.List.to_seq(folds.shown));
-    let line_w = key => width - 2 * (key_depth(key) + 1);
+    let opened = PMap.of_seq(Stdlib.List.to_seq(folds.opened));
+    let shown = PMap.of_seq(Stdlib.List.to_seq(folds.shown));
+    let line_w = key => width - 2 * (depth(key) + 1);
     let is_open = (k, _) =>
-      switch (SMap.find_opt(k, opened)) {
+      switch (PMap.find_opt(k, opened)) {
       | Some(b) => b
-      | None => SSet.mem(k, base.opened)
+      | None => PSet.mem(k, base.opened)
       };
     let limit = (k, n) => {
       let fit_limit =
-        switch (SMap.find_opt(k, base.limits)) {
+        switch (PMap.find_opt(k, base.limits)) {
         | Some(l) => l
         | None =>
           /* what the fit opened whole reopens whole */
-          SMap.find_opt(k, opened) == Some(true)
-          && !SSet.mem(k, base.opened)
+          PMap.find_opt(k, opened) == Some(true)
+          && !PSet.mem(k, base.opened)
             ? chunk(u, n, ~line_w=line_w(k)) : Int.max_value
         };
       /* samples share `shown`, so a count clicked in one only ever raises
          what another shows */
-      switch (SMap.find_opt(k, shown)) {
+      switch (PMap.find_opt(k, shown)) {
       | Some(s) => max(s, fit_limit)
       | None => fit_limit
       };
     };
     let step = (k, n) =>
-      switch (SMap.find_opt(k, base.limits)) {
+      switch (PMap.find_opt(k, base.limits)) {
       | Some(l) => l
       | None =>
         let c = chunk(u, n, ~line_w=line_w(k));
