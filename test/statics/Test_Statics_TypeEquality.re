@@ -1219,6 +1219,27 @@ let tests = (
       true,
     ),
     compared(
+      "an argument that is never used, under a `poly`",
+      "type F(a) = [poly p -> [poly q -> F(p)]] in",
+      "F(Int)",
+      "[poly p -> F(Int)]",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of a `poly`, a step written out",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (p, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      true,
+    ),
+    compared(
+      "an argument that is the variable of another `poly`",
+      "type F(b) = [poly p -> (b, F(p))] in type G(b) = [poly p -> (b, [poly q -> (q, G(q))])] in",
+      "F(Int)",
+      "G(Int)",
+      false,
+    ),
+    compared(
       "an argument that only grows",
       "type T(a) = + E + C(T((a, a))) in",
       "T(Int)",

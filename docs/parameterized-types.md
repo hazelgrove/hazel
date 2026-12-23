@@ -572,8 +572,10 @@ Any other pair with a recursive type in it is unrolled on both sides, with or
 without parameters, and assumed to meet while that goes on (Amadio and
 Cardelli). A pair that comes up again is not unrolled again. This is sound
 only if a type former was matched in between, and as only contractive types
-unroll, one always was. Arguments that do not matter are left out when a pair
-is looked for, so that types that differ only there are found again.
+unroll, one always was. A pair is the same if only the names of variables
+bound on the way differ: for `type F(b) = [poly p -> (b, F(p))]` each step
+brings a new `p`. And a function hands on `?` to itself for an argument that
+does not matter, so no such argument is in either side of a pair.
 
 Before it unrolls two recursive functions, the meet compares their
 definitions, with one name for both. That decides functions whose arguments
