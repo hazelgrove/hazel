@@ -3508,7 +3508,11 @@ and upat_to_info_map =
         );
       (p, p_elab, add_info(ids, InfoPat(p), m));
     | ExplicitNonlabel =>
+      /* No parser produces this: both read a bare `_` pattern as Wild. A term
+         built directly can hold it, and PatternMatch raises on it, so it
+         elaborates to Wild and keeps the mark. */
       add(
+        ~elab_term=Wild |> rewrap,
         ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=[ExplicitNonlabel],
         ~ctx,
