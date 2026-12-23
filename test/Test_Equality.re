@@ -860,6 +860,20 @@ let tests = (
       },
     ),
     test_case(
+      "f() and f(()) differ in their annotations",
+      `Quick,
+      () => {
+        let ap = src =>
+          Haz3lcore.Parser.to_segment(src, ~root=Exp)
+          |> Option.value_exn
+          |> Haz3lcore.MakeTerm.go
+          |> (r => r.term);
+        let eq = Equality.syntactic_with_annotations.exp;
+        check(bool, "the same", true, eq(ap("f()"), ap("f()")));
+        check(bool, "another", false, eq(ap("f()"), ap("f(())")));
+      },
+    ),
+    test_case(
       "Floats compare by bits, with every NaN alike",
       `Quick,
       () => {

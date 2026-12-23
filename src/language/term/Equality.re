@@ -986,8 +986,8 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
+/* In-order trace of the display-significant annotation fields (lexemes,
+   shard-provenance masks and the mark of `f()`) across every IdTagged node of any term sort.
    Paired with structural equality (which guarantees aligned structure),
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)

@@ -122,6 +122,9 @@ module IdTag = {
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
+    /* an empty tuple that is the argument of `f()`, not of `f(())`: only its
+       id tells them apart */
+    nullary_ap: bool,
   };
 
   let annotation_entry_of = (ann: t): annotation_entry => {
@@ -133,6 +136,7 @@ module IdTag = {
           List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
         )
       ),
+    nullary_ap: Id.is_nullary_ap_flag(ann.ids),
   };
 };
 

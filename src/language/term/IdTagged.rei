@@ -39,6 +39,7 @@ module IdTag: {
   type annotation_entry = {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
+    nullary_ap: bool,
   };
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
