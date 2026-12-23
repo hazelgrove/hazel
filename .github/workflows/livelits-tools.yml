@@ -25,15 +25,11 @@ jobs:
           eval $(opam env)
           HAZEL_TEST_SHARDS=4 dune build @test-quick --profile dev > $RUNNER_TEMP/tests.txt 2>&1 || true
           for f in _build/haz3ltest-shards/*/*.log; do echo "=== $f $(wc -c < $f)"; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -A14 'FAIL\]' ; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -E 'failure|tests run|Test Successful' ; done > $RUNNER_TEMP/fails.txt 2>&1 || true
-      - name: Nested recursive edit, per function (this commit, then part 3)
+      - name: The junction test alone, by seed
         run: |
           eval $(opam env)
-          dune build bench/scaling/scaling.bc.js --profile dev > /dev/null 2>&1 || true
-          node --stack-size=8192 -r $PWD/.github/tools/count_dump.js _build/default/bench/scaling/scaling.bc.js --verbose "nested recursive" > $RUNNER_TEMP/scaling.txt 2>&1 || true
-          git fetch -q --depth=1 origin mm-modules-ii-3 || true
-          git worktree add -q ../p3 FETCH_HEAD || true
-          (cd ../p3 && dune build bench/scaling/scaling.bc.js --profile dev > /dev/null 2>&1; node --stack-size=8192 -r $GITHUB_WORKSPACE/.github/tools/count_dump.js _build/default/bench/scaling/scaling.bc.js --verbose "nested recursive") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
-          head -5 $RUNNER_TEMP/scaling.txt $RUNNER_TEMP/scaling_p3.txt
+          for seed in 42 1 2 3 7; do echo "== seed $seed"; QCHECK_SEED=$seed HAZEL_TEST_SHARD= ./run_tests test '^CanonicalCompletion: junction$' 0 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -a -E 'FAIL|OK|Expected|Received' | head -6; done > $RUNNER_TEMP/scaling.txt 2>&1 || true
+          cat $RUNNER_TEMP/scaling.txt
       - name: Reason 3.18 format patch
         if: always()
         run: |
@@ -51,4 +47,3 @@ jobs:
             ${{ runner.temp }}/tests.txt
             ${{ runner.temp }}/fails.txt
             ${{ runner.temp }}/scaling.txt
-            ${{ runner.temp }}/scaling_p3.txt
