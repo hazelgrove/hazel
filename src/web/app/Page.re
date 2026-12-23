@@ -25,6 +25,19 @@ module Model = {
 
   let equal = phys_equal;
 
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
+
   let reset = (~font_metrics=?, ()) => {
     let globals = Globals.Model.init(~font_metrics?, ());
     let settings = globals.settings;
@@ -91,7 +104,9 @@ module Update = {
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
@@ -193,6 +208,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -200,10 +218,17 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
       let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
       {
         ...model,
         globals: {
@@ -298,6 +323,12 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
@@ -306,6 +337,9 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
@@ -483,6 +517,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =
@@ -563,18 +604,24 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
           | Some(_) =>
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
           | None =>
             ExplainThis.get_color_map(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               cursor_info.info,
             )
@@ -958,14 +1005,7 @@ module View = {
       export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
@@ -1078,6 +1118,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

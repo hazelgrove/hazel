@@ -35,6 +35,19 @@ module Model: {
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
+  /* Whether `panel` can be shown at all right now, given the settings and
+     whether there is a tutorial reference. */
+  let panel_available:
+    (~tutorial_reference_available: bool, t, SidebarModel.Settings.panel) =>
+    bool;
+  /* Whether a sidebar in `state` is actually on screen. */
+  let panel_visible:
+    (
+      ~tutorial_reference_available: bool,
+      t,
+      SidebarModel.Settings.panel_state
+    ) =>
+    bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = t;
 };
@@ -108,7 +121,16 @@ module Update: {
     | SetShortcutOverrides(list((string, option(string))))
     | SimpleIndication
     | InspectorExpanded;
-  let update: (~action: t, ~settings: Model.t) => Updated.t(Model.t);
+  /* `mode` is the current editor mode, whose sidebar ToggleShow and
+     SwitchPanel act on. */
+  let update:
+    (
+      ~mode: EditorMode.t,
+      ~tutorial_reference_available: bool,
+      ~action: t,
+      ~settings: Model.t
+    ) =>
+    Updated.t(Model.t);
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

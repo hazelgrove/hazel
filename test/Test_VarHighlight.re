@@ -68,14 +68,14 @@ let find_tvar_binding =
     }
   );
 
-/* Find InfoTyp Var entries for type variable references */
+/* Find InfoTyp Var entries for type variable references, as the payload */
 let find_tvar_refs =
-    (info_map: Statics.Map.t, name: string): list((Id.t, Info.t)) =>
+    (info_map: Statics.Map.t, name: string): list((Id.t, Info.typ)) =>
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (info) {
-    | InfoTyp({ user_term: { term: Var(n), _ }, _ })
+    | InfoTyp({ user_term: { term: Var(n), _ }, _ } as ti)
         when TyVar.equal(n, TyVar.of_written(name)) => [
-        (id, info),
+        (id, ti),
         ...acc,
       ]
     | _ => acc
@@ -298,8 +298,8 @@ let test_tvar_ref_to_binding =
       let exp = parse_exp("type T = Int in let x : T = 1 in x");
       let info_map = statics(exp);
       let tvar_refs = find_tvar_refs(info_map, "T");
-      let (_, ref_info) = first("T reference", tvar_refs);
-      let ids = highlight_ids(info_map, ref_info);
+      let (_, ref_ti) = first("T reference", tvar_refs);
+      let ids = highlight_ids(info_map, Info.InfoTyp(ref_ti));
       let binding = find_tvar_binding(info_map, "T");
       check(bool, "found T binding", true, binding != None);
       let (binding_id, _) = Option.value_exn(binding);
@@ -556,7 +556,7 @@ let test_ctr_def_named_like_its_type =
       let exp =
         parse_exp("type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v");
       let info_map = statics(exp);
-      let (ctr_def_id, ctr_def_info) =
+      let (_, ctr_def_info) =
         Option.value_exn(find_ctr_def(info_map, "Foo"));
       let (tpat_id, _) =
         Option.value_exn(find_tvar_binding(info_map, "Foo"));
@@ -575,13 +575,17 @@ let test_ctr_def_named_like_its_type =
         false,
         has_id(ctr_ids, tpat_id),
       );
-      /* The annotation `Foo` refers to the alias, not the constructor */
-      let (_, ann_info) =
-        List.find_exn(
-          ~f=((id, _)) => !Id.equal(id, ctr_def_id),
+      /* The annotation `Foo` refers to the alias, not the constructor.
+       * `Foo(Int)` has several ids, each with its own entry for the
+       * definition, and map order varies with how many ids earlier tests
+       * minted: tell definition from annotation by the info, not the id. */
+      let (ctr_defs, anns) =
+        List.partition_tf(
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
           find_tvar_refs(info_map, "Foo"),
         );
-      let ann_ids = highlight_ids(info_map, ann_info);
+      let (_, ann_ti) = first("Foo annotation", anns);
+      let ann_ids = highlight_ids(info_map, Info.InfoTyp(ann_ti));
       check(
         bool,
         "alias use highlights alias",
@@ -592,7 +596,7 @@ let test_ctr_def_named_like_its_type =
         bool,
         "alias use doesn't highlight constructor",
         false,
-        has_id(ann_ids, ctr_def_id),
+        List.exists(~f=((id, _)) => has_id(ann_ids, id), ctr_defs),
       );
     },
   );
@@ -606,23 +610,19 @@ let test_bare_ctr_def_named_like_its_type =
       let info_map = statics(exp);
       let defs =
         List.filter(
-          ~f=
-            ((_, info: Info.t)) =>
-              switch (info) {
-              | InfoTyp(ti) => Info.typ_is_constructor_expected(ti)
-              | _ => false
-              },
+          ~f=((_, ti)) => Info.typ_is_constructor_expected(ti),
           find_tvar_refs(info_map, "Foo"),
         );
       check(bool, "found bare constructor definition", true, defs != []);
       List.iter(
         ~f=
-          ((_, info)) =>
+          ((_, ti)) =>
             check(
               option(string),
               "bare constructor definition has no binding site",
               None,
-              Info.get_binding_site(info) |> Option.map(~f=Id.to_string),
+              Info.get_binding_site(Info.InfoTyp(ti))
+              |> Option.map(~f=Id.to_string),
             ),
         defs,
       );
