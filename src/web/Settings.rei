@@ -25,6 +25,7 @@ module Model: {
     agent_globals: AgentGlobals.Model.t,
     line_numbers: bool,
     relative_line_numbers: bool,
+    show_action_explorer: bool,
     cap_undo_stack: bool,
     show_row_lines: bool,
     show_incremental_deco: bool,
@@ -113,6 +114,7 @@ module Update: {
     | SampleStickyInPlace
     | ToggleLineNumbers
     | ToggleRelativeLineNumbers
+    | ToggleActionExplorer
     | CapUndoStack
     | ShowRowLines
     | ShowIncrementalDeco

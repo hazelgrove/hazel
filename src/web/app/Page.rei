@@ -7,6 +7,7 @@ module Model: {
     editors: Editors.Model.t,
     explain_this: ExplainThisModel.t,
     selection,
+    action_explorer: ActionExplorer.Model.t,
   };
   let equal: (t, t) => bool;
   /* The current lesson's reference panel, if in Tutorial and it has one. */
@@ -31,6 +32,7 @@ module Update: {
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
     | ExplainThis(ExplainThisUpdate.update)
+    | ActionExplorer(ActionExplorer.Update.t)
     | MakeActive(selection)
     | Benchmark(benchmark_action)
     | Refresh

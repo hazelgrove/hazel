@@ -42,6 +42,7 @@ module Utils: {
   let update_context:
     (
       ~session_mode: AgentGlobals.Model.session_mode,
+      ~cursor_context: string=?,
       string,
       string,
       string,
@@ -60,6 +61,13 @@ module Utils: {
   let init: (~system_prompt: string, ~dev_notes: string) => Model.t;
 };
 module Update: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type context_snapshot = {
+    agent_editor_view: string,
+    static_errors: string,
+    test_results: string,
+    cursor_context: string,
+  };
   module Action: {
     [@deriving (show({ with_path: false }), sexp, yojson)]
     type t =
@@ -68,7 +76,7 @@ module Update: {
       | BranchOff(Haz3lcore.Id.t)
       | AgentContextAction(Haz3lcore.AgentContext.Update.action)
       | WorkbenchAction(Haz3lcore.AgentWorkbench.Update.Action.action)
-      | UpdateContext(AgentGlobals.Model.session_mode, string, string, string)
+      | UpdateContext(AgentGlobals.Model.session_mode, context_snapshot)
       | AppendToMessageContent(Haz3lcore.Id.t, string)
       | OverwriteMessage(Haz3lcore.Id.t, Message.Model.t)
       | SwitchView(Model.current_view)

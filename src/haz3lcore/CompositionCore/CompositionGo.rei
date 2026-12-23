@@ -4,7 +4,8 @@ module Local: {
   type inner_term =
     | Pat
     | Def
-    | Body;
+    | Body
+    | TypeAnn;
   module Utils: {
     let get_inner_term_id: (inner_term, node) => Language.Id.t;
     let is_module_member: node => bool;
@@ -120,7 +121,15 @@ module Local: {
       ~syntax: CachedSyntax.t,
       ~mk_statics: Zipper.t => Language.StaticsBase.Map.t
     ) =>
-    Core._result(Zipper.t, Action.Failure.t);
+    Core.result((Zipper.t, option(string)), Action.Failure.t);
+  let read_dispatch:
+    (
+      ~action: CompositionActions.read_action,
+      ~z: Zipper.t,
+      ~info_map: Language.StaticsBase.Map.t,
+      ~syntax: CachedSyntax.t
+    ) =>
+    Core.result(string, Action.Failure.t);
   let composition_dispatch:
     (
       ~initial_info_map: option(Language.StaticsBase.Map.t)=?,
@@ -129,7 +138,7 @@ module Local: {
       Zipper.t,
       Zipper.t => Language.StaticsBase.Map.t
     ) =>
-    Core._result(Zipper.t, Action.Failure.t);
+    Core.result((Zipper.t, option(string)), Action.Failure.t);
   let go:
     (
       ~mk_statics: Zipper.t => Language.StaticsBase.Map.t,
@@ -138,12 +147,13 @@ module Local: {
       ~z: Zipper.t,
       ~a: Action.Structural.t
     ) =>
-    Core.result(Zipper.t, Action.Failure.t);
+    Core.result((Zipper.t, option(string)), Action.Failure.t);
 };
 module Public: {
   let mk_statics_with:
     (Language.CoreSettings.t, Zipper.t) => Language.Statics.Map.t;
   let mk_statics: Zipper.t => Language.StaticsBase.Map.t;
+  let last_warning: ref(option(string));
   let go:
     (~syntax: CachedSyntax.t, ~z: Zipper.t, ~a: Action.Structural.t) =>
     Core.result(Zipper.t, Action.Failure.t);
@@ -156,4 +166,7 @@ module Public: {
       ~a: Action.Structural.t
     ) =>
     Core.result(Zipper.t, Action.Failure.t);
+  let read_dispatch:
+    (~action: CompositionActions.read_action, ~z: Zipper.t) =>
+    Core.result(string, Action.Failure.t);
 };

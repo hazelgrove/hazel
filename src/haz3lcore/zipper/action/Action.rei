@@ -79,16 +79,23 @@ module Structural: {
     | Definition
     | Body
     | Pattern
-    | BindingClause;
+    | BindingClause
+    | TypeAnnotation;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type insert_target =
     | After
     | Before;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type selector = string;
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Update(target, path, code)
     | Delete(target, path)
-    | Insert(insert_target, path, code);
+    | Insert(insert_target, path, code)
+    | SelectorUpdate(selector, code)
+    | SelectorDelete(selector)
+    | SelectorInsertBefore(selector, code)
+    | SelectorInsertAfter(selector, code);
 };
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type probe =

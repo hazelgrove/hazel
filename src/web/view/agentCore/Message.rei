@@ -91,6 +91,7 @@ module Utils: {
   let context_snapshot_body_for_llm:
     (
       ~session_mode: AgentGlobals.Model.session_mode,
+      ~cursor_context_content: string=?,
       string,
       string,
       string,
@@ -101,6 +102,7 @@ module Utils: {
   let mk_context_message:
     (
       ~session_mode: AgentGlobals.Model.session_mode,
+      ~cursor_context_content: string=?,
       string,
       string,
       string,

@@ -3,6 +3,17 @@ type language_server =
   | ShowUseSites(string)
   | ShowReferences(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type read_action =
+  | GetSyntax(Action.Structural.path)
+  | GetStatics(Action.Structural.path)
+  | GetContext(Action.Structural.path)
+  | Select(string)
+  | GetCanonical(string)
+  | GetCompleteness
+  | SelectorGetStatics(string)
+  | SelectorGetContext(string);
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_action =
   | PlaceProbe(list(string))
   | RemoveProbe(list(string))
@@ -20,6 +31,7 @@ type syntax_projector_action =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | EditorAction(Action.Structural.t)
+  | ReadAction(read_action)
   | LanguageServerAction(language_server)
   | InsertAtProgramBoundary(Action.Structural.insert_target, string)
   | WorkbenchAction(AgentWorkbench.Update.Action.BackendAction.action)

@@ -447,6 +447,7 @@ let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
     editors,
     explain_this: ExplainThisModel.init,
     selection: Editors.Selection.default_selection(editors),
+    action_explorer: ActionExplorer.Model.init,
   };
 };
 
