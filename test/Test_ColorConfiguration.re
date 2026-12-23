@@ -345,6 +345,16 @@ let a_non_theme_yields_no_colors = () =>
     ],
   );
 
+/* Where the UPDATE_* modes write. dune runs the tests inside _build, where the
+   first match for a path is dune's copy; the file to rewrite is the source. */
+let to_rewrite = (~rel, found) => {
+  let cwd = Stdlib.Sys.getcwd();
+  switch (String.substr_index(cwd, ~pattern="/_build/")) {
+  | Some(i) => Filename.concat(String.prefix(cwd, i), rel)
+  | None => found
+  };
+};
+
 /* ── Golden: every variable, every scheme ──────────────────────────────
 
       The slide is 165 variables across four schemes, and the interesting
@@ -415,6 +425,7 @@ let colors_match_golden = () => {
   let path = golden_path();
   let actual = render_golden();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_COLOR_GOLDEN"))) {
+    let path = to_rewrite(~rel="test/goldens/colors.tsv", path);
     Out_channel.write_all(path, ~data=actual);
     check(bool, "golden rewritten (" ++ path ++ ")", true, true);
   } else if (!Stdlib.Sys.file_exists(path)) {
@@ -577,6 +588,7 @@ let theme_css_is_current = () => {
   let path = theme_css_path();
   let wanted = render_theme_css();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
+    let path = to_rewrite(~rel=theme_css_rel, path);
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {

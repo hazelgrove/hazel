@@ -2,7 +2,7 @@ open Util;
 open Poly;
 
 module Settings = {
-  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
@@ -174,6 +174,119 @@ module Settings = {
     | ToggleFlat
     | ToggleExpanded(Id.t);
 
+  /* Which panel is selected, and whether the sidebar is open, in one editor
+     mode. */
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type panel_state = {
+    panel,
+    show: bool,
+  };
+
+  let closed: panel_state = {
+    panel: LanguageDocumentation,
+    show: false,
+  };
+
+  /* TaskReference only exists in Tutorial: anywhere else it becomes a closed
+     LanguageDocumentation sidebar, so ToggleShow there opens a real panel. */
+  let valid_in = (mode: EditorMode.t, state: panel_state): panel_state =>
+    switch (mode) {
+    | Tutorial => state
+    | Scratch
+    | Documentation
+    | Exercises
+    | Config =>
+      switch (state.panel) {
+      | TaskReference => closed
+      | LanguageDocumentation
+      | HelpfulAssistant
+      | Probes
+      | LogControl
+      | Problems
+      | DebugInfo
+      | Settings => state
+      }
+    };
+
+  let tutorial_default: panel_state = {
+    panel: TaskReference,
+    show: true,
+  };
+
+  /* Each mode remembers its own sidebar, so switching modes shows the target
+     mode's sidebar and leaves the one being left as it was. On first visit
+     only Tutorial opens a sidebar (its task reference). Per-field defaults
+     let a blob written before a mode existed still load. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  [@sexp.allow_extra_fields]
+  type by_mode = {
+    [@sexp.default tutorial_default] [@yojson.default tutorial_default]
+    tutorial: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    scratch: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    documentation: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    exercises: panel_state,
+    [@sexp.default closed] [@yojson.default closed]
+    config: panel_state,
+  };
+
+  let init_by_mode: by_mode = {
+    tutorial: tutorial_default,
+    scratch: closed,
+    documentation: closed,
+    exercises: closed,
+    config: closed,
+  };
+
+  let get = (mode: EditorMode.t, by_mode: by_mode): panel_state =>
+    switch (mode) {
+    | Tutorial => by_mode.tutorial
+    | Scratch => by_mode.scratch
+    | Documentation => by_mode.documentation
+    | Exercises => by_mode.exercises
+    | Config => by_mode.config
+    };
+
+  let set =
+      (mode: EditorMode.t, state: panel_state, by_mode: by_mode): by_mode => {
+    let state = valid_in(mode, state);
+    switch (mode) {
+    | Tutorial => {
+        ...by_mode,
+        tutorial: state,
+      }
+    | Scratch => {
+        ...by_mode,
+        scratch: state,
+      }
+    | Documentation => {
+        ...by_mode,
+        documentation: state,
+      }
+    | Exercises => {
+        ...by_mode,
+        exercises: state,
+      }
+    | Config => {
+        ...by_mode,
+        config: state,
+      }
+    };
+  };
+
+  /* Shadows the derived by_mode_of_sexp, which t_of_sexp below then uses, so
+     loading also goes through `set`: a persisted TaskReference outside
+     Tutorial (hand-edited, or from an older build) is normalized before
+     anything can render or re-save it. */
+  let by_mode_of_sexp = (sexp: Sexplib.Sexp.t): by_mode => {
+    let loaded = by_mode_of_sexp(sexp);
+    List.fold(EditorMode.all, ~init=loaded, ~f=(acc, mode) =>
+      set(mode, get(mode, loaded), acc)
+    );
+  };
+
   /* Extra fields are tolerated so a settings blob written by an older build
      (which stored the inverse, `debug_collapsed`) still loads instead of
      failing t_of_sexp and resetting every other setting. Persistence goes
@@ -181,8 +294,10 @@ module Settings = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   [@sexp.allow_extra_fields]
   type t = {
-    show: bool,
-    panel,
+    /* Replaced the single global `show` and `panel`; a blob that still has
+       them loads with every mode at its default sidebar. */
+    [@sexp.default init_by_mode] [@yojson.default init_by_mode]
+    by_mode,
     problems: problems_settings,
     debug_show_raw: bool,
     /* Debug sidebar sections/fields the user has expanded, keyed by section
@@ -206,6 +321,14 @@ module Settings = {
                                                 ["Stepper", "Developer"]
                                               ]
     settings_folded: list(string),
+  };
+
+  let current = (~mode: EditorMode.t, settings: t): panel_state =>
+    get(mode, settings.by_mode);
+
+  let set_current = (~mode: EditorMode.t, state: panel_state, settings: t): t => {
+    ...settings,
+    by_mode: set(mode, state, settings.by_mode),
   };
 
   let is_debug_expanded = (key: string, settings: t) =>

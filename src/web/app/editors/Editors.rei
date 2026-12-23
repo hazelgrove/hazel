@@ -1,11 +1,7 @@
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
-    | Scratch
-    | Documentation
-    | Exercises
-    | Config
-    | Tutorial;
+    EditorMode.t = | Scratch | Documentation | Exercises | Config | Tutorial;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
@@ -13,6 +9,7 @@ module Model: {
     | Exercises(ExercisesMode.Model.t)
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
+  let mode_of: t => mode;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
@@ -85,6 +82,8 @@ module Selection: {
     | Tutorial(TutorialMode.Selection.t)
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
+  /** `selection`, moved to an existing cell if an edit removed its own. */
+  let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
     Cursor.cursor(Update.t);

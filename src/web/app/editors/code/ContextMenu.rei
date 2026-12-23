@@ -33,6 +33,8 @@ module WithContext: {
     option(Ui_effect.t(unit));
 };
 
+/* The DOM id of the menu. */
+let element_id: string;
 let view:
   (
     ~inject: command => Ui_effect.t(unit),

@@ -7,6 +7,10 @@
 let get_elem_by_id: string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_elem_by_id_opt:
   string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+/** A projector's element, by its id, in the selected cell: two cells may draw
+    the same projector. What a click selects counts from the next render. */
+let get_elem_in_selected_cell:
+  string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let get_elem_by_selector:
   string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_child_with_class:
@@ -41,6 +45,24 @@ let find_ancestor_with_class:
   option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let adjust_scroll:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+/** The computed `overflow-<axis>` of an element, axis "X" or "Y". */
+let computed_overflow:
+  (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) => string;
+module CodeScroll: {
+  let class_name: string;
+  let containing:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
+    option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+  let visible_x:
+    Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => (float, float);
+  let scroll_by:
+    (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
+  /** Pixels to scroll right (negative: left) to bring the element spanning
+      [el_left, el_right] within [left, right], less a 10% margin each side;
+      zero if it already is. */
+  let reveal_delta:
+    (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
+};
 let caret_in_view: unit => bool;
 let scroll_cursor_into_view_if_needed: unit => unit;
 let main_scroll_top: unit => float;
@@ -61,7 +83,8 @@ let releasePointerCapture:
 let hasPointerCapture:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), int) => bool;
 let set_css_custom_property: (string, string) => unit;
-let update_main_scroll_width: unit => unit;
+/** Scrolls #main by `dy` px, carrying the sub-pixel remainder. */
+let scroll_main_by: float => unit;
 let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
@@ -78,7 +101,8 @@ let on_dpr_change: (unit => unit) => unit;
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  let set_param: (string, string) => unit;
+  /* `None` removes the param */
+  let set_param: (string, option(string)) => unit;
   /* The address bar with exactly these parameters, in one history entry. */
   let set_params: list((string, string)) => unit;
   /** This page's address with exactly these parameters and no fragment:
@@ -88,7 +112,6 @@ module QueryParams: {
 let navigate_probes:
   (
     ~skip_unaligned: bool=?,
-    string,
     [
       | `Down
       | `Up

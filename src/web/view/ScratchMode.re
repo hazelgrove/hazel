@@ -117,18 +117,25 @@ module Scratchpad = {
     dormant: true,
   };
 
-  let blank_drv = (~settings, name: string): t => {
+  let mk_drv = (~settings, name: string, spec: DerivationExercise.spec): t => {
     name,
     kind:
       Drv(
         DerivationExerciseMode.Model.of_spec(
           ~settings,
           ~instructor_mode=false,
-          DerivationExercise.blank_spec(~title=name, ~module_name=name),
+          spec,
         ),
       ),
     dormant: false,
   };
+
+  let blank_drv = (~settings, name: string): t =>
+    mk_drv(
+      ~settings,
+      name,
+      DerivationExercise.blank_spec(~title=name, ~module_name=name),
+    );
 };
 
 module Model = {
@@ -355,19 +362,7 @@ module Persist = {
          registered spec. Otherwise fall back to a code slide (either the
          named documentation slide, or an empty code scratchpad). */
       switch (Init.find_documentation_drv_spec(name)) {
-      | Some(spec) =>
-        Scratchpad.{
-          name,
-          kind:
-            Drv(
-              DerivationExerciseMode.Model.of_spec(
-                ~settings,
-                ~instructor_mode=false,
-                spec,
-              ),
-            ),
-          dormant: false,
-        }
+      | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
       | None =>
         let agent =
           switch (load_agent(prefix, name)) {
@@ -602,27 +597,34 @@ module Update = {
     };
   };
 
-  /* The address bar, as a link to a copy of this scratchpad. */
-  let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+  /* What Share does to the URL's query params for a slide, in order; `None`
+     removes one. A derivation slide has no shareable text, so it removes
+     both, lest an earlier slide's link be copied as this one's. */
+  let share_params =
+      (scratchpad: Scratchpad.t): list((string, option(string))) =>
     switch (scratchpad.kind) {
-    | Code({ editor, _ }) =>
-      DeepLink.to_params({
-        place:
-          Some({
-            target:
-              Scratchpad({
-                name: scratchpad.name,
-                text: CellEditor.Model.to_string(editor),
-              }),
-            position: None,
-          }),
-        panel: None,
-      })
-      |> JsUtil.QueryParams.set_params
-    | Drv(_) => ()
+    | Code({ editor, _ }) => [
+        ("name", Some(scratchpad.name)),
+        (
+          "share",
+          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
+        ),
+      ]
+    | Drv(_) => [("name", None), ("share", None)]
     };
-  };
+
+  /* The address bar, as a link to a copy of this scratchpad: exactly the
+     params Share sets, in one history entry, so none left from the link
+     that brought the reader here (a slide, a panel, a caret) rides along
+     (#2583's review). The same params as DeepLink.to_params of this
+     scratchpad with no position or panel. */
+  let encode_scratch_slide = (model: Model.t): unit =>
+    List.nth_exn(model.scratchpads, model.current)
+    |> share_params
+    |> List.filter_map(~f=((name, value)) =>
+         Option.map(value, ~f=value => (name, value))
+       )
+    |> JsUtil.QueryParams.set_params;
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
@@ -937,7 +939,15 @@ module Update = {
         };
       | Drv(_) =>
         let new_sp =
-          Scratchpad.blank_drv(~settings=settings.core, scratchpad.name);
+          switch (
+            is_documentation
+              ? Init.find_documentation_drv_spec(scratchpad.name) : None
+          ) {
+          | Some(spec) =>
+            Scratchpad.mk_drv(~settings=settings.core, scratchpad.name, spec)
+          | None =>
+            Scratchpad.blank_drv(~settings=settings.core, scratchpad.name)
+          };
         {
           ...model,
           scratchpads:
@@ -1091,6 +1101,18 @@ module Selection = {
     | Cell(CellEditor.Selection.t)
     | Drv(DerivationExerciseMode.Selection.t)
     | TextBox;
+
+  let clamp = (~selection: t, model: Model.t): t =>
+    switch (selection) {
+    | Drv(s) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Drv(m) =>
+        Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
+      | Code(_) => selection
+      }
+    | Cell(_)
+    | TextBox => selection
+    };
 
   let get_cursor_info =
       (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
