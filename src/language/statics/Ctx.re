@@ -134,7 +134,10 @@ type by =
   | Bound(TyVar.t)
   /* the name its binder has in the term being read, as a type in that term
      does before it is resolved ([refers_in_term]) */
-  | InTerm(TyVar.t);
+  | InTerm(TyVar.t)
+  /* whatever its name is, as what defines a type: an alias, or a value that
+     may be a module */
+  | Definition;
 
 [@deriving show({ with_path: false })]
 type how_many =
@@ -163,7 +166,8 @@ module Question = {
     fun
     | Written(_) => 0
     | Bound(_) => 1
-    | InTerm(_) => 2;
+    | InTerm(_) => 2
+    | Definition => 3;
   let rank_how_many =
     fun
     | Newest => 0
@@ -173,7 +177,7 @@ module Question = {
     | (Written(a), Written(b)) => String.compare(a, b)
     | (Bound(a), Bound(b))
     | (InTerm(a), InTerm(b)) => TyVar.compare(a, b)
-    | (Written(_) | Bound(_) | InTerm(_), _) =>
+    | (Written(_) | Bound(_) | InTerm(_) | Definition, _) =>
       Int.compare(rank_by(a), rank_by(b))
     };
   let compare = (a, b) =>
@@ -188,12 +192,13 @@ module Question = {
     | c => c
     };
   let hash = ({ how_many, among, by }) =>
-    36
+    48
     * (
       switch (by) {
       | Written(x) => String.hash(x)
       | Bound(x)
       | InTerm(x) => TyVar.hash(x)
+      | Definition => 0
       }
     )
     + 6
@@ -223,18 +228,53 @@ let value_refers_in_term = (x: TyVar.t, v: var_entry): bool =>
   | None => TyVar.equal(v.name, x)
   };
 
+/* Whether a value of type [typ] may be a module, as far as the form of the type
+   says: a name can stand for a signature. */
+let rec may_be_module = (typ: TermBase.typ_t): bool =>
+  switch (typ.term) {
+  | Sig(_)
+  | Var(_)
+  | TypeMember(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypParamAp(_)
+  | Rec(_) => true
+  | Parens(typ)
+  | Projector(_, typ) => may_be_module(typ)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | ExplicitNonlabel
+  | Label(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | TupLabel(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | ProofOf(_) => false
+  };
+
 let answers = ({ among, by, how_many: _ }: question, entry: entry): bool => {
   let var_named = (v: var_entry) =>
     switch (by) {
     | Written(x) => String.equal(TyVar.written(v.name), x)
     | Bound(x) => TyVar.equal(v.name, x)
     | InTerm(x) => value_refers_in_term(x, v)
+    | Definition => may_be_module(v.typ)
     };
   let tvar_named = (v: tvar_entry) =>
     switch (by) {
     | Written(x) => String.equal(TyVar.written(v.name), x)
     | Bound(x) => TyVar.equal(v.name, x)
     | InTerm(x) => refers_in_term(x, v)
+    | Definition =>
+      switch (v.kind) {
+      | Singleton(_) => true
+      | Abstract => false
+      }
     };
   switch (entry, among) {
   | (TVarEntry(v), Types | TypesOrValues) => tvar_named(v)
@@ -246,7 +286,8 @@ let answers = ({ among, by, how_many: _ }: question, entry: entry): bool => {
     switch (by) {
     | Written(x) => String.equal(name, x)
     | Bound(_)
-    | InTerm(_) => false
+    | InTerm(_)
+    | Definition => false
     }
   | (TVarEntry(_), Values | Constructors | Livelits | ValuesOrConstructors)
   | (VarEntry(_), Types | Constructors | Livelits)
@@ -280,11 +321,14 @@ type tail_index = {
   values: by_written,
   ctrs: by_written,
   livelits: by_written,
+  /* all those by [Definition], and where they are */
+  definitions: list((int, entry)),
 };
 
 let tail_index: ref(option(tail_index)) = ref(None);
 
 let index_tail = (tail: list(entry)): unit => {
+  let placed = List.mapi(tail, ~f=(i, entry) => (i, entry));
   let table = (): by_written => Hashtbl.create(~size=256, (module String));
   let (types, values, ctrs, livelits) = (table(), table(), table(), table());
   /* From the oldest, so each name's newest entry comes to be first. */
@@ -300,8 +344,13 @@ let index_tail = (tail: list(entry)): unit => {
           };
         Hashtbl.add_multi(tbl, ~key, ~data=(i, entry));
       },
-    List.rev(List.mapi(tail, ~f=(i, entry) => (i, entry))),
+    List.rev(placed),
   );
+  let definition = {
+    how_many: Every,
+    among: TypesOrValues,
+    by: Definition,
+  };
   tail_index :=
     Some({
       tail,
@@ -309,6 +358,8 @@ let index_tail = (tail: list(entry)): unit => {
       values,
       ctrs,
       livelits,
+      definitions:
+        List.filter(placed, ~f=((_, entry)) => answers(definition, entry)),
     });
 };
 
@@ -333,13 +384,13 @@ let ends_in_indexed_tail = (ctx: t): bool => {
 
 /* The entries of the indexed tail that answer the question, newest first. */
 let indexed = (ix: tail_index, q: question): list(entry) => {
-  let written =
+  let find = tbl =>
     switch (q.by) {
-    | Written(x) => x
+    | Written(x) => Hashtbl.find_multi(tbl, x)
     | Bound(x)
-    | InTerm(x) => TyVar.written(x)
+    | InTerm(x) => Hashtbl.find_multi(tbl, TyVar.written(x))
+    | Definition => ix.definitions
     };
-  let find = tbl => Hashtbl.find_multi(tbl, written);
   let merge = List.merge(~compare=((i, _), (j, _)) => Int.compare(i, j));
   let found =
     switch (q.among) {
@@ -348,7 +399,13 @@ let indexed = (ix: tail_index, q: question): list(entry) => {
     | Constructors => find(ix.ctrs)
     | Livelits => find(ix.livelits)
     | ValuesOrConstructors => merge(find(ix.values), find(ix.ctrs))
-    | TypesOrValues => merge(find(ix.types), find(ix.values))
+    | TypesOrValues =>
+      switch (q.by) {
+      | Definition => ix.definitions
+      | Written(_)
+      | Bound(_)
+      | InTerm(_) => merge(find(ix.types), find(ix.values))
+      }
     };
   let answer = ((_, e)) => answers(q, e) ? Some(e) : None;
   switch (q.how_many) {
@@ -1166,6 +1223,16 @@ let binding_of = (ctx: t, name: Var.t): Binding.t =>
       name,
     }
   };
+
+let definitions = (ctx: t): list(entry) =>
+  ask(
+    ctx,
+    {
+      how_many: Every,
+      among: TypesOrValues,
+      by: Definition,
+    },
+  );
 
 /* Everything in scope, newest first. */
 let entries = (ctx: t): list(entry) => {

@@ -100,7 +100,7 @@ let definitions_in =
       };
     };
   List.concat_map(
-    Ctx.entries(ctx),
+    Ctx.definitions(ctx),
     ~f=
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
@@ -229,13 +229,9 @@ let place = (~scopes=[], ctx: Ctx.t): place => {
   scopes,
   definitions:
     lazy(
-      /* Which of them is taken is asked again (can_read, same_type), and that
-         is what the type shown depends on. */
-      Ctx.untraced(() =>
-        definitions_in(
-          ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
-          ctx,
-        )
+      definitions_in(
+        ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
+        ctx,
       )
     ),
   done_: ObjectTable.create(),

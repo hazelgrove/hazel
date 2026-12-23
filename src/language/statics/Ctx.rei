@@ -200,6 +200,9 @@ let added: (t, t) => list(entry);
 /* [scope], which extends [ctx], with the module each of these variables bound
    since stands for noted on its entry (var_entry's stands_for). */
 let note_modules: (~notes: list((TyVar.t, TermBase.typ_t)), ~ctx: t, t) => t;
+/* What can give a type a name, newest first: every alias, and every value that
+   may be a module. */
+let definitions: t => list(entry);
 /* Everything in scope, newest first: a read of the whole ctx, so an item
    whose check does this is never reused in another. */
 let entries: t => list(entry);
