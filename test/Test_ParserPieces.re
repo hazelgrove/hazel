@@ -298,6 +298,43 @@ let tests = (
       "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
     ),
     same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
+    same(
+      "incomplete child inside right-ended incomplete tile",
+      ~min_segment_size=1,
+      "let (x in a + b ) ; c ",
+    ),
+    Alcotest.test_case(
+      "cuts after right-ended incomplete tiles",
+      `Quick,
+      () => {
+        let tail =
+          String.concat(
+            ~sep=" ",
+            List.init(10, ~f=i => Printf.sprintf("let x%d = %d in", i, i)),
+          )
+          ++ " x0";
+        List.iter(
+          [
+            ("let without =", "let x in\n" ++ tail),
+            ("if without then", "if a else b ;\n" ++ tail),
+            ("type without =", "type T in\n" ++ tail),
+            ("stray closing paren", ") ;\n" ++ tail),
+          ],
+          ~f=((label, text)) => {
+            Alcotest.(check(bool))(
+              label ++ ": cut into pieces",
+              true,
+              is_cut(text, ~root=Exp),
+            );
+            Alcotest.(check(bool))(
+              label ++ ": reads as whole",
+              true,
+              reads_as_whole(text, ~root=Exp),
+            );
+          },
+        );
+      },
+    ),
     law(
       ~name="any tokens, cut everywhere",
       ~count=500,
