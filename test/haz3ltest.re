@@ -75,6 +75,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_ResetExercise.tests,
+      Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
