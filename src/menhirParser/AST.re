@@ -188,7 +188,6 @@ let gen_name = (~first, ~second, fresh: QCheck.Gen.t(string)) =>
 
 module Var = {
   let gen =
-  | SigItemTypeAbstract(tpat)
     gen_name(~first="x", ~second="y", gen_ident(~minimal_idents=false));
 };
 
@@ -574,6 +573,7 @@ and mod_item =
 and sig_item =
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   /* Binders as ModItemModule's. */
   | SigItemModule(
       [@gen
