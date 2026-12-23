@@ -515,6 +515,54 @@ let attempt =
     }
   };
 
+/* Whether typing the text of `seg`, from left to right, gives its tokens too.
+   Typed, a character joins the token before it if the two can be one: `+-` in
+   `1+-2` is one, and two to Menhir. And a word that opens a form does so, while
+   Menhir takes one that it does not know for a variable, as it does the
+   derivations' `of_prop`. */
+let reads_as_typed = (seg: Segment.t): bool => {
+  let joins = (before: option(Token.t), t: Token.t) =>
+    Option.exists(before, ~f=before =>
+      Token.is_potential_token(
+        Token.append(before, fst(Token.split_nth(t, 1))),
+      )
+    );
+  let opens_a_form = (t: Token.t) =>
+    switch (Form.Expansion.try_get(Exp, t)) {
+    | Some(([_, _, ..._], Left)) => true
+    | Some(_)
+    | None => false
+    };
+  /* The token that the next one would stand against */
+  let rec go = (before, seg: Segment.t): option(option(Token.t)) =>
+    List.fold(seg, ~init=Some(before), ~f=(before, p) =>
+      Option.bind(before, ~f=before =>
+        switch (p) {
+        | Piece.Secondary(_)
+        | Grout(_)
+        | Projector(_) => Some(None)
+        | Tile(t) =>
+          let shard = (before, i) => {
+            let token = Tile.token(t, i);
+            joins(before, token)
+            || Tile.arity(t) == 1
+            && opens_a_form(token)
+              ? None : Some(Some(token));
+          };
+          Aba.mk(t.shards, t.children)
+          |> Aba.fold_left(
+               i => shard(before, i),
+               (before, child, i) =>
+                 before
+                 |> Option.bind(~f=go(_, child))
+                 |> Option.bind(~f=shard(_, i)),
+             );
+        }
+      )
+    );
+  Option.is_some(go(None, seg));
+};
+
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
    not complete programs; complete with a hole, then strip exactly the
    space+grout we appended. */

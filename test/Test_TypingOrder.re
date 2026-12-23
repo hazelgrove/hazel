@@ -1621,6 +1621,14 @@ let in_any_order = [
   /* What the fast parser reads otherwise. */
   entered_case(~entry=Pasted, ["of_alfa_exp ", "a end"], [2, 1]),
   entered_case(~entry=Pasted, ["", "a::- b"], [1, 2]),
+  /* 2888/F39: two of its tokens are one when typed. */
+  entered_case(~entry=Pasted, ["", "1+-2"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "1*-2"], [1, 2]),
+  entered_case(~entry=Pasted, ["", "a&&!b"], [1, 2]),
+  /* And a word that is a derivation's keyword. */
+  entered_case(~entry=Pasted, ["of_prop ", "a end"], [2, 1]),
+  entered_case(~entry=Pasted, ["of_ctx ", "a end"], [2, 1]),
+  entered_case(~entry=Pasted, ["of_jdmt ", "a end"], [2, 1]),
 ];
 
 let typed_last_case = pieces =>

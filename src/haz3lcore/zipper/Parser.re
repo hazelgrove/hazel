@@ -242,14 +242,6 @@ let has_balanced_delimiters = (s: string): bool => {
   ok^ && List.is_empty(stack^);
 };
 
-/* What Menhir accepts and reads differently: it knows no derivations, and takes
-   their keywords for variables where one is pasted in part; and it reads two
-   operators in the `::-` of `a::- b`, which typed is one token. */
-let read_otherwise_when_typed = (clipboard: string): bool =>
-  List.exists(["of_alfa_", "::-"], ~f=substring =>
-    String.is_substring(clipboard, ~substring)
-  );
-
 /* Gate for the FastParse paste attempt (segment splice at the caret).
    Requires: caret between tokens, no incomplete tiles, Exp sort, no
    token merging at boundaries, and balanced delimiters in the clipboard.
@@ -272,8 +264,6 @@ let fast_paste_blocker =
     Some("clipboard delimiters unbalanced");
   } else if (boundary_merges(clipboard, z, ~root)) {
     Some("clipboard would merge with a token at the caret boundary");
-  } else if (read_otherwise_when_typed(clipboard)) {
-    Some("clipboard has a derivation, or symbols typed as one");
   } else {
     None;
   };
@@ -300,6 +290,8 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
+    | Ok({ segment, _ }) when !FastParse.reads_as_typed(segment) =>
+      Error("typed, it has other tokens")
     | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
          lands BEFORE any grout a body-less fragment opens (matching the
