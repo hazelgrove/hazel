@@ -543,6 +543,34 @@ let table_proj_error_tests = {
   ];
 };
 
+/* --- TableProj.placeholder tests --- */
+
+/* The columns of code the projector reserves for a one-row table. */
+let reserved_width = (cells: list((string, Exp.t))): int => {
+  let table = mk_table([cells]);
+  let model = TableProj.M.init(Exp(table)) |> Option.value_exn;
+  TableProj.M.placeholder(model, mk_info(Some(table))).horizontal;
+};
+
+let table_proj_width_tests = {
+  module G = IdTagged.FreshGrammar.Exp;
+  [
+    /* proj-table.css pads each cell by 1.6ch a side, at 0.9 of the code's
+       size: 2.9 columns, so a one-character column takes nearly 4 */
+    test_case(
+      "each column gets room for its padding",
+      `Quick,
+      () => {
+        let width = names =>
+          reserved_width(List.map(~f=name => (name, G.int(1)), names));
+        let two = width(["a", "b"]);
+        let eight = width(["a", "b", "c", "d", "e", "f", "g", "h"]);
+        check(bool, "six more columns", true, eight - two >= 6 * 4);
+      },
+    ),
+  ];
+};
+
 /* --- packed_renderer round-trip tests --- */
 
 let packed_renderer_tests = {
@@ -614,5 +642,6 @@ let tests = (
   @ sort_tests
   @ type_utility_tests
   @ table_proj_error_tests
+  @ table_proj_width_tests
   @ packed_renderer_tests,
 );

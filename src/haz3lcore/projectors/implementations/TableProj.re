@@ -88,8 +88,9 @@ module M: Projector = {
       /* Outer space reserved for the table frame itself (border + the
        * .table-inner wrapper's 5px horizontal padding, approximated). */
       let outer_padding_chars = 4;
-      /* Approximate per-column cell padding, in characters. */
-      let per_column_padding_chars = 2;
+      /* Per-column cell padding, in characters: proj-table.css pads a cell by
+       * 1.6ch on each side, in a font a little smaller than the code's. */
+      let per_column_padding_chars = 3;
       /* Beyond this row count the table switches to scrolled mode with
        * sticky headers — see proj-table.css's `:has(tbody tr:nth-child(10))`
        * selector. Must stay in sync with that threshold. */
