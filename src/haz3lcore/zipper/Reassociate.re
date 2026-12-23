@@ -492,7 +492,7 @@ let accept_candidate =
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
-    |> Relatives.reassemble;
+    |> Relatives.reassemble(~since=Edited(Relatives.zip(base_scope)));
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
     {
@@ -506,7 +506,7 @@ let accept_candidate =
       ...z,
       relatives:
         Relatives.settle(
-          ~was=outer_ancestors,
+          ~was=z.relatives,
           ~root,
           Left,
           {

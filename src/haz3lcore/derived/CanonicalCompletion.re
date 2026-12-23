@@ -2172,7 +2172,7 @@ let rec complete_segment =
        top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
       seg
-      |> Segment.reassemble
+      |> Segment.reassemble(~since=Edited(seg))
       |> List.map(~f=(p: Piece.t) =>
            switch (p) {
            | Tile(t) =>

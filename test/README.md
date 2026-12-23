@@ -200,7 +200,8 @@ It holds steps and nodes for:
   a copy costs no extra steps, so only its node budget would catch it.
 
 It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
-typing in an unfinished form, which must not grow with the code around it.
+typing in an unfinished form and while closing one, which must not grow with the
+code around it, and while the caret moves, which remolds none.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

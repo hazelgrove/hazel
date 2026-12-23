@@ -78,73 +78,9 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t =>
      )
   |> Option.value_or_thunk(~default=() => Ancestors.sort(root, ancestors));
 
-/* Remold the immediate parent ancestor tile based on its
- * sibling context. This handles cases where completing a
- * bidelimited form (e.g. putting down a pending `(` to
- * complete `(...)`) leaves the caret inside, and the parent
- * tile needs a different mold (e.g. `ap(...)` instead of
- * plain parens) to fit its neighbors. */
-let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
-  switch (ancestors) {
-  | [] => []
-  | [(a, sibs), ...rest] =>
-    let outer_sort = Ancestors.sort(root, rest);
-    let (pre, _) = sibs;
-    let sort = {
-      let rec find_last_tile = (
-        fun
-        | [] => None
-        | [p, ...rest] =>
-          switch (Piece.is_tile(p)) {
-          | Some(t) => Some(t)
-          | None => find_last_tile(rest)
-          }
-      );
-      switch (find_last_tile(List.rev(pre))) {
-      | None => outer_sort
-      | Some(t) =>
-        let (_, r) = Tile.nibs(t);
-        r.sort;
-      };
-    };
-    switch (Form.remold_candidates(Ancestor.label(a), sort)) {
-    | []
-    | [_] => [(a, sibs), ...rest]
-    | forms =>
-      /* Not the grout, as in Segment.remold: it is there for the old mold,
-         and regrouting takes it out if the new one fits without. */
-      let pre = List.filter(fst(sibs), ~f=p => !Piece.is_grout(p));
-      let (_, left_shape, _) =
-        Segment.shape_affix(Left, pre, Nib.Shape.concave());
-      let l_idx = Ancestor.l_shard(a);
-      let a =
-        switch (
-          forms
-          |> List.filter(~f=((form, sort)) => {
-               let (l_nib, _) =
-                 Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
-               Nib.Shape.fits(left_shape, Nib.shape(l_nib));
-             })
-        ) {
-        | [(form, sort), ..._] => {
-            ...a,
-            form,
-            sort,
-          }
-        | [] => a
-        };
-      [(a, sibs), ...rest];
-    };
-  };
-
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
-  let s = Ancestors.sort(root, ancestors);
-  let siblings = Siblings.remold(siblings, s);
-  let ancestors = remold_parent(~root, ancestors);
-  {
-    ancestors,
-    siblings,
-  };
+  siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
+  ancestors,
 };
 
 /* Remold what lies around the ancestors that changed since `was`: those that
@@ -152,16 +88,31 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
  * ancestor was molded as the unfinished form's child: typing `let ` before
  * `x = 1; x` in `{ x = 1; x }` reads `1; x` as a pattern until the `=` is found
  * to be the `let`'s. Outermost first, as an ancestor's mold gives what is
- * inside it its sort; what is outside the outermost change stays. */
-let remold_ancestors =
-    (~was: Ancestors.t, { siblings, ancestors }: t, root: Sort.t): t => {
+ * inside it its sort. What is outside the outermost change stays, and so does
+ * what stood before that already, since text is molded from left to right. */
+let remold_ancestors = (~was: t, { siblings, ancestors }: t, root: Sort.t): t => {
+  let before_caret = fst(was.siblings);
+  /* `before` is what stood in the generation's place */
   let remold_generation =
-      ((a, (pre, suf)): Ancestors.generation, outer: Ancestors.t)
+      (
+        ~before: Segment.t,
+        (a, (pre, suf)): Ancestors.generation,
+        outer: Ancestors.t,
+      )
       : Ancestors.generation => {
-    let around = pre @ [Piece.Tile(Ancestor.zip(Segment.empty, a)), ...suf];
-    let (pre, rest) =
-      Segment.remold(around, Ancestors.sort(root, outer))
-      |> ListUtil.split_n(List.length(pre));
+    let settled =
+      List.zip_with_remainder(pre, before)
+      |> fst
+      |> List.take_while(~f=((p, q)) => phys_equal(p, q))
+      |> List.map(~f=fst);
+    let changed = List.drop(pre, List.length(settled));
+    let (changed, rest) =
+      Segment.remold_after(
+        settled,
+        changed @ [Piece.Tile(Ancestor.zip(Segment.empty, a)), ...suf],
+        Ancestors.sort(root, outer),
+      )
+      |> ListUtil.split_n(List.length(changed));
     switch (rest) {
     | [Tile({ form, sort, children, _ }), ...suf] =>
       let (left, right) =
@@ -175,32 +126,49 @@ let remold_ancestors =
             (left, List.drop(right, 1))
             |> Tuple2.map(~f=Segment.inner_regrout),
         },
-        (pre, suf),
+        (settled @ changed, suf),
       );
     | []
     | [Grout(_) | Secondary(_) | Projector(_), ..._] =>
       failwith("remold_ancestors: remolding keeps every piece")
     };
   };
-  let unchanged = (a: Ancestor.t, b: Ancestor.t) =>
-    Id.equal(a.id, b.id) && Poly.equal(a.shards, b.shards);
-  let (ancestors, _) =
-    List.fold_left(
-      List.rev(ancestors),
-      ~init=([], Some(List.rev(was))),
-      ~f=((outer, was), (a, _) as gen) =>
-      switch (was) {
-      | Some([(b, _), ...was]) when unchanged(a, b) => (
-          [gen, ...outer],
-          Some(was),
-        )
-      | Some(_)
-      | None => ([remold_generation(gen, outer), ...outer], None)
-      }
-    );
+  let same = List.equal(phys_equal);
+  let rec go = (~was: Ancestors.t, ~outer, ancestors: Ancestors.t) =>
+    switch (was, ancestors) {
+    | (_, []) => outer
+    | (
+        [(b, (pre_b, suf_b)), ...was],
+        [(a, (pre, suf)) as gen, ...inner],
+      )
+        when Id.equal(a.id, b.id) && Poly.equal(a.shards, b.shards) =>
+      let gen =
+        same(pre, pre_b) && same(suf, suf_b)
+          ? gen : remold_generation(~before=pre_b, gen, outer);
+      let outer = [gen, ...outer];
+      Mold.equal(Ancestor.mold(fst(gen)), Ancestor.mold(b))
+        ? go(~was, ~outer, inner) : inside_changed(~outer, inner);
+    | (_, [gen, ...inner]) =>
+      let before =
+        switch (was) {
+        | [(_, (pre, _)), ..._] => pre
+        | [] => before_caret
+        };
+      let gen = remold_generation(~before, gen, outer);
+      inside_changed(~outer=[gen, ...outer], inner);
+    }
+  /* What stands there stood somewhere else, or has another sort now */
+  and inside_changed = (~outer, ancestors) =>
+    switch (ancestors) {
+    | [] => outer
+    | [gen, ...inner] =>
+      let gen = remold_generation(~before=[], gen, outer);
+      inside_changed(~outer=[gen, ...outer], inner);
+    };
   {
     siblings,
-    ancestors,
+    ancestors:
+      go(~was=List.rev(was.ancestors), ~outer=[], List.rev(ancestors)),
   };
 };
 
@@ -263,16 +231,29 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   };
 };
 
-/* Mold and grout everything that changed since the ancestors were `was`. Whoever
- * puts forms together around the caret calls this. */
-let settle = (~was: Ancestors.t, ~root, d: Direction.t, rs: t): t =>
+/* Mold and grout everything that changed since `was`, which was settled itself.
+ * Whoever puts forms together around the caret calls this. */
+let settle = (~was: t, ~root, d: Direction.t, rs: t): t =>
   remold_ancestors(~was, rs, root) |> remold(_, root) |> regrout(d);
 
-/* Mold the children of an ancestor just put together for their places in it. */
-let settle_ancestor = (a: Ancestor.t): Ancestor.t => {
-  let settle = Segment.settle_children(Ancestor.mold(a));
+/* The children of `a`, with the sorts they are molded at. */
+let known_children = (a: Ancestor.t) =>
+  Tuple2.map2(a.shards, a.children, ~f=(shards, children) =>
+    Segment.with_known_sorts({
+      id: a.id,
+      form: a.form,
+      sort: a.sort,
+      shards,
+      children,
+    })
+  );
+
+/* `a`, just put together, with `children` molded for their places in it
+ * (Segment.settle_children). */
+let settle_ancestor =
+    (~since: Segment.since, a: Ancestor.t, (kids_l, kids_r)): Ancestor.t => {
+  let settle = Segment.settle_children(~since, Ancestor.mold(a));
   let (shards_l, shards_r) = a.shards;
-  let (kids_l, kids_r) = a.children;
   {
     ...a,
     children: (settle(shards_l, kids_l), settle(shards_r, kids_r)),
@@ -280,53 +261,60 @@ let settle_ancestor = (a: Ancestor.t): Ancestor.t => {
 };
 
 /* Move the shards of `a` that stand among the text inside it, and what is
- * beyond them, into `a`. None if there are none. */
+ * beyond them, into `a`. None if there are none. What `a` and those shards
+ * have in them already is settled; the text between them is not. */
 let absorb =
-    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) => {
+    (~since: Segment.since, a: Ancestor.t, sibs: Siblings.t)
+    : option((Ancestor.t, Siblings.t)) => {
+  /* Each child with the sort it is molded at, if it has been settled */
+  let known = Segment.with_known_sorts;
   let flatten_match =
     Aba.fold_right(
       (t: Tile.t, kid, (shards, kids)) =>
-        Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-      (t: Tile.t) => Aba.mk(t.shards, t.children),
+        Aba.mk(t.shards @ shards, known(t) @ [(kid, None), ...kids]),
+      (t: Tile.t) => Aba.mk(t.shards, known(t)),
     );
   let (match_l, match_r) =
     sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
   let (shards_l, shards_r) = a.shards;
-  let (kids_l, kids_r) = a.children;
+  let (kids_l, kids_r) = known_children(a);
   let (shards_l, kids_l, l) =
     switch (match_l) {
     | None => (shards_l, kids_l, fst(sibs))
     | Some((outer_l, match_l, inner_l)) =>
       let (shards, kids) = flatten_match(match_l);
-      (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
+      (shards_l @ shards, kids_l @ [(outer_l, None), ...kids], inner_l);
     };
   let (shards_r, kids_r, r) =
     switch (match_r) {
     | None => (shards_r, kids_r, snd(sibs))
     | Some((inner_r, match_r, outer_r)) =>
       let (shards, kids) = flatten_match(match_r);
-      (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
+      (shards @ shards_r, kids @ [(outer_r, None), ...kids_r], inner_r);
     };
   switch (match_l, match_r) {
   | (None, None) => None
   | (Some(_), _)
   | (_, Some(_)) =>
     Some((
-      settle_ancestor({
-        ...a,
-        shards: (shards_l, shards_r),
-        children: (kids_l, kids_r),
-      }),
+      settle_ancestor(
+        ~since,
+        {
+          ...a,
+          shards: (shards_l, shards_r),
+        },
+        (kids_l, kids_r),
+      ),
       (l, r),
     ))
   };
 };
 
-let reassemble_parent = (rs: t): t =>
+let reassemble_parent = (~since, rs: t): t =>
   switch (rs.ancestors) {
   | [] => rs
   | [(a, sibs), ...ancs] =>
-    switch (absorb(a, rs.siblings)) {
+    switch (absorb(~since, a, rs.siblings)) {
     | None => rs
     | Some((a, siblings)) => {
         siblings,
@@ -335,12 +323,14 @@ let reassemble_parent = (rs: t): t =>
     }
   };
 
-let reassemble_siblings = (rs: t) => {
+let reassemble_siblings = (~since, rs: t) => {
   ...rs,
-  siblings: Siblings.reassemble(rs.siblings),
+  siblings: Siblings.reassemble(~since, rs.siblings),
 };
 
-let reassemble = (rs: t): t => {
+/* Put together what belongs together around the caret. `since` says what the
+ * siblings were before, for Segment.settle_children. */
+let reassemble = (~since: Segment.since, rs: t): t => {
   let rec go = (rs: t): t =>
     switch (Segment.incomplete_tiles(snd(rs.siblings))) {
     | [] => rs
@@ -375,9 +365,10 @@ let reassemble = (rs: t): t => {
         /* Both sides are put together already. Only if their shards were
            remolded apart can the right side have other sorts inside it. */
         let a = Ancestor.reassemble(match_l, match_r);
+        let known = match =>
+          Segment.with_known_sorts(Tile.reassemble(match));
         let a =
-          Mold.equal(Ancestor.mold(a), Tile.mold(Aba.hd(match_r)))
-            ? a : settle_ancestor(a);
+          settle_ancestor(~since, a, (known(match_l), known(match_r)));
         let ancestors = [(a, rs.siblings), ...rs.ancestors];
         let siblings = (inner_l, inner_r);
         {
@@ -386,5 +377,5 @@ let reassemble = (rs: t): t => {
         };
       }
     };
-  rs |> reassemble_siblings |> reassemble_parent |> go;
+  rs |> reassemble_siblings(~since) |> reassemble_parent(~since) |> go;
 };

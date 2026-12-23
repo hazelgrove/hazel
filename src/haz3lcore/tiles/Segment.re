@@ -842,6 +842,42 @@ and remold_mpat = (shape, seg: t): t =>
     }
   };
 
+/* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
+   already, and what follows never changes it, but it says how `seg` starts:
+   `Int` after `x :` is a type. Only its end does: a tile of sort `s` there
+   was molded as one of `s`'s own run and not of another sort's within it, so
+   remolding can start at the last such tile. The exceptions are where the
+   run of another sort does not end again, or has tiles of sort `s` in it
+   too: after an unfinished form, a rule, or a derivation. */
+let remold_after = (pre: t, seg: t, s: Sort.t): t => {
+  let rec restart = (i, found, ps: t) =>
+    switch (ps) {
+    | [] => found
+    | [Grout(_) | Secondary(_) | Projector(_), ...ps] =>
+      restart(i + 1, found, ps)
+    | [Tile(t), ...ps] =>
+      let found = Sort.equal(t.sort, s) ? i : found;
+      let after = snd(Tile.nibs(t)).sort;
+      switch (after) {
+      | Rul
+      | Drv(_) => found
+      | _ when !Tile.has_end(Right, t) && !Sort.equal(after, s) => found
+      | Exp
+      | Pat
+      | Typ
+      | TPat
+      | Mod
+      | Sig
+      | MPat
+      | Any => restart(i + 1, found, ps)
+      };
+    };
+  let (before, from) = List.split_n(pre, restart(0, 0, pre));
+  let (_, shape, _) = shape_affix(Left, before, Nib.Shape.concave());
+  let remolded = remold(~shape, from @ seg, s);
+  List.drop(remolded, List.length(from));
+};
+
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list
@@ -975,21 +1011,75 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
 let inner_regrout = (children: list(t)): list(t) =>
   List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
-/* The children of a form just put together from loose pieces. Each was molded
-   as what followed the piece before it, or as what stood somewhere else
-   altogether, and is remolded for its place in the form: the `f(1)` of
-   `let x = f(1) in x` was a pattern's while `l` was missing. `shards` are the
-   form's shards that have the children between them. */
+/* What the code was before its parts are put together, which tells what is
+   newly enclosed. The callers say. */
+type since =
+  /* The same code: the caret moved, or a selection grew. */
+  | Same_code
+  /* Code edited since it was this segment. */
+  | Edited(t);
+
+/* Mold the children of a form just put together for their places in it. Only
+   what is newly enclosed, or whose sort changes, needs that: each child comes
+   with the sort it is molded at already, if it stood between the same two
+   delimiters before, and with None if it did not. A new one was molded as what
+   followed the piece before it, or as what stood somewhere else altogether:
+   the `f(1)` of `let x = f(1) in x` was a pattern's while `l` was missing.
+   Nothing is new in code that is the same. `shards` are the form's shards that
+   have the children between them. */
 let settle_children =
-    (mold: Mold.t, shards: list(int), children: list(t)): list(t) =>
+    (
+      ~since: since,
+      mold: Mold.t,
+      shards: list(int),
+      children: list((t, option(Sort.t))),
+    )
+    : list(t) =>
   children
-  |> List.mapi(~f=(i, child) => {
-       let (_, r) = Mold.nibs(~index=List.nth_exn(shards, i), mold);
-       remold(child, r.sort);
-     })
+  |> List.mapi(~f=(i, (child, known)) =>
+       switch (since, known) {
+       | (Same_code, _) => child
+       | (Edited(_), known) =>
+         let expected = Mold.child_sort(mold, List.nth_exn(shards, i));
+         Option.equal(Sort.equal, known, Some(expected))
+           ? child : remold(child, expected);
+       }
+     )
   |> inner_regrout;
 
-let rec reassemble = (seg: t): t =>
+/* The children of `t`, with the sorts they are molded at. */
+let with_known_sorts = (t: Tile.t): list((t, option(Sort.t))) =>
+  List.mapi(t.children, ~f=(i, child) =>
+    (
+      child,
+      Some(Mold.child_sort(Tile.mold(t), List.nth_exn(t.shards, i))),
+    )
+  );
+
+/* The sort that `child`, found after the shard `shard` of the form `id`, had
+   there before already. Rescanning takes unfinished forms apart, and most of
+   them are put together again as they were. */
+let known_since =
+    (since: since, ~id: Id.t, ~shard: int, child: t): option(Sort.t) =>
+  switch (since) {
+  | Same_code => None
+  | Edited(was) =>
+    List.find_map(was, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) when Id.equal(t.id, id) =>
+        List.zip_exn(List.drop_last_exn(t.shards), with_known_sorts(t))
+        |> List.find_map(~f=((s, (before, sort))) =>
+             s == shard && List.equal(phys_equal, before, child) ? sort : None
+           )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => None
+      }
+    )
+  };
+
+let rec reassemble = (~since: since, seg: t): t =>
   switch (incomplete_tiles(seg)) {
   | [] => seg
   | [t, ..._] =>
@@ -997,18 +1087,35 @@ let rec reassemble = (seg: t): t =>
     | None => seg
     | Some((seg_l, match, seg_r)) =>
       let t = Tile.reassemble(match);
-      let children = List.map(~f=reassemble, t.children);
       let children =
-        switch (Aba.get_as(match)) {
-        | [_] => inner_regrout(children)
-        | _ => settle_children(Tile.mold(t), t.shards, children)
-        };
+        Aba.fold_right(
+          (t: Tile.t, child, children) =>
+            with_known_sorts(t)
+            @ [
+              (
+                child,
+                known_since(since, ~id=t.id, ~shard=Tile.r_shard(t), child),
+              ),
+              ...children,
+            ],
+          with_known_sorts,
+          match,
+        )
+        |> List.map(~f=((child, known)) => {
+             let reassembled = reassemble(~since, child);
+             /* A form put together in it changes what is beside that. */
+             (
+               reassembled,
+               List.equal(phys_equal, child, reassembled) ? known : None,
+             );
+           });
       let p =
         Tile.to_piece({
           ...t,
-          children,
+          children:
+            settle_children(~since, Tile.mold(t), t.shards, children),
         });
-      seg_l @ [p, ...reassemble(seg_r)];
+      seg_l @ [p, ...reassemble(~since, seg_r)];
     }
   };
 

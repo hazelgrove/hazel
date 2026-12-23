@@ -306,10 +306,9 @@ let fresh_grammar_test = () => {
   );
 };
 
-/* An edit remolds what it may have changed, not a branch it did not touch
-   (2888/F22): the tiles remolded while typing in an unfinished form must be as
-   few whatever the size of the form around it. */
-let typing_test = () => {
+/* The tiles that `actions` remold, in `before ++ after` with the caret between
+   the two. */
+let tiles_remolded = (~before, ~after, actions): int => {
   open Haz3lcore;
   let syntax = CachedSyntax.init(Zipper.init());
   let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
@@ -327,30 +326,119 @@ let typing_test = () => {
       )
     ) {
     | Ok(z) => z
-    | Error(_) => failwith("typing_test: an action failed")
+    | Error(_) => failwith("tiles_remolded: an action failed")
     };
-  let times = (n, a, z) =>
-    List.fold(List.range(0, n), ~init=z, ~f=(z, _) => perform(z, a));
-  let remolded = terms => {
-    let before = "if (let y = 1";
-    let branch =
-      String.concat(
-        ~sep=" + ",
-        List.init(terms, ~f=i => "x" ++ string_of_int(i)),
-      );
-    let z =
-      Zipper.init()
-      |> perform(_, Paste(before ++ ") then " ++ branch ++ " else 0"))
-      |> perform(_, Move(Start))
-      |> times(String.length(before), Action.Move(Local(Right, ByChar)));
-    let count = Segment.tiles_remolded^;
-    let _: Zipper.t = times(40, Action.Insert("1"), z);
-    Segment.tiles_remolded^ - count;
-  };
+  let z =
+    List.init(String.length(after), ~f=_ =>
+      Action.Move(Local(Left, ByChar))
+    )
+    |> List.fold(
+         ~init=perform(Zipper.init(), Paste(before ++ after)),
+         ~f=perform,
+       );
+  let count = Segment.tiles_remolded^;
+  let _: Zipper.t = List.fold(actions, ~init=z, ~f=perform);
+  Segment.tiles_remolded^ - count;
+};
+
+let typed = (text): list(Haz3lcore.Action.t) =>
+  List.map(String.to_list(text), ~f=c =>
+    Haz3lcore.Action.Insert(String.make(1, c))
+  );
+
+/* `n` parts, numbered. */
+let parts = (~sep, n, part) =>
+  String.concat(~sep, List.init(n, ~f=i => part(string_of_int(i))));
+
+/* An edit remolds what it may have changed, not a branch it did not touch
+   (2888/F22): the tiles remolded while typing in an unfinished form must be as
+   few whatever the size of the form around it. */
+let typing_test = () => {
+  let remolded = n =>
+    tiles_remolded(
+      ~before="if (let y = 1",
+      ~after=") then " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " else 0",
+      typed(String.make(40, '1')),
+    );
   let small = remolded(20);
-  /* 160 on 2026-12-23: four for each character. */
-  within_budget("typing, small branch", ~what=Tiles, ~budget=176, small);
+  /* 80 on 2026-12-23: two for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=88, small);
   check(int, "typing, large branch: the same", small, remolded(320));
+};
+
+/* A caret that moves changes nothing, and remolds nothing (2888/F33), also
+   where it takes the form it leaves or enters apart. */
+let moving_test = () => {
+  let items = parts(~sep="; ", 20, i => "x" ++ i);
+  let moves = (~n=1, d) =>
+    List.init(n, ~f=_ => Haz3lcore.Action.Move(Local(d, ByChar)));
+  let none = (name, ~before, ~after, actions) =>
+    check(int, name, 0, tiles_remolded(~before, ~after, actions));
+  none("over the end", ~before="{" ++ items, ~after="}", moves(Right));
+  none(
+    "back over the end",
+    ~before="{" ++ items ++ "}",
+    ~after="",
+    moves(Left),
+  );
+  none(
+    "over the start",
+    ~before="",
+    ~after="{" ++ items ++ "}",
+    moves(Right),
+  );
+  none("back over it", ~before="{", ~after=items ++ "}", moves(Left));
+  none(
+    "over a delimiter",
+    ~before="if " ++ items,
+    ~after=" then 1 else 2",
+    moves(~n=6, Right),
+  );
+  none(
+    "selecting",
+    ~before="{" ++ items,
+    ~after="}",
+    [Select(Resize(Local(Right, ByChar)))],
+  );
+};
+
+/* A form that is put together settles what is newly enclosed in it, and what
+   gets another sort, not what it had already or what is before it
+   (2888/F34). */
+let closing_test = () => {
+  let remolded = (~before, ~after="", keys, n) =>
+    tiles_remolded(~before=before(n), ~after, typed(keys));
+  let in_budget = (name, ~budget, count) => {
+    let small = count(20);
+    within_budget(name ++ ", small", ~what=Tiles, ~budget, small);
+    check(int, name ++ ", large: the same", small, count(320));
+  };
+  /* 11 on 2026-12-23: three for a letter, and `1` in its new place */
+  in_budget(
+    "completing an if",
+    ~budget=12,
+    remolded(
+      ~before=n => "if " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " then 1 ",
+      "else",
+    ),
+  );
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in") ++ " ";
+  /* 4 on 2026-12-23: the parens and what is in them */
+  in_budget(
+    "parens after definitions, opened last",
+    ~budget=4,
+    remolded(~before=lets, ~after="1)", "("),
+  );
+  /* Any key remolds what stands beside the caret, here the definitions before
+     it, once. Closing a form does no more than that and the form. */
+  let more_than_a_letter = n =>
+    remolded(~before=n => lets(n) ++ "(1", ")", n)
+    - remolded(~before=n => lets(n) ++ "1", "1", n);
+  in_budget(
+    "parens after definitions, closed",
+    ~budget=1,
+    more_than_a_letter,
+  );
 };
 
 let tests = (
@@ -360,6 +448,12 @@ let tests = (
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
       typing_test,
+    ),
+    test_case("Moving the caret: no tiles remolded", `Quick, moving_test),
+    test_case(
+      "Closing a form: tiles remolded within budget",
+      `Quick,
+      closing_test,
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),

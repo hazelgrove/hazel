@@ -64,7 +64,8 @@ let local_missing_shards = (sibs: t): list(Tile.t) => {
 let split_by_matching = id => Tuple2.map(~f=Segment.split_by_matching(id));
 
 /* Reassemble each side independently (standard behavior) */
-let reassemble = Tuple2.map(~f=Segment.reassemble);
+let reassemble = (~since: Segment.since) =>
+  Tuple2.map(~f=Segment.reassemble(~since));
 
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),

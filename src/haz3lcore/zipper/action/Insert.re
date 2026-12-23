@@ -370,6 +370,10 @@ let split =
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
         |> Zipper.rescan_reassemble(Left, ~root)
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+  /* The character can complete a form around the caret, with the left half
+   * before it: `(` typed into the `fx` of `fx)`. Relatives.settle takes what
+   * is there before for settled, so the halves are now. */
+  let z = Zipper.remold(z, ~root);
   let z =
     switch (
       String.equal(Token.space, char)
