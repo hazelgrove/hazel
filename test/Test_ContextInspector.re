@@ -19,7 +19,7 @@ let ctx = (): Ctx.t => Info.ctx_of(CI.alias_use(program, "P"));
 let alias_entry = (ctx: Ctx.t, name: string): Ctx.entry =>
   List.find_exn(ctx.entries, ~f=entry =>
     switch (entry) {
-    | TVarEntry({name: x, _}) => String.equal(TyVar.written(x), name)
+    | TVarEntry({ name: x, _ }) => String.equal(TyVar.written(x), name)
     | VarEntry(_)
     | ConstructorEntry(_)
     | LivelitEntry(_) => false
@@ -277,8 +277,8 @@ let tests = (
         let alias = alias_entry(ctx, "Shape");
         let (id, typ) =
           switch (alias) {
-          | TVarEntry({id, kind: Singleton(typ), _}) => (id, typ)
-          | TVarEntry({kind: Abstract, _})
+          | TVarEntry({ id, kind: Singleton(typ), _ }) => (id, typ)
+          | TVarEntry({ kind: Abstract, _ })
           | VarEntry(_)
           | ConstructorEntry(_)
           | LivelitEntry(_) => fail("Shape is not an alias")

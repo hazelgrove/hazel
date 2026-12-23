@@ -75,9 +75,7 @@ let on_one_line =
       Util.Unicode.length(name)
       + String.length(sep)
       + 2
-      + Util.Unicode.length(
-          Haz3lcore.Printer.of_segment(seg),
-        );
+      + Util.Unicode.length(Haz3lcore.Printer.of_segment(seg));
     let long = columns > line_columns;
     remember(one_line, ~bound=one_line_bound, key, (typ, seg, long));
     (seg, long);

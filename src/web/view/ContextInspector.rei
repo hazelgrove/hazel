@@ -7,8 +7,7 @@ let unfold_columns: Globals.t => int;
 let remember:
   (Stdlib.Hashtbl.t(string, 'row), ~bound: int, string, 'row) => unit;
 /* Which entry an unfold is for */
-let entry_key:
-  (~name: string, ~sep: string, Language.Ctx.entry) => string;
+let entry_key: (~name: string, ~sep: string, Language.Ctx.entry) => string;
 let ctx_view: (~globals: Globals.t, Language.Ctx.t) => Util.WebUtil.Node.t;
 let view:
   (~globals: Globals.t, option(Language.Statics.Info.t)) =>
