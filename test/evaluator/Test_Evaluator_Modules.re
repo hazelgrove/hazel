@@ -300,10 +300,11 @@ let test_sealing_leaves_outside_values =
   );
 
 /* The annotation `f` prints with in [printed], the sealed result of
-   [sealing_shadowed_type_program]: what the last parenthesis before the
-   arrow holds. */
+   [sealing_shadowed_type_program]: what the innermost parentheses before the
+   arrow hold. */
 let printed_annotation_of_f = (printed: string): string =>
   String.prefix(printed, String.substr_index_exn(printed, ~pattern=") -> "))
+  |> String.rstrip(~drop=Char.equal(')'))
   |> String.rsplit2_exn(~on='(')
   |> snd;
 
@@ -396,7 +397,7 @@ let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
     check(
       string,
       "sealed module",
-      "{ type C = Bool; let f = fun (y:((Int))):((Int)):(Int) -> y:Int }",
+      "{ type C = Bool; let f = fun (y:(Int)) -> y:Int }",
       printed_with_ascriptions(
         parse_and_evaluate(
           {|({ type C = Int; let f = fun (y : C) -> y; type C = Bool } : { let f : Int -> Int; ? })|},

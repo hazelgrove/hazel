@@ -674,7 +674,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        "(fun (x:(Int)) -> x, fun (y:(Bool)) -> y)",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T1 = String in

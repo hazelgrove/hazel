@@ -1313,6 +1313,22 @@ let awaited = [
   ),
 ];
 
+/* Each step on the way to the value is without marks too: a function is of the
+   type it was cast to last. */
+let steps = [
+  test_case(
+    "The steps of a function cast to a type of another domain", `Quick, () =>
+    List.iter(
+      [
+        "let f = fun (x : Int) -> x + 1 in let g : ? -> Int = f in let h : Bool -> Int = g in 1",
+        "let id = fun (m : { type T; let f : T -> Int }) -> m in module A : { type T; let f : T -> Int } = { type T = Int; let f(n : T) = n + 1 } in let h : Bool -> Int = id(A).f in 1",
+      ],
+      ~f=source =>
+      check_program(~reread=true, source, Value("1"))
+    )
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1333,5 +1349,6 @@ let tests = (
     patterns,
     members_first,
     awaited,
+    steps,
   ]),
 );

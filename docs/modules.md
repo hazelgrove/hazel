@@ -398,7 +398,10 @@ one. The first cast checks what `A.next` is given and gives, the second hides
 it. The definitions in the first are marked (`Typ.mark_hidden`), and what
 evaluation makes of them stays so (`Typ.as_hidden_as`): `true : A.T` that fails
 in a module where `T` is `Float` shows as `true : T`, and a part of a type like
-`(Int, Float)`, which has no name, as `?`. A member whose declared type has a `?` keeps that type beside its value
+`(Int, Float)`, which has no name, as `?`. So do the types that a function of the
+module was written with (`Typ.hide_name`). A function that is cast is of the type
+it is cast to from there on, and a cast that says nothing new is dropped.
+A member whose declared type has a `?` keeps that type beside its value
 (`ModVal(x, v : ty)`), so that a sealed module, printed and checked again,
 shows no more than it did. `ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized

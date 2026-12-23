@@ -568,6 +568,35 @@ let hidden_as = (name: t, def: t): t => {
 let as_hidden_as = (~from: t, ty: t): t =>
   IdTagged.is_called_hidden(ty) ? ty : also_called(hidden_names(from), ty);
 
+let has_hidden_name: t => bool = somewhere(IdTagged.is_called_hidden);
+
+let hide_name = (x: TyVar.t, ty: t): t => {
+  let is_named = ({ name, of_, _ }: IdTagged.IdTag.called) =>
+    switch (term_of(name), of_) {
+    | (Var(y), Known) => TyVar.equal(x, y)
+    /* A name of a member of another module, or hidden already. */
+    | _ => false
+    };
+  let hide = (called: IdTagged.IdTag.called) =>
+    is_named(called)
+      ? {
+        ...called,
+        name: Var(TyVar.of_written(TyVar.written(x))) |> temp,
+        of_: Hidden,
+      }
+      : called;
+  map_term(
+    ~f_typ=
+      TypWalk.once((continue, ty) => {
+        let called = IdTagged.called(ty);
+        let ty = continue(ty);
+        List.exists(called, ~f=is_named)
+          ? IdTagged.with_called(List.map(called, ~f=hide), ty) : ty;
+      }),
+    ty,
+  );
+};
+
 let not_hidden = (ty: t): t =>
   IdTagged.with_called(
     List.filter(IdTagged.called(ty), ~f=({ of_, _ }: IdTagged.IdTag.called) =>

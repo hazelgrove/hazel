@@ -105,9 +105,42 @@ y|},
   ),
 ];
 
+/* A function that is cast is of the type it is cast to: its parameter and its
+   result are each cast once to each type, and where a signature hides a type
+   (here Float), the function shows it by its name. `( )` is an unknown type. */
+let raw = "module Raw = { type T = Float; let f = fun (x : T) -> x; let g = fun (x : T, n : Int) -> n; let h = Some(fun (x : T) -> x) } in ";
+let function_tests = [
+  cast_case(
+    "a cast that says nothing new is dropped",
+    ~expect="^^fold(fun x:(Int) -> (x + 1):Int)",
+    "let f : Int -> Int = fun x -> x + 1 in let g : Int -> Int = f in let h : Int -> Int = g in h",
+  ),
+  cast_case(
+    "a cast that says something new is kept",
+    ~expect="^^fold(fun (x:(Int):(?):(Bool)) -> x:?)",
+    "let f = fun (x : Int) -> x in let g : ? -> ? = f in let h : Bool -> ? = g in h",
+  ),
+  cast_case(
+    "a function that takes a hidden type",
+    ~expect="^^fold(fun (x:(T):( )) -> x:T: )",
+    raw ++ "module A : { type T; let f : T -> T } = Raw in A.f",
+  ),
+  cast_case(
+    "a function that takes a hidden type in a tuple",
+    ~expect="^^fold(fun (x:((T)):(( )), n:((Int))):(( , Int)) -> n:Int)",
+    raw ++ "module A : { type T; let g : (T, Int) -> Int } = Raw in A.g",
+  ),
+  cast_case(
+    "a function that takes a hidden type, in an option",
+    ~expect="Some(^^fold(fun (x:(T):( )) -> x:T: ))",
+    raw ++ "module A : { type T; let h : Option(T -> T) } = Raw in A.h",
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
+  @ function_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",

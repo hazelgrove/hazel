@@ -194,6 +194,51 @@ let binders_for_cast =
   };
 };
 
+/* The type of a cast to [ty] of what was cast to [was] last, if that says nothing
+   new: the two are one type. A name of it that a signature hides is kept, as the
+   definition is not to be shown. */
+let same_cast = (was: Typ.t, ty: Typ.t): option(Typ.t) =>
+  Typ.fast_equal(was, ty) ? Some(Typ.has_hidden_name(ty) ? ty : was) : None;
+
+/* The parameter [p] of a function, and its result [d], where the function is cast.
+   The casts of a tuple are on its parts, as in statics (StaticsBase.ascribe_pat). */
+let rec cast_param = (p: Pat.t, ty: Typ.t): Pat.t => {
+  let (term, rewrap) = Pat.unwrap(p);
+  let around = () => Asc(p, ty) |> Pat.fresh;
+  switch (term, Typ.term_of(ty)) {
+  | (Asc(inner, was), _) =>
+    switch (same_cast(was, ty)) {
+    | Some(ty) => phys_equal(ty, was) ? p : Asc(inner, ty) |> rewrap
+    | None => around()
+    }
+  | (Parens(p), _) => Parens(cast_param(p, ty)) |> rewrap
+  | (TupLabel(label, p), TupLabel(_, ty)) =>
+    TupLabel(label, cast_param(p, ty)) |> rewrap
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Tuple(List.map2_exn(ps, tys, ~f=cast_param)) |> rewrap
+  /* Any other pattern has no cast in it to compare with. */
+  | _ => around()
+  };
+};
+let cast_result = (d: DHExp.t, ty: Typ.t): DHExp.t => {
+  let (term, rewrap) = DHExp.unwrap(d);
+  switch (term) {
+  | Asc(inner, was) =>
+    switch (same_cast(was, ty)) {
+    | Some(ty) => phys_equal(ty, was) ? d : Asc(inner, ty) |> rewrap
+    | None => Asc(d, ty) |> DHExp.fresh
+    }
+  /* As above. */
+  | _ => Asc(d, ty) |> DHExp.fresh
+  };
+};
+
+/* A member of a module with the types in it that were written by the name [x]
+   marked, once a signature hides what that is. What a closure holds is not
+   shown, so it is as it was. */
+let hide_name = (x: TyVar.t, d: DHExp.t): DHExp.t =>
+  Exp.map_term(~f_typ=(_, ty) => Typ.hide_name(x, ty), d);
+
 let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
@@ -245,14 +290,15 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          IdTagged.FreshGrammar.(
-            Exp.(fn(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
-          ),
-        ),
-      )
+      /* The function is of the type it is cast to from here on. */
+      let fn: DHExp.term =
+        Fun(
+          cast_param(p, t1),
+          cast_result(body, t2),
+          Option.map(closure_ty, ~f=_ => t1),
+          name,
+        );
+      Some(IdTagged.fast_copy(DHExp.rep_id(e), fn |> DHExp.fresh));
     | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
       Some(recur(Asc(inner, t) |> DHExp.fresh))
     | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
@@ -392,6 +438,21 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         )
         |> fst
         |> List.rev;
+      /* The names that the module's own items have for the types that the
+         signature hides. */
+      let hidden_names = () =>
+        List.filter_mapi(items, ~f=(i, item: Mod.t) =>
+          switch (item.term, type_name(item)) {
+          | (ModType(tp, _), Some(name)) when kept_type(i, name) =>
+            Sig.find_type_def(Typ.sig_members(s), name)
+            |> Option.filter(~f=IdTagged.is_called_hidden)
+            |> Option.map(~f=_ =>
+                 TyVar.named_at(TyVar.of_written(name), TPat.rep_id(tp))
+               )
+          /* It names no type. */
+          | _ => None
+          }
+        );
       /* Substitution keeps each item's kind, so whether the module is a
          value is read before it: a module still evaluating is not walked. */
       let picked =
@@ -399,6 +460,8 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         | None => None
         | Some(_) =>
           let items = substituted();
+          let hide = d =>
+            List.fold(hidden_names(), ~init=d, ~f=(d, x) => hide_name(x, d));
           Mod.value_bindings(items)
           |> Option.map(~f=bindings => {
                let declared =
@@ -412,7 +475,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
                             bindings,
                           )
                         ) {
-                        | Some(v) => sealed_member(v, ty)
+                        | Some(v) => sealed_member(hide(v), ty)
                         | None => DHExp.fresh(EmptyHole)
                         };
                       Mod.fresh(ModVal(x, d));
@@ -530,7 +593,7 @@ and transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
       IdTagged.fast_copy(
         DHExp.rep_id(e),
-        TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
+        TypFun(tp, cast_result(body, body_ty), name) |> DHExp.fresh,
       );
     | (If(cond, e1, e2), _) =>
       Some(

@@ -155,6 +155,11 @@ let earlier_names: t => list(IdTagged.IdTag.called);
 let hidden_as: (t, t) => t;
 /* [ty], another form of [from], marked as that is. */
 let as_hidden_as: (~from: t, t) => t;
+/* Whether [ty] or a type in it is so marked. */
+let has_hidden_name: t => bool;
+/* [ty] with each type in it that was written by the name [x] marked, where a
+   signature now hides what that name is. */
+let hide_name: (TyVar.t, t) => t;
 /* [ty] where it is the definition itself, in the module that has it. */
 let not_hidden: t => t;
 /* [ty], a head normal form. If it is marked, so are its parts. */

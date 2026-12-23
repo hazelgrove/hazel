@@ -2297,9 +2297,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let p =
-      switch (t) {
-      | None => p
-      | Some(t) =>
+      switch (t, p.term) {
+      | (None, _) => p
+      /* The pattern says so already. */
+      | (Some(t), Asc(_, ty) | Parens({ term: Asc(_, ty), _ }))
+          when Typ.fast_equal(t, ty) => p
+      | (Some(t), _) =>
         let t = t |> Exp.replace_all_ids_typ;
         Pat.fresh(Asc(p, t))
         |> parenthesize_pat(
