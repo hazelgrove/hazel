@@ -278,7 +278,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let model: Editor.Model.t = {
     root: Exp,
     state: {
-      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+      zipper: with_caret_at(caret, syntax_cache.main_splice.measured, zipper),
       col_target: None,
     },
     syntax: syntax_cache,

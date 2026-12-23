@@ -123,7 +123,10 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       | Escape(_)
       | EscapeToLineEnd(_)
       | JoinTextLines(_)
-      | FocusById(_) => fail("unexpected action from the livelit")
+      | FocusById(_)
+      | ToggleSyntax
+      | SetTerm(_)
+      | Unproject(_) => fail("unexpected action from the livelit")
       };
       Ui_effect.Ignore;
     },
@@ -136,6 +139,7 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       selected: false,
       error: false,
       warning: false,
+      placement: p.placement,
     },
     core_settings: CoreSettings.on,
   }).
