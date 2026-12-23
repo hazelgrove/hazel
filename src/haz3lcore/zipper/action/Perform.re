@@ -885,7 +885,9 @@ let settle =
       a: Action.t,
       z: Zipper.t,
     )
-    : Zipper.t =>
+    : Zipper.t => {
+  let trigger = z =>
+    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
   /* Settled there already, to compute its statics */
   | Structural(_) => z
@@ -895,6 +897,7 @@ let settle =
        anywhere in the pasted region, so it gets the thorough (full-relatives)
        reassociation guard rather than the cheap caret-local one. */
     Settle.go(~was, ~reassociate=Reassociate.go_thorough(~root), z, ~root)
+    |> trigger
   | _ =>
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
@@ -910,11 +913,11 @@ let settle =
     let z =
       Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
     switch (a) {
-    | Insert(_) =>
-      Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root)
+    | Insert(_) => trigger(z)
     | _ => z
     };
   };
+};
 
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)

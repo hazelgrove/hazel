@@ -1900,6 +1900,65 @@ let kept = {
       },
     ),
     Alcotest.test_case(
+      "a probe that is pasted, or its argument",
+      `Quick,
+      () => {
+        let probes = (z: Zipper.t) =>
+          List.map(z.refractors.manuals, ~f=((_, entry)) =>
+            (ProjectorCore.Kind.name(entry.kind), entry.model)
+          );
+        let same = (typed, pasted) => {
+          Alcotest.(check(string))(
+            "text",
+            String.strip(text(typed)),
+            String.strip(text(pasted)),
+          );
+          Alcotest.(check(int))("one", 1, List.length(probes(pasted)));
+          Alcotest.(check(list(pair(string, string))))(
+            "probes",
+            probes(typed),
+            probes(pasted),
+          );
+        };
+        List.iter(
+          ["^^probe", "^^probe_table", "^^statics"],
+          ~f=trigger => {
+            /* Menhir does not read the first */
+            List.iter(["(a +)", "(a)"], ~f=argument =>
+              same(
+                enter(Typed, Zipper.init(), trigger ++ argument),
+                enter(Pasted, Zipper.init(), trigger ++ argument),
+              )
+            );
+            let before = enter(Typed, Zipper.init(), trigger);
+            same(enter(Typed, before, "(a)"), enter(Pasted, before, "(a)"));
+          },
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a probe on a hole",
+      `Quick,
+      () => {
+        let probed = (name, z: Zipper.t) => {
+          Alcotest.(check(int))(
+            name ++ ": probes",
+            1,
+            List.length(z.refractors.manuals),
+          );
+          Alcotest.(check(int))(name ++ ": projectors", 0, projectors(z));
+        };
+        List.iter(
+          ["1 + ^^probe()", "1 + ^^probe_table()", "1 + ^^statics()"],
+          ~f=src => {
+            let z = enter(Typed, Zipper.init(), src);
+            probed(src, z);
+            probed(src ++ ", reparsed", perform(z, Reparse));
+          },
+        );
+      },
+    ),
+    Alcotest.test_case(
       "selected when a suggestion comes",
       `Quick,
       () => {
