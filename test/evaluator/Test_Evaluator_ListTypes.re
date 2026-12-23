@@ -51,15 +51,54 @@ let rec less = (ty: ty, rs): ty =>
       }
     );
 
+/* A pattern that binds nothing and gives what it matches the type `ty`, and a
+   value it matches. */
+let rec literal = (ty: ty): (string, string) =>
+  switch (ty) {
+  | Int => ("1", "1")
+  | String => ("\"a\"", "\"a\"")
+  | Hole => ("_", "1")
+  | List(ty) =>
+    let (p, e) = literal(ty);
+    ("[" ++ p ++ "]", "[" ++ e ++ "]");
+  | Pair(a, b) =>
+    let (pa, ea) = literal(a);
+    let (pb, eb) = literal(b);
+    ("(" ++ pa ++ ", " ++ pb ++ ")", "(" ++ ea ++ ", " ++ eb ++ ")");
+  };
+
 /* An expression whose type agrees with `ty`, but for `?`. */
 let rec exp = (~size: int, ty: ty, rs): string => {
   let sub = ty => exp(~size=size - 1, ty, rs);
   let f = Printf.sprintf;
+  /* Often of another type, which `?` lets through. */
+  let hidden = ty =>
+    f(
+      "(%s : ?)",
+      below(2, rs) == 0 ? sub(ty) : sub(random_ty(~depth=1, rs)),
+    );
   let any = () =>
-    switch (below(4, rs)) {
-    | 0 => f("(%s : %s)", sub(ty), print_ty(less(ty, rs)))
-    | 1 => f("(let x : ? = %s in x)", sub(ty))
-    | 2 => f("(fun (x : %s) -> x)(%s)", print_ty(less(ty, rs)), sub(ty))
+    switch (below(6, rs)) {
+    | 0 =>
+      let (p, e) = literal(ty);
+      f(
+        "(case ([[%s, %s]] : [?]) | [%s, x] :: _ => x | _ => %s end)",
+        e,
+        hidden(ty),
+        p,
+        sub(ty),
+      );
+    | 1 =>
+      f(
+        "(type S = + Box(%s) in let x : ? = Box(%s) in type S = + Box(%s) in case x | Box(y) => y | _ => %s end)",
+        print_ty(less(ty, rs)),
+        hidden(ty),
+        print_ty(ty),
+        sub(ty),
+      )
+    | 2 => f("(%s : %s)", sub(ty), print_ty(less(ty, rs)))
+    | 3 => f("(let x : ? = %s in x)", sub(ty))
+    | 4 => f("(fun (x : %s) -> x)(%s)", print_ty(less(ty, rs)), sub(ty))
     | _ => f("(if true then %s else %s)", sub(ty), sub(less(ty, rs)))
     };
   switch (ty) {
@@ -74,30 +113,58 @@ let rec exp = (~size: int, ty: ty, rs): string => {
       ? f("([] : %s)", print_ty(ty)) : f("[%s]", exp(~size=0, elem, rs))
   | List(elem) =>
     let list = () => sub(List(less(elem, rs)));
-    switch (below(8, rs)) {
+    switch (below(14, rs)) {
     | 0 => f("[%s, %s]", sub(elem), sub(less(elem, rs)))
     | 1 => f("(%s :: %s)", sub(less(elem, rs)), list())
     | 2 => f("(%s @ %s)", list(), list())
     | 3 => f("(case %s | _ :: xs => xs | [] => [] end)", list())
     | 4 => f("[(a=%s), (a=%s)].a", sub(elem), sub(less(elem, rs)))
     | 5 => f("reverse(%s)", list())
+    | 6 => f("cons(%s, %s)", hidden(elem), list())
+    | 7 => f("rev_append(%s, %s)", list(), hidden(ty))
+    | 8 => f("append(%s, %s)", hidden(ty), list())
+    | 9 => f("(head([cons]))(%s, %s)", sub(elem), list())
+    | 10 =>
+      let (p, e) = literal(elem);
+      f(
+        "(case ([[%s], %s] : [?]) | [[%s], xs] :: _ => xs | _ => [] end)",
+        e,
+        hidden(ty),
+        p,
+      );
+    | 11 =>
+      let elem' = print_ty(less(elem, rs));
+      f(
+        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x, xs) -> x :: xs) | F(g) => g(%s, %s) end)",
+        elem',
+        elem',
+        elem',
+        sub(elem),
+        list(),
+      );
     | _ => any()
     };
   };
 };
 
-/* The lists in `value` with an element that disagrees with the type carried. */
-let bad_lists = (info_map: Statics.Map.t, value: Exp.t): list(Exp.t) => {
+/* The lists in `value` with an element that disagrees with the type carried.
+   Each is looked at by itself: in a stuck form, statics gives a list the type
+   that the form expects. */
+let bad_lists = (value: Exp.t): list(Exp.t) => {
   let found = ref([]);
-  let agrees = (ty, e: Exp.t) =>
-    switch (Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
-    | Some(elem_ty) => Typ.is_consistent(Ctx.empty, elem_ty, ty)
-    | None => false
-    };
+  let bad = (list: Exp.t, es, ty) => {
+    let (info_map, _) = StandaloneProgram.statics_and_elab(list);
+    !
+      List.for_all(es, ~f=e =>
+        switch (Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
+        | Some(elem_ty) => Typ.is_consistent(Ctx.empty, elem_ty, ty)
+        | None => false
+        }
+      );
+  };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | ListLit((es, Some(ty))) when !List.for_all(es, ~f=agrees(ty)) =>
-      found := [e, ...found^]
+    | ListLit((es, Some(ty))) when bad(e, es, ty) => found := [e, ...found^]
     /* Any other form carries no element type. */
     | _ => ()
     };
@@ -107,8 +174,33 @@ let bad_lists = (info_map: Statics.Map.t, value: Exp.t): list(Exp.t) => {
   found^;
 };
 
+/* Whether a list in `value` carries no type. */
+let rec carries_none = (value: Exp.t): bool =>
+  switch (value.term) {
+  | ListLit((es, ty)) =>
+    Option.is_none(ty) || List.exists(es, ~f=carries_none)
+  | Tuple(es) => List.exists(es, ~f=carries_none)
+  | TupLabel(_, e)
+  | Asc(e, _)
+  | Ap(_, { term: Constructor(_), _ }, e) => carries_none(e)
+  /* Any other form holds no list, or holds code that has not run. */
+  | _ => false
+  };
+
+/* Read at once: typing a long program in takes most of a random case. */
+let parse = (src: string): Exp.t =>
+  Haz3lcore.(
+    switch (
+      FastParse.of_text(~root=Exp, src)
+      |> Option.bind(~f=MakeTerm.for_projection)
+    ) {
+    | Some(Exp(e)) => e
+    | _ => Test_Evaluator_Prelude.parse_exp(src)
+    }
+  );
+
 let keeps_type = (src: string): bool => {
-  let uexp = Test_Evaluator_Prelude.parse_exp(src);
+  let uexp = parse(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(uexp);
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
@@ -123,14 +215,18 @@ let keeps_type = (src: string): bool => {
         src,
         QCheck_Util.show_core_exp(value),
       );
-    switch (bad_lists(value_map, value)) {
+    switch (bad_lists(value)) {
     | [_, ..._] => fail("an element is not of the type its list carries")
+    | [] when carries_none(value) => fail("a list carries no type")
     | [] =>
-      switch (Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
-      | Some(value_ty) when Typ.is_more_precise(Ctx.empty, value_ty, ty) =>
+      switch (value.term, Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
+      /* Stuck on an operand whose cast failed. That operand has the meet of
+         its casts for a type, so it can disagree with the other one. */
+      | (Cons(_) | ListConcat(_), _) => true
+      | (_, Some(value_ty))
+          when Typ.is_more_precise(Ctx.empty, value_ty, ty) =>
         true
-      | Some(_)
-      | None => fail("the value's type says less")
+      | (_, Some(_) | None) => fail("the value's type says less")
       }
     };
   };
@@ -212,10 +308,7 @@ let random = (~speed_level, ~count, name) =>
 /* A row on a value holds a type once, and no two casts in a row that agree:
    those are one. */
 let short_rows = (src: string): bool => {
-  let (_, elab) =
-    StandaloneProgram.statics_and_elab(
-      Test_Evaluator_Prelude.parse_exp(src),
-    );
+  let (_, elab) = StandaloneProgram.statics_and_elab(parse(src));
   let rec apart = (row: list(Typ.t)) =>
     switch (row) {
     | [a, ...[b, ..._] as rest] =>
@@ -274,7 +367,33 @@ let tests = (
     one("case enumerate([1]) | _ :: xs => xs | [] => [] end"),
     one("remove_assoc([], 1)"),
     one({|case string_split("", "a") | _ :: xs => xs | [] => [] end|}),
-    random_casts(~speed_level=`Quick, ~count=300, "random casts in a row"),
+    one({|cons("a", [1])|}),
+    one({|cons("a", [] : [Int])|}),
+    one({|rev_append(["a"], [1])|}),
+    one({|head([cons])("a", [1])|}),
+    one(
+      {|case ([([0, "bad"] : [?])] : [?]) | [0, x] :: _ => [x] | _ => [] end|},
+    ),
+    one(
+      {|let a : [?] = [[0]] in let b : [?] = [([] : [?])] in
+case ([a @ b] : [?]) | [[0], xs] :: _ => xs | _ => [] end|},
+    ),
+    one(
+      {|type S1 = + Box([?]) in let x : ? = Box([]) in
+type S2 = + Box([Int]) in case x | Box(ys) => ys | _ => [] end|},
+    ),
+    one(
+      {|type S1 = + Box(String) in let x : ? = Box("bad") in
+type S2 = + Box(Int) in case x | Box(y) => [y] | _ => [] end|},
+    ),
+    one(
+      {|type F = + F((?, [?]) -> [?]) in
+case F(fun (x, xs) -> x :: xs) | F(g) => g("a", [1]) end|},
+    ),
+    one({|let xs : ? = [1, "a"] in xs|}),
+    one({|([1, "a"] : ?)|}),
+    one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
+    random_casts(~speed_level=`Quick, ~count=100, "random casts in a row"),
     random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
     random(~speed_level=`Quick, ~count=100, "a random list"),
     random(~speed_level=`Slow, ~count=2000, "a random list, more"),

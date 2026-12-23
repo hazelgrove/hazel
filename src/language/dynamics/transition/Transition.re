@@ -499,6 +499,7 @@ module Transition = (EV: EV_MODE) => {
         let is_value =
           switch (d |> Exp.term_of) {
           | FixF(_, _, _) => false // fixpoints aren't final
+          | Asc({ term: FixF(_), _ }, _) => false // a Hazel builtin (BuiltinsUtil)
           | Let(_, _, _) => false // could be mutually-recursive fixpoint
           | _ => true // all other closure entries should be final
           };

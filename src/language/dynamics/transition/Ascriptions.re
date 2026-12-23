@@ -131,6 +131,12 @@ let meet_of_casts = (t1: Typ.t, t2: Typ.t): option(Typ.t) =>
     Typ.meet(Ctx.empty, t1, t2);
   };
 
+let is_unknown = (ty: Typ.t): bool =>
+  switch (Typ.term_of(ty)) {
+  | Unknown(_) => true
+  | _ => false
+  };
+
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
    the body and the parameter of a function that is cast. Casts that are one
    become one; of others in a row, a type is kept only where it is first and
@@ -166,6 +172,8 @@ let add_cast =
     };
   let apart = () => cast(without_middle(t, d), t);
   switch (split(d)) {
+  /* What is cast to `?` stays as it is. */
+  | _ when is_unknown(t) => d
   | Some((d', t')) =>
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (meet_of_casts(t', t)) {
@@ -318,16 +326,28 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (SInt(_), _)
       | (Bool(_), _) => None
       }
-    | (ListLit((ds, ty0)), List(ty)) =>
+    /* A list's elements have been cast to the type it carries, and a cast to
+       `?` leaves them as they are, so neither goes through them. Without
+       ~recursive this is a step the stepper shows, on each element. */
+    | (ListLit((_, Some(ty0))), List(ty))
+        when recursive && Typ.fast_equal(ty0, ty) =>
+      Some(e)
+    | (ListLit((ds, _)), List({ term: Unknown(_), _ } as ty))
+        when recursive =>
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          ListLit((ds, Some(ty))) |> DHExp.fresh,
+        ),
+      )
+    | (ListLit((ds, _)), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
-      unchanged(ds, ds') && Option.exists(ty0, ~f=Typ.fast_equal(ty))
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              ListLit((ds', Some(ty))) |> DHExp.fresh,
-            ),
-          );
+      Some(
+        IdTagged.fast_copy(
+          DHExp.rep_id(e),
+          ListLit((ds', Some(ty))) |> DHExp.fresh,
+        ),
+      );
     | (Cons(d1, d2), List(ty)) =>
       let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
       let d2' = recur(Asc(d2, t) |> DHExp.fresh);
