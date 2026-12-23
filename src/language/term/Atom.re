@@ -118,8 +118,8 @@ let (let.cls) = (type b, cls: cls, f: cls_wrapper => b): b =>
 
 /* ========== CONVERSION ========== */
 
-/* A float as Hazel writes it, in results and in the `string_of_float`
-   builtin alike. */
+/* A float as the `string_of_float` builtin returns it. Code writes the finite
+   ones so too; see `to_literal`. */
 let string_of_float = (f: float): string =>
   if (!Float.is_finite(f)) {
     sprintf("%f", f);
@@ -250,6 +250,10 @@ let to_literal = (e: t): string =>
   | Int(i) => i |> Bigint.to_string
   | Nat(i) => i |> Bigint.to_string
   | SInt(i) => i |> string_of_int
+  /* Code reads no `inf`: the infinities go by the names of their builtins,
+     as `nan` does. */
+  | Float(f) when Float.equal(f, Float.infinity) => "infinity"
+  | Float(f) when Float.equal(f, Float.neg_infinity) => "neg_infinity"
   | Float(f) => string_of_float(f)
   | Bool(b) => b |> string_of_bool
   | String(s) => "\"" ++ s ++ "\""

@@ -2309,7 +2309,127 @@ let operator_hole_operand_tests = {
   );
 };
 
+/* ===== Floats read back ===== */
+
+let value_of = (term: Exp.t): Exp.t => {
+  let (_, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
+  |> DHExp.strip_ascriptions;
+};
+
+/* The text of a term, printed as a result is. */
+let as_result = (term: Exp.t): string =>
+  term
+  |> ExpToSegment.exp_to_segment(
+       ~settings=
+         ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
+     )
+  |> Printer.of_segment(~holes="?");
+
+/* Expressions with the floats `f` and `g` in them, and the float each is. */
+let float_contexts: list((string, (float, float) => (Exp.t, float))) =
+  IdTagged.FreshGrammar.[
+    ("alone", (f, _) => (Exp.float(f), f)),
+    (
+      "left of -.",
+      (f, g) => (
+        Exp.bin_op(Float(Minus), Exp.float(f), Exp.float(g)),
+        f -. g,
+      ),
+    ),
+    (
+      "right of -.",
+      (f, g) => (
+        Exp.bin_op(Float(Minus), Exp.float(g), Exp.float(f)),
+        g -. f,
+      ),
+    ),
+    (
+      "raised",
+      (f, g) => (
+        Exp.bin_op(Float(Power), Exp.float(f), Exp.float(g)),
+        Float.(f ** g),
+      ),
+    ),
+    (
+      "an argument",
+      (f, _) => (
+        Exp.ap(
+          Forward,
+          Exp.fn(Pat.var("x"), Exp.var("x"), None, None),
+          Exp.float(f),
+        ),
+        f,
+      ),
+    ),
+  ];
+
+/* Any 64 bits, and the values that are seldom among them. */
+let gen_float: QCheck.Gen.t(float) =
+  QCheck.Gen.(
+    oneof([
+      float,
+      oneof_list([
+        0.0,
+        (-0.0),
+        1.0,
+        (-1.5),
+        1e22,
+        5e-324,
+        (-5e-324),
+        Float.max_finite_value,
+        Float.infinity,
+        Float.neg_infinity,
+        Float.nan,
+      ]),
+    ])
+  );
+
+let float_text_tests = (
+  "ExpToSegment.Floats",
+  [
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(
+        ~name="a float in an expression prints as text that evaluates to it",
+        ~count=1000,
+        QCheck.make(
+          ~print=
+            (((name, context), f, g)) =>
+              Printf.sprintf(
+                "%s, f = %h, g = %h: %s",
+                name,
+                f,
+                g,
+                as_result(fst(context(f, g))),
+              ),
+          QCheck.Gen.(
+            triple(oneof_list(float_contexts), gen_float, gen_float)
+          ),
+        ),
+        (((_, context), f, g)) => {
+          let (term, float) = context(f, g);
+          /* the equality of float atoms is `FloatUtil.same` */
+          let is_it = term =>
+            Exp.fast_equal(
+              value_of(term),
+              IdTagged.FreshGrammar.Exp.float(float),
+            );
+          is_it(term)
+          && (
+            switch (Parser.to_term(as_result(term), ~root=Exp)) {
+            | Some(read) => is_it(read)
+            | None => false
+            }
+          );
+        },
+      ),
+    ),
+  ],
+);
+
 let all = [
+  float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
   tests,
