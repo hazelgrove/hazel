@@ -3259,15 +3259,25 @@ let argument_group = (slots: list(t)): t =>
 let parameter_matters = (used: usage, i: int): bool =>
   List.nth(used.params, i) |> Option.value(~default=used.rest);
 
-/* The types [ty] is made of, itself included, counted no further than [limit].
-   One object in many places counts at each: this is for arguments that grow,
-   and whatever goes through them is to end soon after the count does. */
+/* The types [ty] is made of, itself included, one object once, however often it
+   is held, counted no further than [limit].
+
+   What goes through a type below a growing call has to take each object once
+   too. An argument that doubles at each step, `P((a, a))`, is one object more
+   at each, and too much to walk through as a tree after a few. */
 let size_up_to = (limit: int, ty: t): int => {
   let count = ref(0);
+  let seen = TypHash.table();
   let rec go = ty =>
     if (count^ < limit) {
-      count := count^ + 1;
-      List.iter(parts(ty), ~f=go);
+      TypHash.find_or_add(
+        seen,
+        ty,
+        () => {
+          count := count^ + 1;
+          List.iter(parts(ty), ~f=go);
+        },
+      );
     };
   go(ty);
   count^;
@@ -3499,6 +3509,10 @@ and meet_terms =
     spend(1);
   };
 
+  /* Whether what is found is kept by now, and types are looked at by their
+     hashes only: from the start where arguments grow. */
+  let long = growing > 0 || Lazy.force(known).steps >= steps_to_settle;
+
   /* What the meets of the parts say of the whole. */
   let (left, right) = (ref(true), ref(true));
   let (is1, is2) = (ref(true), ref(true));
@@ -3550,8 +3564,7 @@ and meet_terms =
   /* The answer to a question, if it was not settled before, and settled now. */
   let settle = (question, (ty1, ty2), answer) => {
     let hashed =
-      Lazy.force(known).steps < steps_to_settle
-        ? None : Option.both(TypHash.hash(ty1), TypHash.hash(ty2));
+      !long ? None : Option.both(TypHash.hash(ty1), TypHash.hash(ty2));
     switch (hashed) {
     | None => answer()
     | Some(hashes) =>
@@ -3963,9 +3976,9 @@ and meet_terms =
        `?`, how it came about is looked at one by one. */
     | _
         when
-          Lazy.force(known).steps < steps_to_settle
-            ? Equality.syntactic.typ(ty1, ty2)
-            : same(ty1, ty2) && !has_unknown(ty1) => first
+          long
+            ? same(ty1, ty2) && !has_unknown(ty1)
+            : Equality.syntactic.typ(ty1, ty2) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);

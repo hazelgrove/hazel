@@ -894,6 +894,31 @@ let tests = (
         },
       )
     ),
+    /* One large argument is one object, and does not grow by changing places.
+       Without names, as in a running program or a module, too. */
+    test_case(
+      "large arguments that change places",
+      `Quick,
+      () => {
+        let (ctx, left, right) =
+          pair_of(
+            String.substr_replace_all(
+              record("T", "Int") ++ "; ",
+              ~pattern="; ",
+              ~with_=" in ",
+            )
+            ++ "type A(a, b) = + N + C(a, A(b, a)) in type B(a, b) = + N + C(a, (+ N + C(b, B(a, b)))) in let x : (A(T6, Bool), B(T6, Bool)) = ? in 0",
+          );
+        let normal = Typ.normalize(ctx);
+        check(bool, "by name", true, Typ.is_consistent(ctx, left, right));
+        check(
+          bool,
+          "written out",
+          true,
+          Typ.is_consistent(ctx, normal(left), normal(right)),
+        );
+      },
+    ),
     /* Undecided, so it counts as different: issue 3384. */
     compared(
       "a step written out, the argument growing",
