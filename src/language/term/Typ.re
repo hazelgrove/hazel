@@ -2235,7 +2235,10 @@ let rec match_synswitch = (t1: t, t2: t) => {
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Unlabeled(ty2)) =>
-        closed_if(true, Unlabeled(match_synswitch(ty1, ty2)))
+        closed_if(
+          is_closed(e1) || is_closed(e2),
+          Unlabeled(match_synswitch(ty1, ty2)),
+        )
       /* an explicit _ lines up with an unlabeled entry */
       | (
           Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
@@ -2243,10 +2246,7 @@ let rec match_synswitch = (t1: t, t2: t) => {
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Labeled(_, { term: ExplicitNonlabel, _ }, ty2)) =>
-        closed_if(
-          is_closed(e1) || is_closed(e2),
-          Unlabeled(match_synswitch(ty1, ty2)),
-        )
+        closed_if(true, Unlabeled(match_synswitch(ty1, ty2)))
       | (
           Unlabeled(ty1),
           Labeled(

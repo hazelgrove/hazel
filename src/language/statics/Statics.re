@@ -1835,6 +1835,26 @@ and uexp_to_info_map =
                 | NotKnownYet(_) => false
                 }
               );
+            /* A single argument is a tuple if it is labeled, if only with `_`,
+               or has got its field's name, and otherwise a value by itself.
+               It misfits as the argument of a full application would. */
+            let misfit_alone =
+              switch (fields, args) {
+              | ([field], [arg]) =>
+                switch (arg, Typ.tuple_type(MatchedTyp.head(ctx, ty_in))) {
+                | (Labeled(eq, l, _), NoTuple) when !marked_unexpected(arg) =>
+                  Some(
+                    Prod([Labeled(eq, l, TupleEntry.value(field))])
+                    |> Typ.temp,
+                  )
+                | (Unlabeled(_), Entries(_)) =>
+                  Some(TupleEntry.value(field))
+                | (Labeled(_), NoTuple | Entries(_) | MayBeTuple)
+                | (Unlabeled(_), NoTuple | MayBeTuple) => None
+                }
+              | ([] | [_, _, ..._], _)
+              | ([_], [] | [_, _, ..._]) => None
+              };
             let marks =
               switch (misfit_alone) {
               | Some(syn) => [
@@ -1910,26 +1930,6 @@ and uexp_to_info_map =
                 ]),
               m,
             );
-            /* A single argument is a tuple if it is labeled, if only with `_`,
-               or has got its field's name, and otherwise a value by itself.
-               It misfits as the argument of a full application would. */
-            let misfit_alone =
-              switch (fields, args) {
-              | ([field], [arg]) =>
-                switch (arg, Typ.tuple_type(MatchedTyp.head(ctx, ty_in))) {
-                | (Labeled(eq, l, _), NoTuple) when !marked_unexpected(arg) =>
-                  Some(
-                    Prod([Labeled(eq, l, TupleEntry.value(field))])
-                    |> Typ.temp,
-                  )
-                | (Unlabeled(_), Entries(_)) =>
-                  Some(TupleEntry.value(field))
-                | (Labeled(_), NoTuple | Entries(_) | MayBeTuple)
-                | (Unlabeled(_), NoTuple | MayBeTuple) => None
-                }
-              | ([] | [_, _, ..._], _)
-              | ([_], [] | [_, _, ..._]) => None
-              };
           };
         };
       (info, elab, m);
