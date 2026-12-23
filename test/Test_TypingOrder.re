@@ -1441,6 +1441,8 @@ let edits_out_of_order = [
   ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "\"")),
   /* An `end` that is not the derivation's, which would cross the `if`. */
   ("if 1 a else a end", Type(5, "of_alfa_exp ")),
+  /* Its term once raised: the form's middle put before its beginning. */
+  ("let x = 1", Type(3, "l")),
 ];
 
 let edits = [

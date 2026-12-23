@@ -1533,13 +1533,13 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last with its id: an opener inserted for it stands before it, and
+       what is missing after it must not go between the two (`l x = 1`). */
+    let pos =
+      List.foldi(seg, ~init=None, ~f=(j, pos, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : pos
+      );
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,
