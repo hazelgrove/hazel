@@ -316,8 +316,9 @@ and uexp_to_info_map =
         m: Map.t,
       )
       : (Info.exp, Exp.t, Map.t) => {
+    let met = Typ.meet(ctx, ana, elab_syn_ty);
     let mismatch =
-      expectation_mismatch_mark(~written_size?, ctx, ana, elab_syn_ty);
+      expectation_mismatch_mark(~written_size?, ~met, ana, elab_syn_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -330,7 +331,12 @@ and uexp_to_info_map =
       Option.value_or_thunk(message, ~default=() =>
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
-          : Message.Exp(Common(syn_ana_ok_common(ctx, ana, syn_ty)))
+          : {
+            let met =
+              phys_equal(syn_ty, elab_syn_ty)
+                ? met : Typ.meet(ctx, ana, syn_ty);
+            Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
+          }
       );
     /* The rule's elab syn type, unless it fails ana (marked here): then ana,
        so the failure goes no further up, and the elaboration is ascribed
@@ -919,7 +925,7 @@ and uexp_to_info_map =
          on the part of the written type that does not fit. Whether it fits
          is decided on the desugared type, which meets at least as much as
          the written one, so a misfit always has a written part. */
-      let misfit = Option.is_some(expectation_mismatch_mark(ctx, ana, t_ty));
+      let misfit = !Typ.is_consistent(ctx, ana, t_ty);
       let (marked_in_type, m) =
         misfit
           ? mark_misfit_ascription(ctx, ~ann=t.user_term, ~ana, m)
@@ -2362,11 +2368,13 @@ and uexp_to_info_map =
            lets the surrounding `Ap` propagate it into nested constructor
            analyses for implicit instantiation. */
         let refined = ty =>
-          switch (expectation_mismatch_mark(ctx, ana, ty)) {
-          | None => fixed_typ(ctx, ana, ty)
-          | Some(_) => ty
-          };
-        let ctor_ty = refined(syn_res);
+          Option.value(Typ.meet(ctx, ana, ty), ~default=ty);
+        /* One that takes an argument is a function, and what ana says of its
+           argument has to be a cast on it, as on any other function: it is to
+           reach the argument. It keeps its own type under that cast. */
+        let takes_argument =
+          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_res));
+        let ctor_ty = takes_argument ? syn_res : refined(syn_res);
         let ctor_ty_for_ann = embedded_typ(ctx, ctor_ty) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -2435,11 +2443,15 @@ and uexp_to_info_map =
            and settles on `ana` with an ascription. */
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let elab_syn_ty = refined(syn_ty);
+        let elab_term =
+          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
+            ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty)) : elab_term;
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
         add(
           ~elab_term,
-          ~elab_syn_ty=refined(syn_ty),
+          ~elab_syn_ty,
           ~syn_ty,
           ~marks=marks_res,
           ~co_ctx=CoCtx.empty,
@@ -3346,7 +3358,7 @@ and uexp_to_info_map =
           (
             ~ctx,
             ~bound,
-            ~member: (Ctx.var_entry, Typ.t) => Sig.t,
+            ~member: (~label: string, Ctx.var_entry, Typ.t) => Sig.t,
             ~go_rest,
             item: Mod.t,
             p: Pat.t,
@@ -3354,14 +3366,24 @@ and uexp_to_info_map =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
-        let exported = exported_by(item).values;
+        /* The names it binds, each with the label of its member, of the
+           members it exports. */
+        let labels =
+          List.map(~f=x => (x, Mod.label(item, x)), Pat.bound_vars(p));
+        let exported =
+          List.filter(labels, ~f=((_, label)) =>
+            List.mem(exported_by(item).values, label, ~equal=String.equal)
+          );
         let expected =
-          List.filter(
+          List.concat_map(
             ~f=
               (m: Sig.member) =>
                 switch (m) {
-                | Val(x, _) => List.exists(~f=String.equal(x), exported)
-                | TypeManifest(_) => true
+                | Val(l, ty) =>
+                  List.filter_map(exported, ~f=((x, label)) =>
+                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
+                  )
+                | TypeManifest(_) => [m]
                 },
             expected,
           );
@@ -3375,13 +3397,13 @@ and uexp_to_info_map =
         let checked =
           Option.value_map(
             expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-            e.names
+            List.map(~f=Mod.label(item), e.names)
           );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
         let (c, m) = go_rest(~ctx=b.ctx_scope, m);
         let export_uses =
           exported
-          |> List.map(~f=name =>
+          |> List.map(~f=((name, _)) =>
                CoCtx.singleton(
                  name,
                  Exp.rep_id(uexp),
@@ -3397,16 +3419,16 @@ and uexp_to_info_map =
             m,
           );
         let members =
-          Pat.bound_vars(p)
-          |> List.filter_map(~f=x =>
-               Ctx.lookup_var(b.ctx_scope, x)
-               |> Option.map(~f=(entry: Ctx.var_entry) =>
-                    member(
-                      entry,
-                      export(~ctx, ~bound, b.ctx_scope, entry.typ),
-                    )
-                  )
-             );
+          List.filter_map(labels, ~f=((x, label)) =>
+            Ctx.lookup_var(b.ctx_scope, x)
+            |> Option.map(~f=(entry: Ctx.var_entry) =>
+                 member(
+                   ~label,
+                   entry,
+                   export(~ctx, ~bound, b.ctx_scope, entry.typ),
+                 )
+               )
+          );
         let m =
           add_item(
             ~ctx,
@@ -3469,6 +3491,7 @@ and uexp_to_info_map =
               ~ctx=ctx_rest,
               ~bound=
                 ModuleHelpers.bound_by(
+                  ~label=Mod.label(item),
                   exported_by(item),
                   Ctx.added(ctx_rest, ctx),
                 )
@@ -3485,8 +3508,7 @@ and uexp_to_info_map =
                 ~ctx,
                 ~bound,
                 ~member=
-                  (entry, ty) =>
-                    Sig.item_of_member(Val(TyVar.written(entry.name), ty)),
+                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
                 ~go_rest,
                 item,
                 binder,
@@ -3495,18 +3517,31 @@ and uexp_to_info_map =
               );
             let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+          | ModRenamed(labels, p, def) =>
+            let (f, c, m) =
+              binding_item(
+                ~ctx,
+                ~bound,
+                ~member=
+                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
+                ~go_rest,
+                item,
+                p,
+                def,
+                m,
+              );
+            (
+              with_item(c, item, ModRenamed(labels, f.p_elab, f.def_elab)),
+              m,
+            );
           | ModuleMod(mp, def) =>
             let (f, c, m) =
               binding_item(
                 ~ctx,
                 ~bound,
                 ~member=
-                  (entry, ty) =>
-                    Sig.module_item(
-                      ~id=entry.id,
-                      TyVar.written(entry.name),
-                      ty,
-                    ),
+                  (~label, entry, ty) =>
+                    Sig.module_item(~id=entry.id, label, ty),
                 ~go_rest,
                 item,
                 MPat.to_pat(mp),
@@ -3787,12 +3822,10 @@ and uexp_to_info_map =
           (
             sealed,
             missing_marks @ extra_marks,
-            Option.is_none(
-              expectation_mismatch_mark(
-                ctx,
-                ana,
-                Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
-              ),
+            Typ.is_consistent(
+              ctx,
+              ana,
+              Sig(Closed(ClosedSig.of_items(without_marked))) |> Typ.temp,
             ),
           );
         };
@@ -3859,6 +3892,8 @@ and uexp_to_info_map =
         when String.equal(l1, l2) =>
       default_case()
     | Unknown(_) => default_case() // TODO I don't know if this is correct
+    /* Only the tuple type above has the entry, so a value of any other type,
+       whatever its form, is the entry itself. */
     | _ => lift_into_singleton(l1, ana_ty, m)
     };
   | None => default_case()
@@ -3917,8 +3952,9 @@ and upat_to_info_map =
       : (Info.pat, Pat.t, Map.t) => {
     /* A mismatch is marked here, beside any other marks, and goes no
        further up: ty settles on ana, and parents build from ty. */
+    let met = Typ.meet(ctx, ana, rule_ty);
     let mismatch =
-      expectation_mismatch_mark(~written_size?, ctx, ana, rule_ty);
+      expectation_mismatch_mark(~written_size?, ~met, ana, rule_ty);
     let marks =
       switch (mismatch) {
       | None => marks
@@ -3929,14 +3965,18 @@ and upat_to_info_map =
       Option.value_or_thunk(message, ~default=() =>
         !List.is_empty(marks)
           ? Message.Pat(Message.Default)
-          : Message.Pat(
+          : {
+            let met =
+              phys_equal(syn_ty, rule_ty) ? met : Typ.meet(ctx, ana, syn_ty);
+            Message.Pat(
               Typ.is_syn_switch(ana)
                 ? Message.Default
-                : Message.Common(syn_ana_ok_common(ctx, ana, syn_ty)),
-            )
+                : Message.Common(syn_ana_ok_common(~met, ana, syn_ty)),
+            );
+          }
       );
     let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
-    let ty = fixed_typ(ctx, ana, rule_ty);
+    let ty = settled_typ(~met, ana, rule_ty);
     let warning_acc =
       warnings @ (warn_unused ? Warning.pat_is_unused(co_ctx, user_term) : []);
     /* A pattern that does not fit what is expected matches as a hole,
@@ -4862,8 +4902,7 @@ and upat_to_info_map =
         go(~ctx, ~under_ascription=true, ~ana=ann_ty, p, m);
       /* As for an ascribed expression: the mark goes on the part of the
          written type that does not fit what is expected. */
-      let misfit =
-        Option.is_some(expectation_mismatch_mark(ctx, ana, ann_ty));
+      let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
       let (marked_in_type, m) =
         misfit
           ? mark_misfit_ascription(ctx, ~ann=ann_info.user_term, ~ana, m)
@@ -4906,6 +4945,7 @@ and upat_to_info_map =
           /* Pattern name doesn't match label - use full tuple type */
           default_case()
         }
+      /* As for a value: what has any other type is the entry itself. */
       | _ => lift_into_singleton(l1, entry_ty, m)
       };
     | None => default_case()
@@ -6282,7 +6322,8 @@ and mod_to_info_map =
   | MultiHole(tms) =>
     let (co_ctxs, _, m) = multi(~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
-  | ModLet(p, e) =>
+  | ModLet(p, e)
+  | ModRenamed(_, p, e) =>
     let (co_ctx_e, _, m) =
       any_to_info_map(~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     let (co_ctx_p, _, m) =

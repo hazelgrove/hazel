@@ -424,6 +424,12 @@ Asc(Ap(TypAp(A, TypTuple([Int, Bool])), 3), Either(Int, Bool))
 Single-argument cases (`Some(3) : Option(Int)`) keep a bare
 `TypAp(Some, Int)` without a `TypTuple` wrapper.
 
+A constructor that takes an argument is a function. Where a more precise type
+is expected of it, it keeps its own type and is ascribed the other, so that
+the argument is cast when it is applied. At runtime a constructor ascribed a
+more precise type takes that type on: `None : Option(?)` at
+`Option(Int -> Int)` holds functions from there on.
+
 The inner `Constructor` node keeps its *polymorphic schema* as its type
 ascription, fully normalized so no alias names leak into the elab. For
 `Cons` the annotation is the `poly`-quantified form of the result sum
@@ -554,6 +560,14 @@ only if a type former was matched in between, and as only contractive types
 unroll, one always was. Arguments that do not matter are left out when a pair
 is looked for, so that types that differ only there are found again.
 
+Before it unrolls two recursive functions, the meet compares their
+definitions, with one name for both. That decides functions whose arguments
+grow alike. It answers for the types at their arguments only if the meet of the
+definitions is one of the two, and the meet of the arguments is those of the
+same one. Any other meet of definitions can say more than the two types do:
+that of `F(a) = + N + C(a)` and `G(a) = + N + C(?)` has `a`, but `F(?)` and
+`G(Int)` both have `?` there.
+
 If no recursive call changes an argument that matters, there are finitely many
 pairs, and this ends. Otherwise it may not, and is limited. Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
@@ -622,6 +636,8 @@ Focused coverage lives in:
   (`module M = { type L(a) = +Nil + Cons(a, L(a)) }`).
 - `test/evaluator/Test_Evaluator_TypAp.re` for the runtime reduction of
   parameterized constructor applications, including non-uniform recursion.
+- `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
+  to type, over parameterized and recursive types with `?` in them.
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types
   stepped to a value, without a mark on any step the stepper shows.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.

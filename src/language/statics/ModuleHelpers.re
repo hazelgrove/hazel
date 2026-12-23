@@ -162,7 +162,7 @@ let exp_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t => {
   };
 };
 
-/* What an item exports. */
+/* What an item exports, by its labels. */
 type exported = {
   values: list(Var.t),
   type_: option(Var.t),
@@ -178,7 +178,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
     items,
     ~init=(Id.Map.empty, String.Set.empty, String.Set.empty),
     ~f=(item: Mod.t, (by_item, values_after, types_after)) => {
-      let values = Mod.bound_names(item);
+      let values = Mod.labels(item);
       let type_ =
         switch (item.term) {
         | ModType(tpat, _) =>
@@ -187,6 +187,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
         | EmptyHole
         | MultiHole(_)
         | ModLet(_)
+        | ModRenamed(_)
         | ModExp(_)
         | ModuleMod(_)
         | ModVal(_) => None
@@ -213,16 +214,17 @@ type standing =
   | Local;
 
 let bound_by =
-    (exported: exported, entries: list(Ctx.entry))
+    (~label: Var.t => Var.t, exported: exported, entries: list(Ctx.entry))
     : list((TyVar.t, standing)) =>
   List.folding_map(entries, ~init=[], ~f=(newer, entry) =>
     switch (entry) {
     | VarEntry({ name, _ }) =>
       let x = TyVar.written(name);
+      let l = label(x);
       let is_member =
-        List.mem(exported.values, x, ~equal=String.equal)
+        List.mem(exported.values, l, ~equal=String.equal)
         && !List.mem(newer, x, ~equal=String.equal);
-      ([x, ...newer], Some((name, is_member ? Exported(x) : Local)));
+      ([x, ...newer], Some((name, is_member ? Exported(l) : Local)));
     | TVarEntry({ name, _ }) =>
       let x = TyVar.written(name);
       let is_member = Option.exists(exported.type_, ~f=String.equal(x));
@@ -237,7 +239,10 @@ let exported_type =
     (~inner: Ctx.t, ~ctx: Ctx.t, ~standing: TyVar.t => standing, ty: Typ.t)
     : Typ.t => {
   let own =
-    List.map(bound_by(exports_nothing, Ctx.added(inner, ctx)), ~f=fst);
+    List.map(
+      bound_by(~label=Fn.id, exports_nothing, Ctx.added(inner, ctx)),
+      ~f=fst,
+    );
   let is_local = x =>
     List.mem(own, x, ~equal=TyVar.equal)
     || (
@@ -447,6 +452,7 @@ let has_hole_binder = (items: list(Mod.t)): bool =>
         | EmptyHole
         | MultiHole(_) => true
         | ModLet(pat, _) => Pat.has_hole_binder(Pat.binder(pat))
+        | ModRenamed(_, pat, _) => Pat.has_hole_binder(pat)
         | ModuleMod(mp, _) => MPat.has_hole(mp)
         | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
         | ModType(_)

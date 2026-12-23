@@ -533,6 +533,7 @@ module rec Exp: {
             | EmptyHole
             | MultiHole(_)
             | ModLet(_)
+            | ModRenamed(_)
             | ModType(_)
             | ModuleMod(_)
             | ModVal(_) => item
@@ -903,7 +904,8 @@ and ModItem: {
 
   let of_core = (mod_: IndicatedG.mod_): AST.mod_item => {
     switch (mod_.term) {
-    | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
+    | ModLet(p, e)
+    | ModRenamed(_, p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
     | ModuleMod(mp, e) =>

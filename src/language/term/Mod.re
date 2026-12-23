@@ -34,7 +34,8 @@ let cls_of_term: Grammar.mod_term('a) => cls =
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
-  | ModLet(_, _) => ModLet
+  | ModLet(_, _)
+  | ModRenamed(_, _, _) => ModLet
   | ModType(_, _) => ModType
   | ModExp(_) => ModExp
   | ModuleMod(_) => ModuleMod
@@ -61,6 +62,7 @@ let temp: term => t = term => {
 let binder = (item: t): option(TermBase.Pat.t) =>
   switch (item.term) {
   | ModLet(p, _) => Some(Pat.binder(p))
+  | ModRenamed(_, p, _) => Some(p)
   | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
   | ModVal(_, _)
   | ModType(_, _)
@@ -75,7 +77,8 @@ let binder = (item: t): option(TermBase.Pat.t) =>
    written pattern. */
 let pat = (item: t): option(TermBase.Any.t) =>
   switch (item.term) {
-  | ModLet(p, _) => Some(Pat(p))
+  | ModLet(p, _)
+  | ModRenamed(_, p, _) => Some(Pat(p))
   | ModuleMod(mp, _) => Some(MPat(mp))
   | ModType(tp, _) => Some(TPat(tp))
   | ModVal(_, _)
@@ -88,6 +91,7 @@ let pat = (item: t): option(TermBase.Any.t) =>
 let def = (item: t): option(TermBase.Any.t) =>
   switch (item.term) {
   | ModLet(_, e)
+  | ModRenamed(_, _, e)
   | ModuleMod(_, e)
   | ModExp(e)
   | ModVal(_, e) => Some(Exp(e))
@@ -102,6 +106,7 @@ let bound_names = (item: t): list(Var.t) =>
   switch (item.term) {
   | ModVal(x, _) => [x]
   | ModLet(_)
+  | ModRenamed(_)
   | ModuleMod(_)
   | ModType(_, _)
   | ModExp(_)
@@ -113,6 +118,50 @@ let bound_names = (item: t): list(Var.t) =>
     |> Option.value(~default=[])
   };
 
+/* The label of the member an item binds under a name: the name itself, unless
+   substitution renamed the binder. */
+let label = (item: t, name: Var.t): Var.t =>
+  switch (item.term) {
+  | ModRenamed(labels, _, _) =>
+    Util.ListUtil.assoc_opt_by(String.equal, name, labels)
+    |> Option.value(~default=name)
+  | ModLet(_)
+  | ModuleMod(_)
+  | ModVal(_)
+  | ModType(_, _)
+  | ModExp(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => name
+  };
+
+let labels = (item: t): list(Var.t) =>
+  List.map(~f=label(item), bound_names(item));
+
+/* `label=name`, in parentheses, for each renamed binder. */
+let renamed_as_written =
+    (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
+    : term =>
+  ModLet(
+    Pat.map_term(
+      ~f_pat=
+        (cont, p) =>
+          switch (p.term) {
+          | Var(name) =>
+            switch (Util.ListUtil.assoc_opt_by(String.equal, name, labels)) {
+            | Some(label) =>
+              Pat.fresh(
+                Parens(Pat.fresh(TupLabel(Pat.fresh(Label(label)), p))),
+              )
+            | None => p
+            }
+          | _ => cont(p)
+          },
+      p,
+    ),
+    e,
+  );
+
 /* ==================== Evaluated bindings (dynamics) ====================
    A module evaluates item by item; each evaluated binding becomes a ModVal
    item. */
@@ -123,6 +172,10 @@ let with_def = (item: t, d: TermBase.Exp.t): t =>
   | ModLet(p, _) => {
       ...item,
       term: (ModLet(p, d): term),
+    }
+  | ModRenamed(labels, p, _) => {
+      ...item,
+      term: (ModRenamed(labels, p, d): term),
     }
   | ModuleMod(mp, _) => {
       ...item,
@@ -164,6 +217,7 @@ let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
         | EmptyHole
         | MultiHole(_)
         | ModLet(_, _)
+        | ModRenamed(_, _, _)
         | ModType(_, _)
         | ModExp(_)
         | ModuleMod(_, _) => None
@@ -202,6 +256,7 @@ let value_bindings =
     | EmptyHole
     | MultiHole(_)
     | ModLet(_, _)
+    | ModRenamed(_, _, _)
     | ModExp(_)
     | ModuleMod(_, _) => None
     }
@@ -232,9 +287,7 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
     | None => false
     | Some((item, rest)) =>
       List.exists(
-        ~f=
-          (item: t) =>
-            List.exists(~f=String.equal(name), bound_names(item)),
+        ~f=(item: t) => List.exists(~f=String.equal(name), labels(item)),
         [item, ...rest],
       )
     };
@@ -250,6 +303,7 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
             | EmptyHole
             | MultiHole(_)
             | ModLet(_, _)
+            | ModRenamed(_, _, _)
             | ModType(_, _)
             | ModExp(_)
             | ModuleMod(_, _) => None
@@ -270,6 +324,7 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
         | EmptyHole
         | MultiHole(_)
         | ModLet(_, _)
+        | ModRenamed(_, _, _)
         | ModType(_, _)
         | ModExp(_)
         | ModuleMod(_, _) => true

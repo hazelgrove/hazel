@@ -106,6 +106,7 @@ let mod_form = (m: Language.Mod.t): string =>
   | EmptyHole => "EmptyHole"
   | MultiHole(_) => "MultiHole"
   | ModLet(_) => "ModLet"
+  | ModRenamed(_) => "ModRenamed"
   | ModType(_) => "ModType"
   | ModExp(_) => "ModExp"
   | ModuleMod(_) => "ModuleMod"

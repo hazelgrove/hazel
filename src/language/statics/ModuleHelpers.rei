@@ -32,8 +32,11 @@ type standing =
   | Local;
 
 /* What an item binds, given as the entries it adds to its context, newest
-   first, and what each is to the module. */
-let bound_by: (exported, list(Ctx.entry)) => list((TyVar.t, standing));
+   first, and what each is to the module. [label] is the label of the member a
+   name of the item's is (Mod.label). */
+let bound_by:
+  (~label: Var.t => Var.t, exported, list(Ctx.entry)) =>
+  list((TyVar.t, standing));
 
 /* [ty], the type of an item of a module's body, as the module's signature
    states it. [ctx] is in scope at the item, and [inner] is that and what the

@@ -1230,6 +1230,14 @@ and parenthesize_mod =
       definition(e),
     )
     |> rewrap
+  | ModRenamed(labels, p, e) =>
+    ModRenamed(
+      labels,
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.min),
+      definition(e),
+    )
+    |> rewrap
   | ModType(tp, t) =>
     ModType(
       parenthesize_tpat(
@@ -2693,9 +2701,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
+      Exp.module_items_as_written(items)
       |> List.map(~f=(item: Mod.t) =>
            switch (item.term) {
+           /* module_items_as_written leaves none. */
+           | ModRenamed(_) => mod_to_pretty(~settings, item)
            | ModLet(p, e) =>
              let+ p = pat_to_pretty(~settings, p)
              and+ e = go(e);
@@ -3568,6 +3578,14 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   switch (item.term) {
+  | ModRenamed(labels, p, e) =>
+    mod_to_pretty(
+      ~settings,
+      {
+        ...item,
+        term: Mod.renamed_as_written(labels, p, e),
+      },
+    )
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);

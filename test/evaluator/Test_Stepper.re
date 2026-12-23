@@ -173,6 +173,18 @@ let written_types = (exp: Exp.t): list(string) => {
   List.rev(found^);
 };
 
+let printed = (exp: Exp.t): string =>
+  Haz3lcore.ExpToSegment.exp_to_segment(
+    ~settings=
+      Haz3lcore.ExpToSegment.Settings.of_core(
+        ~inline=true,
+        ~fold_fn_bodies=`NoFold,
+        CoreSettings.off,
+      ),
+    exp,
+  )
+  |> EditingPrelude.print_seg;
+
 let rec step_to_end = (fuel, exp) =>
   switch (offered_steps(exp)) {
   | [first, ..._] when fuel > 0 =>
@@ -579,6 +591,68 @@ let tests = (
         | (_, StepLimitExceeded) =>
           Alcotest.fail("evaluation hit step limit")
         };
+      },
+    ),
+    /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
+       The member's binder steps aside, and the item shows it. */
+    test_case(
+      "Stepper: a module item does not capture a value's variable",
+      `Quick,
+      () => {
+        let states = ref([]);
+        let result =
+          step_through(
+            ~on_state=
+              (exp, _) => {
+                let shown = printed(exp);
+                if (!List.mem(states^, shown, ~equal=String.equal)) {
+                  states := [shown, ...states^];
+                };
+              },
+            elaborate(
+              parse_exp("(fun x -> { let y = 1; let w = x }.w == 1)(y)"),
+            ),
+          );
+        check(string, "the outer y", "y == 1", printed(result));
+        check(
+          list(string),
+          "every state reads as it means",
+          [
+            "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
+            "{ let (y=y') = 1; let w = y }.w == 1",
+            "y == 1",
+          ],
+          List.rev(states^),
+        );
+      },
+    ),
+    test_case(
+      "Stepper: a renamed member is reached by its label",
+      `Quick,
+      () => {
+        let result = src =>
+          printed(
+            step_through(
+              ~on_state=(_, _) => (),
+              elaborate(parse_exp(src)),
+            ),
+          );
+        check(
+          string,
+          "in a tuple pattern, and under the signature",
+          "(1, y, 1 + y)",
+          result(
+            "(fun x -> let m : { let y : Int; let w : Int; let u : Int } = { let (y, _) = (1, 2); let w = x; let u = y + x } in (m.y, m.w, m.u))(y)",
+          ),
+        );
+        check(
+          string,
+          "a later member of the same name",
+          "(2, y)",
+          result(
+            "(fun x -> let m = { let y = 1; let w = x; let y = y + 1 } in (m.y, m.w))(y)",
+          ),
+        );
       },
     ),
     /* The same program without the module wrapper. */

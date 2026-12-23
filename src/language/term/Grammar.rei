@@ -157,6 +157,10 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a `let` item some of whose binders substitution renamed,
+     so that none captures a name of a value put under it. The list pairs each
+     new name with the label the member keeps. */
+  | ModRenamed(list((Var.t, Var.t)), pat_t('a), exp_t('a))
   /* Dynamics only: a binding whose definition has been evaluated. A module
      whose items are all ModVal is a module value. */
   | ModVal(Var.t, exp_t('a))

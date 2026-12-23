@@ -1291,6 +1291,8 @@ let checked_names =
           | ModuleMod(mp, _) => Some(MPat.to_pat(mp))
           | ModType(_)
           | ModExp(_)
+          /* only evaluation makes these two */
+          | ModRenamed(_)
           | ModVal(_)
           | Invalid(_)
           | EmptyHole
@@ -1335,13 +1337,14 @@ let names_meet = (~expected: list(Sig.member), items: list(Mod.t)): bool => {
           | EmptyHole
           | MultiHole(_)
           | ModLet(_)
+          | ModRenamed(_)
           | ModExp(_)
           | ModuleMod(_)
           | ModVal(_) => (
               List.fold_left(
                 ~f=(vs, x) => SSet.add(x, vs),
                 ~init=vs,
-                Mod.bound_names(item),
+                Mod.labels(item),
               ),
               ts,
             )
@@ -1473,6 +1476,7 @@ let surrogate =
             | ModLet(p, _) => ModLet(p, sur_def)
             /* member_module makes a member site of these only */
             | ModType(_)
+            | ModRenamed(_)
             | ModExp(_)
             | ModVal(_)
             | Invalid(_)
@@ -2495,7 +2499,12 @@ and calc_chain =
       Option.bind(member, ~f=mc => Id.Map.find(mc.mc_inputs, it.d_id))
       |> Option.value_map(~default=standings, ~f=input =>
            List.fold(
-             ModuleHelpers.bound_by(input.i_exported, it.d_exports),
+             /* only evaluation renames a member's binder */
+             ModuleHelpers.bound_by(
+               ~label=Fn.id,
+               input.i_exported,
+               it.d_exports,
+             ),
              ~init=standings,
              ~f=(standings, (x, standing)) =>
              Standings.add(x, standing, standings)

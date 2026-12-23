@@ -373,6 +373,7 @@ let get_refs_to_after_pattern_edit =
       | EmptyHole
       | MultiHole(_)
       | ModLet(_)
+      | ModRenamed(_)
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
@@ -382,6 +383,7 @@ let get_refs_to_after_pattern_edit =
     | EmptyHole
     | MultiHole(_)
     | ModLet(_)
+    | ModRenamed(_)
     | ModType(_)
     | ModExp(_)
     | ModuleMod(_)
