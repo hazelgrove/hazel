@@ -861,19 +861,15 @@ module Local = {
         /* Keep a generated terminal hole after the inserted separator
            newline, matching the typing parser's fragment insertion. */
         let z' =
-          Zipper.replace_selection(
-            Right,
+          Zipper.insert_segment(
+            ~d=keep_edge_ws ? Left : Right,
+            z,
             pad_fusing_edges(
               z,
               EditIdentity.reuse(z.selection.content, segment),
             ),
-            z,
-          )
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(
-               keep_edge_ws ? Left : Right,
-               ~root=splice_root,
-             );
+            ~root=splice_root,
+          );
         Ok(z');
       | None =>
         if (fast) {

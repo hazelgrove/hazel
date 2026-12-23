@@ -68,14 +68,14 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   };
 };
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+let insert_indentation_spaces = (~linebreak_id: Id.t, z: t, ~root): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;
   } else {
-    Zipper.put_down_seg(Left, spaces, z);
+    Zipper.put_down_seg(Left, spaces, z, ~root);
   };
 };
 
@@ -97,7 +97,7 @@ let insert_shard_core =
   if (Token.is_secondary(t)) {
     let z = put_down([Piece.mk_secondary(id, t)], z);
     if (auto_indent && t == Token.linebreak) {
-      insert_indentation_spaces(~linebreak_id=id, z);
+      insert_indentation_spaces(~linebreak_id=id, z, ~root);
     } else {
       z;
     };
@@ -129,7 +129,7 @@ let insert_shard =
     Zipper.put_down_target(d, target, z, ~root);
   } else {
     insert_shard_core(
-      ~put_down=Zipper.put_down_seg(d),
+      ~put_down=Zipper.put_down_seg(d, ~root),
       ~auto_indent,
       ~id,
       t,
@@ -385,7 +385,7 @@ let split =
       String.equal(Token.space, char)
         ? grout_for_suppressed_space(z, ~root) : None
     ) {
-    | Some(g) => Zipper.put_down_seg(Left, [Grout(g)], z)
+    | Some(g) => Zipper.put_down_seg(Left, [Grout(g)], z, ~root)
     | None =>
       z
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
@@ -533,7 +533,9 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Taking the selection out takes forms and tokens apart */
   let (left_sibs, right_sibs) =
     (left_sibs @ left_rem, right_rem @ right_sibs)
-    |> Siblings.reassemble(~since=Zipper.edited(z));
+    |> Siblings.reassemble(
+         ~since=Edited(Siblings.zip(z.relatives.siblings)),
+       );
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   let ancestor: Ancestor.t = {
@@ -632,7 +634,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     /* Delete exactly the selected characters. For a char-level selection
      * this splits the boundary tokens and keeps their exterior, leaving the
      * caret Inner at the seam when both halves survive in one token. */
-    let z = Zipper.normalize_char_selection(z);
+    let z = Zipper.normalize_char_selection(z, ~root);
     let z =
       Selection.is_empty(z.selection)
         /* Already normalized away; an Inner caret here is the seam. */

@@ -31,12 +31,12 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
    spliced over at all — replacing its pieces would drop their unselected
    characters — so it counts as a merge; Perform's Paste splits such a
    selection off (normalize_char_selection) before any path runs. */
-let boundary_merges = (text: string, z: Zipper.t): bool => {
+let boundary_merges = (text: string, z: Zipper.t, ~root): bool => {
   switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
   | [] => false
   | [first_char, ..._] as chars =>
-    let z = Zipper.remove_selection(z);
+    let z = Zipper.destroy_selection(z, ~root);
     let last_char = List.last_exn(chars);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
@@ -80,7 +80,7 @@ let try_segment_paste =
     if (z.caret != Outer) {
       None;
     } else if (!String.equal(trim(clipboard), "")
-               && !boundary_merges(trim(clipboard), z)) {
+               && !boundary_merges(trim(clipboard), z, ~root)) {
       let seg = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg, ~root));
     } else {
@@ -270,7 +270,7 @@ let fast_paste_blocker =
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
-  } else if (boundary_merges(clipboard, z)) {
+  } else if (boundary_merges(clipboard, z, ~root)) {
     Some("clipboard would merge with a token at the caret boundary");
   } else if (read_otherwise_when_typed(clipboard)) {
     Some("clipboard has a derivation, or symbols typed as one");
@@ -331,7 +331,7 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   && List.is_empty(Zipper.local_missing_shards(z))
   && Relatives.sort(~root, z.relatives) == Sort.Exp
   && has_balanced_delimiters(clipboard)
-  && !boundary_merges(clipboard, z);
+  && !boundary_merges(clipboard, z, ~root);
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {

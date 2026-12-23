@@ -232,7 +232,7 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
 };
 
 /* Mold and grout everything that changed since `was`, which was settled itself.
- * Whoever puts forms together around the caret calls this. */
+ * For who makes ancestors other than by `reassemble`. */
 let settle = (~was: t, ~root, d: Direction.t, rs: t): t =>
   remold_ancestors(~was, rs, root) |> remold(_, root) |> regrout(d);
 
@@ -328,9 +328,28 @@ let reassemble_siblings = (~since, rs: t) => {
   siblings: Siblings.reassemble(~since, rs.siblings),
 };
 
-/* Put together what belongs together around the caret. `since` says what the
- * siblings were before, for Segment.settle_children. */
-let reassemble = (~since: Segment.since, rs: t): t => {
+/* What happened to the code before its parts are put together. */
+type edit =
+  /* Nothing: the caret moved, or a selection grew. */
+  | Same_code
+  /* It was `was`, which was settled. */
+  | Edited({
+      was: t,
+      root: Sort.t,
+    });
+
+/* Put together what belongs together around the caret. The one way to do so,
+ * for a move as for an edit, and an edit cannot leave out what the code was:
+ * any can take forms apart, or let others come together, and what is beside
+ * and inside them has other molds then. The `->` of `let 1 typfun a in = t -> a`
+ * is the `typfun`'s once the `in` is gone. Only the siblings stay as they are
+ * molded; more may be put beside the caret before the caller settles them. */
+let reassemble = (~edit: edit, rs: t): t => {
+  let since: Segment.since =
+    switch (edit) {
+    | Same_code => Same_code
+    | Edited({ was, _ }) => Edited(Siblings.zip(was.siblings))
+    };
   let rec go = (rs: t): t =>
     switch (Segment.incomplete_tiles(snd(rs.siblings))) {
     | [] => rs
@@ -377,5 +396,11 @@ let reassemble = (~since: Segment.since, rs: t): t => {
         };
       }
     };
-  rs |> reassemble_siblings(~since) |> reassemble_parent(~since) |> go;
+  let put =
+    rs |> reassemble_siblings(~since) |> reassemble_parent(~since) |> go;
+  switch (edit) {
+  | Same_code => put
+  | Edited({ was, _ }) when phys_equal(was.ancestors, put.ancestors) => put
+  | Edited({ was, root }) => remold_ancestors(~was, put, root)
+  };
 };

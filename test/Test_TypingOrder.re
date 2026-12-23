@@ -1126,7 +1126,9 @@ type edit =
   /* Select from the one offset to the other, and type the opening bracket. */
   | Wrap(int, int, string)
   /* Select from the one offset to the other, and delete it. */
-  | Cut(int, int);
+  | Cut(int, int)
+  /* Select from the one offset to the other, and type or paste over it. */
+  | Over(entry, int, int, string);
 
 let closing =
   fun
@@ -1144,6 +1146,12 @@ let text_after = (text, edit): string => {
     text |> insert(closing(c), until) |> insert(c, from)
   | Cut(from, until) =>
     String.prefix(text, from) ++ String.drop_prefix(text, until)
+  | Over(entry, from, until, s) =>
+    /* A quote typed over a selection goes around it. */
+    let s =
+      Poly.equal(entry, Typed) && String.equal(s, "\"")
+        ? s ++ String.slice(text, from, until) ++ s : s;
+    String.prefix(text, from) ++ s ++ String.drop_prefix(text, until);
   };
 };
 
@@ -1160,22 +1168,35 @@ let rec select_until = (~tries=1000, from, until, z) =>
         perform(z, Select(Resize(Local(Right, ByChar)))),
       );
 
-let edited = (text, edit): Zipper.t => {
+/* What there is after each key of the edit, with the text it should have. */
+let steps = (text, edit): list((string, Zipper.t)) => {
   let z = enter(Typed, Zipper.init(), text);
+  let selected = (from, until) =>
+    z |> move_to(from) |> select_until(from, until);
+  let after = z => [(text_after(text, edit), z)];
   switch (edit) {
-  | Type(i, s) => enter(Typed, move_to(i, z), s)
+  | Type(i, s) =>
+    List.folding_map(
+      List.range(1, String.length(s) + 1),
+      ~init=move_to(i, z),
+      ~f=(z, n) => {
+        let z = enter(Typed, z, String.of_char(s.[n - 1]));
+        (z, (text_after(text, Type(i, String.prefix(s, n))), z));
+      },
+    )
   | Wrap(from, until, c) =>
-    z
-    |> move_to(from)
-    |> select_until(from, until)
-    |> perform(_, Insert(c))
+    after(selected(from, until) |> perform(_, Insert(c)))
   | Cut(from, until) =>
-    z
-    |> move_to(from)
-    |> select_until(from, until)
-    |> perform(_, Destruct(Local(Left, ByChar)))
+    after(
+      selected(from, until) |> perform(_, Destruct(Local(Left, ByChar))),
+    )
+  | Over(entry, from, until, s) =>
+    after(selected(from, until) |> enter(entry, _, s))
   };
 };
+
+let edited = (text, edit): Zipper.t =>
+  snd(List.last_exn(steps(text, edit)));
 
 /* The segment with every tile molded again for its place, whether its sort
    changed or not. */
@@ -1248,6 +1269,18 @@ let show_edit = ((text, edit)): string =>
       String.slice(text, from, until),
       from,
     )
+  | Over(entry, from, until, s) =>
+    Printf.sprintf(
+      "\"%s\", select \"%s\" (%d) and %s \"%s\"",
+      text,
+      String.slice(text, from, until),
+      from,
+      switch (entry) {
+      | Typed => "type"
+      | Pasted => "paste"
+      },
+      s,
+    )
   };
 
 /* The text's words, spaces and symbols. */
@@ -1259,7 +1292,8 @@ let tokens_of = (text): list(string) =>
   |> List.map(~f=String.of_char_list);
 
 /* A program with, more often than not, two of its delimiters swapped or one of
-   them missing; then a form opened in it, or a part of it wrapped or deleted. */
+   them missing; then a form opened in it, or a part of it, whole
+   tokens or not, wrapped, deleted or typed over. */
 let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   open QCheck.Gen;
   let is_delimiter = t => String.length(t) > 1 || !is_word(t.[0]);
@@ -1318,8 +1352,10 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
       "of_alfa_typ ",
       "of_alfa_pat ",
     ]);
-  let* i = stop;
-  let* j = stop;
+  let anywhere = int_bound(String.length(text));
+  let* by_char = bool;
+  let* i = by_char ? anywhere : stop;
+  let* j = by_char ? anywhere : stop;
   let (from, until) = (Int.min(i, j), Int.max(i, j));
   let typed = opener >|= (s => Type(i, s));
   let+ edit =
@@ -1329,6 +1365,15 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
           typed,
           oneof_list(["(", "[", "{"]) >|= (c => Wrap(from, until, c)),
           return(Cut(from, until)),
+          {
+            /* A quote pasted by itself is closed, as one typed is. */
+            let* (entry, over) =
+              oneof_list([
+                (Typed, ["x", "1", "=", "\""]),
+                (Pasted, ["x", "1", "="]),
+              ]);
+            oneof_list(over) >|= (s => Over(entry, from, until, s));
+          },
         ]);
   (text, edit);
 };
@@ -1385,6 +1430,12 @@ let edits_out_of_order = [
   /* A form around the caret gets its end when another loses its own. */
   ("let 1 typfun a in = t -> a", Type(15, "let ")),
   ("let 1 typfun a in = t -> a", Cut(15, 17)),
+  /* 2888/F37: a part of a delimiter, deleted or typed over. */
+  ("let 1 typfun a in = t -> a", Cut(15, 16)),
+  ("let 1 typfun ab in = t -> a", Cut(14, 17)),
+  ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "x")),
+  ("let 1 typfun a in = t -> a", Over(Pasted, 15, 16, "x")),
+  ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "\"")),
 ];
 
 let edits = [

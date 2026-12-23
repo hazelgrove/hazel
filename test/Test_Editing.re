@@ -4620,7 +4620,12 @@ let crop_plotter_select_all_copy_paste = () => {
    this guard is only reachable by calling it directly */
 let boundary_merges_char_selection = () => {
   let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
-  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
+  check(
+    bool,
+    "char selection merges",
+    true,
+    Parser.boundary_merges("1", z, ~root=Exp),
+  );
   check(
     bool,
     "whole-piece selection does not",
@@ -4628,6 +4633,7 @@ let boundary_merges_char_selection = () => {
     Parser.boundary_merges(
       "1 +",
       perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
+      ~root=Exp,
     ),
   );
 };

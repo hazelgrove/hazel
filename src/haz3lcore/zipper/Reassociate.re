@@ -478,29 +478,30 @@ let accept_candidate =
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
-    |> Relatives.reassemble(~since=Edited(Relatives.zip(base_scope)));
+    |> Relatives.reassemble(
+         ~edit=
+           Edited({
+             was: {
+               siblings: (Relatives.zip(base_scope), []),
+               ancestors: [],
+             },
+             root: Ancestors.sort(root, outer_ancestors),
+           }),
+       );
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
+    /* Otherwise, when reassociation absorbs a sibling that was serving as an
+       operand (e.g. an `in` monotile that was the outer let's body) into a
+       form as a shard, the siblings are left nonconvex and Segment.skel
+       crashes downstream. */
     {
-      /* Reassembly only settles tile children (Segment.settle_children); the
-         levels around the caret must be settled here. Otherwise, when
-         reassociation absorbs a sibling that was serving as an operand (e.g.
-         an `in` monotile that was the outer let's body) into a form as a
-         shard, what follows keeps the molds it had, and the siblings are left
-         nonconvex and Segment.skel crashes downstream. */
-
       ...z,
-      relatives:
-        Relatives.settle(
-          ~was=z.relatives,
-          ~root,
-          Left,
-          {
-            siblings: local_relatives.siblings,
-            ancestors: local_relatives.ancestors @ outer_ancestors,
-          },
-        ),
-    };
+      relatives: {
+        siblings: local_relatives.siblings,
+        ancestors: local_relatives.ancestors @ outer_ancestors,
+      },
+    }
+    |> Zipper.remold_regrout(Left, ~root);
   } else {
     z;
   };

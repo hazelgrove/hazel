@@ -146,7 +146,7 @@ let inner_right = (idx: int, z: t, ~root): option(t) =>
 let destruct = (d: Direction.t, z: t, ~root): option(t) =>
   switch (z.caret) {
   | _ when !List.is_empty(z.selection.content) =>
-    let z = Zipper.normalize_char_selection(z);
+    let z = Zipper.normalize_char_selection(z, ~root);
     Some(z |> capture |> destroy_selection(~root));
   | Outer => outer(d, z, ~root)
   | Inner(idx) =>
@@ -219,7 +219,7 @@ let destroy_line_selection = (z: t, ~root): t =>
   if (Selection.is_empty(z.selection)) {
     z;
   } else {
-    let z = Zipper.normalize_char_selection(z);
+    let z = Zipper.normalize_char_selection(z, ~root);
     let z = capture(z);
     let z = destroy_selection(z, ~root);
     let z =

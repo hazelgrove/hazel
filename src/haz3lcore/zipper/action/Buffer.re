@@ -1,10 +1,11 @@
 open Util;
 open OptUtil.Syntax;
 
-let buffer_clear = (z: Zipper.t): Zipper.t =>
+let buffer_clear = (z: Zipper.t, ~root): Zipper.t =>
   switch (z.selection.mode) {
   | Buffer(Unparsed) => Zipper.clear_unparsed_buffer(z)
-  | Buffer(Parsed) => z |> Zipper.remove_selection |> Zipper.regrout(Left)
+  | Buffer(Parsed) =>
+    z |> Zipper.destroy_selection(~root) |> Zipper.regrout(Left)
   | Normal => z
   };
 
@@ -56,12 +57,12 @@ let buffer_accept = (z: Zipper.t): option(Zipper.t) =>
   };
 
 let go =
-    (~ci: option(Language.Info.t), a: Action.buffer, z: Zipper.t)
+    (~ci: option(Language.Info.t), a: Action.buffer, z: Zipper.t, ~root)
     : Result.t(Zipper.t, Action.Failure.t) =>
   switch (a) {
   | Set(TyDi) => Ok(set_tydi_buffer(ci, z))
   | Set(LLM(response)) => Ok(set_llm_buffer(z, response))
   | Accept =>
     buffer_accept(z) |> Result.of_option(~error=Action.Failure.CantAccept)
-  | Clear => Ok(buffer_clear(z))
+  | Clear => Ok(buffer_clear(z, ~root))
   };
