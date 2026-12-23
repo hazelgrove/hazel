@@ -323,6 +323,19 @@ module Update = {
         },
       }
       |> return_quiet
+    | ToggleContextUnfold(key) =>
+      let unfolded = model.globals.context_unfolded;
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          context_unfolded:
+            List.mem(unfolded, key, ~equal=String.equal)
+              ? List.filter(unfolded, ~f=k => !String.equal(k, key))
+              : [key, ...unfolded],
+        },
+      }
+      |> return_quiet;
     | Redraw =>
       {
         ...model,

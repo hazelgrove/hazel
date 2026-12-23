@@ -41,6 +41,7 @@ module Action: {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
+    | ToggleContextUnfold(string)
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -54,6 +55,7 @@ module Model: {
     font_metrics: FontMetrics.t,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
+    context_unfolded: list(string),
     settings_filter: string,
     color_highlights: option(ColorSteps.colorMap),
     inject_global: Action.t => Ui_effect.t(unit),

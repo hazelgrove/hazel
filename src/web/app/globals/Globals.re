@@ -74,6 +74,7 @@ module Action = {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
+    | ToggleContextUnfold(string)
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException
@@ -90,6 +91,10 @@ module Model = {
     font_metrics: FontMetrics.t,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
+    /* Gamma's entries shown whole, on several lines, by
+       ContextInspector.entry_key; not saved, as the keys hold a session's
+       ids */
+    context_unfolded: list(string),
     /* the settings panel's filter text; not saved */
     settings_filter: string,
     // Calculated:
@@ -117,6 +122,7 @@ module Model = {
     font_metrics,
     meta_down: false,
     visible_rows: None,
+    context_unfolded: [],
     settings_filter: "",
     color_highlights: None,
     inject_global: _ =>

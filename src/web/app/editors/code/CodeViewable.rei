@@ -32,3 +32,9 @@ let view_any:
     Language.Any.t
   ) =>
   Util.WebUtil.Node.t;
+/* A segment laid out to a width, broken over lines and indented; on the
+   prettifier's Failure or Invalid_argument, the segment as it was */
+let lay_out: (~width: int, Haz3lcore.Segment.t) => Haz3lcore.Segment.t;
+/* How many columns of code fit across the window, less a panel's
+   padding and a few columns for the words a type follows */
+let window_columns: Globals.t => int;
