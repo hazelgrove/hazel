@@ -204,8 +204,11 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let* t'_unrolled = Typ.unroll(t');
       /* The inner one may be stuck on a label hole, and the outer one must not
          undo that. The types meet as they are written, as two recursive ones
-         meet at a recursive one. */
-      let* met = Typ.meet(~labels_known=true, Ctx.empty, t, t');
+         meet at a recursive one. Two that are the same are one, also with a
+         label hole. */
+      let* met =
+        Typ.fast_equal(t, t')
+          ? Some(t) : Typ.meet(~labels_known=true, Ctx.empty, t, t');
       /* Nor may it undo that no value is lifted at a recursive type (below).
          At what the two meet at, one would be, so the inner one goes first:
          the outer one is for the tuple it gives, or waits as long as it is

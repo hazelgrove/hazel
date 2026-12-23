@@ -110,17 +110,31 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
-  | Entries(entries) =>
+let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
+  switch (Typ.weak_head_normalize(ctx, ana).term) {
+  | Prod(entries) =>
     List.exists(entries, ~f=entry =>
-      switch (entry) {
-      | Labeled(_) => !TupleEntry.label_unknown(entry)
-      | Unlabeled(_) => false
-      }
+      !Typ.is_open_entry(entry)
+      || asks_for_labels(ctx, TupleEntry.value(entry))
     )
-  | MayBeTuple
-  | NoTuple => false
+  | List(ty) => asks_for_labels(ctx, ty)
+  | Arrow(ty_in, ty_out) =>
+    asks_for_labels(ctx, ty_in) || asks_for_labels(ctx, ty_out)
+  /* What is in a constructor has been cast to its type. */
+  | Sum(_)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => false
   };
 
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out

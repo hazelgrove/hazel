@@ -2734,7 +2734,30 @@ let tests = (
         }
       )
     ),
-    stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
+    holds("Its size is shown", () =>
+      soundness("let t : ? = 1 in let (p : Int, q) = t in p")
+    ),
+    /* 2782/F131: the first gave 7, and the others stopped without a word or
+       gave the labeled tuple */
+    test_case(
+      "What asks for no labels, or for some further in, shows it", `Quick, () =>
+      List.iter(
+        [
+          "let f = fun (x : Int, y : Int) -> x - y in let v : ? = (a=10, b=3) in f(v)",
+          "let v : ? = (a=10, b=3) in let (x : Int, y : Int) = v in x - y",
+          "let f = fun ((a=x : Int, b=y : Int), z : Int) -> x - y + z in let v : ? = ((10, 3), 1) in f(v)",
+          "let v : ? = ((10, 3), 1) in let ((a=x : Int, b=y : Int), z : Int) = v in x - y + z",
+          "let v : ? = [(a=1, b=2)] in let l : [(Int, Int)] = v in l",
+          "let v : ? = fun x -> (a=1, b=2) in let f : Int -> (Int, Int) = v in f(1)",
+        ],
+        ~f=src =>
+        switch (result(src)) {
+        | None => failf("`%s` has errors", src)
+        | Some(v) =>
+          check(bool, src ++ " gives " ++ show(v), true, shows_why(v))
+        }
+      )
+    ),
     holds("A function shows the label, whatever its type became", () =>
       soundness(
         "let f : (a=Int, ?) -> Int = fun (a=_, b=x : Int) -> x in f(a=1, c=2)",

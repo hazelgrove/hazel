@@ -1996,7 +1996,8 @@ and uexp_to_info_map =
         };
       /* As in any cast, evaluation has no context to look an alias up in. */
       let input_ty =
-        LabeledTupleStaticsHelpers.asks_for_labels(ctx, p.ty)
+        LabeledTupleStaticsHelpers.labels_of_ana(ctx, p.ty)
+        |> Option.exists(~f=names => !List.is_empty(names))
           ? Typ.normalize(ctx, p.ty) : p.ty;
       let elab_term = Fun(p_elab, e_elab, Some(input_ty), n) |> rewrap;
       add(
@@ -3036,8 +3037,8 @@ and uexp_to_info_map =
     };
   | None =>
     /* The value does not get the labels of ana as the program runs. If it does
-       not have them, or has one where ana says `_`, the cast shows what was
-       asked for. */
+       not have them, or has one where ana says that there is none, the cast
+       shows what was asked for. */
     LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana)
       ? cast_unknown(default_case()) : default_case()
   };
