@@ -100,6 +100,7 @@ module Focus: {
     call_stack: CallStack.t,
     index: int,
     pinned_stack: option(CallStack.t),
+    anti_pin: option(int),
     indicated_call: option(Util.Id.t),
     time: option(float),
     seq: int,
@@ -155,6 +156,7 @@ module Selection: {
     (
       ~ap_id: option(Util.Id.t),
       ~pinned: option(CallStack.t),
+      ~anti_pin: option(int)=?,
       ~pinned_interval: option((int, int))=?,
       list(t)
     ) =>
@@ -174,11 +176,39 @@ module Selection: {
       ~offset: int,
       ~ap_id: option(Util.Id.t),
       ~pinned: option(CallStack.t),
+      ~anti_pin: option(int)=?,
       ~pinned_interval: option((int, int))=?,
       ~cursor: Focus.t,
       list(t)
     ) =>
     (list(t), int);
+  let find_siblings:
+    (
+      ~call_stack_rev: CallStack.t,
+      ~view_index: int,
+      Util.Id.Map.t(list(t))
+    ) =>
+    list(CallStack.frame);
+};
+module CallTree: {
+  type node = {
+    frame: CallStack.frame,
+    children: list(node),
+    min_seq: int,
+  };
+  type t = list(node);
+  type line_entry = {
+    depth: int,
+    frame: CallStack.frame,
+    path: CallStack.t,
+    is_last_child: bool,
+    has_siblings: bool,
+  };
+  let of_probe_map:
+    (~sightline_rev: CallStack.t, Util.Id.Map.t(list(sample))) => t;
+  let flatten: t => list(list(line_entry));
+  let is_on_sightline: (~sightline_rev: CallStack.t, line_entry) => bool;
+  let first_child_at: (~path_rev: CallStack.t, t) => option(CallStack.frame);
 };
 module Cursor = Focus;
 module Capture: {
