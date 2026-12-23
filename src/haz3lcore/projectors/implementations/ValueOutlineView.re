@@ -226,7 +226,7 @@ let rec view =
       ]
       @ suffix_tok(suffix),
     )
-  | Row(label, Pretty(key, seg, _), suffix) =>
+  | Row(label, Pretty(key, seg, _), _) =>
     /* an unlabeled item's head is only its caret, which then always shows */
     let fold =
       can_fold_leaf(key)
@@ -244,8 +244,7 @@ let rec view =
     div(
       ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", key)],
       fold
-      @ [div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)])]
-      @ suffix_tok(suffix),
+      @ [div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)])],
     );
   | Row(_, More(key, hidden, next), _) => row([more(key, hidden, next)])
   | Block(b) =>

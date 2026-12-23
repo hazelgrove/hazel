@@ -54,6 +54,11 @@ let rec lines = (~indent="", o: out): list(string) =>
 let show = (~width=80, ~rows=15, ~folds=no_folds, exp) =>
   layout(u, exp, ~width, ~rows, ~folds) |> lines;
 
+let set = (key, b): folds => {
+  opened: [(key, b)],
+  shown: [],
+};
+
 let beds = {|
 let beds = [
   (name="tomato", water=3, sun=true, tags=["vine", "summer", "red"], yield=(kg=4, grade="A")),
@@ -590,6 +595,29 @@ let test_resize_indicated = () =>
   | ([], _) => fail("no sample")
   };
 
+/* The comma after an opened leaf ends its last line. */
+let test_opened_leaf_comma = () => {
+  let f = "fun x -> let a = x + 100000 in let b = a + 200000 in a + b";
+  check_lines(
+    "two functions, the first opened",
+    [
+      "[",
+      "  fun x -> (",
+      "    let a = x + 100000 in",
+      "    let b = a + 200000 in",
+      "    a + b",
+      "  ),",
+      "  <function>",
+      "]",
+    ],
+    show(
+      ~width=24,
+      ~folds=set("0", true),
+      value(sprintf("^^probe([(%s), (%s)])", f, f)),
+    ),
+  );
+};
+
 /* A long list inside a record; a root tuple too wide to open; a root
    leaf that isn't a group. */
 let nested_long = {|let squares: Int -> [Int] = fun n -> if n == 0 then [] else squares(n - 1) @ [n * n] in ^^probe((xs = squares(300), y = 1))|};
@@ -1065,11 +1093,6 @@ let property = (name, ~narrowest, holds) =>
       )
     ),
   );
-
-let set = (key, b): folds => {
-  opened: [(key, b)],
-  shown: [],
-};
 
 /* The groups and leaves that fold or open, with whether each is open, from
    top to bottom. */
@@ -1643,6 +1666,7 @@ let tests = (
       `Quick,
       test_resize_indicated,
     ),
+    test_case("comma after an opened leaf", `Quick, test_opened_leaf_comma),
     test_case("other shapes", `Quick, test_other_shapes),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),

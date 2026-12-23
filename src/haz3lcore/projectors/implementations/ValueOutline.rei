@@ -28,7 +28,8 @@ type body =
   | Text(Lazy.t(string))
   /* a folded group, or a leaf too wide for its line */
   | Summary(string, Lazy.t(string))
-  /* an opened wide leaf, pretty-printed: path, segment, rows */
+  /* an opened wide leaf, pretty-printed with its suffix: path, segment,
+     rows */
   | Pretty(string, Segment.t, int)
   /* hidden items of the sequence at path; clicking shows `next` items */
   | More(string, int, int);

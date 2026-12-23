@@ -817,7 +817,15 @@ body.sample-resizing * {
 .live-offside .fold-outline .fold-head:focus-visible > .fold-caret {
   visibility: visible;
 }
-/* an opened leaf with no label has only its caret to click */
+/* An opened leaf with no label has only its caret, which has no width in the
+ * head's box: so the caret itself shows the focus. */
+.live-offside .fold-outline .fold-head.bare:focus-visible {
+  outline: none;
+}
+.live-offside .fold-outline .fold-head.bare:focus-visible > .fold-caret {
+  outline: 1.5px solid var(--border-error);
+  border-radius: 2px;
+}
 .live-offside .fold-outline .fold-head.bare > .fold-caret {
   visibility: visible;
   opacity: 0.55;

@@ -495,7 +495,8 @@ type body =
   | Text(Lazy.t(string))
   /* a folded group, or a leaf too wide for its line */
   | Summary(string, Lazy.t(string))
-  /* an opened wide leaf, pretty-printed: path, segment, rows */
+  /* an opened wide leaf, pretty-printed with its suffix: path, segment,
+     rows */
   | Pretty(string, Segment.t, int)
   /* hidden items of the sequence at path; clicking shows `next` items */
   | More(string, int, int);
@@ -616,6 +617,21 @@ let pack =
   List.rev(cur == [] ? rows : [List.rev(cur), ...rows]);
 };
 
+/* [seg] with the suffix, which is part of its last line, wherever that ends. */
+let with_suffix = (seg: Segment.t, suffix: string): Segment.t =>
+  String.is_empty(suffix)
+    ? seg
+    : seg
+      @ [
+        Tile({
+          id: Id.mk(),
+          form: Form.Compound(Comma),
+          sort: Exp,
+          shards: [0],
+          children: [],
+        }),
+      ];
+
 let rec emit =
         (
           u,
@@ -636,9 +652,8 @@ let rec emit =
     | Leaf =>
       cfg.is_open(key, n)
         ? {
-          let (seg, r) =
-            pretty(u, n, max(min_width, cfg.width - indent - cols(pre)));
-          Row(label, Pretty(key, seg, r), suffix);
+          let (seg, r) = pretty(u, n, max(min_width, avail));
+          Row(label, Pretty(key, with_suffix(seg, suffix), r), "");
         }
         : Row(
             label,
