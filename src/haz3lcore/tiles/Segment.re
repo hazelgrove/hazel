@@ -857,21 +857,20 @@ module Trim = {
   let cons_g = (g: Grout.t, (wss, gs)) =>
     Aba.mk([[], ...wss], [g, ...gs]);
 
-  let ws = ((wss, gs): t): seg => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    List.(map(concat(wss) @ extra, ~f=Piece.secondary));
-  };
+  /* The trim without its grout, which gives back the spaces it owes. */
+  let secondaries = (trim: t): list(Secondary.t) =>
+    trim |> Aba.join(Fn.id, Grout.owed_spaces) |> List.concat;
+
+  let ws = (trim: t): seg =>
+    List.map(secondaries(trim), ~f=Piece.secondary);
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = ((wss, gs): t): t => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    Aba.mk([List.concat(wss) @ extra], []);
-  };
+  let strip_grout = (trim: t): t => Aba.mk([secondaries(trim)], []);
 
   // postcond: result is either <ws> or <ws,g,ws'>
-  let merge = ((wss, gs): t): t => {
+  let merge = ((wss, gs) as trim: t): t => {
     switch (Grout.merge(gs)) {
-    | None => Aba.mk([List.concat(wss)], [])
+    | None => strip_grout(trim)
     | Some(g) =>
       let (ws, wss) = ListUtil.split_first(wss);
       Aba.mk([ws, List.concat(wss)], [g]);
@@ -885,9 +884,7 @@ module Trim = {
   // shapes on both its sides it fits neither (see below)
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
-      let (_, gs) = trim;
-      let extra = Option.to_list(Grout.redeem_space_from(gs));
-      Aba.mk([List.concat(trim |> fst) @ extra], []);
+      strip_grout(trim);
     } else {
       let (wss, gs) as merged = merge(trim);
       switch (gs) {

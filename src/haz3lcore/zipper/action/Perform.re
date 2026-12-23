@@ -792,7 +792,7 @@ let rec go =
         List.map(
           ~f=
             fun
-            | Piece.Grout({ id, shape: Convex }) =>
+            | Piece.Grout({ id, shape: Convex, _ }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -823,10 +823,7 @@ let rec go =
                        when
                          String.equal(marker, Token.implicit_hole_marker)
                          && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                       Piece.Grout({
-                         id,
-                         shape: Convex,
-                       }),
+                       Piece.Grout(Grout.mk(~id, Convex)),
                      ]
                    | p => [p]
                    }

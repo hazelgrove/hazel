@@ -337,11 +337,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =

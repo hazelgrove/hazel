@@ -490,12 +490,7 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
               List.nth_exn(t.children, k)
             | _ =>
               slot_id := Id.next(slot_id^);
-              [
-                Piece.Grout({
-                  id: slot_id^,
-                  shape: Convex,
-                }),
-              ];
+              [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
         },
@@ -833,7 +828,7 @@ let opener_schedule =
         | [(j, tok, id)] =>
           let debris =
             switch (List.nth(subseg, j + 1)) {
-            | Some(Piece.Grout({ id, shape: Concave })) => Some(id)
+            | Some(Piece.Grout({ id, shape: Concave, _ })) => Some(id)
             | _ => None
             };
           Some((

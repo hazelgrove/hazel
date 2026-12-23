@@ -6,10 +6,21 @@ type shape =
   | Convex
   | Concave;
 
+/* `spaces` are the user's spaces that the hole stands in for: a space typed
+ * where a hole belongs becomes the hole. When the hole goes, because the code
+ * around it no longer needs it or because it is filled, they come back
+ * (`owed_spaces`). When it is deleted, they go with it. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   id: Id.t,
   shape,
+  [@default 0] [@sexp_drop_default (==)] [@yojson_drop_default (==)]
+  spaces: int,
+};
+let mk = (~id=?, ~spaces=0, shape: shape): t => {
+  id: Option.value_or_thunk(id, ~default=Id.mk),
+  shape,
+  spaces,
 };
 let equal = (a: t, b: t) => a.shape == b.shape;
 let id = g => g.id;
@@ -43,10 +54,8 @@ let shape_fitting = (s: Nib.Shape.t): shape =>
   | Concave(_) => Convex
   };
 
-let mk_fits_shape = (s: Nib.Shape.t): t => {
-  id: get_cached_id(),
-  shape: shape_fitting(s),
-};
+let mk_fits_shape = (s: Nib.Shape.t): t =>
+  mk(~id=get_cached_id(), shape_fitting(s));
 
 let fits_shape = (g: t, s: Nib.Shape.t) =>
   switch (g.shape, s) {
@@ -56,36 +65,20 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Concave, Convex) => true
   };
 
-/* The grout inserted in lieu of user-typed spaces. When one is consumed, a
- * space should be emitted in its place. */
-let suppressed_spaces: ref(list(Id.t)) = ref([]);
+/* The spaces to put where the hole was. */
+let owed_spaces = (g: t): list(Secondary.t) =>
+  List.init(g.spaces, ~f=_ => Secondary.mk_space(Id.mk()));
 
-let mark_space_owed = (id: Id.t): unit =>
-  suppressed_spaces := [id, ...suppressed_spaces^];
-
-let owes_space = (id: Id.t): bool =>
-  List.mem(suppressed_spaces^, id, ~equal=Id.equal);
-
-/* Check if grout ID owes a space. Forgets it on match. */
-let redeem_space = (id: Id.t): option(Secondary.t) =>
-  if (owes_space(id)) {
-    suppressed_spaces :=
-      List.filter(suppressed_spaces^, ~f=owed => !Id.equal(owed, id));
-    Some(Secondary.mk_space(Id.mk()));
-  } else {
-    None;
-  };
-
-/* Check a list of grout for any that owe a space. */
-let redeem_space_from = (gs: list(t)): option(Secondary.t) =>
-  List.find_map(gs, ~f=(g: t) => redeem_space(g.id));
-
+/* One hole for several, which owes what they owed. */
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {
   | [] => None
   | [hd, ...tl] =>
-    switch (ListUtil.split_last_opt(tl)) {
-    | None => Some(hd)
-    | Some((_, ft)) => hd.shape == ft.shape ? Some(hd) : None
-    }
+    let ft = List.last(tl) |> Option.value(~default=hd);
+    hd.shape == ft.shape
+      ? Some({
+          ...hd,
+          spaces: List.sum((module Int), gs, ~f=g => g.spaces),
+        })
+      : None;
   };

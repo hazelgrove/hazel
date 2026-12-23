@@ -6,15 +6,7 @@ include ZipperBase;
 let init: unit => t = () => {
   selection: Selection.mk([]),
   relatives: {
-    siblings: (
-      [],
-      [
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        }),
-      ],
-    ),
+    siblings: ([], [Grout(Grout.mk(Convex))]),
     ancestors: [],
   },
   caret: Outer,

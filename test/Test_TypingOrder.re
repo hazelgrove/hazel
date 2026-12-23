@@ -186,8 +186,7 @@ let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
 
 let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 
-/* How many characters of the text are left of the caret. A space typed inside a
-   token is held back while a hole keeps the two halves apart. */
+/* How many characters of the text are left of the caret. */
 let offset = (z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
     pre
@@ -204,14 +203,12 @@ let offset = (z: Zipper.t): int => {
     List.map(~f=left_of, z.relatives.ancestors)
     @ [fst(z.relatives.siblings)]
     |> List.concat;
-  let held_back =
-    List.count(Segment.holes(whole), ~f=g => Grout.owes_space(g.id));
   let inner =
     switch (z.caret) {
     | Outer => 0
     | Inner(n) => n + 1
     };
-  String.length(print(whole)) + held_back + inner;
+  String.length(print(whole)) + inner;
 };
 
 /* To the left of any hole there: what is typed next then joins the token
@@ -220,7 +217,7 @@ let rec move_to = (~tries=1000, target, z) => {
   let step = d => perform(z, Move(Local(d, ByChar)));
   let after_hole =
     switch (z.caret, Zipper.generalized_neighbor(Left, z)) {
-    | (Outer, Some(Grout(g))) => !Grout.owes_space(g.id)
+    | (Outer, Some(Grout(g))) => g.spaces == 0
     | (Outer, Some(Tile(_) | Secondary(_) | Projector(_)) | None)
     | (Inner(_), _) => false
     };
@@ -353,10 +350,27 @@ let canonical_ids = (seg: Segment.t): Segment.t => {
   go(seg);
 };
 
-/* Where a hole stands among spaces is not part of what was typed. */
+/* Where a hole stands among spaces is not part of what was typed, nor is
+   whether it stands in for one of them: a space typed between two operators
+   makes the hole there, and one typed before the second does not. */
 let rec holes_first = (seg: Segment.t): Segment.t => {
   let is_token = (p: Piece.t) => !Segment.skip_secondary_and_grout(p);
-  List.group(seg, ~break=(p, q) => is_token(p) || is_token(q))
+  seg
+  |> List.concat_map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Grout(g) => [
+           Piece.Grout({
+             ...g,
+             spaces: 0,
+           }),
+           ...List.map(Grout.owed_spaces(g), ~f=Piece.secondary),
+         ]
+       | Tile(_)
+       | Secondary(_)
+       | Projector(_) => [p]
+       }
+     )
+  |> List.group(~break=(p, q) => is_token(p) || is_token(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
        holes

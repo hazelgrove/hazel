@@ -294,8 +294,10 @@ let sibling_appendability = (char: string, z: t): appendability =>
 
 /* If the insertion will 'fill a hole', i.e. replace an
  * existing grout,we make a best-effort approach to transfer
- * the UUID. See also Destruct.capture */
-let preserve_grout_id = (char: string, z: t): (Id.t, t) =>
+ * the UUID. See also Destruct.capture. The spaces the hole owes
+ * go where it was. */
+let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+  let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
   switch (Siblings.neighbors(z.relatives.siblings)) {
   | _ when Token.is_comment_delim(char) || Token.is_secondary(char) => (
       Id.mk(),
@@ -303,25 +305,30 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) =>
     )
   | (Some(Grout(g)), _) => (
       g.id,
-      update_siblings(((l, r)) => (l |> ListUtil.split_last |> fst, r), z),
+      update_siblings(
+        ((l, r)) => (fst(ListUtil.split_last(l)) @ owed(g), r),
+        z,
+      ),
     )
   | (_, Some(Grout(g))) => (
       g.id,
-      update_siblings(((l, r)) => (l, List.tl_exn(r)), z),
+      update_siblings(((l, r)) => (l @ owed(g), List.tl_exn(r)), z),
     )
   | _ => (Id.mk(), z)
   };
+};
 
 /* Check if regrout would insert a grout to our left.
- * Returns the grout so we can insert it ourselves and
- * track its ID for later space redemption. This regrout is
- * only a trial, so the spaces it redeems stay owed. */
+ * Returns the grout so we can insert it ourselves, in the
+ * place of the space typed. */
 let grout_for_suppressed_space = (z: t, ~root): option(Grout.t) => {
-  let owed = Grout.suppressed_spaces^;
   let regrouted = remold_regrout(Right, z, ~root);
-  Grout.suppressed_spaces := owed;
   switch (Siblings.neighbor(Left, regrouted.relatives.siblings)) {
-  | Some(Grout(g)) => Some(g)
+  | Some(Grout(g)) =>
+    Some({
+      ...g,
+      spaces: 1,
+    })
   | Some(Tile(_) | Secondary(_) | Projector(_))
   | None => None
   };
@@ -368,9 +375,7 @@ let split =
       String.equal(Token.space, char)
         ? grout_for_suppressed_space(z, ~root) : None
     ) {
-    | Some(g) =>
-      Grout.mark_space_owed(g.id);
-      Zipper.put_down_seg(Left, [Grout(g)], z);
+    | Some(g) => Zipper.put_down_seg(Left, [Grout(g)], z)
     | None =>
       z
       |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Left, char)
@@ -475,11 +480,6 @@ let insert_or_append =
       switch (appendability) {
       | None =>
         let (id, z) = preserve_grout_id(char, z);
-        let z =
-          switch (Grout.redeem_space(id)) {
-          | Some(w) => Zipper.put_down_seg(Left, [Secondary(w)], z)
-          | None => z
-          };
         Some(insert_shard(~auto_indent, ~id, ~d=Left, char, z, ~root));
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };

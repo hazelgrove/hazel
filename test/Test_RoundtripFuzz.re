@@ -403,10 +403,7 @@ let hole_turned =
     `Quick,
     () => {
       let hole = (shape): Segment.t => [
-        Grout({
-          id: Id.invalid,
-          shape,
-        }),
+        Grout(Grout.mk(~id=Id.invalid, shape)),
       ];
       let concave = Nib.Shape.concave();
       Alcotest.(check(EditingPrelude.segment))(
