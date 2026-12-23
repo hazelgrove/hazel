@@ -535,8 +535,9 @@ difference in another never shows. So `Ph(Int)` and `Ph(Bool)` are one type
 for `type Ph(a) = + A + B(Ph(a))`, and so are `T(Int)` and `T(Bool)` for
 `type T(a) = + E + C(T((a, a)))`, whose unrolling never repeats. A parameter
 used only in part, as in `a.x`, counts as a whole: two types can then be told
-apart that are the same, never the other way round. The meet of two arguments
-that do not matter is their meet if they have one, and `?` if not.
+apart that are the same, never the other way round. Of two arguments
+that do not matter, the meet keeps one if they are the same or the other is `?`,
+and has `?` if not.
 
 Any other pair with a recursive type in it is unrolled on both sides, with or
 without parameters, and assumed to meet while that goes on (Amadio and
