@@ -107,7 +107,13 @@ let view_of = (~expanded=false, ~inject_global, info: Info.t): H.t => {
         ~warnings,
       )
     | InfoExp({ cls, message, _ } as info) =>
-      Web.CursorInspector.exp_view(~globals, cls, message, info)
+      Web.CursorInspector.exp_view(
+        ~globals,
+        ~draw=Web.CursorInspector.bar_draw(),
+        cls,
+        message,
+        info,
+      )
     | InfoPat(_)
     | InfoDrv(_)
     | InfoMod(_)
