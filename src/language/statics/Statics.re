@@ -1615,7 +1615,7 @@ and uexp_to_info_map =
                 let (labmode, val_mode) =
                   LabeledTupleStaticsHelpers.decompose_label_mode(ctx, ana);
                 let (value_info, value_elab, m) =
-                  go(~ana=val_mode, value, m);
+                  go(~fit, ~ana=val_mode, value, m);
                 /* An unexpected label is marked on its entry, not on the
                    label as well. */
                 let (lab_name, label_invalid, entry_marks, m) =

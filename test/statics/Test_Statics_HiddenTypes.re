@@ -1224,6 +1224,15 @@ let recursive = [
   ),
 ];
 
+/* A module gets its signature also under a label. */
+let labels = [
+  once(
+    "A labeled part of a tuple",
+    {|module M = { let x = 1; let y = 2 } in let p : (a={ let x : Int }, b=Int) = (a=M, b=3) in p.a|},
+    Value("{ let x = 1 }"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1240,5 +1249,6 @@ let tests = (
     holes,
     unknown_with_parameters,
     recursive,
+    labels,
   ]),
 );
