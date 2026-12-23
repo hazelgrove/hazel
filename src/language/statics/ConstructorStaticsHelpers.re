@@ -161,7 +161,15 @@ let rec compact_builtin_recs = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
    compact builtin Var return, leave it alone. Otherwise compact any
    expanded builtin Rec types back to Var; if no compaction happened, fall
    back to plain normalize. */
-let normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
+let rec normalize_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  switch (Typ.term_of(ty)) {
+  /* Nothing in a base type to keep compact: the common annotation, as in
+     `fun x : Int -> ...`, normalized as plainly as it was before. */
+  | Atom(_)
+  | Unknown(_) => Typ.normalize(ctx, ty)
+  | _ => normalize_compound_ctr_type(ctx, ty)
+  }
+and normalize_compound_ctr_type = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let return_type_name =
     switch (Typ.term_of(ty)) {
     | Var(name) => Some(name)

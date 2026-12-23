@@ -3272,7 +3272,9 @@ and uexp_to_info_map =
              `let ^b = ^a@<T>(args) in` has it */
           let ty =
             Option.bind(UserLivelit.ap_head(fn), ~f=((_, ty)) => ty)
-            |> Option.map(~f=ty => Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)));
+            |> Option.map(~f=ty =>
+                 Typ.normalize(ctx, Typ.resolve_vars(ctx, ty))
+               );
           switch (
             Option.bind(Ctx.lookup_livelit(ctx, s), ~f=ll =>
               Option.bind(
