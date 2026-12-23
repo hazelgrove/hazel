@@ -600,7 +600,11 @@ pairs, and this ends. Otherwise it may not. So what is below a function that is
 called again in another pair is limited, by all the work it takes: pairs,
 reductions and unrollings (`TypWalk.work`). Past the limit two
 types count as different, though they may be the same. Issue #3384 says why
-there is no simple way to decide this.
+there is no simple way to decide this. An argument that does not matter counts
+as one that does where it is inside another argument, as `Ph([b])` in
+`type G(b) = [(b, G(Ph([b])))]`, or where the call of the function itself is in
+parentheses or has a deferred slot, `(F)([a], Int)` or `F([a], _)(Int)`. If it
+grows there, the limit is reached.
 
 Each pair is settled once in a comparison, so the work is in proportion to
 what is written. Records whose fields name other records are written small and
