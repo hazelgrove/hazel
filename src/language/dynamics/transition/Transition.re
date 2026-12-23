@@ -517,7 +517,8 @@ module Transition = (EV: EV_MODE) => {
       };
 
     /* If the call is stuck and asks for labels, a cast of its argument may give
-       them, and else shows them. */
+       them, and else shows them. The function and the argument are finished, so
+       this is the call through a type again. */
     let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
       switch (f()) {
       | Indet =>
@@ -526,7 +527,7 @@ module Transition = (EV: EV_MODE) => {
           Step({
             expr: Ap(dir, d1, d2) |> rewrap,
             side_effects: [],
-            kind: Ascription,
+            kind: AscriptionAp,
             is_value: false,
           })
         | None => Indet

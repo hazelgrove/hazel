@@ -74,9 +74,10 @@ module Eval = Transition(EvaluatorEVMode);
 type delegations = {
   /* the redexes, whose spans are open; only those that are probe targets */
   redexes: list(Id.t),
-  /* applying a partial application, or a function through its type: the
-     function and the arguments, all of them evaluated, are evaluated again as
-     those of the rebuilt call */
+  /* applying a partial application, or a function through its type, or casting
+     the argument of a stuck call to show labels: the function and the
+     arguments, all of them evaluated, are evaluated again as those of the
+     rebuilt call */
   operands: bool,
 };
 

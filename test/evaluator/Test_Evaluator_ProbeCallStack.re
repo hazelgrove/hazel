@@ -663,6 +663,38 @@ go(3)|},
       )
     )
   ),
+  test_case(
+    "Nor has it another where a stuck call casts it to show labels", `Quick, () =>
+    List.iter(
+      [
+        "g((^^probe(1), 2))",
+        "g(^^probe(1), 2)",
+        "g(^^probe((1, 2)))",
+        "g(^^probe(h(1)), 2)",
+        "^^probe(g(1, 2))",
+        "^^probe(g)(1, 2)",
+        /* the body of a call in the argument runs once */
+        "let k = fun z -> ^^probe(z) in g(k(1), 2)",
+        /* a tuple of the wrong size, or with the wrong labels */
+        "g(^^probe(1), 2, 3)",
+        "g(a=^^probe(1), c=2)",
+        /* the call goes on, with an argument that needs no cast */
+        "g(a=^^probe(1), b=2)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let h = fun z -> z in let f = fun (a=x : Int, b=y : Int) -> x in let g : ? = f in "
+            ++ code,
+          ),
+        ),
+      )
+    )
+  ),
 ];
 
 /* Every id in a term, in traversal order. */
