@@ -117,9 +117,23 @@ let elements = (d: Exp.t): list(Exp.t) =>
   | _ => fail("expected a tuple of commands, got " ++ Exp.show(d))
   };
 
-/* Check the program [prefix ++ body], evaluate it to a tuple of update
-   commands then a view command, run the updates in order (each must
-   change what the store holds for [id]) and run the view. */
+/* A thunk the program answered, applied to (), its functions left as
+   closures. An update reads the store when it is evaluated, so each is
+   evaluated only when its turn comes, after the update before it ran. */
+let force = (thunk: Exp.t): Exp.t =>
+  Evaluator.evaluate_open(
+    ~env=Builtins.env_init,
+    IdTagged.FreshGrammar.Exp.ap(
+      Forward,
+      thunk,
+      IdTagged.FreshGrammar.Exp.tuple([]),
+    ),
+  );
+
+/* Check the program [prefix ++ body], evaluate it to a tuple of thunks,
+   each an update's command and the last the view's, then run the updates
+   in order (each must change what the store holds for [id]) and run the
+   view. */
 let play =
     (~file: string, ~name: string, ~use: string, ~actions: list(string), ()) => {
   let text = read(file);
@@ -132,9 +146,11 @@ let play =
     ++ " in ("
     ++ String.concat(
          ~sep=", ",
-         List.map(actions, ~f=a => "^" ++ name ++ ".update(r)(" ++ a ++ ")"),
+         List.map(actions, ~f=a =>
+           "fun _u -> ^" ++ name ++ ".update(r)(" ++ a ++ ")"
+         ),
        )
-    ++ ", ^"
+    ++ ", fun _u -> ^"
     ++ name
     ++ ".view(r))";
   let t0 = now();
@@ -153,6 +169,7 @@ let play =
       ~init=None,
       ~f=(i, before, cmd) => {
         let t = now();
+        let cmd = force(cmd);
         switch (run_update(cmd)) {
         | Error(e) =>
           fail(
@@ -166,7 +183,7 @@ let play =
         | Ok(_) => ()
         };
         Printf.eprintf(
-          "[%s] update %s: %s\n%!",
+          "[%s] update %s (evaluated and run): %s\n%!",
           name,
           List.nth_exn(actions, i),
           ms(t),
@@ -183,7 +200,7 @@ let play =
       },
     );
   let t2 = now();
-  switch (run_view(List.last_exn(cmds))) {
+  switch (run_view(force(List.last_exn(cmds)))) {
   | Error(e) => fail("the view did not run: " ++ e)
   | Ok(h) =>
     Printf.eprintf("[%s] view: %s\n%!", name, ms(t2));
