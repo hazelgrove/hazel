@@ -353,11 +353,11 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
-  let maybe_reassoc = Reassociate.go;
+  let maybe_reassoc = Reassociate.go(~root);
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)
      reassociation guard rather than the cheap caret-local one. */
-  let maybe_reassoc_thorough = Reassociate.go_thorough;
+  let maybe_reassoc_thorough = Reassociate.go_thorough(~root);
   switch (a) {
   | Introduce =>
     Select.current_term(

@@ -1359,6 +1359,45 @@ let drop_dangling_grout = (subseg: Segment.t): Segment.t => {
   subseg |> drop_edge |> List.rev |> drop_edge |> List.rev;
 };
 
+/* The members after an open form, in a part of their own. They were read as
+ * part of that form, so a member's `let =` is a `let = in` without its `in`.
+ * But the open form is closed before them, so make them members again. Their
+ * children were read there too: after `type S = Int;`, a pattern as a type. */
+let rec as_members = (seg: Segment.t): Segment.t =>
+  switch (seg) {
+  | [] => []
+  | [Tile(t) as p, ...tl] when !Tile.is_semi(t) =>
+    switch (Form.remold_candidates(Tile.effective_label(t), Mod)) {
+    | [(form, sort), ..._] =>
+      let (def, rest) =
+        List.split_while(tl, ~f=p =>
+          !Option.exists(Piece.is_tile(p), ~f=Tile.is_semi)
+        );
+      let member = {
+        ...t,
+        form,
+        sort,
+      };
+      let children =
+        List.map2_exn(t.children, Tile.mold(member).in_, ~f=(child, sort) =>
+          Segment.remold(child, sort)
+        );
+      [
+        Piece.Tile({
+          ...member,
+          children,
+        }),
+        ...def,
+      ]
+      @ as_members(rest);
+    | [] => Tile.is_complete(t) ? [p, ...as_members(tl)] : seg
+    }
+  | [(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] => [
+      p,
+      ...as_members(tl),
+    ]
+  };
+
 /* === Trailing-shard placement (sort-frontier clipping) ===
  * A missing trailing delimiter closes a specific child slot (the
  * shard's left-nib sort). For clippable (non-Exp) slots, the shard
@@ -1538,13 +1577,14 @@ let place_trailing_shards =
            let i = Tile.r_shard(sh);
            (i, Piece.Tile(Tile.shard_of(t, i)));
          });
-    let rec find_pos = (j, ps) =>
-      switch (ps) {
-      | [] => None
-      | [pc, ...rest] =>
-        Id.equal(Piece.id(pc), t.id) ? Some(j) : find_pos(j + 1, rest)
-      };
-    switch (find_pos(0, seg)) {
+    /* The last piece with the tile's id: a leading shard that
+       insert_openers put in has the same id. */
+    let pos =
+      List.filter_mapi(seg, ~f=(j, pc) =>
+        Id.equal(Piece.id(pc), t.id) ? Some(j) : None
+      )
+      |> List.last;
+    switch (pos) {
     | None => (
         seg @ List.map(~f=snd, entries),
         ins,
@@ -1893,9 +1933,15 @@ let rec complete_segment =
     List.length(partitioned) <= 1
       ? partitioned
       : partitioned
-        |> List.map(~f=((subseg, inc)) =>
-             (drop_dangling_grout(subseg), inc)
-           );
+        |> List.mapi(~f=(i, (subseg, inc)) => {
+             let subseg = drop_dangling_grout(subseg);
+             if (i > 0 && Sort.equal(sort, Mod)) {
+               let subseg = as_members(subseg);
+               (subseg, Segment.incomplete_tiles(subseg));
+             } else {
+               (subseg, inc);
+             };
+           });
 
   /* Orphaned rule chains: per-partition case/end wrap spans (Exp/Any
      sort only; drv has its own rule forms) */

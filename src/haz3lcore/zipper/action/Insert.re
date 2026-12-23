@@ -53,7 +53,8 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (Label.t, Direction.t) => {
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
    - Mod context (local, or the parent's when Mod can't expand the token)
-     falls back to Exp since bare expressions are valid module items */
+     falls back to Exp since bare expressions are valid module items
+   - After `case` (local sort Rul), likewise, for its scrutinee */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   let local_sort = Relatives.sort(~root, z.relatives);
   let parent_sort = Ancestors.sort(root, z.relatives.ancestors);
@@ -70,13 +71,17 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
       /* In Mod context, here or the parent's, try Exp since bare
          expressions are valid module items. This mirrors remold_mod
          which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
+         expansions (`let`, `type`, `module`) still win over Exp's.
+         Not after `case`, though: what is typed there is its scrutinee,
+         an expression and never a member. Its nib asks for Rul, which
+         has no expansion for an expression's forms. */
       let local_mod = local_sort == Sort.Mod;
+      let local_rul = local_sort == Sort.Rul;
       let parent_mod_no_expansion =
         parent_sort == Sort.Mod
         && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
       switch (
-        local_mod || parent_mod_no_expansion
+        local_mod || local_rul || parent_mod_no_expansion
           ? Form.Expansion.try_get(Exp, t) : None
       ) {
       | Some(_) => Exp
@@ -261,16 +266,17 @@ let parens_edge_case = (char: string, z: t): bool =>
   | _ => false
   };
 
-/* Check if the RIGHT sibling (without disassembly) is a complete
- * multi-shard tile. Only block rightward merges (where a new token
- * would steal the leading delimiter of the complete tile and cause
- * shard theft during rescan). Leftward merges (extending the trailing
- * delimiter) are legitimate editing (e.g., typing after `in` to
- * make `inner`). */
-let has_complete_multishard_right_sibling = (z: t): bool =>
+/* Check if the RIGHT sibling (without disassembly) is a multi-shard
+ * tile, complete or not (a `let x = 1` without its `in`). Only block
+ * rightward merges (where a new token would steal the leading delimiter
+ * of the tile and cause shard theft during rescan). Leftward merges
+ * (extending the trailing delimiter) are legitimate editing (e.g.,
+ * typing after `in` to make `inner`). */
+let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => Tile.is_complete(t) && Tile.arity(t) > 1
-  | _ => false
+  | Some(Tile(t)) => List.length(t.shards) > 1
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.
@@ -286,7 +292,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
       when
         Token.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
   | _ => None
   };
@@ -375,7 +381,7 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a complete multi-shard right
+ * Guarded against merging with a multi-shard right
  * sibling to prevent disassembly and shard theft. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
@@ -383,7 +389,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };
@@ -562,7 +568,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     },
   };
   let z = remold_regrout(Right, z, ~root);
-  let z = Reassociate.go(z);
+  let z = Reassociate.go(z, ~root);
   let right = snd(z.relatives.siblings);
   {
     ...z,
@@ -714,6 +720,22 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* Whether the token to the right of the caret opens a form of several
+ * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
+ * but of a form with no other delimiter. */
+let at_form_delimiter = (z: t): bool =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | None
+  | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  | Some(Tile(t)) =>
+    switch (Tile.label(t)) {
+    | [] => false
+    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+    | [_, _, ..._] => Tile.l_shard(t) == 0
+    }
+  };
+
 /* This is a wrapper intended to effectuate after-insertion conditional
  * operations. See Triggers.re for more details */
 let go =
@@ -729,10 +751,16 @@ let go =
   let char = char == "\r\n" ? "\n" : char;
   let+ z = go(~auto_indent, char, z, ~root);
   let z = Triggers.insert(~ci, z);
-  let z =
-    switch (z.caret) {
-    | Inner(_) => z
-    | Outer => Zipper.rescan_reassemble(Left, z, ~root)
-    };
-  z;
+  switch (z.caret) {
+  /* insert_shard_inplace does not look for a form missing the token, as
+     insert_shard does, so look around the caret too. Only for a delimiter,
+     though: any other token may have just broken one (`=` typed into `==`),
+     and its form would then take a later token instead, which deleting the
+     character again does not undo. New grout goes left of the caret: the
+     token it is inside has to stay on its right. */
+  | Inner(_) =>
+    at_form_delimiter(z)
+      ? Zipper.rescan_reassemble(~with_parent=true, Right, z, ~root) : z
+  | Outer => Zipper.rescan_reassemble(Left, z, ~root)
+  };
 };

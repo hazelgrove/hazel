@@ -344,25 +344,10 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
       switch (remold_tile(Typ, shape, t)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          [],
-          shape,
-          seg,
-        )
+      /* No type form: the parent goes on from here. Among the members of a
+         module or signature this includes the `;` after a type, as in
+         `type T = Int;`, which the parent reads as ModSeq or SigSeq. */
       | None => ([], shape, seg)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -524,6 +509,14 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
       | None => ([], shape, seg)
+      /* An open form takes in everything up to its closing delimiter, and
+         until that is typed we cannot know where it will be. So among a
+         module's members the `;` and the members after an open form read as
+         part of it until it closes, as in the rest of the language.
+         Ending it at the `;` instead would misread `(a; let x = 1 in x)`:
+         its `let` would become a member's, without an `in`, and the `in`
+         typed next could go to a `let` around the parentheses. Closing the
+         form could not undo that. */
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -721,13 +714,14 @@ and remold_mod = (shape, seg: t): t =>
     | Tile(t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
-        /* No Mod form - try Exp since bare expressions are valid module items */
-        switch (remold_tile(Exp, shape, t)) {
-        | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
-        | Some(t) =>
-          let (remolded, shape, rest) =
-            remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
-          [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
+        /* No Mod form - try Exp since bare expressions are valid module
+           items. remold_exp_uni remolds the tile too, so what follows it
+           takes the sort its right nib asks for (e.g. the rules of a
+           `case` still missing its `end`). */
+        switch (remold_exp_uni(shape, seg, [Mod])) {
+        | ([], _, _) => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
+        | ([_, ..._] as remolded, shape, rest) =>
+          remolded @ remold_mod(shape, rest)
         }
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);

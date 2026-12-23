@@ -23,6 +23,30 @@ let zip_gen = (seg: Segment.t, (a, (pre, suf)): generation): Segment.t =>
 let zip = (seg: Segment.t, ancs: t) =>
   ancs |> List.fold_left(~f=zip_gen, ~init=seg);
 
+/* Remold every generation, outermost first, each at the sort the one around
+ * it asks for. The ancestor is remolded in place among its siblings, with
+ * a hole for the child the caret is in. */
+let remold = (root: Sort.t, ancs: t): t =>
+  List.fold_right(
+    ~f=
+      ((a, (pre, suf)): generation, outer) => {
+        let seg = pre @ [Piece.Tile(Ancestor.zip([], a)), ...suf];
+        switch (
+          Segment.remold(seg, sort(root, outer))
+          |> ListUtil.split_n(List.length(pre))
+        ) {
+        | (pre, [Piece.Tile(t), ...suf]) => [
+            (Ancestor.unzip(t, a), (pre, suf)),
+            ...outer,
+          ]
+        | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
+          failwith("Ancestors.remold: remolding keeps every piece")
+        };
+      },
+    ~init=empty,
+    ancs,
+  );
+
 let regrout = (ancs: t) =>
   List.fold_right(
     ~f=
