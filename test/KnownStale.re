@@ -17,6 +17,9 @@ type bug =
   | Left_scope
   | Moved_binder
   | Operator
+  | Hole_ids
+  | Sum_in_signature
+  | Parens
   | Proof
   | Derivation
   | Wrapped_root
@@ -29,8 +32,11 @@ let name =
   | Expected_member => "#2939 3: a type changed that a module's signature expects of a member; the member doesn't write it (tfree_of_item, input_equal)"
   | Renamed_member => "a module's type member renamed: Typ.fast_equal takes `{ type T = Int }` for `{ type U = Int }`"
   | Left_scope => "the type of the program from an item down is as before an edit above it: it names a module it has left, or loses one it has not (summarize reads the ctx, sums_still doesn't compare it)"
-  | Moved_binder => "a binder whose name becomes an item of its own, its keyword still an item: the name's info is dropped (merge's owners arm doesn't ask `claimed`)"
+  | Moved_binder => "an id that goes from one item to another, as a name does when its `let` comes apart: its info is dropped (step_chain's owners arm doesn't ask `claimed`)"
   | Operator => "an unknown operator typed between two operands: the item keeps its elaboration as a sequence (head_equal doesn't compare a multi-hole's lexeme)"
+  | Hole_ids => "an undo gives a multi-hole's second join a new id: the item, kept by its first, has no info at the new one (head_equal doesn't compare the item's own ids)"
+  | Sum_in_signature => "a sum in the signature of a module whose members are checked one by one: its constructors have no info (surrogate copies the type with new ids for all but them, and drops the copy's ids)"
+  | Parens => "parentheses put around an alias's type or taken away: what a use of the alias shows (`T` or `Int`) is as it was (Typ.fast_equal ignores them)"
   | Proof => "#2939 5: a value changed that an expression in a type names, or in a proof_object (co_ctx)"
   | Derivation => "#2939 6: a value changed that a derivation quotes (co_ctx)"
   | Wrapped_root => "#2939 7: the whole program a module literal in parentheses (chain_root)"
@@ -72,12 +78,16 @@ let entries = (ctx: Ctx.t, ~written: string, ~site: option(string)) => {
     first(
       fun
       | Ctx.VarEntry(_) as e => named(e)
-      | _ => false,
+      | TVarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => false,
     )
     @ first(
         fun
         | Ctx.TVarEntry(_) as e => named(e)
-        | _ => false,
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => false,
       );
   };
 };
@@ -201,8 +211,33 @@ let key = (s: string): (string, option(string)) => {
   };
 };
 
+let reparenthesized = (a: Ctx.entry, b: Ctx.entry): bool =>
+  switch (a, b) {
+  | (
+      TVarEntry({ kind: Singleton(x), id: a, _ }),
+      TVarEntry({ kind: Singleton(y), id: b, _ }),
+    ) =>
+    Id.equal(a, b)
+    && Typ.fast_equal(x, y)
+    && !Equality.syntactic.typ(x, y)
+    && Equality.(
+         equality({
+           ...syntactic_settings,
+           ignore_parens: true,
+         })
+       ).
+         typ(
+         x,
+         y,
+       )
+  | (VarEntry(_) | TVarEntry(_) | ConstructorEntry(_) | LivelitEntry(_), _) =>
+    false
+  };
+
 /* the bugs [e] has whatever changed: forms whose statics doesn't say which
-   values they name, and a type member by a base type's name */
+   values they name, and a type member by a base type's name. Each switch
+   picks out a form and walks on, so a form it leaves out (`| _`) is at worst
+   not excused */
 let shapes = (e: Exp.t): list(bug) => {
   let out = ref([]);
   let f_exp = (cont, e: Exp.t) => {
@@ -213,23 +248,45 @@ let shapes = (e: Exp.t): list(bug) => {
     };
     cont(e);
   };
+  /* an unfinished pattern, type or signature, with an expression in it */
+  let broken = anys =>
+    if (List.exists(
+          anys,
+          ~f=
+            fun
+            | (Exp(_): Any.t) => true
+            | _ => false,
+        )) {
+      out := [Proof, ...out^];
+    };
   let f_typ = (cont, t: Typ.t) => {
     switch (t.term) {
     | ProofOf(_) => out := [Proof, ...out^]
-    /* an unfinished type, with an expression in it */
-    | Unknown(Hole(MultiHole(anys)))
-        when
-          List.exists(
-            anys,
-            ~f=
-              fun
-              | (Exp(_): Any.t) => true
-              | _ => false,
-          ) =>
-      out := [Proof, ...out^]
+    | Unknown(Hole(MultiHole(anys))) => broken(anys)
     | _ => ()
     };
     cont(t);
+  };
+  let f_sig = (cont, s: Sig.t) => {
+    switch (s.term) {
+    | MultiHole(anys) => broken(anys)
+    | _ => ()
+    };
+    cont(s);
+  };
+  let f_pat = (cont, p: Pat.t) => {
+    switch (p.term) {
+    | MultiHole(anys) => broken(anys)
+    | _ => ()
+    };
+    cont(p);
+  };
+  let f_mpat = (cont, p: MPat.t) => {
+    switch (p.term) {
+    | MultiHole(anys) => broken(anys)
+    | _ => ()
+    };
+    cont(p);
   };
   let f_mod = (cont, m: Mod.t) => {
     switch (m.term) {
@@ -239,7 +296,7 @@ let shapes = (e: Exp.t): list(bug) => {
     };
     cont(m);
   };
-  ignore(Exp.map_term(~f_exp, ~f_typ, ~f_mod, e));
+  ignore(Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_sig, ~f_mpat, ~f_mod, e));
   out^;
 };
 
@@ -281,9 +338,11 @@ let reads_of = (~from, it: DefStatics.item): list(bug) => {
 };
 
 /* the bugs that explain every difference of [r] ([t]'s), or the first
-   infos none does */
+   infos none does. In an unfinished program ([apart]) a form comes apart
+   and any part of one can become an item's, not only a name */
 let explain =
-    (t: DefStatics.t, r: LayerCheck.statics): Result.t(list(bug), string) => {
+    (~apart=false, t: DefStatics.t, r: LayerCheck.statics)
+    : Result.t(list(bug), string) => {
   let wrapped =
     switch (t.term.term, DefStatics.strip(t.term).term) {
     | (Module(_), _) => []
@@ -404,8 +463,19 @@ let explain =
                )
              )
             ? [Renamed_member] : [];
+        let reparen =
+          List.exists(seen.entries, ~f=a =>
+            List.mem(
+              it.d_tfree,
+              DefStatics.entry_name(a),
+              ~equal=String.equal,
+            )
+            && List.exists(now.entries, ~f=b => reparenthesized(a, b))
+          )
+            ? [Parens] : [];
         let bugs =
           operator
+          @ reparen
           @ lagging
           @ misnamed
           @ reads
@@ -433,12 +503,52 @@ let explain =
   /* every other info is right, so the types below are too, and only
      leaving the scope of a module that one of the two names went wrong */
   let all = all_items(t.items);
-  /* a name that is an item, whose own info merging lost */
+  /* an id an item has, whose info merging lost */
   let dropped = id =>
     !Id.Map.mem(t.merged, id)
-    && List.exists(all, ~f=it => Id.equal(it.d_id, id));
+    && List.exists(all, ~f=it =>
+         Id.equal(it.d_id, id) || apart && Id.Map.mem(it.d_map, id)
+       );
+  /* what is below it has lost an ancestor */
+  let orphan = id =>
+    List.for_all(r.at, ~f=((layer, id')) =>
+      !Id.equal(id, id') || layer == LayerCheck.Infos
+    )
+    && (
+      switch (Id.Map.find(r.whole, id)) {
+      | Some(i) => List.exists(Info.ancestors_of(i), ~f=dropped)
+      | None => false
+      }
+    );
   let bugs = List.exists(left^, ~f=dropped) ? [Moved_binder, ...bugs] : bugs;
-  left := List.filter(left^, ~f=id => !dropped(id));
+  left := List.filter(left^, ~f=id => !dropped(id) && !orphan(id));
+  /* an id of an item's own that the item was kept without */
+  let unkept = id =>
+    !Id.Map.mem(t.merged, id)
+    && (
+      switch (Id.Map.find(r.whole, id)) {
+      | Some(InfoExp({ user_term, _ })) =>
+        let own = IdTagged.ids(user_term);
+        List.exists(all, ~f=it =>
+          List.mem(own, it.d_id, ~equal=Id.equal)
+          && !List.mem(IdTagged.ids(it.d_node), id, ~equal=Id.equal)
+        );
+      | _ => false
+      }
+    );
+  let bugs = List.exists(left^, ~f=unkept) ? [Hole_ids, ...bugs] : bugs;
+  left := List.filter(left^, ~f=id => !unkept(id));
+  let constructor = id =>
+    !Id.Map.mem(t.merged, id)
+    && (
+      switch (Id.Map.find(r.whole, id)) {
+      | Some(InfoTyp({ cls: Typ(Constructor), _ })) => true
+      | _ => false
+      }
+    );
+  let bugs =
+    List.exists(left^, ~f=constructor) ? [Sum_in_signature, ...bugs] : bugs;
+  left := List.filter(left^, ~f=id => !constructor(id));
   let left_scope = {
     let modules =
       List.concat_map(t.items, ~f=it => it.d_exports)
@@ -475,12 +585,20 @@ let explain =
   | ([], [_, ..._], _) =>
     Ok(List.dedup_and_sort(~compare=Poly.compare, bugs))
   /* differences only in what derivations report, whose ids are not infos'
-     of the program's own */
+     of the program's own; or in what an item without a difference in its
+     infos gives the program, as an alias does its elaborated type */
   | ([], [], _) =>
-    switch (shapes(t.term)) {
+    let reads =
+      List.concat_map(all_items(t.items), ~f=it =>
+        reads_of(
+          ~from=causes(~seen=it.d_ctx_seen, ~now=ctx_now(it), ~tainted=[]),
+          it,
+        )
+      );
+    switch (reads @ shapes(t.term)) {
     | [] => Error("only what items add up to")
     | bugs => Ok(List.dedup_and_sort(~compare=Poly.compare, bugs))
-    }
+    };
   | ([id, ..._], _, _) =>
     Error(
       switch (Id.Map.find(r.whole, id)) {

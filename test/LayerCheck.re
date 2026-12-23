@@ -299,7 +299,7 @@ let own_ids = (term: Exp.t): Stdlib.Hashtbl.t(Id.t, unit) => {
       term,
     ),
   );
-  /* a Mod root's wrapper has no tile */
+  /* a Mod root's wrapper has no tile; any other root is a tile's */
   switch (term.term) {
   | Module(_) => Stdlib.Hashtbl.remove(own, Exp.rep_id(term))
   | _ => ()
@@ -579,6 +579,7 @@ let completion = (~root: Sort.t, source: Segment.t): list(diff) => {
   );
 };
 
+/* for a report: a program's spine, anything else by its class */
 let show_term = (e: Exp.t): string => {
   let rec go = (e: Exp.t) =>
     switch (e.term) {
@@ -615,7 +616,7 @@ let term =
        has other ids */
     Segment.ptr_eq(again, completed)
       ? compare(got, want) == 0 : Exp.fast_equal(got, want);
-  let (want, same) =
+  switch (
     if (Sort.equal(root, Sort.Mod)) {
       if (Id.Map.is_empty(masks)) {
         let want = MakeTerm.go_mod_root(again).term;
@@ -629,17 +630,20 @@ let term =
     } else {
       let want = MakeTerm.go_impl(~masks, again).term;
       (want, exact(want));
-    };
-  same
-    ? []
-    : [
+    }
+  ) {
+  /* two operands side by side, as in [record] */
+  | exception Skel.Nonconvex_segment => []
+  | (_, true) => []
+  | (want, false) => [
       (
         Term,
         Exp.fast_equal(got, want)
           ? "ids or annotations: " ++ show_term(want)
           : "whole: " ++ show_term(want) ++ " kept: " ++ show_term(got),
       ),
-    ];
+    ]
+  };
 };
 
 let any_name = (t: Any.t): string =>
@@ -707,17 +711,21 @@ type shape =
   | Edge_grout
   | Signature_item
   | Grout_in_chain
-  | Unfinished_quote;
+  | Unfinished_quote
+  | Unclosed
+  | Unfinished_use;
 
 let show_shape =
   fun
   | Not_prefix => "a form lacks its opening word, or its `=`: what follows is completed or read otherwise"
-  | No_equals => "a member lacks its `=` and definition: the members after it are read in its slot"
+  | No_equals => "a member or a binding lacks its `=` and definition: what comes after it is read in its slot"
   | Swallowed => "a `;` in the slot of an unfinished member"
   | Edge_grout => "a grout at the edge of a form's slot, which completion of the item keeps"
   | Signature_item => "an unfinished item of a signature isn't completed"
   | Grout_in_chain => "#2937 1: a member that is a `... in` chain takes the member after it when their `;` is missing"
-  | Unfinished_quote => "a derivation quote without its `end`: which shards its term says were typed";
+  | Unfinished_quote => "a derivation quote without its `end`: which shards its term says were typed"
+  | Unclosed => "a bracket without its closer around a member: a `;` that completion adds further down is a sequence's, not the module's"
+  | Unfinished_use => "a `use` without its `in` as a member: grout further down goes elsewhere";
 
 let shapes = (~root: Sort.t, seg: Segment.t): list(shape) => {
   let found = ref([]);
@@ -800,17 +808,51 @@ let shapes = (~root: Sort.t, seg: Segment.t): list(shape) => {
         )) {
       add(Unfinished_quote);
     };
+    if (List.exists(
+          bare,
+          ~f=
+            fun
+            | Piece.Tile(t) => binds(t) && t.shards == [0]
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )) {
+      add(No_equals);
+    };
+    if (List.exists(
+          bare,
+          ~f=
+            fun
+            | Piece.Tile(t) =>
+              t.shards == [0]
+              && Option.equal(
+                   String.equal,
+                   List.hd(Tile.label(t)),
+                   Some("use"),
+                 )
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => false,
+        )) {
+      add(Unfinished_use);
+    };
     if (members
         && List.exists(
              bare,
              ~f=
                fun
-               | Piece.Tile(t) => binds(t) && t.shards == [0]
+               | Piece.Tile(t) =>
+                 t.shards == [0]
+                 && List.mem(
+                      ["(", "[", "{"],
+                      Option.value(List.hd(Tile.label(t)), ~default=""),
+                      ~equal=String.equal,
+                    )
                | Grout(_)
                | Secondary(_)
                | Projector(_) => false,
            )) {
-      add(No_equals);
+      add(Unclosed);
     };
     if (List.exists(["type", "let", "module"], ~f=w =>
           Option.equal(String.equal, within, Some(w))
@@ -907,41 +949,46 @@ let record = (~root: Sort.t, s: CachedSyntax.t): list(diff) => {
   if (!is_cut(~root, seg)) {
     let seps = mod_root ? Test_ModRoot.sep_ids(seg) : [];
     switch (mod_root ? MakeTerm.go_mod_root(seg) : MakeTerm.go(seg)) {
-    /* the editor left two operands side by side, which no parse of the
-       whole reads: nothing to compare with */
+    /* the editor left two operands side by side, which no parse without a
+       cache reads: nothing to compare with */
     | exception Skel.Nonconvex_segment => []
     | whole =>
       compare_to(~skip=id => List.mem(seps, id, ~equal=Id.equal), whole)
     };
   } else {
-    let cold =
+    switch (
       MakeTerm.Incr.go_incr(
         ~ends=Read,
         ~root,
         ~cache=MakeTerm.Incr.mk_cache(),
         seg,
+      )
+    ) {
+    | exception Skel.Nonconvex_segment => []
+    | cold =>
+      let own = Stdlib.Hashtbl.create(64);
+      List.iter(
+        ~f=id => Stdlib.Hashtbl.replace(own, id, ()),
+        Segment.ids(seg),
       );
-    let own = Stdlib.Hashtbl.create(64);
-    List.iter(
-      ~f=id => Stdlib.Hashtbl.replace(own, id, ()),
-      Segment.ids(seg),
-    );
-    let invented = ref([]);
-    let f_mod = (cont, m: Mod.t) => {
-      if (!List.exists(IdTagged.ids(m), ~f=Stdlib.Hashtbl.mem(own))) {
-        invented := [Cls.show(Mod(Mod.cls_of_term(m.term))), ...invented^];
+      let invented = ref([]);
+      let f_mod = (cont, m: Mod.t) => {
+        if (!List.exists(IdTagged.ids(m), ~f=Stdlib.Hashtbl.mem(own))) {
+          invented :=
+            [Cls.show(Mod(Mod.cls_of_term(m.term))), ...invented^];
+        };
+        cont(m);
       };
-      cont(m);
+      ignore(Exp.map_term(~f_mod, cold.term));
+      List.map(
+        ~f=((l, d)) => (l, "from an empty cache, " ++ d),
+        compare_to(cold),
+      )
+      @ List.map(
+          ~f=cls => (Record, "an item no piece stands for: " ++ cls),
+          invented^,
+        );
     };
-    ignore(Exp.map_term(~f_mod, cold.term));
-    List.map(
-      ~f=((l, d)) => (l, "from an empty cache, " ++ d),
-      compare_to(cold),
-    )
-    @ List.map(
-        ~f=cls => (Record, "an item no piece stands for: " ++ cls),
-        invented^,
-      );
   };
 };
 

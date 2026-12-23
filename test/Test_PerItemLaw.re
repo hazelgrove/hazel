@@ -111,6 +111,7 @@ let excuse =
     | (_, Some(ds)) =>
       switch (
         KnownStale.explain(
+          ~apart=true,
           ds,
           LayerCheck.statics_of(~settings=S.settings.core, ds),
         )
@@ -148,11 +149,13 @@ let excuse =
    in one paste, as S.write does, or types */
 type edit =
   | To(string)
-  | Type(int, int, list(string));
+  | Type(int, int, list(string))
+  | Undo;
 
 let go = (s: S.t, edit: edit): S.t =>
   switch (edit) {
   | To(src) => S.write(src, s)
+  | Undo => Option.value(S.undo(s), ~default=s)
   | Type(row, col, keys) =>
     S.acts(
       [
@@ -318,6 +321,24 @@ let known_bugs = [
     "`1 & 2` still evaluates to 2, as `1` over `2` did",
     "let x = 1 in\n1\n2",
     [Type(2, 0, ["&"])],
+  ),
+  known_bug(
+    Stale(Hole_ids),
+    "an undo brings back `i\"\"n` with no info at the join before `n`",
+    "let x = 1 in\n0",
+    [Type(0, 11, ["\""]), To("0"), Undo],
+  ),
+  known_bug(
+    Stale(Sum_in_signature),
+    "A and B have no info in the signature",
+    "module N : { let x : A + B } = { let x = A } in 0",
+    [],
+  ),
+  known_bug(
+    Stale(Parens),
+    "x keeps the type `T` it is shown to have, where `T = (Int)` shows `Int`",
+    "type T = Int in let x : T = 1 in x",
+    [To("type T = (Int) in let x : T = 1 in x")],
   ),
   known_bug(
     Alias_in_request,
@@ -819,12 +840,15 @@ let each = (~eval, actions, s) =>
         | exception e =>
           /* the editor raises on some pastes and selections whatever the
              caches: only what they add is this law's */
-          let s = S.afresh(s);
-          switch (S.act(a, s)) {
+          switch (S.afresh(s)) {
           | exception _ => s
-          | Some(_)
-          | None => raise(e)
-          };
+          | cold =>
+            switch (S.act(a, cold)) {
+            | exception _ => cold
+            | Some(_)
+            | None => raise(e)
+            }
+          }
         },
     ~init=s,
     actions,
@@ -886,6 +910,7 @@ let step = (st: session, (op, n): (int, int)): session => {
       ...st,
       s: each(~eval, [to_somewhere, Probe(ToggleManual)], st.s),
     }
+  /* 7 to 15 */
   | _ =>
     let es = P.edits(st.p);
     let kinds =
@@ -1004,6 +1029,6 @@ let tests = (
       `Slow,
       every_edit(~stride=long ? 97 : 1999, 3),
     ),
-    sessions(~count=4, ~items=4, ~steps=10),
+    sessions(~count=4, ~items=long ? 6 : 4, ~steps=long ? 40 : 10),
   ],
 );
