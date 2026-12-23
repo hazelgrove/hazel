@@ -572,7 +572,7 @@ let up_to_aliases_tests = {
 
 let testable_id = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
-let unshadow_tests = {
+let bind_tvar_tests = {
   let written = TyVar.of_written;
   /* [in_term]: the binder's name in the term, by default as written. */
   let abstract =
@@ -642,29 +642,84 @@ let unshadow_tests = {
     );
   };
   (
-    "Typ.unshadow",
+    "Typ.bind_tvar",
     [
-      test_case("a name not in scope binds as written", `Quick, () =>
-        check(option(tyvar), "T", None, Typ.unshadow(Ctx.empty, t))
-      ),
       test_case(
-        "a name in scope is renamed, keeping only its written name",
+        "a binder is named by its site",
         `Quick,
         () => {
-          let r = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          check(bool, "not the written name", false, TyVar.equal(r, t));
-          check(string, "written", "T", TyVar.written(r));
-          check(option(string), "as written", None, TyVar.as_written(r));
+          let tp = Var(t) |> TPat.fresh;
+          let (ctx, name, bound) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(bool, "not the written name", false, TyVar.equal(name, t));
+          check(string, "written", "T", TyVar.written(name));
+          check(option(string), "as written", None, TyVar.as_written(name));
+          check(
+            option(tyvar),
+            "the pattern names it",
+            Some(name),
+            TPat.tyvar_of_utpat(bound),
+          );
+          check(bool, "bound", true, Ctx.is_abstract(ctx, name));
+          check(bool, "T is not", false, Ctx.is_abstract(ctx, t));
         },
       ),
       test_case(
-        "the renaming is none ctx binds",
+        "two binders of one written name are different variables",
         `Quick,
         () => {
-          let r1 = Option.value_exn(Typ.unshadow(in_scope([t]), t));
-          let r2 = Option.value_exn(Typ.unshadow(in_scope([t, r1]), t));
-          check(bool, "not T", false, TyVar.equal(r2, t));
-          check(bool, "not the first renaming", false, TyVar.equal(r2, r1));
+          let bind = ctx => {
+            let (ctx, name, _) =
+              Typ.bind_tvar(ctx, ~name=t, Var(t) |> TPat.fresh, Abstract);
+            (ctx, name);
+          };
+          let (ctx, outer) = bind(Ctx.empty);
+          let (ctx, inner) = bind(ctx);
+          check(bool, "apart", false, TyVar.equal(outer, inner));
+          check(
+            bool,
+            "outer still bound",
+            true,
+            Ctx.is_abstract(ctx, outer),
+          );
+          check(
+            typ,
+            "T is the inner one",
+            var(inner),
+            Typ.resolve_vars(ctx, var(t)),
+          );
+        },
+      ),
+      test_case(
+        "one binder bound again is the same variable",
+        `Quick,
+        () => {
+          let tp = Var(t) |> TPat.fresh;
+          let (_, first, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          let (_, again, _) =
+            Typ.bind_tvar(Ctx.empty, ~name=t, tp, Abstract);
+          check(tyvar, "same", first, again);
+        },
+      ),
+      test_case(
+        "a binder captures nothing Typ.subst puts under it",
+        `Quick,
+        () => {
+          let x = written("X");
+          check(
+            typ,
+            "poly T/1 -> T -> T/1",
+            poly(renamed("T", 1), bound => arrow(var(t), bound)),
+            Typ.subst(
+              var(t),
+              Var(x) |> TPat.temp,
+              Typ.resolve_vars(
+                in_scope([x]),
+                poly(t, bound => arrow(var(x), bound)),
+              ),
+            ),
+          );
         },
       ),
       test_case(
@@ -2411,17 +2466,18 @@ let normalize_tests = (
 
 /* Type functions, recursive families and multi-binder quantifiers. */
 let type_function_tests = {
+  let ctx = Builtins.ctx_init(Some(Int));
+  /* Resolved, as the types statics compares are. */
   let parse = (src: string): Typ.t =>
     switch (
       Haz3lcore.Parser.to_segment(src, ~root=Typ)
       |> Option.map(~f=Haz3lcore.MakeTerm.for_projection)
     ) {
-    | Some(Some(Typ(t))) => t
+    | Some(Some(Typ(t))) => Typ.resolve_vars(ctx, t)
     /* Only a parsed type is usable; any other result means the test's source is
        wrong. */
     | _ => Alcotest.failf("could not parse the type `%s`", src)
     };
-  let ctx = Builtins.ctx_init(Some(Int));
   let consistent = (a, b) => Typ.is_consistent(ctx, parse(a), parse(b));
   /* `type NU(a) = + Nil + Cons(a, NU((Int, a)))`, as statics stores it */
   let nu = {
@@ -2739,7 +2795,7 @@ let tests = [
   meet_out_of_phase_tests,
   fast_equal_tests,
   alias_cycle_tests,
-  unshadow_tests,
+  bind_tvar_tests,
   written_apart_tests,
   show_vars_in_tests,
   diff_tests,

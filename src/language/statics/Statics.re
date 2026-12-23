@@ -2231,7 +2231,7 @@ and uexp_to_info_map =
         utpat_to_info_map(~ctx, ~ancestors=ancestors_inclusive, utpat, m)
         |> snd;
       let (ctx_body, utpat) =
-        Typ.bind_tpat_abstract(~skip_base=true, ctx, utpat);
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, utpat);
       let user_binders = TPat.binders_of(utpat);
       let mode_body =
         switch (name_expected_opt) {

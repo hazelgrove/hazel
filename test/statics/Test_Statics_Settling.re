@@ -292,20 +292,21 @@ let label_positions =
     },
   );
 
+/* [syn] refined by [ana], both resolved, as the types statics holds are. */
+let refined = (ana: Typ.t, syn: Typ.t): Typ.t => {
+  let ctx = Builtins.ctx_init(Some(Int));
+  StaticsBase.refined_where_consistent(
+    ctx,
+    Typ.resolve_vars(ctx, ana),
+    Typ.resolve_vars(ctx, syn),
+  );
+};
+
 /* A binder that conflicts with what is expected in one part still takes
    what is expected of the others. */
 let refines = (name, ~ana, ~syn, expected) =>
   test_case(name, `Quick, () =>
-    check(
-      testable_typ,
-      "refined",
-      expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        ana,
-        syn,
-      ),
-    )
+    check(testable_typ, "refined", expected, refined(ana, syn))
   );
 
 /* As `refines`, with the types as written. This shows the order of a sum's
@@ -316,12 +317,7 @@ let refines_written = (name, ~ana, ~syn, expected) =>
       string,
       "refined",
       expected,
-      StaticsBase.refined_where_consistent(
-        Builtins.ctx_init(Some(Int)),
-        parse_typ(ana),
-        parse_typ(syn),
-      )
-      |> Typ.pretty_print,
+      refined(parse_typ(ana), parse_typ(syn)) |> Typ.pretty_print,
     )
   );
 

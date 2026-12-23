@@ -17,8 +17,8 @@ let info_map = (code: string): Statics.Map.t =>
     )
   };
 
-/* Programs where statics renames a shadowing type binder (Typ.unshadow),
-   each with an error mentioning a type it renamed. */
+/* Programs where a type binder shadows another, each with an error mentioning
+   a type one of the two is in. */
 let shadowing = [
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",

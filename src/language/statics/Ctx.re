@@ -24,12 +24,13 @@ type var_entry = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
-  /* What statics calls the variable: no other in scope has this name. */
+  /* What statics calls the variable, by the site that binds it: no other in
+     scope has this name. */
   name: TyVar.t,
   /* What the term being read calls it: its binder's name there. A use in the
-     term is resolved by this name ([lookup_in_term]). The two differ where
-     statics renamed the binder apart from one in scope; and the name in a term
-     may itself be a renaming, where elaboration made the term. */
+     term is resolved by this name ([lookup_in_term]). A program's binder has
+     the name written; one in a term that elaboration made has the name statics
+     gave it, or a renaming. */
   in_term: TyVar.t,
   id: Id.t,
   kind,
@@ -68,7 +69,7 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
 
 /* Raw: binds the name as given, so an alias bound here captures earlier
    types' references to its name. Statics binds a written binder through
-   Typ.bind_tvar, which renames it apart first, and a module's name through
+   Typ.bind_tvar, which names it by its site, and a module's name through
    Typ.extend_alias. */
 let extend_alias =
     (
@@ -207,13 +208,21 @@ let lookup_tvar_typ_kind = (ctx: t, name: TyVar.t): option(TypKind.t) =>
 let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
   Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.id);
 
+/* Whether [x], a name in the term being read, is that of [v]'s binder there. In
+   a term that elaboration made, the expression of a proof type still calls a
+   binder that was named by its site what the user wrote. */
+let refers_in_term = (x: TyVar.t, v: tvar_entry): bool =>
+  TyVar.equal(v.in_term, x)
+  || Option.is_some(TyVar.as_written(x))
+  && Option.is_some(TyVar.site(v.in_term))
+  && String.equal(TyVar.written(v.in_term), TyVar.written(x));
+
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | TVarEntry({ name, in_term, _ }) when TyVar.equal(in_term, x) =>
-        Some(name)
+      | TVarEntry(v) when refers_in_term(x, v) => Some(v.name)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
@@ -556,7 +565,7 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
 };
 
 /* Removes shadowed variables from the context. A type variable is shadowed
-   by a later one with the same written name, renamed apart or not. */
+   by a later one with the same written name. */
 let filter_shadowed = (ctx: t): t => {
   ...ctx,
   entries:

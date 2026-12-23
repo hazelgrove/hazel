@@ -1946,8 +1946,9 @@ let pad_ids_tests = (
   ],
 );
 
-/* A type binder statics renamed (Typ.unshadow) prints as the user wrote it,
-   so results and the stepper show the program's own names. */
+/* A type binder that statics named, by its site or as a renaming, prints as
+   the user wrote it, so results and the stepper show the program's own
+   names. */
 /* [text], parsed, with each type variable written as a key of
    [renamings] renamed to its value. */
 let parse_renaming = (renamings, text) => {
@@ -2048,14 +2049,13 @@ let renamed_binder_tests = (
     ),
     /* A binder written where its name was free can end up, by substitution,
        around a renaming of that name. Its whole scope is in the term, so
-       it is the one printed apart; the renaming keeps `T1` for where it
-       prints apart itself. */
+       it is the one printed apart, with the lowest number free. */
     test_case(
       "a written binder under a renaming of its name that its scope uses prints apart",
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T2 -> (? : T)",
+        "typfun T -> typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun Ta -> typfun T -> (? : Ta)",
@@ -2067,7 +2067,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> (? : T)",
+        "typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> (? : Ta)",
@@ -2093,12 +2093,40 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
         ),
       )
+    ),
+    /* Statics names each binder by its id, which says nothing of where in the
+       text it is. */
+    test_case(
+      "binders of one name are numbered in the order of the text, whatever their ids",
+      `Quick,
+      () => {
+        let (first, second) = {
+          let (x, y) = (Language.Id.mk(), Language.Id.mk());
+          Language.Id.compare(x, y) < 0 ? (x, y) : (y, x);
+        };
+        List.iter(
+          ~f=
+            ((middle, inner)) =>
+              prints_as(
+                "typfun T -> typfun T1 -> typfun T2 -> ((? : T), (? : T1), (? : T2))",
+                parse_renaming(
+                  [
+                    ("Ta", TyVar.of_written("T")),
+                    ("Tb", TyVar.at("T", Binder(middle))),
+                    ("Tc", TyVar.at("T", Binder(inner))),
+                  ],
+                  "typfun Ta -> typfun Tb -> typfun Tc -> ((? : Ta), (? : Tb), (? : Tc))",
+                ),
+              ),
+          [(first, second), (second, first)],
+        );
+      },
     ),
     test_case("a renaming apart takes no name the term writes", `Quick, () =>
       prints_as(

@@ -1405,7 +1405,10 @@ A
           if (Option.is_none(alias_ty^)) {
             switch (info) {
             | Info.InfoExp({ ctx, _ }) =>
-              switch (Ctx.lookup_tvar(ctx, TyVar.of_written("MyEither"))) {
+              switch (
+                Ctx.lookup_in_term(ctx, TyVar.of_written("MyEither"))
+                |> Option.bind(~f=Ctx.lookup_tvar(ctx))
+              ) {
               | Some(Singleton(t)) => alias_ty := Some(t)
               | Some(Abstract)
               | None => ()

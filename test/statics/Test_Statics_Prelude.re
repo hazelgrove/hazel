@@ -2,7 +2,15 @@ open Alcotest;
 open Language;
 open Poly;
 
-let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal);
+/* Expectations are written in plain names, and statics names each binding by
+   its site. */
+let typ_equal = (a: Typ.t, b: Typ.t): bool =>
+  Typ.fast_equal(
+    TyVar_Util.free_as_written(a),
+    TyVar_Util.free_as_written(b),
+  );
+
+let testable_typ = testable(Fmt.using(Typ.show, Fmt.string), typ_equal);
 let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 
 [@deriving show({ with_path: false })]
@@ -11,7 +19,7 @@ type issue =
   | Warnings(list(Warning.list_item));
 
 let source_equal = (a: Typ.source, b: Typ.source) =>
-  Id.equal(a.id, b.id) && Typ.fast_equal(a.ty, b.ty);
+  Id.equal(a.id, b.id) && typ_equal(a.ty, b.ty);
 
 let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
   switch (a, b) {
@@ -27,12 +35,12 @@ let equal_partial_ap = (a: Mark.error_partial_ap, b: Mark.error_partial_ap) =>
 let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   switch (a, b) {
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
-    Typ.fast_equal(t1, t2)
+    typ_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
     l1 == l2
   | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
-    Typ.fast_equal(t1, t2)
+    typ_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
   | (ArgumentMustBeListOfTuples, ArgumentMustBeListOfTuples) => true
   | (AtLeast2Arguments, AtLeast2Arguments) => true
@@ -45,10 +53,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (NoMeet(j1, s1), NoMeet(j2, s2)) =>
     j1 == j2 && List.equal(source_equal, s1, s2)
   | (DuplicateLabel(l1, t1), DuplicateLabel(l2, t2)) =>
-    String.equal(l1, l2) && Typ.fast_equal(t1, t2)
-  | (CompareFun(t1), CompareFun(t2)) => Typ.fast_equal(t1, t2)
+    String.equal(l1, l2) && typ_equal(t1, t2)
+  | (CompareFun(t1), CompareFun(t2)) => typ_equal(t1, t2)
   | (DuplicateVar(n1, t1), DuplicateVar(n2, t2)) =>
-    String.equal(n1, n2) && Typ.fast_equal(t1, t2)
+    String.equal(n1, n2) && typ_equal(t1, t2)
   | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
   | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
   | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
@@ -72,7 +80,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     List.equal(Any.fast_equal, m1, m2)
     && d1 == d2
     && i1 == i2
-    && Typ.fast_equal(t1, t2)
+    && typ_equal(t1, t2)
   | (IsMulti, IsMulti) => true
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
   | (ExplicitNonlabel, ExplicitNonlabel) => true
@@ -80,12 +88,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
       ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
     ) =>
-    Typ.fast_equal(a1, a2)
-    && Typ.fast_equal(s1, s2)
+    typ_equal(a1, a2)
+    && typ_equal(s1, s2)
     && Option.equal(Int.equal, w1, w2)
   | (Free(v1), Free(v2)) => Var.equal(v1, v2)
   | (InexhaustiveMatch(ty1, ms1, ex1), InexhaustiveMatch(ty2, ms2, ex2)) =>
-    Typ.fast_equal(ty1, ty2)
+    typ_equal(ty1, ty2)
     && List.equal(equal_mark, ms1, ms2)
     && Any.fast_equal(ex1, ex2)
   | (IsDeferral(p1), IsDeferral(p2)) => p1 == p2
@@ -95,20 +103,20 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       InvalidUseMode({ bad_typ: b1, inner_typ: i1 }),
       InvalidUseMode({ bad_typ: b2, inner_typ: i2 }),
     ) =>
-    Typ.fast_equal(b1, b2) && Typ.fast_equal(i1, i2)
+    typ_equal(b1, b2) && typ_equal(i1, i2)
   | (
       IsLivelitName({ name: n1, exp_t: e1 }),
       IsLivelitName({ name: n2, exp_t: e2 }),
     ) =>
-    String.equal(n1, n2) && Typ.fast_equal(e1, e2)
-  | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
+    String.equal(n1, n2) && typ_equal(e1, e2)
+  | (BadTrivAp(t1), BadTrivAp(t2)) => typ_equal(t1, t2)
   | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
     String.equal(l1, l2) && ls1 == ls2
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
-  | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
-  | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
+  | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
+  | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
@@ -123,12 +131,12 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
   | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
-    ls1 == ls2 && Typ.fast_equal(t1, t2)
+    ls1 == ls2 && typ_equal(t1, t2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantLabel, TypWantLabel) => true
-  | (TypWantProduct(t1), TypWantProduct(t2)) => Typ.fast_equal(t1, t2)
+  | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
-    Typ.fast_equal(t1, t2)
+    typ_equal(t1, t2)
   | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
   | (TypParseFailure, TypParseFailure) => true
   | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
@@ -154,7 +162,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
         actual: a2,
       }),
     ) =>
-    Typ.fast_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
+    typ_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
      wildcard) so a new Mark.t constructor must be compared above. The right
      side is ignored because each like pair is matched above, and marks of
