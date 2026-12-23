@@ -238,6 +238,12 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
           add((l1, r1));
           add((l2, r2));
           true;
+        /* An entry that is not known can have a label. */
+        | (Record(_), Tuple([t1, t2]))
+        | (Tuple([t1, t2]), Record(_)) =>
+          List.for_all([t1, t2], ~f=ty =>
+            Poly.equal(unroll(defs, ty), Hole)
+          )
         | (Tuple(ls), Tuple(rs)) when List.length(ls) == List.length(rs) =>
           List.iter2_exn(ls, rs, ~f=(l, r) => add((l, r)));
           true;
@@ -1257,6 +1263,15 @@ let tests = (
           );
         },
       )
+    ),
+    /* `b` is only handed on. The two arguments for it are one type too, but one
+       whose recursion grows, which is not decided. */
+    compared(
+      "an argument that is handed on and never used",
+      "type T0(a) = + N + C(T0(T0(a))) + D(((Bool -> a) -> a)) in type T1(a, b) = (T1(T1(Int, Bool), T0(Bool)), ((a, Int) -> [a])) in type T2(a) = + D(((Bool -> a) -> a)) + C(T2((+ D(((Bool -> a) -> a)) + C((+ N + C(T2(T2(T2(a)))) + D(((Bool -> T2(a)) -> T2(a))))) + N))) + N in type T3(a, b) = (T3(T3(Int, Bool), (+ D(((Bool -> Bool) -> Bool)) + C(T2(T2(Bool))) + N)), ((a, Int) -> [a])) in",
+      "T1((Int -> Int), (Int -> Bool))",
+      "T3((Int -> Int), (Int -> Bool))",
+      true,
     ),
     /* A `?` that is written as something else is one in either order. */
     compared(
