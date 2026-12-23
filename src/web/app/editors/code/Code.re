@@ -326,10 +326,13 @@ module ChunkViews = {
     cv_tiles: list(Tile.t), /* chunk tiles, cached off cv_flat */
     cv_sorts: array((Sort.t, option(Sort.t))),
     /* info_map and term_data identities at the last sort probe; a match
-       skips the probe. under the same info_map, only the program's
-       top-level sorts can move (record_top_frame reads context), so a new
-       term_data probes just the chunk's top-level tiles: none in a module
-       body, whose tiles take their sorts from their own member */
+       skips the probe. under the same info_map, only the sorts a level
+       gives its own tiles can move, so a new term_data probes just the
+       chunk's tiles at the program's top level (record_top_frame reads
+       context). left out: a module body's `;`s, whose sort changes when a
+       member beside them breaks. until statics come, one can keep the
+       class of its old sort, which the theme colors alike; probing them
+       adds 3 ms to a draw of 1,600 members */
     mutable cv_info: Obj.t,
     mutable cv_td: Obj.t,
     cv_top: list(Tile.t),
