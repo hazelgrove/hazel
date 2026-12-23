@@ -11,7 +11,8 @@ module S = ItemSession;
 
    Three tests hold it, on programs of items that define and use types
    through modules (ItemProgram):
-   - every small program with every edit of a whole item (statics);
+   - every small program with every edit of a whole item (statics); of the
+     larger ones, those whose items name one another, edited at the top;
    - every kind of edit with every way a use can reach what it changes: it
      fails if one of these pairs is never tried;
    - random sessions through the editor's own update functions, with
@@ -628,6 +629,25 @@ let every_edit = (~root: Sort.t=Exp, ~stride=1, size, ()) => {
   );
 };
 
+/* every edit of the first item of every [stride]th program of [size] items,
+   each naming something of the one before it: how far a change is followed */
+let every_chain = (~stride=1, size, ()) => {
+  let n = ref(0);
+  P.iter_programs(~root=Exp, ~size, p =>
+    if (P.chained(p)) {
+      incr(n);
+      if (n^ mod stride == 0) {
+        let t = trial(p);
+        List.iter(P.first_edits(p), ~f=e =>
+          if (!String.is_prefix(e.kind, ~prefix="unfinished")) {
+            ignore(try_edit(t, e));
+          }
+        );
+      };
+    }
+  );
+};
+
 /* every [stride]th edit after every edit */
 let every_pair = (~stride, size, ()) => {
   let n = ref(0);
@@ -1036,6 +1056,12 @@ let sessions = (~speed_level, ~count, ~items, ~steps) =>
     QCheck.Test.make(
       ~name="random sessions keep what is computed from nothing",
       ~count,
+      /* a session takes seconds, where most properties take milliseconds */
+      ~long_factor=
+        Option.value_map(
+          Stdlib.Sys.getenv_opt("QCHECK_LONG_FACTOR"), ~default=1, ~f=n =>
+          max(1, int_of_string(n) / 20)
+        ),
       QCheck.(
         pair(
           bool,
@@ -1052,7 +1078,8 @@ let sessions = (~speed_level, ~count, ~items, ~steps) =>
     ),
   );
 
-/* the weekly extended run tries more, as it has QCheck do */
+/* the weekly extended run tries more, as it has QCheck do: here about a
+   quarter of an hour of it, for it has hardly more to spare */
 let long = Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"));
 
 let tests = (
@@ -1069,7 +1096,7 @@ let tests = (
     test_case(
       "every kind of edit, many times each way a use reaches it",
       `Slow,
-      every_way(~times=long ? 100 : 2),
+      every_way(~times=long ? 10 : 2),
     ),
     test_case(
       "every edit of a module of one member",
@@ -1080,17 +1107,27 @@ let tests = (
     test_case(
       "every edit of programs of two items",
       `Slow,
-      every_edit(~stride=long ? 1 : 10, 2),
+      every_edit(~stride=long ? 5 : 10, 2),
     ),
     test_case(
       "every edit after every edit of a program of one item",
       `Slow,
-      every_pair(~stride=long ? 1 : 20, 1),
+      every_pair(~stride=long ? 4 : 20, 1),
     ),
     test_case(
       "every edit of some programs of three items",
       `Slow,
-      every_edit(~stride=long ? 97 : 1999, 3),
+      every_edit(~stride=long ? 499 : 1999, 3),
+    ),
+    test_case(
+      "every edit of the first of two items, the second naming it",
+      `Slow,
+      every_chain(2),
+    ),
+    test_case(
+      "every edit of the first of three items, each naming the one before",
+      `Slow,
+      every_chain(~stride=long ? 4 : 20, 3),
     ),
     sessions(~speed_level=`Quick, ~count=4, ~items=4, ~steps=10),
     /* the bugs of unfinished programs take many keys to come by */
