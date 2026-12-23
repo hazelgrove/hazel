@@ -505,7 +505,7 @@ module rec Exp: {
     | DrvQuote(_) => raise(Failure("DrvQuote not supported"))
     | Projector(_, e) => of_core(e)
     | Splice(e) => of_core(e)
-    | Module(items) => Module(List.map(items, ~f=ModItem.of_core))
+    | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
       ModuleExp(pat_of_mpat(mp), of_core(def), of_core(body))
     };
@@ -531,6 +531,24 @@ module rec Exp: {
           };
         },
         indicated_exp,
+      );
+    let e =
+      Exp.map_term(
+        ~f_mod=
+          (cont, item) => {
+            let item = cont(item);
+            switch (item.term) {
+            | ModExp(e) => Mod.of_exp(e)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) => item
+            };
+          },
+        e,
       );
     let ids = Dynarray.to_list(indicated_ids);
     (e, ids);
@@ -616,7 +634,7 @@ and Typ: {
     | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
-        term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
+        term: Sig(Open(List.map(~f=SigItem.of_menhir_ast, items))),
       }
     | IndicationTyp(t) => {
         annotation: true,
@@ -634,6 +652,7 @@ and Typ: {
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    | TypeMember(x) => TypVar(x)
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -682,7 +701,9 @@ and Typ: {
     | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
     | Projector(_, t) => of_core(t)
     | Splice(t) => of_core(t)
-    | Sig(items) => Sig(List.map(items, ~f=SigItem.of_core))
+    | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Closed(items)) =>
+      Sig(List.map(~f=SigItem.of_core, Language.ClosedSig.items(items)))
     };
   };
 }
@@ -831,7 +852,6 @@ and ModItem: {
     | ModuleMod(mp, e) =>
       ModItemModule(Exp.pat_of_mpat(mp), Exp.of_core(e))
     | ModVal(x, e) =>
-      /* Evaluated binding (dynamics only): print as `let x = e`. */
       ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
     | Invalid(_)
     | EmptyHole

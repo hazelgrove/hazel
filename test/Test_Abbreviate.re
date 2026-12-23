@@ -619,6 +619,53 @@ let module_abbreviation_tests = [
       );
     },
   ),
+  test_case(
+    "module value abbreviation counts member names against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let member = x => Language.Mod.fresh(ModVal(x, Exp.int(1)));
+      let original: Exp.t =
+        Exp.module_([
+          member("a_rather_long_member_name"),
+          member("another_long_member_name"),
+        ]);
+      let budget = 30;
+      check(
+        Alcotest.bool,
+        "within budget",
+        true,
+        Util.Unicode.length(
+          render_exp(run_abbreviation(~available=budget, original)),
+        )
+        <= budget,
+      );
+    },
+  ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
+      );
+    },
+  ),
   /* ===== MODULE EXPRESSION (ModuleExp) ABBREVIATION TESTS ===== */
   test_case(
     "ModuleExp abbreviates def and body",

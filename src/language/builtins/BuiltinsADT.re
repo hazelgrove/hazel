@@ -1167,7 +1167,7 @@ module HtmlModules = {
       List.map(members, ~f=((n, _, v)) => Mod.fresh(ModVal(n, v)));
     {
       name,
-      typ: Sig(sig_items),
+      typ: Sig(Open(sig_items)),
       imp: Exp.fresh(Module(mod_items)),
     };
   };

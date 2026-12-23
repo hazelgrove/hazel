@@ -370,20 +370,22 @@ let external_precedence_typ = (tp: Typ.t) =>
   | Unknown(Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
+  | TypeMember(_)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
   | ExplicitNonlabel
   | TupLabel(_) => Precedence.max
-  | ProdProjection(_) => Precedence.dot
+  | ProdProjection(_) => Precedence.type_dot
   | ProdExtension(_) => Precedence.ap
   // Same goes for forms which are already surrounded
   | Parens(_)
   | Projector(_)
   | Splice(_)
   | ProofOf(_)
-  | List(_) => Precedence.max
+  | List(_)
+  | Sig(_) => Precedence.max
 
   // Other forms
   | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
@@ -401,7 +403,6 @@ let external_precedence_typ = (tp: Typ.t) =>
 
   // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
   | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
   };
 
 /* Conditional parenthesization helpers.
@@ -814,8 +815,26 @@ let rec parenthesize =
       ),
     )
     |> rewrap
-  | Module(_) => exp /* Phase 1.2: proper module parenthesization */
-  | ModuleExp(_) => exp
+  | Module(items) =>
+    Module(
+      List.map(
+        ~f=
+          parenthesize_mod(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
+        items,
+      ),
+    )
+    |> rewrap
+  | ModuleExp(mp, def, body) =>
+    ModuleExp(
+      mp,
+      parenthesize(def) |> paren_at(Precedence.min),
+      parenthesize(body) |> paren_assoc_at(Precedence.let_),
+    )
+    |> rewrap
   };
 }
 and parenthesize_pat =
@@ -932,6 +951,7 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
+  | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
   | Unknown(Internal)
@@ -942,10 +962,8 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    /* No defensive parens on the content: the wrapper we are emitting is
-       already the protection, and adding another made printing
-       non-idempotent for every type whose precedence IS min -- a Sig, a bare
-       sum, a multihole -- which gained a paren layer on every trip. */
+    /* Already parenthesized: paren_typ_at(min) here would add a layer around
+       every min-precedence t. */
     Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
@@ -990,9 +1008,11 @@ and parenthesize_typ =
     TupLabel(l, parenthesize_typ(t) |> paren_typ_at(Precedence.type_prod))
     |> rewrap
   | ProdProjection(t1, t2) =>
+    /* Left-associative: `a.b.T` is `(a.b).T`, so the path on the left
+       needs no parentheses. */
     ProdProjection(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.dot),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.dot),
+      parenthesize_typ(t1) |> paren_typ_assoc_at(Precedence.type_dot),
+      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_dot),
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
@@ -1053,7 +1073,16 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
-  | Sig(_) => term |> rewrap
+  | Sig(s) =>
+    let item =
+      Sig.map_typ(t => parenthesize_typ(t) |> paren_typ_at(Precedence.min));
+    Sig(
+      switch (s) {
+      | Open(items) => Open(List.map(~f=item, items))
+      | Closed(items) => Closed(ClosedSig.map(item, items))
+      },
+    )
+    |> rewrap;
   };
 }
 
@@ -1139,6 +1168,62 @@ and parenthesize_rul =
   };
 }
 
+and parenthesize_mod =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Mod.t,
+    )
+    : Mod.t => {
+  let parenthesize =
+    parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
+  let definition = e =>
+    parenthesize(e) |> paren_at(~parenthesization, Precedence.min);
+  let (term, rewrap: Mod.term => Mod.t) = IdTagged.unwrap(item);
+  switch (term) {
+  | Invalid(_)
+  | EmptyHole => item
+  | MultiHole(xs) =>
+    MultiHole(
+      List.map(
+        ~f=
+          parenthesize_any(
+            ~parenthesization,
+            ~show_ascriptions,
+            ~show_filters,
+          ),
+        xs,
+      ),
+    )
+    |> rewrap
+  | ModLet(p, e) =>
+    ModLet(
+      parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+      |> paren_pat_at(~parenthesization, Precedence.min),
+      definition(e),
+    )
+    |> rewrap
+  | ModType(tp, t) =>
+    ModType(
+      parenthesize_tpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        tp,
+      ),
+      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+      |> paren_typ_at(~parenthesization, Precedence.min),
+    )
+    |> rewrap
+  /* Not `definition`: a fresh Parens would split the item from the
+     expression it shares ids with. */
+  | ModExp(e) => ModExp(parenthesize(e)) |> rewrap
+  | ModuleMod(mp, e) => ModuleMod(mp, definition(e)) |> rewrap
+  | ModVal(x, e) => ModVal(x, definition(e)) |> rewrap
+  };
+}
+
 /* A MultiHole's items are the operands of the operator it prints
    between them (concave grout, the `⧖` marker, or the operator lexeme it
    carries; see hole_operand_precedence), so each is parenthesized like
@@ -1216,11 +1301,19 @@ and parenthesize_any =
         r,
       ),
     )
-  /* Parenthesization for Drv, Mod, Sig, MPat, and Any is not yet defined.
+  /* Parenthesization for Drv, Sig, MPat, and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Mod(_) => any
+  | Mod(m) =>
+    Mod(
+      parenthesize_mod(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        m,
+      ),
+    )
   | Sig(_) => any
   | MPat(_) => any
   | Any(_) => any
@@ -1237,7 +1330,10 @@ let should_add_space = (s1, s2) =>
   | _ when String.is_prefix(s2, ~prefix=":") => false
   | _ when String.is_suffix(s1, ~suffix="::") => true
   | _ when String.is_suffix(s1, ~suffix=":") =>
-    String.is_prefix(s2, ~prefix="$") || String.is_prefix(s2, ~prefix="!")
+    /* After `:`, an operator character would lex into the same token (`:+`);
+       `$` also needs the gap. */
+    String.is_prefix(s2, ~prefix="$")
+    || Token.begins_with_potential_operator(s2)
   | _ when String.is_suffix(s1, ~suffix=" ") => false
   | _ when String.is_prefix(s2, ~prefix=" ") => false
   | _ when String.is_suffix(s1, ~suffix="\n") => false
@@ -1283,6 +1379,8 @@ let should_add_space = (s1, s2) =>
           || Token.is_var(s1)
           || Token.is_ctr(s1)
           || String.is_suffix(s1, ~suffix=")")
+          /* a module or signature literal projected: `{ let x = 1 }.x` */
+          || String.is_suffix(s1, ~suffix="}")
         ) =>
     false
   | _ => true
@@ -2716,8 +2814,25 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
                ]
                @ e,
              );
+           /* An evaluated binding (dynamics only) displays as the item it
+              came from: `module X = e` for a module name, as `let X = e`
+              would bind a constructor pattern, else `let x = e`. */
+           | ModVal(x, e) when Token.is_ctr(x) =>
+             let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+             let+ e = go(e);
+             wrap_item(
+               item,
+               [
+                 mk_form(
+                   ~sort=Sort.Mod,
+                   ModuleMod,
+                   item |> Mod.rep_id,
+                   [mp_seg],
+                 ),
+               ]
+               @ e,
+             );
            | ModVal(x, e) =>
-             /* An evaluated binding (dynamics only) displays as `let x = e`. */
              let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
              and+ e = go(e);
              wrap_item(
@@ -3118,6 +3233,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, seg);
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
+  | TypeMember(v) =>
+    wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, v))
   | Atom(a) =>
     wrap(
       typ,
@@ -3307,13 +3424,13 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ),
       );
     };
-  | Sig([]) =>
+  | Sig(s) when List.is_empty(Sig.items(s)) =>
     /* Empty sig: {} */
     wrap(
       typ,
       text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_module),
     )
-  | Sig(items) =>
+  | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
     let ids =
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
@@ -3321,7 +3438,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let ids = List.tl_exn(ids);
     let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
+      Sig.items(s)
       |> List.map(~f=(item: Sig.t) =>
            switch (item.term) {
            | SigLet(p) =>
@@ -3478,8 +3595,15 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
     );
+  /* As in the Module case of exp_to_pretty. */
+  | ModVal(x, e) when Token.is_ctr(x) =>
+    let mp_seg = mpat_to_seg(~settings, MPat.fresh(Var(x)));
+    let+ e = exp_to_pretty(~settings, e);
+    wrap_item(
+      item,
+      [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
+    );
   | ModVal(x, e) =>
-    /* An evaluated binding (dynamics only) displays as `let x = e`. */
     let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
     and+ e = exp_to_pretty(~settings, e);
     wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);

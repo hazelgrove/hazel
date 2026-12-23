@@ -66,7 +66,12 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
       dot_labels,
     )
   | InfoTyp({
-      expects: TypExpectation.LabelProjectionExpected(Some(labels)),
+      expects:
+        TypExpectation.LabelProjectionExpected(Some(labels)) |
+        TypExpectation.ModuleMemberExpected(
+          _,
+          { listed: labels, unnameable: [], _ },
+        ),
       _,
     })
       when !List.is_empty(labels) =>
@@ -79,17 +84,20 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
           },
       labels,
     )
+  /* An abstract member reached through a signature alias is not offered:
+     nothing names it there. */
   | InfoTyp({
       expects:
-        TypExpectation.ModuleMemberExpected({ members, unnameable, _ }),
+        TypExpectation.ModuleMemberExpected(_, { listed, unnameable, _ }),
       _,
     })
       when
-        List.exists(members, ~f=m =>
-          !List.mem(unnameable, m, ~equal=String.equal)
+        List.exists(
+          ~f=l => !List.mem(unnameable, l, ~equal=String.equal),
+          listed,
         ) =>
-    members
-    |> List.filter(~f=m => !List.mem(unnameable, m, ~equal=String.equal))
+    listed
+    |> List.filter(~f=l => !List.mem(unnameable, l, ~equal=String.equal))
     |> List.map(~f=label =>
          TyDiSuggestion.{
            content: label,

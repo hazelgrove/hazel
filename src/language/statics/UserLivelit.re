@@ -196,16 +196,25 @@ let rec pair_value_ty = (t: Typ.t): option(Typ.t) =>
    definition. */
 let realized_livelit_sig =
     (~ctx: Ctx.t, ~types: list((string, Typ.t))): option(Typ.t) =>
-  switch (Ctx.lookup_alias(ctx, TyVar.of_written("Livelit"))) {
+  /* Builtins are named by the builtin site: find it by its written name */
+  switch (
+    Option.bind(
+      Typ.lookup_written(ctx, TyVar.of_written("Livelit")),
+      ~f=Ctx.lookup_alias(ctx),
+    )
+  ) {
   | Some(ty) =>
     switch (Typ.term_of(ty)) {
-    | Sig(items) =>
+    | Sig(s) =>
+      let items = Sig.items(s);
+      /* The signature is closed: a member names Model, Action and
+         Expansion by their TypeMember leaves. */
       let realize = (t: Typ.t): Typ.t =>
-        List.fold_left(required_types, ~init=t, ~f=(t, name) =>
-          switch (List.Assoc.find(types, ~equal=String.equal, name)) {
-          | Some(d) => Typ.subst(d, IdTagged.FreshGrammar.TPat.var(name), t)
-          | None => t
-          }
+        Typ.resolve_type_members(
+          List.filter(types, ~f=((name, _)) =>
+            List.mem(required_types, name, ~equal=String.equal)
+          ),
+          t,
         );
       let members =
         Sig.members(items)
@@ -220,15 +229,58 @@ let realized_livelit_sig =
              | _ => mem
              }
            );
+      /* Every member stands alone now, so the items are closed as they are. */
       Some(
-        IdTagged.FreshGrammar.Typ.sig_(
-          List.map(members, ~f=Sig.item_of_member),
+        Typ.temp(
+          Sig(
+            Closed(
+              ClosedSig.of_items(List.map(members, ~f=Sig.item_of_member)),
+            ),
+          ),
         ),
       );
     | _ => None
     }
   | None => None
   };
+
+/* A module's type members as written, read in order as statics reads a
+   module's `type` items (Statics' alias_binding): each binds its name, by
+   its site, for the items after it. Each definition comes out with the
+   module's own earlier members expanded, so it means the same where the
+   module is used. */
+let module_type_members =
+    (~ctx: Ctx.t, items: list(TermBase.Mod.t)): list((string, Typ.t)) => {
+  let (ctx_end, members) =
+    List.fold_left(
+      items, ~init=(ctx, []), ~f=((ctx, acc), item: TermBase.Mod.t) =>
+      switch (item.term) {
+      | ModType({ term: Var(name), _ } as tp, ty)
+          when !Ctx.is_base_typ(name) =>
+        let (ctx_self, name, bound) =
+          Typ.bind_tvar(ctx, ~name, tp, Abstract);
+        let ty_def =
+          Typ.alias_def(ctx, bound, Typ.resolve_vars(ctx_self, ty))
+          |> Typ.unbound_to_unknown(ctx);
+        (
+          Typ.bind_named(ctx, ~name, bound, Singleton(ty_def)),
+          [(name, ty_def), ...acc],
+        );
+      | _ => (ctx, acc)
+      }
+    );
+  let local = List.map(members, ~f=fst);
+  List.rev_map(members, ~f=((name, ty)) =>
+    (
+      TyVar.written(name),
+      Typ.normalize(
+        ~expand=n => List.mem(local, n, ~equal=TyVar.equal),
+        ctx_end,
+        ty,
+      ),
+    )
+  );
+};
 
 /* The definition is the trailing module, looking through helper bindings:
    `let helper = ... in {...}`. A helper type alias is brought into scope on
@@ -293,19 +345,8 @@ let rec detect =
        supplied so VALUE members carry their synthesized types too: without
        it they come out Unknown, and checking them against the Livelit
        signature would pass vacuously. */
-    let sig_members =
-      switch (ModuleHelpers.module_sig_type(~ctx, items, m).term) {
-      | Sig(sig_items) => Sig.members(sig_items)
-      | _ => []
-      };
-    let types =
-      sig_members
-      |> List.filter_map(~f=(mem: Sig.member) =>
-           switch (mem) {
-           | TypeManifest(n, ty) => Some((n, ty))
-           | _ => None
-           }
-         );
+    let _ = m;
+    let types = module_type_members(~ctx, items);
     switch (
       missing(required_members, members),
       missing(required_types, types),
@@ -364,11 +405,18 @@ let livelit_ana_ty =
              |> Typ.temp
            : sig_
        )
-    /* typfun A -> { ... } is analyzed against forall A. <signature>. */
+    /* typfun A -> { ... } is analyzed against forall A. <signature>, whose
+       body refers to its binder by number (Typ.close_over), as every
+       polymorphic type statics holds does. */
     |> Option.map(~f=sig_ =>
          switch (tparam) {
          | Some(a) =>
-           (Poly(IdTagged.FreshGrammar.TPat.var(a), sig_): Typ.term)
+           (
+             Poly(
+               IdTagged.FreshGrammar.TPat.var(a),
+               Typ.close_over(TyVar.of_written(a), sig_),
+             ): Typ.term
+           )
            |> Typ.temp
          | None => sig_
          }

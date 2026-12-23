@@ -179,6 +179,11 @@ let remembered_is_direct =
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
       ),
       ((a, b)) => {
+        /* Closed, as a type reaching a runtime check always is: an open
+           signature is written syntax only. */
+        let ctx = Builtins.ctx_init(None);
+        let closed = ty => Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+        let (a, b) = (closed(a), closed(b));
         /* consistent_by_hash's question, asked with no memo */
         let direct = (x, y) =>
           switch (Typ.unroll(y)) {

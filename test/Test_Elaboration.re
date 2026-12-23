@@ -3,10 +3,9 @@ open Language;
 
 /*Create a testable type for dhexp which requires
   an equal function (dhexp_eq) and a print function (dhexp_print) */
-let dhexp_typ =
-  testable(
-    Fmt.using(Exp.show, Fmt.string),
-    // This is syntactic with ignore_wrappers=true
+let dhexp_typ = {
+  // This is syntactic with ignore_wrappers=true
+  let equal =
     Equality.(
       equality({
         ...syntactic_settings,
@@ -15,8 +14,13 @@ let dhexp_typ =
         ignore_unknown_provenance: true,
       })
     ).
-      exp,
+      exp;
+  /* Expectations are written in plain names, and statics names each type
+     binding by its site, so elaborations are compared as written. */
+  testable(Fmt.using(Exp.show, Fmt.string), (a, b) =>
+    equal(TyVar_Util.exp_as_written(a), TyVar_Util.exp_as_written(b))
   );
+};
 
 let dhexp_of_uexp = u => {
   let (_, elab) =
@@ -872,11 +876,55 @@ in 1|},
         dhexp_of_uexp(parse_exp({|{ let x = 1; let y = true }|})),
       )
     ),
-    test_case("Module type items are dropped by elaboration", `Quick, () =>
+    test_case("Module type items are retained by elaboration", `Quick, () =>
       alco_check(
         {|{ type T = Int; let x = 1 }|},
-        Exp.(module_([Mod.mod_let(Pat.var("x"), int(1))])),
+        Exp.(
+          module_([
+            Mod.mod_type(TPat.var("T"), Typ.int()),
+            Mod.mod_let(Pat.var("x"), int(1)),
+          ])
+        ),
         dhexp_of_uexp(parse_exp({|{ type T = Int; let x = 1 }|})),
+      )
+    ),
+    /* Built by hand: the parser does not put a pattern or a type inside a
+       hole. */
+    test_case("A hole item keeps only its expression children", `Quick, () =>
+      alco_check(
+        "a hole item with a pattern child",
+        Exp.(
+          module_([Mod.mod_let(Pat.var("x"), int(1)), Mod.empty_hole()])
+        ),
+        dhexp_of_uexp(
+          Exp.(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.multi_hole([Grammar.Pat(Pat.var("y"))]),
+            ])
+          ),
+        ),
+      )
+    ),
+    test_case("A hole pattern keeps only its pattern children", `Quick, () =>
+      Alcotest.(check(bool))(
+        "a hole pattern with a type child is an empty hole",
+        true,
+        switch (
+          dhexp_of_uexp(
+            Exp.(
+              let_(
+                Pat.multi_hole([Grammar.Typ(Typ.int())]),
+                int(2),
+                int(1),
+              )
+            ),
+          ).
+            term
+        ) {
+        | Let({ term: EmptyHole, _ }, _, _) => true
+        | _ => false
+        },
       )
     ),
     test_case("Module in let binding elaborates in place", `Quick, () =>
@@ -899,7 +947,15 @@ in 1|},
           let_(
             Pat.asc(
               Pat.var("m"),
-              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int()))]),
+              Language.Typ.temp(
+                Sig(
+                  Closed(
+                    Language.ClosedSig.of_items([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+              ),
             ),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
             var("m"),

@@ -119,6 +119,9 @@ type family =
   | TypeAlias
   | ModBody
   | ModLet
+  /* SigTypeAbstract precedes ModType: `type` typed in a signature expands to
+     the bare form (Form.Expansion takes the first family that matches); `=`
+     then upgrades it (Insert.upgrade_bare_sig_type). */
   | SigTypeAbstract
   | ModType
   | ModuleExp

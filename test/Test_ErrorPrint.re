@@ -187,6 +187,12 @@ let tests = [
           "Expecting type Bool but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
         )
       ),
+      test_case("a tagged path root is printed with its dot tight", `Quick, () =>
+        reports(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+          "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
+        )
+      ),
       test_case(
         "a type in a message that expects no particular type is tagged too",
         `Quick,
@@ -278,6 +284,34 @@ let tests = [
       ),
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint.Modules",
+    [
+      /* A member that doesn't fit is reported beside the missing ones,
+         which come first (2493/F17). An extra member is no error at a
+         coercion site (modules II part 2): the mismatch is reported alone. */
+      test_case(
+        "a mismatched member is reported without the extra one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+          "Expecting type { let x:Bool } but got inconsistent type",
+        )
+      ),
+      test_case(
+        "a mismatched member is reported beside a missing one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
+          "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
+        )
+      ),
+      test_case("missing members are reported, extra ones sealed", `Quick, () =>
+        check_has(
+          "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+          "Module is missing members required by its signature: y",
+        )
       ),
     ],
   ),

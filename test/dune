@@ -74,6 +74,14 @@
     %{dep:haz3ltest.bc.js}
     (run bash %{dep:run_node.sh} -q)))))
 
+; Exercise the actual CLI, including source spans and process exit status.
+
+(rule
+ (alias runtest)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js)
+ (action
+  (run python3 %{dep:cli/test_modules_diagnostics.py} -v)))
+
 ; Named arguments, so that run_node.sh runs it in one process. --verbose prints
 ; every count, also when all are within budget.
 
