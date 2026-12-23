@@ -355,6 +355,7 @@ module FreshGrammar: {
     let prod:
       (~ann: IdTag.t=?, list(Grammar.typ_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);
+    let type_member: (~ann: IdTag.t=?, string) => Grammar.typ_t(IdTag.t);
     let sig_:
       (~ann: IdTag.t=?, list(Grammar.sig_t(IdTag.t))) =>
       Grammar.typ_t(IdTag.t);

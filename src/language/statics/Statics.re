@@ -1957,7 +1957,7 @@ and uexp_to_info_map =
               }
             | None => None
             }
-          | Dot(e, {term: Label(label), _}) =>
+          | Dot(e, { term: Label(label), _ }) =>
             path_of(e)
             |> Option.map(~f=path =>
                  ProdProjection(path, Label(label) |> Typ.temp) |> Typ.temp
@@ -3156,7 +3156,7 @@ and uexp_to_info_map =
           ~f=
             ((acc, i), item: Mod.t) =>
               switch (item.term) {
-              | ModType({term: Var(name), _}, _) => (
+              | ModType({ term: Var(name), _ }, _) => (
                   [
                     /* members bind as written: their names are their labels */
                     (TyVar.written(name), i),
