@@ -2994,8 +2994,9 @@ and uexp_to_info_map =
                entry,
              ) =>
       default_case()
-    /* The value may be the tuple or its entry's value. Only it tells, so a
-       cast decides as the program runs (Ascriptions). */
+    /* Only the value tells whether it is the one-entry tuple or that entry's
+       value, so a cast decides as the program runs
+       (Ascriptions.is_value_of_field). */
     | MayBeTuple => cast_unknown(default_case())
     /* A branch whose type is not known may be the tuple, though another is
        known to be the entry's value: each is lifted by itself. */
