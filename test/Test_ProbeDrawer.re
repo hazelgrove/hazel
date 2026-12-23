@@ -259,13 +259,23 @@ let tests = (
         check(int, "Many: the tallest", 6, rows(Many));
       },
     ),
-    test_case("a drawer never takes more rows than its cap", `Quick, () =>
-      check(
-        int,
-        "rows",
-        ProbeProj.DrawerHeight.max_rows,
-        drawer_rows(probe([table(40)]), model_of("table")),
-      )
+    test_case(
+      "a drawer never takes more rows than its cap, default or dragged",
+      `Quick,
+      () => {
+        let info = probe([table(40)]);
+        let model = model_of("table");
+        check(
+          int,
+          "default cap",
+          ProbeProj.DrawerHeight.cap(read(model)),
+          drawer_rows(info, model),
+        );
+        let dragged = model |> update(info, SetDrawerRows(25, None));
+        check(int, "dragged taller", 25, drawer_rows(info, dragged));
+        let shrunk = model |> update(info, SetDrawerRows(8, None));
+        check(int, "dragged shorter", 8, drawer_rows(info, shrunk));
+      },
     ),
     test_case(
       "the table's trigger opens the drawer; the card's doesn't",

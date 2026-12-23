@@ -129,6 +129,8 @@ let inline_rows_cap: int;
 /* Whether rich content this many rows tall lives in the drawer instead. */
 let in_drawer: (RichProbe.packed_renderer, int) => bool;
 module DrawerHeight: {
+  /* The drawer's height cap in rows: the dragged height, or the default. */
+  let cap: probe_model => int;
   /* A sample's width in the drawer: the probe's, or for a sample after the
      first, its own if it was resized. */
   let sample_width:
