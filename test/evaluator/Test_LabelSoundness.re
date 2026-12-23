@@ -59,31 +59,37 @@ let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   };
 
 /* Whether a result shows a cast that failed, a label that is a hole, or a
-   match that waits for the order or the labels of its tuple's entries */
+   match that waits for the order or the labels of its tuple's entries. The
+   casts in a function have not run. */
 let shows_why = (d: Exp.t): bool => {
   let found = ref(false);
   let _: Exp.t =
     Exp.map_term(
       ~f_exp=
-        (continue, e) => {
+        (continue, e) =>
           switch (Exp.term_of(e)) {
-          | Asc(_) => found := true
-          | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
-            found := true
-          | Match(scrut, rules) =>
-            let waits = ((p, _)) =>
-              switch (PatternMatch.matches(Id.Map.empty, p, scrut).matches) {
-              | IndetMatch => true
-              | Matches(_)
-              | DoesNotMatch => false
+          | Fun(_)
+          | TypFun(_) => e
+          | term =>
+            switch (term) {
+            | Asc(_) => found := true
+            | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) =>
+              found := true
+            | Match(scrut, rules) =>
+              let waits = ((p, _)) =>
+                switch (PatternMatch.matches(Id.Map.empty, p, scrut).matches) {
+                | IndetMatch => true
+                | Matches(_)
+                | DoesNotMatch => false
+                };
+              if (List.exists(rules, ~f=waits)) {
+                found := true;
               };
-            if (List.exists(rules, ~f=waits)) {
-              found := true;
+            /* only these are looked for */
+            | _ => ()
             };
-          | _ => ()
-          };
-          continue(e);
-        },
+            continue(e);
+          },
       d,
     );
   found^;
@@ -746,6 +752,39 @@ let raw_lift: Gen.t(string) = {
 };
 let lift = Gen.map(with_unknowns, raw_lift);
 
+/* A function that is the only entry of a labeled tuple, put where the tuple is
+   expected. The tuple's type may be recursive: no value is put into it then, as
+   there would be no end to it. */
+let raw_function_lift: Gen.t(string) = {
+  let* (alias, ty, fun_ty, arg) =
+    pick([
+      ("", "(a=(Int -> Int))", "Int -> Int", "2"),
+      ("type R = (a=(R -> Int)) in ", "R", "R -> Int", "x"),
+      (
+        "type R = (a=((R, Int) -> Int)) in ",
+        "R",
+        "(R, Int) -> Int",
+        "(x, 2)",
+      ),
+    ]);
+  let* f = pick(["fun y -> 1", "(fun (y, z) -> z)(_, 1)"]);
+  let* body =
+    pick([
+      "x.a(" ++ arg ++ ")",
+      "case x | (a=g) => g(" ++ arg ++ ") | _ => 0 end",
+      "case x | (a=g) => 1 | _ => 0 end",
+    ]);
+  let* program =
+    pick([
+      Printf.sprintf("let x = (f : %s) in %s", ty, body),
+      Printf.sprintf("let x : %s = f in %s", ty, body),
+      Printf.sprintf("(fun (x : %s) -> %s)(f)", ty, body),
+    ]);
+  Gen.return(
+    Printf.sprintf("%slet f : {%s} = %s in %s", alias, fun_ty, f, program),
+  );
+};
+
 /* Two tuples of the same values' types that differ in what is written for a
    label, one of them a variable, as the branches of an if, and a use that
    tells labels apart */
@@ -959,6 +998,23 @@ let tests = (
       precision,
     ),
     law(
+      "A function put where a labeled tuple is expected gives the same with types unknown",
+      ~count=120,
+      ~enough=20,
+      ~print=Fn.id,
+      raw_function_lift,
+      raw =>
+      precision(raw)
+    ),
+    law(
+      "And a value of its type, or a reason",
+      ~count=120,
+      ~enough=20,
+      ~print=Fn.id,
+      Gen.map(with_unknowns, raw_function_lift),
+      soundness,
+    ),
+    law(
       "An arm marked Redundant never runs",
       ~count=200,
       ~enough=20,
@@ -1084,6 +1140,17 @@ let tests = (
     holds("Also where an alias of ? is what takes none", () =>
       soundness(
         "type A = ? in let x : (?, Int) = (a=1, 2) in let y = if true then x else ((1, 2) : (A, Int)) in ((a=true) ... y).a",
+      )
+    ),
+    /* 2782/F109: these were stuck and did not say why */
+    holds("No function is put into a tuple of a recursive type", () =>
+      soundness(
+        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in (f : R).a(f)",
+      )
+    ),
+    holds("Nor for a match", () =>
+      soundness(
+        "type R = (a=(R -> Int)) in let f : ? = (fun (r : R) -> 1) in let x = (f : R) in case x | (a=g) => g(x) end",
       )
     ),
     /* 2782/F87: these gave p by its place, or 0 */

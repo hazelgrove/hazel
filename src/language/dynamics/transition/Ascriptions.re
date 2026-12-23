@@ -188,8 +188,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
         |> DHExp.fresh,
       )
-    | (Closure(ce, d), t) =>
-      transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
+    /* At the type as written too: unrolled, the function would be put into a
+       tuple here, inside the closure, where nothing finds the tuple. */
+    | (Closure(ce, d), _) =>
+      transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
