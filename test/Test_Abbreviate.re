@@ -740,7 +740,7 @@ let float_tests = [
       [
         (4.0, 12, "4.0"),
         (4.0, 3, "4.0"),
-        (4.0, 2, "4…"),
+        (4.0, 2, "…"),
         (4.0, 1, "…"),
         (0.0000172, 12, "0.0000172"),
         (0.0000172, 8, "0.00001…"),
@@ -750,7 +750,7 @@ let float_tests = [
         (0.1 +. 0.2, 8, "0.30000…"),
         ((-1.0) /. 3.0, 6, "-0.33…"),
         (1e20, 23, "100000000000000000000.0"),
-        (1e20, 8, "1000000…"),
+        (1e20, 8, "1e20"),
         (Float.infinity, 12, result_text(Float.infinity)),
         (Float.neg_infinity, 12, result_text(Float.neg_infinity)),
         (Float.nan, 12, result_text(Float.nan)),
@@ -787,21 +787,6 @@ let float_tests = [
   float_law("with room, a float shows as in the result", f =>
     String.equal(shown_at(400, f), result_text(f))
   ),
-  float_law("dragging a float to a width shows that many columns of it", f => {
-    let exp = IdTagged.FreshGrammar.Exp.float(f);
-    let whole = result_text(f);
-    let full = String.length(whole);
-    List.for_all([1, 2, 5, 12, full - 1, full, full + 9], ~f=width =>
-      width < 1
-      || {
-        let budget = ProbeUtil.budget_for_width(utility, ~width, exp);
-        String.equal(
-          shown_at(budget, f),
-          width >= full ? whole : String.prefix(whole, width - 1) ++ ellipsis,
-        );
-      }
-    );
-  }),
   test_case(
     "stepping wider reaches the whole float, narrower one …",
     `Quick,
@@ -867,6 +852,245 @@ let red_tokens = (seg: Segment.t): list(string) =>
 
 let red_at = (budget: int, exp: Exp.t): list(string) =>
   fst(ProbeUtil.abbreviated_seg_of(utility, budget, exp)) |> red_tokens;
+
+/* ===== The size of a cut number ===== */
+
+/* Of every kind: small, large, negative, powers of ten and their neighbours. */
+let gen_number: QCheck.Gen.t(Atom.t) = {
+  open QCheck.Gen;
+  let digits = string_size(~gen=char_range('0', '9'), int_range(1, 25));
+  let power = map(n => "1" ++ String.make(n, '0'), int_range(0, 25));
+  let near = (text, by) => Util.Bigint.(of_string(text) + of_int(by));
+  let natural = map2(near, oneof([digits, power]), int_range(0, 2));
+  let small_int =
+    oneof([int_range(-99, 99), int_range(-1000000000, 1000000000)]);
+  let decimal =
+    map3(
+      (m, e, by) => Float.of_string(Printf.sprintf("%de%d", m, e)) *. by,
+      oneof([int_range(-9, 9), small_int]),
+      int_range(-30, 25),
+      oneof_list([1.0, 1.0 -. 1e-15, 1.0 +. 1e-15]),
+    );
+  oneof([
+    map(n => Atom.Nat(n), natural),
+    map(n => Atom.Int(n), natural),
+    map(n => Atom.Int(Util.Bigint.neg(n)), natural),
+    map(n => Atom.SInt(n), small_int),
+    map(f => Atom.Float(f), decimal),
+  ]);
+};
+
+let show_number = (number: Atom.t, width: int): string =>
+  utility.seg_to_string(
+    fst(
+      ProbeUtil.abbreviated_seg_of(
+        utility,
+        width,
+        IdTagged.fresh(Atom(number): Exp.term),
+      ),
+    ),
+  );
+
+let columns = Util.Unicode.Width.columns_of_string;
+let is_digit = Char.is_digit;
+
+/* The digits of a decimal from its first that is not zero, and the power of
+   ten of that one: None for zero. Read off the text, `…` being no digit. */
+let size_of = (text: string): option((string, int)) => {
+  let (mantissa, power) =
+    switch (String.lsplit2(text, ~on='e')) {
+    | Some((mantissa, power)) => (mantissa, int_of_string(power))
+    | None => (text, 0)
+    };
+  let (whole, fraction) =
+    String.lsplit2(mantissa, ~on='.')
+    |> Option.value(~default=(mantissa, ""));
+  let whole = String.filter(whole, ~f=is_digit);
+  let digits = whole ++ String.filter(fraction, ~f=is_digit);
+  String.lfindi(digits, ~f=(_, c) => !Char.equal(c, '0'))
+  |> Option.map(~f=first =>
+       (
+         String.drop_prefix(digits, first),
+         String.length(whole) - 1 - first + power,
+       )
+     );
+};
+
+let number_law = (name, law) =>
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name,
+      ~count=2000,
+      QCheck.make(
+        ~print=
+          ((a, width)) =>
+            Atom.to_literal(a) ++ " at " ++ string_of_int(width),
+        QCheck.Gen.(pair(gen_number, int_range(1, 40))),
+      ),
+      ((number, width)) =>
+      law(number, width, show_number(number, width))
+    ),
+  );
+
+let number_tests = [
+  number_law("a cut number fits its width", (_, width, shown) =>
+    columns(shown) <= width
+  ),
+  number_law(
+    "a cut number shows its sign, its size and its first digits",
+    (number, _, shown) =>
+    String.equal(shown, ellipsis)
+    || {
+      let text = Atom.to_literal(number);
+      Bool.equal(
+        String.is_prefix(shown, ~prefix="-"),
+        String.is_prefix(text, ~prefix="-"),
+      )
+      && (
+        switch (size_of(shown), size_of(text)) {
+        | (Some((digits, size)), Some((all_digits, all_size))) =>
+          size == all_size
+          && (
+            String.is_substring(shown, ~substring=ellipsis)
+              ? String.is_prefix(all_digits, ~prefix=digits)
+              : String.equal(
+                  String.rstrip(digits, ~drop=Char.equal('0')),
+                  String.rstrip(all_digits, ~drop=Char.equal('0')),
+                )
+          )
+        | (None, None) => String.equal(shown, text)
+        | (Some(_), None)
+        | (None, Some(_)) => false
+        }
+      );
+    }
+  ),
+  number_law("a number with room is whole", (number, width, shown) => {
+    let text = Atom.to_literal(number);
+    String.length(text) > width || String.equal(shown, text);
+  }),
+  number_law("more room never shows less of a number", (number, width, shown) =>
+    columns(shown) <= columns(show_number(number, width + 1))
+  ),
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="numbers ten times apart never look alike",
+      ~count=2000,
+      QCheck.make(
+        ~print=
+          ((a, zeros, width)) =>
+            Printf.sprintf(
+              "%s, %d zeros, at %d",
+              Atom.to_literal(a),
+              zeros,
+              width,
+            ),
+        QCheck.Gen.(triple(gen_number, int_range(1, 20), int_range(1, 40))),
+      ),
+      ((number, zeros, width)) => {
+        /* the same digits, so that only the size can tell them apart */
+        let larger =
+          switch (number) {
+          | Float(f) => Atom.Float(f *. 10.0 ** Float.of_int(zeros))
+          | Int(_)
+          | Nat(_)
+          | SInt(_)
+          | Bool(_)
+          | String(_) =>
+            Atom.Int(
+              Util.Bigint.of_string(
+                Atom.to_literal(number) ++ String.make(zeros, '0'),
+              ),
+            )
+          };
+        QCheck.assume(Option.is_some(size_of(Atom.to_literal(number))));
+        let shown = show_number(number, width);
+        String.equal(shown, ellipsis)
+        || !String.equal(shown, show_number(larger, width));
+      },
+    ),
+  ),
+  test_case(
+    "the short forms",
+    `Quick,
+    () => {
+      let int = text => Atom.Int(Util.Bigint.of_string(text));
+      List.iter(
+        [
+          (int("12345678901234567890"), 20, "12345678901234567890"),
+          (int("12345678901234567890"), 13, "1.2345678…e19"),
+          (int("12345678901234567890"), 12, "1.234567…e19"),
+          (int("12345678901234567890"), 7, "1.2…e19"),
+          (int("12345678901234567890"), 6, "1…e19"),
+          (int("12345678901234567890"), 5, "1…e19"),
+          (int("12345678901234567890"), 4, "…"),
+          (int("-12345678901234567890"), 12, "-1.23456…e19"),
+          (int("1000000"), 6, "1e6"),
+          (Nat(Util.Bigint.of_string("999999999")), 8, "9.999…e8"),
+          (SInt(-1234567), 7, "-1.2…e6"),
+          (Float(0.00000000000172), 12, "1.72e-12"),
+          (Float(0.00000000000172), 7, "1…e-12"),
+          /* the point, or a digit that is not zero, only just cut off */
+          (Float(12345.678), 7, "12345.…"),
+          (Float(12345.678), 6, "1.2…e4"),
+          (Float(0.0012345), 6, "0.001…"),
+          (Float(0.0012345), 5, "1…e-3"),
+          (Float(0.1 +. 0.2), 13, "0.3000000000…"),
+          (Float(-0.0), 3, "…"),
+        ],
+        ~f=((number, width, expected)) =>
+        check(
+          string,
+          Atom.to_literal(number) ++ " at " ++ string_of_int(width),
+          expected,
+          show_number(number, width),
+        )
+      );
+    },
+  ),
+  test_case(
+    "a number in a pattern is shortened too",
+    `Quick,
+    () => {
+      let (pat, _) =
+        Abbreviate.abbreviate_pat(
+          ~available=8,
+          IdTagged.FreshGrammar.Pat.float(1e20),
+        );
+      check(
+        string,
+        "1e20",
+        "1e20",
+        utility.seg_to_string(utility.term_to_seg(~inline=true, Pat(pat))),
+      );
+    },
+  ),
+  test_case(
+    "dragging a number shows its short form, then all",
+    `Quick,
+    () => {
+      let number = Atom.Float(12345678901234567890.0);
+      let exp = IdTagged.fresh(Atom(number): Exp.term);
+      List.iter(
+        [
+          (8, "1.23…e19"),
+          (12, "1.234567…e19"),
+          (30, "12345678901234567000.0"),
+        ],
+        ~f=((width, expected)) =>
+        check(
+          string,
+          expected,
+          expected,
+          show_number(
+            number,
+            ProbeUtil.budget_for_width(utility, ~width, exp),
+          ),
+        )
+      );
+    },
+  ),
+];
 
 let colour_tests = [
   test_case(
@@ -951,7 +1175,8 @@ let colour_tests = [
 
 let tests = (
   "Abbreviate",
-  colour_tests
+  number_tests
+  @ colour_tests
   @ float_tests
   @ structural_tests
   @ monotonicity_tests

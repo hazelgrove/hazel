@@ -390,6 +390,65 @@ let abbreviate_string_token = (~min_len: int, s: string): string => {
 let abbreviate_str = (min_len: int, s: string): string =>
   abbreviate_string_token(~min_len, s);
 
+/* The text of a number, cut to `width` columns. Digits are cut off its end
+   (`0.333…`) unless that hides its size: when no point is left, so that any
+   number of digits could follow, or nothing but zeros. Then it is a mantissa
+   and a power of ten (`1.234…e19`), with an ellipsis if digits are missing,
+   and with no room for that a bare ellipsis. */
+let shorten_number = (~width: int, text: string): string => {
+  let is_nonzero = c => Char.between(c, ~low='1', ~high='9');
+  let cut = String.prefix(text, width - ellipsis_cost);
+  if (String.length(text) <= width) {
+    text;
+  } else if (String.contains(cut, '.') && String.exists(cut, ~f=is_nonzero)) {
+    cut ++ flat_ellipses;
+  } else {
+    let (sign, unsigned) =
+      switch (String.chop_prefix(text, ~prefix="-")) {
+      | Some(unsigned) => ("-", unsigned)
+      | None => ("", text)
+      };
+    let (whole, fraction) =
+      String.lsplit2(unsigned, ~on='.')
+      |> Option.value(~default=(unsigned, ""));
+    let digits = whole ++ fraction;
+    switch (String.lfindi(digits, ~f=(_, c) => is_nonzero(c))) {
+    /* zero, an infinity or nan */
+    | None => flat_ellipses
+    | Some(first) =>
+      let digits =
+        String.drop_prefix(digits, first)
+        |> String.rstrip(~drop=Char.equal('0'));
+      let power = "e" ++ string_of_int(String.length(whole) - 1 - first);
+      let mantissa = n =>
+        sign
+        ++ String.prefix(digits, 1)
+        ++ (n > 1 ? "." ++ String.sub(digits, ~pos=1, ~len=n - 1) : "");
+      let count = String.length(digits);
+      let exact = mantissa(count) ++ power;
+      if (String.length(exact) <= width) {
+        exact;
+      } else {
+        let columns = n =>
+          String.length(mantissa(n)) + ellipsis_cost + String.length(power);
+        List.range(~stride=-1, count - 1, 0)
+        |> List.find(~f=n => columns(n) <= width)
+        |> Option.value_map(~default=flat_ellipses, ~f=n =>
+             mantissa(n) ++ flat_ellipses ++ power
+           );
+      };
+    };
+  };
+};
+
+/* What stands for the number in the space available, or None if it fits. */
+let abbreviate_number = (number: Atom.t): option(string) => {
+  let text = Atom.to_literal(number);
+  let shown = shorten_number(~width=available^, text);
+  available := available^ - Unicode.Width.columns_of_string(shown);
+  String.equal(shown, text) ? None : Some(shown);
+};
+
 /* A type variable keeps its identity unless its name is shortened. */
 let abbreviate_tyvar = (min_len: int, x: TyVar.t): TyVar.t => {
   let written = TyVar.written(x);
@@ -561,11 +620,11 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         Deferral(pos);
       | Undefined => wrap_or(Undefined, "undefined")
       | Atom(Bool(b)) => wrap_or(Atom(Bool(b)), string_of_bool(b))
-      | Atom(Int(n) | Nat(n)) =>
-        //TODO: smarter number summarization?
-        wrap_or(Atom(Int(n)), Bigint.to_string(n))
-      | Atom(SInt(n)) => wrap_or(Atom(SInt(n)), string_of_int(n))
-      | Atom(Float(_) as a) => wrap_or(Atom(a), Atom.to_literal(a))
+      | Atom((Int(_) | Nat(_) | SInt(_) | Float(_)) as number) =>
+        switch (abbreviate_number(number)) {
+        | None => Atom(number)
+        | Some(shown) => Var(shown)
+        }
 
       // composite literal cases
       | ListLit(xs) =>
@@ -1347,10 +1406,11 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
         | `Label(s) => Label(s)
         | `Cut(s) => Var(s)
         }
-      | Atom(Int(n)) => wrap_or(Atom(Int(n)), Bigint.to_string(n))
-      | Atom(Nat(n)) => wrap_or(Atom(Nat(n)), Bigint.to_string(n))
-      | Atom(SInt(n)) => wrap_or(Atom(SInt(n)), string_of_int(n))
-      | Atom(Float(_) as a) => wrap_or(Atom(a), Atom.to_literal(a))
+      | Atom((Int(_) | Nat(_) | SInt(_) | Float(_)) as number) =>
+        switch (abbreviate_number(number)) {
+        | None => Atom(number)
+        | Some(shown) => Var(shown)
+        }
       | Atom(String(s)) =>
         available := available^ - 2; // deduct quotes first for honest budget accounting
         if (available^ <= 0) {
