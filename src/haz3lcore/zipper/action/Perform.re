@@ -391,7 +391,7 @@ let rec go =
        and never replaces the unselected rest of a token. */
     let z =
       Zipper.has_char_selection(z)
-        ? Zipper.normalize_and_destroy_selection(z) : z;
+        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     /* pasted material can complete enclosing tiles (the completion
        trigger) AND carries its source indentation (the region
        trigger re-indents the pasted lines themselves) */

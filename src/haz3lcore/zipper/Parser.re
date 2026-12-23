@@ -36,7 +36,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | _ when Zipper.has_char_selection(z) => true
   | [] => false
   | [first_char, ..._] as chars =>
-    let z = Zipper.destroy_selection(z);
+    let z = Zipper.remove_selection(z);
     let last_char = List.last_exn(chars);
     /* Typed, it would join what is on the other side of a hole too, where that
        is all there is between them. */
@@ -308,10 +308,7 @@ let fast_paste =
         Zipper.rescan_reassemble(
           ~with_parent=true,
           Left,
-          z
-          |> Zipper.replace_selection(Right, segment)
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(Left, ~root),
+          Zipper.insert_segment(~d=Left, z, segment, ~root),
           ~root,
         )
         |> Triggers.apply_refractors(refractors),

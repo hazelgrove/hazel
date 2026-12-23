@@ -93,7 +93,7 @@ let insert_shard_core =
       ~root,
     )
     : t => {
-  let z = destroy_selection(z);
+  let z = destroy_selection(z, ~root);
   if (Token.is_secondary(t)) {
     let z = put_down([Piece.mk_secondary(id, t)], z);
     if (auto_indent && t == Token.linebreak) {
@@ -124,7 +124,7 @@ let insert_shard =
     )
     : t =>
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
-    let z = destroy_selection(z);
+    let z = destroy_selection(z, ~root);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
     Zipper.put_down_target(d, target, z, ~root);
   } else {
@@ -149,7 +149,7 @@ let replace_shard =
     | Some(id) => id
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
-  let+ z = delete(d, z);
+  let+ z = delete(d, z, ~root);
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
 
@@ -201,7 +201,7 @@ let replace_shard_inplace =
     });
   | _ =>
     let id = Zipper.adjacent_monotile_or_new_id(d, z);
-    let+ z = delete(d, z);
+    let+ z = delete(d, z, ~root);
     insert_shard_inplace(~id, t, z, ~root);
   };
 };
@@ -359,7 +359,7 @@ let split =
   let insert_shard = insert_shard(~root);
   let (l, r) = Token.split_nth(t, idx);
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
-  let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
+  let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right, ~root);
   let z =
     /* If both are leading expanders, we want to prevent
      * possible theft of trailing delimiters; see Issue #1907.
@@ -435,7 +435,7 @@ let merge_or_noop = (z: t, ~root): t =>
         None
       };
     /* We remove the left manually, and then replace the right */
-    let z = Zipper.delete(Left, z) |> Option.value_exn;
+    let z = Zipper.delete(Left, z, ~root) |> Option.value_exn;
     let z =
       replace_shard(~id?, Right, Token.append(l, r), z, ~root)
       |> Option.value_exn;
@@ -639,7 +639,7 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         ? z
         /* Whole-piece selection: an Inner caret left over from the destroyed
          * selection would be misread against whatever ends up on the right. */
-        : destroy_selection(z) |> Caret.set(Outer);
+        : destroy_selection(z, ~root) |> Caret.set(Outer);
     let token =
       Token.is_comment_delim(char)
         ? "#" ++ text ++ "#" : char ++ text ++ char;
@@ -690,7 +690,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
     /* Normal path: normalize char selection then delete (if any) */
     let z =
       !List.is_empty(z.selection.content)
-        ? Zipper.normalize_and_destroy_selection(z) : z;
+        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of

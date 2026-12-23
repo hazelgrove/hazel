@@ -12,6 +12,7 @@ let parent: (~sel: list(Base.piece)=?, t) => option(Piece.t);
 let sort: (~root: Sort.t, t) => Sort.t;
 let remold: (t, Sort.t) => t;
 let regrout: (Util.Direction.t, t) => t;
+let remold_ancestors: (~was: t, t, Sort.t) => t;
 let settle: (~was: t, ~root: Sort.t, Util.Direction.t, t) => t;
 let absorb:
   (~since: Segment.since, Ancestor.t, Siblings.t) =>

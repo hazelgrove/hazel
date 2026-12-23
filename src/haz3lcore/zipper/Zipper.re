@@ -215,7 +215,8 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
     });
   };
 
-let destroy_selection: t => t = z =>
+/* Take the selection out, and leave the molds to the caller. */
+let remove_selection: t => t = z =>
   unselect(
     ~since=edited(z),
     {
@@ -223,6 +224,20 @@ let destroy_selection: t => t = z =>
       selection: Selection.empty,
     },
   );
+
+/* Taking a delimiter out can let others come together around the caret: the
+ * `->` of `let 1 typfun a in = t -> a` is the `typfun`'s once the `in` is gone.
+ * What is beside the caret the caller molds, as after any other edit. */
+let destroy_selection = (z: t, ~root): t => {
+  let removed = remove_selection(z);
+  phys_equal(removed.relatives.ancestors, z.relatives.ancestors)
+    ? removed
+    : {
+      ...removed,
+      relatives:
+        Relatives.remold_ancestors(~was=z.relatives, removed.relatives, root),
+    };
+};
 
 /* Inner offsets of a char selection's boundaries, in the frame of the first
  * and last selected pieces; `None` means that side reaches the piece's outer
@@ -529,8 +544,8 @@ let normalize_char_selection = (z: t): t =>
 /* Typing or pasting over a selection: keep the unselected characters of a
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
-let normalize_and_destroy_selection = (z: t): t =>
-  normalize_char_selection(z) |> destroy_selection;
+let normalize_and_destroy_selection = (z: t, ~root): t =>
+  normalize_char_selection(z) |> destroy_selection(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
@@ -822,11 +837,15 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
     );
   };
 
-let insert_segment = (z: t, seg: Segment.t, ~root): t =>
-  z
-  |> replace_selection(Right, seg)
-  |> unselect_since(~since=edited(z))
-  |> remold_regrout(Right, ~root);
+/* `d` is the side of the caret that holes go to. */
+let insert_segment = (~d=Direction.Right, z: t, seg: Segment.t, ~root): t => {
+  let put =
+    z |> replace_selection(Right, seg) |> unselect_since(~since=edited(z));
+  {
+    ...put,
+    relatives: Relatives.settle(~was=z.relatives, ~root, d, put.relatives),
+  };
+};
 
 let adj_pos = (d: Direction.t, z: t): t =>
   switch (d) {
@@ -905,8 +924,8 @@ let put_down = (z: t, ~root): option(t) =>
     }
     : None;
 
-let delete = (d: Direction.t, z: t): option(t) =>
-  z |> select(d) |> Option.map(~f=destroy_selection);
+let delete = (d: Direction.t, z: t, ~root): option(t) =>
+  z |> select(d) |> Option.map(~f=destroy_selection(~root));
 
 let adjacent_monotile_id = (d: Direction.t, z: t): option(Id.t) =>
   switch (Siblings.neighbors(z.relatives.siblings)) {

@@ -95,14 +95,14 @@ let select_line = (z: t): t => {
 
 /* Remove the selected pieces whole. A line selection can end inside a
  * multiline comment; the caret must not keep that inner offset. */
-let destroy_pieces = (z: t): t =>
-  Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer);
+let destroy_pieces = (z: t, ~root): t =>
+  Zipper.destroy_selection(z, ~root) |> Zipper.Caret.set(Outer);
 
 /* Uncomment: extract content from comment pieces, destroy
  * selection, and re-insert the content as code. */
 let uncomment = (z: t, ~root): option(t) => {
   let text = uncommented_text(z.selection.content);
-  Some(insert_text(destroy_pieces(z), text, ~root));
+  Some(insert_text(destroy_pieces(z, ~root), text, ~root));
 };
 
 /* A blank row inside a multiline comment selects nothing; take the
@@ -224,7 +224,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
         ~projector_to_segment=Triggers.projector_to_invoke,
         content,
       );
-    let z = destroy_pieces(z);
+    let z = destroy_pieces(z, ~root);
     let lines = String.split(text, ~on='\n');
     let num_newlines = List.length(lines) - 1;
     let commented =
@@ -239,7 +239,7 @@ let toggle_multi = (z: t, ~root): option(t) => {
      * from each comment, re-insert with newlines between */
     let text = uncommented_text(content);
     let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
-    let z = destroy_pieces(z);
+    let z = destroy_pieces(z, ~root);
     let z = insert_text(z, text, ~root);
     let z = maybe_reassoc(z);
     Some(reselect_lines(z, num_newlines));
