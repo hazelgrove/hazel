@@ -1222,9 +1222,17 @@ let foreign_store_round_trip = () => {
     ForeignStore.find(id),
   );
   let r = "ForeignRef(\"" ++ id ++ "\", 1)";
-  let (_, got) =
-    ref_of("do v <- foreign_get(" ++ r ++ ") in Pure(ForeignRef(\"x\", v))");
-  check(dhexp_typ, "foreign_get reads the store", run("5"), got);
+  /* foreign_get at the top is the ViewCmd one: a view reads the store */
+  let got =
+    switch (
+      Haz3lcore.ViewCmdRunner.run(
+        run("do v <- foreign_get(" ++ r ++ ") in Pure(v)"),
+      )
+    ) {
+    | Ok(v) => v
+    | Error(e) => fail("the view command did not run: " ++ e)
+    };
+  check(dhexp_typ, "a view's foreign_get reads the store", run("5"), got);
   check(
     dhexp_typ,
     "foreign_query reads the store",
