@@ -3026,5 +3026,57 @@ let tests = (
         }
       )
     ),
+    /* 2782/F146: 16 lists in each other took ten seconds */
+    test_case(
+      "Nested list patterns and long cons chains at ? check quickly",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let nested_list =
+          List.fold(
+            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
+            Pat.list_lit([acc])
+          );
+        let nested_cons =
+          List.fold(
+            List.init(22, ~f=_ => ()), ~init=Pat.int(1), ~f=(acc, ()) =>
+            Pat.cons(acc, Pat.list_lit([]))
+          );
+        let long_cons =
+          List.fold(
+            List.init(300, ~f=i => i + 1),
+            ~init=Pat.list_lit([]),
+            ~f=(acc, i) =>
+            Pat.cons(Pat.int(i), acc)
+          );
+        List.iter(
+          [nested_list, nested_cons, long_cons],
+          ~f=pat => {
+            let exp =
+              Exp.(
+                fn(
+                  Pat.asc(Pat.var("x"), Typ.unknown(Internal)),
+                  match(
+                    var("x"),
+                    [(pat, int(0)), (Pat.wild(), int(1))],
+                  ),
+                  None,
+                  None,
+                )
+              );
+            let t0 = Stdlib.Sys.time();
+            let (map, _) = statics(exp);
+            let elapsed = (Stdlib.Sys.time() -. t0) *. 1000.;
+            check(bool, "no errors", false, has_errors(map));
+            check(
+              bool,
+              Printf.sprintf("checked in %.0f ms (< 5000 ms)", elapsed),
+              true,
+              Float.(elapsed < 5000.),
+            );
+          },
+        );
+      },
+    ),
   ],
 );

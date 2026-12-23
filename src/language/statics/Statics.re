@@ -3058,6 +3058,10 @@ and upat_to_info_map =
       ~is_ap_head: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
+      /* Whether a list's elements are analyzed again at what they all say of
+         their type. False for an elaborated pattern (constraint_of_elab), which
+         has the labels that gave: at each depth it would double the work. */
+      ~refine_lists: bool=true,
       upat: Pat.t,
       m: Map.t,
     )
@@ -3166,6 +3170,7 @@ and upat_to_info_map =
         ~ana=ana,
         ~under_ascription=false,
         ~is_ap_head=false,
+        ~refine_lists=refine_lists,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -3180,6 +3185,7 @@ and upat_to_info_map =
       ~is_ap_head,
       ~probe_ids,
       ~warn_unused,
+      ~refine_lists,
       upat,
       m: Map.t,
     );
@@ -3192,13 +3198,18 @@ and upat_to_info_map =
      that only a sibling says need not be the value's. */
   let constraint_of_elab =
       (~refined, ~known, ~ctx, info: Info.pat, elab, m): Coverage.Constraint.t =>
-    switch (info.constraint_) {
-    | Hole(_) => info.constraint_
-    | _ when Typ.fast_equal(refined, known) => info.constraint_
-    /* fits, and may ask for labels */
-    | _ =>
-      let (info, _, _) = go(~ctx, ~ana=known, elab, m);
+    if (!refine_lists) {
       info.constraint_;
+    } else {
+      switch (info.constraint_) {
+      | Hole(_) => info.constraint_
+      | _ when Typ.fast_equal(refined, known) => info.constraint_
+      /* fits, and may ask for labels */
+      | _ =>
+        let (info, _, _) =
+          go(~ctx, ~ana=known, ~refine_lists=false, elab, m);
+        info.constraint_;
+      };
     };
 
   /* This lifts a pattern into a singleton labeled tuple, as
@@ -3217,6 +3228,7 @@ and upat_to_info_map =
         ~ana=inner_ty,
         ~probe_ids,
         ~warn_unused,
+        ~refine_lists,
         original_pattern,
         m,
       );
@@ -3420,10 +3432,15 @@ and upat_to_info_map =
       let mode = MatchedTyp.list_tolerant(ctx, ana);
       let modes = List.init(List.length(ps), ~f=_ => mode);
       /* First pass: analyze each element with the initial mode, so sibling
-         elements can contribute to the refined element type via meet. We
-         discard the intermediate info map and only use the synthesized types
-         to compute the refined mode. */
-      let (_, tys_first, _, _, _, _) =
+         elements can contribute to the refined element type via meet. */
+      let (
+        ctx_first,
+        tys_first,
+        cons_first,
+        m_first,
+        infos_first,
+        elabs_first,
+      ) =
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
@@ -3436,34 +3453,48 @@ and upat_to_info_map =
       /* Second pass: re-analyze each element against the refined element
          type so that pattern-variable bindings in sibling positions (e.g.
          `x` in `[false, x]`) pick up the refined type in their context.
-         See also: the `Let` case above, which performs a similar re-analysis
-         after the def's type is known. */
+         Skip when nothing was refined (or inside constraint_of_elab). */
       let refined_mode =
-        Typ.meet_all(~empty=unknown, ctx, tys_first)
-        |> Option.value(~default=mode);
-      let refined_modes = List.init(List.length(ps), ~f=_ => refined_mode);
-      let (ctx', tys, _, m, infos, ps_elabs) =
-        fold_patterns_with_modes(
-          ~analyze=
-            (~ctx, ~ana, ~duplicate_bindings, p, m) =>
-              go(~ctx, ~ana, ~duplicate_bindings, p, m),
-          ~ctx,
-          ps,
-          refined_modes,
-          m,
-        );
-      let constraints =
-        List.map2_exn(infos, ps_elabs, ~f=(info, elab) =>
-          constraint_of_elab(
-            ~refined=refined_mode,
-            ~known=mode,
-            ~ctx,
-            info,
-            elab,
-            m,
-          )
-        );
-      let ctx = ctx';
+        refine_lists
+          ? Typ.meet_all(~empty=unknown, ctx, tys_first)
+            |> Option.value(~default=mode)
+          : mode;
+      let (ctx, tys, m, infos, ps_elabs, constraints) =
+        if (!refine_lists || Typ.fast_equal(refined_mode, mode)) {
+          (
+            ctx_first,
+            tys_first,
+            m_first,
+            infos_first,
+            elabs_first,
+            cons_first,
+          );
+        } else {
+          let refined_modes =
+            List.init(List.length(ps), ~f=_ => refined_mode);
+          let (ctx', tys, _, m, infos, ps_elabs) =
+            fold_patterns_with_modes(
+              ~analyze=
+                (~ctx, ~ana, ~duplicate_bindings, p, m) =>
+                  go(~ctx, ~ana, ~duplicate_bindings, p, m),
+              ~ctx,
+              ps,
+              refined_modes,
+              m,
+            );
+          let constraints =
+            List.map2_exn(infos, ps_elabs, ~f=(info, elab) =>
+              constraint_of_elab(
+                ~refined=refined_mode,
+                ~known=mode,
+                ~ctx,
+                info,
+                elab,
+                m,
+              )
+            );
+          (ctx', tys, m, infos, ps_elabs, constraints);
+        };
       let probe_targets =
         SubexpProbeTargets.union_all(
           List.map(~f=Info.pat_probe_targets, infos),
@@ -3509,15 +3540,21 @@ and upat_to_info_map =
       let inner_ty = MatchedTyp.list_tolerant(ctx, ana);
       /* First pass: determine the head's synthesized type so we can refine
          the element type used to analyze both the head and tail in pass two. */
-      let (hd_first, _, _) = go(~ctx, ~ana=inner_ty, hd, m);
+      let (hd_first, hd_first_elab, m_first) =
+        go(~ctx, ~ana=inner_ty, hd, m);
       let refined_inner =
-        Typ.meet(ctx, inner_ty, hd_first.ty)
-        |> Option.value(~default=inner_ty);
+        refine_lists
+          ? Typ.meet(ctx, inner_ty, hd_first.ty)
+            |> Option.value(~default=inner_ty)
+          : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
-         pick up the refined type in their context. Mirrors the re-analysis
-         performed for `Let` patterns once the def's type is known. */
-      let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
+         pick up the refined type in their context. Skip when nothing was
+         refined (or inside constraint_of_elab). */
+      let (hd, hd_elab, m) =
+        !refine_lists || Typ.fast_equal(refined_inner, inner_ty)
+          ? (hd_first, hd_first_elab, m_first)
+          : go(~ctx, ~ana=refined_inner, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=refined_tail, tl, m);
       let hd_constraint =
