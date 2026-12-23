@@ -2335,6 +2335,9 @@ and check_revert =
     switch (antecedent) {
     | Error(mark) => fail(mark)
     | Ok((antecedent, obligations)) =>
+      /* An `ih_` fact is a copy of the goal, ids included, and a focus
+       * replaces its target by id. */
+      let antecedent = Exp.replace_all_ids(antecedent);
       check_subgoal(
         ~step,
         ~statics,
@@ -2344,7 +2347,7 @@ and check_revert =
         incoming,
         Some(Exp.fresh(BinOp(Bool(Implies), antecedent, goal))),
         body,
-      )
+      );
     };
   };
 }
