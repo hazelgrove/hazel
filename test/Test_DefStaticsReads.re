@@ -648,6 +648,38 @@ let counts = [
       (0, 0),
     ),
   ),
+  /* a label that statics gives a type is nobody's: the type is the same one
+     when it is made again */
+  edit_case(
+    "a value in a tuple that is extended leaves the tuple's users alone",
+    same_as_fresh(
+      ~analyzed=1,
+      "let a = (x=1) ... (y=2) in let b = a.y in b",
+      "2",
+      "3",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "a value among a tuple's labels and values leaves their users alone",
+    same_as_fresh(
+      ~analyzed=1,
+      "let a = to_lvs((x=1, y=2)) in let b = a in b",
+      "2",
+      "3",
+      (0, 0),
+    ),
+  ),
+  edit_case(
+    "another name for a type leaves the users of one it extends alone",
+    same_as_fresh(
+      ~analyzed=1,
+      "let n = 1 in type T = (x=Int) ... (y=Int) in let a : T = (x=1, y=n) in a",
+      "1",
+      "2",
+      (0, 0),
+    ),
+  ),
   edit_case(
     "a type's users, and theirs, but nobody else",
     same_as_fresh(

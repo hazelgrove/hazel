@@ -1520,41 +1520,18 @@ and uexp_to_info_map =
         MatchedTyp.head(ctx, t2.elab_syn_ty).term,
       ) {
       | (Prod(ts1), Prod(ts2)) =>
-        let extract_entry: Typ.t => (option(string), Typ.t) = t =>
-          switch (Typ.match_tup_label(t)) {
-          | Some((name, t)) => (Some(name), t)
-          | None => (None, t)
-          };
-        let e1_entries = List.map(~f=extract_entry, ts1);
-        let e2_entries = List.map(~f=extract_entry, ts2);
-
-        let ty: Grammar.typ_t(IdTagged.IdTag.t) =
-          IdTagged.FreshGrammar.Typ.(
-            prod(
-              List.map(
-                ~f=
-                  ((lab, d)) =>
-                    switch (lab) {
-                    | Some(l) => tup_label(label(l), d)
-                    | None => d
-                    },
-                LabeledTuple.extension(e1_entries, e2_entries),
-              ),
-            )
-          );
-
         add(
           ~elab_term,
-          ~elab_syn_ty=ty,
+          ~elab_syn_ty=Typ.product_extension(ts1, ts2) |> Typ.temp,
           ~marks=[],
           ~co_ctx,
           ~probe_targets,
           m,
-        );
+        )
       | _ =>
         add(
           ~elab_term,
-          ~elab_syn_ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+          ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
           ~marks=[],
           ~co_ctx,
           ~probe_targets,

@@ -2761,7 +2761,9 @@ let product_extension = (tys1: list(t), tys2: list(t)): term => {
     )
     |> List.map(~f=((l, ty)) =>
          switch (l) {
-         | Some(l) => TupLabel(fresh(Label(l)), ty) |> temp
+         /* No label of the program: an id minted here would make it another
+            type each time (TypVersion). */
+         | Some(l) => TupLabel(temp(Label(l)), ty) |> temp
          | None => ty
          }
        );
