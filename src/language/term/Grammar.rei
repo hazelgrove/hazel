@@ -106,6 +106,10 @@ and typ_term('a) =
   | ProdProjection(typ_t('a), typ_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(signature('a))
+  /* Inside a closed signature, the type member of that name declared by the
+     nearest enclosing signature item before this one. Only closing makes
+     it; it is not written, and prints as its name. */
+  | TypeMember(string)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (Typ.close). */
@@ -617,6 +621,8 @@ module Factory:
       let prod:
         (~ann: DefaultAnnotation.t=?, list(typ_t(DefaultAnnotation.t))) =>
         typ_t(DefaultAnnotation.t);
+      let type_member:
+        (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
       let sig_:
         (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
         typ_t(DefaultAnnotation.t);
@@ -948,6 +954,7 @@ module UnitGrammar: {
     let arrow: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
     let sum: (~ann: unit=?, ConstructorMap.t(typ_t(unit))) => typ_t(unit);
     let prod: (~ann: unit=?, list(typ_t(unit))) => typ_t(unit);
+    let type_member: (~ann: unit=?, string) => typ_t(unit);
     let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
       (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);

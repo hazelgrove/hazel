@@ -2612,10 +2612,12 @@ let test_nested_member_keeps_outer_meaning =
     fun
     | ExpectationMismatch({
         ana: { term: Atom(Int), _ },
-        syn: {
-          term: ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
-          _,
-        },
+        syn:
+          {
+            term:
+              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
+            _,
+          },
         _,
       }) =>
       String.equal(Language.TyVar.written(m), "m")
@@ -3572,7 +3574,7 @@ let test_member_through_path_synthesizes_path =
         exp_infos_at(
           {|module M = { type T = Bool; let x : T = true } in M.x|},
           fun
-          | InfoExp({user_term: {term: Dot(_), _}, _}) => true
+          | InfoExp({ user_term: { term: Dot(_), _ }, _ }) => true
           | _ => false,
         );
       List.iter(
@@ -3597,7 +3599,8 @@ let test_member_through_path_mismatch_names_path =
     | ExpectationMismatch({
         syn:
           {
-            term: ProdProjection({term: Var(m), _}, {term: Label("T"), _}),
+            term:
+              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
             _,
           },
         _,

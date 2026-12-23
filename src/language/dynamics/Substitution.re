@@ -356,8 +356,7 @@ and projects =
   | Parens(ty) => projects(ty, l)
   | Prod(tys) => Option.is_some(Typ.project_type(tys, l)) ? `Has : `Lacks
   | Sig(s) =>
-    Option.is_some(Sig.find_type_def(Typ.sig_members(s), l))
-      ? `Has : `Lacks
+    Option.is_some(Sig.find_type_def(Typ.sig_members(s), l)) ? `Has : `Lacks
   | Var(_)
   | ProdProjection(_)
   | Rec(_)
