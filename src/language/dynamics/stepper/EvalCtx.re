@@ -33,10 +33,10 @@ type term =
   | Parens(t)
   | ListLit(t, (list(DHExp.t), list(DHExp.t)), Typ.t)
   | MultiHole(t, (list(Any.t), list(Any.t)))
-  | Cons1(t, DHExp.t)
-  | Cons2(DHExp.t, t)
-  | ListConcat1(t, DHExp.t)
-  | ListConcat2(DHExp.t, t)
+  | Cons1(t, DHExp.t, Typ.t)
+  | Cons2(DHExp.t, t, Typ.t)
+  | ListConcat1(t, DHExp.t, Typ.t)
+  | ListConcat2(DHExp.t, t, Typ.t)
   | Asc(t, Typ.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
@@ -115,18 +115,18 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | TupleExtension2(d1, ctx) =>
       let d2 = compose(ctx, d);
       TupleExtension(d1, d2) |> wrap;
-    | Cons1(ctx, d2) =>
+    | Cons1(ctx, d2, ty) =>
       let d1 = compose(ctx, d);
-      Cons(d1, d2) |> wrap;
-    | Cons2(d1, ctx) =>
+      Cons(d1, d2, ty) |> wrap;
+    | Cons2(d1, ctx, ty) =>
       let d2 = compose(ctx, d);
-      Cons(d1, d2) |> wrap;
-    | ListConcat1(ctx, d2) =>
+      Cons(d1, d2, ty) |> wrap;
+    | ListConcat1(ctx, d2, ty) =>
       let d1 = compose(ctx, d);
-      ListConcat(d1, d2) |> wrap;
-    | ListConcat2(d1, ctx) =>
+      ListConcat(d1, d2, ty) |> wrap;
+    | ListConcat2(d1, ctx, ty) =>
       let d2 = compose(ctx, d);
-      ListConcat(d1, d2) |> wrap;
+      ListConcat(d1, d2, ty) |> wrap;
     | TupLabel(label, ctx) =>
       let d = compose(ctx, d);
       TupLabel(label, d) |> wrap;

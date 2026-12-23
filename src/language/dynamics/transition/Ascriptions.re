@@ -246,35 +246,35 @@ let add_cast_pat: (DHPat.t, Typ.t) => DHPat.t =
     ~inner_first=false,
   );
 
-/* What the value `d`, stuck under casts, was before it was cast on from `t`:
-   the first of them has failed, and fails whatever comes after it. None for
-   anything else, a hole for one. That may still be filled with a value that
-   passes some of its casts and fails at others, so they all have to stay. */
-let back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
-  let rec is_value = (d: DHExp.t) =>
-    switch (DHExp.term_of(d)) {
-    | Asc(d, _) => is_value(d)
-    | Atom(_)
-    | ListLit(_)
-    | Tuple(_)
-    | TupLabel(_)
-    | Fun(_)
-    | TypFun(_)
-    | Closure(_, { term: Fun(_) | TypFun(_), _ })
-    | Constructor(_)
-    | Ap(_, { term: Constructor(_), _ }, _) => true
-    /* Not surely one. */
-    | _ => false
-    };
-  let rec back = (d: DHExp.t) =>
-    switch (DHExp.term_of(d)) {
-    | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
-    | Asc(d, _) => back(d)
-    /* Never cast to `t`. */
-    | _ => None
-    };
-  is_value(d) ? back(d) : None;
-};
+/* Whether `d`, stuck under casts, is a value. The first of its casts has then
+   failed, and fails whatever comes after it. Anything else, a hole for one,
+   may still be filled with a value that passes some of its casts and fails at
+   others, or with a list that has its type by the last, so all that they ask
+   has to stay. */
+let rec is_stuck_value = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, _) => is_stuck_value(d)
+  | Atom(_)
+  | ListLit(_)
+  | Tuple(_)
+  | TupLabel(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_, { term: Fun(_) | TypFun(_), _ })
+  | Constructor(_)
+  | Ap(_, { term: Constructor(_), _ }, _) => true
+  /* Not surely one. */
+  | _ => false
+  };
+
+/* What `d`, stuck under casts, was before it was cast on from `t`. */
+let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
+  | Asc(d, _) => back_to(t, d)
+  /* Never cast to `t`. */
+  | _ => None
+  };
 
 /* `d`, stuck under casts and not a value, under one to `t` too, if a cast to
    `t` between the first and this one can go: see add_cast. None if there is
@@ -316,12 +316,12 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* Two casts are one, to the meet of their types, unless the second gives
        a list another element type than the meet's: then the first has to be
        taken first. Unless ~recursive, that is for the evaluator to do, which
-       evaluates the operand of a cast that is stuck here. An operand that is
-       stuck for good has no elements to cast, so its casts are one after
-       all; and if their types do not meet, casting a value back to a type it
-       was stuck at before gives it back as it was then. So a stuck value
-       holds no two casts to one type, a hole no three, and neither two in a
-       row that agree. */
+       evaluates the operand of a cast that is stuck here. A value that is
+       stuck there has no elements to cast, so its casts are one after all;
+       and if their types do not meet, casting it back to a type it was stuck
+       at before gives it back as it was then. So a stuck value holds no two
+       casts to one type, and none in a row that agree. A hole can become a
+       list, so it keeps such casts too, but no three to one type. */
     | (Asc(e', t'), _) =>
       let met = meet_of_casts(t', t);
       let merged = met =>
@@ -340,12 +340,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | _ =>
         switch (transition(~recursive, e), met) {
         | (Some(e), _) => Some(recur(Asc(e, t) |> DHExp.fresh))
+        | (None, _) when !is_stuck_value(e') =>
+          cast_on(t, e) |> Option.map(~f=recur)
         | (None, Some(met)) => merged(met)
-        | (None, None) =>
-          switch (back_to(t, e')) {
-          | Some(_) as before => before
-          | None => cast_on(t, e) |> Option.map(~f=recur)
-          }
+        | (None, None) => back_to(t, e')
         }
       };
     | (_, Parens(t)) =>
@@ -413,15 +411,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ListLit((ds', ty)) |> DHExp.fresh,
         ),
       );
-    | (Cons(d1, d2), List(ty)) =>
+    | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = recur(Asc(d1, ty) |> DHExp.fresh);
       let d2' = recur(Asc(d2, t) |> DHExp.fresh);
-      phys_equal(d1', d1) && phys_equal(d2', d2)
+      phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
               DHExp.rep_id(e),
-              Cons(d1', d2') |> DHExp.fresh,
+              Cons(d1', d2', ty) |> DHExp.fresh,
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
@@ -530,13 +528,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Undefined(_)
       | Defined(_) => None
       }
-    | (ListConcat(d1, d2), List(_)) =>
+    | (ListConcat(d1, d2, _), List(ty)) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
           ListConcat(
             recur(Asc(d1, t) |> DHExp.fresh),
             recur(Asc(d2, t) |> DHExp.fresh),
+            ty,
           )
           |> DHExp.fresh,
         ),
@@ -624,3 +623,9 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
 /* The value `d`, cast to `t`. */
 let cast = (d: DHExp.t, t: Typ.t): DHExp.t =>
   has_type(d, t) ? d : transition_multiple(Asc(d, t) |> DHExp.fresh);
+
+/* The elements `ds` of a list that carries `from`, cast to `ty`. */
+let cast_elements =
+    (ds: list(DHExp.t), ~from: Typ.t, ty: Typ.t): list(DHExp.t) =>
+  is_unknown(ty) || Typ.fast_equal(from, ty)
+    ? ds : List.map(ds, ~f=cast(_, ty));

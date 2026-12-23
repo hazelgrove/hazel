@@ -380,9 +380,18 @@ module rec Exp: {
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
       hinted_test(of_menhir_ast(e), of_menhir_ast(hint))
-    | Cons(e1, e2) => cons(of_menhir_ast(e1), of_menhir_ast(e2))
+    | Cons(e1, e2) =>
+      cons(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     | ListConcat(e1, e2) =>
-      list_concat(of_menhir_ast(e1), of_menhir_ast(e2))
+      list_concat(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     | Filter(a, cond, body) =>
       let dcond = of_menhir_ast(cond);
       let dbody = of_menhir_ast(body);
@@ -457,8 +466,8 @@ module rec Exp: {
     | Seq(e1, e2) => Seq(of_core(e1), of_core(e2))
     | Test(e) => Test(of_core(e))
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
-    | Cons(e1, e2) => Cons(of_core(e1), of_core(e2))
-    | ListConcat(e1, e2) => ListConcat(of_core(e1), of_core(e2))
+    | Cons(e1, e2, _) => Cons(of_core(e1), of_core(e2))
+    | ListConcat(e1, e2, _) => ListConcat(of_core(e1), of_core(e2))
     | Filter(Filter({ pat, act }), body) =>
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))

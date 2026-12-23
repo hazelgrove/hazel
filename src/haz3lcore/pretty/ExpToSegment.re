@@ -729,16 +729,18 @@ let rec parenthesize =
     |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, ty) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
       parenthesize(e2) |> paren_assoc_at(Precedence.cons),
+      ty,
     )
     |> rewrap
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, ty) =>
     ListConcat(
       parenthesize(e1) |> paren_at(Precedence.concat),
       parenthesize(e2) |> paren_assoc_at(Precedence.concat),
+      ty,
     )
     |> rewrap
   | UnOp(Bool(Not), e) =>
@@ -2508,13 +2510,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
-  | Cons(e1, e2) =>
+  | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
     and+ e2 = go(e2);
     wrap(exp, e1 @ [mk_form(Cons, id, [])] @ e2);
-  | ListConcat(e1, e2) =>
+  | ListConcat(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)

@@ -662,23 +662,25 @@ and uexp_to_info_map =
           m,
         )
       };
-    | Cons(hd, tl) =>
+    | Cons(hd, tl, elem_ty) =>
       let head_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let (hd, hd_elab, m) = go(~ana=head_ana_ty, hd, m);
-      let tail_ana_ty =
-        Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
-      let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. It is recorded beside the term and
-         read in ctx, so it keeps the names of aliases: expanding them here
-         would copy a large sum for every cons cell. Only a cast on the tail,
-         inserted where the types differ, holds the expanded type (see
-         StaticsBase.embedded_typ). */
+         read in ctx, so it keeps the names of aliases. The term holds it
+         expanded (see StaticsBase.embedded_typ). A term elaborated before
+         has its element type already, as a list literal does. */
       let inner_elab_syn_ty =
-        hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
+        !Typ.is_syn_switch(elem_ty)
+        && Typ.is_consistent(ctx, hd.elab_syn_ty, elem_ty)
+          ? elem_ty
+          : hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
+      let tail_ana_ty =
+        Typ.match_synswitch(ana, List(inner_elab_syn_ty) |> Typ.temp);
+      let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       let elab_term =
         Cons(
-          hd_elab,
+          ascribe(ctx, hd_elab, hd.elab_syn_ty, Some(inner_elab_syn_ty)),
           tl_elab
           |> ascribe(
                ctx,
@@ -686,6 +688,7 @@ and uexp_to_info_map =
                tl.elab_syn_ty,
                Some(List(inner_elab_syn_ty) |> Typ.temp),
              ),
+          elab_typ(ctx, inner_elab_syn_ty),
         )
         |> rewrap;
       add(
@@ -706,7 +709,7 @@ and uexp_to_info_map =
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
         m,
       );
-    | ListConcat(e1, e2) =>
+    | ListConcat(e1, e2, elem_ty) =>
       let inner_ana_ty =
         List(MatchedTyp.list_tolerant(ctx, ana)) |> Typ.temp;
       let ids = List.map(~f=Exp.rep_id, [e1, e2]);
@@ -724,6 +727,14 @@ and uexp_to_info_map =
           ctx,
           [elem_ty1, elem_ty2],
         );
+      /* As for Cons. */
+      let elem_meet =
+        !Typ.is_syn_switch(elem_ty)
+        && List.for_all(
+             [elem_ty1, elem_ty2],
+             ~f=Typ.is_consistent(ctx, elem_ty),
+           )
+          ? Some(elem_ty) : elem_meet;
       let syn_ty =
         List(
           meet_syn_types(
@@ -745,7 +756,12 @@ and uexp_to_info_map =
         let list_ty = List(elem_ty) |> Typ.temp;
         let part = (e: Info.exp, elab) =>
           cast_unless_equal(ctx, elab, e.elab_syn_ty, list_ty);
-        ListConcat(part(e1, e1_elab), part(e2, e2_elab)) |> rewrap;
+        ListConcat(
+          part(e1, e1_elab),
+          part(e2, e2_elab),
+          elab_typ(ctx, elem_ty),
+        )
+        |> rewrap;
       };
       switch (elem_meet) {
       | None =>
@@ -1910,12 +1926,9 @@ and uexp_to_info_map =
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           /* What the callee takes for of its parameter's type is of it: a function
              casts what its pattern says, but a constructor holds its argument
-             as it is, by whatever name it is called. A list in it carries the type
-             of its elements, so more is not enough where the callee may be a
-             constructor, which gives a sum. */
+             as it is, by whatever name it is called. */
           let arg_elab =
             Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
-            && Option.is_none(Typ.get_sum_constructors(ctx, ty_out))
               ? arg_elab
               : ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in));
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;

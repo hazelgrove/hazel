@@ -649,7 +649,11 @@ let tests =
       ),
       full_parser_test(
         "Cons",
-        cons(int(1), list_lit(~ty=Language.Typ.unsettled, [])),
+        cons(
+          ~ty=Language.Typ.unsettled,
+          int(1),
+          list_lit(~ty=Language.Typ.unsettled, []),
+        ),
         "1 :: []",
       ),
       full_parser_test(
@@ -713,6 +717,7 @@ let tests =
       full_parser_test(
         "List Concat",
         list_concat(
+          ~ty=Language.Typ.unsettled,
           list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
           list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
         ),

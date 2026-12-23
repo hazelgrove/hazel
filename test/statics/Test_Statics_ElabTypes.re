@@ -31,11 +31,6 @@ let head = (ty: Typ.t): Typ.term =>
 /* Whether [a] says all that [b] does, and whether they say the same. */
 let at_least = (a: Typ.t, b: Typ.t): bool =>
   Typ.is_more_precise(Ctx.empty, a, b);
-let is_unknown = (ty: Typ.t): bool =>
-  switch (ty.term) {
-  | Unknown(_) => true
-  | _ => false
-  };
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* What the variables of a pattern are bound to, matched with a value of type
@@ -145,15 +140,15 @@ let rec type_of =
     | ListLit((es, ty)) =>
       let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
       List(ty) |> temp;
-    | Cons(e1, e2) =>
+    | Cons(e1, e2, ty) =>
       let hd = go(e1);
       let tl = go(e2);
       let list = Option.map(hd, ~f=ty => List(ty) |> temp);
-      one([list, tl]);
-    | ListConcat(e1, e2) =>
+      one([Some(List(ty) |> temp), list, tl]);
+    | ListConcat(e1, e2, ty) =>
       let ty1 = go(e1);
       let ty2 = go(e2);
-      one([ty1, ty2]);
+      one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
       ignore(go(e0));
       let ty1 = go(e1);
@@ -199,19 +194,10 @@ let rec type_of =
       let arg_ty = go(arg);
       let* fn_ty = go(fn);
       switch (head(fn_ty)) {
-      /* What the parameter is taken to be. It can be more, but not where
-         the callee may be a constructor: a list in the argument carries the type
-         of its elements. */
+      /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         switch (arg_ty) {
-        | Some(ty)
-            when
-              !(
-                Option.is_none(Typ.get_sum_constructors(Ctx.empty, out))
-                || is_unknown(ty_in)
-                  ? at_least(ty, ty_in) : agree(ty, ty_in)
-              ) =>
-          at(e, Types([ty, ty_in]))
+        | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
         | Some(_)
         | None => ()
         };

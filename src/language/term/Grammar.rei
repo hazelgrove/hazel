@@ -56,8 +56,8 @@ and exp_term('a) =
   | Closure(Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a))
   | Projector(projector_data, exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -431,6 +431,7 @@ module Factory:
       let cons:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t)=?,
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -438,6 +439,7 @@ module Factory:
       let list_concat:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t)=?,
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -878,9 +880,12 @@ module UnitGrammar: {
     let parens: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let projector:
       (~ann: unit=?, projector_data, exp_t(unit)) => exp_t(unit);
-    let cons: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let cons:
+      (~ann: unit=?, ~ty: typ_t(unit)=?, exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let list_concat:
-      (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+      (~ann: unit=?, ~ty: typ_t(unit)=?, exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let un_op: (~ann: unit=?, Operators.op_un, exp_t(unit)) => exp_t(unit);
     let bin_op:
       (~ann: unit=?, Operators.op_bin, exp_t(unit), exp_t(unit)) =>

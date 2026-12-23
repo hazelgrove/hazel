@@ -129,7 +129,7 @@ let row_tests = [
   ),
   cast_case(
     "a list type that says less, on a hole",
-    ~expect="?:[Int]",
+    ~expect="?:[Int]:[?]",
     "(? : [Int]) : [?]",
   ),
   cast_case(
