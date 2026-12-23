@@ -532,8 +532,6 @@ let rec parenthesize =
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
   let should_auto_wrap_tuple = parenthesization == Defensive;
-  /* The function that a constructor stands as by itself is shown as that. */
-  let exp = Option.value(Exp.as_constructor(exp), ~default=exp);
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
   // Indivisible forms dont' change

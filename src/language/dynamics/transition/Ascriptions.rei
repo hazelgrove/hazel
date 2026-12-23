@@ -14,6 +14,3 @@ let consistent_by_hash: (Typ.t, Typ.t) => bool;
 /* A function under a cast that stays on it, with the argument and result type it
    is cast to, unrolled if the type is recursive; None if [d] is no such cast. */
 let cast_function: DHExp.t => option((DHExp.t, Typ.t, Typ.t));
-
-/* Whether an expression is a constructor that takes no argument. */
-let is_nullary: DHExp.t => bool;

@@ -1219,106 +1219,56 @@ let coerced =
     : cast(~shown=Typ.mark_hidden(ctx, ~hidden_by=ty), ctx, d, filled)
       |> cast(ctx, _, ty);
 
-/* The constructor that an elaborated term is, at type arguments or not. */
-let rec constructor_name = (d: Exp.t): option(Constructor.t) =>
-  switch (d.term) {
-  | Constructor(c, _) => Some(c)
-  | TypAp(d, _)
-  | Asc(d, _)
-  | Parens(d)
-  | Projector(_, d) => constructor_name(d)
-  /* Any other form is another term. */
-  | _ => None
-  };
+/* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
+   much. What a callee takes for of its parameter's type is of it: a function
+   casts what its pattern says, but a constructor holds its arguments as they
+   are, by whatever name it is called, and also those given before others. */
+let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
+  Typ.is_more_precise(ctx, t, ty_in) ? d : ascribe(ctx, d, t, Some(ty_in));
 
-/* A constructor `d` of type [ty] that is not applied where it stands, as the
-   function that it is: `fun x : ty_in -> C(x)`, named C, under a `typfun` for a
-   `poly`. Any other term, and a constructor without an argument, is itself.
-
-   A constructor holds its argument as it is, and evaluation does not look at
-   it. So a constructor is only elaborated where it is applied, and there statics
-   casts the argument to what it takes. By a name, in a list, given its arguments
-   in part or cast to any type, it is a function like others, which looks at its
-   argument by its pattern. */
-let constructor_as_function = (ctx: Ctx.t, d: Exp.t, ty: Typ.t): Exp.t => {
-  let derived = (salt, term: Exp.term) =>
-    IdTagged.derived(~salt, Exp.rep_id(d), term);
-  let name = constructor_name(d);
-  let rec go = (d: Exp.t, ty: Typ.t): option(Exp.term) =>
-    switch (ty.term) {
-    | Arrow(ty_in, _) =>
-      let var: Pat.t =
-        IdTagged.derived(
-          ~salt="ctr-pat",
-          Exp.rep_id(d),
-          Var("x"): Pat.term,
-        );
-      let pat =
-        switch (ty_in.term) {
-        | Unknown(_) => var
-        /* The function casts its argument to any other type. */
-        | _ =>
-          IdTagged.derived(
-            ~salt="ctr-pat-type",
-            Exp.rep_id(d),
-            Asc(var, ty_in): Pat.term,
-          )
-        };
-      let body =
-        derived("ctr-ap", Ap(Forward, d, derived("ctr-var", Var("x"))));
-      Some(Fun(pat, body, Some(ty_in), name));
-    | Poly(tp, body) =>
-      let args =
-        List.map(TPat.binders_of(tp), ~f=b =>
-          switch (TPat.tyvar_of_utpat(b)) {
-          | Some(x) => Var(x) |> Typ.temp
-          | None => Unknown(Internal) |> Typ.temp
-          }
-        );
-      let applied =
-        derived(
-          "ctr-typ-ap",
-          TypAp(
-            d,
-            switch (args) {
-            | [arg] => arg
-            | args => TypTuple(args) |> Typ.temp
-            },
-          ),
-        );
-      let body = go(applied, body);
-      Some(
-        TypFun(
-          tp,
-          switch (body) {
-          | Some(body) => derived("ctr-typ-body", body)
-          | None => applied
-          },
-          name,
-        ),
-      );
-    /* It takes no argument. */
-    | _ => None
-    };
-  if (Option.is_some(name)) {
-    let (term, rewrap) = Exp.unwrap(d);
-    let inner = derived("ctr", term);
-    switch (go(inner, embedded_typ(ctx, ty) |> Typ.all_ids_temp)) {
-    | Some(term) => term |> rewrap
-    | None => d
-    };
-  } else {
-    d;
+/* A pattern `p`, analyzed at [ty], for a value that is known to be of type [of_]
+   only: the value is cast first, unless [of_] says as much. The cast is on the
+   parts of a tuple pattern and not around it, as a label in it is a name for the
+   entry, which the value need not have. */
+let rec ascribe_pat = (ctx: Ctx.t, p: Pat.t, ~of_: Typ.t, ty: Typ.t): Pat.t => {
+  let head = ty => Typ.weak_head_normalize(ctx, ty).term;
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term, head(ty)) {
+  | (_, Unknown(_)) => p
+  | _ when Typ.is_more_precise(ctx, of_, ty) => p
+  | (Parens(p), _) => Parens(ascribe_pat(ctx, p, ~of_, ty)) |> rewrap
+  | (Projector(data, p), _) =>
+    Projector(data, ascribe_pat(ctx, p, ~of_, ty)) |> rewrap
+  | (TupLabel(label, p), TupLabel(_, ty)) =>
+    let of_ =
+      switch (head(of_)) {
+      | TupLabel(_, of_) => of_
+      /* It has no label. */
+      | _ => of_
+      };
+    TupLabel(label, ascribe_pat(ctx, p, ~of_, ty)) |> rewrap;
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    let ofs =
+      switch (head(of_)) {
+      | Prod(ofs) when List.length(ofs) == List.length(tys) => ofs
+      /* Nothing is known of its entries. */
+      | _ => List.map(tys, ~f=_ => Unknown(Internal) |> Typ.temp)
+      };
+    Tuple(
+      List.map3_exn(ps, ofs, tys, ~f=(p, of_, ty) =>
+        ascribe_pat(ctx, p, ~of_, ty)
+      ),
+    )
+    |> rewrap;
+  /* It says something of the value that is not known. */
+  | _ =>
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Pat.rep_id(p),
+      Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+    )
   };
 };
-
-/* A pattern `p` whose value is first cast to [ty]. */
-let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  IdTagged.derived(
-    ~salt=elab_ascription_salt,
-    Pat.rep_id(p),
-    Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
-  );
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

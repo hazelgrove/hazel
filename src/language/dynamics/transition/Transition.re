@@ -793,16 +793,9 @@ module Transition = (EV: EV_MODE) => {
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');
-        /* The function a constructor stands as only casts its argument. */
-        let is_constructor = Option.is_some(Exp.as_constructor(d1'));
-        let kind = is_constructor ? AscriptionAp : FunAp;
-        let frame: list(EvaluatorState.effect) =
-          is_constructor
-            ? [] : [RecordStackFrame(fn_name, Some(d2'), fn_def_id)];
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        /* One that takes no argument is no function. */
-        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
+        | Constructor(_) => Constructor
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
@@ -812,18 +805,17 @@ module Transition = (EV: EV_MODE) => {
             let env'' = Environment.add_bindings(replacement_env, added_env);
             Step({
               expr: subst_env(env'', d3),
-              side_effects:
-                frame
-                @ [
-                  /* Use pre-req_final `d2` so dirty propagation walks the
-                   * source tree's stable ids (cache entries live at those). */
-                  RecordPatMatch({
-                    pat: dp,
-                    rhs: d2,
-                    samples: matches.samples,
-                  }),
-                ],
-              kind,
+              side_effects: [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                /* Use pre-req_final `d2` so dirty propagation walks the
+                 * source tree's stable ids (cache entries live at those). */
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
+              ],
+              kind: FunAp,
               is_value: false,
               at: None,
             });
@@ -840,16 +832,15 @@ module Transition = (EV: EV_MODE) => {
                   Environment.add_bindings(Environment.empty, added_env),
                   d3,
                 ),
-              side_effects:
-                frame
-                @ [
-                  RecordPatMatch({
-                    pat: dp,
-                    rhs: d2,
-                    samples: matches.samples,
-                  }),
-                ],
-              kind,
+              side_effects: [
+                RecordStackFrame(fn_name, Some(d2'), fn_def_id),
+                RecordPatMatch({
+                  pat: dp,
+                  rhs: d2,
+                  samples: matches.samples,
+                }),
+              ],
+              kind: FunAp,
               is_value: false,
               at: None,
             })
