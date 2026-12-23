@@ -10,7 +10,8 @@ let build: (ProjectorBase.utility, Language.Exp.t) => node;
 /* The same, memoized. */
 let tree: (ProjectorBase.utility, Language.Exp.t) => node;
 
-/* Tells values apart for the memo: equal ones share it, others hardly ever.
+/* Tells values apart for the memo: those that print the same share it, others
+   hardly ever.
    Copies nothing. */
 let fingerprint: Language.Exp.t => int;
 

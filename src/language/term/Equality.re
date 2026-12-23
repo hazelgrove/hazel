@@ -85,6 +85,9 @@ type settings = {
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
+  /* Closures and fixpoints are equal if their code is, whatever they close
+     over: for a comparison of how terms look, since no environment prints */
+  ignore_environments: bool,
   ignore_filters: bool,
   /* Terms of a different look are not equal: one with another lexeme, say
      (IdTagged.same_annotation_entry). Only for a comparison that ignores no
@@ -115,6 +118,7 @@ let equality =
         ignore_function_names,
         ignore_explicit_unlabelling,
         closures_by_id,
+        ignore_environments,
         ignore_filters,
         compare_annotations,
         ignore_unknown_provenance,
@@ -259,15 +263,18 @@ let equality =
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
         && (
-          closures_by_id
-            ? Option.equal(Environment.id_equal, c1, c2)
-            : Option.equal(
-                failwith(
-                  "full closure equality has not been implemented yet",
-                ),
-                c1,
-                c2,
-              )
+          ignore_environments
+          || (
+            closures_by_id
+              ? Option.equal(Environment.id_equal, c1, c2)
+              : Option.equal(
+                  failwith(
+                    "full closure equality has not been implemented yet",
+                  ),
+                  c1,
+                  c2,
+                )
+          )
         )
       | None => false
       }
@@ -325,6 +332,8 @@ let equality =
     | (Forall(_, _), _) => false
 
     // Forms with environments. (Note fix also has an environment and is handled above.)
+    | (Closure(_, e1), Closure(_, e2)) when ignore_environments =>
+      exp'(e1, e2)
     | (Closure(env1, e1), Closure(env2, e2)) when closures_by_id =>
       Environment.id_equal(env1, env2) && exp'(e1, e2)
     | (Closure(_, _), Closure(_, _)) =>
@@ -969,6 +978,7 @@ let syntactic_settings = {
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   closures_by_id: true,
+  ignore_environments: false,
   ignore_filters: false,
   compare_annotations: false,
   ignore_unknown_provenance: false,
@@ -993,6 +1003,7 @@ let semantic_settings = {
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
+  ignore_environments: false,
   ignore_filters: true,
   compare_annotations: false,
   ignore_unknown_provenance: true,

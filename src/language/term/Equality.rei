@@ -38,6 +38,7 @@ type settings = {
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   closures_by_id: bool,
+  ignore_environments: bool,
   ignore_filters: bool,
   compare_annotations: bool,
   ignore_unknown_provenance: bool,

@@ -862,6 +862,17 @@ let test_memo = () => {
   let (v1, v2) = (value(beds), value(beds));
   check(bool, "two runs, two values", false, phys_equal(v1, v2));
   check(bool, "one layout", true, same_layout(v1, v2));
+  List.iter(
+    [
+      ("a closure", "let k = 1 in ^^probe((1, fun x -> x + k))"),
+      (
+        "a recursive function",
+        "let k = 1 in let f: Int -> Int = fun n -> if n == 0 then k else f(n - 1) in ^^probe((1, f))",
+      ),
+    ],
+    ~f=((name, code)) =>
+    check(bool, name, true, same_layout(value(code), value(code)))
+  );
   check(
     bool,
     "another value, another layout",

@@ -942,13 +942,29 @@ let max_layouts = 8;
 
 let values: ref(list((Exp.t, seen))) = ref([]);
 
-/* A number that equal values share, and others hardly ever: it depends on
+/* Whether two values print the same, so that what is known about one holds
+   for the other. All that the printer shows has to be equal, annotations too:
+   a hole's own text is one. What it never shows must not count if a new run
+   makes it afresh, or no value that has it would be known again: ids, which
+   equality leaves out, and the environments of closures. The rest that it
+   doesn't show, such as types, comes out the same in each run. */
+let prints_same: (Exp.t, Exp.t) => bool =
+  Equality.equality({
+    ...Equality.syntactic_settings,
+    compare_annotations: true,
+    ignore_environments: true,
+  }).
+    exp;
+
+/* A number that values which print the same (prints_same) share, and others
+   hardly ever: it depends on
    every form, name, literal and length in the value. A probe's samples are
    often alike for most of their length (a loop's state, step after step), so
    comparing a new value in full with each one kept would cost more than laying
    it out, and so would copying it, as map_term does.
 
-   Patterns, types and what derivations quote are left out, which is safe:
+   Environments must be left out, as there. Patterns, types and what
+   derivations quote are too, which is safe:
    values that share a fingerprint are still compared in full. */
 let fingerprint = (exp: Exp.t): int => {
   let acc = ref(0);
@@ -987,10 +1003,11 @@ let fingerprint = (exp: Exp.t): int => {
     | TupLabel(l, v) => form(6, [l, v])
     | Ap(Forward, f, arg) => form(7, [f, arg])
     | Ap(Reverse, f, arg) => form(8, [f, arg])
-    | Fun(_, body, _, fn_name)
-    | TypFun(_, body, fn_name) =>
+    | Fun(_, body, _, fn_name) =>
       Option.iter(fn_name, ~f=name);
       form(9, [body]);
+    /* equality leaves out its name */
+    | TypFun(_, body, _) => form(43, [body])
     | EmptyHole => add(10)
     | Undefined => add(11)
     | Deferral(_) => add(12)
@@ -1044,8 +1061,7 @@ let seen = (u, exp: Exp.t): seen =>
     let s =
       switch (
         List.find(values^, ~f=((e, s)) =>
-          s.fingerprint == fingerprint
-          && Equality.syntactic_with_annotations.exp(e, exp)
+          s.fingerprint == fingerprint && prints_same(e, exp)
         )
       ) {
       | Some((_, s)) => s
