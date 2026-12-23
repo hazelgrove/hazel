@@ -174,24 +174,100 @@ let singleton_lift_tests = [
       ),
     ],
   ),
+  /* A branch of unknown type may be the tuple or its entry's value. */
   evaluates(
-    "A case rule for another label is passed over",
+    "Each branch of an if or a case is lifted, or not, by itself",
+    List.concat_map(["(a=2)", "2"], ~f=v =>
+      List.map(
+        [
+          "if true then v else 1",
+          "if true then (if true then v else 1) else 3",
+          "case 0 | 0 => v | _ => 1 end",
+          "(let z = 1 in if z == 1 then v else z)",
+        ],
+        ~f=branches =>
+        (
+          "2",
+          Printf.sprintf(
+            "let v : ? = %s in let x : (a=Int) = %s in x.a",
+            v,
+            branches,
+          ),
+        )
+      )
+    ),
+  ),
+  /* The rule is one for every place where a labeled tuple is expected. */
+  evaluates(
+    "A value of unknown type is lifted wherever it goes",
+    List.concat_map(["1", "(a=1)"], ~f=v =>
+      List.map(
+        [
+          "let f = fun (a=y : Int) -> y in f(v)",
+          "let f = fun ((a=y), z) -> y in f(v, 2)",
+          "let f = fun (x : (a=Int), y) -> x.a in f(_, 2)(v)",
+          "type T = +A((a=Int)) in case A(v) | A(z) => z.a end",
+          "let (x, y) : ((a=Int), Int) = (v, 2) in x.a",
+          "case [v] : [(a=Int)] | [x] => x.a | _ => 0 end",
+        ],
+        ~f=program =>
+        ("1", "let v : ? = " ++ v ++ " in " ++ program)
+      )
+    ),
+  ),
+  /* f(_)(v) is f(v), and f(l=_)(v) is f((l=v)). */
+  evaluates(
+    "A single deferral makes the argument a full application would have",
+    [
+      ("1", "let f = fun (_=x : Int) -> x in f(_=_)(1)"),
+      ("1", "let f = fun (a=x : Int) -> x in f(_)(1)"),
+      ("1", "let f = fun (a=x : Int) -> x in f(a=_)(1)"),
+      ("2", "let f = fun (x : Int) -> x + 1 in f(_)(1)"),
+    ],
+  ),
+  evaluates(
+    "The builtins that take labels off give what is written with _",
+    List.map(
+      [
+        "omit_all_labels((a=1))",
+        "omit_labels((b=2, 1), `b`)",
+        "project_labels((a=1, b=2), `a`)",
+      ],
+      ~f=call =>
+      ("(a=(_=1))", "(" ++ call ++ " : ?) : (a=(_=Int))")
+    ),
+  ),
+  /* (b=1) is a value of the type (b=Int) and, lifted, of (a=(b=Int)), and
+     the rules that match are not the same. */
+  test_case(
+    "A case waits for a rule of one label on a value of another", `Quick, () =>
+    List.iter(
+      [
+        "let t : ? = (b=1) in case t | (a=x) => 0 | (b=y) => 1 end",
+        "let t : ? = (_=1) in case t | (a=x) => 0 | _ => 1 end",
+        "let t : ? = 1 in case t | (a=x) => 0 | _ => 1 end",
+      ],
+      ~f=program =>
+      check(
+        Alcotest.bool,
+        program,
+        true,
+        switch (parse_and_evaluate(program).term) {
+        | Match(_) => true
+        /* any other result is an arm's */
+        | _ => false
+        },
+      )
+    )
+  ),
+  evaluates(
+    "With the type known, the value is that type's",
     [
       (
-        {|"b"|},
-        {|let t : ? = (b=1) in case t | (a=x) => "a" | (b=y) => "b" end|},
+        "1",
+        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in f((b=1))",
       ),
-      ({|"b"|}, {|case (b=1) | (a=x) => "a" | (b=y) => "b" end|}),
-      ({|"b"|}, {|case (b=1) | a=x => "a" | b=y => "b" end|}),
-      (
-        "2",
-        "case (c=(b=1), d=2) | (c=(a=x), d=y) => 0 | (c=(b=x), d=y) => x + 1 end",
-      ),
-      ("2", "case [(b=1)] | [(a=x)] => 0 | [(b=x)] => x + 1 | _ => 9 end"),
-      (
-        "2",
-        "type T = L((b=Int)) + M in case L((b=1)) | L((a=x)) => 0 | L((b=x)) => x + 1 | _ => 9 end",
-      ),
+      ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],
   ),
   evaluates(
