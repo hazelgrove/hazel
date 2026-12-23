@@ -4069,7 +4069,9 @@ and uexp_to_info_map =
         /* The definition may refer to the alias itself. */
         let (ctx_self, name, bound) =
           Typ.bind_tvar(ctx, ~name=written, typat, Abstract);
-        let def_written = Typ.resolve_vars(ctx_self, utyp);
+        let def_written =
+          Typ.resolve_vars(ctx_self, utyp)
+          |> Typ.resolve_manifest_paths(ctx_self);
         /* A signature stays a signature: modules synthesize Sig types, so an
            alias of one unifies with them as written. */
         let utyp_desugared = def_written;

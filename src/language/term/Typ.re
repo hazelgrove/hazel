@@ -2074,8 +2074,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   };
 };
 
-/* A written type with each path to a manifest type member (`N.U` where N
-   has `type U = Int`) replaced by what it names where it is written, so a
+/* A written type with each module path to a manifest type member (`N.U`
+   where the module N has `type U = Int`) replaced by what it names where it is written, so a
    module bound later under the same name does not capture it. Paths to
    abstract members, and paths that do not resolve, stay as written. */
 let resolve_manifest_paths = (ctx: Ctx.t, ty: t): t =>
@@ -2083,7 +2083,12 @@ let resolve_manifest_paths = (ctx: Ctx.t, ty: t): t =>
     ~f_typ=
       (continue, ty: t) =>
         switch (ty.term) {
-        | ProdProjection(_) =>
+        | ProdProjection(head, _)
+            when
+              switch (path_sig(ctx, head)) {
+              | Some((_, Some(_))) => true
+              | _ => false
+              } =>
           let w = weak_head_normalize(ctx, ty);
           switch (w.term) {
           | ProdProjection(_)
