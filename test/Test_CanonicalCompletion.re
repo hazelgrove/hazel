@@ -16,8 +16,12 @@ let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
      is what gloms |/=> shards into rule tiles, and Zipper.init's
      trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
-  switch (Parser.to_segment(~root=Exp, s)) {
+     actually feeds completion. Character by character (~by_run=false),
+     as typing builds it: the whole-run load path regrouts once at the
+     end, and on incomplete text can seat a hole on the other side of a
+     space (`let x~ 1` for `let x ~1`), which moves where a junction drop
+     lands. These tests are about the drop, not that. */
+  switch (Parser.to_segment(~by_run=false, ~root=Exp, s)) {
   | exception _ => None
   | seg => seg
   };
@@ -922,73 +926,6 @@ let wrap_tests = [
     ~expected="1 | A => 2",
   ),
 ];
-
-
-/* TEMPORARY: junction diagnosis, removed before the tip. */
-let rec dump_seg = (seg: Segment.t): string =>
-  String.concat(
-    ~sep=" ",
-    List.map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) =>
-        "T{"
-        ++ String.concat(~sep=",", Tile.label(t))
-        ++ "|"
-        ++ String.concat(~sep=",", List.map(t.shards, ~f=string_of_int))
-        ++ "|"
-        ++ Sort.show(Tile.mold(t).out)
-        ++ "|"
-        ++ String.concat(
-             ~sep=" ;; ",
-             List.map(t.children, ~f=c => "[" ++ dump_seg(c) ++ "]"),
-           )
-        ++ "}"
-      | Grout(g) => g.shape == Convex ? "G+" : "G-"
-      | Secondary(_) => "_"
-      | Projector(_) => "P"
-      | Splice(_) => "S"
-      }
-    ),
-  );
-let junction_debug_tests =
-  ["if true 1 else 2", "let x 1 in 2", "if true then 1 2"]
-  |> List.map(~f=src =>
-       test_case(
-         src,
-         `Quick,
-         () => {
-           let show = (by_run: bool) =>
-             switch (Parser.to_segment(~by_run, ~root=Exp, src)) {
-             | None => "NONE"
-             | Some(seg) =>
-               let c =
-                 CanonicalCompletion.complete_segment_deep(
-                   ~sort=Sort.Exp,
-                   seg,
-                 );
-               "by_run="
-               ++ string_of_bool(by_run)
-               ++ "\n  parsed: "
-               ++ dump_seg(seg)
-               ++ "\n  completed: "
-               ++ print_seg(c.completed_seg)
-               ++ "\n  dump: "
-               ++ dump_seg(c.completed_seg);
-             };
-           let z =
-             switch (Parser.to_zipper(~by_run=true, ~root=Exp, src)) {
-             | None => "NONE"
-             | Some(z) => dump_seg(Zipper.zip(z))
-             };
-           check(
-             string_testable,
-             "dump",
-             "",
-             show(false) ++ "\n" ++ show(true) ++ "\nto_zipper by_run: " ++ z,
-           );
-         },
-       )
-     );
 
 /* === Junction drops (middle shards) + sort-frontier clipping === */
 let junction_tests = [
@@ -2252,7 +2189,6 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: leading", run_completion_tests(leading_tests)),
   ("CanonicalCompletion: middle", run_completion_tests(middle_tests)),
   ("CanonicalCompletion: junction", run_completion_tests(junction_tests)),
-  ("CanonicalCompletion: junction-debug", junction_debug_tests),
   ("CanonicalCompletion: frontier", run_completion_tests(frontier_tests)),
   (
     "CanonicalCompletion: trailing-junction",
