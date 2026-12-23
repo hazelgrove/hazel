@@ -697,6 +697,12 @@ let g = fun (y : T) -> y in
             "D(\"no\" : Int)",
           ),
           ("type Dyn = + D(?) in let f : Int -> Dyn = D in f(1)", "D(1)"),
+          /* N is expected to have the type of m, which is neither of the two
+             definitions, and keeps what that says. */
+          (
+            "type S(a) = + N + C((Int, ?)) + D(S(a)) in type T(a) = + N + C((?, Bool)) + D(T(a)) in let x : S(Int) = N in let z : T(Int) = N in let m = if true then x else z in case m :: [N] | _ :: h :: _ => let y : + N + C((Bool, Bool)) + D(?) = (h : ?) in y | _ => ? end",
+            "N:(N+C(Bool,Bool)+D(?))",
+          ),
         ],
         ~f=((src, value)) => {
           let printed = printed_with_ascriptions(parse_and_evaluate(src));

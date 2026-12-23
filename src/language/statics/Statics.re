@@ -1806,8 +1806,13 @@ and uexp_to_info_map =
         let (syn_ty, _) =
           ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
         let elab_syn_ty = refined(syn_ty);
+        /* The constructor alone, not applied and not at type arguments, carries
+           the refined type itself. At type arguments it is of its schema's type
+           at them, and that is all its value knows: what ana says beyond it has
+           to be a cast. */
         let elab_term =
-          Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
+          !List.is_empty(type_args)
+          || Typ.is_arrow(Typ.weak_head_normalize(ctx, syn_ty))
             ? ascribe(ctx, elab_term, syn_ty, Some(elab_syn_ty)) : elab_term;
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */

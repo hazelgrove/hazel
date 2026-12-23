@@ -6,6 +6,8 @@
      makes up, such as that of two branches, says no more than the program.
    - if not, a cast has failed, or what comes out is of the last type. So a cast
      is neither dropped nor judged against another type.
+   - a constructor in what comes out keeps all that the types on its way say,
+     and not only the last: a `?` on the way takes nothing back.
 
    Types and what fits them are those of Test_Statics_TypeEquality, which knows
    nothing of how statics or evaluation go about it. */
@@ -112,6 +114,12 @@ type step =
   /* `if true then x else z`, where z is the value the program begins with, at
      the type. */
   | Merged(typ)
+  /* The value the program begins with, written once more beside one of a type
+     that nobody wrote, the meet of x's and the type: as the second of a list, or
+     in a branch. It is expected to have that type from the start. If it does not
+     stand alone, x is taken again. */
+  | Beside_in_list(typ)
+  | Beside_in_branch(typ)
   /* `f@<T>(x)`, f the identity and cast through `?`. */
   | Applied(typ)
   /* The same, f cast to a type function of two types. */
@@ -121,6 +129,28 @@ type step =
      written, a constructor in it would be of the type declared last. The
      result is annotated: a constructor alone does not cast its argument. */
   | Rebuilt(typ);
+
+let rec has_constructor = (v: value): bool =>
+  switch (v) {
+  | Constructor(_) => true
+  | List(vs)
+  | Tuple(vs) => List.exists(vs, ~f=has_constructor)
+  | Fun(_, v) => has_constructor(v)
+  | Int(_)
+  | Bool(_) => false
+  };
+/* Whether a value can be written where nothing says its type. A constructor in
+   another would there be of the type declared last. */
+let stands_alone = (v: value): bool =>
+  switch (v) {
+  | Constructor(_, Some(v)) => !has_constructor(v)
+  | Constructor(_, None) => true
+  | List(_)
+  | Tuple(_)
+  | Fun(_)
+  | Int(_)
+  | Bool(_) => !has_constructor(v)
+  };
 
 type program = {
   defs: list(def),
@@ -133,15 +163,45 @@ let type_of_step =
   | Annotated(ty)
   | Through_hole(ty)
   | Merged(ty)
+  | Beside_in_list(ty)
+  | Beside_in_branch(ty)
   | Applied(ty)
   | Misapplied(ty)
   | Rebuilt(ty) => ty;
+
+/* The types that a constructor in the last value has been given: those since it
+   was written. With them, those that make up the type statics has for it. */
+let given_types = (p: program): list(typ) => {
+  let (given, _) =
+    List.fold(
+      p.steps, ~init=([p.start], [p.start]), ~f=((given, known), step) =>
+      switch (step) {
+      | Annotated(ty)
+      | Through_hole(ty)
+      | Applied(ty)
+      | Misapplied(ty) => ([ty, ...given], [ty])
+      | Merged(ty) => ([ty, ...given], [ty, ...known])
+      | Beside_in_list(ty)
+      | Beside_in_branch(ty) => ([ty, ...known], [ty, ...known])
+      | Rebuilt(ty) => ([ty], [ty])
+      }
+    );
+  given;
+};
 
 let last_type = p =>
   List.last(p.steps) |> Option.value_map(~default=p.start, ~f=type_of_step);
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
+  let again = stands_alone(value) ? v : "m";
+  let beside = (x, ty) =>
+    Printf.sprintf(
+      "let z : %s = %s in let m = if true then %s else z in ",
+      print(ty),
+      v,
+      x,
+    );
   let step = (i, step) => {
     let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
     let through = ty =>
@@ -163,6 +223,14 @@ let print_program = ({ defs, start, value, steps }) => {
         y,
         x,
       )
+    /* The rest of the program is in the rule, as nothing casts the list's second
+       on its way there. */
+    | Beside_in_list(ty) =>
+      beside(x, ty)
+      ++ Printf.sprintf("case m :: [%s] | _ :: %s :: _ => ", again, y)
+    | Beside_in_branch(ty) =>
+      beside(x, ty)
+      ++ Printf.sprintf("let %s = if true then %s else m in ", y, again)
     | Applied(ty) =>
       Printf.sprintf(
         "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
@@ -199,12 +267,27 @@ let print_program = ({ defs, start, value, steps }) => {
     };
   };
   Printf.sprintf(
-    "%slet x0 : %s = %s in %sx%d",
+    "%slet x0 : %s = %s in %sx%d%s",
     print_defs(defs),
     print(start),
     v,
     String.concat(List.mapi(steps, ~f=step)),
     List.length(steps),
+    String.concat(
+      List.map(
+        steps,
+        ~f=
+          fun
+          | Beside_in_list(_) => " | _ => ? end"
+          | Annotated(_)
+          | Through_hole(_)
+          | Merged(_)
+          | Beside_in_branch(_)
+          | Applied(_)
+          | Misapplied(_)
+          | Rebuilt(_) => "",
+      ),
+    ),
   );
 };
 
@@ -302,14 +385,17 @@ let holds = (p: program): bool => {
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
   let result = Test_Evaluator_Prelude.evaluate(elab);
-  let (ctx, ty) =
-    Test_Statics_TypeLoops.annotation(
-      Printf.sprintf(
-        "%slet x : %s = ? in 0",
-        print_defs(p.defs),
-        print(last_type(p)),
-      ),
-    );
+  let keeps = given => {
+    let (ctx, ty) =
+      Test_Statics_TypeLoops.annotation(
+        Printf.sprintf(
+          "%slet x : %s = ? in 0",
+          print_defs(p.defs),
+          print(given),
+        ),
+      );
+    keeps_type(result, Typ.normalize(ctx, ty));
+  };
   let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
   let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
   let two_types =
@@ -321,6 +407,8 @@ let holds = (p: program): bool => {
         | Annotated(_)
         | Through_hole(_)
         | Merged(_)
+        | Beside_in_list(_)
+        | Beside_in_branch(_)
         | Applied(_)
         | Rebuilt(_) => false,
     );
@@ -353,7 +441,7 @@ let holds = (p: program): bool => {
     QCheck.Test.fail_reportf("another value: %s", shown())
   | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
     QCheck.Test.fail_reportf("not of the last type: %s", shown())
-  | Some(Value(_)) when !keeps_type(result, Typ.normalize(ctx, ty)) =>
+  | Some(Value(_)) when !List.for_all(given_types(p), ~f=keeps) =>
     QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
   | Some(Value(_)) => true
   };
@@ -371,16 +459,19 @@ let program = (rs): option(program) => {
     };
   let step = _ => {
     let ty = near();
-    switch (below(6, rs)) {
+    switch (below(8, rs)) {
     | 0 => Annotated(ty)
     | 1 => Through_hole(ty)
     | 2 => Merged(ty)
     | 3 => Applied(ty)
-    | 4 when below(3, rs) == 0 => Misapplied(ty)
+    /* The two types as they are, as their meet says more than either. */
+    | 4 => Beside_in_list(pick([left, right], rs))
+    | 5 => Beside_in_branch(pick([left, right], rs))
+    | 6 when below(3, rs) == 0 => Misapplied(ty)
     | _ => Rebuilt(ty)
     };
   };
-  let start = near();
+  let start = below(2, rs) == 0 ? near() : pick([left, right], rs);
   value_of(~defs, start, rs)
   |> Option.map(~f=value =>
        {
