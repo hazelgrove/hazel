@@ -166,7 +166,7 @@ let tests = (
     runs(
       "labels on mutually recursive functions",
       "true",
-      {|let (even, odd) : (Int -> Bool, Int -> Bool) =
+      {|let (even, odd) : (even=Int -> Bool, odd=Int -> Bool) =
           fix (even=e, odd=o) ->
             (fun n -> if n == 0 then true else o(n - 1),
              fun n -> if n == 0 then false else e(n - 1)) in
