@@ -936,7 +936,10 @@ let tests = (
           bool,
           "type A B vs type A C (hashed, annotations)",
           false,
-          Language.Exp.fast_equal_hashed_with_annotations(parse(b), parse(c)),
+          Language.Exp.fast_equal_hashed_with_annotations(
+            parse(b),
+            parse(c),
+          ),
         );
         /* Semantic equality is up to renaming type variables, so there B
            and C may match; the incremental cache compares syntactically. */
