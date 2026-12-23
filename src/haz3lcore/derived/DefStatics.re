@@ -2790,6 +2790,15 @@ let chain_root = (~prev: option(t), e: Exp.t) =>
   | _ => (chain(e), None)
   };
 
+/* what [t]'s items merge to: without the info of a Module root, whose id is
+   another as soon as another member is the first */
+let without_root = (t: t): Statics.Map.t =>
+  switch (t.term.term) {
+  | Module(_) =>
+    List.fold(IdTagged.ids(t.term), ~init=t.merged, ~f=Id.Map.remove)
+  | _ => t.merged
+  };
+
 /* INVARIANT down the walk: an item is reused only where all it read of its
    ctx is there as it was (Ctx.same_answers); its map may keep stale ctx
    entries for what it didn't read (ctx_stale), sound for typing, and
@@ -2853,7 +2862,7 @@ let calc =
         | Some((members, _, _)) => List.map(~f=Option.some, members)
         | None => []
         },
-      ~prev=Option.map(prev, ~f=(p: t) => (p.sums, p.merged)),
+      ~prev=Option.map(prev, ~f=(p: t) => (p.sums, without_root(p))),
       items,
       changes,
     );

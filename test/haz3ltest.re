@@ -129,6 +129,7 @@ let suites =
       Test_EditLocality.tests,
       Test_DefStaticsParity.tests,
       Test_DefStaticsDelta.tests,
+      Test_ItemEdits.tests,
       Test_StaticsAncestry.tests,
       Test_ModRoot.tests,
       Test_LevelSkels.tests,
