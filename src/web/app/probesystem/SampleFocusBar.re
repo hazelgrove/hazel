@@ -66,7 +66,7 @@ let set_focus_index = (~globals: Globals.t, i: int, _) =>
 /* Remove a pin by toggling it off */
 let unpin = (~globals: Globals.t, pinned_stack: CallStack.t, _) =>
   globals.inject_global(
-    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack, None)))),
+    ActiveEditor(Project(SampleFocus(TogglePin(pinned_stack)))),
   );
 
 /* Walk up the call stack from a given index to find the nearest frame
@@ -285,8 +285,8 @@ let key_handler =
   | D("ArrowLeft") =>
     /* Move to shallower level (toward top-level) */
     let new_index = max(-1, index - 1);
-    /* stash screen-y before dispatch for reflow compensation; only on an
-       actual index change (else an arrow at the clamp re-snaps the viewport) */
+    /* follow the indicated sample after the render; only on an actual
+       index change (else an arrow at the clamp re-snaps the viewport) */
     if (new_index != index) {
       SampleAnchor.capture();
     };
