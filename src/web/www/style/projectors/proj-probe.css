@@ -910,9 +910,10 @@ body.sample-resizing * {
   --table-card-edge: var(--probe-drawer-edge);
 }
 
-/* Many mode: each sample's view side by side, as sample chips are. The
- * indicated sample's view is live; the others are previews, dimmed, and a
- * click focuses their sample. */
+/* Many mode: each sample side by side, as sample chips are, in the rich view
+ * or, if that can't draw it, as text. The indicated sample is live; the
+ * others are dimmed, and a click focuses their sample. A rich view among
+ * them is a preview, which takes no clicks itself; text keeps its folds. */
 .below-wrapper .rich-drawer .rich-samples {
   display: flex;
   align-items: flex-start;
@@ -932,7 +933,7 @@ body.sample-resizing * {
   opacity: 0.8;
 }
 
-.below-wrapper .rich-drawer .rich-sample:not(.live) > * {
+.below-wrapper .rich-drawer .rich-sample:not(.live) > :not(.sample) {
   pointer-events: none;
 }
 

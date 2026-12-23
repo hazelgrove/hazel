@@ -188,10 +188,10 @@ type offside_data = {
   is_cursor_aligned: bool,
   empty_status: option(Language.Sample.Selection.empty_status),
 };
-/* The values of the samples shown, when Many mode shows more than one. */
-let many_values:
+/* The samples shown, when Many mode shows more than one. */
+let many_samples:
   (~settings: Settings.settings, ProjectorBase.info) =>
-  option(list(Language.Exp.t));
+  option(list(Language.Sample.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type a = action;
 module M: ProjectorBase.Projector;

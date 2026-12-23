@@ -80,7 +80,8 @@ registry. The flow:
    `render_model`: in `value_view` for a view that fits the sample chip,
    or in `rich_content` for the drawer, which adds a close-X
    (`rich_drawer_view`). In Many mode the drawer shows each sample's view
-   side by side; only the focused one gets the stored model.
+   side by side, or its text where `parse` returns `None`; only the focused
+   view gets the stored model.
 4. **Inner actions.** Your `~local` callback delivers your renderer's
    `action`; `ProbeProj` wraps it in `RendererAction` and dispatches
    `update_model`, which casts back to your concrete types via the

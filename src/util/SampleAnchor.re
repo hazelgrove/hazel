@@ -6,7 +6,7 @@
 open Js_of_ocaml;
 
 /* These match a sample's chip (ProbeProj.sample_view) or, in Many mode, its
- * rich view in the drawer (rich_samples). */
+ * place in the drawer (rich_samples). */
 
 /* Caret-adjacent sample, for the focus-bar arrows. Probe-level arrows pass
  * ~scope/~sample_id instead, since the arrowed probe may not be caret-adjacent. */

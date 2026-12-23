@@ -504,6 +504,11 @@ module DrawerHeight = {
       ~folds=folds(model),
     );
 
+  /* Uncapped height of one sample's outline, in rows. */
+  let sample_rows =
+      (model: probe_model, utility, ~first, sample: Sample.t): int =>
+    ValueOutline.rows(outline(model, utility, ~first, sample));
+
   /* Uncapped content height in rows. */
   let content_rows = (model: probe_model, info: info): int =>
     switch (info.dynamics, info.statics) {
@@ -515,12 +520,7 @@ module DrawerHeight = {
       List.fold_left(
         ~f=
           (acc, sample) =>
-            max(
-              acc,
-              ValueOutline.rows(
-                outline(model, info.utility, ~first, sample),
-              ),
-            ),
+            max(acc, sample_rows(model, info.utility, ~first, sample)),
         ~init=1,
         samples,
       );
@@ -1889,7 +1889,7 @@ let key_handler =
       ctx: probe_ctx,
       ~id: Id.t,
       ~drawer_mode_active: bool,
-      ~rich_drawer: bool,
+      ~rich_live: bool,
       local,
       evt,
     ) => {
@@ -1934,7 +1934,7 @@ let key_handler =
   | D("Home") =>
     blur_to_editor();
     Many([Stop_propagation, Prevent_default]);
-  | D("ArrowRight" | "ArrowLeft") when key.shift == Down && rich_drawer =>
+  | D("ArrowRight" | "ArrowLeft") when key.shift == Down && rich_live =>
     /* a rich view has its own width: setting the samples' would show nothing
        and still be an undo step */
     Many([Stop_propagation, Prevent_default])
@@ -2279,6 +2279,26 @@ let nav_bar_wrapper_view = (data: offside_data, ~settings: settings): Node.t => 
   );
 };
 
+/* A sample as a chip: its text, or a rich view small enough for one. */
+let sample_chip =
+    (
+      ~display: sample_display,
+      ~indicated_sample_id: option(int),
+      data: offside_data,
+      local,
+      view_seg: View.seg,
+    )
+    : (Sample.t => Node.t) =>
+  sample_view(
+    ~display,
+    data.ctx,
+    ~indicated_sample_id,
+    ~num_total=data.num_total,
+    (~text_only, segment) =>
+      view_seg(~background=false, ~text_only, Sort.Exp, segment),
+    local,
+  );
+
 let live_offside_view =
     (
       ~display: sample_display,
@@ -2287,6 +2307,8 @@ let live_offside_view =
       /* When set (drawer mode, rich renderer active), replaces the sample
        * views entirely — the drawer shows the rich rendering instead. */
       ~rich_content: option(Node.t)=None,
+      /* Whether the live sample is drawn by the rich view, not as text. */
+      ~rich_live: bool=false,
       /* Content taller than the drawer cap; gates the wrapper's
        * scroll-affordance fade via the drawer-overflow class. */
       ~scrollable: bool=false,
@@ -2325,13 +2347,7 @@ let live_offside_view =
       ),
       Attr.tabindex(0),
       Attr.on_keydown_js_of_ocaml(
-        key_handler(
-          ctx,
-          ~id,
-          ~drawer_mode_active,
-          ~rich_drawer=Option.is_some(rich_content),
-          local,
-        ),
+        key_handler(ctx, ~id, ~drawer_mode_active, ~rich_live, local),
       ),
       Attr.on_focus_js_of_ocaml(
         indicate_on_focus(
@@ -2347,19 +2363,10 @@ let live_offside_view =
     | (Some(status), _) => [empty_status_view(ctx, ~status, local)]
     | (None, Some(content)) => [content]
     | (None, None) =>
-      let view_seg_line = (~text_only, segment) =>
-        view_seg(~background=false, ~text_only, Sort.Exp, segment);
       let indicated_sample_id =
         indicated_sample(ctx) |> Option.map(~f=(s: Sample.t) => s.id);
       let sample_view =
-        sample_view(
-          ~display,
-          ctx,
-          ~indicated_sample_id,
-          ~num_total,
-          view_seg_line,
-          local,
-        );
+        sample_chip(~display, ~indicated_sample_id, data, local, view_seg);
       let group_views =
         List.map(
           ~f=
@@ -2405,15 +2412,14 @@ let get_current = (~settings, info: info) => {
   };
 };
 
-/* In Many mode with more than one sample, the drawer shows each sample's
-   rich view side by side: these samples' values. */
-let many_values = (~settings, info: info): option(list(Exp.t)) =>
+/* In Many mode with more than one sample, the drawer shows these samples
+   side by side. */
+let many_samples = (~settings, info: info): option(list(Sample.t)) =>
   switch (settings.window, info.dynamics, info.statics) {
   | (Many, Some(di), Some(statics)) =>
     let ap_id = Sample.Focus.cur_var_ap(statics);
     switch (select_samples(~settings, ~id=info.id, ~ap_id, di)) {
-    | [_, _, ..._] as samples =>
-      Some(List.map(~f=(s: Sample.t) => s.value, samples))
+    | [_, _, ..._] as samples => Some(samples)
     | []
     | [_] => None
     };
@@ -2495,30 +2501,33 @@ let rich_drawer_view =
     @ [content],
   );
 
+let probed_sort = (info: info): Sort.t =>
+  switch (info.statics) {
+  | Some(statics) => Language.Statics.Info.sort_of(statics)
+  | None => Sort.Exp
+  };
+
 /* The rich renderer in use (picked, or the automatic pick) and the rows
  * it wants in the drawer, when it applies to the indicated value (in Many
  * mode, the tallest of the samples' views). */
 let rich_renderer_rows =
     (model: probe_model, info: info): option((packed_renderer, int)) => {
-  let sort =
-    switch (info.statics) {
-    | Some(statics) => Language.Statics.Info.sort_of(statics)
-    | None => Sort.Exp
-    };
+  let sort = probed_sort(info);
   let rows_of = (r: packed_renderer, rows: option(int)) =>
     rows |> Option.map(~f=n => (r, n));
   switch (model.active_renderer) {
   | Some(pm) =>
     switch (
       find(RichProbe.renderer_id_of_model(pm)),
-      many_values(~settings=Settings.s^, info),
+      many_samples(~settings=Settings.s^, info),
       get_current(~settings=Settings.s^, info),
     ) {
-    | (Some(r), Some(values), _) =>
-      switch (List.filter_map(~f=r.drawer_rows(sort), values)) {
+    | (Some(r), Some(samples), _) =>
+      let rows = (s: Sample.t) => r.drawer_rows(sort, s.value);
+      switch (List.filter_map(~f=rows, samples)) {
       | [] => None
       | rows => Some((r, List.fold(~f=max, ~init=0, rows)))
-      }
+      };
     | (Some(r), None, Some(exp)) => rows_of(r, r.drawer_rows(sort, exp))
     | (None, _, _)
     | (Some(_), None, None) => None
@@ -2538,8 +2547,26 @@ let rich_renderer_rows =
   };
 };
 
+/* The rows of a drawer with rich views in it. Many mode also shows the
+   samples that the renderer can't draw, as text, which may be the tallest.
+   (Apart from rich_renderer_rows, since tall text doesn't make a small view
+   one that lives in the drawer.) */
 let rich_drawer_rows = (model: probe_model, info: info): option(int) =>
-  rich_renderer_rows(model, info) |> Option.map(~f=snd);
+  rich_renderer_rows(model, info)
+  |> Option.map(~f=((r: packed_renderer, rows)) => {
+       let samples =
+         many_samples(~settings=Settings.s^, info)
+         |> Option.value(~default=[]);
+       let first = DrawerHeight.first_shown(samples);
+       let rows_of = (s: Sample.t): int =>
+         switch (r.drawer_rows(probed_sort(info), s.value)) {
+         | Some(n) => n
+         | None => DrawerHeight.sample_rows(model, info.utility, ~first, s)
+         };
+       List.fold(samples, ~init=rows, ~f=(rows, s) =>
+         max(rows, rows_of(s))
+       );
+     });
 
 /* Whether the probe's rich view lives in the drawer (see in_drawer) */
 let rich_in_drawer = (model: probe_model, info: info): bool =>
@@ -2927,9 +2954,12 @@ module M: Projector = {
         ~view_seg,
         ~sort,
       );
-    /* Many mode: each sample's view side by side. The indicated sample's is
-       live; the others are previews, and a click focuses their sample. */
-    let rich_samples = (data: offside_data): option(Node.t) => {
+    /* Many mode: every sample side by side, those the renderer can't draw as
+       they are without it, folds and all. The indicated sample is live; the
+       others' rich views are previews, and a click focuses their sample. Also
+       whether the live one is a rich view. None when the renderer can draw
+       none of them: the drawer is then the one without a renderer. */
+    let rich_samples = (data: offside_data): option((Node.t, bool)) => {
       let samples = List.concat(data.groups);
       let live_id =
         switch (indicated_sample(data.ctx)) {
@@ -2938,54 +2968,71 @@ module M: Projector = {
         | Some(_)
         | None => List.hd(samples) |> Option.map(~f=(s: Sample.t) => s.id)
         };
-      let view = (sample: Sample.t) => {
-        let live = Some(sample.id) == live_id;
+      let is_live = (sample: Sample.t) => Some(sample.id) == live_id;
+      let rich_view = (sample: Sample.t) =>
         rich_of(
           ~exp=sample.value,
           ~scope=string_of_int(sample.id),
-          ~preview=!live,
+          ~preview=!is_live(sample),
           (),
-        )
-        |> Option.map(~f=node => {
-             /* for SampleAnchor, as on a sample chip */
-             let sample_id =
-               Attr.create("data-sample-id", string_of_int(sample.id));
-             live
-               ? div(
-                   ~attrs=[
-                     Attr.classes([
-                       "rich-sample",
-                       "live",
-                       "indicated-sample",
-                     ]),
-                     sample_id,
-                   ],
-                   [node],
-                 )
-               : div(
-                   ~attrs=[
-                     Attr.classes(["rich-sample"]),
-                     sample_id,
-                     Attr.title("Focus this sample"),
-                     Attr.on_pointerdown_js_of_ocaml(_ =>
-                       data.ctx.parent(
-                         SampleFocus(
-                           Capture(
-                             Sample.capture_of_sample(sample),
-                             data.ctx.ap_id,
-                           ),
-                         ),
-                       )
-                     ),
-                   ],
-                   [node],
-                 );
-           });
+        );
+      let chip =
+        sample_chip(
+          ~display=Block,
+          ~indicated_sample_id=live_id,
+          data,
+          local,
+          view_seg,
+        );
+      let place = (sample: Sample.t, view: option(Node.t)) => {
+        let live = is_live(sample);
+        div(
+          ~attrs=
+            [
+              Attr.classes(
+                ["rich-sample"] @ (live ? ["live", "indicated-sample"] : []),
+              ),
+              /* for SampleAnchor, as on a sample chip */
+              Attr.create("data-sample-id", string_of_int(sample.id)),
+            ]
+            /* a chip has its own handlers, which focus its sample too */
+            @ (
+              live || Option.is_none(view)
+                ? []
+                : [
+                  Attr.title("Focus this sample"),
+                  Attr.on_pointerdown_js_of_ocaml(_ =>
+                    data.ctx.parent(
+                      SampleFocus(
+                        Capture(
+                          Sample.capture_of_sample(sample),
+                          data.ctx.ap_id,
+                        ),
+                      ),
+                    )
+                  ),
+                ]
+            ),
+          [
+            switch (view) {
+            | Some(node) => node
+            | None => chip(sample)
+            },
+          ],
+        );
       };
-      switch (List.filter_map(~f=view, samples)) {
-      | [] => None
-      | views => Some(div(~attrs=[Attr.classes(["rich-samples"])], views))
-      };
+      let views = List.map(~f=s => (s, rich_view(s)), samples);
+      let rich =
+        List.filter(~f=((_, view)) => Option.is_some(view), views);
+      List.is_empty(rich)
+        ? None
+        : Some((
+            div(
+              ~attrs=[Attr.classes(["rich-samples"])],
+              List.map(~f=((s, view)) => place(s, view), views),
+            ),
+            List.exists(~f=((s, _)) => is_live(s), rich),
+          ));
     };
     let rich_drawer =
       drawer && rich_in_drawer(model, info)
@@ -2997,17 +3044,20 @@ module M: Projector = {
                   && List.length(List.concat(data.groups)) > 1 =>
               rich_samples(data)
             | Some(_)
-            | None => rich_of()
+            | None => rich_of() |> Option.map(~f=view => (view, true))
             }
           )
-          |> Option.map(~f=content =>
-               rich_drawer_view(
-                 ~local,
-                 ~overflowing=drawer_overflow,
-                 /* auto-rich (no explicit renderer) has nothing to close:
-                    dismissal would just re-trigger */
-                 ~closable=Option.is_some(model.active_renderer),
-                 content,
+          |> Option.map(~f=((content, live)) =>
+               (
+                 rich_drawer_view(
+                   ~local,
+                   ~overflowing=drawer_overflow,
+                   /* auto-rich (no explicit renderer) has nothing to close:
+                      dismissal would just re-trigger */
+                   ~closable=Option.is_some(model.active_renderer),
+                   content,
+                 ),
+                 live,
                )
              )
         : None;
@@ -3026,7 +3076,8 @@ module M: Projector = {
                   ~display=Block,
                   ~include_nav_bar=false,
                   ~drawer_mode_active=true,
-                  ~rich_content=rich_drawer,
+                  ~rich_content=Option.map(~f=fst, rich_drawer),
+                  ~rich_live=Option.exists(~f=snd, rich_drawer),
                   ~scrollable=drawer_overflow,
                   data,
                   local,

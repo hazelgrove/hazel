@@ -6,13 +6,13 @@ type anchor =
   | Probe
   | Code;
 
-/* The rows that drawers above the locus row grew by. */
+/* How many rows further down the caret stands in the code than it would with
+   the previous drawers' rows. */
 let above_locus_delta_rows:
   (
-    ~prev: Haz3lcore.Id.Map.t(int),
-    ~curr: Haz3lcore.Id.Map.t(int),
-    ~measured: Haz3lcore.Measured.t,
-    ~locus_row: int
+    ~prev_rows: Haz3lcore.Id.Map.t(int),
+    ~syntax: Haz3lcore.CachedSyntax.t,
+    Haz3lcore.Zipper.t
   ) =>
   int;
 
@@ -37,8 +37,7 @@ let update:
   (
     ~editor_key: string,
     ~font_metrics: FontMetrics.t,
-    ~refractor_rows: Haz3lcore.Id.Map.t(int),
-    ~measured: Haz3lcore.Measured.t,
+    ~syntax: Haz3lcore.CachedSyntax.t,
     Haz3lcore.Zipper.t
   ) =>
   unit;
