@@ -86,8 +86,8 @@ let tests = (
         List.iter(
           [
             ("", ["yes", "yes", "yes", "yes", "yes"]),
-            ("a", ["yes", "yes", "unknown", "unknown", "unknown"]),
-            ("b", ["yes", "unknown", "yes", "unknown", "unknown"]),
+            ("a", ["yes", "yes", "no", "unknown", "unknown"]),
+            ("b", ["yes", "no", "yes", "unknown", "unknown"]),
             ("_", ["yes", "no", "no", "yes", "unknown"]),
             ("?", ["yes", "unknown", "unknown", "unknown", "unknown"]),
           ],

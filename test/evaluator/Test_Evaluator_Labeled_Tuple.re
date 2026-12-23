@@ -237,13 +237,28 @@ let singleton_lift_tests = [
       ("(a=(_=1))", "(" ++ call ++ " : ?) : (a=(_=Int))")
     ),
   ),
-  /* (b=1) is a value of the type (b=Int) and, lifted, of (a=(b=Int)), and
-     the rules that match are not the same. */
+  /* 2782/F96: the value has its label, and a rule of another is not for it */
+  evaluates(
+    "A case takes the rule of the value's label",
+    [
+      ("1", "let t : ? = (b=1) in case t | (a=x) => 0 | (b=y) => y end"),
+      ("1", "let t : ? = (b=1) in case t | (a=(b=x)) => 0 | (b=y) => y end"),
+      (
+        "1",
+        "let t : ? = [(b=1)] in case t | [(a=x)] => 0 | [(b=y)] => y end",
+      ),
+      ("2", "let t : ? = (b=1) in case t | (a=x) => 0 | _ => 2 end"),
+      (
+        "0",
+        "let t : (a=(b=Int)) = (b=1) in case t | (a=x) => 0 | _ => 2 end",
+      ),
+    ],
+  ),
   test_case(
-    "A case waits for a rule of one label on a value of another", `Quick, () =>
+    "It waits at a rule of one label if the value has none", `Quick, () =>
     List.iter(
       [
-        "let t : ? = (b=1) in case t | (a=x) => 0 | (b=y) => 1 end",
+        "let t : ? = (?=1) in case t | (a=x) => 0 | (b=y) => 1 end",
         "let t : ? = (_=1) in case t | (a=x) => 0 | _ => 1 end",
         "let t : ? = 1 in case t | (a=x) => 0 | _ => 1 end",
       ],

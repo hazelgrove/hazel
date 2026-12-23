@@ -368,6 +368,38 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   };
 };
 
+/* A case on a labeled value takes the first rule that has its labels, and that
+   rule is not marked Redundant, whether the type is known or not. A rule with
+   other labels may have its mark where it is known. */
+type labeled_case = {
+  arms: list(string),
+  value: string,
+  ty: string,
+  taken: int,
+};
+let taken_by_label = ({ arms, value, ty, taken }): verdict => {
+  let src =
+    Printf.sprintf(
+      "let t : %s = %s in case t %s end",
+      ty,
+      value,
+      String.concat(
+        ~sep=" ",
+        List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
+      ),
+    );
+  let v = evaluate(snd(statics(parse_exp(src))));
+  if (String.equal(show(v), Int.to_string(taken))) {
+    switch (coverage(arms, value, ty)) {
+    | Fails(_) as fails => fails
+    | Holds
+    | SaysNothing => Holds
+    };
+  } else {
+    Fails(Printf.sprintf("`%s` gives %s, not %d", src, show(v), taken));
+  };
+};
+
 /* The value of a program without errors, whatever its form; None if it has
    some */
 let result = (src: string): option(Exp.t) => {
@@ -673,6 +705,40 @@ let named_by_type =
           (String.is_empty(l) ? List.nth_exn(names, i) : l, v)
         ),
   );
+};
+
+let labeled_case: Gen.t(labeled_case) = {
+  let* size = weighted([(3, 1), (1, 2)]);
+  let names =
+    Gen.map(List.take(_, size), Gen.shuffle_list(["a=", "b=", "c="]));
+  let* wrap =
+    pick([
+      (s, _) => s,
+      (s, _) => "[" ++ s ++ "]",
+      (s, other) => "(" ++ s ++ ", " ++ other ++ ")",
+    ]);
+  let write = (f, names) => written(List.map(names, ~f=l => (l, f)));
+  let* of_value = names;
+  let* n = Gen.int_range(1, 3);
+  let* of_rules = Gen.list_size(Gen.return(n), names);
+  let* ty =
+    pick(["?", wrap("?", "Bool"), wrap(write("Int", of_value), "Bool")]);
+  let same_names = names =>
+    String.Set.equal(
+      String.Set.of_list(names),
+      String.Set.of_list(of_value),
+    );
+  Gen.return({
+    arms:
+      List.map(of_rules, ~f=names => wrap(write("_", names), "_")) @ ["_"],
+    value: wrap(write("1", of_value), "true"),
+    ty,
+    taken:
+      switch (List.findi(of_rules, ~f=(_, names) => same_names(names))) {
+      | Some((i, _)) => i
+      | None => n
+      },
+  });
 };
 
 /* What a program does with x, a tuple of the entries */
@@ -1623,6 +1689,21 @@ let tests = (
       ((arms, arg, ty)) => coverage(arms, arg, ty),
     ),
     law(
+      "A case takes the first rule with the labels of its value",
+      ~count=200,
+      ~enough=200,
+      ~print=
+        ({ arms, value, ty, _ }) =>
+          Printf.sprintf(
+            "%s : %s | %s",
+            value,
+            ty,
+            String.concat(~sep=" | ", arms),
+          ),
+      labeled_case,
+      taken_by_label,
+    ),
+    law(
       "A tuple gives the same with its type unknown",
       ~count=320,
       ~enough=20,
@@ -1766,6 +1847,34 @@ let tests = (
         gives("2", "let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)");
         gives("1", "let x : ? = (a=1, b=2) in fst(x)");
       },
+    ),
+    /* 2782/F96: a second exception to Precision. A type may put a value with a
+       label into an entry of another, and with the type unknown the value is
+       still what is written. All that is said of this is here. */
+    test_case(
+      "A value with a label is put into an entry only by a type", `Quick, () =>
+      List.iter(
+        [("0", "(a=(b=Int))"), ("1", "(b=Int)"), ("1", "?")],
+        ~f=((expected, ty)) =>
+        check(
+          string,
+          ty,
+          expected,
+          show(
+            evaluate(
+              snd(
+                statics(
+                  parse_exp(
+                    "let t : "
+                    ++ ty
+                    ++ " = (b=1) in case t | (a=x) => 0 | (b=y) => y end",
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      )
     ),
     holds("One that has them, in the type's order, does not depend on it", () =>
       precision(

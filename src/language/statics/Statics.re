@@ -3294,8 +3294,9 @@ and upat_to_info_map =
       /* First pass: analyze each element with the initial mode, so sibling
          elements can contribute to the refined element type via meet. We
          discard the intermediate info map and only use the synthesized types
-         to compute the refined mode. */
-      let (_, tys_first, _, _, _, _) =
+         to compute the refined mode, and the constraints: a label that only
+         a sibling says is not known to be the value's. */
+      let (_, tys_first, cons_first, _, _, _) =
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
@@ -3314,7 +3315,7 @@ and upat_to_info_map =
         Typ.meet_all(~empty=unknown, ctx, tys_first)
         |> Option.value(~default=mode);
       let refined_modes = List.init(List.length(ps), ~f=_ => refined_mode);
-      let (ctx, tys, cons, m, infos, ps_elabs) =
+      let (ctx, tys, _, m, infos, ps_elabs) =
         fold_patterns_with_modes(
           ~analyze=
             (~ctx, ~ana, ~duplicate_bindings, p, m) =>
@@ -3350,7 +3351,7 @@ and upat_to_info_map =
               ? [NoMeet(List, Typ.add_source(ids, tys))] : [],
           ~ctx,
           ~probe_targets,
-          ~constraint_=list_constraint(cons),
+          ~constraint_=list_constraint(cons_first),
           m,
         );
       | Some(ty) =>
@@ -3361,7 +3362,7 @@ and upat_to_info_map =
           ~marks=[],
           ~ctx,
           ~probe_targets,
-          ~constraint_=list_constraint(cons),
+          ~constraint_=list_constraint(cons_first),
           m,
         )
       };
@@ -3396,7 +3397,8 @@ and upat_to_info_map =
         ~ctx=tl.ctx,
         ~probe_targets=
           SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
-        ~constraint_=Coverage.Constraint.cons(hd.constraint_, tl.constraint_),
+        ~constraint_=
+          Coverage.Constraint.cons(hd_first.constraint_, tl.constraint_),
         m,
       );
     | Wild =>
