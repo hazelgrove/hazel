@@ -96,18 +96,27 @@ module M: Projector = {
        * selector. Must stay in sync with that threshold. */
       let scroll_threshold_rows = 10;
 
-      let header_row_chars =
-        List.sum((module Int), header, ~f=Unicode.Width.columns_of_string);
-      let widest_row_chars =
-        rows
-        |> List.map(~f=row =>
-             List.sum((module Int), row, ~f=e =>
-               Abbreviate.abbreviate_exp(~available=max_column_length, e)
-               |> snd
-             )
-           )
-        |> List.fold_left(~f=max, ~init=0, _);
-      let content_chars = max(header_row_chars, widest_row_chars);
+      /* The browser makes each column as wide as its widest cell, which may
+       * be in a different row for each. */
+      let content_chars =
+        List.fold(
+          rows,
+          ~init=List.map(~f=Unicode.Width.columns_of_string, header),
+          ~f=(widths, row) =>
+          List.mapi(widths, ~f=(i, width) =>
+            switch (List.nth(row, i)) {
+            | Some(e) =>
+              max(
+                width,
+                snd(
+                  Abbreviate.abbreviate_exp(~available=max_column_length, e),
+                ),
+              )
+            | None => width
+            }
+          )
+        )
+        |> List.sum((module Int), ~f=Fn.id);
 
       let num_rows = List.length(rows);
       let num_cols = List.length(header);

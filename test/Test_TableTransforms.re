@@ -568,6 +568,15 @@ let table_proj_width_tests = {
         check(bool, "six more columns", true, eight - two >= 6 * 4);
       },
     ),
+    /* one column's widest cell is its header, the other's its value */
+    test_case("each column gets room for its widest cell", `Quick, () =>
+      check(
+        int,
+        "as wide as two wide headers",
+        reserved_width([("quantity", G.int(1)), ("customer", G.int(1))]),
+        reserved_width([("quantity", G.int(1)), ("b", G.int(12345678))]),
+      )
+    ),
   ];
 };
 
