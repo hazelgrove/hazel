@@ -62,7 +62,7 @@ and print_sum = entries =>
   )
   |> String.concat(~sep=" ");
 
-let source = ({ defs, left, right }) =>
+let print_defs = defs =>
   List.mapi(defs, ~f=(i, { arity, body }) =>
     Printf.sprintf(
       "type T%d%s = %s in ",
@@ -76,15 +76,14 @@ let source = ({ defs, left, right }) =>
       },
     )
   )
-  |> String.concat
-  |> (
-    defs =>
-      Printf.sprintf(
-        "%slet x : (%s, %s) = ? in 0",
-        defs,
-        print(left),
-        print(right),
-      )
+  |> String.concat;
+
+let source = ({ defs, left, right }) =>
+  Printf.sprintf(
+    "%slet x : (%s, %s) = ? in 0",
+    print_defs(defs),
+    print(left),
+    print(right),
   );
 
 /* The reference. */

@@ -1,0 +1,425 @@
+/* A value cast from type to type, over parameterized and recursive types with
+   `?` in them. Each program has no static error, and
+
+   - if the value fits every type on its way, and the types agree but for `?`,
+     it comes out as it went in, with no cast that failed. So a type statics
+     makes up, such as that of two branches, says no more than the program.
+   - if not, a cast has failed, or what comes out is of the last type. So a cast
+     is neither dropped nor judged against another type.
+
+   Types and what fits them are those of Test_Statics_TypeEquality, which knows
+   nothing of how statics or evaluation go about it. */
+
+open Language;
+open Test_Statics_TypeEquality;
+
+type value =
+  | Int(int)
+  | Bool(bool)
+  | List(list(value))
+  | Tuple(list(value))
+  | Constructor(string, option(value))
+  /* A function from a type to a value. */
+  | Fun(typ, value);
+
+let rec print_value = (v: value): string => {
+  let commas = vs => String.concat(~sep=", ", List.map(vs, ~f=print_value));
+  switch (v) {
+  | Int(n) => Int.to_string(n)
+  | Bool(b) => Bool.to_string(b)
+  | List(vs) => "[" ++ commas(vs) ++ "]"
+  | Tuple(vs) => "(" ++ commas(vs) ++ ")"
+  | Constructor(c, None) => c
+  | Constructor(c, Some(Tuple(_) as v)) => c ++ "(" ++ print_value(v) ++ ")"
+  | Constructor(c, Some(v)) => c ++ "(" ++ print_value(v) ++ ")"
+  | Fun(ty, v) =>
+    Printf.sprintf("(fun (z : %s) -> %s)", print(ty), print_value(v))
+  };
+};
+
+/* A value of [ty], if one is found. */
+let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
+  open Util.OptUtil.Syntax;
+  let sub = ty => value_of(~defs, ~fuel=fuel - 1, ty, rs);
+  if (fuel == 0) {
+    None;
+  } else {
+    switch (unroll(defs, ty)) {
+    | Int => Some(Int(below(10, rs)))
+    | Bool => Some(Bool(below(2, rs) == 0))
+    | Hole => sub(pick([Int, Bool, List(Int)]: list(typ), rs))
+    | List(ty) =>
+      switch (sub(ty)) {
+      | Some(v) when below(3, rs) > 0 => Some(List([v]))
+      | Some(_)
+      | None => Some(List([]))
+      }
+    | Tuple(tys) =>
+      let+ vs = Option.all(List.map(tys, ~f=sub));
+      Tuple(vs);
+    | Arrow(t1, t2) =>
+      let+ v = sub(t2);
+      Fun(t1, v);
+    | Sum(entries) =>
+      let (c, payload) = pick(entries, rs);
+      switch (payload) {
+      | None => Some(Constructor(c, None))
+      | Some(ty) =>
+        switch (sub(ty)) {
+        | Some(v) => Some(Constructor(c, Some(v)))
+        | None =>
+          List.find_map(entries, ~f=((c, payload)) =>
+            Option.is_none(payload) ? Some(Constructor(c, None)) : None
+          )
+        }
+      };
+    /* Unrolled, a type is of one of the forms above. */
+    | Param(_)
+    | Use(_) => None
+    };
+  };
+};
+
+/* Whether [v] is of type [ty]. A function's type is looked at where it is
+   called, and not here. */
+let rec fits = (~defs, v: value, ty: typ): bool =>
+  switch (v, unroll(defs, ty)) {
+  | (_, Hole)
+  | (Int(_), Int)
+  | (Bool(_), Bool)
+  | (Fun(_), Arrow(_)) => true
+  | (List(vs), List(ty)) => List.for_all(vs, ~f=fits(~defs, _, ty))
+  | (Tuple(vs), Tuple(tys)) =>
+    List.length(vs) == List.length(tys)
+    && List.for_all2_exn(vs, tys, ~f=fits(~defs))
+  | (Constructor(c, payload), Sum(entries)) =>
+    switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
+    | (Some(None), None) => true
+    | (Some(Some(ty)), Some(v)) => fits(~defs, v, ty)
+    | (Some(Some(_)), None)
+    | (Some(None), Some(_))
+    | (None, _) => false
+    }
+  /* A value of any other form than its type's. */
+  | _ => false
+  };
+
+type step =
+  /* `let y : T = x` */
+  | Annotated(typ)
+  /* The same through `?`. */
+  | Through_hole(typ)
+  /* `if true then x else z`, where z is the value the program begins with, at
+     the type. */
+  | Merged(typ)
+  /* `f@<T>(x)`, f the identity and cast through `?`. */
+  | Applied(typ)
+  /* The same, f cast to a type function of two types. */
+  | Misapplied(typ)
+  /* The constructor of the value, cast to a function to the type, and applied
+     to the value's argument, of type `?`. The argument is taken from x0: as
+     written, a constructor in it would be of the type declared last. The
+     result is annotated: a constructor alone does not cast its argument. */
+  | Rebuilt(typ);
+
+type program = {
+  defs: list(def),
+  start: typ,
+  value,
+  steps: list(step),
+};
+let type_of_step =
+  fun
+  | Annotated(ty)
+  | Through_hole(ty)
+  | Merged(ty)
+  | Applied(ty)
+  | Misapplied(ty)
+  | Rebuilt(ty) => ty;
+
+let last_type = p =>
+  List.last(p.steps) |> Option.value_map(~default=p.start, ~f=type_of_step);
+
+let print_program = ({ defs, start, value, steps }) => {
+  let v = print_value(value);
+  let step = (i, step) => {
+    let (x, y) = (Printf.sprintf("x%d", i), Printf.sprintf("x%d", i + 1));
+    let through = ty =>
+      Printf.sprintf(
+        "let h : ? = %s in let %s : %s = h in ",
+        x,
+        y,
+        print(ty),
+      );
+    switch (step) {
+    | Annotated(ty) =>
+      Printf.sprintf("let %s : %s = %s in ", y, print(ty), x)
+    | Through_hole(ty) => through(ty)
+    | Merged(ty) =>
+      Printf.sprintf(
+        "let z : %s = %s in let %s = if true then %s else z in ",
+        print(ty),
+        v,
+        y,
+        x,
+      )
+    | Applied(ty) =>
+      Printf.sprintf(
+        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b -> b -> b = h in let h : ? = %s in let %s = f@<%s>(h) in ",
+        x,
+        y,
+        print(ty),
+      )
+    | Misapplied(ty) =>
+      Printf.sprintf(
+        "let h : ? = typfun a -> fun (w : a) -> w in let f : poly b, c -> b -> c = h in let %s = f@<?, %s>(%s) in ",
+        y,
+        print(ty),
+        x,
+      )
+    | Rebuilt(ty) =>
+      switch (value, unroll(defs, ty)) {
+      | (Constructor(c, Some(_)), Sum(entries)) =>
+        switch (List.Assoc.find(entries, c, ~equal=String.equal)) {
+        | Some(Some(payload)) =>
+          Printf.sprintf(
+            "let h : ? = case x0 | %s(w) => w | _ => ? end in let mk : %s -> %s = %s in let %s : %s = mk(h) in ",
+            c,
+            print(payload),
+            print(ty),
+            c,
+            y,
+            print(ty),
+          )
+        | Some(None)
+        | None => through(ty)
+        }
+      | _ => through(ty)
+      }
+    };
+  };
+  Printf.sprintf(
+    "%slet x0 : %s = %s in %sx%d",
+    print_defs(defs),
+    print(start),
+    v,
+    String.concat(List.mapi(steps, ~f=step)),
+    List.length(steps),
+  );
+};
+
+/* What came out. A cast that is left on a value is one that failed. Those in a
+   function wait for it to be called. */
+type outcome =
+  | Failed
+  | Value(value);
+let rec outcome_of = (e: Exp.t): option(outcome) => {
+  let all = (es, make) =>
+    List.map(es, ~f=outcome_of)
+    |> Option.all
+    |> Option.map(~f=outcomes =>
+         List.map(
+           outcomes,
+           ~f=
+             fun
+             | Value(v) => Some(v)
+             | Failed => None,
+         )
+         |> Option.all
+         |> Option.value_map(~default=Failed, ~f=vs => Value(make(vs)))
+       );
+  switch (e.term) {
+  | Asc(_) => Some(Failed)
+  | Parens(e) => outcome_of(e)
+  | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
+  | Atom(Bool(b)) => Some(Value(Bool(b)))
+  | ListLit(es) => all(es, vs => List(vs))
+  | Tuple(es) => all(es, vs => Tuple(vs))
+  | Constructor(c, _) => Some(Value(Constructor(c, None)))
+  | Ap(_, { term: Constructor(c, _), _ }, e) =>
+    all([e], vs => Constructor(c, List.hd(vs)))
+  | Ap(_) => Some(Failed)
+  | Fun(_)
+  | Closure(_, { term: Fun(_), _ }) => Some(Value(Fun(Hole, Int(0))))
+  /* The programs make no other value. */
+  | _ => None
+  };
+};
+let rec same_value = (v1: value, v2: value): bool =>
+  switch (v1, v2) {
+  | (Fun(_), Fun(_)) => true
+  | (List(vs1), List(vs2))
+  | (Tuple(vs1), Tuple(vs2)) =>
+    List.length(vs1) == List.length(vs2)
+    && List.for_all2_exn(vs1, vs2, ~f=same_value)
+  | (Constructor(c1, v1), Constructor(c2, v2)) =>
+    String.equal(c1, c2) && Option.equal(same_value, v1, v2)
+  /* Numbers and booleans, or two values of different forms. */
+  | _ => Poly.equal(v1, v2)
+  };
+
+/* The type each constructor in a value keeps says at least what the value's
+   type [ty] says of it. */
+let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
+  let precise = kept => is_meet(Ctx.empty, kept, ty, kept);
+  switch (
+    e.term,
+    Option.map(Typ.unfold_recursive(Ctx.empty, ty), ~f=Typ.term_of),
+  ) {
+  | (Parens(e), _) => keeps_type(e, ty)
+  | (Constructor(_, Some(Some(kept))), _) => precise(kept)
+  | (
+      Ap(
+        _,
+        {
+          term: Constructor(c, Some(Some({ term: Arrow(_, kept), _ }))),
+          _,
+        },
+        e,
+      ),
+      Some(Sum(entries)),
+    ) =>
+    precise(kept)
+    && (
+      switch (ConstructorMap.get_entry(c, entries)) {
+      | Some(Some(ty)) => keeps_type(e, ty)
+      | Some(None)
+      | None => false
+      }
+    )
+  | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (Tuple(es), Some(Prod(tys))) =>
+    List.length(es) == List.length(tys)
+    && List.for_all2_exn(es, tys, ~f=keeps_type)
+  /* Nothing in it keeps a type, or nothing is known of the type. */
+  | _ => true
+  };
+};
+
+let holds = (p: program): bool => {
+  let src = print_program(p);
+  let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+  QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  let (ctx, ty) =
+    Test_Statics_TypeLoops.annotation(
+      Printf.sprintf(
+        "%slet x : %s = ? in 0",
+        print_defs(p.defs),
+        print(last_type(p)),
+      ),
+    );
+  let shown = () => Test_Evaluator_TypAp.printed_with_ascriptions(result);
+  let types = [p.start, ...List.map(p.steps, ~f=type_of_step)];
+  let two_types =
+    List.exists(
+      p.steps,
+      ~f=
+        fun
+        | Misapplied(_) => true
+        | Annotated(_)
+        | Through_hole(_)
+        | Merged(_)
+        | Applied(_)
+        | Rebuilt(_) => false,
+    );
+  let fits_all =
+    !two_types
+    && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
+    && List.for_all(
+         List.cartesian_product(types, types), ~f=((left, right)) =>
+         switch (
+           reference(
+             ~limit=300,
+             {
+               defs: p.defs,
+               left,
+               right,
+             },
+           )
+         ) {
+         | Same => true
+         | Differ
+         | Not_found => false
+         }
+       );
+  switch (outcome_of(result)) {
+  | None => QCheck.Test.fail_reportf("no value: %s", shown())
+  | Some(Failed) when fits_all =>
+    QCheck.Test.fail_reportf("a cast failed that should not: %s", shown())
+  | Some(Failed) => true
+  | Some(Value(v)) when fits_all && !same_value(v, p.value) =>
+    QCheck.Test.fail_reportf("another value: %s", shown())
+  | Some(Value(v)) when !fits(~defs=p.defs, v, last_type(p)) =>
+    QCheck.Test.fail_reportf("not of the last type: %s", shown())
+  | Some(Value(_)) when !keeps_type(result, Typ.normalize(ctx, ty)) =>
+    QCheck.Test.fail_reportf("a constructor lost the type: %s", shown())
+  | Some(Value(_)) => true
+  };
+};
+
+let program = (rs): option(program) => {
+  let { defs, left, right } = pick([two_with_holes, one_family], rs, rs);
+  let near = () =>
+    switch (below(5, rs)) {
+    | 0 => Hole
+    | 1 => with_holes(left, rs)
+    | 2 => left
+    | 3 => right
+    | _ => with_holes(right, rs)
+    };
+  let step = _ => {
+    let ty = near();
+    switch (below(6, rs)) {
+    | 0 => Annotated(ty)
+    | 1 => Through_hole(ty)
+    | 2 => Merged(ty)
+    | 3 => Applied(ty)
+    | 4 when below(3, rs) == 0 => Misapplied(ty)
+    | _ => Rebuilt(ty)
+    };
+  };
+  let start = near();
+  value_of(~defs, start, rs)
+  |> Option.map(~f=value =>
+       {
+         defs,
+         start,
+         value,
+         steps: List.init(1 + below(3, rs), ~f=step),
+       }
+     );
+};
+
+let casts = (~speed_level, ~count, name) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      ~max_gen=count * 10,
+      QCheck.make(
+        program,
+        ~print=
+          fun
+          | None => "no program"
+          | Some(p) => print_program(p),
+      ),
+      fun
+      | None => QCheck.assume_fail()
+      | Some(p) => holds(p),
+    ),
+  );
+
+let tests = (
+  "Evaluator.Casts",
+  [
+    casts(~speed_level=`Quick, ~count=200, "a value cast from type to type"),
+    casts(
+      ~speed_level=`Slow,
+      ~count=3000,
+      "a value cast from type to type, more",
+    ),
+  ],
+);
