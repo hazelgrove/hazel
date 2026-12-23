@@ -567,7 +567,10 @@ let run_update = (cmd: any): any => {
     model;
   } else {
     let table = Js.Unsafe.obj([||]);
-    Stdlib.Hashtbl.iter((id, v) => Js.Unsafe.set(table, Js.string(id), v), now);
+    Stdlib.Hashtbl.iter(
+      (id, v) => Js.Unsafe.set(table, Js.string(id), v),
+      now,
+    );
     Js.Unsafe.fun_call(
       Js.Unsafe.js_expr(
         {|(function (model, now) {

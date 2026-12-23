@@ -22,7 +22,8 @@ open MvuShape;
    foreign_new and foreign_set note the value here and foreign_get reads
    it; when the run ends, each ref in the model it yields is given its
    new value, so whoever keeps that model keeps the data. */
-let foreign_now: Stdlib.Hashtbl.t(string, DHExp.t) = Stdlib.Hashtbl.create(4);
+let foreign_now: Stdlib.Hashtbl.t(string, DHExp.t) =
+  Stdlib.Hashtbl.create(4);
 
 /* ForeignRef((id, value)) ~> (id, value) */
 let foreign_ref = (r: DHExp.t): option((string, DHExp.t)) =>
