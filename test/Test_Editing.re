@@ -7739,8 +7739,7 @@ let projector_has_hidden_error =
   let splice_ids = List.map(splices_of(z), ~f=(s: Base.splice) => s.id);
   let in_cell = id =>
     List.exists(
-      [id, ...Language.Statics.Map.ancestors_of(id, statics.info_map)],
-      ~f=a =>
+      [id, ...Language.Statics.Map.ancestors_of(id, statics.info_map)], ~f=a =>
       List.mem(splice_ids, a, ~equal=Id.equal)
     );
   List.exists(statics.error_ids, ~f=id =>
