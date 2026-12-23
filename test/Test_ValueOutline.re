@@ -24,6 +24,7 @@ let body_text = (body: body): string =>
   | Text(t)
   | Summary(_, t) => Lazy.force(t)
   | Pretty(_, seg, _) => u.seg_to_string(seg)
+  | Cut(_, lines) => String.concat(~sep="\n", lines)
   | More(_, hidden, _) => count_note(hidden)
   };
 
@@ -35,7 +36,13 @@ let rec lines = (~indent="", o: out): list(string) =>
   | Block(b) =>
     [indent ++ prefix(b.label) ++ b.opener]
     @ List.concat_map(b.kids, ~f=lines(~indent=indent ++ "  "))
-    @ [indent ++ b.closer ++ b.suffix]
+    @ (
+      switch (b.closer) {
+      | Some(closer) => [indent ++ closer ++ b.suffix]
+      | None => []
+      }
+    )
+  | Preview(o, n) => lines(~indent, o) @ [indent ++ sprintf("+%d rows", n)]
   | Packed(rows) =>
     List.map(rows, ~f=toks =>
       indent
@@ -323,6 +330,7 @@ let rec pretty_rows = (o: out): list((string, option(string))) =>
   | Row(_)
   | Packed(_) => []
   | Block(b) => List.concat_map(b.kids, ~f=pretty_rows)
+  | Preview(o, _) => pretty_rows(o)
   };
 
 let long_string = {|"the quick brown fox jumps over the lazy dog and keeps on running"|};
@@ -1239,17 +1247,18 @@ let property = (name, ~narrowest, holds) =>
 let rec heads = (o: out): list((string, bool)) =>
   switch (o) {
   | Row(_, Summary(key, _), _) => [(key, false)]
-  | Row(_, Pretty(key, _, _), _) =>
+  | Row(_, Pretty(key, _, _) | Cut(key, _), _) =>
     can_fold_leaf(key) ? [(key, true)] : []
   | Row(_, Text(_) | More(_), _)
   | Packed(_) => []
   | Block(b) => [(b.key, true), ...List.concat_map(b.kids, ~f=heads)]
+  | Preview(o, _) => heads(o)
   };
 
 let rec counts = (o: out): int =>
   switch (o) {
   | Row(_, More(_), _) => 1
-  | Row(_, Text(_) | Summary(_) | Pretty(_), _) => 0
+  | Row(_, Text(_) | Summary(_) | Pretty(_) | Cut(_), _) => 0
   | Packed(rows) =>
     List.count(
       List.concat(rows),
@@ -1259,6 +1268,7 @@ let rec counts = (o: out): int =>
         | Item(_) => false,
     )
   | Block(b) => List.sum((module Int), b.kids, ~f=counts)
+  | Preview(o, _) => counts(o)
   };
 
 let rec blocks = (o: out): list(block) =>
@@ -1266,6 +1276,7 @@ let rec blocks = (o: out): list(block) =>
   | Row(_)
   | Packed(_) => []
   | Block(b) => [b, ...List.concat_map(b.kids, ~f=blocks)]
+  | Preview(o, _) => blocks(o)
   };
 
 let rec replace = (key, row: out, o: out): out =>
@@ -1276,6 +1287,7 @@ let rec replace = (key, row: out, o: out): out =>
       ...b,
       kids: List.map(b.kids, ~f=replace(key, row)),
     })
+  | Preview(o, n) => Preview(replace(key, row, o), n)
   | Row(_)
   | Packed(_) => o
   };
@@ -1284,8 +1296,9 @@ let rec summary_at = (key, o: out): option(string) =>
   switch (o) {
   | Row(_, Summary(k, t), _) =>
     String.equal(k, key) ? Some(Lazy.force(t)) : None
-  | Row(_, Text(_) | Pretty(_) | More(_), _)
+  | Row(_, Text(_) | Pretty(_) | Cut(_) | More(_), _)
   | Packed(_) => None
+  | Preview(o, _) => summary_at(key, o)
   | Block(b) => List.find_map(b.kids, ~f=summary_at(key))
   };
 
@@ -1336,7 +1349,7 @@ let fold_keeps_head =
           | None => false
           | Some(s) =>
             String.is_prefix(s, ~prefix=opener)
-            && String.is_suffix(s, ~suffix=closer)
+            && Option.exists(closer, ~f=c => String.is_suffix(s, ~suffix=c))
             && List.for_all(lines(folded), ~f=l =>
                  Util.Unicode.length(l) <= width
                )
@@ -1708,6 +1721,7 @@ let rec bodies = (o: out): list(body) =>
   switch (o) {
   | Row(_, body, _) => [body]
   | Block(b) => List.concat_map(b.kids, ~f=bodies)
+  | Preview(o, _) => bodies(o)
   | Packed(rows) =>
     List.concat_map(
       List.concat(rows),
@@ -1977,6 +1991,34 @@ let gen_folds: QCheck.Gen.t(folds) = {
   );
 };
 
+/* The rows of a preview, whatever is folded: the first of the outline, and how
+   many more there are. */
+let preview_is_first_rows =
+  any_value(
+    "a preview is the first rows of the outline",
+    ~count=1000,
+    QCheck.Gen.(triple(20 -- 60, 2 -- 20, gen_folds)),
+    ((width, max_rows, _)) =>
+      sprintf("%d columns, %d rows", width, max_rows),
+    ((v, (width, max_rows, folds))) => {
+      let whole = layout(u, v, ~width, ~rows=max_rows, ~folds);
+      let short = preview(u, whole, ~max_rows);
+      let rows = ValueOutline.rows(whole);
+      let expected =
+        rows <= max_rows
+          ? lines(whole)
+          : List.take(lines(whole), max_rows - 1)
+            @ [sprintf("+%d rows", rows - max_rows + 1)];
+      List.equal(String.equal, lines(short), expected)
+      && ValueOutline.rows(short) == List.length(expected)
+      || QCheck.Test.fail_reportf(
+           "%s\n--\n%s",
+           String.concat(~sep="\n", expected),
+           String.concat(~sep="\n", lines(short)),
+         );
+    },
+  );
+
 let layout_is_total =
   any_value(
     "any value has a layout, of as many rows as it says, at any width, rows and folds",
@@ -2000,7 +2042,8 @@ let layout_is_total =
         | Text(_) as body
         | Summary(_) as body
         | More(_) as body => !String.mem(body_text(body), '\n')
-        | Pretty(_) => true;
+        | Pretty(_)
+        | Cut(_) => true;
       ValueOutline.rows(o) >= 1
       && List.for_all(bodies(o), ~f=one_row)
       && (
@@ -2101,6 +2144,7 @@ let tests = (
     whole_line_is_printed,
     opened_is_printed,
     layout_is_total,
+    preview_is_first_rows,
     one_line_is_prettify,
     same_is_printed_alike,
   ],

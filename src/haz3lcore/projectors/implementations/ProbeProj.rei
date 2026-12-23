@@ -130,6 +130,8 @@ type probe_ctx = {
   model: probe_model,
   /* the first sample shown, for DrawerWidth.drag */
   first_sample: option(int),
+  /* the one the drawer shows whole; others are previews */
+  whole_sample: option(int),
 };
 /* The menu of one of this probe's samples. */
 let sample_menu: (Language.Id.t, Language.Sample.t) => Util.OpenMenu.owner;
@@ -169,6 +171,8 @@ module DrawerWidth: {
     action;
 };
 module DrawerHeight: {
+  /* The height cap until the drawer's edge is dragged. */
+  let max_rows: int;
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
   /* A drag of the drawer's bottom edge: the pointer's y when pressed, whether
@@ -226,8 +230,8 @@ type offside_data = {
 /* What is kept for a value goes by its identity, and an evaluation makes all
    values anew. */
 module SteadyValues: {
-  /* The samples of a probe, with the values this gave them the last time where
-     those are equal and written the same. Their ids are then the old ones. */
+  /* The samples of a probe, with the values this gave them before where those
+     are equal and written the same. Their ids are then the old ones. */
   let of_samples:
     (Language.Id.t, list(Language.Sample.t)) => list(Language.Sample.t);
 };

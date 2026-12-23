@@ -211,6 +211,26 @@ let rec view =
         (),
       ),
     ]);
+  let opened_leaf = (label, key, code: list(Node.t)) => {
+    /* an unlabeled item's head is only its caret, which then always shows */
+    let fold =
+      can_fold_leaf(key)
+        ? [
+          head(
+            ~kind="opener",
+            ~bare=Option.is_none(label),
+            ~caret=Some({js|▾|js}),
+            ~stop=stop(~expanded=true, key),
+            ~act=_ => on_fold(key, false),
+            label_tok(label),
+          ),
+        ]
+        : [];
+    div(
+      ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", key)],
+      fold @ [div(~attrs=[Attr.classes(["fold-pretty"])], code)],
+    );
+  };
   switch (o) {
   | Row(label, Text(t), suffix) =>
     row(label_tok(label) @ [tok(Lazy.force(t))] @ suffix_tok(suffix))
@@ -228,25 +248,9 @@ let rec view =
       @ suffix_tok(suffix),
     )
   | Row(label, Pretty(key, seg, _), _) =>
-    /* an unlabeled item's head is only its caret, which then always shows */
-    let fold =
-      can_fold_leaf(key)
-        ? [
-          head(
-            ~kind="opener",
-            ~bare=Option.is_none(label),
-            ~caret=Some({js|▾|js}),
-            ~stop=stop(~expanded=true, key),
-            ~act=_ => on_fold(key, false),
-            label_tok(label),
-          ),
-        ]
-        : [];
-    div(
-      ~attrs=[Attr.classes(["fold-row"]), Attr.create("data-fold", key)],
-      fold
-      @ [div(~attrs=[Attr.classes(["fold-pretty"])], [view_seg(seg)])],
-    );
+    opened_leaf(label, key, [view_seg(seg)])
+  | Row(label, Cut(key, lines), _) =>
+    opened_leaf(label, key, List.map(lines, ~f=l => row([tok(l)])))
   | Row(_, More(key, hidden, next), _) => row([more(key, hidden, next)])
   | Block(b) =>
     let fold = _ => on_fold(b.key, false);
@@ -269,20 +273,35 @@ let rec view =
           ~attrs=[Attr.classes(["fold-kids"])],
           List.map(~f=recur, b.kids),
         ),
-        row(
-          [
-            head(
-              ~kind="closer",
-              ~caret=None,
-              ~stop=None,
-              ~act=fold,
-              [tok(b.closer)],
+      ]
+      @ (
+        switch (b.closer) {
+        | Some(closer) => [
+            row(
+              [
+                head(
+                  ~kind="closer",
+                  ~caret=None,
+                  ~stop=None,
+                  ~act=fold,
+                  [tok(closer)],
+                ),
+              ]
+              @ suffix_tok(b.suffix),
             ),
           ]
-          @ suffix_tok(b.suffix),
-        ),
-      ],
+        | None => []
+        }
+      ),
     );
+  | Preview(o, left_out) =>
+    div([
+      recur(o),
+      div(
+        ~attrs=[Attr.classes(["fold-row", "rows-left-out"])],
+        [text(sprintf("+%d %s", left_out, left_out == 1 ? "row" : "rows"))],
+      ),
+    ])
   | Packed(rows) =>
     div(
       ~attrs=[Attr.classes(["fold-packed"])],

@@ -117,22 +117,21 @@ let schedule_found = (find: unit => option(Js.t(Dom_html.element))): unit => {
   scheduled := Some(Found(find));
 };
 
-let in_same_projector = (el: Js.t(Dom_html.element)): bool =>
-  switch (
-    Js.Opt.to_option(el##closest(Js.string(".projector"))),
-    Js.Opt.to_option(Dom_html.document##.activeElement),
-  ) {
-  | (Some(projector), Some(active)) =>
-    Js.to_bool(
-      Js.Unsafe.meth_call(
-        projector,
-        "contains",
-        [|Js.Unsafe.inject(active)|],
-      ),
-    )
-  | (Some(_), None)
-  | (None, _) => false
-  };
+let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
+  Js.Opt.to_option(Dom_html.document##.activeElement)
+  |> Option.exists(~f=active =>
+       String.equal(Js.to_string(active##.id), Id.cls(id))
+       || Js.Opt.to_option(el##closest(Js.string(".projector")))
+       |> Option.exists(~f=projector =>
+            Js.to_bool(
+              Js.Unsafe.meth_call(
+                projector,
+                "contains",
+                [|Js.Unsafe.inject(active)|],
+              ),
+            )
+          )
+     );
 
 let schedule_stay = (): unit =>
   scheduled :=

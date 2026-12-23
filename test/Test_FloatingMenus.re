@@ -30,7 +30,7 @@ let make_page: Js.Unsafe.any =
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
       menu.style = {setProperty: () => {}};
-      return {main, menu};
+      return {main, menu, data};
     })|},
   );
 
@@ -41,7 +41,9 @@ type placed = {
   side: list(string),
 };
 
-let place = (~box_bottom=800., (left, top, right, bottom)): placed => {
+let place =
+    (~box_bottom=800., ~menu_width=180, ~data=[], (left, top, right, bottom))
+    : placed => {
   let page =
     Js.Unsafe.fun_call(
       make_page,
@@ -50,6 +52,14 @@ let place = (~box_bottom=800., (left, top, right, bottom)): placed => {
       ),
     );
   let menu = Js.Unsafe.get(page, "menu");
+  Js.Unsafe.set(menu, "offsetWidth", menu_width);
+  List.iter(data, ~f=((name, value)) =>
+    Js.Unsafe.set(
+      Js.Unsafe.get(page, "data"),
+      Js.string(name),
+      value |> Option.map(~f=Js.string) |> Js.Opt.option,
+    )
+  );
   with_props(
     document(),
     [
@@ -143,6 +153,36 @@ let floating_tests = [
     },
   ),
   test_case(
+    "a menu too wide for either side starts at the pane's left edge",
+    `Quick,
+    () =>
+    place(~menu_width=979, (880., 100., 950., 125.))
+    |> check_place("wide", ~left=0., ~top=125., ~side="open-down-left")
+  ),
+  test_case(
+    "a menu at the caret opens below its line, or above it near the bottom",
+    `Quick,
+    () => {
+      /* the caret in code that starts at 100,100, on a line 25 tall */
+      let at_caret = (~x, ~y) =>
+        place(
+          ~data=[
+            ("anchor-edge", None),
+            ("local-left", Some(Float.to_string(x))),
+            ("local-top", Some(Float.to_string(y +. 25.))),
+            ("local-above", Some(Float.to_string(y))),
+          ],
+          (100., 100., 950., 790.),
+        );
+      at_caret(~x=50., ~y=50.)
+      |> check_place("top", ~left=150., ~top=175., ~side="open-down-right");
+      at_caret(~x=50., ~y=600.)
+      |> check_place("bottom", ~left=150., ~top=500., ~side="open-up-right");
+      at_caret(~x=800., ~y=600.)
+      |> check_place("corner", ~left=720., ~top=500., ~side="open-up-left");
+    },
+  ),
+  test_case(
     "a menu hangs from the part of its sample that shows",
     `Quick,
     () => {
@@ -160,12 +200,16 @@ let floating_tests = [
 
 /* --- MenuListener --- */
 
-/* A menu listener with its document, as a fresh page would have. [press] is a
-   click on an element of the given class; [close]d counts the close effects. */
+/* A menu listener with its document, as a fresh page would have. The menu's
+   element is "menu"; there are others like it on the page, of the class
+   "test-menu". [press] is a click on an element of this id and class; [closed]
+   counts the close effects; [passed] is the keys the listener let through. */
 type listener = {
   open_menu: unit => unit,
-  press: string => unit,
+  press: (~id: string=?, string) => unit,
   key: string => unit,
+  remove_menu: unit => unit,
+  passed: ref(list(string)),
   closed: ref(int),
   keys: ref(list(string)),
 };
@@ -173,6 +217,7 @@ type listener = {
 let with_listener = (f: listener => unit): unit => {
   let handlers: ref(list((string, Js.Unsafe.any))) = ref([]);
   let time = ref(0.);
+  let present = ref(true);
   /* The listeners go on the document when a menu first syncs. */
   let fire = (name, event) =>
     List.Assoc.find(handlers^, ~equal=String.equal, name)
@@ -190,10 +235,19 @@ let with_listener = (f: listener => unit): unit => {
         ),
       ),
     ),
-    /* the menu is on the page */
     (
       "querySelector",
-      Js.Unsafe.inject(Js.wrap_callback(_ => Js.some(Js.Unsafe.obj([||])))),
+      Js.Unsafe.inject(
+        Js.wrap_callback(selector =>
+          present^
+          || !
+               String.is_substring(
+                 Js.to_string(selector),
+                 ~substring="'menu'",
+               )
+            ? Js.some(Js.Unsafe.obj([||])) : Js.null
+        ),
+      ),
     ),
   ];
   let clock = Js.Unsafe.inject(Js.wrap_callback(() => Js.float(time^)));
@@ -206,7 +260,6 @@ let with_listener = (f: listener => unit): unit => {
           Util.MenuListener.Make(
             Util.MenuListener.MkPage(),
             {
-              let menu_class = "test-menu";
               let supports_keys = true;
               let scroll_into_view = false;
               let close_on_scroll = false;
@@ -215,11 +268,15 @@ let with_listener = (f: listener => unit): unit => {
           );
         let closed = ref(0);
         let keys = ref([]);
+        let passed = ref([]);
         f({
           closed,
           keys,
+          passed,
+          remove_menu: () => present := false,
           open_menu: () => {
             Listener.sync(
+              ~owner="menu",
               ~menu_open=true,
               ~on_close=() => Effect.of_sync_fun(() => incr(closed), ()),
               ~handle_key=
@@ -234,26 +291,32 @@ let with_listener = (f: listener => unit): unit => {
             /* past the grace period of the click that opened it */
             time := time^ +. 1000.;
           },
-          press: cls =>
+          press: (~id="", cls) =>
             fire(
               "pointerdown",
               Js.Unsafe.fun_call(
                 Js.Unsafe.eval_string(
-                  {|(cls => ({target: {parentNode: null, classList: {contains: c => c === cls}}}))|},
+                  {|((id, cls) => ({target: {id, parentNode: null, classList: {contains: c => c === cls}}}))|},
                 ),
-                [|Js.Unsafe.inject(Js.string(cls))|],
+                [|
+                  Js.Unsafe.inject(Js.string(id)),
+                  Js.Unsafe.inject(Js.string(cls)),
+                |],
               ),
             ),
-          key: k =>
-            fire(
-              "keydown",
+          key: k => {
+            let event =
               Js.Unsafe.fun_call(
                 Js.Unsafe.eval_string(
-                  {|(key => ({key, preventDefault() {}, stopPropagation() {}}))|},
+                  {|(key => ({key, stopped: false, preventDefault() {}, stopPropagation() {this.stopped = true}}))|},
                 ),
                 [|Js.Unsafe.inject(Js.string(k))|],
-              ),
-            ),
+              );
+            fire("keydown", event);
+            if (!Js.to_bool(Js.Unsafe.get(event, "stopped"))) {
+              passed := [k, ...passed^];
+            };
+          },
         });
       },
     )
@@ -277,9 +340,26 @@ let listener_tests = [
     () =>
     with_listener(({ open_menu, press, closed, _ }) => {
       open_menu();
-      press("test-menu");
+      press(~id="menu", "test-menu");
       press("menu-trigger");
       check(int, "still open", 0, closed^);
+      press(~id="other", "test-menu");
+      check(int, "a click in another like it", 1, closed^);
+    })
+  ),
+  test_case(
+    "a menu that has left the page takes no key, though others like it are there",
+    `Quick,
+    () =>
+    with_listener(({ open_menu, key, keys, passed, remove_menu, _ }) => {
+      open_menu();
+      key("ArrowDown");
+      check(list(string), "there", [], passed^);
+      remove_menu();
+      key("ArrowDown");
+      key("ArrowDown");
+      check(list(string), "gone", ["ArrowDown", "ArrowDown"], passed^);
+      check(list(string), "nor acts on it", ["ArrowDown"], keys^);
     })
   ),
   test_case("an open menu takes the keys it handles", `Quick, () =>
@@ -352,8 +432,35 @@ let open_menu_tests = [
               Option.is_some(OpenMenu.of_probe(other.probe))
               && Option.is_none(OpenMenu.of_probe(column.probe)),
             );
-            /* the test page has no elements */
-            OpenMenu.close_undrawn();
+            /* on its own sample: the listener closes it, before the toggle */
+            OpenMenu.press();
+            run(OpenMenu.close(other));
+            run(OpenMenu.toggle(other));
+            shows(
+              "a press that closed it doesn't open it",
+              [false, false, false],
+            );
+            OpenMenu.press();
+            run(OpenMenu.toggle(other));
+            shows("the next press does", [false, false, true]);
+            /* on another's */
+            OpenMenu.press();
+            run(OpenMenu.close(other));
+            run(OpenMenu.toggle(sample));
+            shows("nor does it keep another closed", [true, false, false]);
+            /* the test page has no elements, but in a cell not selected */
+            with_props(
+              document(),
+              [
+                (
+                  "getElementById",
+                  Js.Unsafe.inject(
+                    Js.wrap_callback(_ => Js.some(Js.Unsafe.obj([||]))),
+                  ),
+                ),
+              ],
+              OpenMenu.close_undrawn,
+            );
             shows("left out by a render", [false, false, false]);
           },
         ~finally=() => OpenMenu.redraw := (() => Effect.Ignore),

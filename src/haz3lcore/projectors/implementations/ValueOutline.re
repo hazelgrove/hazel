@@ -529,6 +529,8 @@ type body =
   /* an opened wide leaf, pretty-printed with its suffix: path, segment,
      rows */
   | Pretty(string, Segment.t, int)
+  /* the first lines of an opened leaf at path, in a preview */
+  | Cut(string, list(string))
   /* hidden items of the sequence at path; clicking shows `next` items */
   | More(string, int, int);
 
@@ -537,12 +539,15 @@ type out =
   | Block(block)
   /* short items packed across rows */
   | Packed(list(list(packed)))
+  /* a preview: the first rows, then how many it leaves out */
+  | Preview(out, int)
 and block = {
   key: string,
   label: option(string),
   opener: string,
   kids: list(out),
-  closer: string,
+  /* none where a preview ends before it */
+  closer: option(string),
   suffix: string,
 }
 and packed =
@@ -552,11 +557,51 @@ and packed =
 let rec rows = (o: out): int =>
   switch (o) {
   | Row(_, Pretty(_, _, r), _) => max(1, r)
-  | Row(_) => 1
+  | Row(_, Cut(_, lines), _) => List.length(lines)
+  | Row(_, Text(_) | Summary(_) | More(_), _) => 1
   | Block(b) =>
-    List.fold_left(~f=(acc, k) => acc + rows(k), ~init=2, b.kids)
+    List.fold_left(
+      ~f=(acc, k) => acc + rows(k),
+      ~init=Option.is_some(b.closer) ? 2 : 1,
+      b.kids,
+    )
   | Packed(rs) => List.length(rs)
+  | Preview(o, _) => rows(o) + 1
   };
+
+/* The first `n` rows, at least one, of an outline that has more. */
+let rec first_rows = (u: ProjectorBase.utility, o: out, n: int): out =>
+  switch (o) {
+  | Row(label, Pretty(key, seg, _), suffix) =>
+    /* in plain text, as a segment can't end inside a piece of code */
+    let lines = List.take(String.split(u.seg_to_string(seg), ~on='\n'), n);
+    Row(label, Cut(key, lines), suffix);
+  | Block(b) =>
+    let rec go = (kids, n) =>
+      switch (kids) {
+      | [kid, ...rest] when n > 0 =>
+        let r = rows(kid);
+        r <= n ? [kid, ...go(rest, n - r)] : [first_rows(u, kid, n)];
+      | []
+      | [_, ..._] => []
+      };
+    Block({
+      ...b,
+      kids: go(b.kids, n - 1),
+      closer: None,
+      suffix: "",
+    });
+  | Packed(rs) => Packed(List.take(rs, n))
+  | Row(_, Text(_) | Summary(_) | More(_) | Cut(_), _)
+  | Preview(_) => o
+  };
+
+let preview = (u: ProjectorBase.utility, o: out, ~max_rows: int): out => {
+  let total = rows(o);
+  let shown = max(1, max_rows - 1);
+  total <= max(2, max_rows)
+    ? o : Preview(first_rows(u, o, shown), total - shown);
+};
 
 let child_key = (key: string, i: int): string =>
   key == "" ? string_of_int(i) : key ++ "." ++ string_of_int(i);
@@ -754,7 +799,7 @@ let rec emit =
           label,
           opener,
           kids,
-          closer,
+          closer: Some(closer),
           suffix,
         });
       }

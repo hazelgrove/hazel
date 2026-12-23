@@ -57,8 +57,8 @@ there. The fields and what each is for:
   `view_seg` (renders embedded segments without recursive projector
   handling — use for cell contents, sub-expressions, etc.), `local`
   (dispatches your `action`), `parent` (dispatches into the surrounding
-  editor — most commonly `SetSyntax`), `drawn` (the rows to
-  draw, see "What Many mode draws" below; a view of a fixed size ignores it).
+  editor — most commonly `SetSyntax`), `max_rows`
+  (for a preview, see "What Many mode draws" below; a small view ignores it).
 
 `TableRenderer.re` is the reference implementation; copy its skeleton
 when starting a new renderer.
@@ -93,15 +93,18 @@ registry. The flow:
 
 ## What Many mode draws
 
-Many mode may have 30 samples with a table of any length each, of which a
-few tables and 15 rows show. `DrawerWindow` follows what shows, after each
-frame, and `ProbeProj` passes `render` the rows to draw of each sample as
-`~drawn`: those that show and a few more, none for a sample off the page, and
-all for the focused one once the focus has rested on it (for Cmd+F). A view
-must be as large as if it drew everything, or the drawer would jump while it
-scrolls: `TableCore.table_window` leaves out rows but keeps their height, and
-gets the column widths from `column_widths`. Outside Many mode `~drawn` is
-`None`: draw it all.
+The focused sample's view is always whole. The views beside it, up to 29, are
+previews: `ProbeProj` passes `render` a `~max_rows`, the height of the drawer,
+and a view with more rows than that shows the first ones and says how many it
+leaves out ("+85 rows"). So a long table costs what a short one does, except
+where the focus is. A preview doesn't scroll: it stays in place while the
+focused view does. It must be as wide as the whole view, or the drawer would
+jump when the focus moves; `TableCore.table_preview` gets the widths from
+`column_widths`. Elsewhere `~max_rows` is `None`: draw it all.
+
+A sample drawn as text follows the same rule, also in a drawer without tables:
+`ProbeProj.whole_sample` says which one is whole, and `ValueOutline.preview` cuts
+the others.
 
 ## Existential packs and `Type.Id.t`
 

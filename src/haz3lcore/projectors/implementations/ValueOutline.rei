@@ -34,6 +34,8 @@ type body =
   /* an opened wide leaf, pretty-printed with its suffix: path, segment,
      rows */
   | Pretty(string, Segment.t, int)
+  /* the first lines of an opened leaf at path, in a preview */
+  | Cut(string, list(string))
   /* hidden items of the sequence at path; clicking shows `next` items */
   | More(string, int, int);
 
@@ -43,13 +45,16 @@ type out =
   | Block(block)
   /* short items packed across rows */
   | Packed(list(list(packed)))
+  /* a preview: the first rows, then how many it leaves out */
+  | Preview(out, int)
 and block = {
   /* the group's path into the value: "0.3" is item 3 of item 0 */
   key: string,
   label: option(string),
   opener: string,
   kids: list(out),
-  closer: string,
+  /* none where a preview ends before it */
+  closer: option(string),
   suffix: string,
 }
 and packed =
@@ -58,6 +63,10 @@ and packed =
 
 /* The height of a layout. */
 let rows: out => int;
+
+/* The outline itself if it has at most this many rows (two, for less), else a
+   Preview of so many, the last of them saying how many it leaves out. */
+let preview: (ProjectorBase.utility, out, ~max_rows: int) => out;
 
 /* Whether an opened leaf at this path folds back: all but the root. */
 let can_fold_leaf: string => bool;

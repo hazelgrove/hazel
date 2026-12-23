@@ -8,9 +8,6 @@
 include MenuListener.Make(
           MenuListener.App,
           {
-            /* Not `context-menu`, which the editor's menu also has: this class is
-             * how the listener tells that a column menu is still on the page. */
-            let menu_class = "column-menu";
             let supports_keys = true;
             let scroll_into_view = true;
             let close_on_scroll = false;

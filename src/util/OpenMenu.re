@@ -54,10 +54,27 @@ let of_probe = (probe: Id.t): option((string, Menu.state)) =>
 let set = (owner: owner, menu: Menu.t): unit =>
   current := Option.map(~f=state => (owner, state), menu);
 
+/* The menu that was open when the latest press began. A press outside a menu
+ * closes it before the pressed element hears of it, which for a menu's own
+ * sample would then open it again. */
+let at_press: ref(option(owner)) = ref(None);
+let press = (): unit => at_press := Option.map(~f=fst, current^);
+
 let toggle = (owner: owner): Effect.t(unit) =>
   Effect.bind(
     Effect.of_sync_fun(
-      () => set(owner, is_open(owner) ? None : Menu.opened),
+      () => {
+        let was_open =
+          is_open(owner) || Option.exists(at_press^, ~f=equal_owner(owner));
+        at_press := None;
+        if (was_open) {
+          if (is_open(owner)) {
+            current := None;
+          };
+        } else {
+          set(owner, Menu.opened);
+        };
+      },
       (),
     ),
     ~f=redraw^,
@@ -84,7 +101,7 @@ let close = (owner: owner): Effect.t(unit) => update(owner, Close);
 let close_undrawn = (): unit =>
   switch (current^) {
   | Some(({ element, _ }, _))
-      when Option.is_none(JsUtil.get_elem_by_id_opt(element)) =>
+      when Option.is_none(JsUtil.get_elem_in_selected_cell(element)) =>
     current := None
   | Some(_)
   | None => ()
