@@ -254,6 +254,12 @@ module LetPatternLabels = {
         "All entries in the argument must have labels, but some were not provided: [(label=String, value=?)]",
       ],
     ),
+    /* 2782/F136: it was also said to be of the wrong size */
+    marks(
+      "A tuple pattern within two labels has one error, as its value has",
+      "let (c=x, y) : (d=(c=(c=Int, Int))) = (d=(c=(c=1, 2))) in x",
+      ["Unexpected label c; expecting label d"],
+    ),
     /* 2782/F122: what is said of the programs of its review */
     marks(
       "A pattern has another label than its own type",

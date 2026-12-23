@@ -3203,8 +3203,9 @@ and upat_to_info_map =
 
   /* This lifts a pattern into a singleton labeled tuple, as
      autolabel_singleton_tuple does an expression: the value's pattern is
-     analyzed once, and the tuple has what the tuple rule would make of it. */
-  let elaborate_singleton_tuple = (inner_ty, l, m) => {
+     analyzed once, and the tuple has what the tuple rule would make of it. The
+     `inner_labels` go between `l` and the pattern, outermost first. */
+  let elaborate_singleton_tuple = (~inner_labels=[], inner_ty, l, m) => {
     let original_pattern = Pat.fresh(term);
     let (inner_info, inner_elab, m) =
       upat_to_info_map(
@@ -3219,17 +3220,34 @@ and upat_to_info_map =
         original_pattern,
         m,
       );
-    let lifted_to = p => rewrap(Tuple([TupleEntry.labeled(l, p)]));
+    let lifted_to = p =>
+      rewrap(
+        Tuple([
+          TupleEntry.labeled(
+            l,
+            List.fold_right(inner_labels, ~init=p, ~f=(l, p) =>
+              Tuple([TupleEntry.labeled(l, p)]) |> Pat.fresh
+            ),
+          ),
+        ]),
+      );
+    let around = (~f, x) =>
+      List.fold_right([l, ...inner_labels], ~init=x, ~f);
+    let lifted_ty =
+      around(~f=(l, ty) => Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp);
     let lifted = lifted_to(original_pattern);
     let (info, elab, m) =
       add(
         ~user_term=lifted,
         ~elab_term=lifted_to(inner_elab),
-        ~rule_ty=Prod([Typ.labeled_entry(l, inner_info.ty)]) |> Typ.temp,
-        ~syn_ty=Prod([Typ.labeled_entry(l, inner_info.syn_ty)]) |> Typ.temp,
+        ~rule_ty=lifted_ty(inner_info.ty),
+        ~syn_ty=lifted_ty(inner_info.syn_ty),
         ~ctx=inner_info.ctx,
         ~probe_targets=inner_info.probe_targets,
-        ~constraint_=Coverage.Constraint.Tuple([inner_info.constraint_]),
+        ~constraint_=
+          around(inner_info.constraint_, ~f=(_, c) =>
+            Coverage.Constraint.Tuple([c])
+          ),
         m,
       );
     let info = {
@@ -3243,13 +3261,19 @@ and upat_to_info_map =
           }),
         ),
     };
-    (info, elab, add_info(IdTagged.ids(lifted), InfoPat(info), m));
+    (
+      info,
+      elab,
+      inner_info.syn_ty,
+      add_info(IdTagged.ids(lifted), InfoPat(info), m),
+    );
   };
 
   /* refused_literal for a tuple pattern with labels of its own. Such a rule may
      not match, as any other with an error. */
-  let refused_pattern = (entries, inner_ty, l, m) => {
-    let (info, elab, m) = elaborate_singleton_tuple(inner_ty, l, m);
+  let refused_pattern = (entries, inner_ty, l, ~inner_labels, m) => {
+    let (info, elab, syn, m) =
+      elaborate_singleton_tuple(inner_ty, ~inner_labels, l, m);
     let expected_labels =
       LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, entries);
     let (is_label_wrong, m) =
@@ -3279,7 +3303,7 @@ and upat_to_info_map =
             info,
             ExpectationMismatch({
               ana,
-              syn: info.syn_ty,
+              syn,
               written_size: Some(List.length(entries)),
             }),
             (),
@@ -3903,7 +3927,8 @@ and upat_to_info_map =
         switch (
           LabeledTupleStaticsHelpers.labels_missing_around(ctx, ana, entries)
         ) {
-        | Some(([_, ..._], _)) => refused_pattern(entries, ana_ty, l1, m)
+        | Some(([l, ...inner_labels], inner_ty)) =>
+          refused_pattern(entries, inner_ty, l, ~inner_labels, m)
         | Some(([], _))
         | None => default_case()
         }
@@ -3929,13 +3954,17 @@ and upat_to_info_map =
           switch (Pat.strip_wrappers(upat).term) {
           | Var(name) when String.equal(name, l1) =>
             /* Pattern name matches label - this is destructuring */
-            elaborate_singleton_tuple(ana_ty, l1, m)
+            let (info, elab, _, m) =
+              elaborate_singleton_tuple(ana_ty, l1, m);
+            (info, elab, m);
           | _ =>
             /* Pattern name doesn't match label - use full tuple type */
             default_case()
           }
         | Entries(_)
-        | NoTuple => elaborate_singleton_tuple(ana_ty, l1, m)
+        | NoTuple =>
+          let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
+          (info, elab, m);
         };
       }
     | None => default_case()
