@@ -13,9 +13,7 @@ let incomplete_tiles_deep: t => list(Piece.tile);
 let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
-let shape_affix:
-  (Util.Direction.t, t, Nib.Shape.t) =>
-  (Util.Aba.t(list(Secondary.t), Grout.t), Nib.Shape.t, t);
+let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
@@ -61,6 +59,7 @@ let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
+let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
 let skip_secondary_and_grout: Piece.t => bool;
