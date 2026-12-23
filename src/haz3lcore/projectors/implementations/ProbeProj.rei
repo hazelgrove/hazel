@@ -1,11 +1,3 @@
-/* The drawer's sizes that a drag or a key sets. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type drawer_sizes = {
-  rows: option(int),
-  width: option(int),
-  samples: list((int, int)),
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
@@ -38,7 +30,11 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  | SetSizes(drawer_sizes)
+  /* the drawer's height, its width, and that of a sample by itself; None is
+     the default, and for a sample the drawer's */
+  | SetDrawerRows(option(int))
+  | SetDrawerWidth(option(int))
+  | SetSampleWidth(int, option(int))
   | ResetSettings;
 type sample_display =
   | Inline
@@ -135,7 +131,7 @@ module DrawerWidth: {
   type owner =
     | Probe
     | Sample(int);
-  /* The model's sizes, with this width. */
+  /* Sets this width: to what the model has, if it is this already. */
   let resize: (probe_model, owner, int) => action;
   /* What Shift+Left/Right does, by columns. */
   let step:
@@ -150,7 +146,7 @@ module DrawerHeight: {
   let max_rows: int;
   /* The drawer's height cap in rows: the dragged height, or the default. */
   let cap: probe_model => int;
-  /* The model's sizes, with this height. */
+  /* Sets this height: to what the model has, if it is this already. */
   let resize: (probe_model, int) => action;
   /* A drag of the drawer's bottom edge: the pointer's y when pressed, whether
      it has moved since, and the drawer's rows. */

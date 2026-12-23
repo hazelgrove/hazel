@@ -13,14 +13,6 @@ open RichProbeRegistry;
 
 /* Global, UI-only probe display state (mutable refs). See ZipperBase.re. */
 
-/* The drawer's sizes that a drag or a key sets. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type drawer_sizes = {
-  rows: option(int),
-  width: option(int),
-  samples: list((int, int)),
-};
-
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_model = {
   active_renderer: option(packed_model),
@@ -90,18 +82,6 @@ let model_string_for_renderer = (rid: string): option(string) =>
            |> Sexplib.Sexp.to_string
          );
 
-let sizes_of = (m: probe_model): drawer_sizes => {
-  rows: m.drawer_rows,
-  width: m.drawer_width,
-  samples: m.sample_widths,
-};
-let with_sizes = (m: probe_model, sizes: drawer_sizes): probe_model => {
-  ...m,
-  drawer_rows: sizes.rows,
-  drawer_width: sizes.width,
-  sample_widths: sizes.samples,
-};
-
 let renderer_of_model_string = (model: string): option(string) =>
   switch (probe_model_of_sexp(Sexplib.Sexp.of_string(model))) {
   | { active_renderer: Some(PModel(rid, _, _)), _ } => Some(rid)
@@ -121,7 +101,11 @@ type action =
   | SetDrawerMode(bool)
   | SetFold(string, bool)
   | ShowItems(string, int)
-  | SetSizes(drawer_sizes)
+  /* the drawer's height, its width, and that of a sample by itself; None is
+     the default, and for a sample the drawer's */
+  | SetDrawerRows(option(int))
+  | SetDrawerWidth(option(int))
+  | SetSampleWidth(int, option(int))
   | ResetSettings;
 
 type sample_display =
@@ -469,28 +453,16 @@ module DrawerWidth = {
   let of_sample = (model: probe_model, sample: Sample.t): int =>
     width(model, owner(model, sample));
 
-  /* The model's sizes, with this width: the same if it is so already, though
-     an owner without a width of its own shares that of the probe. */
+  /* Sets this width. If the model has it already, that is what the model has,
+     which for a sample can be that of the probe. */
   let resize = (model: probe_model, owner: owner, columns: int): action => {
     let columns = max(ValueOutline.min_width, columns);
-    let sizes = sizes_of(model);
-    SetSizes(
-      columns == width(model, owner)
-        ? sizes
-        : (
-          switch (owner) {
-          | Probe => {
-              ...sizes,
-              width: Some(columns),
-            }
-          | Sample(id) => {
-              ...sizes,
-              samples:
-                List.Assoc.add(sizes.samples, id, columns, ~equal=Int.equal),
-            }
-          }
-        ),
-    );
+    let set = (old: option(int)) =>
+      columns == width(model, owner) ? old : Some(columns);
+    switch (owner) {
+    | Probe => SetDrawerWidth(set(model.drawer_width))
+    | Sample(id) => SetSampleWidth(id, set(own(model, id)))
+    };
   };
 
   /* What Shift+Left/Right does, by columns. */
@@ -532,18 +504,10 @@ module DrawerHeight = {
   let cap = (model: probe_model): int =>
     Option.value(model.drawer_rows, ~default=max_rows);
 
-  /* The model's sizes, with this height, as DrawerWidth.resize. */
+  /* Sets this height, as DrawerWidth.resize. */
   let resize = (model: probe_model, rows: int): action => {
     let rows = max(min_rows, rows);
-    let sizes = sizes_of(model);
-    SetSizes(
-      rows == cap(model)
-        ? sizes
-        : {
-          ...sizes,
-          rows: Some(rows),
-        },
-    );
+    SetDrawerRows(rows == cap(model) ? model.drawer_rows : Some(rows));
   };
 
   /* A drag of the drawer's bottom edge. The height is where the pointer is in
@@ -2887,9 +2851,28 @@ module M: Projector = {
           ...List.Assoc.remove(model.shown, ~equal=String.equal, key),
         ],
       }
-    | SetSizes(sizes) =>
-      Settings.version := Settings.version^ + 1;
-      with_sizes(model, sizes);
+    | SetDrawerRows(rows) => {
+        ...model,
+        drawer_rows: rows,
+      }
+    | SetDrawerWidth(width) => {
+        ...model,
+        drawer_width: width,
+      }
+    | SetSampleWidth(id, width) => {
+        ...model,
+        /* by id, so that a width set back leaves the model as it was */
+        sample_widths:
+          (
+            switch (width) {
+            | Some(w) =>
+              List.Assoc.add(model.sample_widths, id, w, ~equal=Int.equal)
+            | None =>
+              List.Assoc.remove(model.sample_widths, id, ~equal=Int.equal)
+            }
+          )
+          |> List.sort(~compare=((a, _), (b, _)) => Int.compare(a, b)),
+      }
     | ResetSettings =>
       Settings.reset_mode();
       SampleLength.reset();

@@ -166,25 +166,31 @@ let no_modifiers =
     (key, js(Js_of_ocaml.Js._false))
   );
 
-/* The sizes that Shift+Right on the open drawer sets. */
-let resized = (info, model): list(ProbeProj.drawer_sizes) => {
-  let calls = ref([]);
+/* What a key with Shift, on the open drawer, does to the probe, and to what is
+   around it. */
+let shift_key =
+    (key: string, info, model)
+    : (list(ProbeProj.action), list(ProjectorBase.external_action)) => {
+  let (actions, others) = (ref([]), ref([]));
   let local = action => {
-    switch (ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))) {
-    | SetSizes(sizes) => calls := [sizes, ...calls^]
-    | _ => () /* this lists one action, whatever others there are */
-    };
+    let action =
+      ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action));
+    actions := [action, ...actions^];
+    Ui_effect.Ignore;
+  };
+  let parent = action => {
+    others := [action, ...others^];
     Ui_effect.Ignore;
   };
   let ignore = js(Js_of_ocaml.Js.wrap_callback(() => ()));
-  view(~local, info, model).below
+  view(~local, ~parent, info, model).below
   |> Option.value_exn
   |> H.unsafe_convert_exn
   |> H.select_first_exn(~selector=".live-offside")
   |> H.trigger(
        ~event_name="onkeydown",
        ~extra_fields=[
-         ("key", js(Js_of_ocaml.Js.string("ArrowRight"))),
+         ("key", js(Js_of_ocaml.Js.string(key))),
          ("code", js(Js_of_ocaml.Js.string(""))),
          ("preventDefault", ignore),
          ("stopPropagation", ignore),
@@ -196,10 +202,12 @@ let resized = (info, model): list(ProbeProj.drawer_sizes) => {
             ),
        ],
      );
-  calls^;
+  (actions^, others^);
 };
 
-let resizes = (info, model): int => List.length(resized(info, model));
+/* Each does this one thing, or nothing. */
+let resizes = (info, model): int =>
+  List.length(fst(shift_key("ArrowRight", info, model)));
 
 let count = (node: H.t, selector: string): int =>
   List.length(H.select(node, ~selector));
@@ -1076,7 +1084,7 @@ let tests = (
           switch (
             ProbeProj.action_of_sexp(ProbeProj.M.sexp_of_action(action))
           ) {
-          | SetSizes({ rows, _ }) =>
+          | SetDrawerRows(rows) =>
             changes := [(rows, DragStep.current^), ...changes^]
           | _ => () /* this lists one action, whatever others there are */
           };
@@ -1277,19 +1285,17 @@ let tests = (
                 ...read(model_of("drawer")),
                 sample_widths: [(1, 40)],
               };
+              let own =
+                ProbeProj.M.model_of_sexp(
+                  ProbeProj.sexp_of_probe_model(own),
+                );
               check(
-                list(pair(int, int)),
+                bool,
                 mode ++ ": the keys resize the one shown",
-                [(1, 44)],
-                List.concat_map(
-                  resized(
-                    info,
-                    ProbeProj.M.model_of_sexp(
-                      ProbeProj.sexp_of_probe_model(own),
-                    ),
-                  ),
-                  ~f=sizes =>
-                  sizes.samples
+                true,
+                Poly.equal(
+                  fst(shift_key("ArrowRight", info, own)),
+                  [ProbeProj.SetSampleWidth(1, Some(44))],
                 ),
               );
             },

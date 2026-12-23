@@ -178,11 +178,28 @@ let drag_through =
 let drag = (m, size, sizes) =>
   drag_through(m, size, List.map(sizes, ~f=n => (false, n)));
 
-/* What someone does to a probe, and undo. */
-type step =
-  | Drag(size, list((bool, int)))
-  | Key(size, int)
+/* What Shift+Esc on a probe does. */
+let shift_escape = (m: History.Model.t): History.Model.t => {
+  let m = apply(m, probe_local(m, ResetSettings));
+  apply(m, focus_action(Reset));
+};
+
+/* What a key or a click does to a probe. */
+type change =
+  | Resize(size, int)
   | Do(Haz3lcore.ProbeProj.action)
+  | Pin
+  | ShiftEscape;
+
+/* Of a drag: a move to a size, or a key meanwhile. A move marked as early
+   comes before the render that the last one asked for. */
+type held =
+  | Move(bool, int)
+  | Meanwhile(change);
+
+type step =
+  | Drag(size, list(held))
+  | Change(change)
   | Undo
   | Redo;
 
@@ -192,66 +209,147 @@ let show_step = {
     | Rows => "rows"
     | Width(Probe) => "width"
     | Width(Sample(id)) => sprintf("width of %d", id);
+  let show_change =
+    fun
+    | Resize(size, n) => sprintf("%s to %d", show_size(size), n)
+    | Do(a) => Haz3lcore.ProbeProj.show_action(a)
+    | Pin => "pin or unpin"
+    | ShiftEscape => "Shift+Esc";
+  let show_held =
+    fun
+    | Move(early, n) => sprintf("%d%s", n, early ? "!" : "")
+    | Meanwhile(c) => "(" ++ show_change(c) ++ ")";
   fun
   | Drag(size, moves) =>
     sprintf(
-      "drag %s:%s",
+      "drag %s: %s",
       show_size(size),
-      String.concat(
-        List.map(moves, ~f=((early, n)) =>
-          sprintf(" %d%s", n, early ? "!" : "")
-        ),
-      ),
+      String.concat(~sep=" ", List.map(moves, ~f=show_held)),
     )
-  | Key(size, n) => sprintf("%s to %d", show_size(size), n)
-  | Do(a) => Haz3lcore.ProbeProj.show_action(a)
+  | Change(c) => show_change(c)
   | Undo => "undo"
   | Redo => "redo";
 };
 
 let gen_step: QCheck.Gen.t(step) = {
   open QCheck.Gen;
-  let sized = f =>
-    oneof([
-      map(n => f(Rows, n), 12 -- 17),
-      map(n => f(Width(Probe), n), 78 -- 82),
-      map2((id, n) => f(Width(Sample(id)), n), 1 -- 2, 78 -- 82),
-    ]);
+  /* on both sides of the default, and of the sizes that others have */
+  let near =
+    fun
+    | Rows => 12 -- 17
+    | Width(_) => 78 -- 82;
+  let size =
+    oneof_list([Rows, Width(Probe), Width(Sample(1)), Width(Sample(2))]);
   let key = oneof_list(["", "0", "1"]);
+  let change =
+    oneof_weighted([
+      (3, size >>= (size => map(n => Resize(size, n), near(size)))),
+      (3, map2((k, b) => Do(SetFold(k, b)), key, bool)),
+      (1, map2((k, n) => Do(ShowItems(k, n)), key, 1 -- 3)),
+      (1, return(Do(ToggleAutoRich))),
+      (2, return(Pin)),
+    ]);
+  let held = size =>
+    oneof_weighted([
+      (4, map2((early, n) => Move(early, n), bool, near(size))),
+      (1, map(c => Meanwhile(c), change)),
+    ]);
   oneof_weighted([
     (
-      4,
-      map2(
-        (size, moves) => Drag(size, moves),
-        oneof_list([Rows, Width(Probe), Width(Sample(1))]),
-        list_size(1 -- 5, pair(bool, oneof([12 -- 17, 78 -- 82]))),
+      3,
+      size
+      >>= (
+        size => map(ms => Drag(size, ms), list_size(1 -- 6, held(size)))
       ),
     ),
-    (2, sized((size, n) => Key(size, n))),
-    (3, map2((k, b) => Do(SetFold(k, b)), key, bool)),
-    (1, map2((k, n) => Do(ShowItems(k, n)), key, 1 -- 3)),
-    (1, return(Do(ToggleAutoRich))),
-    (1, return(Do(ResetSettings))),
-    (4, return(Undo)),
+    (5, map(c => Change(c), change)),
+    (3, return(Undo)),
     (2, return(Redo)),
   ]);
 };
 
-/* The states before and after the one shown, the nearest first. */
-type timeline = {
-  past: list(string),
-  now: string,
-  future: list(string),
+/* What undo restores of a probe. */
+type shown_state = {
+  model: string,
+  pin: bool,
+};
+let state = (m: History.Model.t): shown_state => {
+  model: probe_model(m),
+  pin: pinned(m),
 };
 
-/* Undo and redo go through the states that each thing done left, where a drag
-   is one thing done, and one that changes nothing is none. */
+/* The states before and after the one shown, the nearest first; and whether
+   the last step is that of the drag going on. */
+type timeline = {
+  past: list(shown_state),
+  now: shown_state,
+  future: list(shown_state),
+  of_drag: bool,
+};
+
+/* Undo and redo go through the states that each thing done left. A key or a
+   click is one, if it changes something. The moves of a drag are one, unless
+   the last is back where it began; a key meanwhile ends that one. */
+let after = (~move, t: timeline, now: shown_state): timeline =>
+  if (Poly.equal(now, t.now)) {
+    t;
+  } else {
+    switch (t.past) {
+    | [before, ...past] when move && t.of_drag =>
+      Poly.equal(before, now)
+        ? {
+          past,
+          now,
+          future: [],
+          of_drag: false,
+        }
+        : {
+          ...t,
+          now,
+          future: [],
+        }
+    | past => {
+        past: [t.now, ...past],
+        now,
+        future: [],
+        of_drag: move,
+      }
+    };
+  };
+
+/* A size set changes that size alone. */
+let sets_only = (size, m, m'): bool => {
+  let (a, b) = (probe(m), probe(m'));
+  let others = (p: Haz3lcore.ProbeProj.probe_model, id) =>
+    List.filter(p.sample_widths, ~f=((other, _)) => other != id)
+    |> List.sort(~compare=Poly.compare);
+  let kept =
+    switch (size) {
+    | Rows => {
+        ...b,
+        drawer_rows: a.drawer_rows,
+      }
+    | Width(Probe) => {
+        ...b,
+        drawer_width: a.drawer_width,
+      }
+    | Width(Sample(id)) =>
+      Poly.equal(others(a, id), others(b, id))
+        ? {
+          ...b,
+          sample_widths: a.sample_widths,
+        }
+        : b
+    };
+  Poly.equal(kept, a);
+};
+
 let undo_is_a_list_of_states =
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="undo and redo go through what each action left",
-      ~count=150,
+      ~count=300,
       QCheck.make(
         ~print=
           steps => String.concat(~sep="\n", List.map(steps, ~f=show_step)),
@@ -261,77 +359,109 @@ let undo_is_a_list_of_states =
       steps => {
         let m0 = with_probe();
         let base = undo_len(m0);
-        let act = (m, { past, now, _ } as t, m') => {
-          let now' = probe_model(m');
-          let changed = !String.equal(now, now');
-          /* a drag that comes back has changed something meanwhile, and there
-             is nothing to redo after a change */
-          let future = redo_len(m') < redo_len(m) ? [] : t.future;
-          (
-            m',
-            changed
-              ? {
-                past: [now, ...past],
-                now: now',
-                future: [],
-              }
-              : {
-                ...t,
-                future,
-              },
-          );
+        let agree = ((m, t)) => {
+          let ok =
+            Poly.equal(state(m), t.now)
+            && undo_len(m) == base
+            + List.length(t.past)
+            && redo_len(m) == List.length(t.future);
+          ok
+            ? (m, t)
+            : QCheck.Test.fail_reportf(
+                "%d undo steps for %d, %d redo steps for %d",
+                undo_len(m) - base,
+                List.length(t.past),
+                redo_len(m),
+                List.length(t.future),
+              );
         };
-        let take = ((m, t), step) =>
+        let resized = (size, m, m') =>
+          sets_only(size, m, m')
+            ? m' : QCheck.Test.fail_report("it set another size as well");
+        let change = ((m, t), c) => {
+          let m' =
+            switch (c) {
+            | Resize(size, n) =>
+              resized(
+                size,
+                m,
+                apply(m, probe_local(m, resize(m, size, n))),
+              )
+            | Do(a) => apply(m, probe_local(m, a))
+            | Pin => apply(m, pin)
+            | ShiftEscape => shift_escape(m)
+            };
+          let t' = after(~move=false, t, state(m'));
+          agree((m', t'));
+        };
+        let take = ((m, t) as at, step) =>
           switch (step, t) {
-          | (Undo, { past: [before, ...past], now, future }) => (
+          | (Undo, { past: [now, ...past], _ }) =>
+            agree((
               apply(m, undo),
               {
                 past,
-                now: before,
-                future: [now, ...future],
+                now,
+                future: [t.now, ...t.future],
+                of_drag: false,
               },
-            )
-          | (Redo, { past, now, future: [after, ...future] }) => (
+            ))
+          | (Redo, { future: [now, ...future], _ }) =>
+            agree((
               apply(m, redo),
               {
-                past: [now, ...past],
-                now: after,
+                past: [t.now, ...t.past],
+                now,
                 future,
+                of_drag: false,
               },
-            )
-          | (Undo | Redo, _) => (m, t)
+            ))
+          | (Undo | Redo, _) => at
+          | (Change(c), _) => change(at, c)
           | (Drag(size, moves), _) =>
-            act(m, t, drag_through(m, size, moves))
-          | (Key(size, n), _) =>
-            act(m, t, apply(m, probe_local(m, resize(m, size, n))))
-          | (Do(a), _) => act(m, t, apply(m, probe_local(m, a)))
+            let drag = Haz3lcore.Id.mk();
+            let start = m;
+            let (at, _) =
+              List.fold(
+                moves, ~init=(at, m), ~f=(((m, t) as at, rendered), held) =>
+                switch (held) {
+                | Meanwhile(c) =>
+                  let (m, _) as at = change(at, c);
+                  (at, m);
+                | Move(early, n) =>
+                  let rendered = early ? rendered : m;
+                  let m' =
+                    apply(
+                      m,
+                      probe_local(~drag, rendered, resize(start, size, n)),
+                    );
+                  /* one from an older render has what that had */
+                  let m' = early ? m' : resized(size, m, m');
+                  (agree((m', after(~move=true, t, state(m')))), rendered);
+                }
+              );
+            let (m, t) = at;
+            (
+              m,
+              {
+                ...t,
+                of_drag: false,
+              },
+            );
           };
-        let agrees = ((m, t)) =>
-          String.equal(probe_model(m), t.now)
-          && undo_len(m) == base
-          + List.length(t.past)
-          && redo_len(m) == List.length(t.future);
         let start = (
           m0,
           {
             past: [],
-            now: probe_model(m0),
+            now: state(m0),
             future: [],
+            of_drag: false,
           },
         );
-        let (last, ok) =
-          List.fold(
-            steps,
-            ~init=(start, true),
-            ~f=((at, ok), step) => {
-              let at = take(at, step);
-              (at, ok && agrees(at));
-            },
-          );
         /* and all the way back */
         let rec back = ((_, t) as at) =>
-          agrees(at) && (List.is_empty(t.past) || back(take(at, Undo)));
-        ok && back(last);
+          List.is_empty(t.past) || back(take(at, Undo));
+        back(List.fold(steps, ~init=start, ~f=take));
       },
     ),
   );
