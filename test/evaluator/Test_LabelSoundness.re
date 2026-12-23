@@ -31,6 +31,9 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
      Where a value's type leaves a label or a size open, no cast asks for it.
+   - Soundness, precision: `map([(1, 2)], fun (a=x, b=y) -> x)` stops at the
+     function's pattern. map's type is of functions from ? to ?, so that no cast
+     asks for the labels here either.
    - Precision: `let x : (a=Int, b=Int) = (1, 2) in
      case (x : ?) | (a=p, b=q) => p | _ => 0 end` gives 1, and 0 with x : ?. As a
      program runs, no type gives a tuple labels.
@@ -47,6 +50,10 @@
      on c. At once c moves 2 from b to a, and no type of f(_, 2, _) can say that.
    - In part: `f(_=_, _, _, 5)` for parameters a, b, one without a label, and c is
      refused. What is written first goes last, and no label says so.
+   - In part, soundness: `f(_, b=_, _)(_=1, b=2, 3)` for parameters a, b and c is
+     accepted, and stops at the function. At once it has an error. The type of
+     the rest has no label for a, as c could move it, and a type that has none
+     takes a `_` too.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value. */
 open Alcotest;
@@ -1436,6 +1443,9 @@ type two_ways = {
   /* Whether a deferral is written with `_`, and others without a label. They may
      be of an order that no type of the rest can say. */
   may_be_out_of_order: bool,
+  /* Whether the rest has a `_` where the deferral has no label. Several of these
+     may have no type that says which label is missing. */
+  may_be_accepted: bool,
   /* In part where the rest is expected without labels, if it has none */
   without_labels: option(string),
 };
@@ -1566,6 +1576,12 @@ let two_ways: Gen.t(two_ways) = {
     may_be_out_of_order:
       List.mem(first, ("_=", "_"), ~equal=Poly.equal)
       && List.mem(first, ("", "_"), ~equal=Poly.equal),
+    may_be_accepted:
+      List.exists(split, ~f=(((l, _), rest)) =>
+        String.is_empty(l)
+        && Option.exists(rest, ~f=((l, _)) => String.equal(l, "_="))
+      )
+      && List.count(first, ~f=Poly.equal(("", "_"))) > 1,
     without_labels:
       Option.some_if(
         !List.exists(rest, ~f=is_labeled),
@@ -1585,7 +1601,16 @@ let two_ways: Gen.t(two_ways) = {
 /* Both have an error or neither, the same type, and the same finished value, if
    any. What is refused only in part has a mark on a label that says so. */
 let same_in_part =
-    ({ in_part, at_once, may_be_refused, may_be_out_of_order, _ }: two_ways)
+    (
+      {
+        in_part,
+        at_once,
+        may_be_refused,
+        may_be_out_of_order,
+        may_be_accepted,
+        _,
+      }: two_ways,
+    )
     : verdict => {
   let look = src => {
     let exp = parse_exp(src);
@@ -1629,6 +1654,9 @@ let same_in_part =
   if (errs && !errs' && (may_be_refused || may_be_out_of_order)) {
     on_a_label || may_be_out_of_order
       ? SaysNothing : fails("Refused in part without a mark on a label");
+  } else if (errs' && !errs && may_be_accepted) {
+    Option.is_none(v)
+      ? SaysNothing : fails("Only in part is accepted, and gives a value");
   } else if (!Bool.equal(errs, errs')) {
     fails(errs ? "Only in part has errors" : "Only at once has errors");
   } else if (!Option.equal(Typ.equal, ty, ty')) {
@@ -2524,6 +2552,14 @@ let tests = (
       "A let stops at a label that its value's type leaves open",
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
+    stops(
+      "Also in a function that another calls",
+      "map([(1, 2)], fun (a=x, b=y) -> x)",
+    ),
+    stops(
+      "And in a partially applied one, at a `_` that its type cannot refuse",
+      "let f = fun (a=x, b=y, c=z) -> x in f(_, b=_, _)(_=1, b=2, 3)",
+    ),
     stops("And at a size", "let t : ? = 1 in let (p : Int, q) = t in p"),
     stops(
       "So does a function, whatever its type became",
@@ -2550,6 +2586,9 @@ let tests = (
       soundness(
         "let x : ? = (b=1, a=2, 3) in let f = fun (a=p, b=q, r) -> p in f(x)",
       )
+    ),
+    holds("And a `_` that it asks for", () =>
+      soundness("let x : ? = (_=1, b=2) in let f = fun (p, _=q) -> p in f(x)")
     ),
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was

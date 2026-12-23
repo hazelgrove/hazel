@@ -110,6 +110,19 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
+let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool =>
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+  | Entries(entries) =>
+    List.exists(entries, ~f=entry =>
+      switch (entry) {
+      | Labeled(_) => !TupleEntry.label_unknown(entry)
+      | Unlabeled(_) => false
+      }
+    )
+  | MayBeTuple
+  | NoTuple => false
+  };
+
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
 let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool =>

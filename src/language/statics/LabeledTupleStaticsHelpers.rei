@@ -24,6 +24,9 @@ let check_label:
   list(Mark.t);
 /* The known labels of the product [ana], if it is one */
 let labels_of_ana: (Ctx.t, Typ.t) => option(list(string));
+/* Whether [ana] is a product that says of some entry which label it has, or with
+   `_` that it has none */
+let asks_for_labels: (Ctx.t, Typ.t) => bool;
 /* The labels a tuple with these entries, analyzed against [ana], may have, if
    they are known; None when an open entry of [ana] may take them, or [ana] is
    not a product. A single entry may have none where no tuple is expected. */
