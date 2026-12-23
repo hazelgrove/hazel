@@ -441,6 +441,13 @@ module Law = {
   };
 };
 
+let has_ended = (run: Dynamics.run) =>
+  switch (run) {
+  | Finished(_)
+  | Stopped => true
+  | Unsettled => false
+  };
+
 /* After a step from `before` to the state now. */
 let check_step = (s: session, step: step, before: state) => {
   let t = live(s);
@@ -511,14 +518,16 @@ let check_step = (s: session, step: step, before: state) => {
     | Ask(id) =>
       let has_it =
         Shown.of_run(was.focus, ed.dynamics) |> Shown.has_focus(id);
-      has_it
-        ? was
-        : {
-          ...was,
-          asked: [id],
-          met: false,
-          must_fill: None,
-        };
+      {
+        /* it takes the place of a request that waits, also where it is met at
+           once */
+
+        ...was,
+        asked: [id],
+        met: has_it,
+        must_fill: None,
+        unpinned: was.unpinned && !has_it,
+      };
     | Toggle_probe => {
         ...was,
         may_fill: new_probes @ was.may_fill,
@@ -564,6 +573,11 @@ let check_step = (s: session, step: step, before: state) => {
       ? was
       : {
         ...was,
+        /* a run ends a request with none of its probes left; Auto Probe may
+           bring such a line back later */
+        asked:
+          has_ended(run)
+            ? List.filter(was.asked, ~f=mem(live_probes)) : was.asked,
         met:
           was.met
           || Option.exists(focus.probe, ~f=id =>
