@@ -121,9 +121,7 @@ type mode =
 
 /* Check if the remaining doc fits on this line (first-line check only).
  * Indent is irrelevant to first-line fitting, so cmds carry only (mode, doc). */
-let rec fits =
-        (~one_line=false, remaining: int, cmds: list((mode, doc))): bool => {
-  let fits = fits(~one_line);
+let rec fits = (remaining: int, cmds: list((mode, doc))): bool =>
   if (remaining < 0) {
     false;
   } else {
@@ -138,15 +136,12 @@ let rec fits =
     | [(Breaking, Break), ..._] => true
     | [(Flat, SoftBreak), ...rest] => fits(remaining, rest) /* 0 cost */
     | [(Breaking, SoftBreak), ..._] => true
-    | [(Flat, HardBreak), ...rest] when one_line =>
-      fits(remaining - 1, rest)
     | [(Flat, HardBreak), ..._] => false /* Group can't go flat with HardBreak */
     | [(Breaking, HardBreak), ..._] => true
     | [(m, Nest(_, x)), ...rest] => fits(remaining, [(m, x), ...rest])
     | [(_, Group(x)), ...rest] => fits(remaining, [(Flat, x), ...rest])
     };
   };
-};
 
 /* Layout output commands */
 type output =
@@ -158,12 +153,9 @@ type output =
  * Cmds carry (indent, mode, doc); indent is the current nesting level
  * in characters, used to indent newlines emitted inside Breaking groups.
  * Tail-recursive (reversed accumulator) so output length doesn't
- * grow the call stack under js_of_ocaml.
- * With `one_line`, a hard break is a space too: given width enough, the
- * output has no newlines. */
+ * grow the call stack under js_of_ocaml. */
 let layout =
-    (~one_line=false, width: int, col: int, cmds: list((int, mode, doc)))
-    : list(output) => {
+    (width: int, col: int, cmds: list((int, mode, doc))): list(output) => {
   /* Push ONewline then N OSpaces of indent onto the reversed acc. */
   let break_with_indent = (indent: int, acc: list(output)): list(output) =>
     List.init(indent, ~f=_ => OSpace) @ [ONewline, ...acc];
@@ -187,8 +179,6 @@ let layout =
     | [(_, Flat, SoftBreak), ...rest] => go(acc, col, rest) /* emit nothing */
     | [(i, Breaking, SoftBreak), ...rest] =>
       go(break_with_indent(i, acc), 0, rest)
-    | [(_, _, HardBreak), ...rest] when one_line =>
-      go([OSpace, ...acc], col + 1, rest)
     | [(i, _, HardBreak), ...rest] =>
       go(break_with_indent(i, acc), 0, rest)
     | [(i, m, Nest(n, x)), ...rest] =>
@@ -201,7 +191,7 @@ let layout =
             [(i, Flat, x), ...rest],
           ),
         );
-      if (fits(~one_line, width - col, fit_cmds)) {
+      if (fits(width - col, fit_cmds)) {
         go(acc, col, [(i, Flat, x), ...rest]);
       } else {
         go(acc, col, [(i, Breaking, x), ...rest]);
@@ -1428,8 +1418,7 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 /* === Main formatting === */
 
-let format_segment =
-    (~one_line=false, ~settings: settings, seg: Segment.t): Segment.t => {
+let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
   let blank_lines = classify_blank_lines(seg);
   absorbable_comments := classify_trailing_comments(seg);
@@ -1441,8 +1430,7 @@ let format_segment =
   | _ =>
     let doc = Group(segment_to_doc(settings, content));
     /* Step 3: Layout */
-    let outputs =
-      layout(~one_line, settings.width, 0, [(0, Breaking, doc)]);
+    let outputs = layout(settings.width, 0, [(0, Breaking, doc)]);
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
@@ -1478,17 +1466,67 @@ let prettify =
   |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
 
-/* The line that a segment is in a wide enough space, where it breaks nowhere.
-   Only a token that has line breaks of its own, such as a string, keeps them. */
-let on_one_line = (seg: Segment.t): Segment.t =>
-  format_segment(
-    ~one_line=true,
-    ~settings={
-      ...default_settings,
-      width: Int.max_value,
-    },
-    seg,
+/* === One line === */
+
+/* Whether prettify, where nothing has to break, puts a space between two
+   neighbors in a segment. */
+let spaced = (prev: Piece.t, next: Piece.t): bool =>
+  !(
+    Piece.is_comma(next)
+    || Piece.is_semi(next)
+    || Piece.is_dot(next)
+    || Piece.is_dot(prev)
+    /* applied to what is in the brackets */
+    || is_right_convex(prev)
+    && is_paren_or_bracket(next)
   );
+
+/* The segment as prettify gives it where nothing has to break, and with a
+   space for each break it always makes. One walk, as nothing has to be fitted:
+   a doc would look through the rest of a segment at each `let`, which is
+   quadratic for a chain of them. A token's own line breaks, a string's, are
+   all that remain. */
+let rec on_one_line = (seg: Segment.t): Segment.t => {
+  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+  let rec go = (acc, pieces: list(Piece.t)) =>
+    switch (acc, pieces) {
+    | (_, []) => List.rev(acc)
+    | ([], [p, ...rest]) => go([tile_on_one_line(p)], rest)
+    | ([prev, ..._], [p, ...rest]) =>
+      let acc = spaced(prev, p) ? [space(), ...acc] : acc;
+      go([tile_on_one_line(p), ...acc], rest);
+    };
+  go([], strip_whitespace(seg));
+}
+and tile_on_one_line = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile({ children: [_, ..._], _ } as t) =>
+    let padded = (child: Segment.t): Segment.t => {
+      let space = Piece.secondary(Secondary.mk_space(Id.mk()));
+      [space, ...child] @ [Piece.secondary(Secondary.mk_space(Id.mk()))];
+    };
+    let child = (seg: Segment.t): Segment.t => {
+      let line = on_one_line(seg);
+      switch (t.form) {
+      | Compound(Parens | Ap | ListLit | ApExpTyp) => line
+      | Compound(ModBody) =>
+        switch (delimited_breaks(t, seg).edge) {
+        | HardBreak => padded(line)
+        | _ => line
+        }
+      /* airtight: any other form has words around its children */
+      | _ => padded(line)
+      };
+    };
+    Tile({
+      ...t,
+      children: List.map(t.children, ~f=child),
+    });
+  | Tile({ children: [], _ })
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => p
+  };
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

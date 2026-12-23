@@ -851,6 +851,27 @@ let test_strings_over_lines = () => {
   );
 };
 
+/* A chain of lets is one segment. Laying it out took over 6 s when the time
+   grew with the square of its length, and takes 0.05 s. */
+let test_long_chain = () => {
+  module E = Language.IdTagged.FreshGrammar.Exp;
+  let x = () => Language.IdTagged.FreshGrammar.Pat.var("x");
+  let chain =
+    List.fold(List.range(0, 1600), ~init=E.int(0), ~f=(body, i) =>
+      E.let_(x(), E.int(i), body)
+    );
+  let v = E.fn(x(), chain, None, None);
+  let start = Stdlib.Sys.time();
+  let text = summary(u, build(u, v), 100_000);
+  check(
+    bool,
+    "all of it",
+    true,
+    contains("let x = 1599 in let x = 1598", text),
+  );
+  check(bool, "in time", true, Float.(Stdlib.Sys.time() -. start < 2.));
+};
+
 /* A layout is kept for the same value made afresh by another run, and for as
    many values as a page of Many-mode drawers shows. */
 let test_memo = () => {
@@ -1677,6 +1698,13 @@ let rec bodies = (o: out): list(body) =>
 let bodies_text = o =>
   bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
 
+/* Where prettify's spaces depend on more than the pieces beside them: before
+   a semicolon, and in brackets that a dot follows. */
+let odd_spaces = (text): bool =>
+  List.exists([";", ").", "].", "}."], ~f=substring =>
+    String.is_substring(text, ~substring)
+  );
+
 let whole_line_is_printed =
   any_value(
     "in a wide enough drawer, a value without line breaks is one line, the printer's",
@@ -1689,11 +1717,10 @@ let whole_line_is_printed =
         layout(u, v, ~width=1_000_000, ~rows=15, ~folds=no_folds)
         |> lines
         |> String.concat(~sep="\n");
-      /* Some code, such as a `let`, breaks its lines at any width, and the
-         space before a semicolon depends on what is around it. */
+      /* Some code, such as a `let`, breaks its lines at any width. */
       List.exists(strings(v), ~f=String.mem(_, '\n'))
       || (
-        String.mem(expected, '\n') || String.mem(expected, ';')
+        String.mem(expected, '\n') || odd_spaces(expected)
           ? !String.mem(actual, '\n')
             && has_strings(v, ~printed=expected, actual)
             && String.equal(squash(expected), squash(actual))
@@ -1704,6 +1731,27 @@ let whole_line_is_printed =
                  actual,
                )
       );
+    },
+  );
+
+let one_line_is_prettify =
+  any_value(
+    "on_one_line is prettify where nothing has to break",
+    ~count=1000,
+    QCheck.Gen.return(),
+    () => "",
+    ((v, ())) => {
+      let seg = u.term_to_seg(~inline=false, Exp(drawn(v)));
+      let line = PrettySegment.on_one_line(seg) |> u.seg_to_string;
+      let pretty = pretty_text(~width=1_000_000, v);
+      let string_breaks = List.exists(strings(v), ~f=String.mem(_, '\n'));
+      (string_breaks || !String.mem(line, '\n'))
+      && (
+        String.mem(pretty, '\n') || odd_spaces(pretty)
+          ? String.equal(squash(line), squash(pretty))
+          : String.equal(line, pretty)
+      )
+      || QCheck.Test.fail_reportf("prettify: %s\none line: %s", pretty, line);
     },
   );
 
@@ -1973,6 +2021,7 @@ let tests = (
     test_case("labeled scraps", `Quick, test_labeled_scraps),
     test_case("printed parts", `Quick, test_printed_parts),
     test_case("strings over several lines", `Quick, test_strings_over_lines),
+    test_case("a long chain of lets", `Quick, test_long_chain),
     test_case("memo", `Quick, test_memo),
     test_case("fingerprints", `Quick, test_fingerprints),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
@@ -2024,6 +2073,7 @@ let tests = (
     whole_line_is_printed,
     opened_is_printed,
     layout_is_total,
+    one_line_is_prettify,
     same_is_printed_alike,
   ],
 );
