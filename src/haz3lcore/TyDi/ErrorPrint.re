@@ -208,7 +208,15 @@ let expectation_message =
   | Some(message) => message
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
-    Option.is_some(Typ.coercion(ctx, ~from=syn, ~to_=ana))
+    /* A written type, as a misfit mark prints, may hold an open
+       signature, which coercion does not read: it is not wider. */
+    (
+      switch (Typ.coercion(ctx, ~from=syn, ~to_=ana)) {
+      | Some(_) => true
+      | None
+      | exception Sig.OpenSignature => false
+      }
+    )
       ? prn(
           "Expecting type %s but got the wider type %s; an ascription seals the extra members",
           Print.typ_among(shown, ana),
