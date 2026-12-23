@@ -361,53 +361,32 @@ let rec strip_wrappers = (ty: t): t =>
   | Sig(_) => ty
   };
 
-/* The provenance of an unlabeled product entry's type if it is unknown,
-   seen through projectors. Parentheses are not seen through: a
-   parenthesized unknown is the type of an unlabeled entry, and takes no
-   label. */
-let rec entry_unknown = (ty: t): option(TermBase.type_provenance) =>
-  switch (term_of(ty)) {
-  | Unknown(p) => Some(p)
-  | Projector(_, ty) => entry_unknown(ty)
-  | Parens(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => None
-  };
-
-/* What a product entry says about its label: without a written one, an
-   unknown entry may have any, and any other has none */
-let label_claim = (entry: TupleEntry.t(t)): TupleEntry.claim =>
-  TupleEntry.claim(
-    ~unwritten=ty => Option.is_some(entry_unknown(ty)) ? Open : Closed,
-    entry,
-  );
+let entry_unknown = TupleEntry.type_unknown;
+let label_claim = TupleEntry.type_claim;
 
 let explicit_nonlabel: TupleEntry.slot =
   Some((IdTagged.IdTag.temp(), Label.temp(ExplicitNonlabel)));
 
+/* The entry, closed by a `_` if it is to be and is not */
+let closed_if = (closed: bool, entry: TupleEntry.t(t)): TupleEntry.t(t) =>
+  switch (label_claim(entry)) {
+  | Open when closed => TupleEntry.take_label(explicit_nonlabel, entry)
+  | Open
+  | Closed
+  | Written(_) => entry
+  };
+let is_closed = (entry: TupleEntry.t(t)): bool =>
+  switch (label_claim(entry)) {
+  | Closed => true
+  | Open
+  | Written(_) => false
+  };
+
 /* The entry with f applied to its type. One that takes no label still takes
    none if f leaves `?`, as normalizing does with (?) and an alias of `?`, and
    as substituting `?` for a type variable does: a `_` says so. */
-let map_entry = (f: t => t, entry: TupleEntry.t(t)): TupleEntry.t(t) => {
-  let mapped = TupleEntry.map(f, entry);
-  switch (label_claim(entry), label_claim(mapped)) {
-  | (Closed, Open) => TupleEntry.take_label(explicit_nonlabel, mapped)
-  | (Closed, Closed | Written(_))
-  | (Open | Written(_), _) => mapped
-  };
-};
+let map_entry = (f: t => t, entry: TupleEntry.t(t)): TupleEntry.t(t) =>
+  closed_if(is_closed(entry), TupleEntry.map(f, entry));
 
 let may_line_up = (e1: TupleEntry.t(t), e2: TupleEntry.t(t)): bool =>
   TupleEntry.may_line_up(label_claim(e1), label_claim(e2));
@@ -1984,43 +1963,48 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
         && List.for_all2_exn(xs, ys, ~f=(x, y)
              /* labels compare as fast_equal compares them */
              =>
-               switch (x, y) {
-               | (
-                   Labeled(_, { term: ExplicitNonlabel, _ }, x),
-                   Unlabeled(y),
-                 )
-               | (
-                   Unlabeled(x),
-                   Labeled(_, { term: ExplicitNonlabel, _ }, y),
-                 )
-               | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
-               | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
-                 Equality.semantic.any(Label(l1), Label(l2))
-                 && go(ctx, x, y)
-               | (
-                   Labeled(
-                     _,
-                     {
-                       term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+               TupleEntry.both_or_neither_open(x, y)
+               && (
+                 switch (x, y) {
+                 | (
+                     Labeled(_, { term: ExplicitNonlabel, _ }, x),
+                     Unlabeled(y),
+                   )
+                 | (
+                     Unlabeled(x),
+                     Labeled(_, { term: ExplicitNonlabel, _ }, y),
+                   )
+                 | (Unlabeled(x), Unlabeled(y)) => go(ctx, x, y)
+                 | (Labeled(_, l1, x), Labeled(_, l2, y)) =>
+                   Equality.semantic.any(Label(l1), Label(l2))
+                   && go(ctx, x, y)
+                 | (
+                     Labeled(
                        _,
-                     },
-                     _,
-                   ),
-                   Unlabeled(_),
-                 )
-               | (
-                   Unlabeled(_),
-                   Labeled(
-                     _,
-                     {
-                       term: Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                       {
+                         term:
+                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                         _,
+                       },
                        _,
-                     },
-                     _,
-                   ),
-                 ) =>
-                 false
-               }
+                     ),
+                     Unlabeled(_),
+                   )
+                 | (
+                     Unlabeled(_),
+                     Labeled(
+                       _,
+                       {
+                         term:
+                           Label(_) | Invalid(_) | EmptyHole | MultiHole(_),
+                         _,
+                       },
+                       _,
+                     ),
+                   ) =>
+                   false
+                 }
+               )
              )
       | (Sum(xs), Sum(ys)) => ConstructorMap.equal(go(ctx), xs, ys)
       | (Rec(tp1, x), Rec(tp2, y))
@@ -2169,7 +2153,16 @@ let rec meet =
           meet'(TupleEntry.value(e1), TupleEntry.value(e2))
         )
         |> Option.all;
-      Prod(List.map2_exn(slots, tys, ~f=TupleEntry.with_slot)) |> temp;
+      let closed =
+        List.map2_exn(tys1, tys2, ~f=(e1, e2) =>
+          is_closed(e1) || is_closed(e2)
+        );
+      Prod(
+        List.map3_exn(slots, tys, closed, ~f=(slot, ty, closed) =>
+          closed_if(closed, TupleEntry.with_slot(slot, ty))
+        ),
+      )
+      |> temp;
     };
   | (Prod(_), _) => None
   | (Sum(sm1), Sum(sm2)) =>
@@ -2229,7 +2222,7 @@ let rec match_synswitch = (t1: t, t2: t) => {
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Unlabeled(ty2)) =>
-        Unlabeled(match_synswitch(ty1, ty2))
+        closed_if(true, Unlabeled(match_synswitch(ty1, ty2)))
       /* an explicit _ lines up with an unlabeled entry */
       | (
           Labeled(eq, { term: ExplicitNonlabel, _ } as l1, ty1),
@@ -2237,7 +2230,10 @@ let rec match_synswitch = (t1: t, t2: t) => {
         ) =>
         Labeled(eq, l1, match_synswitch(ty1, ty2))
       | (Unlabeled(ty1), Labeled(_, { term: ExplicitNonlabel, _ }, ty2)) =>
-        Unlabeled(match_synswitch(ty1, ty2))
+        closed_if(
+          is_closed(e1) || is_closed(e2),
+          Unlabeled(match_synswitch(ty1, ty2)),
+        )
       | (
           Unlabeled(ty1),
           Labeled(

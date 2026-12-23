@@ -690,7 +690,13 @@ let equality =
     | (List(ty1), List(ty2)) => typ'(ty1, ty2)
     | (List(_), _) => false
     | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-      List.equal(tuple_entry(alphas_exp, alphas_typ, typ'), tys1, tys2)
+      List.equal(
+        (ty1, ty2) =>
+          TupleEntry.both_or_neither_open(ty1, ty2)
+          && tuple_entry(alphas_exp, alphas_typ, typ', ty1, ty2),
+        tys1,
+        tys2,
+      )
     | (Prod(_), _) => false
     | (Arrow(t11, t12), Arrow(t21, t22)) =>
       typ'(t11, t21) && typ'(t12, t22)

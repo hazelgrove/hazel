@@ -26,6 +26,20 @@ type claim =
 let claim: (~unwritten: 'e => claim, t('e)) => claim;
 let term_claim: t('e) => claim;
 
+/* A type entry's claim. Without a written label, it is Open if it is a bare
+   `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
+   a type variable take no label. What every function on types keeps to:
+   - rewriting an entry (Typ.map_entry), filling in what is not known of it
+     (Typ.match_synswitch) and the meet of two (Typ.meet) leave it Closed, or
+     written with `_`, if it was, or for a meet if either was;
+   - two types that count as equal (Equality.semantic,
+     Typ.equal_up_to_aliases) have the same entries Open. So a value of the one
+     is one of the other, and needs no cast (StaticsBase.cast_unless_equal):
+     the cast from (?, Int) to (_=?, Int) stops a value (a=1, 2). */
+let type_claim: t(TermBase.Typ.t) => claim;
+let type_unknown: TermBase.Typ.t => option(TermBase.type_provenance);
+let both_or_neither_open: (t(TermBase.Typ.t), t(TermBase.Typ.t)) => bool;
+
 /* Whether two entries fit each other as far as their labels go, and the
    label an entry that is both would have. Statics (Typ.meet), casts
    (Ascriptions), matching (PatternMatch) and proofs (ProofHacks) all ask

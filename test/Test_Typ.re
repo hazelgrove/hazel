@@ -500,6 +500,121 @@ let normalize_binder_tests = {
 /* Typ.has_fun_up_to_aliases and Typ.equal_up_to_aliases, which expand
    alias heads where they reach them, under binders that may be named as
    an alias in ctx. */
+/* The invariant of TupleEntry.type_claim, on all pairs of types of two
+   entries: what is closed stays so, and types that count as equal have the
+   same values. */
+let closed_entry_tests = {
+  module F = IdTagged.FreshGrammar;
+  let ctx =
+    Ctx.extend_alias(
+      Ctx.empty,
+      TyVar.of_written("A"),
+      Id.mk(),
+      F.Typ.unknown(Internal),
+    );
+  let entries =
+    List.concat_map(
+      F.Typ.[
+        unknown(Internal),
+        unknown(SynSwitch),
+        parens(unknown(Internal)),
+        var("A"),
+        int(),
+      ],
+      ~f=ty =>
+      [
+        Grammar.Unlabeled(ty),
+        F.Typ.labeled'(F.Label.explicit_non_label(), ty),
+        F.Typ.labeled("a", ty),
+      ]
+    );
+  let last = Grammar.Unlabeled(F.Typ.int());
+  let types = List.map(entries, ~f=e => F.Typ.prod_entries([e, last]));
+  let pairs = List.cartesian_product(types, types);
+  let first = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Prod([e, _]) => e
+    | _ => fail("expected a type of two entries")
+    };
+  let is_open = ty => Typ.is_open_entry(first(ty));
+  let show = tys =>
+    String.concat(~sep=" and ", List.map(tys, ~f=Typ.pretty_print));
+  let holds = (name, law) =>
+    test_case(name, `Quick, () =>
+      check(
+        list(string),
+        name,
+        [],
+        List.filter_map(pairs, ~f=((t1, t2)) =>
+          law(t1, t2) ? None : Some(show([t1, t2]))
+        ),
+      )
+    );
+  /* Whether the entry has no label, whatever is still to be known of it */
+  let is_closed = ty =>
+    switch (Typ.label_claim(first(ty))) {
+    | Closed
+    | Written(_, { term: ExplicitNonlabel, _ }) => true
+    | Open
+    | Written(
+        _,
+        { term: Label(_) | EmptyHole | Invalid(_) | MultiHole(_), _ },
+      ) =>
+      false
+    };
+  let values =
+    List.map(
+      F.Exp.[
+        Grammar.Unlabeled(int(1)),
+        labeled'(F.Label.explicit_non_label(), int(1)),
+        labeled("a", int(1)),
+        labeled("b", int(1)),
+        labeled("a", bool(true)),
+      ],
+      ~f=e =>
+      F.Exp.tuple_entries([e, Unlabeled(F.Exp.int(2))])
+    );
+  /* What a cast to the type makes of each value, or that it stops it */
+  let casts = ty =>
+    List.map(values, ~f=v =>
+      Ascriptions.transition_multiple(F.Exp.asc(v, Typ.normalize(ctx, ty)))
+    )
+    |> List.map(~f=(d: Exp.t) =>
+         switch (d.term) {
+         | Asc(_) => None
+         /* anything else is the value, cast */
+         | _ => Some(d)
+         }
+       );
+  (
+    "Typ.closed_entries",
+    [
+      holds("the meet's entry is closed if either type's is", (t1, t2) =>
+        switch (Typ.meet(ctx, t1, t2)) {
+        | None => true
+        | Some(met) =>
+          Bool.equal(is_closed(met), is_closed(t1) || is_closed(t2))
+          && Bool.equal(is_open(met), is_open(t1) && is_open(t2))
+        }
+      ),
+      holds("filling in what is not known opens no entry", (t1, t2) =>
+        !(
+          (is_closed(t1) || is_closed(t2))
+          && is_open(Typ.match_synswitch(t1, t2))
+        )
+      ),
+      holds("types that count as equal cast every value alike", (t1, t2) =>
+        !(Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2))
+        || List.equal(
+             Option.equal(Equality.semantic.exp),
+             casts(t1),
+             casts(t2),
+           )
+      ),
+    ],
+  );
+};
+
 let up_to_aliases_tests = {
   module F = IdTagged.FreshGrammar;
   let alias = (ctx, name, ty) =>
@@ -2616,6 +2731,7 @@ let tests = [
   id_refresh_tests,
   meet_tests,
   normalize_binder_tests,
+  closed_entry_tests,
   up_to_aliases_tests,
   meet_rec_binder_tests,
   meet_rec_tests,

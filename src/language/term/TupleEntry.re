@@ -49,6 +49,48 @@ let claim = (~unwritten: 'e => claim, entry: t('e)): claim =>
 let term_claim = (entry: t('e)): claim =>
   claim(~unwritten=_ => Open, entry);
 
+/* The provenance of an unlabeled product entry's type if it is unknown,
+   seen through projectors. Parentheses are not seen through: a
+   parenthesized unknown is the type of an unlabeled entry, and takes no
+   label. */
+let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
+  switch (ty.term) {
+  | Unknown(p) => Some(p)
+  | Projector(_, ty) => type_unknown(ty)
+  | Parens(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => None
+  };
+
+/* Of a type without a written label, only a bare `?` leaves the label of its
+   values open. */
+let type_claim = (entry: t(TermBase.Typ.t)): claim =>
+  claim(
+    ~unwritten=ty => Option.is_some(type_unknown(ty)) ? Open : Closed,
+    entry,
+  );
+
+let both_or_neither_open =
+    (e1: t(TermBase.Typ.t), e2: t(TermBase.Typ.t)): bool =>
+  switch (type_claim(e1), type_claim(e2)) {
+  | (Open, Open)
+  | (Closed | Written(_), Closed | Written(_)) => true
+  | (Open, Closed | Written(_))
+  | (Closed | Written(_), Open) => false
+  };
+
 type lined_up =
   | Agree(slot)
   | Differ
