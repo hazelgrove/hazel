@@ -604,6 +604,12 @@ and uexp_to_info_map =
       switch (meet_ty) {
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        /* As in ascribe_branch: of one type, `?`, with the disagreement at the
+           mark. */
+        let ds =
+          List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
+            cast_unless_equal(ctx, d, t, Unknown(Internal) |> Typ.temp)
+          );
         add(
           ~elab_term=ListLit(ds) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
@@ -708,11 +714,18 @@ and uexp_to_info_map =
           ),
         )
         |> Typ.temp;
+      /* The elements of both go on under one type. */
+      let concat = elem_ty => {
+        let list_ty = List(elem_ty) |> Typ.temp;
+        let part = (e: Info.exp, elab) =>
+          cast_unless_equal(ctx, elab, e.elab_syn_ty, list_ty);
+        ListConcat(part(e1, e1_elab), part(e2, e2_elab)) |> rewrap;
+      };
       switch (elem_meet) {
       | None =>
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=concat(Unknown(Internal) |> Typ.temp),
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
@@ -734,7 +747,7 @@ and uexp_to_info_map =
         );
       | Some(elem_ty) =>
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=concat(elem_ty),
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],

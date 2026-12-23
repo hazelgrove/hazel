@@ -1201,6 +1201,19 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   };
 };
 
+/* A pattern for a value that is cast to [ty] first, except to `?`. */
+let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  switch (ty.term) {
+  | Unknown(_) => p
+  /* Any other type says something of the value. */
+  | _ =>
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Pat.rep_id(p),
+      Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+    )
+  };
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is
