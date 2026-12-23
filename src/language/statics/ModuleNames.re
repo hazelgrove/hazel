@@ -154,6 +154,13 @@ let rec replace_prefix =
     }
   };
 
+let rec depth = (path: Typ.t): int =>
+  switch (Typ.term_of(path)) {
+  | ProdProjection(left, _) => 1 + depth(left)
+  /* A path's root. */
+  | _ => 0
+  };
+
 let note =
     (m: StaticsBase.Map.t, ~ctx: Ctx.t, ~scope: Ctx.t, pat: Pat.t, def: Exp.t)
     : Ctx.t => {
@@ -162,9 +169,16 @@ let note =
   let is_bound = (~own, root) =>
     Option.is_some(Ctx.lookup_var_named(ctx, root))
     || List.exists(own, ~f=((_, name)) => TyVar.equal(name, root));
+  /* A module before those in it, `P` before `P.A`, whatever the order they are
+     bound in: they are named by it. */
+  let paths =
+    paths_of_vars(ctx, pat, named_by(m, def))
+    |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
+         Int.compare(depth(path1), depth(path2))
+       );
   let (_, notes) =
     List.fold(
-      paths_of_vars(ctx, pat, named_by(m, def)),
+      paths,
       ~init=([], []),
       ~f=((own, notes), (x, path)) => {
         let path =

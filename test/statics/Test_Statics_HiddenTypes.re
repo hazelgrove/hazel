@@ -1272,6 +1272,20 @@ let patterns = [
   ),
 ];
 
+/* A module and one in it go out of scope together, in either order. */
+let members_first = [
+  once(
+    "The one in it first",
+    {|let (c, b) = (module P = { module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } } in (P.A, P)) in c.read(b.A.start)|},
+    Value("1"),
+  ),
+  once(
+    "The one in it last",
+    {|let (b, c) = (module P = { module A : { type T; let start : T; let read : T -> Int } = { type T = Int; let start = 0; let read(n) = n + 1 } } in (P, P.A)) in c.read(b.A.start)|},
+    Value("1"),
+  ),
+];
+
 let tests = (
   "Statics.HiddenTypes",
   List.concat([
@@ -1290,5 +1304,6 @@ let tests = (
     recursive,
     labels,
     patterns,
+    members_first,
   ]),
 );

@@ -20,6 +20,7 @@ let path_of:
 
    A module that [ctx] does not bind, as the definition bound it itself
    (`let A = e in (A, A)`), has gone out of scope: the first variable bound to
-   it is a module of its own, which the others stand for. */
+   it is a module of its own, which the others stand for, as do those bound to a
+   module in it. */
 let note:
   (StaticsBase.Map.t, ~ctx: Ctx.t, ~scope: Ctx.t, Pat.t, Exp.t) => Ctx.t;

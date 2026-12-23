@@ -102,6 +102,11 @@ let note_tests = [
     [("b", None), ("c", Some("b.I"))],
   ),
   notes_test(
+    "Members of a module gone out of scope, before it",
+    "let (d, c, b) = (module C = { module I = { module J = { type T = Int } } } in (C.I.J, C.I, C)) in",
+    [("b", None), ("c", Some("b.I")), ("d", Some("b.I.J"))],
+  ),
+  notes_test(
     "Not through an annotation",
     "let b : { type T = Int } = A in let c = (A : { type T = Int }) in",
     [("b", None), ("c", None)],
