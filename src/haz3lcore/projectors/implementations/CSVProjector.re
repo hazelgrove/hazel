@@ -55,7 +55,7 @@ module M: Projector = {
                 ),
             rows,
           ),
-          None,
+          Language.Typ.unsettled,
         ))
       | CsvUtil.WithoutHeaders(rows) =>
         ListLit((
@@ -76,7 +76,7 @@ module M: Projector = {
                 ),
             rows,
           ),
-          None,
+          Language.Typ.unsettled,
         ))
       };
 

@@ -35,8 +35,7 @@ let builtins: list(BuiltinsUtil.fn) = [
           let-unbox (l, ty) = (ListLit, d);
           /* A group's entries are the list's without the label. */
           let group_ty =
-            ty
-            |> Option.bind(~f=MatchedTyp.entries(Ctx.empty))
+            MatchedTyp.entries(Ctx.empty, ty)
             |> Option.map(~f=tys =>
                  Typ.to_product(
                    List.filter(tys, ~f=ty =>
@@ -46,7 +45,8 @@ let builtins: list(BuiltinsUtil.fn) = [
                      }
                    ),
                  )
-               );
+               )
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
           let unboxed:
             option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
             List.map(
@@ -67,7 +67,7 @@ let builtins: list(BuiltinsUtil.fn) = [
             ~f=
               List.map(~f=((name: string, es)) =>
                 Fresh.Exp.(
-                  tup_label(label(name), list_lit(~ty=?group_ty, es))
+                  tup_label(label(name), list_lit(~ty=group_ty, es))
                 )
               ),
             unboxed,

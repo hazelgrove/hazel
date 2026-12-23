@@ -65,34 +65,71 @@ map@<T>@<Int>(fun e -> string_length(e), ["hello","bar"])|},
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
-    /* The closure's `T` is the alias; the binder, renamed apart from it by
-       statics, must not print as `T` too. */
+    /* The closure records its parameter's type with the alias resolved
+       (StaticsBase.embedded_typ), so no other `T` is left in the result. */
     test_case(
-      "a result prints a renamed binder apart from the name it shadows",
+      "a result names no alias, so a binder that shadows one prints as written",
       `Quick,
-      () =>
-      check(
-        string,
-        "printed",
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
-            parse_exp({|typfun T1 -> (fun (x : Int) : T -> x, (? : T1))|}),
+      () => {
+        let print = exp =>
+          Haz3lcore.ExpToSegment.(
+            exp_to_segment(
+              ~settings=
+                Settings.of_core(~inline=true, Language.CoreSettings.off),
+              exp,
+            )
           )
-        )
-        |> EditingPrelude.print_seg,
-        Haz3lcore.ExpToSegment.(
-          exp_to_segment(
-            ~settings=
-              Settings.of_core(~inline=true, Language.CoreSettings.off),
+          |> EditingPrelude.print_seg;
+        check(
+          string,
+          "printed",
+          print(
+            parse_exp({|typfun T -> (fun (x : Int) : T -> x, (? : T))|}),
+          ),
+          print(
             parse_and_evaluate(
               {|type T = Int in let f = fun (x : T) -> x in typfun T -> (f, (? : T))|},
             ),
+          ),
+        );
+      },
+    ),
+    /* A `T` from outside must not print as the binder's. */
+    test_case(
+      "a renamed binder prints apart from the name it shadows",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let settings = {
+          ...
+            Haz3lcore.ExpToSegment.Settings.of_core(
+              ~inline=true,
+              Language.CoreSettings.off,
+            ),
+          show_ascriptions: true,
+        };
+        let hole_of = name =>
+          Exp.asc(
+            Exp.empty_hole(),
+            Language.Typ.temp(Var(name): Language.Typ.term),
+          );
+        let renamed = TyVar_Util.renamed("T", 1);
+        check(
+          string,
+          "printed",
+          "^^fold(typfun T1 -> (?:T, ?:T1))",
+          Exp.typ_fun(
+            Language.TPat.rename(renamed, TPat.var("T")),
+            Exp.tuple([
+              hole_of(Language.TyVar.of_written("T")),
+              hole_of(renamed),
+            ]),
+            None,
           )
-        )
-        |> EditingPrelude.print_seg,
-      )
+          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> EditingPrelude.print_seg,
+        );
+      },
     ),
     /* Both aliases are bound outside the result, so each prints as written.
        Printed apart by number, the second `T`, Bool, was `T1`: the name of

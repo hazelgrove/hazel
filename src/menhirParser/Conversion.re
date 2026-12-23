@@ -273,7 +273,11 @@ module rec Exp: {
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | Deferral => deferral(InAp)
-    | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
+    | ListExp(l) =>
+      list_lit(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        List.map(~f=of_menhir_ast, l),
+      )
     | ParenExp(TupleExp([TupLabel(_) as tl])) =>
       parens(tuple([of_menhir_ast(tl)]))
     | ParenExp(e) => parens(of_menhir_ast(e))

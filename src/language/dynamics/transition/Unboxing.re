@@ -37,7 +37,7 @@ type unbox_request('a) =
   | Label: unbox_request(string)
   | Tuple(int): unbox_request(list(DHExp.t))
   | TupLabel(DHPat.t): unbox_request(DHExp.t)
-  | ListLit: unbox_request((list(DHExp.t), option(Typ.t))) // Unboxes to a known length list literal, with its element type. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
+  | ListLit: unbox_request((list(DHExp.t), Typ.t)) // Unboxes to a known length list literal, with its element type. Not all list final forms land in this category (e.g. Cons: 1 :: ?)
   | ListLitn(int): unbox_request(list(DHExp.t)) // This request is used for performance reasons to prevent matching lists of the wrong length and for matching list lits against cons expressions
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)

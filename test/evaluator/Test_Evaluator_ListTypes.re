@@ -135,10 +135,12 @@ let rec exp = (~size: int, ty: ty, rs): string => {
     | 11 =>
       let elem' = print_ty(less(elem, rs));
       f(
-        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x, xs) -> x :: xs) | F(g) => g(%s, %s) end)",
+        "(type F = + F((%s, [%s]) -> [%s]) in case F(fun (x%s, xs%s) -> x :: xs) | F(g) => g(%s, %s) end)",
         elem',
         elem',
         elem',
+        below(2, rs) == 0 ? "" : " : ?",
+        below(2, rs) == 0 ? "" : " : ?",
         sub(elem),
         list(),
       );
@@ -164,7 +166,7 @@ let bad_lists = (value: Exp.t): list(Exp.t) => {
   };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | ListLit((es, Some(ty))) when bad(e, es, ty) => found := [e, ...found^]
+    | ListLit((es, ty)) when bad(e, es, ty) => found := [e, ...found^]
     /* Any other form carries no element type. */
     | _ => ()
     };
@@ -174,15 +176,15 @@ let bad_lists = (value: Exp.t): list(Exp.t) => {
   found^;
 };
 
-/* Whether a list in `value` carries no type. */
-let rec carries_none = (value: Exp.t): bool =>
+/* Whether a list in `value` is one that statics has still to give a type. */
+let rec is_unsettled = (value: Exp.t): bool =>
   switch (value.term) {
   | ListLit((es, ty)) =>
-    Option.is_none(ty) || List.exists(es, ~f=carries_none)
-  | Tuple(es) => List.exists(es, ~f=carries_none)
+    Typ.is_syn_switch(ty) || List.exists(es, ~f=is_unsettled)
+  | Tuple(es) => List.exists(es, ~f=is_unsettled)
   | TupLabel(_, e)
   | Asc(e, _)
-  | Ap(_, { term: Constructor(_), _ }, e) => carries_none(e)
+  | Ap(_, { term: Constructor(_), _ }, e) => is_unsettled(e)
   /* Any other form holds no list, or holds code that has not run. */
   | _ => false
   };
@@ -205,6 +207,11 @@ let keeps_type = (src: string): bool => {
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
   | [] =>
+    switch (Test_Statics_ElabTypes.differing(info_map, elab)) {
+    | [] => ()
+    | [first, ..._] =>
+      QCheck.Test.fail_reportf("a cast is missing: %s\n%s", src, first)
+    };
     let ty = Test_Evaluator_Prelude.elaborated_type(info_map, uexp);
     let value = Test_Evaluator_Prelude.evaluate(elab);
     let (value_map, _) = StandaloneProgram.statics_and_elab(value);
@@ -217,7 +224,7 @@ let keeps_type = (src: string): bool => {
       );
     switch (bad_lists(value)) {
     | [_, ..._] => fail("an element is not of the type its list carries")
-    | [] when carries_none(value) => fail("a list carries no type")
+    | [] when is_unsettled(value) => fail("a list has no type yet")
     | [] =>
       switch (value.term, Statics.Map.ty_of(Exp.rep_id(value), value_map)) {
       /* Stuck on an operand whose cast failed. That operand has the meet of
@@ -238,9 +245,9 @@ let rec casts = (e: Exp.t): list(Typ.t) =>
   | Asc(e, ty) => [ty, ...casts(e)]
   | _ => []
   };
-/* The rows of two casts or more in `value`: a part's own row begins below it,
+/* The rows of two casts or more in `value`, each with what it is on: a part's own row begins below it,
    so the tail of a row is not one. */
-let rows = (value: Exp.t): list(list(Typ.t)) => {
+let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   let found = ref([]);
   let rec skip = (e: Exp.t) =>
     switch (e.term) {
@@ -253,7 +260,7 @@ let rows = (value: Exp.t): list(list(Typ.t)) => {
         (continue, e) =>
           switch (casts(e)) {
           | [_, _, ..._] as row =>
-            found := [row, ...found^];
+            found := [(skip(e), row), ...found^];
             go(skip(e));
           | _ => continue(e)
           },
@@ -305,22 +312,31 @@ let random = (~speed_level, ~count, name) =>
     ),
   );
 
-/* A row on a value holds a type once, and no two casts in a row that agree:
-   those are one. */
+/* A row on a value holds a type once, one on a hole at most twice, and neither
+   two casts in a row that agree: those are one. */
 let short_rows = (src: string): bool => {
   let (_, elab) = StandaloneProgram.statics_and_elab(parse(src));
-  let rec apart = (row: list(Typ.t)) =>
+  let count = (row, ty) => List.count(row, ~f=Typ.fast_equal(ty));
+  let is_value = (e: Exp.t) =>
+    switch (e.term) {
+    | Atom(_)
+    | ListLit(_)
+    | Tuple(_) => true
+    /* The programs make no other. */
+    | _ => false
+    };
+  let rec apart = (~most, row: list(Typ.t)) =>
     switch (row) {
     | [a, ...[b, ..._] as rest] =>
       !Typ.is_consistent(Ctx.empty, a, b)
-      && !List.mem(rest, a, ~equal=Typ.fast_equal)
-      && apart(rest)
+      && count(rest, a) < most
+      && apart(~most, rest)
     | [_]
     | [] => true
     };
   rows(Test_Evaluator_Prelude.evaluate(elab))
-  |> List.for_all(~f=row =>
-       apart(row)
+  |> List.for_all(~f=((operand, row)) =>
+       apart(~most=is_value(operand) ? 1 : 2, row)
        || QCheck.Test.fail_reportf(
             "%s\nholds the casts: %s",
             src,
@@ -390,6 +406,61 @@ type S2 = + Box(Int) in case x | Box(y) => [y] | _ => [] end|},
       {|type F = + F((?, [?]) -> [?]) in
 case F(fun (x, xs) -> x :: xs) | F(g) => g("a", [1]) end|},
     ),
+    one(
+      {|type S = + Box(Int) in
+let xs = (let Box(y) = Box("a" : ?) in [y]) in xs : [Int]|},
+    ),
+    one(
+      {|type S = + Box(Int) in
+let xs = (let Box(y) = Box("a" : ?) in [y]) in (fun (zs : [Int]) -> zs)(xs)|},
+    ),
+    one({|type S = + Box([Int]) in case Box([] : [?]) | Box(ys) => ys end|}),
+    one(
+      {|type S = + Box([Int]) in case Box(["a"] : [?]) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in let b = Box in
+case b([] : [?]) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in let b : ? = Box in
+case (b(["a"]) : S) | Box(ys) => ys end|},
+    ),
+    one(
+      {|type S = + Box([Int]) in
+case map([[]] : [?], Box) | Box(ys) :: _ => ys | _ => [] end|},
+    ),
+    one(
+      {|type F = + Box([Int] -> ?) in
+case Box(fun (x : [?]) -> x) | Box(f) => [(f : ? -> ?)(["a"])] end|},
+    ),
+    one(
+      {|type S = + Tag(Int) in type F = + Box(S -> ?) in
+let bad : ? = (type S2 = + Tag(String) in Tag("bad")) in
+case Box(fun (Tag(x : ?)) -> x) | Box(f) => [(f : ? -> ?)(bad)] end|},
+    ),
+    one(
+      {|type S = + Box([?]) in
+case Box([1] : [Int]) | Box(xs) =>
+let ys = ("a" : ?) :: xs in ys : [Int] end|},
+    ),
+    one(
+      {|type S = + Box([?]) in let b = Box in
+case b([1] : [Int]) | Box(xs) =>
+let ys = ("a" : ?) :: xs in ys : [Int] end|},
+    ),
+    one("group_on_key([1], fun x -> x)"),
+    one(
+      {|case group_on_key([1, "a"] : [?], fun _ -> 1)
+| (_, xs) :: _ => xs | _ => [] end|},
+    ),
+    one("([] : [?]).a"),
+    one({|([(a = 1), (a = "x")] : [?]).a|}),
+    one(
+      {|group_by_label(([(l = "a", j = 1), (l = "a", j = "x")] : [?]), `l`).a|},
+    ),
+    one({|case ([0, "a"] : [?]) | [0, x] => [x] | _ => [] end|}),
+    one({|case ([0, "a"] : [?]) | 0 :: x :: _ => [x] | _ => [] end|}),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),

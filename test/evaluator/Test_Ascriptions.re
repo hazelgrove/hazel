@@ -138,6 +138,21 @@ let row_tests = [
     {|(((("a" : ?) : Int) : ?) : String) : ? : Int|},
   ),
   cast_case(
+    "a hole keeps the casts that what fills it can fail at",
+    ~expect="?:Int:String:Int",
+    "let x : ? = (? : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
+    "and no more of them, however often it is cast",
+    ~expect="?:Int:String:Int",
+    {|let f = fun (x : ?) -> ((x : String) : ?) : Int in f(f(f(? : Int)))|},
+  ),
+  cast_case(
+    "that hole, filled",
+    ~expect="1:String:Int",
+    "let x : ? = (1 : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
     "a loop of casts",
     ~expect="?:(Int, String)",
     {|let f : (?, String) -> (Int, ?) = fun x -> x in
@@ -145,6 +160,24 @@ let g : (Int, ?) -> (?, String) = fun x -> x in
 let loop = fix loop -> fun n -> fun x ->
   if n == 0 then x else loop(n - 1)(f(g(x))) in
 loop(20)(? : (Int, ?))|},
+  ),
+  /* A type that is its own part two steps down, cast to the one between. */
+  cast_case(
+    "a recursive sum and its unrolling, on a hole",
+    ~expect="?:(+ C(rec A -> (+ C((+ C(A))))))",
+    "type A = + C(+ C(A)) in type B = + C(A) in let x : ? = (? : A) in let y : B = x in y",
+  ),
+  cast_case(
+    "a recursive sum and its unrolling, on a function",
+    ~expect="1",
+    {|type A = + C(+ C(A)) in let f : A -> Int = fun x -> 1 in
+let g : (+ C(A)) -> Int = f in g(? : A)|},
+  ),
+  cast_case(
+    "a recursive tuple and its unrolling, on a function",
+    ~expect="1",
+    {|type A = (Int, (Int, A)) in let f : A -> Int = fun x -> 1 in
+let g : (Int, A) -> Int = f in g(? : A)|},
   ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */

@@ -78,7 +78,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Parens(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit((l, t)) => opt(typ, list(exp, acc, l), t)
+  | ListLit((l, t)) => typ(list(exp, acc, l), t)
   | Tuple(l) => list(exp, acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)

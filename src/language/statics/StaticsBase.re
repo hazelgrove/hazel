@@ -1021,35 +1021,18 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
     );
   };
 
-/* `p`, matched against a value of type `t`, casting it to `ty` first, the type
-   that statics gives the variables of `p` by. Every pattern whose parts are
-   checked against another type than their values have goes through here: the
-   head, tail and elements of a list, a constructor's argument, a parameter. */
-let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
-  needs_no_cast(ctx, t, ty)
-    ? p
-    : IdTagged.derived(
-        ~salt=elab_ascription_salt,
-        Pat.rep_id(p),
-        Asc(p, elab_typ(ctx, ty)): Pat.term,
-      );
-
-/* Whether some variable of an elaborated pattern is bound to what it matches
-   as it comes, under no ascription. */
-let binds_uncast = (p: Pat.t): bool => {
-  let found = ref(false);
-  let f_pat = (continue, p: Pat.t) =>
-    switch (p.term) {
-    | Asc(_) => p
-    | Var(_) =>
-      found := true;
-      p;
-    /* Any other pattern binds what its parts do. */
-    | _ => continue(p)
-    };
-  ignore(Pat.map_term(~f_pat, p): Pat.t);
-  found^;
-};
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (Asc(_, t), _) => needs_no_cast(ctx, t, ty)
+  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=casts_to(ctx))
+  | (TupLabel(_, p), TupLabel(_, ty)) => casts_to(ctx, p, ty)
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
@@ -1059,6 +1042,30 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   | Some(ty) => cast_unless_equal(ctx, d, t, ty)
   };
 };
+
+/* A pattern for a value that is cast to [ty] first, except to `?`. */
+let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  switch (ty.term) {
+  | Unknown(_) => p
+  /* Any other type says something of the value. */
+  | _ =>
+    IdTagged.derived(
+      ~salt=elab_ascription_salt,
+      Pat.rep_id(p),
+      Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+    )
+  };
+
+/* `p`, matched against a value of type `t`, casting it to `ty` first, the type
+   that statics gives the variables of `p` by: the head, tail and elements of a
+   list, whose types may be refined by the others. */
+let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
+  needs_no_cast(ctx, t, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

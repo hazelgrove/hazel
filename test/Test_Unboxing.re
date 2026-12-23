@@ -17,7 +17,7 @@ let dhexp_typ = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
 let typed_list =
   pair(
     list(dhexp_typ),
-    option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
+    testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal),
   );
 
 let test_does_not_match = (name, type_testable, request, term) =>
@@ -76,7 +76,7 @@ let tests = (
         typed_list,
         ListLit,
         list_lit(~ty=Typ.int(), [1, 2, 3] |> List.map(~f=int)),
-        ([1, 2, 3] |> List.map(~f=int), Some(Typ.int())),
+        ([1, 2, 3] |> List.map(~f=int), Typ.int()),
       ),
       test_does_not_match(
         "ListLit to ListLitn, incorrect length",

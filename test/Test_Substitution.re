@@ -353,7 +353,7 @@ let tests = (
           "one object",
           true,
           switch (Substitution.in_exp(env, list).term) {
-          | ListLit(([_], Some(ty'))) => phys_equal(ty, ty')
+          | ListLit(([_], ty')) => phys_equal(ty, ty')
           /* Intentionally a wildcard: it must give back the list, so any
              other form fails. */
           | _ => false

@@ -48,6 +48,8 @@ let fresh_atom: Atom.cls => t;
    is a lot faster, and since we so often make types and throw them away
    shortly after, it makes sense to use it. */
 let temp: term => t;
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t;
 
 let all_ids_temp: t => t;
 

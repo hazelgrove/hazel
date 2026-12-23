@@ -12,7 +12,7 @@ type unbox_request('a) =
   | Label: unbox_request(string)
   | Tuple(int): unbox_request(list(DHExp.t))
   | TupLabel(DHPat.t): unbox_request(DHExp.t)
-  | ListLit: unbox_request((list(DHExp.t), option(Typ.t)))
+  | ListLit: unbox_request((list(DHExp.t), Typ.t))
   | ListLitn(int): unbox_request(list(DHExp.t))
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)

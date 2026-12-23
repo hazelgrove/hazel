@@ -50,7 +50,7 @@ module DeclaredTypes = {
             ),
           ),
           switch (evaluate(elab).term) {
-          | ListLit(([_], ty)) => ty
+          | ListLit(([_], ty)) => Some(ty)
           /* Intentionally a wildcard: the group is a list of one, so any
              other form fails. */
           | _ => None
