@@ -827,6 +827,37 @@ let float_tests = [
   ),
 ];
 
+/* ===== Stepping wider ===== */
+
+let wider_tests = [
+  test_case(
+    "stepping wider bisects a long plateau",
+    `Quick,
+    () => {
+      let renders = ref(0);
+      let counting = {
+        ...utility,
+        term_to_seg: (~inline, any) => {
+          incr(renders);
+          utility.term_to_seg(~inline, any);
+        },
+      };
+      /* 1e2000 at every budget from 6 until its 2001 digits all fit */
+      let exp =
+        IdTagged.FreshGrammar.Exp.big_int(
+          Util.Bigint.of_string("1" ++ String.make(2000, '0')),
+        );
+      check(
+        int,
+        "the next budget that shows more",
+        2001,
+        ProbeUtil.wider_budget(counting, ~budget=12, exp),
+      );
+      check(bool, "renderings", true, renders^ <= 20);
+    },
+  ),
+];
+
 /* ===== Colours: Code.re colours a token by its sort, and Any is the red of an
    error ===== */
 
@@ -1181,6 +1212,7 @@ let tests = (
   number_tests
   @ colour_tests
   @ float_tests
+  @ wider_tests
   @ structural_tests
   @ monotonicity_tests
   @ budget_tests
