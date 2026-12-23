@@ -161,7 +161,8 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 17,833 nodes on 2026-12-23, each function's parameter cast to its type.
+     17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
@@ -230,11 +231,12 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+  /* 15,650 nodes on 2026-12-23: a list that carries the type it is cast to
+     is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=23_300, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
 };
 
 /* Mutual recursion: a call unrolls the fixpoint and projects each function

@@ -1022,7 +1022,9 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
   };
 
 /* `p`, matched against a value of type `t`, casting it to `ty` first, the type
-   that statics gives the variables of `p` by. */
+   that statics gives the variables of `p` by. Every pattern whose parts are
+   checked against another type than their values have goes through here: the
+   head, tail and elements of a list, a constructor's argument, a parameter. */
 let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
   needs_no_cast(ctx, t, ty)
     ? p
@@ -1031,6 +1033,23 @@ let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =
         Pat.rep_id(p),
         Asc(p, elab_typ(ctx, ty)): Pat.term,
       );
+
+/* Whether some variable of an elaborated pattern is bound to what it matches
+   as it comes, under no ascription. */
+let binds_uncast = (p: Pat.t): bool => {
+  let found = ref(false);
+  let f_pat = (continue, p: Pat.t) =>
+    switch (p.term) {
+    | Asc(_) => p
+    | Var(_) =>
+      found := true;
+      p;
+    /* Any other pattern binds what its parts do. */
+    | _ => continue(p)
+    };
+  ignore(Pat.map_term(~f_pat, p): Pat.t);
+  found^;
+};
 
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {

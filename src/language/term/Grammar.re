@@ -44,8 +44,18 @@ and exp_term('a) =
      Elaboration casts the operands of a list form to its element type, so
      that the steps for Cons and ListConcat only have to keep what their
      operands carry. A cast to `[t]` leaves `t`, whatever the list carried
-     (Ascriptions). A builtin gives a list the element type that it, or its
-     custom statics, declares. Statics starts the elements' meet from it, and
+     (Ascriptions). So wherever a value is given a type that it may not have
+     come with, it is cast to it. These are the places:
+     - the elements of a literal, the operands of Cons and ListConcat, and
+       branches (Statics, by StaticsBase.ascribe);
+     - what the parts of a pattern match, and a function's parameter
+       (Statics, by StaticsBase.cast_pat_unless_equal). What a pattern matches
+       as a whole has the type of the definition or scrutinee;
+     - an ascription, and the body of a fixpoint;
+     - a builtin written in Hazel, which is not elaborated: its parameter and
+       its result (BuiltinsUtil.imp_of_builtin).
+     A builtin written in OCaml instead gives each list it makes the element
+     type that it, or its custom statics, declares. Statics starts the elements' meet from it, and
      falls back on it where they do not meet.
 
      Only change detection (Exp.fast_equal) compares it: equal lists reached

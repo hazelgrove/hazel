@@ -1108,7 +1108,21 @@ let written_apart_by =
     : 'a => {
   /* Every type variable in a node, each use and each binder, as [map]
      walks a node of its sort. */
-  let vars_by = (map, node) => {
+  let vars_by
+      :
+          'b.
+          (
+            (
+              ~f_typ: (t => t, t) => t,
+              ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
+              'b
+            ) =>
+            'b,
+            'b
+          ) =>
+          list(TyVar.t)
+         =
+      (map, node) => {
     let vars = ref([]);
     let note = x => vars := [x, ...vars^];
     let f_tpat = (continue, tp) => {
@@ -1139,6 +1153,23 @@ let written_apart_by =
         map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
       x,
     );
+  /* A type with no variable prints as it is, wherever it is; the walks below,
+     which depend on where they are, pass over it. */
+  let has_vars = {
+    let table = TypHash.table();
+    ty =>
+      TypHash.find_or_add(table, ty, () =>
+        !
+          List.is_empty(
+            vars_by(
+              (~f_typ, ~f_tpat, ty) => map_term(~f_typ, ~f_tpat, ty),
+              ty,
+            ),
+          )
+      );
+  };
+  let if_vars = (walk, continue, ty) =>
+    has_vars(ty) ? walk(continue, ty) : ty;
   /* The type binders a type scopes over all of itself. */
   let typ_binders = (ty: t): list(TPat.t) =>
     switch (term_of(ty)) {
@@ -1192,14 +1223,14 @@ let written_apart_by =
           past_ctrs(
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=y =>
                 if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
                   free := [y, ...free^];
                 }
               );
               under(typ_binders(ty), () => continue(ty));
-            },
+            }),
           ),
         node,
       );
@@ -1263,18 +1294,22 @@ let written_apart_by =
       map(
         ~f_exp,
         ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
-            }
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat,
+            if_vars((continue, ty) =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
+            ),
           ),
         ~f_tpat,
         x,

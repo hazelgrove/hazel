@@ -624,14 +624,15 @@ and uexp_to_info_map =
         |> Typ.temp;
       switch (meet_ty) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let unknown = Unknown(Internal) |> Typ.temp;
+        let syn_no_meet = SynTy.meet_of(List, unknown);
+        /* Unmarked, it is a list of `?`, which its elements are as they are. */
+        let marked = should_emit_nomeet_mark(ctx, ana, syn_no_meet);
         add(
-          ~elab_term=ListLit((ds, None)) |> rewrap,
+          ~elab_term=ListLit((ds, marked ? None : Some(unknown))) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
-          ~marks=
-            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
-              ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
+          ~marks=marked ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
             SubexpProbeTargets.union_all(
@@ -731,15 +732,35 @@ and uexp_to_info_map =
           ),
         )
         |> Typ.temp;
+      /* Both are cast to the type of the whole, as the elements of a literal
+         are, so that the list they make carries it. */
+      let operand = (e: Info.exp, e_elab, elem_ty) =>
+        ascribe(
+          ctx,
+          e_elab,
+          e.elab_syn_ty,
+          Some(List(elem_ty) |> Typ.temp),
+        );
       switch (elem_meet) {
       | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
+        let unknown = Unknown(Internal) |> Typ.temp;
+        let syn_no_meet = SynTy.meet_of(List, unknown);
+        let marked = should_emit_nomeet_mark(ctx, ana, syn_no_meet);
         add(
-          ~elab_term=ListConcat(e1_elab, e2_elab) |> rewrap,
+          ~elab_term=
+            (
+              marked
+                ? ListConcat(e1_elab, e2_elab)
+                : ListConcat(
+                    operand(e1, e1_elab, unknown),
+                    operand(e2, e2_elab, unknown),
+                  )
+            )
+            |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
-            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
+            marked
               ? [
                 NoMeet(
                   List,
@@ -756,18 +777,13 @@ and uexp_to_info_map =
           m,
         );
       | Some(elem_ty) =>
-        /* Both are cast to the type of the whole, as the elements of a
-           literal are, so that the list they make carries it. */
-        let operand = (e: Info.exp, e_elab) =>
-          ascribe(
-            ctx,
-            e_elab,
-            e.elab_syn_ty,
-            Some(List(elem_ty) |> Typ.temp),
-          );
         add(
           ~elab_term=
-            ListConcat(operand(e1, e1_elab), operand(e2, e2_elab)) |> rewrap,
+            ListConcat(
+              operand(e1, e1_elab, elem_ty),
+              operand(e2, e2_elab, elem_ty),
+            )
+            |> rewrap,
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -778,7 +794,7 @@ and uexp_to_info_map =
               e2.probe_targets,
             ]),
           m,
-        );
+        )
       };
     | Var(("$e" | "$v") as name) when is_in_filter =>
       /* Inside a filter, the meta-variables `$e` and `$v` stand for any
@@ -2106,6 +2122,10 @@ and uexp_to_info_map =
             ]
           };
         };
+      /* The argument may be of any type that agrees with the parameter's. */
+      let p_elab =
+        binds_uncast(p_elab)
+          ? cast_pat_unless_equal(ctx, p_elab, syn, p.ty) : p_elab;
       let elab_term = Fun(p_elab, e_elab, Some(p.ty), n) |> rewrap;
       add(
         ~elab_term,
@@ -3529,6 +3549,8 @@ and upat_to_info_map =
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. */
       let (hd, hd_elab, m) = go(~ctx, ~ana=refined_inner, hd, m);
+      let hd_elab =
+        cast_pat_unless_equal(ctx, hd_elab, inner_ty, refined_inner);
       let tl_ty = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) = go(~ctx=hd.ctx, ~ana=tl_ty, tl, m);
       /* The rest of a list has the type of the list. */
@@ -4086,17 +4108,15 @@ and upat_to_info_map =
       /* As for expressions, a constructor is expected to have its own type
          in ana's sum, or else any arrow: where it does not fit, the
          application is marked, not the constructor. */
+      let ana_arrow =
+        Option.bind(ctr, ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana))
+        |> Option.bind(~f=MatchedTyp.arrow(ctx));
       let fn_ana =
-        switch (ctr) {
-        | Some(name) =>
-          switch (
-            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
-            |> Option.bind(~f=MatchedTyp.arrow(ctx))
-          ) {
-          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
-        | None => Arrow(syn, ana) |> Typ.temp
+        switch (ctr, ana_arrow) {
+        | (Some(_), Some((ty_in, ty_out))) =>
+          Arrow(ty_in, ty_out) |> Typ.temp
+        | (Some(_), None) => Arrow(syn, syn) |> Typ.temp
+        | (None, _) => Arrow(syn, ana) |> Typ.temp
         };
       let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
       let m = {
@@ -4110,6 +4130,16 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
+      /* The argument of the value matched has the type that ana's sum gives
+         it, which is `ty_in` then. If ana is `?`, the value may be of another
+         sum with a constructor of this name. */
+      let arg_elab =
+        cast_pat_unless_equal(
+          ctx,
+          arg_elab,
+          Option.value_map(ana_arrow, ~default=syn, ~f=fst),
+          ty_in,
+        );
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =

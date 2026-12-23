@@ -232,7 +232,7 @@ module PlainTests = {
       let_(
         Pat.(asc(var("f"), Typ.arrow(Typ.int(), Typ.int()))),
         fn(
-          Pat.var("x"),
+          Pat.(asc(var("x"), Typ.int())),
           bin_op(Int(Plus), int(1), var("x")),
           Some(Typ.int()),
           Some("f"),

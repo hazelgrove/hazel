@@ -74,7 +74,13 @@ let form_of_builtin:
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, imp)
-  | HazelFn({ name, imp, _ }) => (name, imp)
+  /* It is not elaborated, so it is cast to the type it declares, as a let with
+     that type would be. The cast is around the fixpoint: its own calls are
+     not cast. */
+  | HazelFn({ name, imp, arg, ret, _ }) => (
+      name,
+      Fresh.Exp.asc(imp, Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret))),
+    )
   | Fn({ name, _ }) => (name, Fresh.Exp.builtin_fun(name));
 
 let name_of_builtin: builtin => string =
