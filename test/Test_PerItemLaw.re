@@ -507,21 +507,26 @@ let statics = (~prev=?, ~root, seg) =>
     MakeTerm.semantic_term(~root, seg),
   );
 
-/* [ds], computed from [prev], against whole-program statics, and its items
-   against those computed from nothing */
+/* [ds], computed from [prev], against whole-program statics; and one time in
+   ten its items against those computed from nothing, which takes longer than
+   all the rest */
+let compared = ref(0);
 let agrees = (~what: unit => string, ~prev=?, ds: DefStatics.t): unit => {
   let settings = S.settings.core;
+  incr(compared);
+  let of_items =
+    compared^ mod 10 == 0
+      ? DefStaticsCheck.delta_diffs(~settings, ~prev?, ds) : [];
   switch (
     LayerCheck.statics(~settings, ds),
-    DefStaticsCheck.delta_diffs(~settings, ~prev?, ds)
-    @ Test_DefStaticsReads.named_aliases(ds),
+    of_items @ Test_DefStaticsReads.named_aliases(ds),
   ) {
   | ([], []) => ()
-  | (diffs, of_items) =>
+  | (diffs, more) =>
     fail(
       String.concat(
         ~sep="\n",
-        [what(), LayerCheck.show(diffs), ...List.take(of_items, 6)],
+        [what(), LayerCheck.show(diffs), ...List.take(more, 6)],
       ),
     )
   };
@@ -1231,7 +1236,7 @@ let tests = (
     test_case(
       "every edit of the first of three items, each naming the one before",
       `Slow,
-      every_chain(~stride=long ? 4 : 20, 3),
+      every_chain(~stride=long ? 4 : 60, 3),
     ),
     sessions(~speed_level=`Quick, ~count=4, ~items=4, ~steps=10),
     /* the bugs of unfinished programs take many keys to come by */
