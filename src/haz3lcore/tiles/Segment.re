@@ -893,12 +893,10 @@ module Trim = {
       switch (gs) {
       | [] => add_grout(l, merged)
       /* Two shapes that don't fit are alike, and one shape of grout fits
-         between them. One edit can turn both: in a derivation, where `in` is
-         only an operand, deleting the parens of
-         `let x = let y = (1 in in 2)` makes both `in`s delimiters, and the
-         operator hole between them must become an operand's. The grout takes
-         that shape and keeps its id. Skel.mk fails on shapes that don't
-         fit. */
+         between them. One edit can turn both, as when two operands beside
+         each other become delimiters: the operator hole between them must
+         become an operand's. The grout takes that shape and keeps its id.
+         Skel.mk fails on shapes that don't fit. */
       | [g, ...rest] => (
           wss,
           [

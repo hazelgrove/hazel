@@ -451,6 +451,10 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Pat, []),
   Mold.mk_bin(Precedence.concave_grout, Typ, []),
   Mold.mk_bin(Precedence.concave_grout, TPat, []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Exp), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Pat), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
+  Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
