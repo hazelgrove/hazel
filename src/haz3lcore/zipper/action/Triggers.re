@@ -125,15 +125,14 @@ let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
   Tile.arity(nt) == 1 && is_invoke_tok(Tile.token(nt, 0));
 
 /* Put `seg` in place of the last pieces left of the caret, of which `l` is what
- * stays. As with any edit, what is around it is molded for it. */
-let replace_left = (~l: Segment.t, seg: Segment.t, z: t, ~root): t =>
+ * stays. */
+let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
   Zipper.insert_segment(
     Zipper.update_siblings(((_, r)) => (l, r), z),
     seg,
-    ~root,
   );
 
-let expand_projector = (z: t, ~root): option(t) => {
+let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Tile({ children: [syntax], _ } as parens), Tile(nt), ...rest]
       when
@@ -147,7 +146,7 @@ let expand_projector = (z: t, ~root): option(t) => {
         refractor_of_invoke_token(Tile.token(nt, 0)), ~default=() =>
         (of_refractor_trigger(Tile.token(nt, 0)), None)
       );
-    replace_left(~l=List.rev(rest), syntax, z, ~root)
+    replace_left(~l=List.rev(rest), syntax, z)
     |> Zipper.add_manual(
          ~model?,
          Segment.root_id(Segment.skel(syntax), syntax),
@@ -160,7 +159,7 @@ let expand_projector = (z: t, ~root): option(t) => {
         Tile.is_paren_shaped(parens)
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
     let+ piece = invoked_projector(Tile.token(nt, 0), syntax);
-    replace_left(~l=List.rev(rest), [piece], z, ~root);
+    replace_left(~l=List.rev(rest), [piece], z);
   /* Special case for reparsing of projectors placed on holes */
   | [Tile(ht), Tile(nt), ...rest]
       when
@@ -168,7 +167,7 @@ let expand_projector = (z: t, ~root): option(t) => {
         && is_invoke_tile(Token.is_projector_invoke, nt) =>
     let+ piece =
       invoked_projector(Tile.token(nt, 0), [Piece.mk_grout(Convex)]);
-    replace_left(~l=List.rev(rest), [piece], z, ~root);
+    replace_left(~l=List.rev(rest), [piece], z);
   | _ => None
   };
 };
@@ -218,7 +217,7 @@ let refractor_to_invoke_text =
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
   refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
 
-let expand_livelit = (~ctx, z: t, ~root): option(t) =>
+let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
   | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
       when
@@ -244,7 +243,7 @@ let expand_livelit = (~ctx, z: t, ~root): option(t) =>
         seg,
         ~elaborated=CachedStatics.empty.elaborated,
       );
-    replace_left(~l, [pr], z, ~root);
+    replace_left(~l, [pr], z);
   | _ => None
   };
 
@@ -255,7 +254,7 @@ let expand_livelit = (~ctx, z: t, ~root): option(t) =>
  * functions which conditionally perform a syntax operation which may
  * (or may not) take caret position into account. Morally these should
  * be mutually exclusive; otherwise the order below is load-bearing. */
-let insert = (~ci: option(Language.Info.t), z: t, ~root): t => {
+let insert = (~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
       ci,
@@ -264,16 +263,23 @@ let insert = (~ci: option(Language.Info.t), z: t, ~root): t => {
     );
   let triggers = [expand_projector, expand_livelit(~ctx)];
   List.fold_left(
-    ~f=(z, f) => Option.value(f(z, ~root), ~default=z),
+    ~f=(z, f) => Option.value(f(z), ~default=z),
     ~init=z,
     triggers,
   );
 };
 
-/* These are just alternate conditional deletion logic. */
-let destruct = (z: t, ~root): option(t) =>
+/* These are just alternate conditional deletion logic, for a Backspace right
+ * after a projector: any other deletes something else. */
+let destruct = (d: Direction.t, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.last) {
-  | Some(Projector({ syntax, kind, _ })) =>
+  | _
+      when
+        Direction.equal(d, Right)
+        || !equal_caret(z.caret, Outer)
+        || !Selection.is_empty(z.selection) =>
+    None
+  | Some(Projector({ id, syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
@@ -295,7 +301,13 @@ let destruct = (z: t, ~root): option(t) =>
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };
-    Some(replace_left(~l, last, z, ~root));
+    /* A probe on the projector is one on its code now. */
+    replace_left(~l, last, z)
+    |> ProjectorPerform.migrate_refractor(
+         id,
+         Segment.root_id(Segment.skel(last), last),
+       )
+    |> Option.some;
   | _ => None
   };
 

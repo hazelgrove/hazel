@@ -361,8 +361,8 @@ let typing_test = () => {
       typed(String.make(40, '1')),
     );
   let small = remolded(20);
-  /* 80 on 2026-12-23: two for each character. */
-  within_budget("typing, small branch", ~what=Tiles, ~budget=88, small);
+  /* 40 on 2026-12-23: one for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=44, small);
   check(int, "typing, large branch: the same", small, remolded(320));
 };
 
@@ -413,31 +413,26 @@ let closing_test = () => {
     within_budget(name ++ ", small", ~what=Tiles, ~budget, small);
     check(int, name ++ ", large: the same", small, count(320));
   };
-  /* 11 on 2026-12-23: three for a letter, and `1` in its new place */
+  /* 8 on 2026-12-23: two for a letter, and `1` in its new place */
   in_budget(
     "completing an if",
-    ~budget=12,
+    ~budget=8,
     remolded(
       ~before=n => "if " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " then 1 ",
       "else",
     ),
   );
   let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in") ++ " ";
-  /* 4 on 2026-12-23: the parens and what is in them */
+  /* 3 on 2026-12-23: the parens and what is in them */
   in_budget(
     "parens after definitions, opened last",
-    ~budget=4,
+    ~budget=3,
     remolded(~before=lets, ~after="1)", "("),
   );
-  /* Any key remolds what stands beside the caret, here the definitions before
-     it, once. Closing a form does no more than that and the form. */
-  let more_than_a_letter = n =>
-    remolded(~before=n => lets(n) ++ "(1", ")", n)
-    - remolded(~before=n => lets(n) ++ "1", "1", n);
   in_budget(
     "parens after definitions, closed",
-    ~budget=1,
-    more_than_a_letter,
+    ~budget=3,
+    remolded(~before=n => lets(n) ++ "(1", ")"),
   );
   /* 3 on 2026-12-23. A derivation's expressions are one run (2888/F40). */
   in_budget(
@@ -457,12 +452,65 @@ let closing_test = () => {
       ~after="",
       [Select(Resize(Local(Left, ByChar))), Insert("(")],
     );
-  in_budget("wrapping after definitions", ~budget=4, wrapped(~before=lets));
+  in_budget("wrapping after definitions", ~budget=3, wrapped(~before=lets));
   in_budget(
     "wrapping the last operand",
-    ~budget=4,
+    ~budget=3,
     wrapped(~before=n => parts(~sep=" + ", n, i => "x" ++ i) ++ " + "),
   );
+};
+
+/* What a paste remolds is linear in its size, also where it is typed key by key
+   (2888/F57). `budget` is the tiles for each line; 320 lines only where Menhir
+   reads them, as typing takes seconds. */
+let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
+  test_case(name, `Quick, () =>
+    List.iter(sizes, ~f=n =>
+      within_budget(
+        Printf.sprintf("%s, %d lines", name, n),
+        ~what=Tiles,
+        ~budget=budget * n,
+        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+      )
+    )
+  );
+let pasted_tests = {
+  let modl = (first, n) =>
+    "{ "
+    ++ first
+    ++ "; "
+    ++ parts(~sep="; ", n, i => "let x" ++ i ++ " = 0")
+    ++ " }";
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in");
+  [
+    pasted(
+      "a sum in a module",
+      ~sizes=[20, 80, 320],
+      ~budget=12,
+      modl("let a = (1 : A + B)"),
+    ),
+    pasted(
+      "an escaped quote in a module",
+      ~budget=57,
+      modl({|let s = "a\"b"|}),
+    ),
+    pasted(
+      "a derivation in a module",
+      ~budget=36,
+      modl("let d = of_alfa_exp 1 + 2 end"),
+    ),
+    pasted("a derivation of definitions", ~budget=24, n =>
+      "of_alfa_exp " ++ lets(n) ++ " 1 end"
+    ),
+    pasted("an abstract type in a signature", ~budget=56, n =>
+      "type S = { type t; "
+      ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
+      ++ " } in 0"
+    ),
+    pasted("a parenthesis in a string over two lines", ~budget=7, n =>
+      "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s"
+    ),
+  ];
 };
 
 let tests = (
@@ -497,5 +545,6 @@ let tests = (
       `Quick,
       fresh_grammar_test,
     ),
-  ],
+  ]
+  @ pasted_tests,
 );

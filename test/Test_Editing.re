@@ -3234,7 +3234,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
+      let result = Parser.try_segment_paste(paste_text, z);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3289,7 +3289,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
+        Option.is_some(Parser.try_segment_paste("foo", z)),
       );
     },
   ),
@@ -3750,7 +3750,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n# y#¦",
+    ~goal="§#x#\n# y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -3914,7 +3914,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n##\n# y#¦",
+    ~goal="§#x#\n##\n# y#?¦",
   ),
 ];
 
@@ -4620,12 +4620,7 @@ let crop_plotter_select_all_copy_paste = () => {
    this guard is only reachable by calling it directly */
 let boundary_merges_char_selection = () => {
   let z = perform(Zipper.init(), mk({|foo¦bar|}) @ sel_r(3));
-  check(
-    bool,
-    "char selection merges",
-    true,
-    Parser.boundary_merges("1", z, ~root=Exp),
-  );
+  check(bool, "char selection merges", true, Parser.boundary_merges("1", z));
   check(
     bool,
     "whole-piece selection does not",
@@ -4633,7 +4628,6 @@ let boundary_merges_char_selection = () => {
     Parser.boundary_merges(
       "1 +",
       perform(Zipper.init(), mk({|x = ¦foo + bar|}) @ sel_r(3)),
-      ~root=Exp,
     ),
   );
 };

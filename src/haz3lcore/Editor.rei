@@ -33,7 +33,6 @@ module Update: {
       ~old_zipper: Zipper.t,
       ~old_statics: CachedStatics.t,
       ~old_dynamics: Language.Dynamics.Map.t,
-      ~root: Sort.t,
       ~a: Action.t,
       Model.state,
       CachedSyntax.t
