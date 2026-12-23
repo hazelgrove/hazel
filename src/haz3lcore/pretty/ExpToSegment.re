@@ -222,6 +222,12 @@ let prefix_operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
   };
 };
 
+/* The sort at which the reader took a hole's operator: between types it is a
+   type's, also in an expression's hole (`? ** Int + a` in a type). */
+let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
+  List.for_all(pieces, ~f=piece => Option.is_some(Any.is_typ(piece)))
+    ? Sort.Typ : sort;
+
 /* Whether a hole is a postfix `(…)` stranded after its head (`b(c)` in
    `x:a b(c) + 1`). The derived id is the only evidence that the join itself is
    one. Every other join is the recorded operator or grout. */
@@ -556,6 +562,7 @@ and sides = (piece: Any.t): sides => {
 /* A hole's own operator is the one its lexeme prints as, or grout, and its
    last piece may be a prefix form, which takes in what comes after. */
 and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
+  let sort = operator_sort(sort, pieces);
   let right = Option.bind(List.last(pieces), ~f=piece => sides(piece).right);
   let infix = p => {
     left: Some(p),
@@ -882,6 +889,7 @@ let paren_juxtaposed =
       pieces: list(Any.t),
     )
     : list(Any.t) => {
+  let sort = operator_sort(sort, pieces);
   let operator =
     switch (op_lexeme(ann), pieces) {
     | (Some(op), [_]) => prefix_operator_precedence(sort, op)
