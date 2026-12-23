@@ -129,7 +129,9 @@ let to_zipper =
    depends on the pieces before that place in three ways:
 
    - Delimiters are matched to tiles that wait for them. So the caret is at the
-     top level, and all tiles before the cut are complete.
+     top level, and all tiles before the cut have their last delimiter, and
+     hold no unfinished form if they are unfinished themselves: `rescan` takes
+     those apart.
    - A character joins, replaces or closes the token next to the caret, or
      fills the hole there or takes it away, which can join two tokens. A blank
      or a comment stays where it is, so nothing is done past one: there is one
@@ -194,7 +196,11 @@ let split_settled =
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;
       go(~cut, ~next, ~at_root, ~due=false, [p, ...before], rest);
-    | [Tile(t), ..._] when !Tile.is_complete(t) => cut
+    | [Tile(t), ..._]
+        when
+          !Tile.has_end(Right, t)
+          || !Tile.is_complete(t)
+          && !List.for_all(t.children, ~f=Segment.deep_tile_complete) => cut
     | [Tile(t) as p, ...rest] =>
       let next = at_root && is_operand(t) ? Some((before, seg)) : next;
       let before = [p, ...before];
