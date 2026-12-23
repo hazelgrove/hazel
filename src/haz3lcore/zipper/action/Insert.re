@@ -488,12 +488,32 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z);
   /* Taking the selection out takes forms and tokens apart, and lets others
-   * come together around it: the `let` and `in` that had the `=` between. */
-  let outside =
-    z.relatives
-    |> Relatives.prepend(Left, left_rem)
-    |> Relatives.prepend(Right, right_rem)
-    |> Relatives.reassemble(~edit=Zipper.edited(z, ~root));
+   * come together around it: the `let` and `in` that had the `=` between. And
+   * what is left of a word can be a delimiter that a form there waits for: the
+   * `in` of `let x = 1 inx`. */
+  let outside = {
+    let rs =
+      z.relatives
+      |> Relatives.prepend(Left, left_rem)
+      |> Relatives.prepend(Right, right_rem);
+    let siblings =
+      Siblings.rescan(rs.siblings) |> Option.value(~default=rs.siblings);
+    let relatives =
+      Relatives.reassemble(
+        ~edit=Zipper.edited(z, ~root),
+        {
+          ...rs,
+          siblings,
+        },
+      );
+    /* Also a form around it: the `then` of `if 1 thenx else 2`. */
+    Zipper.rescan_parent_shards({
+      ...z,
+      selection: Selection.empty,
+      relatives,
+    })
+    |> Option.value(~default=relatives);
+  };
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   let ancestor: Ancestor.t = {

@@ -1558,6 +1558,13 @@ let edits = [
   ("{let x  1; 1}", Wrap(11, 12, "(")),
   /* A hole is no space of the text in quotes. */
   ("1 a", Over(Typed, 0, 3, "\"")),
+  /* 2888/F46: what is left of a word is a delimiter. */
+  ("let x = 1 inx", Wrap(12, 13, "(")),
+  ("test 1 endx", Wrap(10, 11, "(")),
+  ("if 1 then 2 elsex", Wrap(16, 17, "(")),
+  ("if 1 thenx else 2", Wrap(9, 10, "(")),
+  ("let x =y in 1", Wrap(7, 8, "(")),
+  ("let x =(y : Int) in 1", Wrap(7, 16, "{")),
 ];
 
 /* 2888/F31: the `rec` is no derivation's any more, and its child neither. */
