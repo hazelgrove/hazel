@@ -350,8 +350,8 @@
 
 /* Shift-drag resizes a sample (ProbeProj.ResizeCursor): the cursor says
  * so while Shift is held over a sample, and anywhere during the drag. */
-body.shift-held .live-offside .value,
-body.shift-held .live-offside .value *,
+body.shift-held .live-offside .sample > .value,
+body.shift-held .live-offside .sample > .value *,
 body.sample-resizing,
 body.sample-resizing * {
   cursor: ew-resize !important;
