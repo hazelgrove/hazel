@@ -572,6 +572,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       switch (member) {
       | Some(Val(_, ty) | TypeManifest(_, ty)) =>
         check("signature member", ty)
+      | Some(TypeAbstract(_))
       | None => ()
       };
       check_ctx("signature item", ctx);
