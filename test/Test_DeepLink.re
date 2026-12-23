@@ -385,20 +385,20 @@ let applying = [
         Poly.equal(sidebar(None), stored.sidebar),
       );
       /* every mode's sidebar: the link opens it whichever mode it lands in */
-      let all = (s: SidebarModel.Settings.t) =>
-        [
-          s.by_mode.tutorial,
-          s.by_mode.scratch,
-          s.by_mode.documentation,
-          s.by_mode.exercises,
-          s.by_mode.config,
-        ];
+      let all = (s: SidebarModel.Settings.t) => [
+        s.by_mode.tutorial,
+        s.by_mode.scratch,
+        s.by_mode.documentation,
+        s.by_mode.exercises,
+        s.by_mode.config,
+      ];
       check(
         bool,
         "closed",
         true,
         List.for_all(
-          all(sidebar(Some(Closed))), ~f=(st: SidebarModel.Settings.panel_state) =>
+          all(sidebar(Some(Closed))),
+          ~f=(st: SidebarModel.Settings.panel_state) =>
           !st.show
         ),
       );
