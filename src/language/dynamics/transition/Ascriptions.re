@@ -180,31 +180,28 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
               Cons(d1', d2') |> DHExp.fresh,
             ),
           );
-    | (TypFun(tp, body, name), Poly(tp', t')) =>
+    | (TypFun(tp, body, name), Poly(tp', t'))
+        when
+          List.length(TPat.binders_of(tp))
+          == List.length(TPat.binders_of(tp')) =>
       /* Push the ascription into the body, renaming the `poly`'s binders
          to the `typfun`'s (element-wise for `typfun a, b`). Arities that differ
-         are a type error, so the body is left unconstrained. The ascription
-         stays there, even in a recursive push, as in a function's body: until
-         the `typfun` is applied its type has variables, which in the empty
-         context fit anything, and judged now it would be dropped. */
-      let user_binders = TPat.binders_of(tp);
-      let outer_binders = TPat.binders_of(tp');
-      let body_ty =
-        if (List.length(user_binders) == List.length(outer_binders)) {
-          let args =
-            List.map(
-              ~f=
-                (b: TPat.t): Typ.t =>
-                  switch (TPat.tyvar_of_utpat(b)) {
-                  | Some(tyvar) => Var(tyvar) |> Typ.temp
-                  | None => Unknown(Internal) |> Typ.temp
-                  },
-              user_binders,
-            );
-          Typ.subst_many(args, outer_binders, t');
-        } else {
-          Unknown(Internal) |> Typ.temp;
-        };
+         are a type error, and the ascription is stuck, as on a tuple of another
+         size: to drop it would leave a value of another type. The ascription
+         stays in the body, even in a recursive push, as in a function's body:
+         until the `typfun` is applied its type has variables, which in the
+         empty context fit anything, and judged now it would be dropped. */
+      let args =
+        List.map(
+          ~f=
+            (b: TPat.t): Typ.t =>
+              switch (TPat.tyvar_of_utpat(b)) {
+              | Some(tyvar) => Var(tyvar) |> Typ.temp
+              | None => Unknown(Internal) |> Typ.temp
+              },
+          TPat.binders_of(tp),
+        );
+      let body_ty = Typ.subst_many(args, TPat.binders_of(tp'), t');
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),

@@ -672,6 +672,25 @@ let g = fun (y : T) -> y in
         );
       },
     ),
+    test_case(
+      "a type function cast to one of another number of types is stuck",
+      `Quick,
+      () => {
+        let f = "let f : ? = typfun a -> fun (x : a) -> x in let g : poly a, b -> a -> b = f in ";
+        let evaluated = src =>
+          printed_with_ascriptions(parse_and_evaluate(f ++ src));
+        /* The cast that failed is still there, so its result is no Int. */
+        check(
+          bool,
+          evaluated("g@<Int, String>(1)"),
+          true,
+          String.is_substring(
+            evaluated("g@<Int, String>(1)"),
+            ~substring="poly a, b",
+          ),
+        );
+      },
+    ),
     /* 2254/F218. The cast is kept in the body until the type is applied:
        before, `b` could be any type. */
     test_case(
