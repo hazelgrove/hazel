@@ -46,11 +46,10 @@ and exp_term('a) =
      operands carry. A cast to `[t]` leaves `t`, whatever the list carried
      (Ascriptions). So wherever a value is given a type that it may not have
      come with, it is cast to it. The tests check every elaboration for that
-     (Test_ElabTypes). These are the places:
+     (Test_Statics_ElabTypes). These are the places:
      - the elements of a literal, the operands of Cons and ListConcat, and
        branches (Statics, by StaticsBase.ascribe);
-     - the argument of a constructor (Statics, by StaticsBase.ascribe where it
-       is applied by name, and else by StaticsBase.as_function);
+     - the argument of a constructor, which keeps it as it is (Statics);
      - what the parts of a pattern match (Statics, by
        StaticsBase.cast_pat_unless_equal), and a function's parameter (by
        StaticsBase.cast_param). What another pattern matches as a whole has

@@ -620,6 +620,12 @@ and uexp_to_info_map =
       | None =>
         let unknown = Unknown(Internal) |> Typ.temp;
         let syn_no_meet = SynTy.meet_of(List, unknown);
+        /* As in ascribe_branch: of one type, `?`, with the disagreement at the
+           mark. */
+        let ds =
+          List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
+            cast_unless_equal(ctx, d, t, Unknown(Internal) |> Typ.temp)
+          );
         /* Unmarked, it is a list of `?`, which its elements are as they are. */
         let marked = should_emit_nomeet_mark(ctx, ana, syn_no_meet);
         add(
@@ -726,35 +732,22 @@ and uexp_to_info_map =
           ),
         )
         |> Typ.temp;
-      /* Both are cast to the type of the whole, as the elements of a literal
-         are, so that the list they make carries it. */
-      let operand = (e: Info.exp, e_elab, elem_ty) =>
-        ascribe(
-          ctx,
-          e_elab,
-          e.elab_syn_ty,
-          Some(List(elem_ty) |> Typ.temp),
-        );
+      /* The elements of both go on under one type. */
+      let concat = elem_ty => {
+        let list_ty = List(elem_ty) |> Typ.temp;
+        let part = (e: Info.exp, elab) =>
+          cast_unless_equal(ctx, elab, e.elab_syn_ty, list_ty);
+        ListConcat(part(e1, e1_elab), part(e2, e2_elab)) |> rewrap;
+      };
       switch (elem_meet) {
       | None =>
-        let unknown = Unknown(Internal) |> Typ.temp;
-        let syn_no_meet = SynTy.meet_of(List, unknown);
-        let marked = should_emit_nomeet_mark(ctx, ana, syn_no_meet);
+        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
-          ~elab_term=
-            (
-              marked
-                ? ListConcat(e1_elab, e2_elab)
-                : ListConcat(
-                    operand(e1, e1_elab, unknown),
-                    operand(e2, e2_elab, unknown),
-                  )
-            )
-            |> rewrap,
+          ~elab_term=concat(Unknown(Internal) |> Typ.temp),
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
-            marked
+            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
               ? [
                 NoMeet(
                   List,
@@ -772,12 +765,7 @@ and uexp_to_info_map =
         );
       | Some(elem_ty) =>
         add(
-          ~elab_term=
-            ListConcat(
-              operand(e1, e1_elab, elem_ty),
-              operand(e2, e2_elab, elem_ty),
-            )
-            |> rewrap,
+          ~elab_term=concat(elem_ty),
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -1788,12 +1776,10 @@ and uexp_to_info_map =
           };
         /* The elaboration carries the type normalized; the recorded type
            keeps the aliases written, so messages name them. */
-        let elab_ty = embedded_typ(ctx, ctor_ty);
         add(
           ~elab_term=
-            Constructor(ctr, Some(Some(elab_ty)))
-            |> rewrap
-            |> as_function(_, elab_ty),
+            Constructor(ctr, Some(Some(embedded_typ(ctx, ctor_ty))))
+            |> rewrap,
           ~elab_syn_ty=ctor_ty,
           ~syn_ty=syn_res,
           ~marks=marks_res,
@@ -1892,8 +1878,6 @@ and uexp_to_info_map =
           | None => Arrow(syn, syn) |> Typ.temp
           };
         let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
-        let applied_ctr = applied_constructor(fn_elab);
-        let fn_elab = Option.value(applied_ctr, ~default=fn_elab);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -1916,12 +1900,16 @@ and uexp_to_info_map =
           let (ty_in, ty_out) =
             MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
-          /* A constructor keeps its argument as it comes, where a function
-             casts it by its parameter. */
+          /* What the callee takes for of its parameter's type is of it: a function
+             casts what its pattern says, but a constructor holds its argument
+             as it is, by whatever name it is called. A list in it carries the type
+             of its elements, so more is not enough where the callee may be a
+             constructor, which gives a sum. */
           let arg_elab =
-            Option.is_some(applied_ctr)
-              ? ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in))
-              : arg_elab;
+            Typ.is_more_precise(ctx, arg.elab_syn_ty, ty_in)
+            && Option.is_none(Typ.get_sum_constructors(ctx, ty_out))
+              ? arg_elab
+              : ascribe(ctx, arg_elab, arg.elab_syn_ty, Some(ty_in));
           let elab_term = Ap(dir, fn_elab, arg_elab) |> rewrap;
           let co_ap = CoCtx.union([fn.co_ctx, arg.co_ctx]);
           let probe_targets_ap =
@@ -2124,7 +2112,13 @@ and uexp_to_info_map =
           };
         };
       let elab_term =
-        Fun(cast_param(ctx, p_elab, p.ty), e_elab, Some(p.ty), n) |> rewrap;
+        Fun(
+          cast_param(ctx, p_elab, p.ty),
+          e_elab,
+          Some(embedded_typ(ctx, p.ty)),
+          n,
+        )
+        |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=elab_syn_ty_fun,
@@ -4070,15 +4064,17 @@ and upat_to_info_map =
       /* As for expressions, a constructor is expected to have its own type
          in ana's sum, or else any arrow: where it does not fit, the
          application is marked, not the constructor. */
-      let ana_arrow =
-        Option.bind(ctr, ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana))
-        |> Option.bind(~f=MatchedTyp.arrow(ctx));
       let fn_ana =
-        switch (ctr, ana_arrow) {
-        | (Some(_), Some((ty_in, ty_out))) =>
-          Arrow(ty_in, ty_out) |> Typ.temp
-        | (Some(_), None) => Arrow(syn, syn) |> Typ.temp
-        | (None, _) => Arrow(syn, ana) |> Typ.temp
+        switch (ctr) {
+        | Some(name) =>
+          switch (
+            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
+            |> Option.bind(~f=MatchedTyp.arrow(ctx))
+          ) {
+          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
+          | None => Arrow(syn, syn) |> Typ.temp
+          }
+        | None => Arrow(syn, ana) |> Typ.temp
         };
       let (fn', fn_elab, m) = go(~ctx, ~ana=fn_ana, ~is_ap_head=true, fn, m);
       let m = {
@@ -4092,16 +4088,18 @@ and upat_to_info_map =
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn'.ty);
       let (_, syn_out) = MatchedTyp.arrow_tolerant(ctx, fn'.syn_ty);
       let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, arg, m);
-      /* The argument of the value matched has the type that ana's sum gives
-         it, which is `ty_in` then. If ana is `?`, the value may be of another
-         sum with a constructor of this name. */
+      /* Where ana does not say what the constructor holds, the value matched
+         need not hold what is said of it here, and it is cast. */
       let arg_elab =
-        cast_pat_unless_equal(
-          ctx,
-          arg_elab,
-          Option.value_map(ana_arrow, ~default=syn, ~f=fst),
-          ty_in,
-        );
+        switch (
+          Option.bind(
+            ctr,
+            ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
+          )
+        ) {
+        | Some(_) => arg_elab
+        | None => ascribe_pat(ctx, arg_elab, ty_in)
+        };
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =

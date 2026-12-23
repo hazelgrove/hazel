@@ -90,9 +90,8 @@ let rec exp = (~size: int, ty: ty, rs): string => {
       );
     | 1 =>
       f(
-        "(type S = + Box(%s) in let x : ? = %s(%s) in type S = + Box(%s) in case x | Box(y) => y | _ => %s end)",
+        "(type S = + Box(%s) in let x : ? = Box(%s) in type S = + Box(%s) in case x | Box(y) => y | _ => %s end)",
         print_ty(less(ty, rs)),
-        below(2, rs) == 0 ? "Box" : "(Box : ?)",
         hidden(ty),
         print_ty(ty),
         sub(ty),
@@ -208,14 +207,10 @@ let keeps_type = (src: string): bool => {
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
   | [] =>
-    switch (Test_ElabTypes.missing_casts(info_map, elab)) {
+    switch (Test_Statics_ElabTypes.differing(info_map, elab)) {
     | [] => ()
-    | [_, ..._] as missing =>
-      QCheck.Test.fail_reportf(
-        "a cast is missing: %s\n%s",
-        src,
-        String.concat(~sep="\n", missing),
-      )
+    | [first, ..._] =>
+      QCheck.Test.fail_reportf("a cast is missing: %s\n%s", src, first)
     };
     let ty = Test_Evaluator_Prelude.elaborated_type(info_map, uexp);
     let value = Test_Evaluator_Prelude.evaluate(elab);
@@ -434,6 +429,16 @@ case Box(fun (x : [?]) -> x) | Box(f) => [(f : ? -> ?)(["a"])] end|},
       {|type S = + Tag(Int) in type F = + Box(S -> ?) in
 let bad : ? = (type S2 = + Tag(String) in Tag("bad")) in
 case Box(fun (Tag(x : ?)) -> x) | Box(f) => [(f : ? -> ?)(bad)] end|},
+    ),
+    one(
+      {|type S = + Box([?]) in
+case Box([1] : [Int]) | Box(xs) =>
+let ys = ("a" : ?) :: xs in ys : [Int] end|},
+    ),
+    one(
+      {|type S = + Box([?]) in let b = Box in
+case b([1] : [Int]) | Box(xs) =>
+let ys = ("a" : ?) :: xs in ys : [Int] end|},
     ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),

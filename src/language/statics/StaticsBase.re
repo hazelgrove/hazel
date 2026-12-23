@@ -1021,19 +1021,6 @@ let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
     );
   };
 
-/* `p`, matched against a value of type `t`, casting it to `ty` first, the type
-   that statics gives the variables of `p` by. Every pattern whose parts are
-   checked against another type than their values have goes through here: the
-   head, tail and elements of a list, a constructor's argument, a parameter. */
-let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
-  needs_no_cast(ctx, t, ty)
-    ? p
-    : IdTagged.derived(
-        ~salt=elab_ascription_salt,
-        Pat.rep_id(p),
-        Asc(p, elab_typ(ctx, ty)): Pat.term,
-      );
-
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
    or to its part of it, whatever `p` is matched on. */
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
@@ -1047,12 +1034,6 @@ let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
   | _ => List.is_empty(Pat.bindings(p))
   };
 
-/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
-   be of any type that agrees with that, `?` among them. */
-let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
-  casts_to(ctx, p, ty)
-    ? p : cast_pat_unless_equal(ctx, p, Unknown(Internal) |> Typ.temp, ty);
-
 /* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
 let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   switch (t') {
@@ -1062,34 +1043,29 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
   };
 };
 
-/* A constructor `d` of type `ty`, as a value. One that takes an argument keeps
-   it as it comes, so where it may be applied as any function is, it is under
-   a cast to its own type, which casts the argument. That cast is not one to
-   what is expected of `d`, which an ascription around `d` would repeat, so
-   its id has a salt of its own. */
-let as_function = (d: Exp.t, ty: Typ.t): Exp.t =>
-  switch (Typ.term_of(ty)) {
-  | Arrow(_) =>
+/* A pattern for a value that is cast to [ty] first, except to `?`. */
+let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  switch (ty.term) {
+  | Unknown(_) => p
+  /* Any other type says something of the value. */
+  | _ =>
     IdTagged.derived(
-      ~salt="elab-constructor",
-      Exp.rep_id(d),
-      Asc(d, Typ.all_ids_temp(ty)): Exp.term,
+      ~salt=elab_ascription_salt,
+      Pat.rep_id(p),
+      Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
     )
-  /* A constant. */
-  | _ => d
   };
 
-/* The constructor that `d`, the elaboration of what is applied, is. Its
-   argument is cast where it is applied, so it needs no cast itself. */
-let applied_constructor = (d: Exp.t): option(Exp.t) =>
-  switch (d.term) {
-  | Constructor(_) => Some(d)
-  | Asc({ term: Constructor(_, Some(Some(own))), _ } as ctr, ty)
-      when Typ.fast_equal(own, ty) =>
-    Some(ctr)
-  /* A function, or a constructor cast to another type. */
-  | _ => None
-  };
+/* `p`, matched against a value of type `t`, casting it to `ty` first, the type
+   that statics gives the variables of `p` by: the head, tail and elements of a
+   list, whose types may be refined by the others. */
+let cast_pat_unless_equal = (ctx: Ctx.t, p: Pat.t, t: Typ.t, ty: Typ.t): Pat.t =>
+  needs_no_cast(ctx, t, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

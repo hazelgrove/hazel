@@ -205,26 +205,32 @@ let tests = (
         );
         evaluation_test(
           "Indet when unboxing constructor as bool",
-          {
-            let ty =
-              Typ.(
-                arrow(
-                  float(),
-                  sum([
-                    Variant(
-                      "B",
-                      ConstructorMap.empty_variant_ann,
-                      Some(float()),
+          if_(
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.(
+                      arrow(
+                        float(),
+                        sum([
+                          Variant(
+                            "B",
+                            ConstructorMap.empty_variant_ann,
+                            Some(float()),
+                          ),
+                        ]),
+                      )
                     ),
-                  ]),
-                )
-              );
-            if_(
-              asc(asc(constructor("B", Some(Some(ty))), ty), Typ.bool()),
-              asc(bool(false), Typ.unknown(Internal)),
-              asc(constructor("A", Some(None)), Typ.unknown(Internal)),
-            );
-          },
+                  ),
+                ),
+              ),
+              Typ.bool(),
+            ),
+            asc(bool(false), Typ.unknown(Internal)),
+            asc(constructor("A", Some(None)), Typ.unknown(Internal)),
+          ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),
           ),
