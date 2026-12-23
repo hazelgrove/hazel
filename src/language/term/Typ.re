@@ -1046,19 +1046,6 @@ let lookup_written = (ctx: Ctx.t, x: TyVar.t): option(TyVar.t) => {
   );
 };
 
-let to_type_members = (ctx: Ctx.t, labels: list(string), ty: t): t =>
-  List.fold_left(
-    ~f=
-      (ty, label) =>
-        switch (lookup_written(ctx, TyVar.of_written(label))) {
-        | Some(bound) =>
-          subst(TypeMember(label) |> temp, Var(bound) |> TPat.fresh, ty)
-        | None => ty
-        },
-    ~init=ty,
-    labels,
-  );
-
 /* The binding that `x`, written where ctx is in scope as the root of a
    path (`x` in `x.T`), refers to: the newest type or value of its name,
    as it is bound. None for a name nothing binds. A name that is not as
@@ -2411,6 +2398,55 @@ let path_definition = (ctx: Ctx.t, ty: t): t => {
     | TypeMember(_) => None
     };
   Option.value_or_thunk(member, ~default=() => weak_head_normalize(ctx, ty));
+};
+
+/* A path or extension that starts at a type member (`S.T`, `R ... (b=Int)`)
+   is read first, where ctx has the member's definition: a leaf has none to
+   read. */
+let to_type_members = (ctx: Ctx.t, labels: list(string), ty: t): t => {
+  let rec read = ty =>
+    map_term(
+      ~f_typ=
+        (continue, ty) =>
+          switch (term_of(ty)) {
+          | ProdProjection(_) => read(path_definition(ctx, ty))
+          | ProdExtension(_) => continue(weak_head_normalize(ctx, ty))
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | Sum(_)
+          | Prod(_)
+          | ExplicitNonlabel
+          | Label(_)
+          | TupLabel(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | Sig(_)
+          | TypeMember(_) => continue(ty)
+          },
+      ty,
+    );
+  switch (labels) {
+  | [] => ty
+  | [_, ..._] =>
+    List.fold_left(
+      ~f=
+        (ty, label) =>
+          switch (lookup_written(ctx, TyVar.of_written(label))) {
+          | Some(bound) =>
+            subst(TypeMember(label) |> temp, Var(bound) |> TPat.fresh, ty)
+          | None => ty
+          },
+      ~init=read(ty),
+      labels,
+    )
+  };
 };
 
 let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t, ty: t): t => {

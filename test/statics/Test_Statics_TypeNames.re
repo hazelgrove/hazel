@@ -348,6 +348,26 @@ let agreement_tests = [
     [("p.a.x", "Int")],
     ~whole="Int",
   ),
+  check(
+    "A path through an earlier type member, in a module",
+    "module M = { type S = { type U = Int }; let y : S.U = 1 } in M.y",
+    [("M.y", "Int")],
+  ),
+  check(
+    "A path through an earlier type member, in a signature",
+    "fun (m : { type A = Int; type S = { type U = [A] }; let x : S.U }) -> m.x",
+    [("m.x", "[Int]")],
+  ),
+  check(
+    "A field of an earlier type member",
+    "fun (m : { type R = (a=Int, b=Bool); let x : R.a }) -> m.x",
+    [("m.x", "Int")],
+  ),
+  check(
+    "An extension of an earlier type member",
+    "fun (m : { type R = (a=Int); let x : R ... (b=Bool) }) -> m.x",
+    [("m.x", "(a=Int, b=Bool)")],
+  ),
 ];
 
 let tests = (
