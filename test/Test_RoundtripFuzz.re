@@ -615,6 +615,18 @@ let split_form_regressions = {
         ~edits=[backspace, Undo, insert("]")],
         ~expected="x+?]¦",
       ),
+      split_form_case(
+        "empty paste over a selection with loose brackets",
+        ~program="(a=1, b=[2, 3])",
+        ~edits=
+          select(Left, 2)
+          @ [insert("(")]
+          @ select(Left, 2)
+          @ [insert("]")]
+          @ select(Left, 3)
+          @ [insert("["), paste("")],
+        ~expected="(a=1, b=[2, 3~[§(?]¦]]))",
+      ),
     ],
   );
 };

@@ -374,6 +374,9 @@ let rec go =
          ~f=Introduce.introduce(Indicated.ci_of(z, statics.info_map)),
        )
     |> return(CantIntroduce)
+  /* Nothing to insert, so nothing changes. The paste paths would leave the
+     selection in place, and reassociation reads only what is around it. */
+  | Paste("") => Ok(z)
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
   | Paste(clipboard)
