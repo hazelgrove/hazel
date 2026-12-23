@@ -25,6 +25,17 @@ jobs:
           eval $(opam env)
           HAZEL_TEST_SHARDS=4 dune build @test-quick --profile dev > $RUNNER_TEMP/tests.txt 2>&1 || true
           for f in _build/haz3ltest-shards/*/*.log; do echo "=== $f $(wc -c < $f)"; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -A14 'FAIL\]' ; sed 's/\x1b\[[0-9;]*m//g' "$f" | grep -a -E 'failure|tests run|Test Successful' ; done > $RUNNER_TEMP/fails.txt 2>&1 || true
+      - name: Scaling, nested recursive, verbose (this commit, then part 3)
+        run: |
+          eval $(opam env)
+          dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1 || true
+          (cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling.txt 2>&1 || true
+          git stash -u || true
+          git checkout -q 6238a541e9 -- bench src
+          dune build bench/scaling/scaling.bc.js bench/scaling/count_work.js bench/scaling/run.js --profile dev > /dev/null 2>&1 || true
+          (cd _build/default/bench/scaling && node ./run.js ./scaling.bc.js "nested recursive" "nested functions" "nested lets") > $RUNNER_TEMP/scaling_p3.txt 2>&1 || true
+          git checkout -q HEAD -- bench src
+          cat $RUNNER_TEMP/scaling.txt $RUNNER_TEMP/scaling_p3.txt
       - name: Reason 3.18 format patch
         run: |
           eval $(opam env)
@@ -39,3 +50,5 @@ jobs:
             ${{ runner.temp }}/refmt.patch
             ${{ runner.temp }}/tests.txt
             ${{ runner.temp }}/fails.txt
+            ${{ runner.temp }}/scaling.txt
+            ${{ runner.temp }}/scaling_p3.txt

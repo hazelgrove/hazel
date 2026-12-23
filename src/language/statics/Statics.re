@@ -792,7 +792,7 @@ and uexp_to_info_map =
                 UserLivelit.instantiate(
                   ~name=ll_name,
                   ~id=Pat.rep_id(p),
-                  ~ty=Typ.normalize(ctx, ty),
+                  ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
                   ll,
                 ),
                 ~f=ll =>
@@ -818,7 +818,7 @@ and uexp_to_info_map =
             UserLivelit.instantiate(
               ~name=ll_name,
               ~id=Pat.rep_id(p),
-              ~ty=Typ.normalize(ctx, ty),
+              ~ty=Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)),
               ll,
             )
           );
@@ -863,43 +863,42 @@ and uexp_to_info_map =
         | _ => None
         };
       /* Only a module literal's livelits are recorded. */
-      let def_term = UserLivelit.strip_parens(def.user_term);
-      switch (
-        def_term.term,
-        Stdlib.Hashtbl.length(module_livelits) > 0,
-      ) {
-      | (Module(_), true) =>
+      let def_term =
+        Stdlib.Hashtbl.length(module_livelits) > 0
+          ? Some(UserLivelit.strip_parens(def.user_term)) : None;
+      switch (def_term) {
+      | Some({ term: Module(_), _ } as def_term) =>
         switch (
           binder(p),
           Stdlib.Hashtbl.find_opt(module_livelits, Exp.rep_id(def_term)),
         ) {
-      | (Some((module_name, sealed)), Some(lls)) =>
-        let declared = (ll: LivelitCtx.raw_livelit) =>
-          switch (sealed) {
-          | None => true
-          | Some(ty) =>
-            let member =
-              switch (String.index(ll.name, '.')) {
-              | Some(i) => String.sub(ll.name, ~pos=0, ~len=i)
-              | None => "^" ++ ll.name
+        | (Some((module_name, sealed)), Some(lls)) =>
+          let declared = (ll: LivelitCtx.raw_livelit) =>
+            switch (sealed) {
+            | None => true
+            | Some(ty) =>
+              let member =
+                switch (String.index(ll.name, '.')) {
+                | Some(i) => String.sub(ll.name, ~pos=0, ~len=i)
+                | None => "^" ++ ll.name
+                };
+              switch (
+                Typ.head_sig(ctx, Typ.close(ctx, Typ.resolve_vars(ctx, ty)))
+              ) {
+              | Some(s) =>
+                Option.is_some(Sig.find_value(Typ.sig_members(s), member))
+              | None => false
               };
-            switch (
-              Typ.head_sig(ctx, Typ.close(ctx, Typ.resolve_vars(ctx, ty)))
-            ) {
-            | Some(s) =>
-              Option.is_some(Sig.find_value(Typ.sig_members(s), member))
-            | None => false
             };
-          };
-        List.fold_left(List.rev(lls), ~init=ctx_scope, ~f=(c, ll) =>
-          declared(ll)
-            ? Ctx.extend(
-                c,
-                Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
-              )
-            : c
-        );
-      | _ => ctx_scope
+          List.fold_left(List.rev(lls), ~init=ctx_scope, ~f=(c, ll) =>
+            declared(ll)
+              ? Ctx.extend(
+                  c,
+                  Ctx.LivelitEntry(UserLivelit.requalify(~module_name, ll)),
+                )
+              : c
+          );
+        | _ => ctx_scope
         }
       | _ => ctx_scope
       };
@@ -3273,7 +3272,7 @@ and uexp_to_info_map =
              `let ^b = ^a@<T>(args) in` has it */
           let ty =
             Option.bind(UserLivelit.ap_head(fn), ~f=((_, ty)) => ty)
-            |> Option.map(~f=Typ.normalize(ctx));
+            |> Option.map(~f=ty => Typ.normalize(ctx, Typ.resolve_vars(ctx, ty)));
           switch (
             Option.bind(Ctx.lookup_livelit(ctx, s), ~f=ll =>
               Option.bind(
