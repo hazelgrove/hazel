@@ -3165,6 +3165,22 @@ let shard_theft_tests = [
       @ [Insert("l")],
     ~goal={|l¦et x = 1 in x|},
   ),
+  /* The form that keeps its opener is complete, and the orphaned closer is
+   * inside it: both closers must be matched again. */
+  test_complete(
+    ~name="Delete an inner bracket and type it before the outer one",
+    ~acts=
+      mk({|(¦(1))|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("(")],
+    ~goal={|(¦(1))|},
+  ),
+  test_complete(
+    ~name="Delete an inner list bracket and type it before the outer one",
+    ~acts=
+      mk({|[¦[1], 2]|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("[")],
+    ~goal={|[¦[1], 2]|},
+  ),
   /* Type identifier before complete let — guard blocks merge,
    * identifier stays separate. Grout (~) inserted between y and let. */
   test_complete(
@@ -3173,6 +3189,181 @@ let shard_theft_tests = [
     ~goal={|y ¦~let x = 1 in x|},
   ),
 ];
+
+/* ===== TYPING BEFORE AN UNFINISHED FORM =====
+   As above, but the form after the caret still misses a delimiter. */
+
+/* A program that ends before a form has all its delimiters, and the rest of it. */
+let unfinished_forms = [
+  ("let c = 3", " in c"),
+  ("let f = fun a -> a", " in f(1)"),
+  ("let a = 1 in let b = 2", " in b"),
+  ("type S = Int", " in 1"),
+  ("theorem t = 1", " in t"),
+  ("module M = {let a = 1}", " in M"),
+  ("if true then 1", " else 2"),
+  ("if true", " then 1 else 2"),
+  ("case 1 | _ => 3", " end"),
+  ("fun a", " -> a"),
+  ("typfun a", " -> 1"),
+  ("fix a", " -> a"),
+  ("test 1", " end"),
+  ("hint 1 test 2", " end"),
+  ("use Int", " in 1"),
+  ("hide 1", " in 2"),
+  ("(1", ")"),
+  ("[1", "]"),
+  ("{let a = 1", "}"),
+];
+
+let check_reads_as = (text: string, z: Zipper.t) => {
+  let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  switch (Parser.to_zipper(text, ~root=Exp)) {
+  | None => fail("Cannot parse " ++ text)
+  | Some(parsed) =>
+    check(
+      testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
+        Language.Equality.syntactic.exp(e1, e2)
+      ),
+      text,
+      program(parsed),
+      program(z),
+    )
+  };
+};
+
+let type_before_and_finish = ((form, rest)) =>
+  test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
+    List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
+      string_to_ltr_actions(form)
+      @ [Move(Start)]
+      @ string_to_ltr_actions(typed)
+      @ [Move(End)]
+      @ string_to_ltr_actions(rest)
+      |> perform(Zipper.init())
+      |> check_reads_as(typed ++ form ++ rest)
+    )
+  );
+
+/* A letter put into the form's first delimiter and deleted again, and each of
+   the delimiter's own letters deleted and put back. */
+let break_and_restore_first_delimiter = ((form, _)) =>
+  test_case(
+    "Break and restore the first delimiter of `" ++ form ++ "`",
+    `Quick,
+    () => {
+      let first = List.hd_exn(String.split(form, ~on=' '));
+      let edit_at = (n, edit) =>
+        string_to_ltr_actions(form)
+        @ [Move(Start)]
+        @ mv_r(n)
+        @ edit
+        |> perform(Zipper.init())
+        |> check_reads_as(form);
+      let backspace = Destruct(Local(Left, ByChar));
+      List.iteri(
+        Token.to_list(first),
+        ~f=(n, char) => {
+          edit_at(n, [Insert("x"), backspace]);
+          edit_at(n + 1, [backspace, Insert(char)]);
+        },
+      );
+    },
+  );
+
+let edit_unfinished_form = {
+  let edits = [
+    Insert("x"),
+    Insert("1"),
+    Insert("+"),
+    Insert(" "),
+    Destruct(Local(Left, ByChar)),
+    Destruct(Local(Right, ByChar)),
+    Move(Local(Left, ByChar)),
+    Move(Local(Right, ByChar)),
+  ];
+  let arb =
+    QCheck.make(
+      ~print=
+        ((form, n, edits)) =>
+          Printf.sprintf(
+            "`%s`, %d right of its start: %s",
+            form,
+            n,
+            String.concat(~sep=", ", List.map(edits, ~f=Action.show)),
+          ),
+      ~shrink=
+        ((form, n, edits)) =>
+          QCheck.Iter.map(
+            edits => (form, n, edits),
+            QCheck.Shrink.list(edits),
+          ),
+      QCheck.Gen.(
+        oneof_list(List.map(unfinished_forms, ~f=fst))
+        >>= (
+          form =>
+            triple(
+              return(form),
+              int_bound(String.length(form)),
+              list_size(int_range(1, 4), oneof_list(edits)),
+            )
+        )
+      ),
+    );
+  QCheck.Test.make(
+    ~name="Every short edit of an unfinished form has a term",
+    ~count=100,
+    arb,
+    ((form, n, edits)) => {
+      let edit = (z, action) =>
+        switch (perform_one(action, z)) {
+        | Ok(z) =>
+          let _: derived = derive(~settings=default_settings, z);
+          z;
+        /* Such as a move past the end. */
+        | Error(_) => z
+        };
+      let start =
+        string_to_ltr_actions(form)
+        @ [Move(Start)]
+        |> perform(Zipper.init());
+      let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
+      true;
+    },
+  );
+};
+
+let unfinished_form_tests =
+  [
+    test(
+      ~name="A letter before an unfinished let is a piece of its own",
+      ~acts=mk("¦let c = 3") @ [Insert("x")],
+      ~goal="x¦~let c = 3",
+    ),
+    test(
+      ~name="A letter before an unfinished if is a piece of its own",
+      ~acts=mk("¦if true then 1") @ [Insert("x")],
+      ~goal="x¦~if true then 1",
+    ),
+    test(
+      ~name="Joining the lines of two lets keeps the unfinished one",
+      ~acts=
+        mk("let a = 1 in\n¦let b = 2") @ [Destruct(Local(Left, ByChar))],
+      ~goal="let a = 1 in¦let b = 2",
+    ),
+    test(
+      ~name="An operator joins the = left by deleting a let",
+      ~acts=
+        mk("¦let a = 3 in a")
+        @ List.init(4, ~f=_ => Destruct(Local(Right, ByChar)))
+        @ mv_r(2)
+        @ [Insert("!")],
+      ~goal="a !¦= 3 in a",
+    ),
+  ]
+  @ List.map(unfinished_forms, ~f=type_before_and_finish)
+  @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
+  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the
@@ -6419,6 +6610,7 @@ let tests = [
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),
+  ("Editing.UnfinishedForm", unfinished_form_tests),
   ("Editing.SegmentCache", segment_cache_tests),
   ("Editing.RemoldSort", remold_sort_tests),
   ("Editing.WrapSelection", wrap_selection_tests),

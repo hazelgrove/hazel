@@ -261,16 +261,19 @@ let parens_edge_case = (char: string, z: t): bool =>
   | _ => false
   };
 
-/* Check if the RIGHT sibling (without disassembly) is a complete
- * multi-shard tile. Only block rightward merges (where a new token
- * would steal the leading delimiter of the complete tile and cause
- * shard theft during rescan). Leftward merges (extending the trailing
- * delimiter) are legitimate editing (e.g., typing after `in` to
- * make `inner`). */
-let has_complete_multishard_right_sibling = (z: t): bool =>
+/* Check if the RIGHT sibling (without disassembly) is a multi-shard
+ * tile that has its form's leading delimiter, complete or not
+ * (`let x = 1` before its `in` is typed). Only block rightward merges
+ * (where a new token would steal that delimiter and cause shard theft
+ * during rescan). A tile that lost it starts with a later one, such as
+ * the `=` of a deleted `let`, and `!` typed before that makes `!=`.
+ * Leftward merges (extending the trailing delimiter) are legitimate
+ * editing (e.g., typing after `in` to make `inner`). */
+let has_multishard_right_sibling = (z: t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
-  | Some(Tile(t)) => Tile.is_complete(t) && Tile.arity(t) > 1
-  | _ => false
+  | Some(Tile(t)) => Tile.has_end(Left, t) && List.length(t.shards) > 1
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 
 /* Decide which if any sibling we can append `char` to.
@@ -286,7 +289,7 @@ let sibling_appendability = (char: string, z: t): appendability =>
       when
         Token.is_potential_token(Token.append(char, t))
         && !parens_edge_case(char, z)
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((Right, Token.append(char, t)))
   | _ => None
   };
@@ -375,7 +378,7 @@ let split =
 
 /* If the caret is precisely between two tokens, which
  * can become a valid token if merged, merge those tokens.
- * Guarded against merging with a complete multi-shard right
+ * Guarded against merging with a multi-shard right
  * sibling to prevent disassembly and shard theft. */
 let will_merge = (z: t): option((Token.t, Token.t)) =>
   switch (Zipper.neighbor_tokens(z)) {
@@ -383,7 +386,7 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
       when
         Token.is_potential_token(Token.append(l, r))
         && z.caret == Outer
-        && !has_complete_multishard_right_sibling(z) =>
+        && !has_multishard_right_sibling(z) =>
     Some((l, r))
   | _ => None
   };
@@ -525,28 +528,38 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     shards: ([0], [1]),
     children: ([], []),
   };
-  /* Re-ID incomplete shards in the content whose counterparts remain
-   * in the outer siblings. Wrapping places these at different nesting
-   * levels, and shared IDs would cause MakeTerm to create duplicate
-   * terms, leading to infinite recursion in the elaborator. */
+  /* The selection may have split forms: reassemble what is left around it,
+   * which stays at one level, before the new tile goes in between. A form
+   * whose `=` alone is wrapped then goes on around the new tile. */
+  let outer =
+    Relatives.reassemble({
+      siblings: (left_sibs, right_sibs),
+      ancestors: z.relatives.ancestors,
+    });
+  /* A form cut by the wrapping has shards at two levels, which can no longer
+   * be one piece. The part outside keeps the id; the part inside is another
+   * form, so it gets a new one. */
   let outer_ids =
-    Segment.incomplete_tiles(left_sibs @ right_sibs)
-    |> List.map(~f=(t: Tile.t) => t.id);
-  let content =
     List.map(
-      ~f=
-        fun
-        | Piece.Tile(t)
-            when
-              !Tile.is_complete(t)
-              && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
-          Piece.Tile({
-            ...t,
-            id: Id.mk(),
-          })
-        | p => p,
-      content,
-    );
+      ~f=(t: Tile.t) => t.id,
+      Segment.incomplete_tiles(left_sibs @ right_sibs),
+    )
+    @ List.map(
+        ~f=((a, _): Ancestors.generation) => a.id,
+        z.relatives.ancestors,
+      );
+  let content =
+    Segment.reassemble(content)
+    |> List.map(
+         ~f=
+           fun
+           | Piece.Tile(t) when List.mem(outer_ids, t.id, ~equal=Id.equal) =>
+             Piece.Tile({
+               ...t,
+               id: Id.mk(),
+             })
+           | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
+       );
   /* Place content as right siblings inside the new ancestor,
    * remold/regrout with empty selection, then re-select */
   let z = {
@@ -555,10 +568,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
     selection: Selection.empty,
     relatives: {
       siblings: ([], content),
-      ancestors: [
-        (ancestor, (left_sibs, right_sibs)),
-        ...z.relatives.ancestors,
-      ],
+      ancestors: [(ancestor, outer.siblings), ...outer.ancestors],
     },
   };
   let z = remold_regrout(Right, z, ~root);

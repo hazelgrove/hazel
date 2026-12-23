@@ -11,14 +11,6 @@ type t = ZipperBase.t;
    once it is delimiter-complete we realize the complete structure rather than
    stale history. */
 
-module ShardKey = {
-  [@deriving sexp_of]
-  type t = (Id.t, list(int));
-  let compare = Poly.compare;
-};
-
-module ShardKeySet = Set.Make_plain(ShardKey);
-
 type request = {
   left: list(Token.t),
   right: list(Token.t),
@@ -251,12 +243,8 @@ let rec explode_incomplete = (seg: Segment.t): Segment.t =>
    shards keep their original IDs (first-seen in L-to-R order).
    Returns (freshened_segment, updated_fresh_map). */
 let freshen_ancestor_shards =
-    (
-      ancestor_id: Id.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
-      seg: Segment.t,
-    )
-    : (Segment.t, Id.Map.t((Id.t, list(int)))) =>
+    (ancestor_id: Id.t, fresh_map: Id.Map.t(Id.t), seg: Segment.t)
+    : (Segment.t, Id.Map.t(Id.t)) =>
   List.fold_right(
     ~f=
       (piece, (acc_seg, acc_map)) =>
@@ -271,11 +259,7 @@ let freshen_ancestor_shards =
               }),
               ...acc_seg,
             ],
-            Id.Map.set(
-              acc_map,
-              ~key=fresh_id,
-              ~data=(ancestor_id, tile.shards),
-            ),
+            Id.Map.set(acc_map, ~key=fresh_id, ~data=ancestor_id),
           );
         | _ => ([piece, ...acc_seg], acc_map)
         },
@@ -283,15 +267,55 @@ let freshen_ancestor_shards =
     seg,
   );
 
+/* As freshen_ancestor_shards, for a form that crack_siblings took apart: all
+   its shards are loose here. Its first shard keeps the id, and rescan may give
+   it a nearer closing delimiter than the one it had. With `(` typed before
+   `(1))`, the first `)` then closes the inner bracket and the second one the
+   new bracket. */
+let freshen_cracked_shards =
+    (fresh_map: Id.Map.t(Id.t), (pre, suf): Siblings.t)
+    : (Siblings.t, Id.Map.t(Id.t)) => {
+  let loose =
+    List.fold(
+      Segment.incomplete_tiles(pre @ suf), ~init=Id.Map.empty, ~f=(m, tile) =>
+      Id.Map.update(m, tile.id, ~f=n =>
+        Option.value(n, ~default=0) + List.length(tile.shards)
+      )
+    );
+  let freshen = (fresh_map, piece: Piece.t) =>
+    switch (piece) {
+    | Tile(tile)
+        when
+          !Tile.is_complete(tile)
+          && !Tile.has_end(Left, tile)
+          && Id.Map.find(loose, tile.id) == Some(Tile.arity(tile)) =>
+      let id = Id.mk();
+      (
+        Id.Map.set(fresh_map, ~key=id, ~data=tile.id),
+        Piece.Tile({
+          ...tile,
+          id,
+        }),
+      );
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (fresh_map, piece)
+    };
+  let (fresh_map, pre) = List.fold_map(pre, ~init=fresh_map, ~f=freshen);
+  let (fresh_map, suf) = List.fold_map(suf, ~init=fresh_map, ~f=freshen);
+  ((pre, suf), fresh_map);
+};
+
 /* Flatten one ancestor generation into the sibling scope, freshening the
    generation's right-side shard ids (see freshen_ancestor_shards). */
 let flatten_generation =
     (
       (ancestor, parent_sibs): Ancestors.generation,
       siblings: Siblings.t,
-      fresh_map: Id.Map.t((Id.t, list(int))),
+      fresh_map: Id.Map.t(Id.t),
     )
-    : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Id.Map.t(Id.t)) => {
   let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
   let (right_dis, fresh_map) =
     freshen_ancestor_shards(ancestor.id, fresh_map, right_dis);
@@ -311,7 +335,7 @@ let rec expand_scope =
           siblings: Siblings.t,
           affected_rev: Ancestors.t,
           ancestors: Ancestors.t,
-          fresh_map: Id.Map.t((Id.t, list(int))),
+          fresh_map: Id.Map.t(Id.t),
         ) =>
   switch (ancestors) {
   | [] => (siblings, List.rev(affected_rev), [], fresh_map)
@@ -334,47 +358,75 @@ let rec expand_scope =
     );
   };
 
-/* Repair incidental breakage from freshening: if a freshened shard
-   survived rescan (still has its fresh ID) and no other piece was
-   converted to take its original (id, shard_index), then it was
-   merely shadowed by rescan's LIFO stack — not genuinely displaced.
-   Restore its original ID so reassembly can group it with its siblings. */
+/* Repair incidental breakage from freshening: a freshened shard that
+   survived rescan (still has its fresh ID) was merely shadowed by rescan's
+   LIFO stack — not genuinely displaced — if it still fits its form, between
+   the shards that the form has to its left and to its right. Restore its
+   original ID so reassembly can group it with its siblings. Any other keeps
+   the fresh ID: it is no longer a part of that form. */
 let repair_fresh_ids =
-    (fresh_map: Id.Map.t((Id.t, list(int))), siblings: Siblings.t)
-    : Siblings.t =>
+    (fresh_map: Id.Map.t(Id.t), (pre, suf): Siblings.t): Siblings.t =>
   if (Id.Map.is_empty(fresh_map)) {
-    siblings;
+    (pre, suf);
   } else {
-    let stolen_originals =
-      List.fold_left(
-        ~f=
-          (acc, piece) =>
-            switch (piece) {
-            | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
-            | Grout(_)
-            | Secondary(_)
-            | Projector(_) => acc
-            },
-        ~init=ShardKeySet.empty,
-        fst(siblings) @ snd(siblings),
+    let shards_in = (m, id) =>
+      Id.Map.find(m, id) |> Option.value(~default=[]);
+    let ahead =
+      List.fold_right(
+        Segment.incomplete_tiles(pre @ suf),
+        ~init=Id.Map.empty,
+        ~f=(tile, ahead) =>
+        Id.Map.set(
+          ahead,
+          ~key=tile.id,
+          ~data=tile.shards @ shards_in(ahead, tile.id),
+        )
       );
-    let repair =
-      List.map(
-        ~f=
-          fun
-          | Piece.Tile(tile) =>
-            switch (Id.Map.find(fresh_map, tile.id)) {
-            | Some((original_id, shards))
-                when !Set.mem(stolen_originals, (original_id, shards)) =>
-              Piece.Tile({
-                ...tile,
-                id: original_id,
-              })
-            | _ => Piece.Tile(tile)
+    /* `behind` has the shards passed so far, `ahead` those to come */
+    let repair = ((behind, ahead), piece: Piece.t) =>
+      switch (piece) {
+      | Tile(tile) when !Tile.is_complete(tile) =>
+        let tile =
+          switch (Id.Map.find(fresh_map, tile.id)) {
+          | Some(original_id)
+              when
+                List.for_all(tile.shards, ~f=i =>
+                  List.for_all(shards_in(behind, original_id), ~f=j => j < i)
+                  && List.for_all(shards_in(ahead, original_id), ~f=j =>
+                       i < j
+                     )
+                ) => {
+              ...tile,
+              id: original_id,
             }
-          | (Piece.Grout(_) | Secondary(_) | Projector(_)) as piece => piece,
-      );
-    Tuple2.map(siblings, ~f=repair);
+          | Some(_)
+          | None => tile
+          };
+        let behind =
+          Id.Map.set(
+            behind,
+            ~key=tile.id,
+            ~data=shards_in(behind, tile.id) @ tile.shards,
+          );
+        let ahead =
+          Id.Map.set(
+            ahead,
+            ~key=tile.id,
+            ~data=
+              List.filter(shards_in(ahead, tile.id), ~f=i =>
+                i > Tile.r_shard(tile)
+              ),
+          );
+        ((behind, ahead), Piece.Tile(tile));
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ((behind, ahead), piece)
+      };
+    let (state, pre) =
+      List.fold_map(pre, ~init=(Id.Map.empty, ahead), ~f=repair);
+    let (_, suf) = List.fold_map(suf, ~init=state, ~f=repair);
+    (pre, suf);
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -387,6 +439,7 @@ let crack_rescan_repair =
   let cracked = crack_siblings(siblings);
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
+  let (cracked, fresh_map) = freshen_cracked_shards(fresh_map, cracked);
   cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
 };
 
@@ -538,7 +591,7 @@ let flatten_to_depth =
       siblings: Siblings.t,
       ancestors: Ancestors.t,
     )
-    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t((Id.t, list(int)))) => {
+    : (Siblings.t, Ancestors.t, Ancestors.t, Id.Map.t(Id.t)) => {
   let rec go = (i, siblings, affected_rev, ancestors, fresh_map) =>
     if (i >= depth) {
       (siblings, List.rev(affected_rev), ancestors, fresh_map);
@@ -607,7 +660,7 @@ let go_request = (z: t): t =>
       if (cracked == z.relatives.siblings) {
         z;
       } else {
-        let siblings = Siblings.rescan(cracked);
+        let siblings = crack_rescan_repair(cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],
