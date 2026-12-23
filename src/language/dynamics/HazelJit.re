@@ -435,7 +435,7 @@ type state = {
 
 let note_alias = (st: state, tp: TPat.t, ty: Typ.t): unit =>
   switch (tp.term) {
-  | Var(x) => Stdlib.Hashtbl.replace(st.aliases, x, ty)
+  | Var(x) => Stdlib.Hashtbl.replace(st.aliases, TyVar.written(x), ty)
   | _ => ()
   };
 

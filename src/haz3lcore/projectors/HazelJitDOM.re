@@ -161,7 +161,7 @@ let attr = (mvu: HazelDOM.t, types, v: any): Attr.t => {
   | "Placeholder" => Attr.placeholder(str(body))
   | "Value" =>
     let s = str(body);
-    Attr.many([Attr.value(s), Attr.value_prop(s)]);
+    Attr.many([Attr.value(s), Attr.string_property("value", s)]);
   | "Checked" => flag(Attr.checked)
   | "Selected" => flag(Attr.create("selected", "selected"))
   | "ReadOnly" => flag(Attr.create("readonly", "readonly"))
