@@ -1500,6 +1500,30 @@ y@<Int>|},
       },
     ),
     test_case(
+      "a constructor is not looked at for a typfun where no poly is expected (2955/F38)",
+      `Quick,
+      () => {
+        let ctx = Builtins.ctx_init(Some(Int));
+        let ana = parse_typ("Option((Int, Bool, String))");
+        let work = e => {
+          let before = TypWalk.work^;
+          check(
+            bool,
+            "no typfun",
+            true,
+            Option.is_none(wrapped(~ctx, ~ana, e)),
+          );
+          TypWalk.work^ - before;
+        };
+        check(
+          int,
+          "the types looked at, as for a function",
+          work(parse_exp("fun x -> x")),
+          work(parse_exp("None")),
+        );
+      },
+    ),
+    test_case(
       "free variables are quantified around deferred type arguments",
       `Quick,
       () => {

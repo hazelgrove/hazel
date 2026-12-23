@@ -545,7 +545,7 @@ let introduces = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): bool =>
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) => !is_bound_var(ctx, ctr, None)
     | None => false
-    }
+    };
   /* the `typfun` itself */
   | TypFun(_)
   /* have the type of something else, which can be a `poly` */
@@ -767,19 +767,17 @@ let wrap_exp =
       },
     ))
   | [] =>
-    introduces(~ctx, ~ana, e)
-      ? expected_typfun(~ctx, ~ana, ~chain)
-        |> Option.map(~f=((tp, _, extended)) =>
-             (
-               mk_typfun(
-                 ~depth=chain.depth,
-                 names_in_term(~ctx, ~in_scope, tp),
-                 e,
-               ),
-               extended,
-             )
-           )
-      : None
+    /* Most expected types are no `poly`, which is less work to find than the
+       type of a constructor. */
+    switch (expected_typfun(~ctx, ~ana, ~chain)) {
+    | Some((tp, _, extended)) when introduces(~ctx, ~ana, e) =>
+      Some((
+        mk_typfun(~depth=chain.depth, names_in_term(~ctx, ~in_scope, tp), e),
+        extended,
+      ))
+    | Some(_)
+    | None => None
+    }
   };
 
 let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
