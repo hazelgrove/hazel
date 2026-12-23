@@ -163,10 +163,7 @@ let type_string = (s: string): Zipper.t =>
      (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute.
-   And from a sweep of 50 seeds on 2026-12-22, by QCHECK_SEED (the arrows
-   are caret moves):
-   - 7: `t` <- `]` <- `l` `i` <- space -> `f` gains a space and a `?`. */
+     piece-level diff needed to attribute. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These
