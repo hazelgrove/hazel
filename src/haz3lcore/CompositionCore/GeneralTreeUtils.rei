@@ -7,16 +7,13 @@ let subtree_of:
     ~of_body: bool
   ) =>
   Language.Statics.Map.t;
-let get_refs_to:
-  (Language.Statics.Info.t, Language.Id.Map.t(Language.Statics.Info.t)) =>
-  Language.CoCtx.t;
 let get_refs_to_after_pattern_edit:
   (
     ~pre_edit_let_info: Language.Statics.Info.t,
     ~post_edit_let_info: Language.Statics.Info.t,
     Language.Id.Map.t(Language.Statics.Info.t)
   ) =>
-  Language.CoCtx.t;
+  Util.VarMap.t_(list(Language.CoCtx.entry));
 let get_var_names_from_pat: Language.Statics.Info.t => list(string);
 let name_occurs_within:
   (
@@ -28,7 +25,7 @@ let name_occurs_within:
 let update_use_sites_of_pat:
   (
     ~z: Zipper.t,
-    ~co_ctx: Language.CoCtx.t,
+    ~uses: Util.VarMap.t_(list(Language.CoCtx.entry)),
     ~old_names: list(string),
     ~new_names: list(string)
   ) =>

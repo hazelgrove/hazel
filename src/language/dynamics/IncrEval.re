@@ -235,8 +235,8 @@ let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
  * name missing here is not bound, and an entry holds only while that stays so:
  * equal_reuse_map tells a missing name from one that is there. Such names are
  * variables that nothing binds, `$e` and `$v` in the pattern of a filter, and
- * names from the co_ctx that a probe captures: `$hole`, or that of a recursive
- * definition at the definition itself. */
+ * names from the co_ctx that a probe captures: that of a recursive definition
+ * at the definition itself, say. */
 let restrict_to_vars = (reuse_map: reuse_map, vars: list(Var.t)): reuse_map =>
   List.fold_left(
     ~f=
