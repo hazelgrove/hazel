@@ -45,9 +45,9 @@ let suites =
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
+      Test_ParserAgreement.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
-      Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
@@ -63,6 +63,7 @@ let suites =
       Test_TypHash.tests,
       Test_CodeScroll.tests,
     ]
+    @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
