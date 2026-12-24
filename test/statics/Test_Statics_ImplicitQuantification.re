@@ -5,8 +5,8 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
-let marks = (src: string): list(Mark.t) =>
-  statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd);
+let marks = (~parse=parse_exp, src: string): list(Mark.t) =>
+  statics(parse(src)) |> errors |> List.concat_map(~f=snd);
 
 /* The program's type, printed, with the implicit quantifiers shown. */
 let typ_of = (src: string): string => {
@@ -36,12 +36,12 @@ let implicit_poly = (src: string): bool => {
   };
 };
 
-let no_errors = (src: string) =>
+let no_errors = (~parse=parse_exp, src: string) =>
   check(
     list(testable_issue),
     src,
     [],
-    List.map(~f=m => Marks([m]), marks(src)),
+    List.map(~f=m => Marks([m]), marks(~parse, src)),
   );
 
 let has_error = (src: string) =>
@@ -1574,6 +1574,9 @@ y@<Int>|},
             "let g : a -> a = fun y -> y in g",
             "module M : { let g : a -> a } = { let g = fun y -> y } in M.g",
             "module M = { let g = fun (y : a) -> y } in M.g",
+            "module M = { type T = a; let x = 1 } in g",
+            /* The item before the declaration means the variable. */
+            "module M = { let l : [a] = []; type a = Int } in g",
             "type T = a in fun (x : T) -> x",
             "type T(b) = (a, b) in fun x -> x",
             "if (fun (y : a) -> true)(?) then g else h",
@@ -1604,6 +1607,8 @@ y@<Int>|},
             "let h : poly a -> a -> a = g in g",
             "let h = (type a = Int in (1 : a)) in g",
             "type T(a) = [a] in g",
+            "module M = { type a = Int; let x : a = 1 } in g",
+            "module M = { type T(a) = [a]; let x = 1 } in g",
           ],
         );
         /* Of all `poly`s around the definition, and not only the outermost. */
@@ -1631,6 +1636,8 @@ y@<Int>|},
             {|let f : a -> a = (fun x -> x) : (a -> a) in f@<Int>(1)|},
             {|let f : poly a -> poly b -> a -> b -> b = let g(y : b) = y in fun x -> fun y -> g(y) in f@<Int>@<Bool>(1)(true)|},
             id ++ {|let f : a -> a = id@<a> in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Int>(1)|},
             id
             ++ {|let f : a -> a = if true then id else fun (x : a) -> x in f@<Int>(1)|},
             id
@@ -1828,6 +1835,7 @@ let y : O.I.T = ? in y|},
       test_case(
         Printf.sprintf("%d nested recursive %s", depth, what), `Quick, () =>
         no_errors(
+          ~parse=load_exp,
           List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level),
         )
       )

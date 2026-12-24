@@ -254,6 +254,15 @@ let parse_exp = (s: string) => {
   };
 };
 
+/* The same as the editor loads a program: parse_exp types it in one character
+   at a time, which takes far longer than its statics if it is long, or if there
+   are many. */
+let load_exp = (s: string): Exp.t =>
+  switch (Haz3lcore.FastParse.of_text(~root=Exp, s)) {
+  | Some(segment) => Haz3lcore.MakeTerm.go(segment).term
+  | None => Alcotest.fail("Failed to parse expression: " ++ s)
+  };
+
 let parse_typ = (s: string): Typ.t =>
   switch (
     Haz3lcore.Parser.to_segment(s, ~root=Typ)

@@ -1007,14 +1007,6 @@ let programs = (~ill) =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 
-/* As the editor loads a program. Test_Statics_Prelude.parse_exp types it in
-   one character at a time, which takes minutes for this many programs. */
-let parse = (text: string): Exp.t =>
-  switch (Haz3lcore.FastParse.of_text(~root=Exp, text)) {
-  | Some(segment) => Haz3lcore.MakeTerm.go(segment).term
-  | None => failf("did not parse: %s", text)
-  };
-
 /* The type of each use of a name, with its quantifiers. */
 let types_of_names = (e: Exp.t): list(string) =>
   Id.Map.fold(
@@ -1070,10 +1062,16 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
        String.concat(written, ~sep="\n"),
      );
 
-let law = (name, ~count, ~ill, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count, programs(~ill), holds),
+/* Few programs in the quick run and many in the slow one. */
+let law = (name, ~ill, holds) =>
+  List.map(
+    ~f=
+      ((speed_level, name, count)) =>
+        QCheck_alcotest.to_alcotest(
+          ~speed_level,
+          QCheck.Test.make(~name, ~count, programs(~ill), holds),
+        ),
+    [(`Quick, name, 30), (`Slow, name ++ ", more", 1000)],
   );
 
 /* Every `let` of [e]: its pattern and its definition. */
@@ -1110,13 +1108,15 @@ let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
 
 let tests = (
   "ImplicitQuantification.Laws",
-  [
+  List.concat([
     law(
       "a program means what it does with its quantifiers written out",
-      ~count=200,
       ~ill=false,
       p => {
-        let (left_out, written) = (parse(p.implicit), parse(p.explicit));
+        let (left_out, written) = (
+          load_exp(p.implicit),
+          load_exp(p.explicit),
+        );
         List.is_empty(marks(left_out))
         && List.is_empty(marks(written))
         && same_lines(types_of_names(left_out), types_of_names(written))
@@ -1125,29 +1125,26 @@ let tests = (
     ),
     law(
       "an ill-typed program has the errors it has with its quantifiers written out",
-      ~count=150,
       ~ill=true,
       p => {
-        let (left_out, written) = (parse(p.implicit), parse(p.explicit));
+        let (left_out, written) = (
+          load_exp(p.implicit),
+          load_exp(p.explicit),
+        );
         same_lines(marks(left_out), marks(written))
         && same_result(result(left_out), result(written));
       },
     ),
-    law(
-      "quantifiers are inserted only where they are left out",
-      ~count=150,
-      ~ill=false,
-      p =>
-      inserts(parse(p.implicit)) && !inserts(parse(p.explicit))
+    law("quantifiers are inserted only where they are left out", ~ill=false, p =>
+      inserts(load_exp(p.implicit)) && !inserts(load_exp(p.explicit))
     ),
     /* `Poly.equal`: ids and all. */
     law(
       "hiding what quantification inserted gives back the program",
-      ~count=150,
       ~ill=false,
       p =>
       List.for_all(
-        lets(parse(p.implicit)),
+        lets(load_exp(p.implicit)),
         ~f=((p, def)) => {
           let quantified = quantify(p);
           let ana =
@@ -1179,5 +1176,5 @@ let tests = (
         },
       )
     ),
-  ],
+  ]),
 );
