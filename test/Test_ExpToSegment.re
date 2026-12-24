@@ -2150,6 +2150,37 @@ let renamed_binder_tests = (
       )
     ),
     test_case(
+      "a site-named typfun around a proof_of keeps its name and round-trips",
+      `Quick,
+      () => {
+        let roundtrip_well_typed = src => {
+          let exp = parse_renaming([], src);
+          let (_, elab) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+          let printed = print_seg(exp_to_segment(elab));
+          let reparsed = parse_renaming([], printed);
+          let (info_map, _) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              reparsed,
+            );
+          check(
+            list(string),
+            printed,
+            [],
+            ErrorPrint.all(info_map),
+          );
+        };
+        roundtrip_well_typed(
+          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+        );
+        roundtrip_well_typed(
+          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+        );
+      },
+    ),
+    test_case(
       "a renamed type binder prints as written",
       `Quick,
       () => {

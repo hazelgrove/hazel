@@ -1515,11 +1515,20 @@ let written_apart_by =
     | Sum(_)
     | Prod(_) => []
     };
+  /* Inside a ProofOf(e) type, resolve_vars leaves type variables as written,
+     so a written name refers to the innermost enclosing site-bound binder of
+     that written name (just as Ctx.refers_in_term does). */
+  let refers_in_proof = (y: TyVar.t, b: TyVar.t): bool =>
+    TyVar.equal(b, y)
+    || Option.is_some(TyVar.as_written(y))
+    && Option.is_some(TyVar.site(b))
+    && String.equal(TyVar.written(b), TyVar.written(y));
   /* The type variables free in a node: those no binder in the node binds
      where they are used, as [map] walks a node of its sort. */
   let free_by = (map, node) => {
     let free = ref([]);
     let bound = ref([]);
+    let in_proof = ref(false);
     let under = (binders: list(TPat.t), walk) => {
       let outside = bound^;
       bound :=
@@ -1540,12 +1549,25 @@ let written_apart_by =
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
             (continue, ty) => {
-              Option.iter(var_of(ty), ~f=y =>
-                if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
-                  free := [y, ...free^];
-                }
-              );
-              under(typ_binders(ty), () => continue(ty));
+              switch (term_of(ty)) {
+              | ProofOf(_) =>
+                let was = in_proof^;
+                in_proof := true;
+                let walked = continue(ty);
+                in_proof := was;
+                walked;
+              | _ =>
+                Option.iter(var_of(ty), ~f=y => {
+                  let is_bound =
+                    in_proof^
+                      ? List.exists(bound^, ~f=refers_in_proof(y))
+                      : List.mem(bound^, y, ~equal=TyVar.equal);
+                  if (!is_bound) {
+                    free := [y, ...free^];
+                  };
+                });
+                under(typ_binders(ty), () => continue(ty));
+              };
             },
           ),
         node,
@@ -1561,11 +1583,23 @@ let written_apart_by =
          scope where [x] is read are not known here, and a number could
          make it one of them. */
       let scoped = ref([]);
+      let in_proof = ref(false);
       let printed = x =>
         Option.value_or_thunk(
           List.Assoc.find(scoped^, x, ~equal=TyVar.equal), ~default=() =>
           TyVar.written(x)
         );
+      let printed_var = x =>
+        if (in_proof^) {
+          switch (
+            List.find(scoped^, ~f=((b, _)) => refers_in_proof(x, b))
+          ) {
+          | Some((_, name)) => name
+          | None => TyVar.written(x)
+          };
+        } else {
+          printed(x);
+        };
       /* Walks a node where [binders] bind, [free] giving the variables
          free in it. A binder prints as written unless a variable free in
          the node already prints so, which it would capture; then as
@@ -1611,16 +1645,25 @@ let written_apart_by =
         ~f_exp,
         ~f_typ=
           past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
+            switch (term_of(ty)) {
+            | ProofOf(_) =>
+              let was = in_proof^;
+              in_proof := true;
+              let walked = continue(ty);
+              in_proof := was;
+              walked;
+            | _ =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed_var(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
             }
           ),
         ~f_tpat,
@@ -1631,7 +1674,13 @@ let written_apart_by =
 
 let written_apart =
   written_apart_by(
-    ~exp_binder=_ => None,
+    ~exp_binder=
+      (exp: TermBase.Exp.t) =>
+        switch (exp.term) {
+        | TypFun(tp, _, _)
+        | TyAlias(tp, _, _) => Some(tp)
+        | _ => None
+        },
     (~f_exp, ~f_typ, ~f_tpat, ty) => map_term(~f_exp, ~f_typ, ~f_tpat, ty),
   );
 
