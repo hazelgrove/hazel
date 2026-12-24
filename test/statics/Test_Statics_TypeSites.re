@@ -444,6 +444,27 @@ let shown_paths = [
       );
     },
   ),
+  /* The alias's name is not in scope outside, so the path is read there as
+     the member, not as a path into the whole signature. */
+  test_case(
+    "a path into an alias is the member it names where the alias ends",
+    `Quick,
+    () =>
+    List.iter(
+      ~f=
+        ((program, expected)) =>
+          check(
+            option(string),
+            program,
+            Some(expected),
+            type_of(parse_exp(program)) |> Option.map(~f=Typ.pretty_print),
+          ),
+      [
+        ("type S = { type T = [Int] } in fun x : S.T -> x", "[Int] -> [Int]"),
+        ("type P = (a=Int, b=Bool) in fun x : P.a -> x", "Int -> Int"),
+      ],
+    )
+  ),
 ];
 
 /* ==================== Laws of the comparison of signatures ==================== */

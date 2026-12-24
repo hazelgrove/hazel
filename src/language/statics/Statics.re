@@ -3216,11 +3216,13 @@ and uexp_to_info_map =
         /* Make sure types don't escape their scope. The elaborated body
            mentions no alias: a type is written out where it goes into an
            elaborated term (embedded_typ). */
-        let ty_escape = Typ.subst(decl.typ, decl.binder, ty_body);
+        let escape = ty =>
+          Typ.leave_scope(~inner=a.ctx_scope, ~outer=ctx, ty)
+          |> Typ.subst(decl.typ, decl.binder);
         add(
           ~elab_term=body_elab,
-          ~elab_syn_ty=ty_escape,
-          ~syn_ty=Typ.subst(decl.typ, decl.binder, syn_ty_body),
+          ~elab_syn_ty=escape(ty_body),
+          ~syn_ty=escape(syn_ty_body),
           ~marks=[],
           ~co_ctx,
           ~probe_targets,

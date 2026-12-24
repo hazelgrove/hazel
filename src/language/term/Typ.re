@@ -4317,8 +4317,9 @@ let leave_scope =
       |> List.filter_map(
            ~f=
              fun
-             | Ctx.VarEntry({ name, _ }) => Some(name)
-             | TVarEntry(_)
+             | Ctx.VarEntry({ name, _ })
+             | TVarEntry({ name, kind: Singleton(_), _ }) => Some(name)
+             | TVarEntry({ kind: Abstract, _ })
              | ConstructorEntry(_)
              | LivelitEntry(_) => None,
          );
