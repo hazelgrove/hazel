@@ -419,5 +419,14 @@ let tests = (
         "module M = { let a = 1 } in type t = +M in let y : (a=(+M(Int))) = M(1) in case y.a | M(n) => n end",
       )
     ),
+    test_case(
+      "A partial constructor application with different outer arity is lifted under a singleton label",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "3",
+        "type t = +A(Int) in let f : (a=(Int -> (+A(Int, Int)))) = A(1, _) in case f.a(2) | A(x, y) => x + y end",
+      )
+    ),
   ],
 );

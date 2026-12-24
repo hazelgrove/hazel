@@ -72,9 +72,10 @@ let shape_mismatch_message:
    them are `distinct`, those its type has */
 let repeats_explain_misfit:
   (Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int) => bool;
-/* Whether an expression is a constructor or its application, which is never
-   a tuple, whatever type it synthesizes. A capitalized name bound as a
-   variable, such as a module's, is not a constructor. */
+/* Whether an expression is a constructor or its (full or partial) application,
+   which is never a tuple, whatever type it synthesizes. A capitalized name
+   whose newest binding is a variable, such as a module's, is not a
+   constructor. */
 let is_constructed_exp: (Ctx.t, Exp.t) => bool;
 /* The same for a pattern */
 let is_constructed_pat: Pat.t => bool;

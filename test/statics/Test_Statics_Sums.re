@@ -597,6 +597,13 @@ end
       {|module M = { let a = 1 } in type t = +M in let y : (a=(+M(Int))) = M(1) in 1|},
       Some(int()),
     ),
+    /* A partial constructor application is lifted under a singleton label even
+       when an outer type declares the constructor with a different arity */
+    fully_consistent_typecheck(
+      "partial constructor application with different outer arity is lifted into a singleton labeled tuple",
+      {|type t = +A(Int) in let f : (a=(Int -> (+A(Int, Int)))) = A(1, _) in 1|},
+      Some(int()),
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
