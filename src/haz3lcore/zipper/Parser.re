@@ -342,12 +342,13 @@ let has_balanced_delimiters = (s: string): bool => {
   ok^ && List.is_empty(stack^);
 };
 
-/* Could typing this text, whose brackets are balanced, close a tile that is
-   still open at the caret? Its closing brackets all match its own opening
-   ones, so an open bracket is safe. Any other missing delimiter counts as
-   soon as its characters occur in the text, even inside a longer word. So
-   does text that would merge with a token beside it (`i` before `n` makes an
-   `in`), also across a hole, which typing would fill. */
+/* Could typing this text, whose brackets are balanced, interact with a tile
+   that is still open at the caret? Its closing brackets all match its own
+   opening ones, so an open bracket is safe. Any other missing delimiter
+   counts as soon as its characters occur in the text, even inside a longer
+   word. So does text that would merge with a token beside it (`i` before `n`
+   makes an `in`), also across a hole, which typing would fill. An open `case`
+   also changes how `|` expands (`Insert.expansion`). */
 let may_close_open_tile = (text: string, z: Zipper.t): bool =>
   switch (Zipper.local_missing_shards(z)) {
   | [] => false
@@ -359,11 +360,13 @@ let may_close_open_tile = (text: string, z: Zipper.t): bool =>
         z,
       );
     boundary_merges(text, without_holes)
-    || missing
-    |> List.concat_map(~f=Tile.effective_label)
-    |> List.exists(~f=tok =>
-         !Token.is_closing_bracket(tok)
-         && String.is_substring(text, ~substring=tok)
+    || List.exists(missing, ~f=shard =>
+         Tile.is_case(shard)
+         && String.contains(text, '|')
+         || List.exists(Tile.effective_label(shard), ~f=tok =>
+              !Token.is_closing_bracket(tok)
+              && String.is_substring(text, ~substring=tok)
+            )
        );
   };
 
