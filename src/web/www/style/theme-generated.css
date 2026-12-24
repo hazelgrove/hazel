@@ -19,7 +19,7 @@
    The first property is no color but a digest of the ones below. A cached
    theme from beside another digest is out of date. */
 :root {
-  --hazel-theme-table: a1c3c27a1d943bc1103fabfb9c559430;
+  --hazel-theme-table: 33aa499d8e5c08d804483b7552effe06;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);
