@@ -6,8 +6,6 @@ type generation = (Ancestor.t, Siblings.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = list(generation);
 
-let empty = [];
-
 let parent: t => option(Ancestor.t) =
   fun
   | [] => None

@@ -564,14 +564,17 @@ let rec go_unguarded =
       )
       |> return(Cant_move)
     }
-  | Move(Vertical(d, _)) when Zipper.splice_context(z) != None =>
+  | Move(Vertical(d, _) as move) when Zipper.splice_context(z) != None =>
     /* Vertical movement inside a splice: within the splice's own rows
      * it behaves normally (against the swapped, splice-local measured).
      * At the top/bottom row it moves to the previous/next splice of the
      * same projector — for a vlist, the row above/below — landing on
      * that splice's nearest row at the current column target; with no
      * neighboring splice it exits the projector and continues in the
-     * enclosing frame. */
+     * enclosing frame. A selection is dropped first, as Move.go does:
+     * leaving with one would carry the selected code out of the splice. */
+    let z =
+      Selection.is_empty(z.selection) ? z : Move.pre_unselect(move, z);
     let measured = CachedSyntax.measured(syntax);
     let cur = Zipper.Caret.point(measured, z);
     let col = Option.value(col_target, ~default=cur.col);
@@ -594,6 +597,9 @@ let rec go_unguarded =
       |> return(Cant_move);
     } else {
       let exit_d: Util.Direction.t = d == Up ? Left : Right;
+      /* the way out is from the splice's edge, also when the caret is in a
+         form or a token there */
+      let z = d == Up ? Move.to_start(z) : Move.to_end(z);
       switch (Move.exit_current_splice(exit_d, z)) {
       | None => Error(Cant_move)
       | Some(z) =>
