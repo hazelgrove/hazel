@@ -1829,6 +1829,94 @@ let tests = (
       },
     ),
     test_case(
+      "redoing an import keeps dormant imported slides and live chats",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        HazelDB.cache := Util.Maps.StringMap.empty;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () => {
+              let scratch_names = (m: History.Model.t) =>
+                switch (m.current.editors) {
+                | Scratch(s) => ScratchMode.Model.scratchpad_names(s)
+                | Documentation(_)
+                | Tutorial(_)
+                | Exercises(_)
+                | Config(_) => fail("expected scratch mode")
+                };
+              let blank = mk_model();
+              let two =
+                apply(
+                  apply(blank, insert("1")),
+                  Editors(Scratch(AddSlide)),
+                )
+                |> (m => apply(m, Editors(Scratch(SwitchSlide(0)))));
+              let (first_name, second_name) =
+                switch (scratch_names(two)) {
+                | [a, b, ..._] => (a, b)
+                | []
+                | [_] => fail("expected two scratchpads")
+                };
+              let slide = (name, code) =>
+                ScratchMode.Scratchpad.{
+                  name,
+                  kind:
+                    CodePersist({
+                      editor:
+                        Some(
+                          CellEditor.Model.persist(
+                            scratchpad_of(apply(blank, insert(code))).
+                              editor,
+                          ),
+                        ),
+                      agent: Agent.Persistent.persist(Agent.Utils.init()),
+                    }),
+                };
+              let imported_scratch: ScratchMode.Model.persistent = (
+                1,
+                [slide(first_name, "100"), slide(second_name, "200")],
+              );
+              let scratch =
+                imported_scratch
+                |> ScratchMode.Model.sexp_of_persistent
+                |> Sexplib.Sexp.to_string;
+              let check_case = (label, pre_import) => {
+                Editors.StoreMode.save(Scratch);
+                let json = import_json(~scratch, settings_of(pre_import));
+                let imported =
+                  apply(pre_import, Globals(FinishImportAll(Some(json))));
+                let undone = apply(imported, undo);
+                let id = chat_id(undone);
+                let chatted =
+                  apply(undone, assistant(llm_reply("Between", id)));
+                let redone = apply(chatted, redo);
+                check(string, label ++ ": slide 2", "200", text_of(redone));
+                let slide0 =
+                  apply(redone, Editors(Scratch(SwitchSlide(0))));
+                check(
+                  string,
+                  label ++ ": dormant slide 1 keeps imported code",
+                  "100",
+                  text_of(slide0),
+                );
+                check(
+                  bool,
+                  label ++ ": dormant slide 1 keeps live chat",
+                  true,
+                  says(slide0, id, "Between"),
+                );
+              };
+              /* Different slide count */
+              check_case("different names", apply(blank, insert("1")));
+              /* Same slide names (chat_slides equal across redo) */
+              check_case("same names", two);
+            },
+        );
+      },
+    ),
+    test_case(
       "undo keeps the chats of the other slides",
       `Quick,
       () => {
