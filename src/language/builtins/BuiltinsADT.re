@@ -802,11 +802,13 @@ let of_atom_compare =
         let-unbox n1 = (Atom(kind), d1);
         let-unbox n2 = (Atom(kind), d2);
         Some(
-          switch (cmp(n1, n2)) {
-          | 0 => Ord.eq
-          | n when n < 0 => Ord.lt
-          | _ => Ord.gt
-          },
+          Ok(
+            switch (cmp(n1, n2)) {
+            | 0 => Ord.eq
+            | n when n < 0 => Ord.lt
+            | _ => Ord.gt
+            },
+          ),
         );
       }),
     custom_statics: None,
@@ -822,10 +824,55 @@ let invert_ord: BuiltinsUtil.fn =
     ret: Ord.t.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
-      | Constructor("Lt", _) => Some(Ord.gt)
-      | Constructor("Gt", _) => Some(Ord.lt)
-      | Constructor("Eq", _) => Some(Ord.eq)
-      | _ => None
+      | Constructor("Lt", _) => Some(Ok(Ord.gt))
+      | Constructor("Gt", _) => Some(Ok(Ord.lt))
+      | Constructor("Eq", _) => Some(Ok(Ord.eq))
+      /* any other term, another constructor included, is indeterminate */
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_, _)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_, _)
+      | ListLit(_)
+      | Constructor(_, _)
+      | Fun(_, _, _, _)
+      | TypFun(_, _, _)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_, _)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_, _, _)
+      | Theorem(_, _, _)
+      | ProofObject(_)
+      | Forall(_, _)
+      | FixF(_, _, _)
+      | TyAlias(_, _, _)
+      | Use(_, _)
+      | Ap(_, _, _)
+      | TypAp(_, _)
+      | DeferredAp(_, _)
+      | If(_, _, _)
+      | Seq(_, _)
+      | Test(_)
+      | HintedTest(_, _)
+      | Filter(_, _)
+      | Closure(_, _)
+      | Parens(_)
+      | Projector(_, _)
+      | Cons(_, _)
+      | ListConcat(_, _)
+      | UnOp(_, _)
+      | BinOp(_, _, _)
+      | BuiltinFun(_)
+      | Match(_, _)
+      | TupleExtension(_, _)
+      | Asc(_, _)
+      | Module(_)
+      | ModuleExp(_, _, _) => [@coverage off] None
       },
     custom_statics: None,
   };
