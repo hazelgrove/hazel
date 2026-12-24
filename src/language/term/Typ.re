@@ -5925,9 +5925,13 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
-  /* A name has no parts, so it is shown where what it stands for is cut
-     (cut_to_compare), and whether the two differ is not known. */
+  /* What is cut is made of parts. So is what a name stands for, or what is in
+     that, which is not cut where the name is shown (cut_to_compare). Whether the
+     two differ is then not known. */
   | (Var(cut), Var(_)) when TyVar.equal(cut, cut_mark) => []
+  | (Var(cut), _)
+      when TyVar.equal(cut, cut_mark) && !List.is_empty(parts(ty')) =>
+    []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>
