@@ -79,6 +79,58 @@ let derivation_doc_slides_round_trip = () => {
   );
 };
 
+let lesson_code = (model: TutorialsMode.Model.t): string =>
+  Haz3lcore.MarkerParse.to_text(
+    TutorialsMode.Model.get_current(model).editors.your_impl.state.zipper,
+  );
+
+let load_tutorial = () =>
+  TutorialsMode.Store.load()
+  |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode=false);
+
+/* Tutorial mode is never entered before the export, so the store alone
+   carries the work, and untouched lessons come from their sources. */
+let tutorial_work_round_trips = () => {
+  HazelDB.kv_clear();
+  let work = "let saved_work = 1 in saved_work";
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  let untouched = List.nth_exn(TutorialSettings.lessons, 2);
+  TutorialMode.Model.unpersist(
+    ~settings,
+    ~instructor_mode=false,
+    [(Tutorial.YourImpl, Haz3lcore.PersistentZipper.of_text(work))],
+    Lazy.force(lesson.spec),
+  )
+  |> TutorialsMode.Store.save_exercise(~instructor_mode=false);
+  TutorialsMode.StoreTutorialKey.save(lesson.id);
+  let all = export();
+  let exported =
+    all.tutorial
+    |> Sexplib.Sexp.of_string
+    |> TutorialsMode.Store.exercise_export_of_sexp;
+  check(
+    list(string),
+    "lessons exported without their programs",
+    [],
+    List.filter_map(exported.exercise_data, ~f=((id, programs)) =>
+      List.is_empty(programs) ? Some(Haz3lcore.Id.to_string(id)) : None
+    ),
+  );
+  HazelDB.kv_clear();
+  import(all);
+  let model = load_tutorial();
+  check(string, "the saved work", work, lesson_code(model));
+  check(
+    string,
+    "an untouched lesson's own program",
+    Haz3lcore.MarkerParse.to_text(Lazy.force(untouched.spec).your_impl),
+    lesson_code({
+      ...model,
+      current: 2,
+    }),
+  );
+};
+
 module CM = ConfigurationMode;
 
 /* The keys of the slides stored as edited (Some(..)); an untouched slide is
@@ -255,6 +307,11 @@ let tests = (
       "derivation doc slides survive export + import",
       `Quick,
       derivation_doc_slides_round_trip,
+    ),
+    test_case(
+      "tutorial work survives export + import before Tutorial is opened",
+      `Quick,
+      tutorial_work_round_trips,
     ),
     test_case(
       "configuration survives export + import",
