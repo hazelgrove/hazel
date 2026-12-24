@@ -6,7 +6,6 @@ module Request: {
   type value = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
-    [@sexp.default ""] [@yojson.default ""]
     doc: string,
   };
   [@deriving (show, sexp, yojson)]

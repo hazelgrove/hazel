@@ -12,7 +12,6 @@ module Request = {
     /* The document (slide, tutorial or exercise) the request is for. Keys
        are positions within a document, so Held keeps a cache per document
        and key. Empty for a caller with only one document. */
-    [@sexp.default ""] [@yojson.default ""]
     doc: string,
   };
   [@deriving (show, sexp, yojson)]
