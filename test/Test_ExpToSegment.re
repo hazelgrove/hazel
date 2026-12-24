@@ -2097,6 +2097,42 @@ end|}),
         ),
       )
     ),
+    test_case(
+      "MultiHole: tile sharing an id with a grout is not replaced by grout",
+      `Quick,
+      () => {
+        let shared = Id.mk();
+        let ann = IdTagged.IdTag.mk_internal([shared]);
+        let var_x: Exp.t = {
+          term: Var("x"),
+          annotation: ann,
+        };
+        let hole: Exp.t = {
+          term: EmptyHole,
+          annotation: ann,
+        };
+        let print = exp =>
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            exp,
+          )
+          |> Printer.of_segment(~holes="\xc2\xbf");
+        check(
+          string,
+          "binop preserves tile",
+          "x + \xc2\xbf",
+          print(IdTagged.FreshGrammar.Exp.bin_op(Int(Plus), var_x, hole)),
+        );
+        check(
+          string,
+          "multihole preserves tile",
+          "x ",
+          print(
+            IdTagged.FreshGrammar.Exp.multi_hole([Exp(var_x), Exp(hole)]),
+          ),
+        );
+      },
+    ),
     /* Module: with module keyword item */
     roundtrip_test(
       {|Module: module keyword item|},
