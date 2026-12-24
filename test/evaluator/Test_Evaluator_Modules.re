@@ -866,6 +866,27 @@ let test_module_item_prints_as_one =
     )
   );
 
+let test_module_definition_prints_as_one =
+  test_case(
+    "A module defined in an expression is one in the steps, not a let",
+    `Quick,
+    () =>
+    check(
+      list(string),
+      "steps",
+      [
+        "module M = { let a = 1 + 1 } in M.a",
+        "module M = { let a = 2 } in M.a",
+        "{ let a = 2 }.a",
+        "2",
+      ],
+      printed_steps(
+        elaborate(parse_exp("module M = { let a = 1 + 1 } in M.a")),
+      )
+      |> List.remove_consecutive_duplicates(~equal=String.equal),
+    )
+  );
+
 /* Built by hand: the parser does not put a pattern inside a hole item. */
 let test_hole_item_annotation_closed =
   test_case(
@@ -1164,6 +1185,7 @@ let tests = (
     test_modules_in_sums,
     test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
+    test_module_definition_prints_as_one,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test(
