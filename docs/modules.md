@@ -74,19 +74,60 @@ let outer : { let inner : { let x : Int } } = { let inner = { let x = 1 } }
 A module synthesizes `module Inner : { … }` for a `module Inner = …` item and
 `let inner : { … }` for a `let inner = { … }` item.
 
-A module analyzed against a signature must define exactly the members the
-signature declares, each value member must have the declared type (with the
-signature's own type members substituted) at its last definition — one a later
-item shadows is only synthesized — and each type member must be
-defined as the declared type. A member's type error is reported on its
+A module analyzed against a signature must define the members the signature
+declares, and may have others only in the two cases below. Each value member
+must have the declared type (with the signature's own type members substituted)
+at its last definition — one a later item shadows is only synthesized — and each
+type member must be defined as the declared type. A member's type error is reported on its
 definition; missing members (`ModuleMissingMembers`) are reported on the
-module, and each extra member (`ModuleExtraMembers`) at its name; a differing
-type member is
-reported on its definition type
+module; a differing type member is reported on its definition type
 (`ModuleTypeMemberMismatch`). When one of the items is a hole (a hole item,
 or a binder with a hole where a member could be bound) it may still become the
 missing members, so they are assumed rather than reported and the module has
 the signature's type.
+
+### Members a signature does not list
+
+A module may have more members than its signature lists in two cases, and the
+others are then left out, values and types alike:
+
+1. **A module that is written out**, `{ let h = 1; let x = h }`, wherever it is
+   checked against a signature: at a binding, as an argument, in a list, in a
+   branch, as a function's result. Nothing else can use the others.
+2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
+   `module M : S = m`, and the last two as items. This is an explicit coercion.
+   Signatures inside S do the same for the modules inside `m`.
+
+```
+let a : { let x : Int } = { let h = 1; let x = h } in a.x           -- 1
+let a : { let x : Int } = { let h = 1; let x = h } in a.h           -- error: no member h
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
+let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x         -- 2
+let m = { let h = 1; let x = 2 } in
+let f = fun (m : { let x : Int }) -> m.x in f(m)                    -- error at m
+```
+
+Everywhere else the members must be exactly the signature's. There is no
+subtyping and no coercion that is not written, so no member is dropped unseen: a
+variable, a call or a path with more members is an error as an argument, in a
+list, in a branch and as a function's result, and the error says to write the
+signature at the module. Points to know:
+
+- A member that is left out can be used in the module's own body, and errors in it
+  still show. The type of a member that is kept may mention a type that is left
+  out: `{ type T = Int; let x : T = 1 }` fits `{ let x : Int }`.
+- A module inside one that is checked against a signature has the members of its
+  own signature there already, for the items after it too: in
+  `module M : { module N : { let x : Int } } = { module N = { let h = 1; let x = 2 }; … }`
+  the rest of the body has no `N.h`. An annotation, `module N : { let h : Int; let x : Int } = …`,
+  keeps `h` in the body when the signature of `M` is written at it.
+- The signature is written at the expression itself, through parentheses only. In
+  `let a : S = if c then m else n` the modules `m` and `n` are in branches, and in
+  `let a : S = (let k = 1 in m)` the module `m` is the body of another `let`: write
+  `(m : S)` there. So it is in `let (a : S, b) = (m, 1)` and
+  `let p : (S, Int) = (m, 1)`, where it is written at a part of a tuple.
+- The modules inside `m` are reached through signatures, not through a tuple, a list
+  or a recursive type in one.
 
 ### Member Access and `module`
 
@@ -131,10 +172,6 @@ is none.
 
 ## Not Yet Supported
 
-- **Sealing.** A module must export exactly the members its signature
-  declares; extra members are an error. Planned: an ascription, annotated
-  binder or application argument seals the extras away. The runtime already
-  drops them (see Dynamics).
 - **Abstract type members.** Signatures cannot yet declare `type T` without a
   definition, so there is no sealing of representations. `type T;` is read as an
   item that is not finished: `T` is unknown, not hidden.
@@ -262,13 +299,17 @@ After checking:
   expansion, binder renaming, recursive unfolding and holes. A hole does not
   excuse an inconsistent part elsewhere in the definition.
 - `ModuleHelpers.missing_items` gives the module `Mark.ModuleMissingMembers`.
-  `mark_extra_members` gives each member that the signature lacks
-  `Mark.ModuleExtraMembers` at its name, in the last item that binds it; which
-  those are is asked as of a labeled tuple's entries
-  (`LabeledTupleStaticsHelpers.check_label`), of values and types apart.
   A hole in a binding position of the module stands in for the members it
-  lacks, and a hole item in the signature for the members it does not
-  declare; neither is reported.
+  lacks, and they are not reported.
+- `ModuleHelpers.without_extra_members` leaves out the members the signature does
+  not declare, and the elaborated module is cast to the signature of the others.
+  A hole item in the signature could declare any, so with one all are kept.
+- For any other expression, `add` in `uexp_to_info_map`, where every expression's type
+  meets the expected one, asks `ModuleHelpers.at_written_signature` for the type
+  without the members left out, if the two do not meet and the expected type is
+  written at the expression (`~ana_written`). An ascription and an annotated binding
+  say so of what they hold, parentheses and projectors pass it on, and so does a
+  module that is written out, to the definitions of its items.
 - A bare expression item shares its ids with its expression (`Mod.of_exp`,
   from both parsers): the expression's info is the item's, and its parent is
   the module.
@@ -414,9 +455,9 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/term/Typ.re`              | `resolved_items`, `to_member_refs`, Sig meet and normalization, `path_sig`, `leave_scope`, `fun_in` |
 | `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
-| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
+| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing members, and those a signature leaves out |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
-| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
+| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |
 | `src/language/dynamics/transition/Ascriptions.re` | Sealing a module value to a signature                    |
 | `src/language/dynamics/stepper/EvalCtx.re` | `ModuleItem`, `ModuleVal` evaluation contexts                   |
@@ -431,5 +472,5 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | File                                         | What                                          |
 | -------------------------------------------- | --------------------------------------------- |
 | `hazel-programs/docs/reference/modules.hz`   | The Modules doc slide (construction, type access) |
-| `hazel-programs/docs/reference/module-signatures.hz` | The Module Signatures slide (signatures, signature errors) |
+| `hazel-programs/docs/reference/module-signatures.hz` | The Module Signatures slide (signatures, signature errors, members left out) |
 | `src/web/app/explainthis/data/Sig*.re`, `Mod*.re`, `DotTyp.re`, `DotExp.re`, `LabelTerm.re` | Explain-this content: items, paths, member access and member labels |

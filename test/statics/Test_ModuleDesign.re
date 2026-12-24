@@ -584,6 +584,11 @@ let wide_modules = {
       Runs("{ module I = { let x = 2 }; let y = 1 }"),
     ),
     (
+      "a use in the body of what a module inside leaves out",
+      "module A : { module I : { let x : Int }; let y : Int } = { module I = { let h = 1; let x = 2 }; let y = I.h } in A",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
       "a signature that names itself",
       "type S = { let x : Int; let next : S -> Int } in type W = { let x : Int; let h : Int; let next : S -> Int } in let f = fun w : W -> (w : S).x in f({ let x = 1; let h = 2; let next = fun s -> s.x })",
       Runs("1"),
@@ -675,6 +680,188 @@ let wide_modules = {
   ]
   |> List.map(~f=((name, program, expected)) =>
        line("a signature at a wider module, " ++ name, program, expected)
+     );
+};
+
+/* Livelits of Matthew Hammer (#3443), as plain modules at the signature that a
+   livelit has: each has helpers that this does not list. A command is only its
+   answer, `Pure(x)`, and a use of a livelit is its `expand`. */
+let livelits = {
+  let prelude = {hz|type SpliceRef = + SpliceRef(String, ?) in
+type Exp = + Quoted(?) in
+type LivelitShape = + Inline(Int) + Block(Int, Int) + Tab(Int, Int) in
+type UpdateCmd(a) = + Pure(a) in
+type ViewCmd(a) = + Pure(a) in
+module Attr = {
+  type T = + Of(String, String) + Style([(String, String)]) + OnInput(String -> ?) + At((Int, Int) -> ?);
+  let create : (String, String) -> T = Of;
+  let type_ = fun s -> create("type", s);
+  let min = fun s -> create("min", s);
+  let max = fun s -> create("max", s);
+  let value = fun s -> create("value", s);
+  let width = fun s -> create("width", s);
+  let height = fun s -> create("height", s);
+  let style : [(String, String)] -> T = Style;
+  let on_input : (String -> ?) -> T = OnInput;
+  let on_mouse_down_at : ((Int, Int) -> ?) -> T = At;
+  let on_mouse_move_at : ((Int, Int) -> ?) -> T = At;
+  let on_mouse_up_at : ((Int, Int) -> ?) -> T = At
+} in
+module Html = {
+  type T = + Text(String) + Node(String, [Attr.T], [T]);
+  let text : String -> T = Text;
+  let node : (String, [Attr.T], [T]) -> T = Node;
+  let div : ([Attr.T], [T]) -> T = fun (attrs, children) -> node("div", attrs, children);
+  let input : [Attr.T] -> T = fun attrs -> node("input", attrs, [])
+} in
+|hz};
+  [
+    (
+      "a slider",
+      {hz|let pct : {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))} =
+  {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure(50);
+  let update = fun _m : Model -> fun a : Action -> Pure(a);
+  let view = fun m : Model -> Pure(
+    Html.div(
+      [Attr.style([("display", "flex"), ("gap", "0.5em"),
+              ("align-items", "center"),
+              ("font-family", "var(--code-font)"),
+              ("font-size", "0.8em")])],
+      [
+        Html.input([
+          Attr.type_("range"), Attr.min("0"), Attr.max("100"),
+          Attr.value(string_of_int(m)),
+          Attr.on_input(fun s -> int_of_string(s))
+        ]),
+        Html.text(string_of_int(m) ++ "%")
+      ]
+    ));
+  let expand = Functional(fun m : Model -> m);
+  let shape = Inline(20)
+} in
+(let u_ = pct in case u_.expand | Functional(f_) => f_(25) | Macro(_) => (? : u_.Expansion) end) + (let u_ = pct in case u_.expand | Functional(f_) => f_(75) | Macro(_) => (? : u_.Expansion) end)|hz},
+      "100",
+    ),
+    (
+      "a function to a slider",
+      {hz|let slider : (? -> {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))}) =
+  fun (lo, hi) : (Int, Int) -> {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure((lo + hi) / 2);
+  let update = fun _m : Model -> fun a : Action -> Pure(a);
+  let view = fun m : Model -> Pure(
+    Html.div(
+      [Attr.style([("display", "flex"), ("gap", "0.5em"),
+              ("align-items", "center"),
+              ("font-family", "var(--code-font)"),
+              ("font-size", "0.8em")])],
+      [
+        Html.text(string_of_int(lo)),
+        Html.input([
+          Attr.type_("range"),
+          Attr.min(string_of_int(lo)), Attr.max(string_of_int(hi)),
+          Attr.value(string_of_int(m)),
+          Attr.on_input(fun s -> int_of_string(s))
+        ]),
+        Html.text(string_of_int(hi) ++ ": " ++ string_of_int(m))
+      ]
+    ));
+  let expand = Functional(fun m : Model -> m);
+  let shape = Inline(28)
+} in
+let percent = slider(0, 100) in
+let die = slider(1, 6) in
+(let u_ = percent in case u_.expand | Functional(f_) => f_(25) | Macro(_) => (? : u_.Expansion) end) + (let u_ = die in case u_.expand | Functional(f_) => f_(3) | Macro(_) => (? : u_.Expansion) end)|hz},
+      "28",
+    ),
+    (
+      "a mood",
+      {hz|type Drag = + Idle + Held(Int, Int) in
+type MoodIntensity = + Somewhat + Very in
+type Mood = + Happy(MoodIntensity) + Sad(MoodIntensity) + Neutral in
+type Params = Int in
+let mood : {type Model = (Int, Drag); type Action = + Down(Int) + MoveTo(Int) + Up; type Expansion = Mood; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))} =
+  {
+  type Model = (Int, Drag);
+  type Action = + Down(Int) + MoveTo(Int) + Up;
+  type Expansion = Mood;
+  let init = Pure((50, Idle));
+  let clamp = fun n -> if n < 0 then 0 else if n > 100 then 100 else n;
+  type Params = Int;
+  let params_from_model = fun (v, _drag) : Model -> v;
+  let init_from_params = fun (p, _old) : (Params, Model) -> (clamp(p), Idle);
+  let update = fun (v, drag) : Model -> fun a : Action -> Pure(
+    case a
+    | Down(y) => (v, Held(v, y))
+    | MoveTo(y) =>
+      case drag
+      | Idle => (v, drag)
+      | Held(v0, y0) => (clamp(v0 + 2 * (y - y0)), drag)
+      end
+    | Up => (v, Idle)
+    end);
+  let mood = fun (v, _drag) : Model ->
+    if v < 20 then Sad(Very)
+    else if v < 40 then Sad(Somewhat)
+    else if v < 60 then Neutral
+    else if v < 80 then Happy(Somewhat)
+    else Happy(Very);
+  let mouth = fun v ->
+    "M60 130 Q100 " ++ string_of_int(90 + 4 * v / 5) ++ " 140 130";
+  let view = fun (v, _drag) : Model -> Pure(
+    Html.div(
+      [Attr.create("data-hint", "drag up/down"),
+       Attr.style([("cursor", "ns-resize")])],
+      [
+        Html.node("svg",
+          [Attr.create("viewBox", "0 0 200 200"),
+           Attr.width("92"), Attr.height("92"),
+           Attr.on_mouse_down_at(fun (_x, y) -> Down(y)),
+           Attr.on_mouse_move_at(fun (_x, y) -> MoveTo(y)),
+           Attr.on_mouse_up_at(fun _p -> Up)],
+          [
+            Html.node("circle",
+              [Attr.create("cx", "100"), Attr.create("cy", "100"), Attr.create("r", "90"),
+               Attr.create("fill", "gold"), Attr.create("stroke", "black")], []),
+            Html.node("circle",
+              [Attr.create("cx", "65"), Attr.create("cy", "80"), Attr.create("r", "10")], []),
+            Html.node("circle",
+              [Attr.create("cx", "135"), Attr.create("cy", "80"), Attr.create("r", "10")], []),
+            Html.node("path",
+              [Attr.create("d", mouth(v)), Attr.create("stroke", "black"),
+               Attr.create("fill", "transparent"), Attr.create("stroke-width", "5")], [])
+          ])
+      ]
+    ));
+  let expand = Functional(fun m : Model -> mood(m));
+  let shape = Tab(10, 4)
+} in
+let greeting = fun m : Mood ->
+  case m
+  | Happy(Very) => "What a day!"
+  | Happy(Somewhat) => "Not bad at all."
+  | Neutral => "Steady on."
+  | Sad(Somewhat) => "Hang in there."
+  | Sad(Very) => "Sorry it's rough."
+  end in
+greeting(let (mood) = (let u_ = mood in case u_.expand | Functional(f_) => f_(85, Idle) | Macro(_) => (? : u_.Expansion) end) in mood)|hz},
+      "\"What a day!\"",
+    ),
+  ]
+  |> List.map(~f=((name, program, value)) =>
+       Alcotest.test_case("a livelit with helpers, " ++ name, `Quick, () =>
+         Alcotest.(check(list(string)))(
+           program,
+           ["no error", value],
+           show_outcome(gives(~expected=Runs(value), prelude ++ program)),
+         )
+       )
      );
 };
 
@@ -2051,6 +2238,7 @@ let tests = (
   @ paths
   @ wide_literals
   @ wide_modules
+  @ livelits
   @ [hidden_member]
   @ checked_at
   @ one_value
