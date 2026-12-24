@@ -364,6 +364,15 @@ tupTypeEntry:
     | OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN { ParenTyp(TupleType(hd :: types)) }
 
 
+(* What a type function is applied to between the parentheses, as
+   MakeTerm.typ_args reads it: one type, a slot that is deferred, a labeled
+   argument, which is a tuple of one label, or several of these. *)
+%inline typArgs:
+    | t = typ { t }
+    | WILD { ExplicitNonlabelType }
+    | l = label; SINGLE_EQUAL; t = typ { TupleType([TupLabelType(typ_label(l), t)]) }
+    | hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry) { TypTuple(hd :: ts) }
+
 %inline sumTerm:
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; types = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN  { Variant(i, Some(TupleType(hd :: types))) }
     | i = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN;  { Variant(i, Some(t)) }
@@ -394,17 +403,8 @@ typ:
        spelled out, sharing its prefix with the no-leading-plus sum term
        `Ctor(args) + …`, so the two part ways on the lookahead after `)`;
        the low precedence lets a following `+` continue the sum. *)
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { TypParamAp(TypVar(c), t) } %prec SUM_TYP
-    (* `T(_)`: the single argument slot deferred. *)
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(TypVar(c), ExplicitNonlabelType) }
-    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
-        TypParamAp(TypVar(c), TypTuple(hd :: ts))
-      } %prec SUM_TYP
-    | t1 = typ; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
-    | t1 = typ; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
-    | t1 = typ; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
-        TypParamAp(t1, TypTuple(t2 :: ts))
-      }
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(TypVar(c), arg) } %prec SUM_TYP
+    | t1 = typ; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(t1, arg) }
     | t1 = typ; DASH_ARROW; t2 = typ { ArrowType(t1, t2) }
     | t1 = typ; CONCAVE_HOLE; t2 = typ { BinHoleTyp(t1, t2) }
     | s = sumTyp; { SumTyp(s) }
@@ -563,12 +563,9 @@ ascTyp:
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     (* Type application, as in `typ`: fun x : Option(Int) -> … *)
-    | t1 = ascTyp; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
-    | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
-    | t1 = ascTyp; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
-        TypParamAp(t1, TypTuple(t2 :: ts))
-      }
+    | t1 = ascTyp; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(t1, arg) }
     | t1 = ascTyp; DOT; t2 = ascTyp { ProdProjection(t1, t2) }
     | t1 = ascTyp; CONCAVE_HOLE; t2 = ascTyp { BinHoleTyp(t1, t2) }
 

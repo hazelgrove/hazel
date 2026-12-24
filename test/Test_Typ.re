@@ -3022,6 +3022,40 @@ let type_function_tests = {
           ],
         )
       ),
+      test_case(
+        "a normalized type application to a tuple keeps one pair of tuple parens",
+        `Quick,
+        () => {
+          let ctx =
+            Ctx.extend_tvar(
+              Ctx.empty,
+              {
+                name: TyVar.of_written("F"),
+                in_term: TyVar.of_written("F"),
+                id: Id.invalid,
+                kind: Abstract,
+                typ_kind: TypKind.Type,
+              },
+            );
+          List.iter(
+            ~f=
+              src =>
+                check(
+                  string,
+                  src,
+                  src,
+                  Typ.pretty_print(Typ.normalize(ctx, parse(src))),
+                ),
+            [
+              "F((Int, Bool))",
+              "F((a=Int, b=Bool))",
+              "F((a=Int))",
+              "F((_=Int))",
+              "F(Int, Bool)",
+            ],
+          );
+        },
+      ),
       test_case("a written type function is applied for display", `Quick, () =>
         List.iter(
           ~f=
