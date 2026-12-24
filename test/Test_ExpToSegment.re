@@ -4050,6 +4050,161 @@ let operator_hole_operand_tests = {
           ),
         ),
       ),
+      prints_with_hole_as(
+        "signature hole expression precedence",
+        "1:{ (1 + 2) * 3 }",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  MultiHole([
+                    Exp(
+                      Exp.fresh(
+                        BinOp(
+                          Int(Times),
+                          Exp.fresh(BinOp(Int(Plus), int(1), int(2))),
+                          int(3),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "signature hole tuple keeps parens",
+        "1:{ (1, 2) }",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  MultiHole([
+                    Exp(
+                      Exp.fresh(
+                        Tuple([Unlabeled(int(1)), Unlabeled(int(2))]),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "signature hole sequence stays one item",
+        "1:{ (1; 2); let y }",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  MultiHole([Exp(Exp.fresh(Seq(int(1), int(2))))]),
+                ),
+                Sig.fresh(SigLet(var("y"))),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "signature hole unknown op operand",
+        "1:{ (a + b) !!! c }",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  MultiHole([
+                    Exp(
+                      Exp.fresh(BinOp(Int(Plus), evar("a"), evar("b"))),
+                    ),
+                    Exp(evar("c")),
+                  ]),
+                )
+                |> with_op_lexeme("!!!"),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "signature hole type arrow",
+        "1:{ (a -> b) -> c }",
+        Exp.fresh(
+          Asc(
+            int(1),
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Arrow(
+                          Typ.fresh(Arrow(tvar("a"), tvar("b"))),
+                          tvar("c"),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "module item hole unknown op operand",
+        "{ (a + b) !!! c }",
+        Exp.fresh(
+          Module([
+            Mod.fresh(
+              MultiHole([
+                Exp(Exp.fresh(BinOp(Int(Plus), evar("a"), evar("b")))),
+                Exp(evar("c")),
+              ]),
+            )
+            |> with_op_lexeme("!!!"),
+          ]),
+        ),
+      ),
+      prints_with_hole_as(
+        "module binder hole unknown op operand",
+        "module (a + b) !!! c = 1 in 2",
+        Exp.fresh(
+          ModuleExp(
+            MPat.fresh(
+              MultiHole([
+                Exp(Exp.fresh(BinOp(Int(Plus), evar("a"), evar("b")))),
+                Exp(evar("c")),
+              ]),
+            )
+            |> with_op_lexeme("!!!"),
+            int(1),
+            int(2),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "module binder hole fun before grout",
+        "module (fun x -> x) ⧖y = 1 in 2",
+        Exp.fresh(
+          ModuleExp(
+            MPat.fresh(MultiHole([Exp(fun_x), Exp(evar("y"))])),
+            int(1),
+            int(2),
+          ),
+        ),
+      ),
     ],
   );
 };

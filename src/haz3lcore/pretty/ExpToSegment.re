@@ -1566,7 +1566,12 @@ and parenthesize_mod_item =
               ~show_filters,
             ),
           xs,
-        ),
+        )
+        |> paren_juxtaposed(
+             ~parenthesization,
+             ~sort=Sort.Mod,
+             item.annotation,
+           ),
       )
     | Invalid(_)
     | EmptyHole => item.term
@@ -1914,37 +1919,107 @@ and parenthesize_typ =
     |> rewrap
   | Sig(items) =>
     Sig(
-      List.map(items, ~f=(item: Sig.t) =>
-        switch (item.term) {
-        /* No delimiter ends the pattern, and grout between signature items
-           separates them, so a pattern at grout level or looser takes
-           parens (`{ let x y }` would read as two items). */
-        | SigLet(p) =>
-          let p =
-            parenthesize_pat(
-              ~parenthesization,
-              ~show_filters,
-              ~show_ascriptions,
-              p,
-            )
-            |> paren_pat_at(~parenthesization, Precedence.concave_grout);
-          {
-            ...item,
-            term: (SigLet(p): Sig.term),
-          };
-        | SigType(tp, t) =>
-          let t = parenthesize_typ(t) |> paren_item_typ(~parenthesization);
-          {
-            ...item,
-            term: (SigType(parenthesize_tpat(tp), t): Sig.term),
-          };
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => item
-        }
+      List.map(
+        items,
+        ~f=
+          parenthesize_sig_item(
+            ~parenthesization,
+            ~show_filters,
+            ~show_ascriptions,
+          ),
       ),
     )
     |> rewrap
+  };
+}
+
+and parenthesize_sig_item =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      item: Sig.t,
+    )
+    : Sig.t => {
+  let term: Sig.term =
+    switch (item.term) {
+    /* No delimiter ends the pattern, and grout between signature items
+       separates them, so a pattern at grout level or looser takes
+       parens (`{ let x y }` would read as two items). */
+    | SigLet(p) =>
+      SigLet(
+        parenthesize_pat(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          p,
+        )
+        |> paren_pat_at(~parenthesization, Precedence.concave_grout),
+      )
+    | SigType(tp, t) =>
+      SigType(
+        parenthesize_tpat(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          tp,
+        ),
+        parenthesize_typ(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          t,
+        )
+        |> paren_item_typ(~parenthesization),
+      )
+    | MultiHole([Exp(e)]) when Option.is_none(op_lexeme(item.annotation)) =>
+      let e =
+        parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e);
+      let e =
+        switch (parenthesization) {
+        | Structural => e
+        | Defensive =>
+          exp_needs_item_parens(~at_start=true, e)
+            ? Exp.fresh(Parens(e)) : e
+        };
+      MultiHole([Exp(e)]);
+    | MultiHole([Typ(t)]) when Option.is_none(op_lexeme(item.annotation)) =>
+      let t =
+        parenthesize_typ(
+          ~parenthesization,
+          ~show_filters,
+          ~show_ascriptions,
+          t,
+        );
+      let t =
+        switch (parenthesization) {
+        | Structural => t
+        | Defensive => typ_needs_item_parens(t) ? Typ.fresh(Parens(t)) : t
+        };
+      MultiHole([Typ(t)]);
+    | MultiHole(xs) =>
+      MultiHole(
+        List.map(
+          ~f=
+            parenthesize_any(
+              ~parenthesization,
+              ~show_ascriptions,
+              ~show_filters,
+            ),
+          xs,
+        )
+        |> paren_juxtaposed(
+             ~parenthesization,
+             ~sort=Sort.Sig,
+             item.annotation,
+           ),
+      )
+    | Invalid(_)
+    | EmptyHole => item.term
+    };
+  {
+    ...item,
+    term,
   };
 }
 
@@ -1971,7 +2046,8 @@ and parenthesize_mpat =
             ~show_filters,
           ),
         xs,
-      ),
+      )
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.MPat, mp.annotation),
     )
     |> rewrap
   /* Always paren the type: Menhir reads a labeled type
@@ -2164,11 +2240,19 @@ and parenthesize_any =
         mp,
       ),
     )
-  /* Parenthesization for Drv, Sig, and Any is not yet defined.
+  | Sig(item) =>
+    Sig(
+      parenthesize_sig_item(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        item,
+      ),
+    )
+  /* Parenthesization for Drv and Any is not yet defined.
      Pretty-printing produces the term as-is; this is sound (never adds
      invalid parens) but may omit disambiguating parens in nested contexts. */
   | Drv(_) => any
-  | Sig(_) => any
   | Label(l) =>
     Label(
       parenthesize_label(
