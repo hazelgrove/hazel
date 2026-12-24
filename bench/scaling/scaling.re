@@ -180,7 +180,6 @@ let known: list(exception_) = {
         "nested labeled result",
         "nested labeled parameter",
         "nested derivations",
-        "nested proof types",
       ],
     ),
     /* The fast parser (menhirParser) has no proof types or derivations, so
