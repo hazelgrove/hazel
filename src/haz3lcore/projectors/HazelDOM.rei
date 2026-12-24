@@ -15,5 +15,19 @@ let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
 let element_names: list(string);
 let attr_names: list(string);
 
+/* The namespace an element is made in. */
+type namespace =
+  | Html
+  | Svg;
+
+/* The namespace of Node(tag, attrs, children), from the namespace its
+   parent makes children in, as the browser's parser decides it: svg starts
+   SVG, and everything in SVG is SVG. */
+let namespace_of: (~parent: namespace, string) => namespace;
+
+/* The namespace an element makes its children in: its own, except that
+   foreignObject holds HTML. */
+let kids_namespace: (namespace, string) => namespace;
+
 /* Anything that is not a value of type HTML draws as a marked hole. */
 let render: (t, DHExp.t) => Node.t;
