@@ -561,6 +561,7 @@ let tests = (
               SetActiveLlm(llm),
               SetModelFilter("test"),
               SetOnlyFreeModels(true),
+              SetReasoningEffort(Some(High)),
               SwitchInterface(AgentChatInterface),
               ToggleShowThinking,
               ToggleCollapseTopBar,
@@ -609,13 +610,13 @@ let tests = (
       "instructor code exercise renames are undoable",
       Ex_OddlyRecursive.exercise,
       title =>
-      Editors(Exercises(Exercise(Instructor(UpdateTitle(title)))))
+        Editors(Exercises(Exercise(Instructor(UpdateTitle(title))))),
     ),
     title_case(
       "instructor derivation exercise renames are undoable",
       Ex_EvaluationDerivation.exercise,
       title =>
-      Editors(Exercises(Derivation(Instructor(UpdateTitle(title)))))
+        Editors(Exercises(Derivation(Instructor(UpdateTitle(title))))),
     ),
     test_case(
       "ExplainThis hover leaves undo and redo untouched",
