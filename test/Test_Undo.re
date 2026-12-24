@@ -366,6 +366,30 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo keep the settings filter",
+      `Quick,
+      () => {
+        let m0 = mk_model();
+        let m1 = apply(m0, insert("1"));
+        let m2 = apply(m1, Globals(SetSettingsFilter("probe")));
+        let m3 = apply(m2, undo);
+        check(
+          string,
+          "undo kept the filter",
+          "probe",
+          m3.current.globals.settings_filter,
+        );
+        let m4 = apply(m3, Globals(SetSettingsFilter("")));
+        let m5 = apply(m4, redo);
+        check(
+          string,
+          "redo kept the cleared filter",
+          "",
+          m5.current.globals.settings_filter,
+        );
+      },
+    ),
+    test_case(
       "undo keeps the visible rows within the same editor",
       `Quick,
       () => {
@@ -373,8 +397,8 @@ let tests = (
           first,
           last,
         };
-        let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
+        let on = apply(mk_model(), Globals(Set(SetAutoprobe(All))));
+        let m0 = apply(on, Globals(UpdateVisibleRows(rows(0, 40))));
         let m1 = apply(m0, insert("1"));
         /* Scroll down: the snapshot still holds the old range */
         let m2 = apply(m1, Globals(UpdateVisibleRows(rows(30, 70))));
@@ -392,6 +416,27 @@ let tests = (
       },
     ),
     test_case(
+      "turning auto-probe back on measures the visible rows again",
+      `Quick,
+      () => {
+        let set = (mode): Page.Update.t =>
+          Globals(Set(SetAutoprobe(mode)));
+        let rows: Globals.VisibleRows.t = {
+          first: 0,
+          last: 40,
+        };
+        let m1 = apply(mk_model(), set(All));
+        let m2 = apply(m1, Globals(UpdateVisibleRows(rows)));
+        let m3 = apply(apply(m2, set(Off)), set(All));
+        check(
+          bool,
+          "the old range is dropped",
+          true,
+          Option.is_none(m3.current.globals.visible_rows),
+        );
+      },
+    ),
+    test_case(
       "undo into another editor resets the visible rows",
       `Quick,
       () => {
@@ -403,8 +448,8 @@ let tests = (
         };
         let key = (m: History.Model.t) =>
           Editors.Model.editor_key(m.current.editors);
-        let m0 =
-          apply(mk_model(), Globals(UpdateVisibleRows(rows(0, 40))));
+        let on = apply(mk_model(), Globals(Set(SetAutoprobe(All))));
+        let m0 = apply(on, Globals(UpdateVisibleRows(rows(0, 40))));
         /* Adding a slide is undoable and switches to the new slide */
         let m1 = apply(m0, Editors(Scratch(AddSlide)));
         check(
