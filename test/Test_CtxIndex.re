@@ -362,40 +362,40 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
                 List.iteri(
                   retyped.entries,
                   ~f=(i, e) => {
-                    let (typ, unlike) =
-                      switch (e, List.nth_exn(ctx.entries, i)) {
-                      | (VarEntry(v), VarEntry(v')) => (
-                          Some(v.typ),
-                          !Id.equal(v.id, v'.id),
+                    let given = List.nth_exn(ctx.entries, i);
+                    let right =
+                      switch (given) {
+                      | VarEntry(v) when chosen(i) =>
+                        Poly.equal(
+                          e,
+                          Ctx.VarEntry({
+                            ...v,
+                            typ: ty,
+                          }),
                         )
-                      | (ConstructorEntry(c), ConstructorEntry(c')) => (
-                          Some(c.typ),
-                          !Id.equal(c.id, c'.id),
+                      | ConstructorEntry(c) when chosen(i) =>
+                        Poly.equal(
+                          e,
+                          Ctx.ConstructorEntry({
+                            ...c,
+                            typ: ty,
+                          }),
                         )
-                      | (TVarEntry(v), TVarEntry(v')) => (
-                          switch (v.kind) {
-                          | Singleton(ty) => Some(ty)
-                          | Abstract => None
-                          },
-                          !Id.equal(v.id, v'.id),
+                      | TVarEntry({ kind: Singleton(_), _ } as v)
+                          when chosen(i) =>
+                        Poly.equal(
+                          e,
+                          Ctx.TVarEntry({
+                            ...v,
+                            kind: Singleton(ty),
+                          }),
                         )
-                      | (LivelitEntry(l), LivelitEntry(l')) => (
-                          None,
-                          !phys_equal(l, l'),
-                        )
-                      | (
-                          VarEntry(_) | ConstructorEntry(_) | TVarEntry(_) |
-                          LivelitEntry(_),
-                          _,
-                        ) => (
-                          None,
-                          true,
-                        )
+                      | VarEntry(_)
+                      | ConstructorEntry(_)
+                      | TVarEntry(_)
+                      | LivelitEntry(_) => phys_equal(e, given)
                       };
-                    if (unlike
-                        || Option.exists(typ, ~f=t =>
-                             chosen(i) && !phys_equal(t, ty)
-                           )) {
+                    if (!right) {
                       QCheck.Test.fail_reportf("retype: wrong entry %d", i);
                     };
                   },
