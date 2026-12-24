@@ -203,5 +203,98 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "dispatch_key collapses a selection adjacent to a focusable projector",
+      `Quick,
+      () => {
+        let is_textarea =
+          fun
+          | Some(Piece.Projector({ kind, _ })) =>
+            ProjectorCore.Kind.equal(kind, TextArea)
+          | Some(Tile(_) | Grout(_) | Secondary(_))
+          | None => false;
+        /* Selection immediately right of a TextArea projector: plain
+         * ArrowLeft must collapse the selection rather than handing off
+         * keyboard focus into the projector. */
+        let z_right =
+          Test_Editing.perform(
+            zipper("¦\"a\" + 1"),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Move(Local(Right, ByToken)),
+              Select(Resize(Local(Right, ByToken))),
+            ],
+          );
+        let (left_n, _) = Siblings.neighbors(z_right.relatives.siblings);
+        check(bool, "left neighbor is TextArea", true, is_textarea(left_n));
+        check(
+          bool,
+          "selection right of TextArea is non-empty",
+          true,
+          !Selection.is_empty(z_right.selection),
+        );
+        assert_collapses_selection(
+          "selection right of TextArea",
+          z_right,
+          "ArrowLeft",
+        );
+
+        /* Symmetrically, selection immediately left of a TextArea projector:
+         * plain ArrowRight must collapse the selection. */
+        let z_left =
+          Test_Editing.perform(
+            zipper("1 + ¦\"b\""),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Select(Resize(Local(Left, ByToken))),
+            ],
+          );
+        let (_, right_n) = Siblings.neighbors(z_left.relatives.siblings);
+        check(
+          bool,
+          "right neighbor is TextArea",
+          true,
+          is_textarea(right_n),
+        );
+        check(
+          bool,
+          "selection left of TextArea is non-empty",
+          true,
+          !Selection.is_empty(z_left.selection),
+        );
+        assert_collapses_selection(
+          "selection left of TextArea",
+          z_left,
+          "ArrowRight",
+        );
+
+        /* Bare caret adjacent to a TextArea still hands off focus. */
+        let bare_after_textarea =
+          Test_Editing.perform(
+            zipper("¦\"a\" + 1"),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Move(Local(Right, ByToken)),
+            ],
+          );
+        let hands_off =
+          switch (
+            CodeEditable.View.dispatch_key(
+              model_of(bare_after_textarea),
+              plain_key("ArrowLeft"),
+            )
+          ) {
+          | Action(Perform(Project(Focus(_, TextArea, Some(Right))))) =>
+            true
+          | Action(_)
+          | Escape(_)
+          | Copy
+          | Cut
+          | Paste
+          | Ignore => false
+          };
+        check(bool, "bare caret after TextArea hands off", true, hands_off);
+      },
+    ),
   ],
 );
