@@ -88,14 +88,15 @@ let view_of = (~inject_global, info: Info.t): H.t => {
       )
     | InfoExp({ cls, message, _ } as info) =>
       Web.CursorInspector.exp_view(~globals, cls, message, info)
-    | InfoPat(_)
+    | InfoPat({ cls, message, _ } as info) =>
+      Web.CursorInspector.pat_view(~globals, cls, message, info)
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) =>
-      fail("only the inspector's expression and type views are tested")
+      fail("this kind of info is not tested")
     },
   );
 };
@@ -220,6 +221,46 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
+/* The inspector's text for the one expression or pattern of [code] that
+   prints as [term]. */
+let shown_on = (code: string, term: string): string => {
+  let info =
+    find(infos(code), ~f=info =>
+      switch (info) {
+      | InfoExp(_)
+      | InfoPat(_) =>
+        String.equal(Haz3lcore.ErrorPrint.term_string_of(info), term)
+      | _ => false
+      }
+    );
+  inspect(info) |> List.map(~f=t => t.text) |> String.concat;
+};
+
+/* (code, the term at the cursor, the tokens the inspector shows). A `?` is
+   drawn as a hole, which is no token, so of `(?)` only its parentheses would
+   show here. */
+let unknown_entries = [
+  (
+    "let f : (Int, Int) -> Int = ? in fun x -> f(x, ?)",
+    "x, ?",
+    "(,)(Int,Int)",
+  ),
+  /* nested */
+  (
+    "let f : ((Int, Int), Int) -> Int = ? in fun x -> f((x, ?), ?)",
+    "(x, ?), ?",
+    "((,),)((Int,Int),Int)",
+  ),
+  /* a pattern, expected to be of a type written with `(?)` */
+  (
+    "let p : [((?), Int)] = ? in let [(a, b)] = p in 1",
+    "a, b",
+    "(,)(?,Int)",
+  ),
+  /* the user's own `(?)`, which the program keeps (below) */
+  ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
+];
+
 let tests = (
   "CursorInspector",
   [
@@ -257,6 +298,25 @@ let tests = (
               | _ => false,
           ),
         )
+      )
+    ),
+    test_case("an unknown entry that takes no label shows as `?`", `Quick, () =>
+      List.iter(unknown_entries, ~f=((code, term, shown)) =>
+        check(string, code, shown, shown_on(code, term))
+      )
+    ),
+    test_case("a `(?)` of the program's text stays as written", `Quick, () =>
+      check(
+        string,
+        "the annotated pattern",
+        "x:((?), Int)",
+        find(infos("let x : ((?), Int) = ? in x"), ~f=info =>
+          switch (info) {
+          | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
+          | _ => false
+          }
+        )
+        |> Haz3lcore.ErrorPrint.term_string_of,
       )
     ),
     test_case(

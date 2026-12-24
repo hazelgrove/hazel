@@ -425,6 +425,12 @@ let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
 
+/* A type statics worked out, ready to be shown to a reader. It tells an
+   entry that takes no label, `(?)`, from one that may still get one, `?`; no
+   reader can, so here both are `?`. Only for showing: read back, `((?), Int)`
+   would be `(?, Int)`. */
+let as_shown: t => t;
+
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */
 let pretty_print: t => string;

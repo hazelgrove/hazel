@@ -2561,6 +2561,15 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
 
 let pretty_print = (ty: t): string => print_written(written_apart(ty));
 
+let as_shown: t => t =
+  map_term(~f_typ=(continue, ty) => {
+    let ty = continue(ty);
+    switch (term_of(ty)) {
+    | Parens(inner) when Option.is_some(TupleEntry.type_unknown(inner)) => inner
+    | _ => ty
+    };
+  });
+
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
 /* Every id in a type: its nodes', labels' and `=` tiles', and the

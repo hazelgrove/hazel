@@ -188,6 +188,13 @@ let view_typ_name = (~globals, name: string): Node.t =>
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
+/* What follows the types of a message where they do not tell that a label is
+   at fault */
+let hidden_label_view = (~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
+  LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
+  |> Option.map(~f=message => text("; " ++ message))
+  |> Option.to_list;
+
 let core_mark_err_view =
     (
       ~globals,
@@ -248,7 +255,8 @@ let core_mark_err_view =
                ),
           ]
         }
-      );
+      )
+      @ hidden_label_view(~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -294,23 +302,26 @@ let core_mark_err_view =
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when Typ.is_syn_switch(ana) => [
+    | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+      let tys = Typ.of_source(tys);
+      [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
         ...List.intersperse(
-             {
-               let tys = Typ.of_source(tys);
-               List.map(~f=ty => view_type(~together=tys, ty), tys);
-             },
+             List.map(~f=ty => view_type(~together=tys, ty), tys),
              ~sep=text(","),
            ),
       ]
+      @ hidden_label_view(~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
       | Some(_) => [text("Type error")]
       | None =>
         switch (ana.term, syn.term) {
-        | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
+        | (Label(_), _) => [
+            text("Malformed Label: "),
+            view_any(Typ(Typ.as_shown(syn))),
+          ]
         /* Only a label has a message of its own. The general one shows the
            two types, whatever their forms. */
         | _ => expectation_view(~written_size=None, ~ana, ~syn)
@@ -638,11 +649,13 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       )
     ) {
     | Some(message) => [text(message)]
-    | None => [
+    | None =>
+      [
         view_type(~together=[syn, ana], syn),
         text("inconsistent with expected type"),
         view_type(~together=[syn, ana], ana),
       ]
+      @ hidden_label_view(~ctx, ~ana, [syn])
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */

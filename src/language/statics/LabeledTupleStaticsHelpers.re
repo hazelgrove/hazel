@@ -530,6 +530,89 @@ let shape_mismatch_message =
   };
 };
 
+/* The labels written anywhere in a type */
+let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
+  let names = ref([]);
+  let _ =
+    Typ.map_term(
+      ~f_typ=
+        (continue, ty) => {
+          switch (ty.term) {
+          | Prod(entries) =>
+            names :=
+              names^
+              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
+          | _ => ()
+          };
+          continue(ty);
+        },
+      ty,
+    );
+  List.stable_dedup(names^, ~compare=String.compare);
+};
+
+let hidden_label_message =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t)): option(string) => {
+  let all = Option.to_list(ana) @ tys;
+  let meet = tys =>
+    switch (tys) {
+    | [] => true
+    | [first, ...rest] =>
+      Option.is_some(Typ.meet_all(~empty=first, ctx, rest))
+    };
+  /* Normalized, so that an alias is read as what it stands for. */
+  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
+  if (meet(all) || !meet(List.map(all, ~f=shown))) {
+    None;
+  } else {
+    let labels = ty => labels_in(Typ.normalize(ctx, ty));
+    let diff = (xs, ys) =>
+      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
+    let named = (names: list(LabeledTuple.label)) =>
+      (List.length(names) == 1 ? "label " : "labels ")
+      ++ String.concat(
+           ~sep=", ",
+           List.map(names, ~f=Token.quote_label_when_necessary),
+         );
+    let in_any = tys =>
+      List.stable_dedup(
+        List.concat_map(tys, ~f=labels),
+        ~compare=String.compare,
+      );
+    let expected = Option.value_map(ana, ~default=[], ~f=labels);
+    let actual = in_any(tys);
+    let missing =
+      switch (ana) {
+      | Some(_) => diff(expected, actual)
+      /* No type is the expected one: a label that only some have */
+      | None =>
+        diff(
+          actual,
+          List.filter(actual, ~f=name =>
+            List.for_all(tys, ~f=ty =>
+              List.mem(labels(ty), name, ~equal=String.equal)
+            )
+          ),
+        )
+      };
+    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
+    Some(
+      switch (missing, unexpected) {
+      | ([_, ..._], _) => "missing " ++ named(missing)
+      | ([], [_, ..._]) =>
+        "unexpected "
+        ++ named(unexpected)
+        ++ (
+          List.is_empty(expected)
+            ? "; no labels were expected" : "; expecting " ++ named(expected)
+        )
+      /* The same labels, at different places */
+      | ([], []) => "missing " ++ named(in_any(all))
+      },
+    );
+  };
+};
+
 /* Whether the labels a tuple repeats say all there is to say about why it
    does not fit `ana`: ana is a tuple type of a size the tuple has, counting
    all of its entries, as many as are `written`, or only some or none of those

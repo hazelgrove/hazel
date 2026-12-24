@@ -61,6 +61,18 @@ module Print = {
 
 let prn = sprintf;
 
+/* The message, saying also that a label is at fault where the types it shows
+   do not tell */
+let with_hidden_label =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
+    : string =>
+  switch (
+    LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
+  ) {
+  | Some(label) => message ++ "; " ++ label
+  | None => message
+  };
+
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
@@ -80,7 +92,8 @@ let expectation_message =
       "Expecting type %s but got inconsistent type %s",
       Print.typ_among(shown, ana),
       Print.typ_among(shown, syn),
-    );
+    )
+    |> with_hidden_label(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
@@ -116,15 +129,14 @@ let core_mark_string =
     expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+    let tys = Typ.of_source(tys);
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      {
-        let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-        |> String.concat(~sep=", ");
-      },
+      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      |> String.concat(~sep=", "),
     )
+    |> with_hidden_label(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {

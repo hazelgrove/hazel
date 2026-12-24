@@ -67,6 +67,11 @@ let labels_missing_around:
   option((list(LabeledTuple.label), Typ.t));
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
+/* What to add to a message showing these types, `ana` the expected one if
+   any, when they do not fit only because of entries that take no label. Shown
+   (Typ.as_shown), such an entry reads as one that could take it. */
+let hidden_label_message:
+  (Ctx.t, ~ana: Typ.t=?, list(Typ.t)) => option(string);
 /* Whether the labels a tuple repeats, marked themselves, already say why it
    does not fit `ana`, given how many entries are `written` and how many of
    them are `distinct`, those its type has */
