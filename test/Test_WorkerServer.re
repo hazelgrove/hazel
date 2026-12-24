@@ -843,6 +843,72 @@ let with_fake_browser = (~on_create=?, f: fake_browser => unit): unit => {
   );
 };
 
+let test_restarts_counted_on_replacement_creation = () =>
+  test_case(
+    "EvalMetrics.restarts increments only when a replacement worker is created",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      let should_fail = ref(false);
+      Exn.protect(
+        ~finally=() => Web.EvalMetrics.sync(~enabled=false),
+        ~f=
+          () => {
+            Web.EvalMetrics.sync(~enabled=true);
+            with_fake_browser(
+              ~on_create=
+                _ =>
+                  if (should_fail^) {
+                    failwith("worker creation failed");
+                  },
+              env => {
+                /* Ensure a live worker exists before snapshotting restarts. */
+                ignore(Client.get_worker());
+                let base = Web.EvalMetrics.restarts^;
+                let w1 = List.hd_exn(env.workers^);
+                deliver_worker_data(w1.js, "truncated");
+                check(
+                  int,
+                  "retiring without creating a replacement does not count a restart",
+                  base,
+                  Web.EvalMetrics.restarts^,
+                );
+                should_fail := true;
+                switch (Client.get_worker()) {
+                | exception (Failure(_)) => ()
+                | _ =>
+                  /* JS worker object (not a variant): any return means the
+                   * expected creation failure did not happen. */
+                  fail("expected worker creation to fail")
+                };
+                check(
+                  int,
+                  "failed replacement creation does not count a restart",
+                  base,
+                  Web.EvalMetrics.restarts^,
+                );
+                should_fail := false;
+                ignore(Client.get_worker());
+                check(
+                  int,
+                  "successful replacement creation increments restarts once",
+                  base + 1,
+                  Web.EvalMetrics.restarts^,
+                );
+                ignore(Client.get_worker());
+                check(
+                  int,
+                  "reusing live worker does not increment restarts",
+                  base + 1,
+                  Web.EvalMetrics.restarts^,
+                );
+              },
+            );
+          },
+      );
+    },
+  );
+
 let test_request_uses_cold_deadline_when_creating_worker = () =>
   test_case(
     "request uses cold-start Ack deadline when creating a replacement worker",
@@ -1632,6 +1698,7 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_restarts_counted_on_replacement_creation(),
       test_request_uses_cold_deadline_when_creating_worker(),
       test_worker_onerror_retries_before_failing(),
       test_worker_decode_failures(),

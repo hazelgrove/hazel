@@ -153,6 +153,10 @@ let worker_ref:
   ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
   ref(None);
 
+/* Set when a worker has been retired so the next successful creation counts
+ * as a restart rather than counting before a replacement exists. */
+let worker_retired = ref(false);
+
 let retire_worker = () =>
   switch (worker_ref.contents) {
   | None => ()
@@ -161,7 +165,7 @@ let retire_worker = () =>
     worker_ref.contents = None;
     retired_coverage := worker_coverage();
     live_coverage := None;
-    EvalMetrics.incr_restarts();
+    worker_retired := true;
   };
 
 /* Without a decoded request_id the channel is unusable. Stop its timers and
@@ -258,11 +262,15 @@ and get_worker = () =>
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
+    if (worker_retired^) {
+      worker_retired := false;
+      EvalMetrics.incr_restarts();
+    };
     w;
   }
 and restart_worker = (): unit => {
   retire_worker();
-  worker_ref.contents = Some(init_worker());
+  ignore(get_worker());
 }
 and start_ack_timeout = (~cold_start, latest) => {
   clear_timer(ack_timeout_id);
