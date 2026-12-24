@@ -906,6 +906,90 @@ let walks = [
       );
     },
   ),
+  /* Types nested inside Sig, ProofOf, or MultiHole must be cut too, while a
+     DAG whose leaves are Sig is cut on the outside before desugar_sig runs. */
+  test_case(
+    "cut_to_show cuts shared DAG types inside Sig and ProofOf",
+    `Quick,
+    () => {
+      let deep = doubled(25, int_ty());
+      let sig_with_deep =
+        t(
+          Sig([
+            Sig.fresh(SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep)))),
+          ]),
+        );
+      let cut_settings = {
+        ...inline,
+        cut_types: true,
+        show_ascriptions: true,
+      };
+      let pp = Typ.pretty_print(sig_with_deep);
+      check(bool, "Typ.pretty_print Sig is cut", true, is_cut(pp));
+      check(
+        bool,
+        "Typ.pretty_print Sig short",
+        true,
+        String.length(pp) < 3000,
+      );
+      let seg =
+        text(TypToSegment.typ_to_segment(~settings=inline, sig_with_deep));
+      check(bool, "TypToSegment Sig is cut", true, is_cut(seg));
+      check(bool, "TypToSegment Sig short", true, String.length(seg) < 3000);
+      let (shown_seg, _) =
+        TypToSegment.typ_to_segment_shown(
+          ~settings=inline,
+          ~show=Typ.show_vars_in([sig_with_deep]),
+          sig_with_deep,
+        );
+      let shown_s = text(shown_seg);
+      check(bool, "TypToSegment shown Sig is cut", true, is_cut(shown_s));
+      let any_s =
+        text(
+          ExpToSegment.any_to_segment(
+            ~settings=cut_settings,
+            Typ(sig_with_deep),
+          ),
+        );
+      check(bool, "ExpToSegment any Sig is cut", true, is_cut(any_s));
+      let proof_exp =
+        Exp.fresh(
+          Asc(
+            Exp.fresh(EmptyHole),
+            t(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), deep)))),
+          ),
+        );
+      let proof_s =
+        text(ExpToSegment.exp_to_segment(~settings=cut_settings, proof_exp));
+      check(bool, "ExpToSegment ProofOf is cut", true, is_cut(proof_s));
+      check(
+        bool,
+        "ExpToSegment ProofOf short",
+        true,
+        String.length(proof_s) < 3000,
+      );
+      let deep_of_sig =
+        doubled(
+          25,
+          t(
+            Sig([
+              Sig.fresh(
+                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+              ),
+            ]),
+          ),
+        );
+      let deep_sig_s =
+        text(TypToSegment.typ_to_segment(~settings=inline, deep_of_sig));
+      check(bool, "DAG of Sig is cut", true, is_cut(deep_sig_s));
+      check(
+        bool,
+        "DAG of Sig short",
+        true,
+        String.length(deep_sig_s) < 3000,
+      );
+    },
+  ),
 ];
 
 /* What is copied can go into a program, where a `…` for a type is a type variable
