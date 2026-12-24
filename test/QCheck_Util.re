@@ -17,27 +17,58 @@ let show_core_exp = exp =>
      )
   |> Printer.of_segment(~holes="?", _);
 
+/* Types with each `proof_of` erased to `?`, for properties that compare
+   types. A theorem's binder has a `proof_of` type quoting its proposition,
+   which elaboration and stepping both rewrite, and a join of a `proof_of`
+   with `?` can come out as either, so any generated theorem can make two
+   types differ only there.
+   TODO: drop once proofs are separate from expressions (#2753). */
+let erase_proof_props = (ty: Typ.t): Typ.t =>
+  Typ.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        switch (t.term) {
+        | ProofOf(_) => {
+            ...t,
+            term: Unknown(Internal),
+          }
+        /* Every other type is kept, with the erasure done inside it: also
+           right for a type former added later. */
+        | _ => continue(t)
+        },
+    ty,
+  );
+
+let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
+  Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
+
+/* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
+   and printed as editable syntax. */
+let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
+  map(
+    ~rev=
+      (core_exp: Exp.t) =>
+        core_exp
+        |> Grammar.map_exp_annotation(_ => false)
+        |> Conversion.Exp.of_core,
+    (menhir_exp: AST.exp) =>
+      Conversion.Exp.of_menhir_ast(menhir_exp)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
+    menhir_arb,
+  )
+  |> set_print(show_core_exp);
+
 /**
  * An arbitrary generator for expressions of type `Exp.t`.
  * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
  * for property-based testing.
  */
-let arb_exp = (~minimal_idents: bool, size: int) => {
-  let arb_exp =
-    map(
-      ~rev=
-        (core_exp: Exp.t) => {
-          core_exp
-          |> Grammar.map_exp_annotation(_ => false)
-          |> Conversion.Exp.of_core
-        },
-      (menhir_exp: AST.exp) =>
-        Conversion.Exp.of_menhir_ast(menhir_exp)
-        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh()),
-      AST.arb_exp(~minimal_idents, size),
-    );
-  set_print(show_core_exp, arb_exp);
-};
+let arb_exp = (~minimal_idents: bool, size: int) =>
+  core_exps(AST.arb_exp(~minimal_idents, size));
+
+/* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
+ * size. */
+let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
 
 /**
  * Render a type as editable syntax, for QCheck counterexamples and Alcotest
@@ -53,19 +84,22 @@ let show_core_typ = typ =>
      )
   |> Printer.of_segment(~holes="?", _);
 
-let arb_typ = (~minimal_idents: bool, size: int) => {
-  let arb_typ =
-    map(
-      ~rev=
-        (core_exp: Typ.t) => {
-          core_exp
-          |> Grammar.map_typ_annotation(_ => false)
-          |> Conversion.Typ.of_core
-        },
-      (menhir_typ: AST.typ) =>
-        Conversion.Typ.of_menhir_ast(menhir_typ)
-        |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh()),
-      AST.arb_typ(~minimal_idents, size),
-    );
-  set_print(show_core_typ, arb_typ);
-};
+/* Core types from Menhir ones, like core_exps. */
+let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
+  map(
+    ~rev=
+      (core_typ: Typ.t) =>
+        core_typ
+        |> Grammar.map_typ_annotation(_ => false)
+        |> Conversion.Typ.of_core,
+    (menhir_typ: AST.typ) =>
+      Conversion.Typ.of_menhir_ast(menhir_typ)
+      |> Grammar.map_typ_annotation(_ => IdTagged.IdTag.fresh()),
+    menhir_arb,
+  )
+  |> set_print(show_core_typ);
+
+let arb_typ = (~minimal_idents: bool, size: int) =>
+  core_typs(AST.arb_typ(~minimal_idents, size));
+
+let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));

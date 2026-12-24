@@ -470,7 +470,7 @@ let reuse_effects = () => {
       RecordTest({
         exp: rhs,
         status: TestStatus.Pass,
-        hint: "",
+        hint: None,
       }),
     ],
   );
@@ -511,7 +511,7 @@ let reuse_effects = () => {
             RecordTest({
               exp: rhs,
               status: Fail,
-              hint: "",
+              hint: None,
             }),
           ],
         ),

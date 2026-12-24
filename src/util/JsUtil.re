@@ -24,6 +24,16 @@ let get_elem_by_selector = selector => {
   );
 };
 
+/* Projectors take their DOM ids from the syntax, and Exercises draw the same
+ * syntax in two cells. So the id of one is looked up in the selected cell,
+ * which is the one the user works in. Not for use before the render that
+ * follows a click, which may select another cell: see FocusEffect.schedule. */
+let get_elem_in_selected_cell = (id: string): option(Js.t(Dom_html.element)) =>
+  Dom_html.document##querySelector(
+    Js.string(Printf.sprintf(".code-editor.selected [id='%s']", id)),
+  )
+  |> Js.Opt.to_option;
+
 let get_child_with_class = (element: Js.t(Dom_html.element), className) => {
   let rec loop = (sibling: option(Js.t(Dom_html.element))) =>
     switch (sibling) {
@@ -314,6 +324,15 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
 
+/* The computed `overflow-x` / `overflow-y` of el. */
+let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
+  Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
+  |> Js.to_string;
+
+/* The nearest ancestor that overflows vertically and that the user can
+ * scroll that way. Overflow alone isn't enough: an `overflow: visible` or
+ * `clip` element reports the scrollHeight of what spills out of it, and
+ * nobody scrolls an `overflow-y: hidden` one (a cell's code box). */
 let rec find_scroll_container_node =
         (node: Js.t(Dom.node)): option(Js.t(Dom_html.element)) =>
   switch (Js.Opt.to_option(node##.parentNode)) {
@@ -323,7 +342,15 @@ let rec find_scroll_container_node =
     | Some(parent_element) =>
       let scroll_height = parent_element##.scrollHeight;
       let client_height = parent_element##.clientHeight;
-      if (scroll_height - client_height > 1) {
+      if (scroll_height
+          - client_height > 1
+          && (
+            switch (computed_overflow(parent_element, "Y")) {
+            | "auto"
+            | "scroll" => true
+            | _ => false
+            }
+          )) {
         Some(parent_element);
       } else {
         find_scroll_container_node(parent_node);
@@ -398,6 +425,75 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     container##.scrollTop := Js.float(target);
   };
 
+/* A cell's code scrolls sideways in a box of its own (CellEditor.View),
+ * with any line numbers stuck to the box's left edge. */
+module CodeScroll = {
+  let class_name = "code-scroll";
+
+  let containing =
+      (el: Js.t(Dom_html.element)): option(Js.t(Dom_html.element)) =>
+    find_ancestor_with_class(el, class_name);
+
+  /* The viewport x-range in which the scroller shows code: its box, less
+   * the line numbers. */
+  let visible_x = (scroller: Js.t(Dom_html.element)): (float, float) => {
+    let rect = scroller##getBoundingClientRect;
+    let line_numbers =
+      scroller##querySelector(
+        Js.string(":scope > .code-editor > .line-numbers"),
+      )
+      |> Js.Opt.to_option;
+    let left =
+      switch (line_numbers) {
+      | Some(line_numbers) =>
+        Js.to_float(line_numbers##getBoundingClientRect##.right)
+      | None => Js.to_float(rect##.left)
+      };
+    (left, Js.to_float(rect##.right));
+  };
+
+  /* Float arithmetic, as scrollLeft is sub-pixel: see
+   * setup_focus_bar_scroll_compensation. */
+  let scroll_by = (scroller: Js.t(Dom_html.element), delta: float): unit =>
+    if (Float.(delta != 0.)) {
+      let current: float = Js.Unsafe.get(scroller, Js.string("scrollLeft"));
+      Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
+    };
+
+  let reveal_delta =
+      (~left: float, ~right: float, ~el_left: float, ~el_right: float): float => {
+    let margin = (right -. left) *. 0.10;
+    let left_gap = el_left -. (left +. margin);
+    let right_gap = el_right -. (right -. margin);
+    if (Float.(left_gap < 0.)) {
+      left_gap;
+    } else if (Float.(right_gap > 0.)) {
+      right_gap;
+    } else {
+      0.;
+    };
+  };
+
+  /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
+   * for an element outside a code scroller. */
+  let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
+    switch (containing(el)) {
+    | None => ()
+    | Some(scroller) =>
+      let (left, right) = visible_x(scroller);
+      let el_rect = el##getBoundingClientRect;
+      scroll_by(
+        scroller,
+        reveal_delta(
+          ~left,
+          ~right,
+          ~el_left=Js.to_float(el_rect##.left),
+          ~el_right=Js.to_float(el_rect##.right),
+        ),
+      );
+    };
+};
+
 /* Scroll vertically so that el_rect is visible within the container,
  * with a 10% margin. Only adjusts scrollTop, never scrollLeft. */
 let scroll_vertically_into_view =
@@ -437,9 +533,10 @@ let scroll_vertically_into_view_ancestors =
   go(element_to_node(el));
 };
 
-/* Whether any of the caret shows in its scroll container, or in the
- * viewport if it has none. Read before a re-render, this is what the user
- * sees now, not what the coming layout will show. */
+/* Whether any of the caret shows in its scroll container (the viewport, if
+ * it has none) and, sideways, in its code scroller. Read before a
+ * re-render, this is what the user sees now, not what the coming layout
+ * will show. */
 let caret_in_view = (): bool =>
   switch (get_elem_by_id_opt("caret")) {
   | None => false
@@ -452,14 +549,26 @@ let caret_in_view = (): bool =>
         (Js.to_float(c##.top), Js.to_float(c##.bottom));
       | None => (0., Float.of_int(Dom_html.window##.innerHeight))
       };
+    let in_code_scroll =
+      switch (CodeScroll.containing(caret)) {
+      | Some(scroller) =>
+        let (left, right) = CodeScroll.visible_x(scroller);
+        Float.(
+          Js.to_float(rect##.right) > left
+          && Js.to_float(rect##.left) < right
+        );
+      | None => true
+      };
     Float.(
       Js.to_float(rect##.bottom) > top && Js.to_float(rect##.top) < bottom
-    );
+    )
+    && in_code_scroll;
   };
 
 let scroll_cursor_into_view_if_needed = () =>
   try({
     let caret_elem = get_elem_by_id("caret");
+    CodeScroll.scroll_into_view(caret_elem);
     switch (find_scroll_container(caret_elem)) {
     | Some(container) => scroll_vertically_into_view(container, caret_elem)
     | None =>
@@ -557,20 +666,22 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
-/* Publish #main's content width as `--main-scroll-width` (read by the cell
- * width rule). Two passes: reset the var first so the cell's own prior width
- * doesn't inflate the measurement, force layout, then read scrollWidth. */
-let update_main_scroll_width = () =>
+/* Scroll #main by dy to cancel a layout shift. scrollTop lands on whole px
+ * and x.5 rounds up, so the remainder carries into the next call; dropping
+ * it left code a pixel low under the focus bar and crept the page across
+ * drawer round trips. */
+let main_scroll_carry = ref(0.);
+let scroll_main_by = (dy: float): unit =>
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string("main")),
     main => {
-      set_css_custom_property("--main-scroll-width", "max-content");
-      let _: int = Js.Unsafe.get(main, "offsetWidth");
-      let sw: int = Js.Unsafe.get(main, "scrollWidth");
-      set_css_custom_property(
-        "--main-scroll-width",
-        string_of_int(sw) ++ "px",
-      );
+      let st: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      let target = st +. dy +. main_scroll_carry^;
+      Js.Unsafe.set(main, Js.string("scrollTop"), target);
+      let landed: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      /* rounding only; a clamp at either scroll end isn't carried */
+      main_scroll_carry :=
+        Float.(abs(target -. landed) < 1.) ? target -. landed : 0.;
     },
   );
 
@@ -612,7 +723,7 @@ let setup_focus_bar_scroll_compensation = () =>
           let scroll_top: float =
             Js.Unsafe.get(main, Js.string("scrollTop"));
           if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
-            Js.Unsafe.set(main, Js.string("scrollTop"), scroll_top +. delta);
+            scroll_main_by(delta);
           };
         });
       let observer =
@@ -620,7 +731,20 @@ let setup_focus_bar_scroll_compensation = () =>
           Js.Unsafe.global##._ResizeObserver,
           [|Js.Unsafe.inject(callback)|],
         );
-      Js.Unsafe.meth_call(observer, "observe", [|Js.Unsafe.inject(bar)|]);
+      /* border-box: the bar's border appears before its height starts to
+         animate, and get_height measures the border box */
+      Js.Unsafe.meth_call(
+        observer,
+        "observe",
+        [|
+          Js.Unsafe.inject(bar),
+          Js.Unsafe.inject(
+            Js.Unsafe.obj([|
+              ("box", Js.Unsafe.inject(Js.string("border-box"))),
+            |]),
+          ),
+        |],
+      );
     | _ => ()
     };
   };
@@ -778,13 +902,17 @@ module QueryParams = {
     };
   };
 
-  let set_param = (name: string, value: string) => {
+  let set_param = (name: string, value: option(string)) => {
     Url.Current.get()
     |> Option.iter(~f=url => {
-         let args =
+         let others =
            get_arguments(url)
-           |> List.filter(~f=((k, _)) => !String.equal(k, name))
-           |> List.cons((name, value));
+           |> List.filter(~f=((k, _)) => !String.equal(k, name));
+         let args =
+           switch (value) {
+           | Some(value) => [(name, value), ...others]
+           | None => others
+           };
 
          let new_url = set_arguments(url, args);
          let href = Url.string_of_url(new_url);
@@ -811,9 +939,9 @@ let from_probe = (evt: Js.t(#Dom_html.event)): bool =>
       ),
   );
 
-/* Navigate between probe elements in document order.
-   Finds all .live-offside[tabindex] elements, sorts by visual position,
-   and focuses the next/previous one relative to current_id.
+/* Navigate between the probe elements of a cell in document order.
+   Finds the .live-offside[tabindex] elements in the focused one's editor,
+   sorts them by visual position, and focuses the next/previous one.
    When ~skip_unaligned is true, skips probes whose data-cursor-aligned
    attribute is not "true" (i.e. probes with no samples related to
    the current cursor).
@@ -822,15 +950,20 @@ let from_probe = (evt: Js.t(#Dom_html.event)): bool =>
 let navigate_probes =
     (
       ~skip_unaligned: bool=false,
-      current_id: string,
       direction: [
         | `Up
         | `Down
       ],
     )
     : option(Id.t) => {
-  let elements =
-    Dom_html.document##querySelectorAll(Js.string(probe_selector));
+  open OptUtil.Syntax;
+  let closest = (el: Js.t(Dom_html.element), selector: string) =>
+    Js.Opt.to_option(el##closest(Js.string(selector)));
+  let* current =
+    Js.Opt.to_option(Dom_html.document##.activeElement)
+    |> Option.bind(~f=closest(_, probe_selector));
+  let* editor = closest(current, ".code-editor");
+  let elements = editor##querySelectorAll(Js.string(probe_selector));
   let len = elements##.length;
   /* Collect elements with their bounding rects */
   let items = ref([]);
@@ -861,12 +994,10 @@ let navigate_probes =
   let current_idx = ref(-1);
   List.iteri(
     ~f=
-      (i, (el, _, _)) => {
-        let id: string = Js.to_string(el##.id);
-        if (String.equal(id, current_id)) {
+      (i, (el, _, _)) =>
+        if (phys_equal(el, Js.Unsafe.coerce(current))) {
           current_idx := i;
-        };
-      },
+        },
     sorted,
   );
   /* Find target, optionally skipping unaligned probes */
