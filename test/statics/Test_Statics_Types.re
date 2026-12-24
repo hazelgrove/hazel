@@ -61,7 +61,7 @@ module NegationChains = {
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Int)),
-        parse_exp(src),
+        AtOnce.exp(src),
       );
     let kinds = ref([]);
     let _ =
