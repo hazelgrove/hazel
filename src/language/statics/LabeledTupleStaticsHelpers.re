@@ -694,11 +694,13 @@ let ascribe_partial_application =
   | None => d
   | Some(takes) =>
     let own =
-      IdTagged.derived(
-        ~salt="partial-application-type",
-        Exp.rep_id(d),
-        Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
-      );
+      asks_for_labels(ctx, takes)
+        ? IdTagged.derived(
+            ~salt="partial-application-type",
+            Exp.rep_id(d),
+            Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
+          )
+        : d;
     StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
   };
 };

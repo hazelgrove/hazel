@@ -198,6 +198,7 @@ test ^^probe(new_frunk(6)) == 330 end;
 # STATICS PROBES: These show inferred type information. #
 # Double clicking toggles between analytic type, synthetic type, #
 # and dynamic type. For dynamic type the dynamic component is shown in green. #
+# The first one below is a type error on purpose: a Bool is expected, and 1 is an Int. #
 
 let a: Bool = ^^statics(1) in
 let b: Bool = ^^statics(true) in 

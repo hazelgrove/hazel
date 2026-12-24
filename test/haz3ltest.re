@@ -20,6 +20,7 @@ let suites =
       Test_ResetExercise.tests,
       Test_ExerciseFocus.tests,
       Test_FastParseCorpus.tests,
+      Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_MultilineComments.tests,
       Test_LineNumbers.tests,

@@ -54,6 +54,30 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
+/* Whether `e`, of the elaborated program, is what a term of the user's program
+   runs as: it has that term's id, or it is the cast that statics put around
+   the term, as it does around a partial application. The cast has an id of its
+   own; without an entry there, what is bound to it would count as new in each
+   run. */
+let is_elaboration = (info_map: StaticsBase.Map.t, e: Exp.t): bool => {
+  let id = Exp.rep_id(e);
+  let rec is_cast_of_term = (d: Exp.t): bool =>
+    (
+      switch (StaticsBase.Map.lookup_exp(Exp.rep_id(d), info_map)) {
+      | Some({ elab_term, _ }) => Id.equal(Exp.rep_id(elab_term), id)
+      | None => false
+      }
+    )
+    || is_cast(d)
+  and is_cast = (d: Exp.t): bool =>
+    /* Casts are the only terms this looks through. */
+    switch (Exp.term_of(d)) {
+    | Asc(d, _) => is_cast_of_term(d)
+    | _ => false
+    };
+  Option.is_some(StaticsBase.Map.lookup_exp(id, info_map)) || is_cast(e);
+};
+
 /* The probe targets inside each expression of `program`, by its id, from the
    ids that `program` has. Not from the statics of what the user wrote, which
    also has what elaboration leaves out. Terms are compared without their ids,
@@ -114,7 +138,7 @@ let of_info_map =
     program,
     ~f=(program_term, names) => {
       let id = Exp.rep_id(program_term);
-      if (Option.is_some(StaticsBase.Map.lookup_exp(id, info_map))) {
+      if (is_elaboration(info_map, program_term)) {
         let data =
           switch (Id.Map.find(terms^, id)) {
           | None => Some((program_term, names))
