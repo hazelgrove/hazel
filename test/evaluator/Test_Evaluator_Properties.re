@@ -158,20 +158,25 @@ let testable_ignoring_ascriptions =
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. */
-let with_casts_run = (result: Evaluator.limited_result) =>
+   that the other has already run. One that goes into the body of a let, a rule
+   or a sequence is left there, so what a cast gave is gone through again. */
+let with_casts_run = (result: Evaluator.limited_result) => {
+  let rec run = d =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, d) => {
+          let d = continue(d);
+          let d' = Ascriptions.transition_multiple(d);
+          phys_equal(d', d) ? d : run(d');
+        },
+      d,
+    );
   switch (result) {
   | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((
-      Exp.map_term(
-        ~f_exp=
-          (continue, d) => Ascriptions.transition_multiple(continue(d)),
-        d,
-      ),
-      state,
-    ))
+    Evaluator.LimitedCompleted((run(d), state))
   | StepLimitExceeded => StepLimitExceeded
   };
+};
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -391,6 +396,27 @@ let pattern_equivalence_ill_kinded_test =
         ~require_comparison=true,
         parse_exp("? :: (fix (x=()) -> ())"),
         Test_Statics_Prelude.parse_typ(typ),
+      )
+    )
+  );
+
+/* The ascription leaves two casts in the branch, which is never decided, and the
+   let one, which went into the body before it. A `typfun` that does not name its
+   binders shows whether they were run: it has those of the type from then on. */
+let pattern_equivalence_undecided_test =
+  test_case(
+    "Pattern equivalence with casts under a let that is never run", `Quick, () =>
+    List.iter(
+      [
+        "let _ = ? in typfun ? -> ?",
+        "?; typfun ? -> ?",
+        "case ? | _ => typfun ? -> ? end",
+      ],
+      ~f=body =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("if [] then " ++ body ++ " else []"),
+        Test_Statics_Prelude.parse_typ("poly (?, ?) -> ()"),
       )
     )
   );
@@ -1149,6 +1175,7 @@ let tests = (
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
+    pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),

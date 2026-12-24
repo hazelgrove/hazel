@@ -612,21 +612,19 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Every way to fill the label holes of a program. A fill that repeats a label
-   leaves a mark, so what is said of it is nothing. */
-let filling = (src: string): verdict => {
+/* Every way to fill the label holes of a program, or, if they are [~one_hole], to
+   fill that. A fill that repeats a label leaves a mark, so what is said of it is
+   nothing. */
+let filling = (~one_hole=false, src: string): verdict => {
+  let fill =
+    one_hole
+      ? String.substr_replace_all : String.substr_replace_first(~pos=0);
   let rec fills = src =>
     switch (String.substr_index(src, ~pattern="?=")) {
     | None => [src]
     | Some(_) =>
       List.concat_map(["a", "b", "c", "_"], ~f=label =>
-        fills(
-          String.substr_replace_first(
-            src,
-            ~pattern="?=",
-            ~with_=label ++ "=",
-          ),
-        )
+        fills(fill(src, ~pattern="?=", ~with_=label ++ "="))
       )
     };
   let verdicts =
@@ -2162,27 +2160,33 @@ let program_with_hole: Gen.t(string) = {
 
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
-   labels is a hole, or both types have the same hole, by a name for it, and may
-   differ in the entry beside it: in how it says that it has no label, or in what
-   is known of it. Most of the values do not have the label, so that only their
-   types say it. */
-let sums_with_hole: Gen.t(string) = {
+   labels is a hole, or both types have one at the same place, which is one hole,
+   and may differ in the entry beside it: in how it says that it has no label, or
+   in what is known of it. Most of the values do not have the label, so that only
+   their types say it. With whether the holes are one. */
+let sums_with_hole: Gen.t((bool, string)) = {
   let* name = pick(["a=", "b="]);
   let one_entry =
     pick([
-      ("a=", "(?=Int)", "(" ++ name ++ "Int)", "1"),
-      ("a=", "(" ++ name ++ "Int)", "(?=Int)", "1"),
-      ("?=", "H", "H", "1"),
+      (false, "(?=Int)", "(" ++ name ++ "Int)", "1", "(a=1)"),
+      (false, "(" ++ name ++ "Int)", "(?=Int)", "1", "(a=1)"),
+      (true, "(?=Int)", "(?=Int)", "1", "(a=1)"),
     ]);
   let beside_a_hole = {
     let entry = pick(["Int", "_=Int", "?", "(?)", "_=?", name ++ "Int"]);
     let* e = entry;
     let* e' = entry;
     let* last = pick(["Bool", "?"]);
-    let with_entry = e => Printf.sprintf("(H ... (%s, %s))", e, last);
-    Gen.return(("?=", with_entry(e), with_entry(e'), "(1, 2, true)"));
+    let with_entry = e => Printf.sprintf("(?=Int, %s, %s)", e, last);
+    Gen.return((
+      true,
+      with_entry(e),
+      with_entry(e'),
+      "(1, 2, true)",
+      "(a=1, 2, true)",
+    ));
   };
-  let* (hole, from, to_, payload) =
+  let* (one_hole, from, to_, payload, labeled) =
     Gen.oneof_weighted([(1, one_entry), (1, beside_a_hole)]);
   let s = "S(" ++ payload ++ ")";
   let sum = {
@@ -2238,23 +2242,17 @@ let sums_with_hole: Gen.t(string) = {
   let constructor =
     pick([
       Printf.sprintf(
-        "let f : %s -> O(%s) = S in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w((a=1))",
+        "let f : %s -> O(%s) = S in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w(%s)",
         from,
         from,
         to_,
         to_,
+        labeled,
       ),
       "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
     ]);
   let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
-  Gen.return(
-    Printf.sprintf(
-      "%stype H = (%sInt) in type B(t) = + B(a=t) in %s",
-      sums,
-      hole,
-      use,
-    ),
-  );
+  Gen.return((one_hole, sums ++ "type B(t) = + B(a=t) in " ++ use));
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -2693,15 +2691,17 @@ let tests = (
       ~enough=8,
       ~print=Fn.id,
       program_with_hole,
-      filling,
+      src =>
+      filling(src)
     ),
     law(
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
-      ~print=Fn.id,
+      ~print=snd,
       sums_with_hole,
-      filling,
+      ((one_hole, src)) =>
+      filling(~one_hole, src)
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
