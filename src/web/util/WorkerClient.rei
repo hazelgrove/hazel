@@ -31,14 +31,6 @@ let worker_ref:
       ),
     ),
   );
-let setup_worker_message_handler:
-  WorkerServer.Js.t(
-    Js_of_ocaml.Worker.worker(
-      WorkerServer.Active.request,
-      WorkerServer.Active.response,
-    ),
-  ) =>
-  unit;
 let create_worker:
   ref(
     string =>
