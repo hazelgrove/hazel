@@ -41,7 +41,12 @@ let render: (t, DHExp.t) => Node.t;
    whole value is not of type HTML. */
 let read: (t, DHExp.t) => option(Node.t);
 
-/* For the box around what a livelit or projector draws: keys typed into
-   its controls stay out of the editor, except a shortcut (Ctrl or Cmd
-   held) aimed anywhere but a text field. */
+/* Whether a key typed in the box around what a livelit or projector
+   draws reaches the editor: only a shortcut (Ctrl or Cmd held) aimed
+   anywhere but a text field (a textarea, a text input, a contenteditable
+   element) does. A slider is no text field, so Ctrl+Z after a drag undoes
+   it. */
+let reaches_editor: (~shortcut: bool, ~in_text_field: bool) => bool;
+
+/* For that box: stops every key that reaches_editor keeps out. */
 let keep_keys: Attr.t;
