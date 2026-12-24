@@ -494,15 +494,24 @@ and uexp_to_info_map =
       }
     );
   /* What these types say together. Where they disagree, nothing: that is an
-     error, or a cast. */
-  let said_by = (~is_all, tys: list(Typ.t)): option(beside) => {
+     error, or a cast. The parts then still have to look at what is beside them.
+     What stands around all of these is left out where it disagrees with them:
+     in `[[x, S(1)], [true]]`, x says the type of S, and true does not. */
+  let said_by =
+      (~is_all, ~around: option(beside)=None, tys: list(Typ.t))
+      : option(beside) => {
     let unknown = Unknown(Internal) |> Typ.temp;
+    let together = Typ.meet_all(~empty=unknown, ctx, tys);
     let says =
-      Typ.meet_all(~empty=unknown, ctx, tys)
-      |> Option.value(~default=unknown);
+      switch (together, around) {
+      | (Some(ty), Some({ says, _ })) =>
+        Typ.meet(ctx, says, ty) |> Option.value(~default=ty)
+      | (Some(ty), None) => ty
+      | (None, _) => unknown
+      };
     Some({
       says: Typ.synswitch_to_internal(says),
-      is_all,
+      is_all: is_all && Option.is_some(together),
     });
   };
   /* Expressions of one type, each in its ctx, where ana is expected of all: the
@@ -557,8 +566,6 @@ and uexp_to_info_map =
             )
           }
         );
-      let said_beside =
-        List.map(Option.to_list(beside), ~f=({ says, _ }) => says);
       let said_by_settled =
         List.filter_map(settled, ~f=Either.First.to_option)
         |> List.map(~f=((info: Info.exp, _)) => info.elab_syn_ty);
@@ -581,7 +588,8 @@ and uexp_to_info_map =
         lazy(
           said_by(
             ~is_all=!is_only_open,
-            said_beside @ said_by_settled @ said_by_open,
+            ~around=beside,
+            said_by_settled @ said_by_open,
           )
         );
       let (m, results) =
@@ -1034,8 +1042,8 @@ and uexp_to_info_map =
         let (tl, _, _) = Lazy.force(tail_first);
         said_by(
           ~is_all,
-          List.map(Option.to_list(elem_beside), ~f=({ says, _ }) => says)
-          @ [MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty), ...tys],
+          ~around=elem_beside,
+          [MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty), ...tys],
         );
       };
       let head_beside =

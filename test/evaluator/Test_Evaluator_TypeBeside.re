@@ -127,6 +127,27 @@ let tests = (
       ],
     ),
     gives(
+      "What stands farther out, of another type, does not hide what is beside",
+      [
+        (
+          "let l : [?] = [[x, S((1, true))], [1]] in l",
+          "[" ++ two ++ ", [1]]",
+        ),
+        (
+          "let l : [?] = [[x, S((1, true))], [1], [N]] in l",
+          "[" ++ two ++ ", [1], [N]]",
+        ),
+        (
+          "let l : [?] = [1, (if false then x else S((1, true)))] in l",
+          "[1, " ++ labeled ++ "]",
+        ),
+        (
+          "let l : [?] = [[S((1, true)) :: x :: []], [[1]]] in l",
+          "[[" ++ two ++ "], [[1]]]",
+        ),
+      ],
+    ),
+    gives(
       "Arguments of functions and of partial applications",
       [
         (
