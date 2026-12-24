@@ -1500,7 +1500,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (projector_err) {
     | Some((_, err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ =>
+    | Some(_)
+    | None =>
       bar_view([
         inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
       ])

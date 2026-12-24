@@ -546,7 +546,8 @@ let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
     /* Term bounded by a single tile (parens, brackets, etc.);
      * shard_range can't handle same-tile extremes after reassembly */
     tile(lid, z)
-  | _ =>
+  | Some(_)
+  | None =>
     let* (l, r) = TermData.extremes_shards(id, term_data);
     shard_range(l, r, z);
   };
@@ -570,7 +571,10 @@ let term_of_piece =
     tile(Piece.id(p), z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
-  | _ =>
+  | Tile(_)
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) =>
     let* id = term_id_of(p, relation, z);
     term_by_extremes(id, term_data, z);
   };
@@ -666,7 +670,7 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
     | (Some(l), Some(r))
         when !Piece.is_secondary(l) && !Piece.is_secondary(r) =>
       Some(side)
-    | _ => Indicated.direction(z)
+    | (Some(_) | None, Some(_) | None) => Indicated.direction(z)
     };
   switch (Indicated.for_index(z), side) {
   | (Some({ piece: Secondary(_), _ }), _) =>

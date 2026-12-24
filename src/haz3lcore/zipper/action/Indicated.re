@@ -247,9 +247,27 @@ let presented_ci =
         when
           !List.is_empty(marks)
           || Option.is_none(Language.Label.name(label)) => label_ci
-    | _ => ci
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => ci
     }
-  | ci => ci
+  | (
+      Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      ) |
+      None
+    ) as ci => ci
   };
 
 /* The ci of the value of the entry whose label is indicated */

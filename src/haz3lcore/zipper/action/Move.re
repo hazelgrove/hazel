@@ -471,8 +471,10 @@ let to_next_problem =
         (best, (id, met, left)) =>
           switch (best) {
           | Some((p, _)) when compare(met, p) > 0 => Stop(best)
-          | _ when !is_after(left) => Continue(best)
-          | _ =>
+          | Some(_)
+          | None when !is_after(left) => Continue(best)
+          | Some(_)
+          | None =>
             let landing = {
               let+ z = jump_to_tile(z, id);
               (Zipper.Caret.point(measured, z), z);
