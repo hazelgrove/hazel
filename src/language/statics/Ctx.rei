@@ -72,6 +72,9 @@ let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 let subtract_prefix: (t, t) => option(t);
 let added_bindings: (t, t) => t;
+/* Entries added_bindings has stepped over looking for the old list (for
+   tests: Test_CtxIndex holds it to the bindings added). */
+let added_bindings_steps: ref(int);
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;
 let is_base_typ: TyVar.t => bool;

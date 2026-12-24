@@ -390,6 +390,10 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   };
 };
 
+/* Entries added_bindings has stepped over looking for the old list, so a
+   test can hold its cost to the bindings added (Test_CtxIndex). */
+let added_bindings_steps = ref(0);
+
 let added_bindings = (ctx_after: t, ctx_before: t): t => {
   /* Precondition: ctx_after is ctx_before plus some new bindings, in front.
      extend conses onto the old entries, so ctx_after's entries usually end
@@ -405,7 +409,9 @@ let added_bindings = (ctx_after: t, ctx_before: t): t => {
     } else {
       switch (entries) {
       | [] => None
-      | [entry, ...rest] => front([entry, ...acc], rest)
+      | [entry, ...rest] =>
+        incr(added_bindings_steps);
+        front([entry, ...acc], rest);
       };
     };
   let entries =

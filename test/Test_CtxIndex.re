@@ -191,7 +191,10 @@ let tests = (
     ),
     /* The new entries are found by walking to the old context's list,
        which extend shares: the same entries, in order, in time
-       proportional to what was added. */
+       proportional to what was added. The walk's steps are counted and
+       must be the two added: walking every binding in scope, the builtins
+       below them included, fails this, and so does measuring both
+       contexts instead, which takes no steps. */
     test_case(
       "added_bindings: an extended ctx",
       `Quick,
@@ -200,7 +203,14 @@ let tests = (
         let x = var("x")
         and y = var("y");
         let after = Ctx.extend(Ctx.extend(before, x), y);
+        let steps = Ctx.added_bindings_steps^;
         let added = Ctx.added_bindings(after, before);
+        check(
+          int,
+          "two steps, for two added",
+          2,
+          Ctx.added_bindings_steps^ - steps,
+        );
         check(int, "two added", 2, List.length(added.entries));
         check(
           bool,
