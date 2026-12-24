@@ -121,9 +121,43 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
     close_out(oc);
   };
 
+/* The programs the editor's calls are counted on: each one's name, what it
+   is (for the report) and its text. Every one ends in a `0`, which is what
+   the edit changes. The let chains come first, so that no program added
+   later changes what the memo tables hold when they run. */
+let editor_programs = () =>
+  EditorWork.[
+    ("let100", "a chain of 100 `let`s", let_chain(100)),
+    ("let500", "a chain of 500 `let`s", let_chain(500)),
+    (
+      "labeled-records",
+      "a list of 25 records with labels, and a function of labeled arguments",
+      labeled_records(25),
+    ),
+    (
+      "module",
+      "a module of 50 members, then 10 uses `M.x` of them",
+      module_uses(~members=50, ~uses=10),
+    ),
+    (
+      "sum-type",
+      "a sum type of 25 constructors, and a `case` with a rule for each",
+      sum_type(25) ++ " + 0",
+    ),
+    (
+      "nested-functions",
+      "7 functions, each holding others 6 levels deep, all annotated",
+      annotated_nest(~functions=7, ~depth=6),
+    ),
+  ];
+
 /* js_of_ocaml stubs Gc.counters. V8 precise coverage counts calls even
    for hot functions. Local Inspector commands complete synchronously.
-   Sum only this bundle's function ranges, excluding Node and its GC. */
+   Sum only this bundle's function ranges, excluding Node and its GC.
+
+   A program this build cannot read (it does not parse, or has static
+   errors, as syntax the build does not know gives) is not counted: the
+   calls would be those of another program. It is listed with why. */
 let editor_calls = () => {
   open Js_of_ocaml;
   let count =
@@ -152,36 +186,72 @@ let editor_calls = () => {
     }
   })|},
     );
-  EditorWork.(
-    List.concat_map(
-      n => {
-        let z = zipper_of(let_chain(n));
-        List.map(
-          ((label, actions)) => {
-            let copy = fresh_copy(z);
-            prime(copy);
-            let changed = perform(copy, actions);
-            let name = Printf.sprintf("let%d/%s", n, label);
-            /* so that a crash or hang names the pass */
-            Printf.eprintf("editor calls: %s\n%!", name);
-            let calls: int =
-              Js.Unsafe.fun_call(
-                count,
-                [|
-                  Js.Unsafe.inject(Js.wrap_callback(() => prime(changed))),
-                |],
-              );
-            if (calls <= 0) {
-              failwith("missing editor work counts");
+  let calls = ref([]);
+  let unreadable = ref([]);
+  let programs = editor_programs();
+  List.iter(
+    ((program, _, text)) => {
+      let z =
+        try(Ok(EditorWork.zipper_of(text))) {
+        | e => Error(Printexc.to_string(e))
+        };
+      List.iter(
+        ((label, actions)) => {
+          let name = program ++ "/" ++ label;
+          /* so that a crash or hang names the pass */
+          Printf.eprintf("editor calls: %s\n%!", name);
+          let counted =
+            try(
+              switch (z) {
+              | Error(why) => Error(why)
+              | Ok(z) =>
+                open EditorWork;
+                let copy = fresh_copy(z);
+                /* as prime, but looking at what statics found */
+                let st = statics(copy);
+                ignore(syntax(copy, st));
+                switch (List.length(Statics.Map.error_ids(st.info_map))) {
+                | 0 =>
+                  let changed = perform(copy, actions);
+                  let n: int =
+                    Js.Unsafe.fun_call(
+                      count,
+                      [|
+                        Js.Unsafe.inject(
+                          Js.wrap_callback(() => prime(changed)),
+                        ),
+                      |],
+                    );
+                  n > 0 ? Ok(n) : failwith("missing editor work counts");
+                | errors =>
+                  Error(Printf.sprintf("%d static error(s)", errors))
+                };
+              }
+            ) {
+            | e => Error(Printexc.to_string(e))
             };
-            (name, `Int(calls));
-          },
-          [("move", move), ("edit", edit)],
-        );
-      },
-      [100, 500],
-    )
+          switch (counted) {
+          | Ok(n) => calls := [(name, `Int(n)), ...calls^]
+          | Error(why) =>
+            Printf.eprintf("editor calls: %s: %s\n%!", name, why);
+            unreadable := [(name, `String(why)), ...unreadable^];
+          };
+        },
+        EditorWork.[("move", move), ("edit", edit)],
+      );
+    },
+    programs,
   );
+  [
+    ("editor_calls", `Assoc(List.rev(calls^))),
+    ("editor_unreadable", `Assoc(List.rev(unreadable^))),
+    (
+      "editor_programs",
+      `Assoc(
+        List.map(((name, what, _)) => (name, `String(what)), programs),
+      ),
+    ),
+  ];
 };
 
 let () = {
@@ -190,10 +260,7 @@ let () = {
      editor ids or memo state. */
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--editor-calls", "--out", path] =>
-    write_json(
-      Some(path),
-      `Assoc([("editor_calls", `Assoc(editor_calls()))]),
-    );
+    write_json(Some(path), `Assoc(editor_calls()));
     exit(0);
   /* Wildcard on purpose: command lines are open-ended, and every one but the
      above is a corpus run, which parse_args below reads and validates. */

@@ -365,6 +365,32 @@ class CompareWork(unittest.TestCase):
             self.assertTrue(compare({})["significant"])
             self.assertFalse(compare({name: 10001})["significant"])
 
+    def test_editor_program_the_base_cannot_read(self):
+        head = dict(editor_side(**{"let100/move": 100, "new/move": 50}),
+                    programs={"new": "a list of records with labels"})
+        for why, shown in (({"new/move": "3 static error(s)"},
+                            "can't read: 3 static error(s)"),
+                           # a base measured with its own, older harness
+                           ({}, "absent")):
+            base = dict(editor_side(**{"let100/move": 100}), unreadable=why)
+            editor = pr.compare_editor(base, head)
+            self.assertFalse(editor["significant"])
+            text = pr.render(report(editor=editor))
+            self.assertIn(f"| `new/move` | {shown} | 50 | – |  |", text)
+            self.assertIn("- `new`: a list of records with labels", text)
+            self.assertEqual(pr.verdict(report(editor=editor)), "false")
+
+    def test_editor_program_the_head_cannot_read(self):
+        head = dict(editor_side(), unreadable={"m/move": "cannot parse"})
+        editor = pr.compare_editor(editor_side(**{"m/move": 100}), head)
+        self.assertTrue(editor["significant"])
+        self.assertIn("| `m/move` | 100 | can't read: cannot parse |",
+                      pr.render(report(editor=editor)))
+        # neither side: listed, and nothing to compare
+        editor = pr.compare_editor(head, head)
+        self.assertEqual((editor["available"], editor["significant"]), (False, False))
+        self.assertEqual(pr.verdict(report(editor=editor)), "incomplete: editor work")
+
     def test_memo_hit_ast_walk(self):
         # Release builds with and without FloatLitBits.of_key on every hit.
         editor = pr.compare_editor(

@@ -112,7 +112,10 @@ def measure_editor(js, scratch, side, timeout):
     try:
         data, failure = run_json(NODE + [js, "--editor-calls", "--out", out], out, timeout)
         if data is not None:
-            return {"status": "ok", "calls": dict(data["editor_calls"])}
+            return {"status": "ok", "calls": dict(data["editor_calls"]),
+                    # a harness from before these says neither
+                    "unreadable": dict(data.get("editor_unreadable", {})),
+                    "programs": dict(data.get("editor_programs", {}))}
     except (OSError, ValueError, KeyError, TypeError) as e:
         # exited 0 without writing usable counts
         failure = {"kind": "crash", "exit": 0, "last_line": repr(e)}
@@ -167,16 +170,25 @@ def not_made(base, head):
 def compare_editor(base, head):
     if base["status"] != "ok" or head["status"] != "ok":
         return not_made(base, head)
+    b_why, h_why = base.get("unreadable", {}), head.get("unreadable", {})
     rows = []
-    for name, b in sorted(base["calls"].items()):
-        h = head["calls"].get(name)
-        pct = 100.0 * (h - b) / b if h is not None else None
-        # Held to the threshold as displayed, so that two rows which read the
-        # same are flagged the same.
-        rows.append(
-            {"name": name, "base": b, "head": h, "pct": pct,
-             "significant": pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT})
-    return {"available": bool(rows), "passes": rows,
+    for name in sorted({*base["calls"], *head["calls"], *b_why, *h_why}):
+        b, h = base["calls"].get(name), head["calls"].get(name)
+        pct = 100.0 * (h - b) / b if b is not None and h is not None else None
+        # Only what the base counted can have changed: a program it could not
+        # read, or does not have, is not a change. Held to the threshold as
+        # displayed, so that two rows which read the same are flagged the same.
+        significant = b is not None and (
+            pct is None or abs(float(f"{pct:.1f}")) >= EDITOR_CALL_PCT)
+        row = {"name": name, "base": b, "head": h, "pct": pct,
+               "significant": significant}
+        for side, count, why in (("base", b, b_why), ("head", h, h_why)):
+            if count is None:
+                row[side + "_why"] = (f"can't read: {why[name]}" if name in why
+                                      else "absent")
+        rows.append(row)
+    return {"available": any(r["base"] is not None for r in rows), "passes": rows,
+            "programs": head.get("programs", {}),
             "significant": any(r["significant"] for r in rows)}
 
 
@@ -695,11 +707,18 @@ def render_editor(editor, lines, harness):
                   f"{EDITOR_CALL_PCT:g}% are significant independently of timing.", "",
                   "| Pass | Base | Head | Δ% | |", "|:--|--:|--:|--:|:-:|"])
     for r in editor["passes"]:
-        head = fmt_int(r["head"]) if r["head"] is not None else "absent"
+        b, h = (md(r[side + "_why"]) if r[side] is None else fmt_int(r[side])
+                for side in ("base", "head"))
         flag = "⚠️" if r["significant"] else ""
-        lines.append(f"| {code(r['name'])} | {fmt_int(r['base'])} | {head} | "
+        lines.append(f"| {code(r['name'])} | {b} | {h} | "
                      f"{fmt_pct(r['pct'])} | {flag} |")
     lines.append("")
+    if editor["programs"]:
+        lines.extend(["`move` moves the cursor one character and `edit` changes the "
+                      "last digit, in:", ""])
+        lines.extend(f"- {code(name)}: {what}"
+                     for name, what in editor["programs"].items())
+        lines.append("")
 
 
 def render_work(work, lines, full, harness):

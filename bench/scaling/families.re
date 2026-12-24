@@ -49,14 +49,6 @@ let type_chain = (n: int): string =>
   )
   ++ Printf.sprintf("v%d", n - 1);
 
-/* A sum type of n constructors, and a match with a rule for each. */
-let sum_type = (n: int): string =>
-  "type T ="
-  ++ repeat(n, i => Printf.sprintf(" + C%d(Int)", i))
-  ++ " in\nlet f = fun t : T ->\ncase t\n"
-  ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
-  ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
-
 /* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
    let f : Int -> T = fun x -> C0(L(x)) in
    let xs : [T] = [f(1000), f(1001), ...] in xs
@@ -129,7 +121,7 @@ let nested_recursive = (n: int): string => {
 let all: list(t) = [
   {
     name: "sum type",
-    text: sum_type,
+    text: EditorWork.sum_type,
     edit_after: middle_lit,
     largest: 64,
   },

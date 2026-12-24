@@ -151,7 +151,7 @@ class PerfWorkEditor(unittest.TestCase):
             run = perf_report.measure_editor(str(WORK_HARNESS), tmp, "smoke",
                                              perf_report.EDITOR_TIMEOUT_S)
         if run["status"] == "ok":
-            return run["calls"]
+            return run
         failure = run["failure"]
         message = (f"editor profiling {perf_report.fmt_failure(failure)}: "
                    f"{failure['last_line']}")
@@ -161,15 +161,25 @@ class PerfWorkEditor(unittest.TestCase):
         self.skipTest(message)
 
     def test_editor_counts(self):
-        first, second = self.calls(), self.calls()
-        names = {f"let{n}/{a}" for n in (100, 500) for a in ("move", "edit")}
+        run = self.calls()
+        first, second = run["calls"], self.calls()["calls"]
+        programs = ("let100", "let500", "labeled-records", "module", "sum-type",
+                    "nested-functions")
+        names = {f"{p}/{a}" for p in programs for a in ("move", "edit")}
+        # this checkout reads every one of its own programs
+        self.assertEqual(run["unreadable"], {})
+        self.assertEqual(set(run["programs"]), set(programs))
         self.assertEqual(set(first), names)
         self.assertEqual(set(second), names)
         for name in names:
-            # every binding is visited at least once
-            self.assertGreater(first[name], int(name[3:6]), name)
-            self.assertLess(abs(second[name] - first[name]), first[name] / 100, name)
+            # One bundle must not look changed to the report. The runtime's own
+            # bookkeeping varies by some hundred calls, 2% of a small count.
+            self.assertLess(abs(second[name] - first[name]),
+                            first[name] * perf_report.EDITOR_CALL_PCT / 100, name)
         for action in ("move", "edit"):
+            # every binding is visited at least once
+            for n in (100, 500):
+                self.assertGreater(first[f"let{n}/{action}"], n)
             # a chain five times as long: counts follow the program's size
             self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
 

@@ -90,10 +90,18 @@ but not the comment.
 
 ### What it measures
 
-**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
-measure the same primed `let100` and `let500` move and edit passes as the
-timing harness. Each starts after the action and counts calls through
-`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
+**Editor work** (`bench/perf_work.re`). One `editor_calls` entry for a cursor
+move and one for an edit of the last digit, on each of six programs: chains of
+100 and 500 `let`s (the same primed passes as the timing harness), and, shaped
+like what people write, a list of records with labels and a function of labeled
+arguments (`labeled-records`), a module and uses of its members (`module`), a
+sum type and a `case` over it (`sum-type`), and annotated functions nested in
+one another (`nested-functions`). The report says under its table what each is,
+with its size. The generators are in `bench/editorWork.re`. Each pass starts
+after the action and counts calls through `CachedStatics` and `CachedSyntax`.
+A program a side cannot read (it does not parse there, or has static errors, as
+syntax an older base does not know gives) is shown as such, not counted.
+The js_of_ocaml runtime stubs OCaml's GC
 counters, so the harness uses Node's local Inspector with V8 precise coverage
 and sums function entry counts in the bundle. Timing runs use a separate
 process without profiling, and so does the profiling itself, apart from the
@@ -102,7 +110,8 @@ stopped after `EDITOR_TIMEOUT_S`). Calls measure work such as recursive AST visi
 They cannot detect every allocation or extra work inside a single call.
 
 Changes of at least `EDITOR_CALL_PCT` percent (as shown, to one decimal) in
-either direction, or a missing head counter, trigger the advisory comment even if timing ranges
+either direction, or a head counter missing where the base has one (a program
+only the head cannot read, say), trigger the advisory comment even if timing ranges
 overlap. Small variations in runtime bookkeeping are ignored. Compare
 like builds on the same Node version, since compiler inlining can change
 call counts. Editor work is not compared when the harness the base was measured
