@@ -2,6 +2,138 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* Step to a value as the stepper panel does: every step on offer is saved as
+   its term and that term's index among the program's equal terms, and has to
+   be found again from those, before the first one is taken. [on_step] sees
+   every term on the way, from the elaborated program to the value. */
+let step_to_value =
+    (~step_limit=1000, ~on_step: Exp.t => unit=ignore, src: string): Exp.t => {
+  let settings = CoreSettings.on;
+  let env = Builtins.env_init;
+  let reload = (exp, step: EvaluatorStep.step): EvaluatorStep.step => {
+    let id = EvaluatorStep.get_step_id(step);
+    switch (EvaluatorStep.(refresh_step(~settings, exp, env, persist(step)))) {
+    | Some((_, step')) when Id.equal(EvaluatorStep.get_step_id(step'), id) => step'
+    | Some(_) => failf("a saved step came back as another one: %s", src)
+    | None => failf("a saved step was not found again: %s", src)
+    };
+  };
+  let rec go = (n, exp) => {
+    on_step(exp);
+    let steps =
+      switch (EvaluatorStep.get_status(~settings, exp, env)) {
+      | AutoStep(step) => [step]
+      | AvailableSteps(steps) => steps
+      };
+    switch (List.map(~f=reload(exp), steps)) {
+    | [] => exp
+    | _ when n == 0 => failf("no value within the step limit: %s", src)
+    | [step, ..._] =>
+      switch (EvaluatorStep.take_step(step)) {
+      | Some(exp) => go(n - 1, exp)
+      | None => failf("a step on offer could not be taken: %s", src)
+      }
+    };
+  };
+  go(step_limit, elaborate(AtOnce.exp(src)));
+};
+
+let steps_to_value = (name, src) =>
+  test_case(name, `Quick, () =>
+    check(
+      testable(
+        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+        Equality.ignoring_ascriptions.exp,
+      ),
+      "the stepper and the evaluator reach the same value",
+      parse_and_evaluate(src),
+      step_to_value(src),
+    )
+  );
+
+/* Every form of parameterized type, and a recursive polymorphic map. */
+let demo = {|# Parameterized types: one of each new form #
+
+# A type with one parameter, and one that is recursive #
+type Box(a) = (a, a) in
+type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in
+
+# Two parameters; _ leaves one to be supplied later #
+type Result(err, ok) = + Error(err) + Ok(ok) in
+type Checked = Result(String, _) in
+
+# abs is a type function; type T(a) = ... is short for it #
+type Pred = abs a -> a -> Bool in
+
+# poly is the type of a typfun: insert works for every type a #
+let insert : poly a -> ((a, a) -> Bool, a, Tree(a)) -> Tree(a) =
+  typfun a -> fun (less, x, t) ->
+    case t
+    | Leaf => Node(Leaf, x, Leaf)
+    | Node(l, y, r) =>
+      if less(x, y) then Node(insert@<a>(less, x, l), y, r)
+      else Node(l, y, insert@<a>(less, x, r))
+    end in
+
+# Two type variables, supplied together: map_tree@<a, b> #
+let map_tree : poly a, b -> (a -> b, Tree(a)) -> Tree(b) =
+  typfun a, b -> fun (f, t) ->
+    case t
+    | Leaf => Leaf
+    | Node(l, x, r) => Node(map_tree@<a, b>(f, l), f(x), map_tree@<a, b>(f, r))
+    end in
+
+# A module can export a parameterized type #
+module Stack = {
+  type T(a) = + Empty + Push(a, T(a));
+  let top : poly a -> T(a) -> Option(a) = typfun a -> fun s ->
+    case s | Empty => None | Push(x, _) => Some(x) end
+} in
+
+let less = fun (x : Int, y : Int) -> x < y in
+let t = insert@<Int>(less, 1, insert@<Int>(less, 3, insert@<Int>(less, 2, Leaf))) in
+let positive : Pred(Int) = fun n -> n > 0 in
+let checked : Checked(Box(Int)) = if positive(4) then Ok((4, 5)) else Error("no") in
+let s : Stack.T(String) = Push("top", Push("bottom", Empty)) in
+
+test Stack.top@<String>(s) == Some@<String>("top") end;
+test checked == Ok((4, 5)) end;
+map_tree@<Int, String>(string_of_int, t)|};
+
+/* The marks the stepper panel puts on a step: it checks the step's own term,
+   where the builtins are in scope. Those in a type show with ascriptions. */
+let marks_in_panel = (exp: Exp.t) => {
+  let (info_map, _) =
+    Statics.mk(
+      ~ana=Unknown(SynSwitch) |> Typ.fresh,
+      CoreSettings.on,
+      Builtins.ctx_init(None),
+      exp,
+    );
+  Test_Statics_Prelude.errors(info_map)
+  |> List.map(~f=((_, marks)) => Test_Statics_Prelude.Marks(marks));
+};
+
+let no_marks_when_stepped = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let shown = ref(0);
+      let on_step = exp => {
+        shown := shown^ + 1;
+        check(
+          list(Test_Statics_Prelude.testable_issue),
+          Printf.sprintf("step %d: %s", shown^, src),
+          [],
+          marks_in_panel(exp),
+        );
+      };
+      ignore(step_to_value(~on_step, src): Exp.t);
+      check(bool, "takes steps", true, shown^ > 1);
+    },
+  );
+
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
@@ -132,6 +264,155 @@ let tests = (
         ),
       )
     }),
+    /* Regression: `{ let y = 1; let y = y }` lowers to
+       `let y = 1 in let y = y in …`; small-step substitution must not
+       capture the inner definition's `y` (found by the confluence
+       property test). */
+    test_case(
+      "Stepper: module item rebinds same name",
+      `Quick,
+      () => {
+        let prog = {|{ let y = 1; let y = y }|};
+        let elaborated = elaborate(parse_exp(prog));
+        let bigstep =
+          Evaluator.evaluate_and_limit(
+            ~env=Builtins.env_init,
+            ~step_limit=1000,
+            elaborated,
+          );
+        let smallstep =
+          full_small_step_reduction(~step_limit=1000, elaborated);
+        switch (bigstep, smallstep) {
+        | (
+            LimitedCompleted((bigstep_exp, _)),
+            LimitedCompleted((smallstep_exp, _)),
+          ) =>
+          check(
+            dhexp_typ,
+            "small-step result matches big-step result",
+            bigstep_exp,
+            smallstep_exp,
+          )
+        /* A step limit on either side leaves no pair of results to compare. */
+        | (StepLimitExceeded, _)
+        | (_, StepLimitExceeded) =>
+          Alcotest.fail("evaluation hit step limit")
+        };
+      },
+    ),
+    /* The same program without the module wrapper. */
+    test_case(
+      "Stepper: nested let rebinds same name (no module)",
+      `Quick,
+      () => {
+        let prog = {|let y = 1 in let y = y in y|};
+        let elaborated = elaborate(parse_exp(prog));
+        let bigstep =
+          Evaluator.evaluate_and_limit(
+            ~env=Builtins.env_init,
+            ~step_limit=1000,
+            elaborated,
+          );
+        let smallstep =
+          full_small_step_reduction(~step_limit=1000, elaborated);
+        switch (bigstep, smallstep) {
+        | (
+            LimitedCompleted((bigstep_exp, _)),
+            LimitedCompleted((smallstep_exp, _)),
+          ) =>
+          check(
+            dhexp_typ,
+            "small-step result matches big-step result",
+            bigstep_exp,
+            smallstep_exp,
+          )
+        /* A step limit on either side leaves no pair of results to compare. */
+        | (StepLimitExceeded, _)
+        | (_, StepLimitExceeded) =>
+          Alcotest.fail("evaluation hit step limit")
+        };
+      },
+    ),
+    steps_to_value(
+      "Stepper: a polymorphic constructor from its expected type",
+      "let e : poly a -> Option(a) = typfun a -> None in e@<Int>",
+    ),
+    steps_to_value(
+      "Stepper: map on Option",
+      {|let map : poly a, b -> (a -> b, Option(a)) -> Option(b) =
+  typfun a, b -> fun (f, o) ->
+    case o
+    | None => None
+    | Some(x) => Some(f(x))
+    end in
+map@<Int, String>(string_of_int, Some(3))|},
+    ),
+    steps_to_value(
+      "Stepper: a polymorphic function inside another",
+      {|let id : poly a -> a -> a = typfun a -> fun x -> x in
+let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
+twice@<Int>(3)|},
+    ),
+    steps_to_value("Stepper: a program with each parameterized form", demo),
+    no_marks_when_stepped(
+      "Stepper: a parameterized recursive type is well kinded as printed",
+      "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
+    ),
+    /* A recursive function stands inside itself once unrolled, its type
+       variable then under a binder of the same name. */
+    no_marks_when_stepped(
+      "Stepper: a parameter's type in an unrolled polymorphic function",
+      "let id_all : poly a -> [a] -> [a] = typfun a -> fun l -> case l | [] => [] | h :: t => h :: id_all@<a>(t) end in id_all@<Int>([3])",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor's type in an unrolled polymorphic function",
+      "type L(a) = + Nil + Cons(a, L(a)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Int>(Cons(5, Nil))",
+    ),
+    no_marks_when_stepped(
+      "Stepper: an unrolled function of two type variables",
+      "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
+    ),
+    /* Beside an alias of its name, a binder is renamed when the program is
+       elaborated; a step then puts it under another so renamed. */
+    no_marks_when_stepped(
+      "Stepper: a function under a binder renamed as its own was",
+      "type a = Int in let k : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> x in let once : poly b, a -> b -> a -> b = typfun b, a -> fun x -> fun y -> k@<b, a>(x)(y) in once@<Int, Bool>(3)(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: two binders, each renamed as one around them was",
+      "type a = Int in type b = Bool in let k : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, y) -> (x : a) in let swap : poly b, a -> (a, b) -> a = typfun b, a -> fun (x, y) -> k@<a, b>((x, y)) in swap@<Int, Bool>((true, 3))",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a renamed binder of a function that calls itself",
+      "type a = Int in let id_all : poly a -> [a] -> [a] = typfun a -> fun l -> case l | [] => [] | h :: t => h :: id_all@<a>(t) end in id_all@<Bool>([true, false])",
+    ),
+    /* The type stored on a constructor in a pattern is renamed too. */
+    no_marks_when_stepped(
+      "Stepper: a constructor pattern under a binder renamed as its own was",
+      "type a = Int in let or_else : poly a -> (Option(a), a) -> a = typfun a -> fun (o, d) -> case o | Some(x) => x | None => d end in let same : poly a -> a -> a = typfun a -> fun x -> or_else@<a>((Some(x), x)) in same@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor pattern of a renamed function that calls itself",
+      "type a = Int in type L(x) = + Nil + Cons(x, L(x)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Bool>(Cons(true, Nil))",
+    ),
+    /* 2254/F207: only the inner binder is renamed. A type of the outer one,
+       still called `a`, is not a use of the inner one. */
+    no_marks_when_stepped(
+      "Stepper: a constructor and its pattern at the outer of two types of one name",
+      "let f = typfun a -> fun (x : a) -> typfun a -> fun (y : a) -> case Some(x) | Some(z) => (z, y) | None => (x, y) end in f@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a constructor at the outer of two types of one name, annotated",
+      "let f : poly a -> a -> (poly b -> b -> Option(a)) = typfun a -> fun x -> typfun a -> fun y -> Some(x) in f@<Int>(1)@<Bool>(true)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a function of the outer of two types of one name",
+      "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
+    no_marks_when_stepped(
+      "Stepper: a written recursive type function",
+      "type T = rec R -> rec S -> abs a -> + Leaf + One(a, R(a)) + Two(a, S(a)) in let x : T(Int) = One(1, Two(2, Leaf)) in case x | One(m, Two(n, Leaf)) => m + n | _ => 0 end",
+    ),
     /* #2331: a `pause` filter directly around a redex made
        EvaluatorStep.persist raise "exp_idx: e1 not found in e2", crashing
        the stepper. Every step offered along the way must persist and
@@ -219,6 +500,60 @@ let tests = (
         check(bool, "steps are offered", false, List.is_empty(steps));
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
+    ),
+    /* It casts its argument, which is no step that is shown. A type application is
+       one step of [all], those that are not shown among them. */
+    test_case("the steps of a constructor called by a name", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T = + C(Int) in let f = C in f(1)",
+            false,
+            [Transition.LetBind("f")],
+          ),
+          (
+            "let x : poly a -> Option(a) = None in x@<Int>",
+            true,
+            [LetBind("x"), TypFunAp],
+          ),
+          (
+            "let f : poly a -> a -> Option(a) = Some in f@<Int>(1)",
+            false,
+            [LetBind("f"), TypFunAp],
+          ),
+          (
+            "let f : poly a -> a -> Option(a) = Some in f@<Int>",
+            true,
+            [LetBind("f"), TypFunAp],
+          ),
+        ],
+        ~f=((src, all, expected)) => {
+          let shown = ref([]);
+          let on_state = (_, steps) =>
+            switch (steps) {
+            | [step, ..._] =>
+              let kind = EvaluatorStep.get_step_kind(step);
+              if (all
+                  || !
+                       Transition.should_hide_step_kind(
+                         ~settings=CoreSettings.on.evaluation,
+                         kind,
+                       )) {
+                shown := [Transition.show_step_kind(kind), ...shown^];
+              };
+            | [] => ()
+            };
+          ignore(
+            step_through(~on_state, elaborate(AtOnce.exp(src))): Exp.t,
+          );
+          check(
+            list(string),
+            src,
+            List.map(expected, ~f=Transition.show_step_kind),
+            List.rev(shown^),
+          );
+        },
+      )
     ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal

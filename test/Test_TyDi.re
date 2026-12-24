@@ -205,6 +205,12 @@ let constructor_tests = (
       ~code="fun x : +None +Some(Int) -> case x | No¦",
       ~expect=Some("ne"),
     ),
+    tydi_test(
+      ~name="Constructor of a module's sum given a local name",
+      ~code=
+        "module M = { type T = +Apple +Pear(Int) } in type T = M.T in let x : T = App¦",
+      ~expect=Some("le"),
+    ),
   ],
 );
 
@@ -573,6 +579,56 @@ let type_tests = (
     tydi_test(
       ~name="Qualified type: dot label no match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.Z¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A type function is offered with its parenthesis",
+      ~code="let x : Opti¦",
+      ~expect=Some("on("),
+    ),
+    tydi_test(
+      ~name="A curried type function is offered with its parenthesis",
+      ~code="type Curried = abs a -> abs b -> (a, b) in let x : Curr¦",
+      ~expect=Some("ied("),
+    ),
+    tydi_test(
+      ~name="A type function as an argument is offered with its parenthesis",
+      ~code="let x : Option(Eith¦",
+      ~expect=Some("er("),
+    ),
+    tydi_test(
+      ~name="A type function stands alone where any kind fits",
+      ~code="type Maybe = Opti¦",
+      ~expect=Some("on"),
+    ),
+    tydi_test(
+      ~name="An alias of a type is offered as it is",
+      ~code="type Pair = (Int, Int) in let x : Pa¦",
+      ~expect=Some("ir"),
+    ),
+    tydi_test(
+      ~name="A parameter of the type being defined",
+      ~code="type Tree(elem) = + Leaf + Node(el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="The type being defined, with its parenthesis",
+      ~code="type Tree(elem) = + Leaf + Node(Tr¦",
+      ~expect=Some("ee("),
+    ),
+    tydi_test(
+      ~name="A recursive type without parameters",
+      ~code="type Nested = + Leaf + Node(Nes¦",
+      ~expect=Some("ted"),
+    ),
+    tydi_test(
+      ~name="A type variable bound by typfun",
+      ~code="typfun elem -> fun x : el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="No type is offered as a constructor's name",
+      ~code="type Shape = + Opti¦",
       ~expect=None,
     ),
   ],

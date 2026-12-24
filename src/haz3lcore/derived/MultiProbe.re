@@ -388,7 +388,8 @@ let candidate_allowed_by_container =
     (candidate_id: Id.t, env: selection_env): bool =>
   switch (get_term(candidate_id, env.terms)) {
   | Some(term) =>
-    if (term_is_parens(term)) {
+    if (term_is_parens(term)
+        || Option.is_some(Language.Any.value_at_eq(candidate_id, term))) {
       false;
     } else if (term_is_tuple(term) || term_is_list_literal(term)) {
       !term_spans_multiple_rows(candidate_id, env.data, env.measured);

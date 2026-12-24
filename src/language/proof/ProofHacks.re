@@ -1,70 +1,50 @@
 open Util;
 open OptUtil.Syntax;
 
-exception Found(Exp.t);
-
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
-// Given an expression e1 that appears in e2, count the occurrences
-// (up to `Equality.ignoring_ascriptions`) that precede e1 in pre-order,
-// i.e. both earlier occurrences and enclosing ones. Matches are
-// descended into, as e1 may sit inside an occurrence that is equal to
-// it only up to the wrappers equality ignores, e.g. a `pause` filter
-// directly around a redex (#2331), or the `e : t` that substitution into
-// a mismatched annotation leaves around a copy of e (#2790). `nth_exp`
-// must count the same way.
-let exp_idx = (e1: Exp.t, e2: Exp.t) => {
-  let n = ref(0);
-  switch (
+/* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
+   those inside it. A term equal to [e1] may hold others, and either can be the
+   one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
+   are a `pause` filter directly around a redex and the redex (#2331), or the
+   `e : t` that substitution into a mismatched annotation leaves around a copy
+   of `e` (#2790). */
+let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
+  let found = ref([]);
+  let _: Exp.t =
     Exp.map_term(
       ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
-            raise(Found(exp));
-          } else {
-            if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-              n := n^ + 1;
-            };
-            cont(exp);
-          },
+        (cont, exp) => {
+          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+            found := [exp, ...found^];
+          };
+          cont(exp);
+        },
       e2,
+    );
+  List.rev(found^);
+};
+
+let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
+  let occurrences = occurrences(e1, e2);
+  switch (
+    List.findi(occurrences, ~f=(_, exp) =>
+      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
     )
   ) {
-  | exception (Found(_)) => n^
-  | _ =>
+  | Some((idx, _)) => idx
+  | None =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(n^)
+      ++ string_of_int(List.length(occurrences))
       ++ " matches)",
     )
   };
 };
 
-// Find the (n+1)th occurence of e1 in e2, counting as `exp_idx` does
-let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
-  let count = ref(0);
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            if (count^ == n) {
-              raise(Found(exp));
-            } else {
-              count := count^ + 1;
-              cont(exp);
-            };
-          } else {
-            cont(exp);
-          },
-      e2,
-    )
-  ) {
-  | exception (Found(x)) => Some(x)
-  | _ => None
-  };
-};
+let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
+  List.nth(occurrences(e1, e2), n);
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -376,6 +356,8 @@ let rec replace_exp =
             |> rewrap;
           }
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
+          let exp = Let(p, e1, e2) |> rewrap;
           if (is_bound(p)) {
             if (uses_blacklist_var(
                   exp,
@@ -391,7 +373,7 @@ let rec replace_exp =
             |> rewrap;
           } else {
             continue(exp);
-          }
+          };
         | FixF(p, e, env) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(exp, blacklist_vars)) {

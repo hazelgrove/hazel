@@ -387,6 +387,36 @@ let ty_subst_tests = [
     },
   ),
   test_case(
+    "ty_subst avoids capture by one name of a multi-binder type function",
+    `Quick,
+    () => {
+      let b = () => Typ.var("b");
+      let typfun = (x, y, ty) =>
+        Exp.typ_fun(
+          TPat.parens(TPat.tuple([TPat.var(x), TPat.var(y)])),
+          Exp.asc(Exp.int(1), ty),
+          None,
+        );
+      check(
+        exp_type_alpha,
+        "(typfun (b, c) -> (1 : b -> a))[b/a] renames only the binder b",
+        typfun("d", "c", Typ.arrow(Typ.var("d"), b())),
+        DHExp.ty_subst(
+          b(),
+          tp_a(),
+          typfun("b", "c", Typ.arrow(b(), ty_a())),
+        ),
+      );
+      let shadowing = typfun("c", "a", ty_a());
+      check(
+        Alcotest.bool,
+        "a later binder of the tuple shadows the variable",
+        true,
+        phys_equal(shadowing, DHExp.ty_subst(b(), tp_a(), shadowing)),
+      );
+    },
+  ),
+  test_case(
     "ty_subst substitutes into the types stored on constructors",
     `Quick,
     () => {

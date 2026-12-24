@@ -111,7 +111,6 @@ type step_kind =
   | TypFunAp
   | FunAp
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -184,7 +183,6 @@ let provenance_of_kind: step_kind => provenance =
   | RecordTheorem
   | RemoveParens => Administrative({ may_delegate: false })
   | Ascription
-  | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
 
 type rule =
@@ -668,9 +666,7 @@ module Transition = (EV: EV_MODE) => {
       let. _ = otherwise(env, d);
       let env' =
         switch (Pat.is_var(dp)) {
-        | Some(v) => [
-            (v, FixF(Var(v) |> Pat.fresh, d1, fix_env) |> rewrap),
-          ]
+        | Some(v) => [(v, FixF(dp, d1, fix_env) |> rewrap)]
         | None =>
           // If the pattern is not a single variable, we need to unpack the results of inner evaulations
           List.map(
@@ -744,24 +740,77 @@ module Transition = (EV: EV_MODE) => {
     | TypAp(d, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
       and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
-      let-unbox typfun = (TypFun, d');
-      switch (typfun) {
-      | TypFun(utpat, tfbody, name) =>
-        /* Rule ITTLam */
+      let instantiate = (tpat, body) => {
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        DHExp.ty_subst_many(args, binders, body);
+      };
+      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
         Step({
           expr:
-            DHExp.assign_name_if_none(
-              /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
-              Option.map(
-                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
-                name,
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Under a cast that failed, and one more. */
+      | (Some((d'', tpat, body)), _) =>
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            generated(
+              Asc(
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
+                Typ.subst_many(args, binders, body),
               ),
             ),
           side_effects: [],
-          kind: TypFunAp,
+          kind: Ascription,
           is_value: false,
-        })
+        });
+      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
+        /* A polymorphic constructor is specialized in place, keeping the
+           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
+           constructors preserve their identity through specialization. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            Constructor(
+              name,
+              Some(Some(Typ.subst_many(args, binders, body))),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Only a polymorphic constructor is specialized in place; anything else
+         must be a type function, which the unboxing below checks. */
+      | (None, _) =>
+        let-unbox typfun = (TypFun, d');
+        switch (typfun) {
+        | TypFun(utpat, tfbody, name) =>
+          /* Rule ITTLam. */
+          Step({
+            expr:
+              DHExp.assign_name_if_none(
+                instantiate(utpat, tfbody),
+                Option.map(
+                  ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
+                  name,
+                ),
+              ),
+            side_effects: [],
+            kind: TypFunAp,
+            is_value: false,
+          })
+        };
       };
     | DeferredAp(d1, ds) =>
       let. _ =
@@ -784,15 +833,21 @@ module Transition = (EV: EV_MODE) => {
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
       let.show_labels _ = (dir, d1', d2');
-      switch (d1'.term) {
-      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
+      switch (Ascriptions.cast_function(d1')) {
+      | Some((d1'', t1, t2)) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
@@ -800,13 +855,14 @@ module Transition = (EV: EV_MODE) => {
           kind: Ascription,
           is_value: false,
         })
-      | _ =>
+      | None =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        | Constructor(_) => Constructor
+        /* One that takes no argument is no function. */
+        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
@@ -1412,7 +1468,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap => !settings.show_fixpoints
@@ -1463,7 +1518,6 @@ let stepper_justification: step_kind => string =
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => "ascription transition"
   | FixClosure => "fixpoint closure"

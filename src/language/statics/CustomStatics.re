@@ -21,7 +21,19 @@ type extract_result =
   | Unknown // Type is unknown
   | Failure; // Type is wrong
 
-// Generic argument analysis
+/* The info of one of a call's arguments, which the pass over all of them has
+   added to m, each with ana = syn. Analyzing the argument once more would give
+   the same info, but at each level of nested calls it would double the work. */
+let argument_info =
+    (module S: ExpressionStatics, ~ctx, m, arg: Exp.t): (Info.exp, Map.t) =>
+  switch (Map.lookup_exp(Exp.rep_id(arg), m)) {
+  | Some(info) => (info, m)
+  | None =>
+    let (info, _, m) = S.uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+    (info, m);
+  };
+
+// Generic argument analysis, after the pass over all arguments
 let analyze_argument =
     (
       module S: ExpressionStatics,
@@ -31,8 +43,7 @@ let analyze_argument =
       m,
       arg,
     ) => {
-  open S;
-  let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
+  let (arg_info, m) = argument_info((module S), ~ctx, m, arg);
 
   switch (extract_entries(MatchedTyp.head(ctx, arg_info.elab_syn_ty))) {
   | Success(entries) => (Some(entries), arg_info, m)
@@ -81,6 +92,10 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Arrow(_)
         | Sum(_)
         | Prod(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
         | Label(_)
         | Parens(_)
         | Projector(_)
@@ -147,18 +162,12 @@ let is_malformed_label = (label: Exp.t): bool =>
   | ModuleExp(_) => true
   };
 
-/* Analyze an expression in label position and mark label-sort metadata;
-   the label's name if it is a label literal. */
+/* Mark an argument in label position as a label, after the pass over all
+   arguments; the label's name if it is a label literal. */
 let analyze_label_to_info_map =
-    (
-      module S: ExpressionStatics,
-      ~ctx,
-      labmode: Typ.t,
-      label: Exp.t,
-      m: Map.t,
-    )
+    (module S: ExpressionStatics, ~ctx, label: Exp.t, m: Map.t)
     : (option(string), Map.t) => {
-  let (_, _, m) = S.uexp_to_info_map(~ctx, ~ana=labmode, label, m);
+  let (_, m) = argument_info((module S), ~ctx, m, label);
   switch (label.term) {
   | LabelLit(name) =>
     /* `uexp_to_info_map` defaults LabelLit(name) to UnexpectedLabelSort with
@@ -191,7 +200,7 @@ let labels_to_info_map =
     ~init=([], m),
     ~f=((labels: list(option(string)), m: Map.t), label) => {
       let (lab_name, m) =
-        analyze_label_to_info_map((module S), ~ctx, syn, label, m);
+        analyze_label_to_info_map((module S), ~ctx, label, m);
       /* If expected_labels provided and this label isn't in the set,
          mark it InvalidLabel and suppress the label name */
       let (lab_name, m) =
@@ -378,8 +387,8 @@ let handle_tuple_operation =
     switch (Option.map(~f=positional_arguments, entries)) {
     | Some([tup, lab, ...labs]) =>
       let labs = [lab, ...labs];
-      /* Ensure all source tuple nodes get baseline info entries before
-         specialized builtin tuple/label analysis rewrites parts of the arg. */
+      /* All source tuple nodes get their infos here. What follows reads them,
+         and rewrites those of the tuple and the labels. */
       let (arg_info, _, m) = uexp_to_info_map(~ctx, ~ana=syn, arg, m);
       let arg_info = keep_malformed_labels_in([tup, ...labs], arg_info);
       let (labeled_tup_info: option(tuple_type), tup_info, m: Map.t) =
@@ -569,7 +578,7 @@ let group_by_label_statics =
 
       let expected_labels = Option.bind(row_info, ~f=extract_labels);
       let (label, m) =
-        analyze_label_to_info_map((module S), ~ctx, syn, pivot_label, m);
+        analyze_label_to_info_map((module S), ~ctx, pivot_label, m);
       let m =
         switch (label, expected_labels) {
         | (Some(name), Some(expected))

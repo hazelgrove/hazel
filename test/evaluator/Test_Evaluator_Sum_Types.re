@@ -207,23 +207,38 @@ let tests = (
           "Indet when unboxing constructor as bool",
           if_(
             asc(
-              constructor(
-                "B",
-                Some(
+              /* It is under a cast to its own type. */
+              asc(
+                constructor(
+                  "B",
                   Some(
-                    Typ.(
-                      arrow(
-                        float(),
-                        sum([
-                          Variant(
-                            "B",
-                            ConstructorMap.empty_variant_ann,
-                            Some(float()),
-                          ),
-                        ]),
-                      )
+                    Some(
+                      Typ.(
+                        arrow(
+                          float(),
+                          sum([
+                            Variant(
+                              "B",
+                              ConstructorMap.empty_variant_ann,
+                              Some(float()),
+                            ),
+                          ]),
+                        )
+                      ),
                     ),
                   ),
+                ),
+                Typ.(
+                  arrow(
+                    float(),
+                    sum([
+                      Variant(
+                        "B",
+                        ConstructorMap.empty_variant_ann,
+                        Some(float()),
+                      ),
+                    ]),
+                  )
                 ),
               ),
               Typ.bool(),

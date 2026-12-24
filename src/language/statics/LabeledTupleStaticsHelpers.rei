@@ -37,8 +37,9 @@ let expected_labels_of_ana:
    be a tuple type. */
 let is_no_tuple: (Ctx.t, Typ.t) => bool;
 
-/* The field of a tuple type with one labeled field, and its label and type;
-   None for any other type */
+/* The field of a tuple type with one labeled field, and its label and type:
+   what a lone value is lifted into. None for any other type, a recursive one
+   that unrolls to such a tuple included. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
