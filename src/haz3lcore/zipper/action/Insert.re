@@ -354,8 +354,12 @@ let split =
         };
       };
   /* The character reads what the halves make: which form it opens
-   * (Relatives.sort), and a new line's indentation. */
-  let halves = z;
+   * (Relatives.sort), and a new line's indentation. So the forms are matched
+   * again before it is there: a bracket closed by what follows would stand
+   * around the caret then, and the forms outside it are out of reach (the last
+   * `in` of `let x = 1 in )= 1 in`, with a `(` typed into the first). */
+  let halves = Zipper.rescan(z);
+  let z = halves;
   let z = Zipper.remold_regrout(Right, z, ~root);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   /* A hole takes the place of the space typed. */
