@@ -133,6 +133,11 @@ module Update = {
           full_import: entry.full_import,
           user_autoprobe: user_autoprobe(model.current),
         };
+      /* An import can start or end in a Probes lesson, whose saved choice is
+         then the one the import brought, not the one being restored. */
+      if (entry.full_import) {
+        TutorialSlideInit.set_user_autoprobe(entry.user_autoprobe);
+      };
       Page.Update.sync_tutorial_settings(
         ~user_autoprobe=
           entry.full_import
