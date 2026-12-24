@@ -212,13 +212,24 @@ let uncomment_interior_rows = (z: t, ~root): option(t) =>
     ) {
     | (Some((head, start)), Some((finish, tail))) =>
       let rows = start ++ selected ++ finish;
+      let z = Zipper.destroy_selection(z) |> Caret.set(Outer);
+      let z =
+        Zipper.insert_segment(
+          z,
+          [Piece.mk_secondary(Id.mk(), head ++ "#")],
+          ~root,
+        );
       let z =
         replace_selected_content(
-          ~before=head ++ "#",
-          ~after="#" ++ tail,
           ~auto_indent_text=false,
           z,
           "\n" ++ rows ++ "\n",
+          ~root,
+        );
+      let z =
+        Zipper.insert_segment(
+          z,
+          [Piece.mk_secondary(Id.mk(), "#" ++ tail)],
           ~root,
         )
         |> Reassociate.go;

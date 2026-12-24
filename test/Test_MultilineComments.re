@@ -384,6 +384,44 @@ let tests = (
         },
       )
     }),
+    run("toggle selected rows beside adjacent comments", () => {
+      List.iter(
+        [(true, "#x##a#\nb\n#c# + 3"), (false, "#a#\nb\n#c##x# + 3")],
+        ~f=((before, expected)) => {
+          let z = at("#a\nb\nc# + 3", before ? 0 : 2, before ? 0 : 2);
+          let z =
+            Zipper.insert_segment(
+              z,
+              [Piece.mk_secondary(Id.mk(), "#x#")],
+              ~root=Exp,
+            );
+          let z =
+            Move.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 0,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z =
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 1,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z = perform(z, [ToggleLineComment]);
+          check(string, "retained comments", expected, printed(z));
+        },
+      )
+    }),
     run("toggling an interior row preserves retained comment indentation", () => {
       let z = at("#a\n  b\nc\nd\ne\n  f\ng#", 3, 0);
       let z =
