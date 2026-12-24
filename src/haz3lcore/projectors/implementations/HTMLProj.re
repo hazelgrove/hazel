@@ -117,8 +117,9 @@ let message = (text: string): Node.t =>
   );
 
 module M: Projector = {
-  /* Why the last msg wrote nothing, until a msg writes. No message is (),
-     as unit was, so a box saved before reads back. */
+  /* Why the last msg wrote nothing, which the box shows until a msg
+     writes: None while there is no such reason to show, as when the box is
+     new or the last msg wrote. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = option(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
