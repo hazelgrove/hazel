@@ -7217,6 +7217,34 @@ let entry_probe_tests = {
   ];
 };
 
+/* The type probe goes on the selected term, as the value probe does */
+let type_probe_tests =
+  List.map(["§3+4¦", "§5 + 6¦", "7 ¦+ 8"], ~f=start =>
+    test_case(
+      "Type probe on the sum in " ++ start,
+      `Quick,
+      () => {
+        let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
+        let term_data = CachedSyntax.init(z).term_data;
+        check(
+          list(string),
+          start,
+          [
+            String.filter(start, ~f=c =>
+              Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
+            ),
+          ],
+          List.map(z.refractors.manuals, ~f=((id, _)) =>
+            Printer.of_segment(
+              ~holes="?",
+              TermData.segment(id, term_data) |> Option.value_exn,
+            )
+          ),
+        );
+      },
+    )
+  );
+
 let backspace = Action.Destruct(Local(Left, ByChar));
 
 let shard_merge_tests = [
@@ -7547,6 +7575,7 @@ let tests = [
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
   ("Editing.EntryProbes", entry_probe_tests),
+  ("Editing.TypeProbes", type_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),
   ("Editing.RetypeOpener", retype_opener_tests),
 ];
