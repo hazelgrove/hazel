@@ -559,6 +559,13 @@ test('an empty shard fails if Alcotest rejects how it was run', runner, () => {
   expectStatus(1, ['test', 'x'], shard);
 });
 
+test('a malformed HAZEL_TEST_SHARD is refused', runner, () => {
+  const { stderr, xml } =
+    expectStatus(2, ['test', '^Passes$'], { HAZEL_TEST_SHARD: '2/2' });
+  assert.match(stderr, /HAZEL_TEST_SHARD must be/);
+  assert.equal(xml, null);
+});
+
 test('a whole run in which no test ran fails', runner, () => {
   const { stderr } = expectStatus(2, [], { ALCOTEST_TAGS: '-quick,-slow' });
   assert.match(stderr, /no tests ran/);
