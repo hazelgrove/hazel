@@ -241,6 +241,9 @@ property × every scheme — that no color has changed value.
   parse path; the symptom of losing it is not an error but a test suite that
   runs for minutes. Float literals longer than about six significant digits do
   not survive the print/parse round trip and will cost you that.
+- After editing `colors.hz`, run `make update-css-defaults` and build again. The
+  app starts in the colors of `theme-generated.css`, so until then it shows the
+  old ones, except while the slide is open in Configuration mode.
 - A user's edited slide is persisted, and shadows the built-in one. When
   testing theme changes in the browser, clear `HAZEL_THEME` from localStorage
   and the `hazel` IndexedDB first, or you are looking at their copy. To avoid
