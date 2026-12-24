@@ -136,8 +136,47 @@ and is_function = (d: DHExp.t): bool =>
   | BuiltinFun(_)
   | DeferredAp(_)
   | Constructor(_) => true
-  /* Nothing else is called as it is. */
-  | _ => false
+  /* None of these is called as it is. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | Asc(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => false
   };
 
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
