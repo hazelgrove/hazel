@@ -1671,6 +1671,85 @@ let tests = (
       },
     ),
     test_case(
+      "chats changed since the last autosave survive leaving the page",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        module Js = Js_of_ocaml.Js;
+        let global = Js.Unsafe.global;
+        let confirm: Js.Unsafe.any = Js.Unsafe.get(global, "confirm");
+        Js.Unsafe.set(global, "confirm", Js.wrap_callback(_ => Js._true));
+        Exn.protect(
+          ~finally=
+            () => {
+              HazelDB.cache := saved;
+              Js.Unsafe.set(global, "confirm", confirm);
+            },
+          ~f=
+            () => {
+              let chats = (a: ChatSystem.Update.Action.t) =>
+                assistant(ChatSystemAction(a));
+              let has = (m, id) =>
+                Haz3lcore.Id.Map.mem(
+                  scratchpad_of(m).agent.chat_system.chat_map,
+                  id,
+                );
+              /* saves a chat, then deletes it and gets a reply in another,
+                 as if both happened just before the page is left */
+              let change = m => {
+                let gone = chat_id(m);
+                let m =
+                  apply(apply(m, chats(NewChat("system", "notes"))), Save);
+                let kept = chat_id(m);
+                let m = apply(m, chats(DeleteChat(gone)));
+                let m = apply(m, assistant(llm_reply("Hello", kept)));
+                let verify = (label, m) => {
+                  check(
+                    bool,
+                    label ++ ": reply kept",
+                    true,
+                    says(m, kept, "Hello"),
+                  );
+                  check(
+                    bool,
+                    label ++ ": deleted chat",
+                    false,
+                    has(m, gone),
+                  );
+                };
+                (m, verify);
+              };
+              let switch_to = mode => Page.Update.Editors(SwitchMode(mode));
+
+              /* undoing a switch of the mode */
+              let (m, verify) = change(apply(mk_model(), insert("1")));
+              let away = apply(m, switch_to(Documentation));
+              verify("undo of a mode switch", apply(away, undo));
+              /* switching back */
+              verify("switching back", apply(away, switch_to(Scratch)));
+              /* leaving by showing a config slide */
+              let (m, verify) = change(apply(away, switch_to(Scratch)));
+              let config = apply(m, Editors(ShowConfig(Shortcuts)));
+              verify("after a config slide", apply(config, undo));
+              /* undoing and redoing from another mode */
+              let (m, verify) = change(apply(away, switch_to(Scratch)));
+              let left = apply(apply(m, switch_to(Documentation)), undo);
+              verify("redo and undo", apply(apply(left, redo), undo));
+              /* undoing the addition of a slide */
+              let added = apply(mk_model(), Editors(Scratch(AddSlide)));
+              let (m, verify) = change(added);
+              verify("redo of a new slide", apply(apply(m, undo), redo));
+
+              /* deleting a slide and undoing that */
+              let added = apply(mk_model(), Editors(Scratch(AddSlide)));
+              let (m, verify) = change(added);
+              let deleted = apply(m, Editors(Scratch(DeleteSlide)));
+              verify("undo of a slide deletion", apply(deleted, undo));
+            },
+        );
+      },
+    ),
+    test_case(
       "undo keeps the chats of the other slides",
       `Quick,
       () => {

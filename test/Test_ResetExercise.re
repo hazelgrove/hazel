@@ -151,12 +151,20 @@ let kind_name = (spec: Exercise.t): string =>
 let doc_drv_reset_test = () => {
   let globals = Globals.Model.init();
   let (name, spec) = List.hd_exn(Init.documentation_drv_slides);
+  /* the stored slides of earlier tests would replace the registered one */
+  let saved = HazelDB.cache^;
+  HazelDB.cache := Util.Maps.StringMap.empty;
   let slides =
-    ScratchMode.Persist.load_all(
-      "doc",
-      ~settings=globals.settings.core,
-      ~default_names=[name],
-      ~default_current=0,
+    Exn.protect(
+      ~finally=() => HazelDB.cache := saved,
+      ~f=
+        () =>
+          ScratchMode.Persist.load_all(
+            "doc",
+            ~settings=globals.settings.core,
+            ~default_names=[name],
+            ~default_current=0,
+          ),
     );
   let text_of = (m: ScratchMode.Model.t) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {

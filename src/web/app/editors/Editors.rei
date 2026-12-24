@@ -18,6 +18,8 @@ module Model: {
   /* `model`, from the undo history, with the header editors of its exercises
      open or closed as they are now; `from` is what the page shows. */
   let with_present_editing: (~from: t, t) => t;
+  /* The slides that have a chat, and where they are. */
+  let chat_slides: t => (mode, list(string));
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
@@ -43,6 +45,8 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~instructor_mode: bool, Model.t) => unit;
+  /* See ScratchMode.Persist.save_before_leaving. */
+  let save_chats: Model.t => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

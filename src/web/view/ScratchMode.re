@@ -271,6 +271,54 @@ module Persist = {
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
+  /* `may_wait` allows a busy agent's save to be put off, as a later autosave
+     will make it. */
+  let save_agent_if_changed =
+      (prefix: string, name: string, agent: Agent.Model.t, ~may_wait: bool)
+      : unit => {
+    let agent_key_str = prefix ++ ":" ++ name;
+    /* the agent model changes on every streamed chunk, so a physical
+       equality gate saved (and serialized, several MB) many times a
+       second while the model spoke; gate on the fields that persist */
+    let unchanged =
+      switch (Hashtbl.find(last_saved_agent, agent_key_str)) {
+      | Some(prev) =>
+        let prev: Agent.Model.t = prev;
+        phys_equal(prev, agent)
+        || phys_equal(prev.chat_system, agent.chat_system)
+        && phys_equal(prev.prompting, agent.prompting)
+        && Option.equal(
+             Int.equal,
+             prev.active_timeline_node,
+             agent.active_timeline_node,
+           )
+        && Option.equal(
+             Id.equal,
+             prev.awaiting_response,
+             agent.awaiting_response,
+           );
+      | None => false
+      };
+    /* while the agent works (tools landing every few hundred ms) one save
+       per 10 s is enough; the final save comes when it goes idle */
+    let busy =
+      may_wait
+      && (
+        Option.is_some(agent.awaiting_response)
+        || Option.is_some(agent.pending_dispatch_send)
+      );
+    let now = JsUtil.timestamp();
+    let recently =
+      Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
+        Float.(now -. t < 10000.)
+      );
+    if (!unchanged && !(busy && recently)) {
+      save_agent(prefix, name, Agent.Persistent.persist(agent));
+      Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
+      Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+    };
+  };
+
   let save_current = (prefix: string, model: Model.t): unit => {
     let names = Model.scratchpad_names(model);
     save_meta(
@@ -298,50 +346,28 @@ module Persist = {
           }),
         )
       };
-      let agent_key_str = prefix ++ ":" ++ sp.name;
-      /* the agent model changes on every streamed chunk, so a physical
-         equality gate saved (and serialized, several MB) many times a
-         second while the model spoke; gate on the fields that persist */
-      let unchanged =
-        switch (Hashtbl.find(last_saved_agent, agent_key_str)) {
-        | Some(prev) =>
-          let prev: Agent.Model.t = prev;
-          phys_equal(prev, agent)
-          || phys_equal(prev.chat_system, agent.chat_system)
-          && phys_equal(prev.prompting, agent.prompting)
-          && Option.equal(
-               Int.equal,
-               prev.active_timeline_node,
-               agent.active_timeline_node,
-             )
-          && Option.equal(
-               Id.equal,
-               prev.awaiting_response,
-               agent.awaiting_response,
-             );
-        | None => false
-        };
-      /* while the agent works (tools landing every few hundred ms) one save
-         per 10 s is enough; the final save comes when it goes idle */
-      let busy =
-        Option.is_some(agent.awaiting_response)
-        || Option.is_some(agent.pending_dispatch_send);
-      let now = JsUtil.timestamp();
-      let recently =
-        Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
-          Float.(now -. t < 10000.)
-        );
-      if (!unchanged && !(busy && recently)) {
-        save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-        Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
-        Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
-      };
+      save_agent_if_changed(prefix, sp.name, agent, ~may_wait=true);
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
       | CodePersist(_) => ()
       }
     };
+  };
+
+  /* For when slides are about to leave the page. The page holds the only up to
+     date copy of their chats, which undo does not restore, and autosave may not
+     have run since they changed; it also saves only the current slide. */
+  let save_before_leaving = (prefix: string, model: Model.t): unit => {
+    save_current(prefix, model);
+    List.iter(model.scratchpads, ~f=(sp: Scratchpad.t) =>
+      switch (sp.dormant, sp.kind) {
+      | (false, Code({ agent, _ })) =>
+        save_agent_if_changed(prefix, sp.name, agent, ~may_wait=false)
+      | (false, Drv(_))
+      | (true, _) => ()
+      }
+    );
   };
 
   let load_scratchpad =
@@ -959,6 +985,11 @@ module Update = {
         );
       if (confirmed) {
         WorkerClient.cancel();
+        /* undo brings the slide back, with its chats as stored */
+        Persist.save_before_leaving(
+          is_documentation ? "doc" : "scratch",
+          model,
+        );
         let new_sp =
           ListUtil.remove_nth(model.current, model.scratchpads)
           |> Option.value(~default=model.scratchpads);
