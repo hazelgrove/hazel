@@ -292,6 +292,70 @@ let declared_by = (items: list(Sig.t)): list(declared) =>
        )
   );
 
+/* Whether [ty] contains a name or form whose display can depend on enclosing
+   signatures, remembered names, or expressions (not just its free variables). */
+let has_context_sensitive: Typ.t => bool =
+  TypWalk.somewhere(ty =>
+    !List.is_empty(IdTagged.called(ty))
+    || (
+      switch (Typ.term_of(ty)) {
+      | TypeMember(_)
+      | ProofOf(_) => true
+      /* Other forms depend only on their free variables. */
+      | _ => false
+      }
+    )
+  );
+
+/* Memoization for [called] across shared type DAGs, mirroring TypWalk.visits
+   while keying scope changes on written names and non-alias free variables. */
+type memo = {
+  steps: ref(int),
+  around: option((Ctx.t, list(string), memo)),
+  found: ObjectTable.t(Typ.t, Typ.t),
+};
+
+let memo_create = (): memo => {
+  steps: ref(0),
+  around: None,
+  found: ObjectTable.create(),
+};
+
+let memo_under = (~ctx: Ctx.t, names: list(string), memo: memo): memo => {
+  steps: memo.steps,
+  around: Some((ctx, names, memo)),
+  found: ObjectTable.create(),
+};
+
+let rec memo_table_for = (ty: Typ.t, memo: memo): ObjectTable.t(Typ.t, Typ.t) =>
+  switch (memo.around) {
+  | Some((outer_ctx, names, parent))
+      when
+        !has_context_sensitive(ty)
+        && List.for_all(Typ.free_vars(ty), ~f=x =>
+             !List.mem(names, TyVar.written(x), ~equal=String.equal)
+             && (
+               is_free_var_readable(outer_ctx, x)
+               || Option.is_some(TyVar.as_written(x))
+               && !Typ.is_bound(outer_ctx, x)
+             )
+             && Option.is_none(Ctx.lookup_alias(outer_ctx, x))
+             && Option.is_none(Ctx.lookup_var_named(outer_ctx, x))
+           ) =>
+    memo_table_for(ty, parent)
+  | Some(_)
+  | None => memo.found
+  };
+
+let memo_steps_to_keep = 50;
+
+let memo_visit = (memo: memo, ty: Typ.t, find: unit => Typ.t): Typ.t => {
+  incr(memo.steps);
+  incr(TypWalk.work);
+  memo.steps^ > memo_steps_to_keep
+    ? ObjectTable.find_or_add(memo_table_for(ty, memo), ty, find) : find();
+};
+
 /* [scopes]: the signatures around the type, the innermost first. */
 let rec called =
         (
@@ -299,365 +363,399 @@ let rec called =
           ~fuel=1000,
           ~scopes: list(scope)=[],
           ~definitions,
+          ~memo: memo,
           ctx: Ctx.t,
           ty: Typ.t,
         )
         : Typ.t => {
-  let go = called(~apply_written, ~fuel, ~scopes, ~definitions, ctx);
-  let definitions_of = (scopes, ctx) =>
-    lazy(
-      definitions_in(
-        ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
+  let run = () => {
+    let go = called(~apply_written, ~fuel, ~scopes, ~definitions, ~memo, ctx);
+    let definitions_of = (scopes, ctx) =>
+      lazy(
+        definitions_in(
+          ~within=List.map(scopes, ~f=({ signature, _ }) => signature),
+          ctx,
+        )
+      );
+    let called_in = (ctx, ty) =>
+      called(
+        ~apply_written,
+        ~fuel,
+        ~scopes,
+        ~definitions=definitions_of(scopes, ctx),
+        ~memo=memo_create(),
         ctx,
-      )
-    );
-  let called_in = (ctx, ty) =>
-    called(
-      ~apply_written,
-      ~fuel,
-      ~scopes,
-      ~definitions=definitions_of(scopes, ctx),
-      ctx,
-      ty,
-    );
-  let under = (tp: TPat.t, body: Typ.t): Typ.t => {
-    let ctx = Typ.bind_shown(ctx, tp);
-    let scopes = hide_types(tp, scopes);
-    called(
-      ~apply_written,
-      ~fuel,
-      ~scopes,
-      ~definitions=definitions_of(scopes, ctx),
-      ctx,
-      body,
-    );
-  };
-  let (term, rewrap) = Typ.unwrap(ty);
-  /* By one of [names], if one can be read here and is this type. */
-  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
-    List.find_map(names, ~f=({ name, args } as called) =>
-      if (can_read(ctx, name)) {
-        let by = {
-          ...called,
-          args:
-            List.map(
-              args,
-              ~f=
-                nameable_arg(
-                  ~can_stay=is_free_var_readable(ctx),
-                  ctx,
-                  ~of_=ty,
-                ),
-            ),
-        };
-        same_type(ctx, applied(by), ty)
-          ? Some(
-              applied({
-                name,
-                args: List.map(by.args, ~f=go),
-              }),
-            )
-          : None;
-      } else {
-        None;
-      }
-    );
-  let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
-    let names = itself @ earlier_names(ty);
-    switch (by_name(names)) {
-    | Some(ty) => ty
-    | None =>
-      switch (
-        by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
-      ) {
+        ty,
+      );
+    let under = (tp: TPat.t, body: Typ.t): Typ.t => {
+      let names = List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+      let memo = memo_under(~ctx, names, memo);
+      let ctx = Typ.bind_shown(ctx, tp);
+      let scopes = hide_types(tp, scopes);
+      called(
+        ~apply_written,
+        ~fuel,
+        ~scopes,
+        ~definitions=definitions_of(scopes, ctx),
+        ~memo,
+        ctx,
+        body,
+      );
+    };
+    let (term, rewrap) = Typ.unwrap(ty);
+    /* By one of [names], if one can be read here and is this type. */
+    let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
+      List.find_map(names, ~f=({ name, args } as called) =>
+        if (can_read(ctx, name)) {
+          let by = {
+            ...called,
+            args:
+              List.map(
+                args,
+                ~f=
+                  nameable_arg(
+                    ~can_stay=is_free_var_readable(ctx),
+                    ctx,
+                    ~of_=ty,
+                  ),
+              ),
+          };
+          same_type(ctx, applied(by), ty)
+            ? Some(
+                applied({
+                  name,
+                  args: List.map(by.args, ~f=go),
+                }),
+              )
+            : None;
+        } else {
+          None;
+        }
+      );
+    let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
+      let names = itself @ earlier_names(ty);
+      switch (by_name(names)) {
       | Some(ty) => ty
-      | None => written_out()
-      }
-    };
-  };
-  /* What [ty], a name or a path that cannot be read here, or an application
-     of one, is defined as. */
-  let defined = () => {
-    /* One step, as what it is defined as can have a name here. */
-    let definition =
-      switch (Typ.var_of(ty)) {
-      | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=ty)
-      | None => Typ.path_definition(ctx, ty)
-      };
-    /* A variable that is no alias is its own definition, and what nothing
-       binds has none. */
-    fuel <= 0 || Typ.fast_equal(definition, ty) || Typ.is_unknown(definition)
-      ? ty
-      : called(
-          ~apply_written,
-          ~fuel=fuel - 1,
-          ~scopes,
-          ~definitions,
-          ctx,
-          definition,
-        );
-  };
-  let lookup_scope =
-      (at: int, root: Grammar.member_root): option((scope, declared)) =>
-    List.nth(scopes, at)
-    |> Option.bind(~f=({ declared, _ } as scope) =>
-         List.find(declared, ~f=declared =>
-           Grammar.equal_member_root(declared.root, root)
-         )
-         |> Option.map(~f=declared => (scope, declared))
-       );
-  /* The type [labels] lead to from [typ], which is read at [scopes[at]],
-     returned as read at the innermost scope (`scopes[0]`). Stepping through
-     a nested signature shifts its outer member references down by one so
-     their [up] stays relative to [scopes[at]]. */
-  let rec member_definition =
-          (~fuel, ~at: int, typ: Typ.t, labels: list(string)): Typ.t =>
-    switch (Typ.term_of(typ), labels) {
-    | (_, []) => Typ.further_in(~by=at, typ)
-    | (Parens(inner) | Projector(_, inner), _) =>
-      member_definition(~fuel, ~at, inner, labels)
-    | (TypeMember({ up: u, root, path }), _) when fuel > 0 =>
-      switch (lookup_scope(at + u, root)) {
-      | Some((_, { typ, _ })) =>
-        member_definition(~fuel=fuel - 1, ~at=at + u, typ, path @ labels)
-      | None => Typ.further_in(~by=at, Typ.project(typ, labels))
-      }
-    | (Sig(Closed(items)), [label, ...rest]) when fuel > 0 =>
-      let members = Typ.sig_members(Closed(items));
-      let next =
-        switch (
-          rest,
-          Sig.find_value(members, label),
-          Sig.find_type_def(members, label),
-        ) {
-        | ([], _, t) => t
-        | ([_, ..._], Some(v), Some(t)) =>
-          let is_sig =
-            switch (Typ.term_of(v)) {
-            | Sig(_)
-            | TypeMember(_) => true
-            /* Any other form is a module only if ctx resolves it to a signature. */
-            | _ => Option.is_some(Typ.head_sig(ctx, v))
-            };
-          is_sig ? Some(v) : Some(t);
-        | ([_, ..._], Some(v), None) => Some(v)
-        | ([_, ..._], None, t) => t
-        };
-      switch (next) {
-      | Some(next) =>
-        member_definition(
-          ~fuel=fuel - 1,
-          ~at,
-          Typ.further_in(~by=-1, next),
-          rest,
-        )
-      | None => Unknown(Internal) |> Typ.temp
-      };
-    /* Any other form is either an alias from ctx (unfolded once) or a tuple
-       type whose projection is read in ctx at [at]. */
-    | (_, [_, ..._]) when fuel > 0 =>
-      let head = Typ.weak_head_normalize(ctx, typ);
-      !Typ.fast_equal(head, typ)
-        ? member_definition(~fuel=fuel - 1, ~at, head, labels)
-        : Typ.further_in(
-            ~by=at,
-            Typ.path_definition(ctx, Typ.project(typ, labels)),
-          );
-    /* Out of fuel. */
-    | (_, [_, ..._]) =>
-      Typ.further_in(
-        ~by=at,
-        Typ.path_definition(ctx, Typ.project(typ, labels)),
-      )
-    };
-  /* A reference to a member of a signature around the type: by the name it is
-     declared with, unless a member of one further in has that name, and then as
-     it is defined, which is read where it is declared. */
-  let member =
-      ({ up, root, path: labels } as member: Grammar.member_ref): Typ.t =>
-    switch (lookup_scope(up, root)) {
-    | Some((scope, { var, typ, _ })) =>
-      let hidden =
-        List.exists(List.take(scopes, up), ~f=({ declared, _ }) =>
-          List.exists(declared, ~f=declared =>
-            hides(declared.root, root, labels)
-          )
-        )
-        || (
-          switch (root) {
-          | TypeRoot(name) =>
-            List.mem(scope.hidden_types, name, ~equal=String.equal)
-          | ValueRoot(_) => false
-          }
-        )
-        || !
-             Option.for_all(
-               var,
-               ~f=is_readable(~as_root=!List.is_empty(labels), ctx),
-             );
-      if (hidden && fuel > 0) {
-        let definition =
-          member_definition(~fuel=fuel - 1, ~at=up, typ, labels);
-        called(
-          ~apply_written,
-          ~fuel=fuel - 1,
-          ~scopes,
-          ~definitions,
-          ctx,
-          definition,
-        );
-      } else {
-        Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels))
-        |> Option.value(~default=Typ.member_as_written(member));
-      };
-    | None => Typ.member_as_written(member)
-    };
-  let structure = (): Typ.t =>
-    switch (term) {
-    | TypeMember(path) => member(path)
-    | Var(_)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_) => ty
-    | ProofOf(e) =>
-      ProofOf(
-        Typ.map_types_in_exp(
-          {
-            f_typ: called_in,
-            f_binder: Typ.bind_shown,
-            f_decl: (ctx, tp, def) => {
-              let (head, params) = Typ.head_and_params(tp);
-              let (inside, ctx) =
-                Typ.bind_shown_alias(ctx, head, ~params, def);
-              (ctx, tp, called_in(inside, def));
-            },
-          },
-          ctx,
-          e,
-        ),
-      )
-      |> rewrap
-    | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
-    | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
-    | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
-    | Parens(ty) => Parens(go(ty)) |> rewrap
-    | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
-    | List(ty) => List(go(ty)) |> rewrap
-    | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
-    | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
-    | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
-    | TypParamAp(fn, arg) =>
-      let fn' = go(fn);
-      /* Where the function is written out here, what it is at the argument:
-         beta-reduce before naming [arg] so [arg] is read under any binders
-         [fn'] introduces and discarded arguments are not traversed. */
-      let reduct =
-        fuel > 0 && (apply_written || !is_abs(fn)) && is_abs(fn')
-          ? Typ.beta(fn', arg) : None;
-      switch (reduct) {
-      | Some(reduct) =>
-        called(
-          ~apply_written,
-          ~fuel=fuel - 1,
-          ~scopes,
-          ~definitions,
-          ctx,
-          reduct,
-        )
       | None =>
-        /* What nothing binds here can have its name for the reader already. */
-        let can_stay = x =>
-          is_free_var_readable(ctx, x) || !Typ.is_bound(ctx, x);
-        let arg = nameable_arg(~can_stay, ctx, ~of_=ty, arg);
-        TypParamAp(fn', go(arg)) |> rewrap;
+        switch (
+          by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
+        ) {
+        | Some(ty) => ty
+        | None => written_out()
+        }
       };
-    | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
-    | Prod(tys) => Prod(List.map(~f=TupleEntry.map_type(go), tys)) |> rewrap
-    | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
-    | Sig(s) =>
-      let items = Sig.items(s);
-      /* A type is taken to be in scope in all of them, so that no name outside
-         is read next to a member of that name. */
-      let ctx =
-        List.fold(items, ~init=ctx, ~f=(ctx, item) =>
-          switch (item.term) {
-          | SigType(tp, def) =>
-            let (head, params) = Typ.head_and_params(tp);
-            snd(Typ.bind_shown_alias(ctx, head, ~params, def));
-          | SigLet(_)
-          | SigModule(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => ctx
-          }
-        );
-      let scopes = [
-        {
-          signature: ty,
-          declared: declared_by(items),
-          hidden_types: [],
-        },
-        ...scopes,
-      ];
-      /* A value is in scope in the items after its own, where it can root a
-         path. Re-binding each type member at its own place lets it hide an
-         earlier module member of the same name for later items. */
-      let items =
-        List.folding_map(
-          items,
-          ~init=ctx,
-          ~f=(ctx, item) => {
-            let after =
-              switch (
-                item.term,
-                Sig.member_of_item(item),
-                Typ.declared_value(item),
-              ) {
-              | (SigType(tp, def), _, _) =>
-                let (head, params) = Typ.head_and_params(tp);
-                snd(Typ.bind_shown_alias(ctx, head, ~params, def));
-              | (_, Some(Val(_, typ)), Some((name, id))) =>
-                fst(Typ.bind_var(ctx, ~name, ~id, ~typ, ()))
-              | (_, Some(Val(_)), None)
-              | (_, Some(TypeManifest(_)) | None, _) => ctx
-              };
-            let definitions = definitions_of(scopes, ctx);
-            let called =
-              called(~apply_written, ~fuel, ~scopes, ~definitions, ctx);
-            (after, Sig.map_typ(called, item));
-          },
-        );
-      Sig(
-        switch (s) {
-        | Open(_) => Open(items)
-        | Closed(_) => Closed(ClosedSig.of_items(items))
-        },
-      )
-      |> rewrap;
     };
-  switch (written_name(ty)) {
-  /* A name as written means what it reads as. */
-  | Some({ name, args }) when can_read(ctx, name) || is_as_written(name) =>
-    /* It can be all that is left of another name, as `a` is of `F(a)` where
-       `type F(a) = a`. */
-    switch (by_name(IdTagged.called(ty))) {
-    | Some(ty) => ty
-    | None => List.is_empty(args) ? ty : structure()
-    }
-  | Some({ args: [], _ } as itself) =>
-    otherwise(~itself=[itself], ~written_out=defined)
-  | Some(itself) => otherwise(~itself=[itself], ~written_out=structure)
-  | None => otherwise(~itself=[], ~written_out=structure)
+    /* What [ty], a name or a path that cannot be read here, or an application
+       of one, is defined as. */
+    let defined = () => {
+      /* One step, as what it is defined as can have a name here. */
+      let definition =
+        switch (Typ.var_of(ty)) {
+        | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=ty)
+        | None => Typ.path_definition(ctx, ty)
+        };
+      /* A variable that is no alias is its own definition, and what nothing
+         binds has none. */
+      fuel <= 0
+      || Typ.fast_equal(definition, ty)
+      || Typ.is_unknown(definition)
+        ? ty
+        : called(
+            ~apply_written,
+            ~fuel=fuel - 1,
+            ~scopes,
+            ~definitions,
+            ~memo,
+            ctx,
+            definition,
+          );
+    };
+    let lookup_scope =
+        (at: int, root: Grammar.member_root): option((scope, declared)) =>
+      List.nth(scopes, at)
+      |> Option.bind(~f=({ declared, _ } as scope) =>
+           List.find(declared, ~f=declared =>
+             Grammar.equal_member_root(declared.root, root)
+           )
+           |> Option.map(~f=declared => (scope, declared))
+         );
+    /* The type [labels] lead to from [typ], which is read at [scopes[at]],
+       returned as read at the innermost scope (`scopes[0]`). Stepping through
+       a nested signature shifts its outer member references down by one so
+       their [up] stays relative to [scopes[at]]. */
+    let rec member_definition =
+            (~fuel, ~at: int, typ: Typ.t, labels: list(string)): Typ.t =>
+      switch (Typ.term_of(typ), labels) {
+      | (_, []) => Typ.further_in(~by=at, typ)
+      | (Parens(inner) | Projector(_, inner), _) =>
+        member_definition(~fuel, ~at, inner, labels)
+      | (TypeMember({ up: u, root, path }), _) when fuel > 0 =>
+        switch (lookup_scope(at + u, root)) {
+        | Some((_, { typ, _ })) =>
+          member_definition(~fuel=fuel - 1, ~at=at + u, typ, path @ labels)
+        | None => Typ.further_in(~by=at, Typ.project(typ, labels))
+        }
+      | (Sig(Closed(items)), [label, ...rest]) when fuel > 0 =>
+        let members = Typ.sig_members(Closed(items));
+        let next =
+          switch (
+            rest,
+            Sig.find_value(members, label),
+            Sig.find_type_def(members, label),
+          ) {
+          | ([], _, t) => t
+          | ([_, ..._], Some(v), Some(t)) =>
+            let is_sig =
+              switch (Typ.term_of(v)) {
+              | Sig(_)
+              | TypeMember(_) => true
+              /* Any other form is a module only if ctx resolves it to a signature. */
+              | _ => Option.is_some(Typ.head_sig(ctx, v))
+              };
+            is_sig ? Some(v) : Some(t);
+          | ([_, ..._], Some(v), None) => Some(v)
+          | ([_, ..._], None, t) => t
+          };
+        switch (next) {
+        | Some(next) =>
+          member_definition(
+            ~fuel=fuel - 1,
+            ~at,
+            Typ.further_in(~by=-1, next),
+            rest,
+          )
+        | None => Unknown(Internal) |> Typ.temp
+        };
+      /* Any other form is either an alias from ctx (unfolded once) or a tuple
+         type whose projection is read in ctx at [at]. */
+      | (_, [_, ..._]) when fuel > 0 =>
+        let head = Typ.weak_head_normalize(ctx, typ);
+        !Typ.fast_equal(head, typ)
+          ? member_definition(~fuel=fuel - 1, ~at, head, labels)
+          : Typ.further_in(
+              ~by=at,
+              Typ.path_definition(ctx, Typ.project(typ, labels)),
+            );
+      /* Out of fuel. */
+      | (_, [_, ..._]) =>
+        Typ.further_in(
+          ~by=at,
+          Typ.path_definition(ctx, Typ.project(typ, labels)),
+        )
+      };
+    /* A reference to a member of a signature around the type: by the name it is
+       declared with, unless a member of one further in has that name, and then as
+       it is defined, which is read where it is declared. */
+    let member =
+        ({ up, root, path: labels } as member: Grammar.member_ref): Typ.t =>
+      switch (lookup_scope(up, root)) {
+      | Some((scope, { var, typ, _ })) =>
+        let hidden =
+          List.exists(List.take(scopes, up), ~f=({ declared, _ }) =>
+            List.exists(declared, ~f=declared =>
+              hides(declared.root, root, labels)
+            )
+          )
+          || (
+            switch (root) {
+            | TypeRoot(name) =>
+              List.mem(scope.hidden_types, name, ~equal=String.equal)
+            | ValueRoot(_) => false
+            }
+          )
+          || !
+               Option.for_all(
+                 var,
+                 ~f=is_readable(~as_root=!List.is_empty(labels), ctx),
+               );
+        if (hidden && fuel > 0) {
+          let definition =
+            member_definition(~fuel=fuel - 1, ~at=up, typ, labels);
+          called(
+            ~apply_written,
+            ~fuel=fuel - 1,
+            ~scopes,
+            ~definitions,
+            ~memo,
+            ctx,
+            definition,
+          );
+        } else {
+          Option.map(var, ~f=x => Typ.project(Var(x) |> Typ.temp, labels))
+          |> Option.value(~default=Typ.member_as_written(member));
+        };
+      | None => Typ.member_as_written(member)
+      };
+    let structure = (): Typ.t =>
+      switch (term) {
+      | TypeMember(path) => member(path)
+      | Var(_)
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_) => ty
+      | ProofOf(e) =>
+        ProofOf(
+          Typ.map_types_in_exp(
+            {
+              f_typ: called_in,
+              f_binder: Typ.bind_shown,
+              f_decl: (ctx, tp, def) => {
+                let (head, params) = Typ.head_and_params(tp);
+                let (inside, ctx) =
+                  Typ.bind_shown_alias(ctx, head, ~params, def);
+                (ctx, tp, called_in(inside, def));
+              },
+            },
+            ctx,
+            e,
+          ),
+        )
+        |> rewrap
+      | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+      | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
+      | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
+      | Parens(ty) => Parens(go(ty)) |> rewrap
+      | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
+      | List(ty) => List(go(ty)) |> rewrap
+      | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
+      | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
+      | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
+      | TypParamAp(fn, arg) =>
+        let fn' = go(fn);
+        /* Where the function is written out here, what it is at the argument:
+           beta-reduce before naming [arg] so [arg] is read under any binders
+           [fn'] introduces and discarded arguments are not traversed. */
+        let reduct =
+          fuel > 0 && (apply_written || !is_abs(fn)) && is_abs(fn')
+            ? Typ.beta(fn', arg) : None;
+        switch (reduct) {
+        | Some(reduct) =>
+          called(
+            ~apply_written,
+            ~fuel=fuel - 1,
+            ~scopes,
+            ~definitions,
+            ~memo,
+            ctx,
+            reduct,
+          )
+        | None =>
+          /* What nothing binds here can have its name for the reader already. */
+          let can_stay = x =>
+            is_free_var_readable(ctx, x) || !Typ.is_bound(ctx, x);
+          let arg = nameable_arg(~can_stay, ctx, ~of_=ty, arg);
+          TypParamAp(fn', go(arg)) |> rewrap;
+        };
+      | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
+      | Prod(tys) =>
+        Prod(List.map(~f=TupleEntry.map_type(go), tys)) |> rewrap
+      | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap
+      | Sig(s) =>
+        let items = Sig.items(s);
+        /* A type is taken to be in scope in all of them, so that no name outside
+           is read next to a member of that name. */
+        let (ctx_sig, type_names) =
+          List.fold(items, ~init=(ctx, []), ~f=((ctx, names), item) =>
+            switch (item.term) {
+            | SigType(tp, def) =>
+              let (head, params) = Typ.head_and_params(tp);
+              let added = List.map(TPat.tyvars_of(head), ~f=TyVar.written);
+              (
+                snd(Typ.bind_shown_alias(ctx, head, ~params, def)),
+                added @ names,
+              );
+            | SigLet(_)
+            | SigModule(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => (ctx, names)
+            }
+          );
+        let memo_sig = memo_under(~ctx, type_names, memo);
+        let scopes = [
+          {
+            signature: ty,
+            declared: declared_by(items),
+            hidden_types: [],
+          },
+          ...scopes,
+        ];
+        /* A value is in scope in the items after its own, where it can root a
+           path. Re-binding each type member at its own place lets it hide an
+           earlier module member of the same name for later items. */
+        let items =
+          List.folding_map(
+            items,
+            ~init=(ctx_sig, memo_sig),
+            ~f=((ctx, memo), item) => {
+              let (after, memo_after) =
+                switch (
+                  item.term,
+                  Sig.member_of_item(item),
+                  Typ.declared_value(item),
+                ) {
+                | (SigType(tp, def), _, _) =>
+                  let (head, params) = Typ.head_and_params(tp);
+                  let added =
+                    List.map(TPat.tyvars_of(head), ~f=TyVar.written);
+                  (
+                    snd(Typ.bind_shown_alias(ctx, head, ~params, def)),
+                    memo_under(~ctx, added, memo),
+                  );
+                | (_, Some(Val(_, typ)), Some((name, id))) => (
+                    fst(Typ.bind_var(ctx, ~name, ~id, ~typ, ())),
+                    memo_under(~ctx, [name], memo),
+                  )
+                | (_, Some(Val(_)), None)
+                | (_, Some(TypeManifest(_)) | None, _) => (ctx, memo)
+                };
+              let definitions = definitions_of(scopes, ctx);
+              let called =
+                called(
+                  ~apply_written,
+                  ~fuel,
+                  ~scopes,
+                  ~definitions,
+                  ~memo,
+                  ctx,
+                );
+              ((after, memo_after), Sig.map_typ(called, item));
+            },
+          );
+        Sig(
+          switch (s) {
+          | Open(_) => Open(items)
+          | Closed(_) => Closed(ClosedSig.of_items(items))
+          },
+        )
+        |> rewrap;
+      };
+    switch (written_name(ty)) {
+    /* A name as written means what it reads as. */
+    | Some({ name, args }) when can_read(ctx, name) || is_as_written(name) =>
+      /* It can be all that is left of another name, as `a` is of `F(a)` where
+         `type F(a) = a`. */
+      switch (by_name(IdTagged.called(ty))) {
+      | Some(ty) => ty
+      | None => List.is_empty(args) ? ty : structure()
+      }
+    | Some({ args: [], _ } as itself) =>
+      otherwise(~itself=[itself], ~written_out=defined)
+    | Some(itself) => otherwise(~itself=[itself], ~written_out=structure)
+    | None => otherwise(~itself=[], ~written_out=structure)
+    };
   };
+  fuel > 0 ? memo_visit(memo, ty, run) : run();
 };
 
 /* Once for all the types shown in one place: what is defined there is looked
    through for the first name that needs it. */
 let called_in_ctx = (~apply_written: bool, ctx: Ctx.t): (Typ.t => Typ.t) => {
   let definitions = lazy(definitions_in(~within=[], ctx));
-  ty => called(~apply_written, ~definitions, ctx, ty);
+  let memo = memo_create();
+  ty => called(~apply_written, ~definitions, ~memo, ctx, ty);
 };
 
 let called_here = called_in_ctx(~apply_written=true);

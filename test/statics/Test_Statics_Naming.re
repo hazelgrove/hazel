@@ -481,6 +481,28 @@ let shown_tests = [
     "module it = { module M = { type T = Int; let v : T = 1 }; let a = M.v; type M = { type T = Bool }; let b = a } in it",
     "{ module M:{ type T = Int; let v:T }; let a:M.T; type M = { type T = Bool }; let b:Int }",
   ),
+  test("A shadowed type function with a large DAG argument finishes fast", () => {
+    let n = 20;
+    let defs =
+      String.concat(
+        List.init(n, ~f=i =>
+          sprintf("type T%d = (T%d, T%d) in ", i + 1, i, i)
+        ),
+      );
+    let shadows =
+      String.concat(
+        List.init(n + 1, ~f=i => sprintf("type T%d = Bool in ", i)),
+      );
+    let src =
+      sprintf(
+        "type F(a) = Int in type T0 = Int in %s let it : F(T%d) = 1 in type F = Bool in %s it",
+        defs,
+        n,
+        shadows,
+      );
+    let (ctx, ty) = last(src);
+    Alcotest.(check(string))("result", "Int", shown(ctx, ty));
+  }),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */

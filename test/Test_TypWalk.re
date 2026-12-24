@@ -238,6 +238,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
+  ("names shown", ty => ignore(Naming.called_here(bound, ty))),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
