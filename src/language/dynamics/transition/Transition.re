@@ -240,7 +240,8 @@ let stays_in_place: step_kind => bool =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 /* The type of the ascription that a step of `d` pushes into the expression
    under it. What the step goes on with has that expression's id, but not

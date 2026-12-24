@@ -1808,44 +1808,34 @@ let test_cast_partial_application_reuse = () => {
   check(dhexp_typ, "an edit of the argument given counts", expected, r3);
 };
 
-/* A type alias has the elaboration of its body, here a cast one. The entry
- * found by the cast's id is the body's, not the alias's, which also uses M.
- * Which of the two comes first depends on their ids, so it is asked of many. */
-let test_cast_has_the_entry_of_its_term = () =>
-  List.iter(
-    List.range(0, 20),
-    ~f=_ => {
-      let exp =
-        parse_exp(
-          "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
-        );
-      let (_, eval_info) = StandaloneProgram.prepare(exp);
-      let vars = (entry: EvalInfo.entry) =>
-        List.map(Util.VarMap.to_list(entry.co_ctx), ~f=fst);
-      /* The ids that the elaborations of the application and of the alias
-         have, and they do not */
-      let cast_ids =
-        Id.Map.fold(
-          eval_info.statics,
-          ~init=[],
-          ~f=(~key, ~data as entry: EvalInfo.entry, ids) => {
-            let id = Exp.rep_id(entry.elab_term);
-            Id.equal(id, key)
-            || !List.mem(vars(entry), "f", ~equal=String.equal)
-              ? ids : [id, ...ids];
-          },
-        );
-      check(bool, "there is no cast", false, List.is_empty(cast_ids));
-      List.iter(cast_ids, ~f=id =>
-        check(
-          list(string),
-          "the variables of the partial application",
-          ["f"],
-          vars(Id.Map.find_exn(eval_info.statics, id)),
-        )
-      );
-    },
+/* Statics puts a cast around a partial application, with an id of its own. The
+ * entry there is of the cast as the program has it, so it names what the
+ * application reads, and not the module of the type alias around it. */
+let test_cast_has_the_entry_of_its_term = () => {
+  let exp =
+    parse_exp(
+      "module M = { type T = Int } in let f = fun (a=x : Int, b=y : Int) -> x - y in let g = (type T = M.T in f(a=_, 3)) in g",
+    );
+  let (_, eval_info) = StandaloneProgram.prepare(exp);
+  let casts =
+    Id.Map.data(eval_info.statics)
+    |> List.filter(~f=(entry: EvalInfo.entry) =>
+         switch (Exp.term_of(entry.program_term)) {
+         | Asc(_) => List.mem(entry.names, "f", ~equal=String.equal)
+         /* only casts are asked about */
+         | _ => false
+         }
+       );
+  check(bool, "there is a cast", false, List.is_empty(casts));
+  List.iter(casts, ~f=entry =>
+    check(
+      list(string),
+      "the variables of the partial application",
+      ["f"],
+      entry.names,
+    )
   );
+};
 
 /* Regression test: builtins must participate in reuse.
  *

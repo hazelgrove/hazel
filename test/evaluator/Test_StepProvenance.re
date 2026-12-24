@@ -146,6 +146,7 @@ let tests = (
             Ascription,
             RemoveTypeAlias,
             RemoveParens,
+            RemoveExplicitNonlabel,
           ],
         );
       },
