@@ -1443,7 +1443,14 @@ let test_worker_decode_failures = () =>
                       true,
                       String.is_substring(message, ~substring=expected),
                     )
-                  | _ => fail("expected a decode error")
+                  | Ok(_) => fail("expected a decode error, got Ok")
+                  | Error(ProgramResult.Timeout) =>
+                    fail("expected a decode error, got Timeout")
+                  | Error(ProgramResult.EvaulatorError(err)) =>
+                    fail(
+                      "expected a decode error, got EvaluatorError: "
+                      ++ EvaluatorError.show(err),
+                    )
                   }
                 );
               });
