@@ -1726,15 +1726,24 @@ and uexp_to_info_map =
       let probe_targets =
         SubexpProbeTargets.union_all([t1.probe_targets, t2.probe_targets]);
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
+      let unknown = IdTagged.FreshGrammar.Typ.unknown(Internal);
+      let elab_unknown = () => {
+        let hide = (info: Info.exp, elab) =>
+          at_unknown(ctx, ~ana=unknown, elab, info.elab_syn_ty)
+          |> Option.value_map(~default=elab, ~f=snd);
+        TupleExtension(hide(t1, e1_elab), hide(t2, e2_elab)) |> rewrap;
+      };
 
       switch (
         Typ.tuple_type(MatchedTyp.head(ctx, t1.elab_syn_ty)),
         Typ.tuple_type(MatchedTyp.head(ctx, t2.elab_syn_ty)),
       ) {
       | (Entries(ts1), Entries(ts2)) =>
-        let ty =
-          Typ.product_extension(ts1, ts2)
-          |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+        let (elab_term, ty) =
+          switch (Typ.product_extension(ts1, ts2)) {
+          | Some(ty) => (elab_term, ty)
+          | None => (elab_unknown(), unknown)
+          };
         add(
           ~elab_term,
           ~elab_syn_ty=ty,
@@ -1746,8 +1755,8 @@ and uexp_to_info_map =
       | (MayBeTuple | NoTuple, _)
       | (Entries(_), MayBeTuple | NoTuple) =>
         add(
-          ~elab_term,
-          ~elab_syn_ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+          ~elab_term=elab_unknown(),
+          ~elab_syn_ty=unknown,
           ~marks=[],
           ~co_ctx,
           ~probe_targets,
