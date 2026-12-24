@@ -58,6 +58,10 @@ let chat_of = (action: Action.t): option(Id.t) =>
 let release_chat = (chat_id: Id.t, model: Model.t): Model.t => {
   let drop = (pending: option(Id.t)) =>
     Option.equal(Id.equal, pending, Some(chat_id)) ? None : pending;
+  /* the streamed text is shown under whichever chat is awaited */
+  let model =
+    Option.equal(Id.equal, model.awaiting_response, Some(chat_id))
+      ? AgentUtils.clear_pending_assistant_stream(model) : model;
   {
     ...model,
     awaiting_response: drop(model.awaiting_response),

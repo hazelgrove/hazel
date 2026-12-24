@@ -871,6 +871,46 @@ let test_answer_for_a_deleted_chat_ends_the_wait = () => {
   );
 };
 
+let test_releasing_a_chat_drops_its_stream = () => {
+  let streaming = (agent: Agent.Model.t) => {
+    ...with_busy_main(~seq=1, agent),
+    pending_assistant_content: "partial",
+    pending_assistant_reasoning: "thought",
+  };
+  let agent = streaming(Agent.Utils.init());
+  let deleted = agent.chat_system.current;
+  let scheduled = ref([]);
+  let without =
+    run_update(
+      ChatSystemAction(DeleteChat(deleted)),
+      run_update(
+        ChatSystemAction(NewChat("system", "notes")),
+        agent,
+        scheduled,
+      ),
+      scheduled,
+    );
+  let released =
+    run_update(StreamDelta(deleted, 1, "more", ""), without, scheduled);
+  check(string, "content dropped", "", released.pending_assistant_content);
+  check(
+    string,
+    "reasoning dropped",
+    "",
+    released.pending_assistant_reasoning,
+  );
+  /* another chat's answer leaves the stream alone */
+  let other =
+    run_update(StreamDelta(Id.mk(), 1, "late", ""), agent, scheduled);
+  check(string, "content kept", "partial", other.pending_assistant_content);
+  check(
+    string,
+    "reasoning kept",
+    "thought",
+    other.pending_assistant_reasoning,
+  );
+};
+
 let tests = [
   (
     "AgentControlFlow",
@@ -909,6 +949,11 @@ let tests = [
         "StreamDelta: accumulates when pending_ignore is for a different seq",
         `Quick,
         test_stream_delta_accumulates_on_seq_mismatch,
+      ),
+      test_case(
+        "releasing a deleted chat drops its streamed text",
+        `Quick,
+        test_releasing_a_chat_drops_its_stream,
       ),
       test_case(
         "StopAgenticLoop: clears awaiting, sets pending_ignore_main for current flight",
