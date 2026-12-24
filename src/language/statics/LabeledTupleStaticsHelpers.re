@@ -447,6 +447,21 @@ let expected_labels_of_ana =
   | (None, [] | [_, _, ..._]) => None
   };
 
+/* A piece of a message the cursor inspector also shows: joined to text in
+   ErrorPrint, rendered with label styling in CursorInspector. */
+type message_part =
+  | Text(string)
+  | Label(LabeledTuple.label);
+
+let named_labels_parts =
+    (names: list(LabeledTuple.label)): list(message_part) => [
+  Text(List.length(names) == 1 ? "label " : "labels "),
+  ...List.intersperse(
+       List.map(names, ~f=name => Label(name)),
+       ~sep=Text(", "),
+     ),
+];
+
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
    missing. A label it should not have is not said here: it is marked on its
@@ -456,7 +471,8 @@ let expected_labels_of_ana =
    tuple's size is `written_size` if it is given, as syn leaves out repeated
    labels. */
 let shape_mismatch_message =
-    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
+    : option(list(message_part)) => {
   let labels = (ty: Typ.t) =>
     switch (MatchedTyp.head(ctx, ty).term) {
     | Prod([_, ..._] as tys) =>
@@ -495,11 +511,6 @@ let shape_mismatch_message =
     let actual_size =
       Option.value(written_size, ~default=List.length(actual));
     let size = n => Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
-    let quoted = names =>
-      String.concat(
-        ~sep=", ",
-        List.map(names, ~f=Token.quote_label_when_necessary),
-      );
     let sizes =
       expected_size == actual_size
         ? None
@@ -510,20 +521,15 @@ let shape_mismatch_message =
               size(actual_size),
             ),
           );
-    let labels = names =>
-      (List.length(names) == 1 ? "label " : "labels ") ++ quoted(names);
-    let missing_labels =
-      List.is_empty(missing) ? None : Some("missing " ++ labels(missing));
-    switch (sizes, missing_labels) {
-    | (None, None) => None
-    | (Some(sizes), None) => Some(sizes)
-    | (Some(sizes), Some(missing_labels)) =>
-      Some(sizes ++ "; " ++ missing_labels)
-    | (None, Some(missing_labels)) =>
+    switch (sizes, missing) {
+    | (None, []) => None
+    | (Some(sizes), []) => Some([Text(sizes)])
+    | (Some(sizes), [_, ..._]) =>
+      Some([Text(sizes ++ "; missing "), ...named_labels_parts(missing)])
+    | (None, [_, ..._]) =>
       Some(
-        String.capitalize(missing_labels)
-        ++ "; expecting "
-        ++ labels(expected_names),
+        [Text("Missing "), ...named_labels_parts(missing)]
+        @ [Text("; expecting "), ...named_labels_parts(expected_names)],
       )
     };
   | _ => None
@@ -552,7 +558,8 @@ let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
 };
 
 let hidden_label_message =
-    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t)): option(string) => {
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
+    : option(list(message_part)) => {
   let all = Option.to_list(ana) @ tys;
   let meet = tys =>
     switch (tys) {
@@ -568,12 +575,6 @@ let hidden_label_message =
     let labels = ty => labels_in(Typ.normalize(ctx, ty));
     let diff = (xs, ys) =>
       List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let named = (names: list(LabeledTuple.label)) =>
-      (List.length(names) == 1 ? "label " : "labels ")
-      ++ String.concat(
-           ~sep=", ",
-           List.map(names, ~f=Token.quote_label_when_necessary),
-         );
     let in_any = tys =>
       List.stable_dedup(
         List.concat_map(tys, ~f=labels),
@@ -598,16 +599,19 @@ let hidden_label_message =
     let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
     Some(
       switch (missing, unexpected) {
-      | ([_, ..._], _) => "missing " ++ named(missing)
+      | ([_, ..._], _) => [
+          Text("missing "),
+          ...named_labels_parts(missing),
+        ]
       | ([], [_, ..._]) =>
-        "unexpected "
-        ++ named(unexpected)
-        ++ (
+        [Text("unexpected "), ...named_labels_parts(unexpected)]
+        @ (
           List.is_empty(expected)
-            ? "; no labels were expected" : "; expecting " ++ named(expected)
+            ? [Text("; no labels were expected")]
+            : [Text("; expecting "), ...named_labels_parts(expected)]
         )
       /* The same labels, at different places */
-      | ([], []) => "missing " ++ named(in_any(all))
+      | ([], []) => [Text("missing "), ...named_labels_parts(in_any(all))]
       },
     );
   };

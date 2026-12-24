@@ -61,13 +61,24 @@ module Print = {
 
 let prn = sprintf;
 
+let string_of_label_parts =
+    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+  parts
+  |> List.map(
+       ~f=
+         fun
+         | LabeledTupleStaticsHelpers.Text(s) => s
+         | Label(l) => Token.quote_label_when_necessary(l),
+     )
+  |> String.concat(~sep="");
+
 /* The message, saying also that a label is at fault where the types it shows
    do not tell */
 let with_hidden_label =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
     : string =>
   switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
-  | Some(label) => message ++ "; " ++ label
+  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
   | None => message
   };
 
@@ -83,7 +94,7 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(message) => message
+  | Some(parts) => string_of_label_parts(parts)
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
