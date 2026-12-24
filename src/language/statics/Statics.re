@@ -2774,10 +2774,7 @@ and uexp_to_info_map =
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' =
-        binder_info(
-          ~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))),
-          p,
-        );
+        binder_info(~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))), p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
