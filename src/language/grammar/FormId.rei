@@ -19,11 +19,11 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr
   | MPatName
+  | LabelName
   | Type
   | InfixDelimiterPrefix;
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
@@ -79,6 +79,7 @@ type family =
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -125,8 +126,8 @@ type t =
   | Compound(family)
   | Tok(Token.t)
   | TokInfix(Token.t);
-let label_of_family: family => Label.t;
-let label_of: t => Label.t;
+let label_of_family: family => FormLabel.t;
+let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;
 let delims: list(Token.t);
 let bin_op_to_string: Operators.op_bin => Token.t;
