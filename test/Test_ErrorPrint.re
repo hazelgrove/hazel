@@ -656,6 +656,36 @@ let tests = [
   (
     "ErrorPrint.Modules",
     [
+      hint_case(
+        "a type member of other parameters: both sides as types",
+        "module M : { type T = Int } = { type T(a) = Int } in M",
+        [
+          error_on(
+            "Int",
+            "Type member T is defined as abs a -> Int but its signature declares Int",
+          ),
+        ],
+      ),
+      hint_case(
+        "a type member of the same parameters",
+        "module M : { type F(a) = a } = { type F(a) = (a, a) } in M",
+        [
+          error_on(
+            "(a, a)",
+            "Type member F is defined as abs a -> (a, a) but its signature declares abs a -> a",
+          ),
+        ],
+      ),
+      hint_case(
+        "a recursive type member",
+        "module M : { type T = + A(T) } = { type T = + A(T) + B } in M",
+        [
+          error_on(
+            "+ A(T) + B",
+            "Type member T is defined as rec T -> (+ A(T) + B) but its signature declares rec T -> (+ A(T))",
+          ),
+        ],
+      ),
       /* A member that doesn't fit is reported beside the missing ones, which
          come first, and the extra ones, each at its name (2493/F17). */
       test_case(

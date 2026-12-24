@@ -1040,7 +1040,7 @@ let at_signatures = [
         "a type function for T",
         "{ type T(a) = a; let x = 1; let y(n) = n < 1 }",
         Errors([
-          "a: Type member T is defined as a but its signature declares Int",
+          "a: Type member T is defined as abs a -> a but its signature declares Int",
         ]),
       ),
       (
