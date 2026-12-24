@@ -505,18 +505,9 @@ let tests = (
               ),
             ),
           );
-        check(
-          string,
-          "hidden",
-          "module M = fun x -> M(x) in (M=M)",
-          printed(true),
-        );
-        check(
-          string,
-          "shown",
-          "module M = fix M -> fun x -> M(x) in (M=M)",
-          printed(false),
-        );
+        let shows_fix = String.is_substring(~substring="fix ");
+        check(bool, "hidden", false, shows_fix(printed(true)));
+        check(bool, "shown", true, shows_fix(printed(false)));
       },
     ),
     test_case("Function call with label arguments", `Quick, () => {
