@@ -647,7 +647,7 @@ let is_unnamed = (ty: t): bool =>
 let has_names: t => bool = somewhere(ty => !is_unnamed(ty));
 
 let names_disagree: t => bool =
-  somewhere(ty =>
+  TypWalk.somewhere(~in_names=true, ty =>
     switch (IdTagged.names(ty)) {
     | Disagree(_) => true
     | Unnamed

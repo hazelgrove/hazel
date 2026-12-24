@@ -814,6 +814,14 @@ let together_tests = [
     | _ => Alcotest.fail("expected pair")
     };
   }),
+  together(
+    "A disagreement inside a name's argument is still reported when written out",
+    ~said=age_or_size,
+    ages
+    ++ " type Foo(a) = (Int, Int) in let x : Foo(Age) = (1, 1) in let y : Foo(Size) = (1, 1) in let z : (Age, Int) = (1, 1) in",
+    ["[x, y]", "[x, y, z]", "[z, y, x]"],
+    "[Foo(Int)]",
+  ),
 ];
 
 /* ==================== Laws ==================== */
