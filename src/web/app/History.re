@@ -146,7 +146,18 @@ module Update = {
       if (stores && !Editors.Model.same_chat_slides(from, editors)) {
         Editors.Store.save_chats(from);
       };
-      records ? Editors.Model.gone_chats(~from, editors) : [];
+      let gone = records ? Editors.Model.gone_chats(~from, editors) : [];
+      /* A mode switch or a reload may read the stored slide list before the
+         next autosave, so it follows the page's at once, with the slide now on
+         screen under its name. An import's list stays the import's. */
+      if (records
+          && (
+            !List.is_empty(gone)
+            || !Editors.Model.same_slide_names(from, editors)
+          )) {
+        Editors.Store.save_slides(editors);
+      };
+      gone;
     };
 
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {

@@ -21,6 +21,8 @@ module Model: {
   /* Whether two pages have the same slides with chats on screen and in
      memory. */
   let same_chat_slides: (t, t) => bool;
+  /* Whether a mode's list of slides is unchanged. */
+  let same_slide_names: (t, t) => bool;
   /* The slides of `from` that `model`, in the same mode, no longer has, with
      their chats; and `model` with such chats put back. */
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
@@ -50,6 +52,8 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~instructor_mode: bool, Model.t) => unit;
+  /* The list of slides, and the one on screen. */
+  let save_slides: Model.t => unit;
   /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
   /* Everything stored but the chats, and writing it again. */

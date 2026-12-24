@@ -116,6 +116,24 @@ module Model = {
     );
   };
 
+  /* Whether a mode's list of slides is unchanged. Pages of different modes
+     list different slides, so neither changes the other's. */
+  let same_slide_names = (a: t, b: t): bool =>
+    switch (a, b) {
+    | (Scratch(x), Scratch(y))
+    | (Documentation(x), Documentation(y)) =>
+      List.equal(
+        String.equal,
+        ScratchMode.Model.scratchpad_names(x),
+        ScratchMode.Model.scratchpad_names(y),
+      )
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      true
+    };
+
   /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
      stored. */
   let gone_chats = (~from: t, model: t) =>
@@ -328,6 +346,16 @@ module Store = {
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
     };
   };
+
+  /* The list of slides, and the one on screen. */
+  let save_slides = (model: Model.t) =>
+    switch (model) {
+    | Model.Scratch(m) => ScratchMode.Persist.save_current("scratch", m)
+    | Model.Documentation(m) => ScratchMode.Persist.save_current("doc", m)
+    | Model.Tutorial(_)
+    | Model.Exercises(_)
+    | Model.Config(_) => ()
+    };
 
   /* See ScratchMode.Persist.save_chats. */
   let save_chats = (model: Model.t) =>
