@@ -292,5 +292,44 @@ let tests = (
         check(string, "back on first config slide", "ok", config_status());
       })
     ),
+    /* A failure before ReusePlan arrives (e.g. ACK timeout) must clear the
+       previous version's probe/test dynamics rather than leaving them beside
+       the error. */
+    test_case(
+      "A failure before ReusePlan clears stale dynamics from the old program",
+      `Quick,
+      () =>
+      with_page((page, ~run as _, ~finish) => {
+        type_(page, "test 1 == 1 end");
+        refresh(page);
+        finish();
+        check(
+          option(int),
+          "passing test before edit",
+          Some(1),
+          Option.map(EvalResult.Model.test_results(cell(page).result), ~f=t =>
+            t.passing
+          ),
+        );
+        type_(page, "; 2");
+        refresh(page);
+        switch (WorkerClient.latest_request^) {
+        | None => fail("expected in-flight request")
+        | Some({ request, callbacks, _ }) =>
+          WorkerClient.latest_request := None;
+          callbacks.on_timeout(request.batch);
+        };
+        settle(page);
+        check_shown("failed", ("test 1 == 1 end; 2", "failed"), page);
+        check(
+          option(int),
+          "no stale test results from old version",
+          None,
+          Option.map(EvalResult.Model.test_results(cell(page).result), ~f=t =>
+            t.passing
+          ),
+        );
+      })
+    ),
   ],
 );
