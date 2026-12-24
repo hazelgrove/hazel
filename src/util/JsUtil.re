@@ -648,17 +648,14 @@ let hasPointerCapture = (e: Js.t(Dom_html.element), pointerId: int) =>
   );
 
 let set_css_custom_property = (name: string, value: string): unit =>
-  /* No document under Node (the test runner). */
-  if (Js.Optdef.test(Js.Unsafe.global##.document)) {
-    Js.Unsafe.meth_call(
-      Dom_html.document##.documentElement##.style,
-      "setProperty",
-      [|
-        Js.Unsafe.inject(Js.string(name)),
-        Js.Unsafe.inject(Js.string(value)),
-      |],
-    );
-  };
+  Js.Unsafe.meth_call(
+    Dom_html.document##.documentElement##.style,
+    "setProperty",
+    [|
+      Js.Unsafe.inject(Js.string(name)),
+      Js.Unsafe.inject(Js.string(value)),
+    |],
+  );
 
 let delay = (delay: float, callback: unit => unit) => {
   let _ =
