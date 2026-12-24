@@ -137,6 +137,7 @@ let apply =
     )
     : CrashHandling.Model.t => {
   restart_caret_animation();
+  let was_crashed = Option.is_some(CrashHandling.current_exception^);
 
   if (leaves_slide(action)) {
     ShareLink.before_leaving_slide(
@@ -144,6 +145,9 @@ let apply =
       Page.Store.save(model.model.current.current)
     );
   };
+
+  let open_content = (m: CrashHandling.Model.t) =>
+    Editors.Model.open_content(m.model.current.current.editors);
 
   /* This function is split into two phases, update and calculate.
      The intention is that eventually, the calculate phase will be
@@ -179,6 +183,11 @@ let apply =
   | Refresh
   | Start => ()
   };
+  ShareLink.after_change(
+    ~crashed=was_crashed || Option.is_some(CrashHandling.current_exception^),
+    ~changed=() => !Poly.equal(open_content(model), open_content(model')),
+    ~save=() => Page.Store.save(model'.model.current.current),
+  );
 
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {

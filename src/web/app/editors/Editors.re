@@ -58,6 +58,26 @@ module Model = {
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
+  /* The open scratchpad's name and program, to tell whether an action edited
+     it. Caret moves and completion suggestions change neither. */
+  let open_content: t => option((string, string)) =
+    fun
+    | Scratch(m) =>
+      List.nth(m.scratchpads, m.current)
+      |> Option.map(~f=(sp: ScratchMode.Scratchpad.t) =>
+           (
+             sp.name,
+             switch (sp.kind) {
+             | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+             | Drv(_) => ""
+             },
+           )
+         )
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_)
+    | Tutorial(_) => None;
+
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
      scratchpads inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
@@ -162,7 +182,7 @@ module Store = {
     |> ConfigurationMode.Model.unpersist(~settings);
 
   let load = (~settings, ~instructor_mode) => {
-    /* Reads the link but leaves it: Main takes it out of the address once
+    /* A link that can be read stays in the address: Main takes it out once
        the scratchpad it opened is saved. */
     switch (ShareLink.current()) {
     | Some(link) =>
@@ -171,6 +191,7 @@ module Store = {
         |> ScratchMode.open_shared(~settings, "scratch", link),
       )
     | None =>
+      ShareLink.clear_unreadable();
       let mode = StoreMode.load();
       switch (mode) {
       | Scratch => Model.Scratch(load_scratch(~settings))

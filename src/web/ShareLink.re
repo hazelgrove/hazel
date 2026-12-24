@@ -40,11 +40,28 @@ let clear_address = (): unit =>
 
 let may_save_on_leave = (~crashed: bool): bool => !crashed && !in_address();
 
-let before_leaving_slide = (~crashed: bool, ~save: unit => unit): unit =>
+let clear_unreadable = (): unit =>
+  if (in_address() && Option.is_none(current())) {
+    clear_address();
+  };
+
+let save_now = (~crashed: bool, ~save: unit => unit): unit =>
   if (!crashed && in_address()) {
     save();
     clear_address();
   };
+
+let before_leaving_slide = save_now;
+
+let has_crashed = ref(false);
+
+let after_change =
+    (~crashed: bool, ~changed: unit => bool, ~save: unit => unit): unit => {
+  has_crashed := has_crashed^ || crashed;
+  if (! has_crashed^ && in_address() && changed()) {
+    save_now(~crashed, ~save);
+  };
+};
 
 let after_save = (~crashed: bool): unit =>
   if (!crashed && in_address()) {

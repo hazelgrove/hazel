@@ -427,6 +427,78 @@ let address = [
       )
     );
   }),
+  case("the first edit saves what a link opened, unless the page crashed", () => {
+    let url =
+      ShareLink.url({
+        name: "Demo",
+        text: "1",
+      });
+    let saves = ref(0);
+    let act = (~crashed, ~changed) =>
+      ShareLink.after_change(
+        ~crashed,
+        ~changed=() => changed,
+        ~save=() => incr(saves),
+      );
+    let leaving_saves = () => ShareLink.may_save_on_leave(~crashed=false);
+    at_address("http://localhost/", _ => {
+      at_address(
+        url,
+        _ => {
+          act(~crashed=false, ~changed=false);
+          check(int, "not before an edit", 0, saves^);
+          check(bool, "leaving does not save yet", false, leaving_saves());
+          act(~crashed=false, ~changed=true);
+          act(~crashed=false, ~changed=true);
+          check(int, "saved at the first edit", 1, saves^);
+          check(bool, "leaving saves from then on", true, leaving_saves());
+        },
+      );
+      /* Last, as a page that has crashed stays so. */
+      at_address(
+        url,
+        _ => {
+          act(~crashed=true, ~changed=true);
+          act(~crashed=false, ~changed=true);
+          check(int, "not on a crash, nor an edit after one", 1, saves^);
+          check(bool, "the link stays", true, ShareLink.in_address());
+        },
+      );
+    });
+  }),
+  case("an edit changes the open content, a caret move does not", () => {
+    let m: ScratchMode.Model.t = {
+      current: 0,
+      scratchpads: [ScratchMode.Scratchpad.blank_code("Demo")],
+    };
+    let content = m => Editors.Model.open_content(Scratch(m));
+    let perform = (action: Haz3lcore.Action.t, m) =>
+      ScratchMode.Update.update(
+        ~schedule_action=_ => (),
+        ~settings=Settings.Model.init,
+        ~is_documentation=false,
+        CellAction(MainEditor(Perform(action))),
+        m,
+      ).
+        model;
+    let typed = perform(Insert("1"), m);
+    check(bool, "typing", false, Poly.equal(content(m), content(typed)));
+    check(
+      bool,
+      "moving",
+      true,
+      Poly.equal(content(typed), content(perform(Move(Start), typed))),
+    );
+  }),
+  case("a link that cannot be read is taken out at page load", () => {
+    Editors.StoreMode.save(Scratch);
+    at_address("http://localhost/", _ =>
+      at_address("http://localhost/?name=Demo&share=%25&x=2", address => {
+        ignore(Editors.Store.load(~settings, ~instructor_mode=false));
+        check(string, "gone", "http://localhost/?x=2", address());
+      })
+    );
+  }),
   case("only the link is taken out of the address", () =>
     List.iter(
       [
