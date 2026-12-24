@@ -49,6 +49,10 @@ module Model = {
   type entry = {
     /* before the step on the undo stack, after it on the redo stack */
     state,
+    /* The slide on which the entry can be restored: where its step ended on
+       the undo stack, where it began on the redo stack. They differ if the
+       step added or deleted a slide. */
+    editor_key: string,
     focus: option(Haz3lcore.FocusEffect.snapshot),
     step: UndoStep.t,
   };
@@ -135,6 +139,59 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
+  /* Undo and redo stay within the mode and slide they are asked in: a step
+     made elsewhere is refused, and waits until the user is back there. An
+     entry is a whole page, so restoring one from another mode would drop the
+     mode being left, with the text typed there since. */
+  let same_slide = (entry: Model.entry, current: Model.state): bool =>
+    String.equal(
+      entry.editor_key,
+      Editors.Model.editor_key(current.editors),
+    );
+
+  let navigate = (~focus, ~undo, model: Model.t): Updated.t(Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [{ model: entry, _ } as x, ...rest]
+        when same_slide(entry, model.current) =>
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      let current = keep_environment(~from=model.current, entry.state);
+      Page.Store.save_left(~left=model.current, current);
+      let left =
+        Model.{
+          state: slim(model.current),
+          editor_key: Editors.Model.editor_key(current.editors),
+          focus,
+          step: entry.step,
+        };
+      let destination =
+        push_entry(
+          {
+            ...x,
+            model: left,
+          },
+          destination,
+        );
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+            tail: None,
+          },
+      };
+    | [_, ..._]
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    };
+  };
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
       (
@@ -148,64 +205,8 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack:
-              push_entry(
-                {
-                  ...x,
-                  model:
-                    Model.{
-                      ...x.model,
-                      state: slim(model.current),
-                      focus,
-                    },
-                },
-                model.redo_stack,
-              ),
-            tail: None,
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack:
-              push_entry(
-                {
-                  ...x,
-                  model:
-                    Model.{
-                      ...x.model,
-                      state: slim(model.current),
-                      focus,
-                    },
-                },
-                model.undo_stack,
-              ),
-            redo_stack: rest,
-            tail: None,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~focus, ~undo=false, model)
     | action =>
       let current =
         Page.Update.update(
@@ -237,6 +238,8 @@ module Update = {
                 model:
                   Model.{
                     state: slim(model.current),
+                    editor_key:
+                      Editors.Model.editor_key(current.model.editors),
                     focus,
                     step:
                       Option.value_map(

@@ -11,6 +11,7 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
+    editor_key: string,
     focus: option(Haz3lcore.FocusEffect.snapshot),
     step: UndoStep.t,
   };

@@ -6,6 +6,25 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
+/* Runs `f` from an empty store, which is put back afterwards: leaving a slide
+   saves it, and mk_model reads what is saved. */
+let with_store = (f: unit => 'a): 'a => {
+  let (cache, pending) = (HazelDB.cache^, HazelDB.pending^);
+  HazelDB.cache := Util.Maps.StringMap.empty;
+  Fun.protect(
+    f,
+    ~finally=() => {
+      HazelDB.cache := cache;
+      HazelDB.pending := pending;
+    },
+  );
+};
+/* Each test with a store of its own. */
+let with_stores = (tests: list(test_case(unit))): list(test_case(unit)) =>
+  List.map(tests, ~f=((name, speed, run)) =>
+    (name, speed, () => with_store(run))
+  );
+
 let mk_model = (): History.Model.t => {
   let globals = Globals.Model.init();
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
@@ -76,14 +95,14 @@ let apply_at =
   ).
     model;
 
+let clock = ref(0.);
 /* An action after a pause long enough to make it an undo step of its own. */
-let apply = {
-  let clock = ref(0.);
-  (model, action) => {
-    clock := clock^ +. UndoStep.pause_ms;
-    apply_at(~now=clock^, model, action);
-  };
+let apply = (model, action) => {
+  clock := clock^ +. UndoStep.pause_ms;
+  apply_at(~now=clock^, model, action);
 };
+/* An action right after the last one. */
+let apply_soon = (model, action) => apply_at(~now=clock^, model, action);
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -344,7 +363,7 @@ let rewrite_text = m => CodeEditable.Model.to_string(rewrite_editor(m));
 
 let tests = (
   "Undo",
-  [
+  with_stores([
     test_case(
       "undo entries don't keep syntax; it is rebuilt on restore",
       `Quick,
@@ -1938,5 +1957,5 @@ let tests = (
         );
       },
     ),
-  ],
+  ]),
 );

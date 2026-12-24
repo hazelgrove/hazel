@@ -78,6 +78,15 @@ module Store = {
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
   };
+
+  let save_left = (~left: Model.t, now: Model.t): unit =>
+    if (Editors.Model.editor_key(left.editors)
+        != Editors.Model.editor_key(now.editors)) {
+      Editors.Store.save(
+        ~instructor_mode=left.globals.settings.instructor_mode,
+        left.editors,
+      );
+    };
 };
 
 module Update = {
@@ -473,11 +482,13 @@ module Update = {
             visible_rows: None,
           }
           : model.globals;
-      {
+      let now = {
         ...model,
         editors,
         globals,
       };
+      Store.save_left(~left=model, now);
+      now;
     | ExplainThis(action) =>
       let* explain_this =
         ExplainThisUpdate.set_update(model.explain_this, action);
@@ -533,7 +544,7 @@ module Update = {
       };
     TutorialSlideInit.maybe_apply_on_change(
       ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
       lesson,
     );
     model;
