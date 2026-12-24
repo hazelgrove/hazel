@@ -2963,6 +2963,39 @@ classify(5)|},
       },
     ),
     test_case(
+      "EXPERIMENT 2702: a pin set inside f stays when the caret goes to g",
+      `Quick,
+      () => {
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=caret);
+        let finish = Live.finish(~autoprobe_mode=caret);
+        let move = (row, col) =>
+          act(Move(Point(Live.point(row, col), None)));
+        let in_f =
+          Live.load(
+            "let f(x) =\nlet a = x + 1 in\na * 2\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(5) in\nlet s = g(1) in\nr + s",
+          )
+          |> move(1, 5)
+          |> finish;
+        let call = enclosing_call(Live.sample(1, 0, in_f));
+        let pinned =
+          act(Project(SampleFocus(TogglePin(call))), in_f) |> finish;
+        let show = t =>
+          Live.focus(t).pinned
+          |> Option.value_map(~default="none", ~f=l =>
+               string_of_int(List.length(l))
+             );
+        let in_g = pinned |> move(5, 5) |> finish;
+        let back = in_g |> move(1, 5) |> finish;
+        check(
+          string,
+          "pins: pinned, in g, back in f",
+          "1, 1, 1",
+          String.concat(~sep=", ", List.map(~f=show, [pinned, in_g, back])),
+        );
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {
