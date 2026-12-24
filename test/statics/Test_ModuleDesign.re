@@ -1049,6 +1049,29 @@ let module_for_a_value =
         "{ let x = 1; let y = true }: Expecting type Int but got inconsistent type { let x:Int; let y:Bool }",
       ],
     ),
+    /* Of another member's name, as `(n=1)` is refused at each. */
+    (
+      "for a labeled tuple",
+      "let t : (m=Int) = { let n = 1 } in t",
+      [
+        "{ let n = 1 }: Expecting type (m=Int) but got inconsistent type { let n:Int }",
+      ],
+    ),
+    (
+      "for a labeled tuple of a module",
+      "let t : (m={ let a : Int }) = { let b = 1 } in t",
+      [
+        "{ let b = 1 }: Expecting type (m={ let a:Int }) but got inconsistent type { let b:Int }",
+      ],
+    ),
+    (
+      "of another member",
+      "let t : { let m : Int } = { let n = 1 } in t",
+      [
+        "n: Module has members its signature does not declare: n",
+        "{ let n = 1 }: Module is missing members required by its signature: m",
+      ],
+    ),
   ]
   |> List.map(~f=((name, program, errors)) =>
        line("a module for a value, " ++ name, program, Errors(errors))
@@ -1653,47 +1676,114 @@ let in_a_recursive_function = (~name, ~count) =>
     },
   );
 
+/* A module's definition is checked once, whatever it is in: twice would double the
+   work at each level. */
+let work_at_levels = (name, ~innermost, level: (int, string) => string) =>
+  Alcotest.test_case(
+    "the work for nested " ++ name,
+    `Quick,
+    () => {
+      let rec program = n => n == 0 ? innermost : level(n, program(n - 1));
+      let work = levels => {
+        let exp = read("let x = 1 in " ++ program(levels));
+        let before = IdTagged.built^;
+        let (map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let work = IdTagged.built^ - before;
+        Alcotest.(check(int))(
+          "errors",
+          0,
+          List.length(Test_Statics_Prelude.errors(map)),
+        );
+        work;
+      };
+      let (at_5, at_10) = (work(5), work(10));
+      Alcotest.(check(bool))(
+        Printf.sprintf("5 levels take %d, and 10 take %d", at_5, at_10),
+        true,
+        at_10 < 6 * at_5,
+      );
+    },
+  );
 /* Functions that call themselves, each in a member of a module in the one
-   before. Such a function is analyzed more than once, so a module's definition
-   that is always analyzed in full would double the work at each level. */
-let nested_in_modules = {
-  let rec program = (~module_, levels) =>
-    levels == 0
-      ? "x"
-      : Printf.sprintf(
-          "let f%d = fun x : Int -> let m : %s in m.v + f%d(x - 1) in f%d(1)",
-          levels,
-          module_(program(~module_, levels - 1)),
-          levels,
-          levels,
-        );
-  let work = (~module_, levels) => {
-    let exp = read("let x = 1 in " ++ program(~module_, levels));
-    let before = IdTagged.built^;
-    let (map, _) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-    let work = IdTagged.built^ - before;
-    Alcotest.(check(int))(
-      "errors",
-      0,
-      List.length(Test_Statics_Prelude.errors(map)),
-    );
-    work;
-  };
-  (name, module_) =>
-    Alcotest.test_case(
-      "the work for nested recursive functions in " ++ name,
-      `Quick,
-      () => {
-        let (at_5, at_10) = (work(~module_, 5), work(~module_, 10));
-        Alcotest.(check(bool))(
-          Printf.sprintf("5 levels take %d, and 10 take %d", at_5, at_10),
-          true,
-          at_10 < 6 * at_5,
-        );
-      },
-    );
-};
+   before. Such a function is analyzed more than once. */
+let nested_in_modules = (name, module_) =>
+  work_at_levels(
+    "recursive functions in " ++ name, ~innermost="x", (level, inner) =>
+    Printf.sprintf(
+      "let f%d = fun x : Int -> let m : %s in m.v + f%d(x - 1) in f%d(1)",
+      level,
+      module_(inner),
+      level,
+      level,
+    )
+  );
+let nested_definitions =
+  List.map(
+    [
+      (
+        "`module`s",
+        (n, inner) =>
+          Printf.sprintf("(module M%d = %s in M%d)", n, inner, n),
+      ),
+      (
+        "`module`s with a signature",
+        (n, inner) =>
+          Printf.sprintf(
+            "(module M%d : { let x : Int } = %s in M%d)",
+            n,
+            inner,
+            n,
+          ),
+      ),
+      (
+        "`module`s and a module of their members",
+        (n, inner) =>
+          Printf.sprintf(
+            "(module M%d = %s in { let x = M%d.x })",
+            n,
+            inner,
+            n,
+          ),
+      ),
+      (
+        "`module`s among the items of a module",
+        (n, inner) =>
+          Printf.sprintf("{ module M%d = %s; let x = M%d.x }", n, inner, n),
+      ),
+      (
+        "`module`s in a module's member",
+        (n, inner) =>
+          Printf.sprintf(
+            "(module M%d = { let x = %s.x } in M%d)",
+            n,
+            inner,
+            n,
+          ),
+      ),
+      (
+        "`let`s",
+        (n, inner) => Printf.sprintf("(let m%d = %s in m%d)", n, inner, n),
+      ),
+      (
+        "`let`s at `?`",
+        (n, inner) =>
+          Printf.sprintf(
+            "(let m%d : { let x : ? } = (%s : ?) in m%d)",
+            n,
+            inner,
+            n,
+          ),
+      ),
+      (
+        "modules in modules at `?`",
+        (n, inner) =>
+          Printf.sprintf("{ let m%d : ? = %s; let x = 1 }", n, inner),
+      ),
+    ],
+    ~f=((name, level)) =>
+    work_at_levels(name, ~innermost="{ let x = 1 }", level)
+  );
 
 /* Few programs in the quick run, and many in the slow one. */
 let laws =
@@ -1743,5 +1833,6 @@ let tests = (
       ++ " }; let v = N.v }"
     ),
   ]
+  @ nested_definitions
   @ laws,
 );
