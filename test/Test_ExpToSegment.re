@@ -893,6 +893,15 @@ let roundtrip_tests = (
   [
     /* Simple atoms */
     roundtrip_test({|Integer literal|}, {|42|}),
+    roundtrip_test("Type binder in parentheses", "type (a) = Int in a"),
+    roundtrip_test(
+      "Type function's binder in parentheses",
+      "typfun (a) -> 1",
+    ),
+    roundtrip_test(
+      "Bound type's binders in parentheses",
+      "fun x : (poly (a) -> rec (b) -> a) -> x",
+    ),
     /* Lexeme preservation: non-canonical spellings and hole tokens
        survive via IdTag.lexeme (audit classes B and A4) */
     roundtrip_test({|Int: leading zeros|}, {|007|}),
@@ -1389,23 +1398,23 @@ let roundtrip_defensive_paren_tests = (
       },
     ),
     test_case(
-      "A test in a hint has no spelling that reads back (#2755)",
+      "A test in a hint takes parentheses",
       `Quick,
       () => {
         module Fresh = IdTagged.FreshGrammar;
         let test_in_hint = hint => Fresh.Exp.(hinted_test(bool(true), hint));
         let inner = Fresh.Exp.(test(bool(false)));
         List.iter(
-          [
-            (test_in_hint(inner), "hint test false end test true end"),
-            (
-              test_in_hint(Fresh.Exp.parens(inner)),
-              "hint (test false end) test true end",
-            ),
-          ],
-          ~f=((exp, expected)) => {
+          [inner, Fresh.Exp.parens(inner)],
+          ~f=hint => {
+            let exp = test_in_hint(hint);
             let printed = print_seg(exp_to_segment(exp));
-            check(string, "printed", expected, printed);
+            check(
+              string,
+              "printed",
+              "hint (test false end) test true end",
+              printed,
+            );
             let read_back =
               Parser.to_term(printed, ~root=Exp) |> Option.value_exn;
             let eq =
@@ -1415,9 +1424,7 @@ let roundtrip_defensive_paren_tests = (
                   ignore_parens: true,
                 })
               );
-            /* Once this fails, the syntax for hints has changed: check the
-               read-back instead, and add hints to its generators. */
-            check(bool, "reads back", false, eq.exp(exp, read_back));
+            check(bool, "reads back", true, eq.exp(exp, read_back));
           },
         );
       },
