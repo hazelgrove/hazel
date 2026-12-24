@@ -257,7 +257,6 @@ let go =
       z: Zipper.t,
       projector_list: list(Id.t),
       refractor_list: list(Id.t),
-      ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       ~root,
     )
@@ -273,17 +272,12 @@ let go =
     ProjectorCore.Kind.is_refractor(kind)
       ? refractor_idx_to_id(idx) : projector_idx_to_id(idx);
 
-  /* At a label, the projector goes on what the label names, as a probe does */
-  let select_term = (z: Zipper.t): option(Zipper.t) => {
-    let defs_exclude_bodies = false;
-    let case_rules = false;
-    switch (Indicated.named_by_label(z, info_map)) {
-    | Some(named) =>
-      let id = Language.Info.(id_of(of_named(named)));
-      Select.term(term_data, ~defs_exclude_bodies, ~case_rules, id, z);
-    | None => Select.current_term(term_data, ~defs_exclude_bodies, ~case_rules, z)
-    };
-  };
+  let select_term =
+    Select.current_term(
+      term_data,
+      ~defs_exclude_bodies=false,
+      ~case_rules=false,
+    );
 
   let setup_selection = (z: Zipper.t): option((Direction.t, Zipper.t)) =>
     Selection.is_empty(z.selection)

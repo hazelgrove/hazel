@@ -1,4 +1,4 @@
-let probed_id: (Language.Id.t, Language.Statics.Map.t) => Language.Id.t;
+let entry_to_value: (Language.Id.t, Language.Statics.Map.t) => Language.Id.t;
 let target_subterm_ids:
   (~drill_let: bool=?, Language.Id.t, Language.Statics.Map.t) =>
   list(Util.Id.t);

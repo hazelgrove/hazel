@@ -2095,6 +2095,47 @@ else f|});
     ~acts=mk({|1 + ¦2|}) @ [Action.Select(Smart(2, Right))],
     ~goal={|1 + §2¦|},
   ),
+  /* Between two tokens, the one under the mouse */
+  test(
+    ~name="Double-click on + without spaces",
+    ~acts=mk({|n¦+m|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n§+¦m|},
+  ),
+  test(
+    ~name="Double-click on the end of n before +",
+    ~acts=mk({|n¦+m|}) @ [Action.Select(Smart(2, Left))],
+    ~goal={|§n¦+m|},
+  ),
+  test(
+    ~name="Double-click on the start of m after +",
+    ~acts=mk({|n+¦m|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n+§m¦|},
+  ),
+  test(
+    ~name="Double-click on the end of + before m",
+    ~acts=mk({|n+¦m|}) @ [Action.Select(Smart(2, Left))],
+    ~goal={|n§+¦m|},
+  ),
+  test(
+    ~name="Double-click on the comma",
+    ~acts=mk({|(1¦, 2)|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|(1§,¦ 2)|},
+  ),
+  test(
+    ~name="Double-click on the parenthesis of a call",
+    ~acts=mk({|f¦(1)|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|f§(¦1)|},
+  ),
+  test(
+    ~name="Double-click on the dot",
+    ~acts=mk({|p¦.a|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|p§.¦a|},
+  ),
+  test(
+    ~name="Double-click on the colon",
+    ~acts=mk({|n¦:Int|}) @ [Action.Select(Smart(2, Right))],
+    ~goal={|n§:¦Int|},
+  ),
   test(
     ~name="Triple-click on infix operator: select full expression",
     ~acts=
@@ -2105,7 +2146,8 @@ else f|});
   test(
     ~name="Triple-click on single-char infix: select full expression",
     ~acts=
-      mk({|1 ¦+ 2|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|1 ¦+ 2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   /* --- Tile edge Smart(2): select indicated child, not delimiter --- */
@@ -2138,7 +2180,8 @@ else f|});
   test(
     ~name="Triple-click outside nested parens: select outer term",
     ~acts=
-      mk({|((c))¦|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|((c))¦|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§((c))¦|},
   ),
   test(
@@ -2252,20 +2295,23 @@ else f|});
   test(
     ~name="Triple-click on infix without spaces: select expression",
     ~acts=
-      mk({|1¦+2|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|1¦+2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1+2¦|},
   ),
   /* --- More Smart(3) tests: escalation from term to parent --- */
   test(
     ~name="Triple-click on operand in binary op: select expression",
     ~acts=
-      mk({|1 + ¦2|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|1 + ¦2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   test(
     ~name="Triple-click on left operand: select expression",
     ~acts=
-      mk({|¦1 + 2|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|¦1 + 2|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -2278,7 +2324,8 @@ else f|});
   test(
     ~name="Triple-click on identifier in binary op: select expression",
     ~acts=
-      mk({|¦x + y|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|¦x + y|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§x + y¦|},
   ),
   /* --- Smart(3) for let expressions --- */
@@ -2307,7 +2354,8 @@ else f|});
   test(
     ~name="Triple-click on inner term in nested parens: select inner paren",
     ~acts=
-      mk({|((¦c))|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|((¦c))|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|(§(c)¦)|},
   ),
   /* --- Smart(2) and Smart(3) for function application --- */
@@ -2319,7 +2367,8 @@ else f|});
   test(
     ~name="Triple-click on function name in app: select whole app",
     ~acts=
-      mk({|¦f(x)|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|¦f(x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
   test(
@@ -2330,7 +2379,8 @@ else f|});
   test(
     ~name="Triple-click on argument inside app parens: select whole app",
     ~acts=
-      mk({|f(¦x)|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|f(¦x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
   /* --- App at designated position (between fn name and app parens) --- */
@@ -2342,7 +2392,8 @@ else f|});
   test(
     ~name="Triple-click between fn and app parens: select whole app",
     ~acts=
-      mk({|f¦(x)|}) @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
+      mk({|f¦(x)|})
+      @ [Action.Select(Smart(2, Right)), Action.Select(Smart(3, Right))],
     ~goal={|§f(x)¦|},
   ),
   test(
@@ -2429,7 +2480,8 @@ else f|});
   ),
   test(
     ~name="Cmd+D from Smart(2) token: round up to containing term",
-    ~acts=mk({|1 ¦+ 2|}) @ [Select(Smart(2, Right)), Select(Term(Current))],
+    ~acts=
+      mk({|1 ¦+ 2|}) @ [Select(Smart(2, Right)), Select(Term(Current))],
     ~goal={|§1 + 2¦|},
   ),
   test(
@@ -7115,6 +7167,18 @@ let entry_probe_tests = {
       ~start="(p¦q=[8], r=2)",
       ~edit=probe,
       ~expected="(pq=⟦[8]⟧, r=2)     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a projection with the caret after its label",
+      ~start="(p=[8], q=2).p¦",
+      ~edit=probe,
+      ~expected="⟦(p=[8], q=2).p⟧     ≡ [8]",
+    ),
+    entry_probe(
+      "Probe a selected sum, whose + no position indicates",
+      ~start="§3+4¦",
+      ~edit=probe,
+      ~expected="⟦3+4⟧     ≡ 7",
     ),
     entry_probe(
       "Toggle an entry's probe off at its =",

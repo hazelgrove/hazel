@@ -527,7 +527,6 @@ let rec go =
       z,
       syntax.projector_list,
       ProjectorPerform.refractor_list(z),
-      ~info_map=statics.info_map,
       ~elaborated=statics.elaborated,
       ~root,
     )

@@ -137,17 +137,10 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let view_any = (~globals, ~settings=code_view_settings, any: Any.t) =>
-  any |> CodeViewable.view_any(~globals, ~settings) |> code_box_container;
-
-/* A term of the program with just the parentheses it is written with */
-let view_written =
-  view_any(
-    ~settings={
-      ...code_view_settings,
-      parenthesization: Structural,
-    },
-  );
+let view_any = (~globals, any: Any.t) =>
+  any
+  |> CodeViewable.view_any(~globals, ~settings=code_view_settings)
+  |> code_box_container;
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
@@ -1330,78 +1323,47 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     div_err([text("Invalid label")])
   };
 
-/* A label shows the type of what it names, as no caret position is on all of
-   a projection: `p.a : Int`, and for an entry `b : Int`. An error of the
-   projection is shown there too. The label's own error comes first, and where
-   there is no name yet, what may be written there. */
-let named_view =
-    (~globals, label: Info.label, named: Info.named): option(list(Node.t)) => {
-  let entry = (~ctx, ty: Typ.t) =>
-    Some([
-      view_any(~globals, Label(label.user_term)),
-      div_ok(colon_prefix(true) @ [view_type(~globals, ~ctx, ty)]),
-    ]);
-  switch (named) {
-  | _
-      when
-        !List.is_empty(label.marks)
-        || Option.is_none(Label.name(label.user_term)) =>
-    None
-  | Projection(InfoExp({ user_term, cls, message, _ } as info)) =>
-    Some([
-      view_written(~globals, Exp(user_term)),
-      exp_view(~globals, cls, message, info),
-    ])
-  | Projection(InfoTyp({ cls, marks, message, ctx, warnings, _ })) =>
-    Some([typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)])
-  | EntryValue(InfoExp(info)) =>
-    entry(~ctx=info.ctx, Statics.refined_by_ana(info))
-  | EntryValue(InfoPat({ ctx, ty, _ })) => entry(~ctx, ty)
-  | EntryValue(InfoTyp({ ctx, user_term, _ })) => entry(~ctx, user_term)
-  /* Info.named_by gives none of these */
-  | Projection(
-      InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
-      InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_),
-    )
-  | EntryValue(
-      InfoDrv(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_),
-    ) =>
-    None
-  };
+/* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
+let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) => {
+  open Util.OptUtil.Syntax;
+  let+ (ctx, ty) =
+    switch (value) {
+    | _
+        when
+          !List.is_empty(label.marks)
+          || Option.is_none(Label.name(label.user_term)) =>
+      None
+    | InfoExp(info) => Some((info.ctx, Statics.refined_by_ana(info)))
+    | InfoPat({ ctx, ty, _ }) => Some((ctx, ty))
+    | InfoTyp({ ctx, user_term, _ }) => Some((ctx, user_term))
+    | InfoDrv(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
+    };
+  div_ok(
+    [view_any(~globals, Label(label.user_term))]
+    @ colon_prefix(true)
+    @ [view_type(~globals, ~ctx, ty)],
+  );
 };
 
-/* What the colour of the inspector goes by, besides the info itself. */
-let is_shown =
-    (~named: option(Info.named), ci: Info.t, ~f: Info.t => bool): bool =>
-  f(ci)
-  || (
-    switch (named) {
-    | Some(Projection(info)) => f(info)
-    /* An entry's value has a caret position of its own */
-    | Some(EntryValue(_))
-    | None => false
-    }
-  );
-
 let view_of_info =
-    (~globals: Globals.t, ~named: option(Info.named), ci): list(Node.t) => {
-  let header =
-    term_view(~globals, ~force_error=is_shown(~named, ci, ~f=Info.is_error));
-  let wrapper = status_view => [header(ci), status_view];
+    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
+  let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoLabel(info) =>
-    switch (Option.bind(named, ~f=named_view(~globals, info))) {
-    | Some(views) => [header(ci), ...views]
-    | None => wrapper(label_info_view(info))
-    }
+    wrapper(
+      Option.bind(entry_value, ~f=entry_view(~globals, info))
+      |> Option.value(~default=label_info_view(info)),
+    )
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({ cls, message, _ } as ip) =>
@@ -1415,18 +1377,18 @@ let view_of_info =
 };
 
 let inspector_view =
-    (~globals: Globals.t, ~named: option(Info.named), ci): Node.t =>
+    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
       clss([
-        is_shown(~named, ci, ~f=Info.is_error)
+        Info.is_error(ci)
           ? errc
           : Info.is_warning(ci) && globals.settings.core.display_warnings
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ~named, ci),
+    view_of_info(~globals, ~entry_value, ci),
   );
 
 let projector_error_inspector =
@@ -1479,7 +1441,9 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     | Some((_, err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
     | _ =>
-      bar_view([inspector_view(~globals, ~named=cursor.named_by_label, ci)])
+      bar_view([
+        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
+      ])
     }
   };
 };

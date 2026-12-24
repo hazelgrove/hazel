@@ -663,7 +663,8 @@ let containing_secondary_run = (z: t): option(t) => {
 let clicked_token = (~side: Direction.t, z: t): option(t) => {
   let side =
     switch (Siblings.neighbors(z.relatives.siblings)) {
-    | (Some(l), Some(r)) when !Piece.is_secondary(l) && !Piece.is_secondary(r) =>
+    | (Some(l), Some(r))
+        when !Piece.is_secondary(l) && !Piece.is_secondary(r) =>
       Some(side)
     | _ => Indicated.direction(z)
     };

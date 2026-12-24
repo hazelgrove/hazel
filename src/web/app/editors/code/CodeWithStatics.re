@@ -64,8 +64,8 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
-    named_by_label:
-      Indicated.named_by_label(
+    entry_value:
+      Indicated.entry_value(
         model.editor.state.zipper,
         model.statics.info_map,
       ),

@@ -108,7 +108,7 @@ let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
   List.fold_left(
     ~f=
       (z, (id, entry)) => {
-        let value_id = ProbeTargets.probed_id(id, info_map);
+        let value_id = ProbeTargets.entry_to_value(id, info_map);
         Id.equal(id, value_id)
           ? z
           : Zipper.update_manuals(
@@ -639,7 +639,7 @@ let step_into_call_stack =
 
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
   Info.is_typable_term(
-    Statics.Map.lookup(ProbeTargets.probed_id(id, info_map), info_map),
+    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
   );
 
 /* Type annotations don't support auto mode or pins. */

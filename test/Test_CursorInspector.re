@@ -236,7 +236,7 @@ let at_caret = (code: string): string => {
     {
       ...Web.Cursor.empty,
       inspected: Haz3lcore.Indicated.presented_ci(z, info_map),
-      named_by_label: Haz3lcore.Indicated.named_by_label(z, info_map),
+      entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
   )
   |> H.unsafe_convert_exn
@@ -249,21 +249,24 @@ let at_caret = (code: string): string => {
 let tests = (
   "CursorInspector",
   [
-    test_case("a label shows the type of what it names", `Quick, () =>
+    test_case(
+      "a projection shows its type at its label, and an entry's label its value's",
+      `Quick,
+      () =>
       List.iter(
         [
-          ("let p = (a=1, b=(c=\"s\")) in p.a¦", "p.a : Int"),
-          ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", "p.b : (c=String)"),
-          ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", "p.b.c : String"),
+          ("let p = (a=1, b=(c=\"s\")) in p.a¦", ": Int"),
+          ("let p = (a=1, b=(c=\"s\")) in p.b¦.c", ": (c=String)"),
+          ("let p = (a=1, b=(c=\"s\")) in p.b.¦c", ": String"),
           (
             "let p = (a=1, b=2) in p.a¦ ++ \"s\"",
-            "p.a : Int inconsistent with expected type String",
+            ": Int inconsistent with expected type String",
           ),
           ("let p = (a=1, b=2) in p.z¦", "Label z not found"),
-          ("module M = { let x = 1 } in M.x¦", "M.x : Int"),
+          ("module M = { let x = 1 } in M.x¦", ": Int"),
           (
             "module M = { type T = Int } in let y : M.T¦ = 1 in y",
-            "M.T is equal to Int",
+            "is equal to Int",
           ),
           ("(b¦=3, c=\"x\")", "b : Int"),
           ("let (b¦=q, c=r) = (b=3, c=\"x\") in q", "b : Int"),

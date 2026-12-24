@@ -1009,7 +1009,91 @@ let make_cases = [
   ),
 ];
 
+/* Where the caret stops, marked with |, when going from problem to problem as
+   many times as there are marks in [expected]. The first stop is written
+   first. */
+let stops = (name, program, ~d, expected: list(string)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let start =
+        Test_Editing.perform(
+          editor_of_src(program).state.zipper,
+          [
+            Haz3lcore.Action.Move(
+              switch (d) {
+              | Util.Direction.Left => End
+              | Right => Start
+              },
+            ),
+          ],
+        );
+      let (_, shown) =
+        List.fold_map(
+          expected,
+          ~init=start,
+          ~f=(z, _) => {
+            let z =
+              Test_Editing.perform(
+                z,
+                [Haz3lcore.Action.Move(Goal(NextProblem(d)))],
+              );
+            (z, Haz3lcore.Printer.of_zipper(~caret="|", z));
+          },
+        );
+      check(list(string), program, expected, shown);
+    },
+  );
+
+/* No position indicates a + without spaces, so the caret goes beside it. After
+   the last problem comes the first again. */
+let stops_cases = [
+  stops(
+    "tight operators, to the right",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Right,
+    [
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+    ],
+  ),
+  stops(
+    "tight operators, to the left",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Left,
+    [
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+    ],
+  ),
+  /* The call's error is at its closing parenthesis, after its argument's */
+  stops(
+    "a call and its argument, to the right",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Right,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+  stops(
+    "a call and its argument, to the left",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Left,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+];
+
 let tests = [
+  ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),

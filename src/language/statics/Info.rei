@@ -149,13 +149,6 @@ let pat_ctx: pat => Ctx.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;
-/* What a label is written to name: a projection, up to that label (`p.a`,
-   `M.x`, `M.T`), or the value of a tuple's entry. */
-type named =
-  | Projection(t)
-  | EntryValue(t);
-let named_by: (~lookup: Util.Id.t => option(t), label) => option(named);
-let of_named: named => t;
 let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);
 let typ_is_constructor_expected: typ => bool;

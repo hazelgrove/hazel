@@ -22,6 +22,31 @@ let inner = (l: Piece.t, r: Piece.t): Direction.t =>
   | (Some(_) | None, Some((Concave(_), _)) | None) => Left
   };
 
+/* A projection's form is its dot together with the label, so at the label the
+   dot's tile is indicated: that of p.a in p.a, and in M.x and M.T alike. */
+let label_to_dot = (z: ZipperBase.t, indicated: piece): piece =>
+  switch (indicated.piece) {
+  | Tile(_)
+  | Grout(_) =>
+    let id = Piece.id(indicated.piece);
+    let (before, _) = ZipperBase.sibs_with_sel(z);
+    switch (
+      indicated.relation,
+      List.rev(before)
+      |> List.find(~f=p =>
+           !Piece.is_secondary(p) && !Id.equal(Piece.id(p), id)
+         ),
+    ) {
+    | (Sibling, Some(dot)) when Piece.is_dot(dot) => {
+        ...indicated,
+        piece: dot,
+      }
+    | (Sibling | Parent, Some(_) | None) => indicated
+    };
+  | Projector(_)
+  | Secondary(_) => indicated
+  };
+
 /* Core indication logic. Determines the indicated piece at the
    current caret position using INWARD bias: when between two pieces,
    favor the one that is a part of the other (see inner).
@@ -143,11 +168,15 @@ let indicated =
 
 /* For visual decoration (caret side, arms, projector/refractor highlighting).
    Ignores secondary. Used by CaretDec, Arms, CodeEditable. */
-let for_decoration = indicated(~no_ws=true, ~ign=Piece.is_secondary);
+let for_decoration = (z: ZipperBase.t): option(piece) =>
+  indicated(~no_ws=true, ~ign=Piece.is_secondary, z)
+  |> Option.map(~f=label_to_dot(z));
 
 /* For identity/direction queries that always need an answer, even in
    whitespace. Ignores secondary but returns them as fallback. */
-let for_index = indicated(~no_ws=false, ~ign=Piece.is_secondary);
+let for_index = (z: ZipperBase.t): option(piece) =>
+  indicated(~no_ws=false, ~ign=Piece.is_secondary, z)
+  |> Option.map(~f=label_to_dot(z));
 
 let direction = (z: ZipperBase.t): option(Direction.t) =>
   Option.map(for_index(z), ~f=({ side, _ }) => side);
@@ -196,7 +225,8 @@ let ci_of =
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
-   syntax. */
+   syntax, and a projection presents its label where that is in error or not
+   written yet. */
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
@@ -208,24 +238,29 @@ let presented_ci =
       }),
     ) =>
     Id.Map.find(info_map, Language.Exp.rep_id(tuple))
+  | Some(
+      InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
+      InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+    ) as ci =>
+    switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
+    | Some(InfoLabel({ marks, _ })) as label_ci
+        when
+          !List.is_empty(marks)
+          || Option.is_none(Language.Label.name(label)) => label_ci
+    | _ => ci
+    }
   | ci => ci
   };
 
-let named_by_label =
+/* The ci of the value of the entry whose label is indicated */
+let entry_value =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
-    : option(Language.Info.named) =>
-  switch (ci_of(z, info_map)) {
-  | Some(InfoLabel(label)) =>
-    Language.Info.named_by(~lookup=Id.Map.find(info_map), label)
-  | Some(
-      InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
-      InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      Secondary(_),
-    )
-  | None => None
-  };
+    : option(Language.Statics.Info.t) => {
+  let* id = index(z);
+  let* entries = Language.Statics.Map.parent_term_of(info_map, id);
+  let* value = Language.Any.value_at_label(id, entries);
+  Id.Map.find(info_map, Language.Any.rep_id(value));
+};
 
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.

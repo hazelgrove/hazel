@@ -500,39 +500,6 @@ let is_label = (info: t): bool =>
   | Secondary(_) => false
   };
 
-type named =
-  | Projection(t)
-  | EntryValue(t);
-
-let named_by =
-    (~lookup: Id.t => option(t), { user_term, ancestors, _ }: label)
-    : option(named) => {
-  let* parent = Option.bind(List.hd(ancestors), ~f=lookup);
-  let* term = any_of(parent);
-  switch (term) {
-  | Exp({ term: Dot(_), _ })
-  | Typ({ term: ProdProjection(_), _ }) => Some(Projection(parent))
-  | Exp(_)
-  | Pat(_)
-  | Typ(_)
-  | TPat(_)
-  | Rul(_)
-  | Drv(_)
-  | Mod(_)
-  | Sig(_)
-  | MPat(_)
-  | Label(_)
-  | Any () =>
-    let* value = Any.value_at_label(Label.rep_id(user_term), term);
-    lookup(Any.rep_id(value)) |> Option.map(~f=info => EntryValue(info));
-  };
-};
-
-let of_named =
-  fun
-  | Projection(info)
-  | EntryValue(info) => info;
-
 /* Extract the projector kind from an info, if it represents a projector term */
 let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   switch (info) {

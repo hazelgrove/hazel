@@ -4,8 +4,8 @@ type cursor('update) = {
   info: option(Info.t),
   /* What the bottom inspector describes when there is no implied hole. */
   inspected: option(Info.t),
-  /* What the inspected label names, if it is one. */
-  named_by_label: option(Info.named),
+  /* The value of the tuple entry whose label is inspected, if it is one. */
+  entry_value: option(Info.t),
   /* Used only by the bottom inspector; ordinary indication still supplies
      context, navigation, explanations, and sidebars. Lazy when quiver is off. */
   implied_hole: Lazy.t(option(Info.t)),
@@ -42,7 +42,7 @@ let map_opt = (f: 'a => option('b), cursor) => {
 let empty = {
   info: None,
   inspected: None,
-  named_by_label: None,
+  entry_value: None,
   implied_hole: Lazy.from_val(None),
   selected_text: None,
   selection: None,
@@ -58,14 +58,6 @@ let empty = {
 
 let indicated_id = (cursor: cursor(_)): option(Id.t) =>
   Option.map(~f=Piece.id, cursor.indicated_piece);
-
-/* What Explain This explains: at a projection's label, the projection */
-let explained = (cursor: cursor(_)): option(Info.t) =>
-  switch (cursor.named_by_label) {
-  | Some(Projection(info)) => Some(info)
-  | Some(EntryValue(_))
-  | None => cursor.info
-  };
 
 let with_actions = (actions: list(ContextualAction.t), cursor) => {
   ...cursor,

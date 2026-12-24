@@ -331,7 +331,8 @@
 #cursor-inspector .status.error,
 #cursor-inspector .status.warning {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  align-self: center;
   gap: 0.5em;
   white-space: nowrap;
   color: var(--ci-status-text);
