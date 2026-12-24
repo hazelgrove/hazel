@@ -7,6 +7,12 @@ let opens_members: Tile.t => bool;
 /* whether one of these unclosed tiles opens a member list, whose members
    blank lines part */
 let in_members: list(Tile.t) => bool;
+/* spaces, and the concave grout a missing operator leaves: a line of these
+   is blank */
+let is_blank: Piece.t => bool;
+/* the rest of a blank line, and what follows it from its linebreak on, if
+   the segment starts with one */
+let blank_line: Segment.t => option((Segment.t, Segment.t));
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
 /* the level of the line holding the array's piece at the index, of a

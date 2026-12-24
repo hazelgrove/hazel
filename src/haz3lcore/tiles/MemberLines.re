@@ -114,8 +114,7 @@ let continues = (head: Piece.t): bool =>
   };
 
 /* Single-pass partitioning; returns (subsegment, its incomplete tiles)
- * pairs. Splits (only after an incomplete tile) on: (1) a blank line
- * (two consecutive linebreaks); (2) with ~use_indent_heuristic, a
+ * pairs. Splits (only after an incomplete tile) on: (1) a blank line; (2) with ~use_indent_heuristic, a
  * linebreak followed by content indented <= the first incomplete
  * tile's indent — read as intent to start something new. Indentation
  * calculation must disable (2): indentation uses completion,
@@ -187,6 +186,26 @@ let opens_members = (t: Tile.t): bool =>
    it when the list is read as a level of its own */
 let in_members: list(Tile.t) => bool = List.exists(~f=opens_members);
 
+/* spaces, and the concave grout a missing operator leaves: a line of these
+   is blank */
+let is_blank = (p: Piece.t): bool =>
+  switch (p) {
+  | Grout({ shape: Concave, _ }) => true
+  | Secondary(s) => Secondary.is_space(s)
+  | Grout({ shape: Convex, _ })
+  | Tile(_)
+  | Projector(_) => false
+  };
+
+/* the rest of a blank line, and what follows it from its linebreak on, if
+   [seg] starts with one */
+let blank_line = (seg: Segment.t): option((Segment.t, Segment.t)) =>
+  switch (List.split_while(seg, ~f=is_blank)) {
+  | (line, [p, ..._] as rest) when Piece.is_linebreak(p) =>
+    Some((line, rest))
+  | _ => None
+  };
+
 /* [line]: the level of [seg]'s first line, when it starts mid-line */
 let partition_segment =
     (
@@ -210,43 +229,37 @@ let partition_segment =
     switch (seg) {
     | [] => [(List.rev(acc), List.rev(incomplete_acc))]
 
-    /* Heuristic 1: blank line (two consecutive linebreaks), except in a
-       member list (an unclosed `{`), whose members blank lines part; the
-       indent rule still ends it */
-    | [Secondary(w1), Secondary(w2), ...rest]
+    /* Heuristic 1: blank line, except in a member list (an unclosed `{`),
+       whose members blank lines part; the indent rule still ends it */
+    | [Secondary(w), ...rest]
         when
-          Secondary.is_linebreak(w1)
-          && Secondary.is_linebreak(w2)
+          Secondary.is_linebreak(w)
           && incomplete_before
-          && in_members(incomplete_acc) =>
-      go(
-        [Secondary(w2), ...rest],
-        [Secondary(w1), ...acc],
-        incomplete_acc,
-        incomplete_before,
-        0,
-        false,
-        incomplete_indent,
-      )
-    | [Secondary(w1), Secondary(w2), ...rest]
-        when Secondary.is_linebreak(w1) && Secondary.is_linebreak(w2) =>
-      if (incomplete_before) {
-        let current = List.rev([Piece.Secondary(w1), ...acc]);
-        let current_incomplete = List.rev(incomplete_acc);
-        let remaining =
-          go(rest, [Secondary(w2)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
-      } else {
-        go(
-          rest,
-          [Secondary(w2), Secondary(w1), ...acc],
-          incomplete_acc,
-          false,
-          0,
-          false,
-          incomplete_indent,
-        );
-      }
+          && Option.is_some(blank_line(rest)) =>
+      let (blank, rest) = Option.value_exn(blank_line(rest));
+      let acc = List.rev_append(blank, [Piece.Secondary(w), ...acc]);
+      in_members(incomplete_acc)
+        ? go(
+            rest,
+            acc,
+            incomplete_acc,
+            incomplete_before,
+            0,
+            false,
+            incomplete_indent,
+          )
+        : [
+          (List.rev(acc), List.rev(incomplete_acc)),
+          ...go(
+               List.tl_exn(rest),
+               [List.hd_exn(rest)],
+               [],
+               false,
+               0,
+               false,
+               None,
+             ),
+        ];
 
     /* Heuristic 2: relative indent */
     | [Secondary(w), ...rest]

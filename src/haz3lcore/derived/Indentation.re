@@ -8,19 +8,9 @@
 
 open Poly;
 
-/* spaces and concave grout: the walk reads past them */
-let is_non_content = (p: Piece.t): bool =>
-  switch (p) {
-  | Grout({ shape: Concave, _ }) => true
-  | Secondary(s) => Secondary.is_space(s)
-  | Grout({ shape: Convex, _ })
-  | Tile(_)
-  | Projector(_) => false
-  };
-
 /* Remove non-contentful items (whitespace and concave grout) */
 let trim_non_content: Segment.t => Segment.t =
-  List.filter(~f=p => !is_non_content(p));
+  List.filter(~f=p => !MemberLines.is_blank(p));
 
 /* Context (effective_prev, next, effective_next) per piece, one pass;
  * the effective_* fields skip linebreaks. Convex grout counts as
@@ -138,12 +128,6 @@ let complete_first = (seg: Segment.t): (Segment.t, option(Id.t)) => {
    part its members, as the layout partition reads it */
 let incomplete_subseg_before_blank_line =
     (seg: Segment.t): option((Segment.t, Segment.t)) => {
-  let rec blank = (seg: Segment.t) =>
-    switch (seg) {
-    | [p, ...rest] when is_non_content(p) => blank(rest)
-    | [p, ..._] => Piece.is_linebreak(p)
-    | [] => false
-    };
   let rec go = (open_: list(Tile.t), acc, seg: Segment.t) =>
     switch (seg) {
     | [] => None
@@ -151,7 +135,7 @@ let incomplete_subseg_before_blank_line =
         when
           !List.is_empty(open_)
           && Piece.is_linebreak(p)
-          && blank(rest)
+          && Option.is_some(MemberLines.blank_line(rest))
           && !MemberLines.in_members(open_) =>
       Some((List.rev([p, ...acc]), rest))
     | [Tile(t) as p, ...rest] when !Tile.is_complete(t) =>
@@ -460,7 +444,7 @@ and walk =
      on a first line begun mid-line */
   let rec read = (acc, line_level, run, ctxs, ps: Segment.t) =>
     switch (ps, ctxs) {
-    | ([p, ...ps], _) when is_non_content(p) =>
+    | ([p, ...ps], _) when MemberLines.is_blank(p) =>
       let run = run && Piece.is_space(p);
       read(acc, run ? line_level + 1 : line_level, run, ctxs, ps);
     | ([p, ...ps], [ctx, ...ctxs]) =>

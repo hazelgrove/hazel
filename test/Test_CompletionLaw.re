@@ -486,6 +486,15 @@ let one_in_open_list = () => {
   );
 };
 
+/* a line of spaces is a blank line */
+let blank_lines = () => {
+  let completed = blank =>
+    typed(~root=Exp, "let x = (\n    1 +\n" ++ blank ++ "\n    2");
+  let want = "let x = (1 + ?) in 2";
+  completes(~root=Exp, completed(""), want);
+  completes(~root=Exp, completed("    "), want);
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -495,6 +504,7 @@ let tests = (
   @ List.map(~f=open_list, open_lists)
   @ [
     test_case("an open module, one word of it", `Quick, one_in_open_list),
+    test_case("a blank line with spaces", `Quick, blank_lines),
     member_two_case,
     law(~speed_level=`Quick, ~count=100),
     law(~speed_level=`Slow, ~count=2000),
