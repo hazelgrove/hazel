@@ -5157,6 +5157,35 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
+      "a module's definition is folded, a member or not",
+      `Quick,
+      () => {
+        let z = mk_zipper("module M = { module N = { let y = 2 } } in M");
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        List.iter(
+          ~f=
+            path =>
+              check(
+                option(string),
+                path,
+                Some("Module expression"),
+                HighLevelNodeMap.path_to_id_opt(node_map, path)
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.bind(
+                     ~f=CompositionView.Local.Utils.def_id_of_binding,
+                   )
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.map(~f=info =>
+                     Language.Cls.show(Language.Info.cls_of(info))
+                   ),
+              ),
+          ["M", "M/N"],
+        );
+      },
+    ),
+    test_case(
       "syntax projector target of a member is its definition",
       `Quick,
       () => {
