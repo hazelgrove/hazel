@@ -128,7 +128,7 @@ let tests = (
           Language.Id.Map.fold(
             s, ~init=None, ~f=(~key as _, ~data as info: Language.Info.t, acc) =>
             switch (info) {
-            /* That of x, not of t: ids are random, and so is their order. */
+            /* that of x, and not that of t */
             | InfoPat(
                 {
                   user_term: { term: Asc({ term: Var("x"), _ }, _), _ },
