@@ -15,7 +15,7 @@ let other_key = "sk-or-v1-another-invented-key-0-9Zk4";
 let fake_browser = {|
 (function () {
   var before = { indexedDB: globalThis.indexedDB, XMLHttpRequest: globalThis.XMLHttpRequest };
-  var kv = {}, log = [], headers = [], reads = 0;
+  var kv = {}, log = [], headers = [], requests = [], reads = 0;
   function request(result) {
     return { result: result, set onsuccess(f) { if (f) f({}); }, set onerror(f) {}, set onupgradeneeded(f) {} };
   }
@@ -47,9 +47,13 @@ let fake_browser = {|
   var db = { transaction: function () { return { objectStore: store }; } };
   globalThis.indexedDB = { open: function () { return request(db); } };
   globalThis.XMLHttpRequest = function () {
-    this.open = function () {};
-    this.setRequestHeader = function (k, v) { headers.push(k + ": " + v); };
-    this.send = function () {};
+    var request = { url: "", headers: [], body: "" };
+    this.open = function (method, url) { request.url = url; };
+    this.setRequestHeader = function (k, v) {
+      headers.push(k + ": " + v);
+      request.headers.push(k + ": " + v);
+    };
+    this.send = function (body) { request.body = String(body); requests.push(request); };
   };
   /* An import paints the imported color scheme on the page. js_of_ocaml keeps
      `document` as it was when the tests loaded, so add to it. */
@@ -60,6 +64,7 @@ let fake_browser = {|
     kv: function () { return JSON.stringify(kv); },
     log_reads: function () { return String(reads); },
     headers: function () { return headers.join("\n"); },
+    requests: function () { return JSON.stringify(requests); },
     restore: function () {
       Object.assign(globalThis, before);
       globalThis.document.documentElement = root;
@@ -400,6 +405,117 @@ let tests = (
           ),
         );
       })
+    ),
+    test_case("each request has the key in its header only", `Quick, () =>
+      in_browser(() => {
+        let api_key = Option.value_exn(ApiKey.of_input(key));
+        let payload =
+          OpenRouter.Payload.Utils.mk_default(
+            ~model_id="invented/model",
+            ~messages=[OpenRouter.Message.Utils.mk_user_msg("hello")],
+            ~tools=[],
+            (),
+          );
+        let handler = _ => ();
+        OpenRouter.Utils.start_chat(~payload, ~key=api_key, ~handler);
+        let _ =
+          OpenRouter.Utils.start_streaming_chat(
+            ~payload,
+            ~key=api_key,
+            ~on_chunk=_ => (),
+            ~on_done=() => (),
+          );
+        OpenRouter.Credits.Utils.get_credits(~key=api_key, ~handler);
+        OpenRouter.KeyInfo.Utils.get_key(~key=api_key, ~handler);
+        let requests =
+          ask_browser("requests")
+          |> Yojson.Safe.from_string
+          |> Yojson.Safe.Util.to_list;
+        let field = (name, request) =>
+          Yojson.Safe.Util.member(name, request);
+        check(
+          list(string),
+          "where to",
+          List.map(
+            ["chat/completions", "chat/completions", "credits", "key"],
+            ~f=path =>
+            "https://openrouter.ai/api/v1/" ++ path
+          ),
+          List.map(requests, ~f=request =>
+            field("url", request) |> Yojson.Safe.Util.to_string
+          ),
+        );
+        List.iter(
+          requests,
+          ~f=request => {
+            let (authorization, others) =
+              field("headers", request)
+              |> Yojson.Safe.Util.to_list
+              |> List.map(~f=Yojson.Safe.Util.to_string)
+              |> List.partition_tf(
+                   ~f=String.is_prefix(~prefix="Authorization:"),
+                 );
+            check(
+              list(string),
+              "authorization",
+              ["Authorization: Bearer " ++ key],
+              authorization,
+            );
+            check_absent("other headers", String.concat(others));
+            check_absent(
+              "body",
+              field("body", request) |> Yojson.Safe.Util.to_string,
+            );
+          },
+        );
+      })
+    ),
+    test_case(
+      "what is read back as a key or a hint",
+      `Quick,
+      () => {
+        let shown = ApiKey.hint_to_string;
+        check(
+          string,
+          "nothing of a short one",
+          "…",
+          shown(ApiKey.hint_of_text("sk-12345")),
+        );
+        /* As imported text that has a whole key where a hint belongs */
+        check(
+          string,
+          "a key read as a hint, sexp",
+          hint,
+          shown(ApiKey.hint_of_sexp(Atom(key))),
+        );
+        check(
+          string,
+          "a key read as a hint, json",
+          hint,
+          shown(ApiKey.hint_of_yojson(`String(key))),
+        );
+        check(
+          string,
+          "a saved hint reads as itself",
+          hint,
+          ApiKey.hint_of_text(key)
+          |> ApiKey.yojson_of_hint
+          |> ApiKey.hint_of_yojson
+          |> shown,
+        );
+        check(
+          bool,
+          "json sets no key",
+          true,
+          Option.is_none(ApiKey.slot_of_yojson(`String(key))),
+        );
+        let slot = ApiKey.of_input(key);
+        check_absent(
+          "shown and written",
+          ApiKey.show_slot(slot)
+          ++ Yojson.Safe.to_string(ApiKey.yojson_of_slot(slot)),
+        );
+      },
     ),
     test_case("no text of the model or an action has the key", `Quick, () =>
       in_browser(() => {
