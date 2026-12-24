@@ -292,12 +292,23 @@ module Persist = {
     | None => None
     };
 
+  /* Change-gate for agent saves: serializing a long conversation on
+     every editor autosave is the expensive part, so skip when the agent
+     model is physically unchanged (edits rebuild the scratchpad record
+     but reuse the agent field). */
+  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
+    Hashtbl.create(~size=8, (module String));
+
   let save_slide_kind =
       (prefix: string, name: string, kind: Scratchpad.kind_persistent): unit => {
     let key = slide_key(prefix, name);
     let serialized =
       kind |> Scratchpad.sexp_of_kind_persistent |> Sexplib.Sexp.to_string;
     HazelDB.kv_save(key, serialized);
+    /* "A" renamed to "A:agent" is stored over A's conversation, which must not
+       look saved if the name is A again. */
+    String.chop_suffix(key, ~suffix=":agent")
+    |> Option.iter(~f=Hashtbl.remove(last_saved_agent));
   };
 
   /* Load a slide blob. Tries the new schema first; on parse failure,
@@ -323,13 +334,6 @@ module Persist = {
         }
       };
     };
-
-  /* Change-gate for agent saves: serializing a long conversation on
-     every editor autosave is the expensive part, so skip when the agent
-     model is physically unchanged (edits rebuild the scratchpad record
-     but reuse the agent field). */
-  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
-    Hashtbl.create(~size=8, (module String));
 
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
