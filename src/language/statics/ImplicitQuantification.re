@@ -500,27 +500,31 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
    not in scope in the module's items. */
 let annotation_binders = (ty: Typ.t): list((TyVar.t, Id.t)) => {
   let found = ref([]);
+  let record = (tp: TPat.t) =>
+    List.iter(TPat.binders_of(tp), ~f=b =>
+      switch (TPat.tyvar_of_utpat(b)) {
+      | Some(x) when !Id.equal(TPat.rep_id(b), Id.invalid) =>
+        found :=
+          [
+            (TyVar.of_written(TyVar.written(x)), TPat.rep_id(b)),
+            ...found^,
+          ]
+      | Some(_)
+      | None => ()
+      }
+    );
   let rec go = (ty: Typ.t): unit =>
     ignore(
       Typ.map_term(
-        ~f_tpat=
-          (continue, tp) => {
-            switch (TPat.tyvar_of_utpat(tp)) {
-            | Some(x) when !Id.equal(TPat.rep_id(tp), Id.invalid) =>
-              found :=
-                [
-                  (TyVar.of_written(TyVar.written(x)), TPat.rep_id(tp)),
-                  ...found^,
-                ]
-            | Some(_)
-            | None => ()
-            };
-            continue(tp);
-          },
         ~f_typ=
           (continue, t) =>
             switch (t.term) {
-            | Sig(_) => t
+            | Sig(_)
+            | ProofOf(_) => t
+            | Poly(tp, body) =>
+              record(tp);
+              go(body);
+              t;
             | Arrow(_, result) =>
               go(result);
               t;
@@ -537,8 +541,6 @@ let annotation_binders = (ty: Typ.t): list((TyVar.t, Id.t)) => {
             | Deferral
             | Label(_)
             | Rec(_)
-            | Poly(_)
-            | ProofOf(_)
             | ProdProjection(_)
             | ProdExtension(_)
             | Parens(_)
