@@ -797,8 +797,8 @@ let test_held_doc_key_separates_modes = (): test_case(_) =>
         "same name, different mode",
         false,
         String.equal(
-          key(~mode="scratch", "Intro"),
-          key(~mode="documentation", "Intro"),
+          key(~is_documentation=false, "Intro"),
+          key(~is_documentation=true, "Intro"),
         ),
       );
       check(
@@ -806,8 +806,8 @@ let test_held_doc_key_separates_modes = (): test_case(_) =>
         "same mode and name is stable",
         true,
         String.equal(
-          key(~mode="scratch", "Intro"),
-          key(~mode="scratch", "Intro"),
+          key(~is_documentation=false, "Intro"),
+          key(~is_documentation=false, "Intro"),
         ),
       );
     },

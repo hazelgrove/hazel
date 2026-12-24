@@ -359,6 +359,16 @@ module Update = {
     };
   };
 
+  /* Which store a Scratch-style model belongs to; the held cache's document
+     key depends on it (ScratchMode.Update.held_doc_key). */
+  let is_documentation: Model.t => bool =
+    fun
+    | Model.Documentation(_) => true
+    | Model.Scratch(_)
+    | Model.Config(_)
+    | Model.Tutorial(_)
+    | Model.Exercises(_) => false;
+
   let calculate =
       (~settings, ~autoprobe_mode, ~is_edited, ~schedule_action, model) => {
     switch (model) {
@@ -369,7 +379,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~mode="scratch",
+          ~is_documentation=is_documentation(model),
           m,
         ),
       )
@@ -380,7 +390,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
-          ~mode="documentation",
+          ~is_documentation=is_documentation(model),
           m,
         ),
       )
