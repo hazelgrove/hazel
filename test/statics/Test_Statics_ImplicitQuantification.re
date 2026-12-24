@@ -2207,7 +2207,7 @@ let y : O.I.T = ? in y|},
             list(string),
             src,
             [
-              "Type variable a is not bound; write the type function that binds it, e.g. typfun a -> ...",
+              "Type variable a is not bound; write typfun a -> ... to bind it",
             ],
             messages(src),
           )

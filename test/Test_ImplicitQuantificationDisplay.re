@@ -353,7 +353,7 @@ let tests = (
         check(
           list(string),
           "its typfun is left out",
-          ["anotfound;writethetypefunctionthatbindsit,e.g.typfuna->..."],
+          ["anotfound;writetypfuna->...tobindit"],
           said(
             "let f : Int -> (poly a -> a -> a) = fun n -> fun x -> (x : a) in f",
           ),

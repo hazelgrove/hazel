@@ -325,7 +325,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypFreeTypeVariable(name)
       when ImplicitQuantification.is_left_out(ctx, name) =>
     prn(
-      "Type variable %s is not bound; write the type function that binds it, e.g. typfun %s -> ...",
+      "Type variable %s is not bound; write typfun %s -> ... to bind it",
       name,
       name,
     )
