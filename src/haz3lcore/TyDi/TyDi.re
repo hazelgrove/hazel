@@ -46,6 +46,57 @@ let has_unknown_expectation = (ci: Info.t): bool =>
   | _ => false
   };
 
+/* If there is a monotile to the left of the caret, return it. We
+ * currently only make suggestions in such situations */
+let token_to_left = (z: Zipper.t): option(string) =>
+  switch (z.caret, List.last(fst(z.relatives.siblings))) {
+  | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 =>
+    Some(Tile.token(t, 0))
+  | _ => None
+  };
+
+/* `label=` for a tuple entry being typed where a label is expected: the
+   label statics inferred for an unlabeled entry, or the labels of the
+   product an expression or pattern is expected to be. A label that needs
+   backticks cannot extend a bare prefix, so it is not offered, nor is one
+   already typed in full: that entry may be a punned variable, and its `=`
+   is written by hand. */
+let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
+  let labels = (ctx, ana, inferred_label) =>
+    switch (inferred_label) {
+    | Some(label) => [label]
+    | None =>
+      LabeledTupleStaticsHelpers.labels_of_ana(ctx, ana)
+      |> Option.value(~default=[])
+    };
+  let entries = (labels, strategy) =>
+    labels
+    |> List.filter(~f=label =>
+         String.equal(Token.quote_label_when_necessary(label), label)
+         && !Option.equal(String.equal, typed, Some(label))
+       )
+    |> List.map(~f=label =>
+         {
+           content: label ++ "=",
+           strategy,
+         }
+       );
+  switch (ci) {
+  | InfoExp({ ctx, ana, inferred_label, _ }) =>
+    entries(labels(ctx, ana, inferred_label), Exp(Common(NewForm(ana))))
+  | InfoPat({ ctx, ana, inferred_label, _ }) =>
+    entries(labels(ctx, ana, inferred_label), Pat(Common(NewForm(ana))))
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
+  };
+};
+
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
 let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
@@ -55,7 +106,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoExp({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
+  | InfoLabel({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
@@ -65,29 +116,19 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
           },
       dot_labels,
     )
-  | InfoTyp({
-      expects: TypExpectation.LabelProjectionExpected(Some(labels)),
-      _,
-    })
-      when !List.is_empty(labels) =>
-    List.map(
-      ~f=
-        label =>
-          TyDiSuggestion.{
-            content: label,
-            strategy: Typ(FromCtx),
-          },
-      labels,
-    )
-  | InfoExp({ label_sort: true, _ })
-  | InfoPat({ label_sort: true, _ })
-  | InfoExp({ cls: Exp(Label), _ })
-  | InfoPat({ cls: Pat(Label), _ })
-  | InfoTyp({ cls: Typ(Label), _ })
-  | InfoExp({ cls: Exp(TupLabel), _ })
-  | InfoPat({ cls: Pat(TupLabel), _ })
-  | InfoTyp({ cls: Typ(TupLabel), _ }) => []
-  | _ =>
+  | InfoLabel(_)
+  | InfoExp({ cls: Exp(LabelLit), _ })
+  | InfoPat({ cls: Pat(LabelLit), _ })
+  | InfoTyp({ cls: Typ(Label), _ }) => []
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
@@ -102,24 +143,27 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     let operators =
       TyDiForms.suggest_operator(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
+    /* An expected label is the most specific signal there is */
+    let entry_labels =
+      suggest_entry_labels(~typed=token_to_left(z), ci)
+      |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z) @ forms @ ctx_suggestions @ operators;
+      suggest_witnesses(z)
+      @ entry_labels
+      @ forms
+      @ ctx_suggestions
+      @ operators;
     } else {
       /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(z) @ ctx_suggestions @ forms @ operators;
+      suggest_witnesses(z)
+      @ entry_labels
+      @ ctx_suggestions
+      @ forms
+      @ operators;
     };
   };
 };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (z.caret, List.last(fst(z.relatives.siblings))) {
-  | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | _ => None
-  };
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -143,6 +187,27 @@ let suffix_of = (candidate: Token.t, current: Token.t): option(Token.t) => {
       ~len=String.length(candidate) - String.length(current),
     );
   String.equal(candidate_suffix, "") ? None : Some(candidate_suffix);
+};
+
+/* Completing a label that needs backticks, e.g. `a b` from the typed `a`,
+   cannot extend the typed token: the whole quoted label replaces it */
+let quoted_label_completion =
+    (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
+  let* tok_to_left = token_to_left(z);
+  switch (ci) {
+  | Some(InfoLabel(_)) =>
+    let label = tok_to_left ++ completion;
+    let quoted = Token.quote_label_when_necessary(label);
+    String.equal(quoted, label) ? None : Some(quoted);
+  | Some(
+      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoDrv(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
 };
 
 /* Returns the text content of the suggestion buffer */

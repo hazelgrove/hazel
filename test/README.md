@@ -146,8 +146,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and a second, small executable, `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check. The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts.
+- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure
@@ -194,6 +194,10 @@ It holds steps and nodes for:
   (`typed_rows`), which should cross as itself rather than be copied (#2679):
   a copy costs no extra steps, so only its node budget would catch it.
 
+It also holds the editor to no nodes, and no new statics, for a caret move and
+for a key pressed while statics waits, at 100 and at 400 bindings, with and
+without `probe_all`: work at every key that nothing needs.
+
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
@@ -212,6 +216,19 @@ they count work, block merges, and run with `make test-perf`, not with the quick
 or the full suite. [docs/performance.md](../docs/performance.md) has the table of
 what each kind of performance test is for, how long it takes, how to run it and
 how to accept a deliberate change, including the advisory **Performance report**.
+
+## Source Maps
+
+The test bundle is linked without a source map, which would nearly double its
+size and is read by every test process as it starts. Coverage does not use it,
+and node's stack traces name lines of `haz3ltest.bc.js` either way:
+`--enable-source-maps` does not take up the map that dune writes. For a tool
+that does read it (a debugger, or node's `module.SourceMap` over a CPU
+profile), link it in again:
+
+```sh
+HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
+```
 
 ## Troubleshooting
 
@@ -241,5 +258,5 @@ how to accept a deliberate change, including the advisory **Performance report**
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
-- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (Fast checks) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
-  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --workflow ci.yml --commit <full-sha>`. If that lists several runs, only one that ran the check, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the check. For a commit on `dev`, look for the merge queue's run first.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/BuildInfo.ml` and `src/web/util/CoverageHook.re` aren't in the repo.
+  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.
