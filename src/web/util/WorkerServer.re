@@ -295,7 +295,8 @@ module Held = {
         (k, entry: entry, oldest) =>
           switch (oldest) {
           | Some((_, used)) when used <= entry.used => oldest
-          | Some(_) | None => Some((k, entry.used))
+          | Some(_)
+          | None => Some((k, entry.used))
           },
         table,
         None,
