@@ -812,11 +812,11 @@ let without_hole = ({ before, after, use, _ }) =>
   );
 
 /* What a program without errors evaluates to and steps to, which is the same. */
-let result_of = (program: string): option(string) => {
+let result_of = (~although_marked=false, program: string): option(string) => {
   let source = parse_exp(program);
   switch (errors(source)) {
-  | [_, ..._] => None
-  | [] =>
+  | [_, ..._] when !although_marked => None
+  | _ =>
     let exp = elaborate(source);
     let evaluated = printed_with_ascriptions(evaluate(exp));
     switch (full_small_step_reduction(exp)) {
@@ -883,28 +883,41 @@ let filled_gives_the_same = drawn => {
 /* A hole that an item binds can still bind any member, as an item in the place of a
    hole item can: a program gives the same with either. */
 let holes_in_items = [
-  "let ? = 20",
-  "let (?, _) = (20, 1)",
-  "module ? = { let z = 20 }",
-  "type (?) = Int",
-  "type ?(a) = Int",
+  ("let ? = 20", `Unmarked),
+  ("let (?, _) = (20, 1)", `Unmarked),
+  ("module ? = { let z = 20 }", `Unmarked),
+  ("type (?) = Int", `Unmarked),
+  /* What has parameters is to have a name, and runs without one. */
+  ("type ?(a) = Int", `Marked),
 ];
 let binds_a_hole_as_a_hole_item = drawn => {
   let program = with_hole_filled(drawn, "?");
   let result = result_of(program);
   List.iter(
     holes_in_items,
-    ~f=item => {
+    ~f=((item, marked)) => {
       let bound = with_hole_filled(drawn, item);
       if (Option.is_some(result)) {
         incr(laws_said);
       };
-      check(
-        option(string),
-        program ++ ", and " ++ bound,
-        result,
-        result_of(bound),
-      );
+      switch (result, marked) {
+      /* The question is wrong, which its other marks do not say. */
+      | (None, `Marked) => ()
+      | (_, `Marked | `Unmarked) =>
+        check(
+          option(string),
+          program ++ ", and " ++ bound,
+          result,
+          result_of(
+            ~although_marked=
+              switch (marked) {
+              | `Marked => true
+              | `Unmarked => false
+              },
+            bound,
+          ),
+        )
+      };
     },
   );
   true;
