@@ -781,6 +781,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 let_(
                   FIError.Pat.(asc(var("b"), FIError.Typ.var("T"))),
                   list_lit(
+                    ~ty=FIError.Typ.unknown(SynSwitch),
                     ~ann=mismatch(t, FTemp.Typ.(list(int()))),
                     [int(1)],
                   ),
@@ -881,7 +882,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     ),
                   )
                 ),
-                list_lit([]),
+                list_lit(~ty=FIError.Typ.unknown(SynSwitch), []),
                 None,
                 None,
               )

@@ -52,7 +52,33 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
+  /* The elements of a list, and their type.
+
+     INVARIANT: a cast to `t` leaves every element of a list that carries `t`
+     as it is, so evaluation skips it (Ascriptions.has_type). `?` is always
+     true. `[t]` is the type statics gave the term that made the list, so an
+     empty one has a type too. Under a variable, the list may carry more or
+     less than statics says there. A list as the user wrote it carries
+     `Unknown(SynSwitch)`, a type that statics is to settle: no elaborated list
+     has that, and so no value.
+
+     The forms that make a list keep this. Elaboration writes the element type
+     into them, and casts what they are made of where its type is another; what
+     statics says is of type `t` is taken to be. The
+     steps for Cons and ListConcat give the new list that type, and cast the
+     elements of a list that comes with another. A cast to `[t]` casts each
+     element and leaves `t`, whatever the list carried (Ascriptions). A builtin
+     written in Hazel is not elaborated: the lists it makes say themselves what
+     they are of, or are of `?` (BuiltinsUtil.imp_of_builtin).
+     The tests check that every elaboration has the type statics records
+     (Test_Statics_ElabTypes), and every list this (Test_Evaluator_ListTypes).
+     A builtin written in OCaml instead gives each list it makes the element
+     type that it, or its custom statics, declares, or `?`. Statics starts the
+     elements' meet from it, and falls back on it where they do not meet.
+
+     Only change detection (Exp.fast_equal) compares it: equal lists reached
+     along different paths carry different types. */
+  | ListLit((list(exp_t('a)), typ_t('a)))
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
@@ -84,8 +110,9 @@ and exp_term('a) =
   | Closure([@show.opaque] Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a)) // (
   | Projector(projector_data, exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  /* With the type of the elements of the list they make, as in ListLit. */
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -217,7 +244,11 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Atom(c) => Atom(c)
     | DrvQuote(d, s) => DrvQuote(DrvGrammar.map_any_annotation(f, d), s)
     | LivelitName(s) => LivelitName(s)
-    | ListLit(l) => ListLit(List.map(~f=x => map_exp_annotation(f, x), l))
+    | ListLit((l, t)) =>
+      ListLit((
+        List.map(~f=x => map_exp_annotation(f, x), l),
+        map_typ_annotation(f, t),
+      ))
     | Constructor(s, t) =>
       Constructor(
         s,
@@ -296,10 +327,18 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       )
     | Parens(e) => Parens(map_exp_annotation(f, e))
     | Projector(data, e) => Projector(data, map_exp_annotation(f, e))
-    | Cons(e1, e2) =>
-      Cons(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | ListConcat(e1, e2) =>
-      ListConcat(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+    | Cons(e1, e2, t) =>
+      Cons(
+        map_exp_annotation(f, e1),
+        map_exp_annotation(f, e2),
+        map_typ_annotation(f, t),
+      )
+    | ListConcat(e1, e2, t) =>
+      ListConcat(
+        map_exp_annotation(f, e1),
+        map_exp_annotation(f, e2),
+        map_typ_annotation(f, t),
+      )
     | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
     | BinOp(op, e1, e2) =>
       BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
@@ -633,6 +672,11 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
   };
 
+  let unknown_typ = (p): typ_t(DefaultAnnotation.t) => {
+    term: Unknown(p),
+    annotation: default_annotation(None),
+  };
+
   module Exp = {
     type t = exp_t(DefaultAnnotation.t);
     let invalid = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
@@ -695,8 +739,9 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: DrvQuote(d, s),
       annotation: default_annotation(ann),
     };
-    let list_lit = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: ListLit(l),
+    let list_lit =
+        (~ann=?, ~ty=unknown_typ(Internal), l): exp_t(DefaultAnnotation.t) => {
+      term: ListLit((l, ty)),
       annotation: default_annotation(ann),
     };
     let constructor = (~ann=?, s, t): exp_t(DefaultAnnotation.t) => {
@@ -834,12 +879,16 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Projector(data, e),
       annotation: default_annotation(ann),
     };
-    let cons = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Cons(e1, e2),
+    let cons =
+        (~ann=?, ~ty=unknown_typ(Internal), e1, e2)
+        : exp_t(DefaultAnnotation.t) => {
+      term: Cons(e1, e2, ty),
       annotation: default_annotation(ann),
     };
-    let list_concat = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: ListConcat(e1, e2),
+    let list_concat =
+        (~ann=?, ~ty=unknown_typ(Internal), e1, e2)
+        : exp_t(DefaultAnnotation.t) => {
+      term: ListConcat(e1, e2, ty),
       annotation: default_annotation(ann),
     };
     let un_op = (~ann=?, op, e): exp_t(DefaultAnnotation.t) => {

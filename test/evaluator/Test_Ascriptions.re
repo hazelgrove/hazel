@@ -223,11 +223,147 @@ let label_value_tests = [
   ),
 ];
 
+/* Casts in a row on a value with no elements are one cast. */
+let row_tests = [
+  cast_case(
+    "a stuck cast, cast to ?",
+    ~expect="?:Int",
+    "let x = (? : Int) in x : ?",
+  ),
+  cast_case(
+    "a stuck cast through a function on ?",
+    ~expect="?:Int",
+    "let f : ? -> ? = fun x -> x in f(? : Int)",
+  ),
+  cast_case(
+    "a failed cast through a function on ?",
+    ~expect={|"a":Int|},
+    {|let f : ? -> ? = fun x -> x in f("a" : Int)|},
+  ),
+  cast_case(
+    "types that say different parts",
+    ~expect="?:(Int, String)",
+    "(? : (Int, ?)) : (?, String)",
+  ),
+  cast_case(
+    "a list type that says less, on a hole",
+    ~expect="?:[Int]:[?]",
+    "(? : [Int]) : [?]",
+  ),
+  cast_case(
+    "a failed cast, cast on and back",
+    ~expect={|"a":Int|},
+    {|(((("a" : ?) : Int) : ?) : String) : ? : Int|},
+  ),
+  cast_case(
+    "a hole keeps the casts that what fills it can fail at",
+    ~expect="?:Int:String:Int",
+    "let x : ? = (? : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
+    "and no more of them, however often it is cast",
+    ~expect="?:Int:String:Int",
+    {|let f = fun (x : ?) -> ((x : String) : ?) : Int in f(f(f(? : Int)))|},
+  ),
+  cast_case(
+    "that hole, filled",
+    ~expect="1:String:Int",
+    "let x : ? = (1 : Int) in let y : ? = (x : String) in (y : Int)",
+  ),
+  cast_case(
+    "a loop of casts",
+    ~expect="?:(Int, String)",
+    {|let f : (?, String) -> (Int, ?) = fun x -> x in
+let g : (Int, ?) -> (?, String) = fun x -> x in
+let loop = fix loop -> fun n -> fun x ->
+  if n == 0 then x else loop(n - 1)(f(g(x))) in
+loop(20)(? : (Int, ?))|},
+  ),
+  cast_case(
+    "a constructor applied by a pipe, on a hole",
+    ~expect="?:[Int]:[?] |> C",
+    {|type S = + C([Int]) in type S2 = + C([?]) in
+let x : ? = (? |> C) in ((x : S) : S2)|},
+  ),
+  cast_case(
+    "a constructor applied by a pipe, on a list",
+    ~expect={|["a":Int] |> C|},
+    {|type S = + C([Int]) in let x : ? = (["a"] |> C) in (x : S)|},
+  ),
+  cast_case(
+    "a failed cast of a cons on a hole, cast on",
+    ~expect="(1:: ?:[Int]):Int:[Int]",
+    "(((1 :: ?) : Int) : [Int]) : [?]",
+  ),
+  cast_case(
+    "a failed cast of a cons on a hole, cast on and back",
+    ~expect="(1:: ?:[Int]):Int",
+    "(((1 :: ?) : Int) : [Int]) : Int",
+  ),
+  cast_case(
+    "a failed cast of an append to a hole, cast on and back",
+    ~expect="(?:[Int] @ [1]):Int",
+    "(((? @ [1]) : Int) : [Int]) : Int",
+  ),
+  /* A type that is its own part two steps down, cast to the one between. */
+  cast_case(
+    "a recursive sum and its unrolling, on a hole",
+    ~expect="?:(+ C(rec A -> (+ C((+ C(A))))))",
+    "type A = + C(+ C(A)) in type B = + C(A) in let x : ? = (? : A) in let y : B = x in y",
+  ),
+  cast_case(
+    "a recursive sum and its unrolling, on a function",
+    ~expect="1",
+    {|type A = + C(+ C(A)) in let f : A -> Int = fun x -> 1 in
+let g : (+ C(A)) -> Int = f in g(? : A)|},
+  ),
+  cast_case(
+    "a recursive tuple and its unrolling, on a function",
+    ~expect="1",
+    {|type A = (Int, (Int, A)) in let f : A -> Int = fun x -> 1 in
+let g : (Int, A) -> Int = f in g(? : A)|},
+  ),
+  /* A function's body is not evaluated, so its casts cannot be taken; they
+     do not pile up either, whether they agree or not. */
+  test_case(
+    "a loop of casts on a function",
+    `Quick,
+    () => {
+      let size = n => {
+        let nodes = ref(0);
+        let count = (continue, x) => {
+          incr(nodes);
+          continue(x);
+        };
+        let value =
+          parse_and_evaluate(
+            Printf.sprintf(
+              {|let f : ([Int] -> [Int]) -> ([?] -> [?]) = fun x -> x in
+let g : ? -> ([Int] -> [Int]) = fun x -> x in
+let t : (poly a -> [Int]) -> (poly a -> [?]) = fun x -> x in
+let u : ? -> (poly a -> [Int]) = fun x -> x in
+let loop = fix loop -> fun n -> fun (x, y) ->
+  if n == 0 then (x, y) else loop(n - 1)((g(f(x)), u(t(y)))) in
+loop(%d)((fun x -> x, typfun a -> []))|},
+              n,
+            ),
+          );
+        ignore(
+          TermBase.Exp.map_term(~f_exp=count, ~f_pat=count, value): Exp.t,
+        );
+        nodes^;
+      };
+      check(int, "as large after 20 rounds as after 3", size(3), size(20));
+    },
+  ),
+];
+
 let tests = (
   "Ascriptions",
   memo_tests
   @ label_tests
   @ label_value_tests
+  @ row_tests
   @ [
     test_case(
       "a value that already has the type is given back, not copied",
