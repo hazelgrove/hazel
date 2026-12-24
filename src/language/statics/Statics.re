@@ -3148,10 +3148,11 @@ and uexp_to_info_map =
 
   /* An expression whose type is not known, cast to ana, which then is the type
      its elaboration synthesizes. The `_` of a partial application stays bare:
-     it takes a value that has been cast. */
-  let cast_unknown = ((info: Info.exp, elab, m)) =>
+     it takes a value that has been cast. [only_if] is asked last, as it may go
+     through all of ana. */
+  let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) =>
+    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
       let ty = Typ.synswitch_to_internal(ana);
       let elab = ascribe(ctx, Some(ty), elab, info.elab_syn_ty);
       let info = {
@@ -3215,8 +3216,10 @@ and uexp_to_info_map =
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast
        shows what was asked for. */
-    LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana)
-      ? cast_unknown(default_case()) : default_case()
+    cast_unknown(
+      ~only_if=() => LabeledTupleStaticsHelpers.asks_for_labels(ctx, ana),
+      default_case(),
+    )
   };
 }
 and upat_to_info_map =
