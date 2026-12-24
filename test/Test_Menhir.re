@@ -491,6 +491,14 @@ let label_tests =
       {|case x | a=p, b=q => p end|},
       {|type T = (?=Int, _=Int) in ()|},
       {|type T = + A(a=Int) + B(_=Int) + C(?=Int) in ()|},
+      {|type P(T) = (a=T) in let x : P(b=Int) = 1 in x|},
+      {|type P(T) = (a=T) in let x : P(_=Int) = (_=1) in x|},
+      {|type P(T) = (a=T) in let x : P(?=Int) = (?=1) in x|},
+      {|module M = { type P(T) = (a=T) } in let x : M.P(b=Int) = 1 in x|},
+      {|let x : (abs T -> (a=T))(b=Int) = 1 in x|},
+      {|type P(T) = (a=T) in fun x : P(b=Int) -> x|},
+      {|type P(T) = (a=T) in fun x : P(_=Int) -> x|},
+      {|fun x : (b=Int) -> x|},
     ],
     ~f=source =>
     menhir_maketerm_equivalent_test("Labels: " ++ source, source)
