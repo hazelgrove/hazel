@@ -867,6 +867,31 @@ let float_tests = [
       check(string, "pat printed text fits budget", "4.0", pat_text);
     },
   ),
+  test_case(
+    "abbreviated labels drop oversized source lexemes",
+    `Quick,
+    () => {
+      let settings = ExpToSegment.Settings.editable(~inline=true);
+      let base = IdTagged.fresh(Label("a"): Exp.term);
+      let label = {
+        ...base,
+        annotation: {
+          ...base.annotation,
+          lexeme: Some("`a`"),
+        },
+      };
+      let exp =
+        IdTagged.fresh(
+          TupLabel(label, IdTagged.fresh(Atom(Float(1.0)): Exp.term)): Exp.term,
+        );
+      let (abbr, width) = Abbreviate.abbreviate_exp(~available=5, exp);
+      let text =
+        ExpToSegment.exp_to_segment(~settings, abbr)
+        |> Printer.of_segment(~holes="?", _);
+      check(int, "charged width", 5, width);
+      check(string, "printed text fits budget", "a=1.0", text);
+    },
+  ),
 ];
 
 /* ===== Stepping wider ===== */

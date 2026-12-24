@@ -457,7 +457,8 @@ let abbreviate_number = (number: Atom.t): option(string) => {
   String.equal(shown, text) ? None : Some(shown);
 };
 
-/* A number that is kept is written as it was counted, not as it was typed. */
+/* A number or label that is kept is written as it was counted, not as it was
+   typed. */
 let annotation_of_atom =
     (annotation: IdTagged.IdTag.t, atom: Atom.t): IdTagged.IdTag.t =>
   switch (atom) {
@@ -533,7 +534,13 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
       annotation:
         switch (term) {
         | Atom(a) => annotation_of_atom(exp.annotation, a)
-        | _ => exp.annotation /* only an atom has a spelling of its own */
+        | Label(_) => {
+            ...exp.annotation,
+            lexeme: None,
+          }
+        /* Any other lexeme says what the term is (a hole's flavour, an
+           unknown operator), so it stays. */
+        | _ => exp.annotation
         },
       term,
     };
@@ -1410,7 +1417,13 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
       annotation:
         switch (term) {
         | Atom(a) => annotation_of_atom(pat.annotation, a)
-        | _ => pat.annotation /* only an atom has a spelling of its own */
+        | Label(_) => {
+            ...pat.annotation,
+            lexeme: None,
+          }
+        /* Any other lexeme says what the term is (a hole's flavour, an
+           unknown operator), so it stays. */
+        | _ => pat.annotation
         },
       term,
     };
