@@ -18,6 +18,12 @@ let shard =
     Stdlib.exit(2);
   };
 
+/* TRIAL: the count of two names of one type. */
+Option.iter(
+  Stdlib.Sys.getenv_opt("HAZEL_TWO_NAMES"),
+  ~f=Haz3lcore.TwoNamesTrial.start,
+);
+
 /* Whether any case was started. */
 let ran_a_case = ref(false);
 
@@ -36,7 +42,8 @@ let reruns = ref([]);
 let note_failure = (title, (index, (name, speed, run))) => (
   name,
   speed,
-  () =>
+  () => {
+    Haz3lcore.TwoNamesTrial.source := title ++ " / " ++ name;
     try(run()) {
     | Alcotest_engine.V1.Core.Skip as exn => raise(exn)
     /* Any other exception is a failure, whatever its type: note how to rerun
@@ -52,7 +59,8 @@ let note_failure = (title, (index, (name, speed, run))) => (
           ...reruns^,
         ];
       raise(exn);
-    },
+    };
+  },
 );
 
 let keep_shard = suites =>

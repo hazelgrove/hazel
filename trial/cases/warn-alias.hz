@@ -1,0 +1,1 @@
+type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in [0, a, s]

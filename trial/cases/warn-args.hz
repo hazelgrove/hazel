@@ -1,0 +1,1 @@
+type Age = Int in type Size = Int in type Box(a) = (a, Bool) in let a : Box(Age) = (1, true) in let s : Box(Size) = (2, true) in if true then a else s

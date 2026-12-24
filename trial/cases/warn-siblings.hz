@@ -1,0 +1,1 @@
+type Num = Float in type Meters = Num in type Seconds = Num in let m : Meters = 1. in let s : Seconds = 2. in if true then m else s

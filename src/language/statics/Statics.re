@@ -494,6 +494,23 @@ and uexp_to_info_map =
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
+  /* TRIAL: a warning at the first of [es] whose type has another name than an
+     earlier one's. */
+  let warn_two_names =
+      (~ana, together, es: list(Info.exp), tys: list(Typ.t), m: Map.t): Map.t =>
+    switch (Warning.two_names(ctx, ~ana, together, tys)) {
+    | None => m
+    | Some((i, warning)) =>
+      let e = List.nth_exn(es, i);
+      add_info(
+        Exp.info_ids(e.user_term),
+        InfoExp({
+          ...e,
+          warnings: e.warnings @ [warning],
+        }),
+        m,
+      );
+    };
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -1372,6 +1389,7 @@ and uexp_to_info_map =
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys);
+      let m = warn_two_names(~ana=inner_ana_ty, Elements, es, syn_tys, m);
       let ds = List.map2_exn(es_elabs, syn_tys, ~f=ascribe(ctx, meet_ty));
       let list_syn_ty =
         List(
@@ -3063,6 +3081,14 @@ and uexp_to_info_map =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~ana, e1, m);
       let (alt, alt_elab, m) = go(~ana, e2, m);
+      let m =
+        warn_two_names(
+          ~ana,
+          Branches,
+          [cons, alt],
+          [cons.elab_syn_ty, alt.elab_syn_ty],
+          m,
+        );
       let (syn_if, cms_if) =
         ConstructorStaticsHelpers.syn_marks_match(
           ctx,
@@ -3116,6 +3142,7 @@ and uexp_to_info_map =
         List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
           Typ.leave_scope(~inner, ~outer=ctx, e.elab_syn_ty)
         );
+      let m = warn_two_names(~ana, Branches, es, e_syn_tys, m);
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
@@ -6664,6 +6691,8 @@ let upat_to_info_map = upat_to_info_map(~only_type=false);
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map = utpat_to_info_map(~only_type=false);
 
+/* TRIAL: told of each program that is checked, for the count. */
+let observe: ref((Exp.t, Map.t) => unit) = ref((_, _) => ());
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */
   let ana = Typ.resolve_vars(ctx, ana);
@@ -6684,6 +6713,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
       e,
     );
+  observe^(e, m_ref^);
   (m_ref^, elab);
 };
 

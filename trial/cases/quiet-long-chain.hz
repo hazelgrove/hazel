@@ -1,0 +1,1 @@
+type A = Int in type B = A in type C = B in let a : A = 1 in let c : C = 2 in [(a, 1), (c, 2)]

@@ -66,3 +66,6 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* TRIAL: told of each program that is checked, for the count. */
+let observe: ref((Exp.t, Map.t) => unit);

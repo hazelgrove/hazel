@@ -1,0 +1,16 @@
+module Point = {
+  type T = (x=Int, y=Int);
+  let origin : T = (x=0, y=0)
+} in
+module Vector = {
+  type T = (x=Int, y=Int);
+  let up : T = (x=0, y=1);
+  let right : T = (x=1, y=0)
+} in
+let step = fun key : String ->
+  case key
+  | "w" => Vector.up
+  | "d" => Vector.right
+  | _ => Point.origin
+  end in
+step("w")

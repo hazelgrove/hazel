@@ -1,0 +1,6 @@
+type Name = String in
+type Title = String in
+let name : Name = "Ada" in
+let title : Title = "Countess of Lovelace" in
+let formal = true in
+"Dear " ++ (if formal then title else name)

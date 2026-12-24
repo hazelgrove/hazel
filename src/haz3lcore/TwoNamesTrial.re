@@ -1,0 +1,85 @@
+open Core;
+open Language;
+
+/* TRIAL (thrown away): writes down, for each program that statics checks, the
+   places where branches or elements meet with nothing expected of them, and the
+   warnings of two names. One line of JSON for each program. */
+
+/* What the next programs belong to: a slide, a test. */
+let source = ref("");
+
+let text = (e: Exp.t): string => ErrorPrint.Print.term(Exp(e));
+
+/* What meets, if nothing says of which type it is to be. */
+let site = (info: Info.exp): option(list(Exp.t)) => {
+  let unless_expected = (ana, es) =>
+    switch (es) {
+    | [_, _, ..._] when Typ.is_unknown(ana) => Some(es)
+    | _ => None
+    };
+  switch (info.user_term.term) {
+  | If(_, e1, e2) => unless_expected(info.ana, [e1, e2])
+  | Match(_, rules) =>
+    unless_expected(info.ana, List.map(rules, ~f=((_, e)) => e))
+  | ListLit(es) =>
+    unless_expected(MatchedTyp.list_tolerant(info.ctx, info.ana), es)
+  | _ => None
+  };
+};
+
+let named = (m: Statics.Map.t, e: Exp.t): bool =>
+  switch (Id.Map.find(m, Exp.rep_id(e))) {
+  | Some(InfoExp({ elab_syn_ty, ctx, _ })) =>
+    !List.is_empty(Naming.names(ctx, elab_syn_ty))
+  | _ => false
+  };
+
+let record = (~path: string, e: Exp.t, m: Statics.Map.t): unit => {
+  let infos =
+    Id.Map.to_alist(m)
+    |> List.filter_map(~f=((id, info: Info.t)) =>
+         switch (info) {
+         | InfoExp(info) when Id.equal(id, Exp.rep_id(info.user_term)) =>
+           Some(info)
+         | _ => None
+         }
+       );
+  let sites = List.filter_map(infos, ~f=site);
+  let named_sites =
+    List.count(sites, ~f=es => List.count(es, ~f=named(m)) >= 2);
+  let warnings =
+    List.concat_map(infos, ~f=(info: Info.exp) =>
+      List.filter_map(info.warnings, ~f=warning =>
+        switch (warning) {
+        | Exp(TwoNames(together, two)) =>
+          Some(
+            `Assoc([
+              ("together", `String(Warning.show_together(together))),
+              ("first", `String(Typ.pretty_print(two.first))),
+              ("second", `String(Typ.pretty_print(two.second))),
+              ("in_part", `Bool(two.in_part)),
+              ("at", `String(text(info.user_term))),
+            ]),
+          )
+        | _ => None
+        }
+      )
+    );
+  let errors =
+    List.count(infos, ~f=info => !List.is_empty(info.marks));
+  let line =
+    `Assoc([
+      ("source", `String(source^)),
+      ("sites", `Int(List.length(sites))),
+      ("named_sites", `Int(named_sites)),
+      ("errors", `Int(errors)),
+      ("warnings", `List(warnings)),
+      ("text", `String(text(e))),
+    ]);
+  let out =
+    Stdlib.open_out_gen([Open_append, Open_creat, Open_text], 0o644, path);
+  Stdlib.output_string(out, Yojson.Safe.to_string(line) ++ "\n");
+  Stdlib.close_out(out);
+};
+
+let start = (path: string): unit => Statics.observe := record(~path);

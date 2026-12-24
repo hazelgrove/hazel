@@ -1,0 +1,6 @@
+module Meters : { type T; let of_float : Float -> T } = { type T = Float; let of_float = fun x : Float -> x } in
+module Feet : { type T; let of_float : Float -> T } = { type T = Float; let of_float = fun x : Float -> x } in
+let from_radar = Meters.of_float(312.5) in
+let from_pilot = Feet.of_float(1025.) in
+let altitude = if false then from_radar else from_pilot in
+altitude

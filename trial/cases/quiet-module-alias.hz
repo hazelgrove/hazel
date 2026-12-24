@@ -1,0 +1,1 @@
+module A = { type T = Int; let x : T = 1 } in module B = A in let b : B.T = 2 in [A.x, B.x, b]

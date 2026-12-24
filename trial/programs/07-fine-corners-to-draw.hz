@@ -1,0 +1,13 @@
+module Point = {
+  type T = (x=Int, y=Int);
+  let origin : T = (x=0, y=0)
+} in
+module Vector = {
+  type T = (x=Int, y=Int);
+  let velocity : T = (x=3, y=4)
+} in
+let dots = [Point.origin, Vector.velocity] in
+case dots
+| first :: _ => first.x
+| [] => 0
+end

@@ -45,6 +45,18 @@ let suffix_from_column = (line: string, start_col: int): string =>
 
 let warning_string = (item: Language.Warning.list_item): string =>
   switch (item) {
+  | Exp(TwoNames(together, two)) =>
+    let (these, and_, what) = Language.Warning.two_names_text(together, two);
+    let show = Language.Typ.pretty_print;
+    String.uncapitalize(these)
+    ++ " "
+    ++ show(two.first)
+    ++ " "
+    ++ and_
+    ++ " "
+    ++ show(two.second)
+    ++ ", "
+    ++ what;
   | Pat(UnusedVar(name)) => "unused variable: " ++ name
   | TPat(NonContractive(name)) => "type " ++ name ++ " is defined as itself"
   | Typ(NonContractive(name)) =>

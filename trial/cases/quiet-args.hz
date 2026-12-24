@@ -1,0 +1,1 @@
+type Tag(a) = Int in type U = Tag(Int) in let u : U = 1 in let t : Tag(Int) = 1 in if true then u else t

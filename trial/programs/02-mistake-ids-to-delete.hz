@@ -1,0 +1,7 @@
+type UserId = Int in
+type OrderId = Int in
+let alice : UserId = 17 in
+let bob : UserId = 18 in
+let last_order : OrderId = 4711 in
+let users_to_delete = [alice, last_order, bob] in
+users_to_delete

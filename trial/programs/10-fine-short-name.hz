@@ -1,0 +1,7 @@
+module Point = {
+  type T = (x=Int, y=Int);
+  let origin : T = (x=0, y=0)
+} in
+type P = Point.T in
+let corner : P = (x=10, y=10) in
+[Point.origin, corner]

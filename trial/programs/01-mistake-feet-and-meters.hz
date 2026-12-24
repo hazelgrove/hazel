@@ -1,0 +1,7 @@
+type Meters = Float in
+type Feet = Float in
+let from_radar : Meters = 312.5 in
+let from_pilot : Feet = 1025. in
+let radar_works = false in
+let altitude = if radar_works then from_radar else from_pilot in
+if altitude <. 150. then "pull up" else "fine"

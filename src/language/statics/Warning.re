@@ -11,7 +11,18 @@ type warning_typ =
   | NonContractive(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type together =
+  | Branches
+  | Elements;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type warning_exp =
+  /* TRIAL: branches or elements of one type under two names. */
+  | TwoNames(together, Naming.two_names);
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type list_item =
+  | Exp(warning_exp)
   | Pat(warning_pat)
   | TPat(warning_typ)
   | Typ(warning_typ);
@@ -46,3 +57,48 @@ let var_is_unused = (co_ctx, name): list(list_item) =>
   || CoCtx.contains_hole(co_ctx)
   || Option.is_some(VarMap.lookup(co_ctx, name))
     ? [] : [Pat(UnusedVar(name))];
+
+/* TRIAL. The message, as text around the two names. */
+let two_names_text =
+    (together: together, { in_part, _ }: Naming.two_names)
+    : (string, string, string) => {
+  let these =
+    switch (together) {
+    | Branches => "These branches"
+    | Elements => "These elements"
+    };
+  (
+    in_part ? these ++ " have parts that are" : these ++ " are",
+    "and",
+    "two names for the same type",
+  );
+};
+
+/* TRIAL. The first of [tys] that has a name for its type that disagrees with
+   an earlier one's: its index, and the two names. [ana] is what is expected of
+   each. */
+let two_names =
+    (ctx: Ctx.t, ~ana: Typ.t, together: together, tys: list(Typ.t))
+    : option((int, list_item)) =>
+  if (!Typ.is_unknown(ana)) {
+    None;
+  } else {
+    let rec go = (i, seen, tys) =>
+      switch (tys) {
+      | [] => None
+      | [ty, ...tys] =>
+        if (List.exists(seen, ~f=Typ.fast_equal(ty))) {
+          go(i + 1, seen, tys);
+        } else {
+          switch (
+            List.find_map(List.rev(seen), ~f=earlier =>
+              Naming.two_names(ctx, earlier, ty)
+            )
+          ) {
+          | Some(two) => Some((i, Exp(TwoNames(together, two))))
+          | None => go(i + 1, [ty, ...seen], tys)
+          };
+        }
+      };
+    go(0, [], tys);
+  };

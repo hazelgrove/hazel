@@ -1,0 +1,10 @@
+type Age = Int in
+type Size = Int in
+type Dog = (name=String, age=Age, size=Size) in
+let sort_by = "age" in
+let key = fun d : Dog ->
+  case sort_by
+  | "age" => d.age
+  | _ => d.size
+  end in
+key((name="Rex", age=4, size=60))

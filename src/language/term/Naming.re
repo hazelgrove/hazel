@@ -1,4 +1,12 @@
 open Core;
+open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type two_names = {
+  first: Typ.t,
+  second: Typ.t,
+  in_part: bool,
+};
 
 /* A name and its arguments, as a type. */
 let applied = ({ name, args }: IdTagged.IdTag.called): Typ.t =>
@@ -594,4 +602,94 @@ let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t => {
     ~f_exp=f_exp(ctx),
     any,
   );
+};
+
+/* TRIAL. The names [ty] was written by, the outermost first, and those that
+   each of them is defined as. */
+let rec names_within =
+        (~fuel: int, ctx: Ctx.t, ty: Typ.t): list(IdTagged.IdTag.called) =>
+  switch (written_name(ty)) {
+  | None => Typ.names_of(ty)
+  | Some({ name, args } as itself) =>
+    let definition =
+      switch (Typ.var_of(name)) {
+      | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
+      | None => Typ.path_definition(ctx, name)
+      };
+    let further =
+      if (fuel <= 0
+          || Typ.fast_equal(definition, name)
+          || Typ.is_unknown(definition)) {
+        [];
+      } else {
+        List.fold(args, ~init=definition, ~f=(fn, arg) =>
+          Typ.beta(fn, arg)
+          |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
+        )
+        |> names_within(~fuel=fuel - 1, ctx);
+      };
+    [itself, ...Typ.names_of(ty)] @ further;
+  };
+
+let names = names_within(~fuel=100);
+
+let two_names = (ctx: Ctx.t, a: Typ.t, b: Typ.t): option(two_names) => {
+  let same_name =
+      (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called): bool =>
+    Typ.fast_equal(
+      Typ.canonical_path(ctx, a.name),
+      Typ.canonical_path(ctx, b.name),
+    );
+  let rec go = (~in_part, a, b): option(two_names) =>
+    if (phys_equal(a, b)) {
+      None;
+    } else {
+      let each = (as_, bs) =>
+        switch (List.zip(as_, bs)) {
+        | Ok(pairs) =>
+          List.find_map(pairs, ~f=((a, b)) => go(~in_part=true, a, b))
+        | Unequal_lengths => None
+        };
+      switch (names(ctx, a), names(ctx, b)) {
+      | ([a1, ..._] as as_, [b1, ..._] as bs) =>
+        let shared =
+          switch (List.find(bs, ~f=same_name(a1))) {
+          | Some(b) => Some((a1, b))
+          | None =>
+            List.find(as_, ~f=same_name(b1)) |> Option.map(~f=a => (a, b1))
+          };
+        switch (shared) {
+        | Some((a, b)) => each(a.args, b.args)
+        | None when same_type(ctx, a, b) =>
+          let (first, second) = (called_here(ctx, a), called_here(ctx, b));
+          switch (written_name(first), written_name(second)) {
+          | (Some(_), Some(_)) when !Typ.equal(first, second) =>
+            Some({
+              first,
+              second,
+              in_part,
+            })
+          /* One of them cannot be read here. */
+          | _ => None
+          };
+        | None => None
+        };
+      | _ =>
+        switch (
+          Typ.term_of(Typ.weak_head_normalize(ctx, a)),
+          Typ.term_of(Typ.weak_head_normalize(ctx, b)),
+        ) {
+        | (List(a), List(b)) => go(~in_part=true, a, b)
+        | (Arrow(a1, a2), Arrow(b1, b2)) => each([a1, a2], [b1, b2])
+        | (Prod(as_), Prod(bs)) =>
+          each(
+            List.map(as_, ~f=TupleEntry.value),
+            List.map(bs, ~f=TupleEntry.value),
+          )
+        /* Other forms are not looked into, for the trial. */
+        | _ => None
+        }
+      };
+    };
+  go(~in_part=false, a, b);
 };

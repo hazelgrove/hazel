@@ -1,0 +1,3 @@
+module Point = { type T = (x=Int, y=Int); let origin : T = (x=0, y=0) } in
+module Vector = { type T = (x=Int, y=Int); let zero : T = (x=0, y=0) } in
+if true then Point.origin else Vector.zero

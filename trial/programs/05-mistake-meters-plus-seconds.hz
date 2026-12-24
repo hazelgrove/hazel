@@ -1,0 +1,6 @@
+type Meters = Float in
+type Seconds = Float in
+let track : Meters = 400. in
+let lap : Seconds = 58.2 in
+let speed = track +. lap in
+speed

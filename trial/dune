@@ -1,0 +1,13 @@
+; TRIAL (thrown away): the count of two names of one type.
+
+(rule
+ (alias default)
+ (action
+  (progn)))
+
+(executable
+ (name two_names)
+ (flags
+  (:standard -open Core))
+ (libraries core haz3lcore web)
+ (modes js))

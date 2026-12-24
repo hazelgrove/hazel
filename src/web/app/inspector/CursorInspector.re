@@ -365,8 +365,18 @@ let label_not_found_view = (~view_type, name, labels): list(Node.t) =>
     Haz3lcore.ErrorPrint.label_not_found_parts(name, labels),
   );
 
-let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
+let common_warn_view =
+    (~globals, ~ctx=Ctx.empty, warning: Warning.list_item): list(Node.t) =>
   switch (warning) {
+  | Exp(TwoNames(together, two)) =>
+    let (these, and_, what) = Warning.two_names_text(together, two);
+    [
+      text("Warning: " ++ these),
+      view_type(~globals, ~ctx, two.first),
+      text(and_),
+      view_type(~globals, ~ctx, two.second),
+      text(", " ++ what ++ "."),
+    ];
   | Pat(UnusedVar(name)) => [
       text("Warning: Variable"),
       code(name),
@@ -1090,7 +1100,7 @@ let exp_mark_err_view =
 
 let exp_view =
     (
-      ~globals,
+      ~globals: Globals.t,
       ~show_type_colon=true,
       cls: Cls.t,
       message: Message.t,
@@ -1116,6 +1126,16 @@ let exp_view =
   let inferred_label = info.inferred_label;
   let marks = info.marks;
   switch (marks != []) {
+  | false
+      when
+        !List.is_empty(info.warnings)
+        && globals.settings.core.display_warnings =>
+    div_warn(
+      List.concat_map(
+        info.warnings,
+        ~f=common_warn_view(~globals, ~ctx=info.ctx),
+      ),
+    )
   | false =>
     switch (message) {
     | Exp(Default) =>

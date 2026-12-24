@@ -1,0 +1,11 @@
+module Point = {
+  type T = (x=Int, y=Int);
+  let origin : T = (x=0, y=0)
+} in
+module Vector = {
+  type T = (x=Int, y=Int);
+  let up : T = (x=0, y=1)
+} in
+let move = fun (p, v) : (Point.T, Vector.T) -> (x=p.x + v.x, y=p.y + v.y) in
+let going = true in
+move(Point.origin, if going then Vector.up else Point.origin)

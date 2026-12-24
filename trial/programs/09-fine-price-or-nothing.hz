@@ -1,0 +1,5 @@
+type Cents = Int in
+let price : Cents = 1250 in
+let is_member = true in
+let to_pay = if is_member then 0 else price in
+[to_pay, price, 300]
