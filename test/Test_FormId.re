@@ -816,5 +816,70 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Expansion.try_get and get agree with sorted_expansions in order",
+      `Quick,
+      () => {
+        let expansion_testable =
+          pair(
+            label_testable,
+            testable(
+              Fmt.using(Util.Direction.show, Fmt.string),
+              Util.Direction.equal,
+            ),
+          );
+        let tokens =
+          Form.Expansion.sorted_expansions
+          |> List.map(~f=((tok, _, _, _)) => tok)
+          |> List.dedup_and_sort(~compare=String.compare);
+        List.iter(
+          ~f=
+            sort =>
+              List.iter(
+                ~f=
+                  tok => {
+                    let expected_try =
+                      Form.Expansion.sorted_expansions
+                      |> List.find(~f=((t, s, _, _)) =>
+                           String.equal(t, tok) && Sort.equal(s, sort)
+                         )
+                      |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
+                    check(
+                      option(expansion_testable),
+                      "try_get " ++ Sort.to_string(sort) ++ " / " ++ tok,
+                      expected_try,
+                      Form.Expansion.try_get(sort, tok),
+                    );
+                    let expected_get =
+                      switch (expected_try) {
+                      | Some(e) => e
+                      | None =>
+                        switch (sort) {
+                        | Rul =>
+                          switch (
+                            Form.Expansion.sorted_expansions
+                            |> List.find(~f=((t, _, _, _)) =>
+                                 String.equal(t, tok)
+                               )
+                          ) {
+                          | Some((_, _, lbl, dir)) => (lbl, dir)
+                          | None => ([tok], Util.Direction.Right)
+                          }
+                        | _ => ([tok], Util.Direction.Right)
+                        }
+                      };
+                    check(
+                      expansion_testable,
+                      "get " ++ Sort.to_string(sort) ++ " / " ++ tok,
+                      expected_get,
+                      Form.Expansion.get(sort, tok),
+                    );
+                  },
+                tokens,
+              ),
+          all_sorts,
+        );
+      },
+    ),
   ],
 );
