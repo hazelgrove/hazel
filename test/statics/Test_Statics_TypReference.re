@@ -118,6 +118,14 @@ let check_all = (pairs: list((TypReference.t, TypReference.t))) => {
   };
 };
 
+/* A quick run compares a fifth of the pairs, the slow one all. */
+let enumerated = (name, pairs) => [
+  test_case(name, `Quick, () =>
+    check_all(List.filteri(pairs(), ~f=(i, _) => i % 5 == 0))
+  ),
+  test_case(name ++ ", all of them", `Slow, () => check_all(pairs())),
+];
+
 let int = Base("Int");
 let bool = Base("Bool");
 let call = (f, t) => App(f, [t]);
@@ -209,31 +217,30 @@ let permuted = (~every, params: list(string)) => {
      );
 };
 
+/* With holes, each says what the other does not, so the meet is a third, of
+   which the recursion can come up under other names than those it is made
+   with. */
 let tests = (
   "Statics.TypReference",
-  [
-    test_case("a recursion and its unrollings", `Quick, () =>
-      List.concat_map(
-        definitions,
-        ~f=definition => {
-          let f = family(definition);
-          let g = family(~written_out=true, definition);
-          let under = t => List(Poly(["r"], t));
-          [
-            (call(f, int), call(g, int)),
-            (call(g, int), call(f, Hole)),
-            (call(f, int), call(f, bool)),
-            (call(f, int), call(g, bool)),
-            (under(call(f, int)), call(f, int)),
-            (call(f, bool), under(call(g, int))),
-          ];
-        },
-      )
-      |> check_all
-    ),
-    /* Each says what the other does not, so the meet is a third, of which the
-       recursion can come up under other names than those it is made with. */
-    test_case("a recursion and its unrolling, with holes", `Quick, () =>
+  enumerated("a recursion and its unrollings", () =>
+    List.concat_map(
+      definitions,
+      ~f=definition => {
+        let f = family(definition);
+        let g = family(~written_out=true, definition);
+        let under = t => List(Poly(["r"], t));
+        [
+          (call(f, int), call(g, int)),
+          (call(g, int), call(f, Hole)),
+          (call(f, int), call(f, bool)),
+          (call(f, int), call(g, bool)),
+          (under(call(f, int)), call(f, int)),
+          (call(f, bool), under(call(g, int))),
+        ];
+      },
+    )
+  )
+  @ enumerated("a recursion and its unrolling, with holes", () =>
       List.filteri(definitions, ~f=(i, _) => i % 2 == 0)
       |> List.map(~f=({ around, argument }) => {
            let with_ = entries => {
@@ -245,14 +252,11 @@ let tests = (
              call(family(~written_out=true, with_([bool, Hole])), int),
            );
          })
-      |> check_all
-    ),
-    test_case("calls that permute two and three parameters", `Quick, () =>
-      check_all(
-        permuted(~every=1, ["a", "b"])
-        @ permuted(~every=97, ["a", "b", "c"]),
-      )
-    ),
+    )
+  @ enumerated("calls that permute two and three parameters", () =>
+      permuted(~every=1, ["a", "b"]) @ permuted(~every=97, ["a", "b", "c"])
+    )
+  @ [
     /* There are 5,040 orders of seven, so only the limit ends this. */
     test_case(
       "calls that permute seven parameters",
@@ -342,13 +346,12 @@ let tests = (
         ]);
       },
     ),
-    test_case("two recursions", `Quick, () =>
+  ]
+  @ enumerated("two recursions", () =>
       List.cartesian_product(definitions, definitions)
       |> List.filteri(~f=(i, _) => i % 23 == 0)
       |> List.map(~f=((d1, d2)) =>
            (call(family(d1), int), call(family(d2), int))
          )
-      |> check_all
     ),
-  ],
 );
