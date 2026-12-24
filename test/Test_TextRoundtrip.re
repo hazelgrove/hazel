@@ -43,13 +43,15 @@ let parse_or_fail = text =>
 let roundtripped_text = (z: Zipper.t): string =>
   MarkerParse.to_text(z) |> parse_or_fail |> MarkerParse.to_text;
 
-let slide_roundtrip_case = ((name, z): (string, unit => Zipper.t)) =>
+/* `load` runs in the test, so that listing the tests parses no slide. */
+let slide_roundtrip_case = ((name, load): (string, unit => Zipper.t)) =>
   test_case(
     name,
     `Slow,
     () => {
-      let before = MarkerParse.to_text(z());
-      let after = roundtripped_text(z());
+      let z = load();
+      let before = MarkerParse.to_text(z);
+      let after = roundtripped_text(z);
       check(
         string,
         "marker text round-trip is fixed-point for " ++ name,
@@ -65,10 +67,9 @@ let slide_roundtrip_case = ((name, z): (string, unit => Zipper.t)) =>
    but the fast path loads them in milliseconds.) */
 let doc_slide_cases =
   Web.Init.documentation_slides
-  |> List.map(~f=((name, p: PersistentZipper.t)) => {
-       let z = lazy(PersistentZipper.unpersist(p, ~root=Exp));
-       (name, () => Lazy.force(z));
-     })
+  |> List.map(~f=((name, p: PersistentZipper.t)) =>
+       (name, () => PersistentZipper.unpersist(p, ~root=Exp))
+     )
   |> List.map(~f=slide_roundtrip_case);
 
 /* The .hzt lessons are authored as text too, so every section of each one
@@ -77,16 +78,25 @@ let doc_slide_cases =
    its own source. A hole regrout does not re-insert fails here.
    `hazel tutorial-verify --verbose` prints the diff. */
 let tutorial_lesson_cases =
-  Web.TutorialText.all
-  |> List.concat_map(~f=(spec: Web.Tutorial.spec) =>
+  List.zip_exn(Web.TutorialText.lessons, Tutorialslides.Slides.all)
+  |> List.concat_map(~f=((lesson: Web.TutorialText.lesson, (_, source))) => {
+       let spec = () => Lazy.force(lesson.spec);
        [
-         (spec.title ++ " (impl)", spec.your_impl),
-         (spec.title ++ " (tests)", spec.hidden_tests.tests),
-         ...Option.to_list(spec.solution)
-            |> List.map(~f=z => (spec.title ++ " (solution)", z)),
+         (lesson.title ++ " (impl)", () => spec().your_impl),
+         (lesson.title ++ " (tests)", () => spec().hidden_tests.tests),
        ]
-     )
-  |> List.map(~f=((name, z)) => slide_roundtrip_case((name, () => z)));
+       @ (
+         Web.TutorialText.has_solution(source)
+           ? [
+             (
+               lesson.title ++ " (solution)",
+               () => Option.value_exn(spec().solution),
+             ),
+           ]
+           : []
+       );
+     })
+  |> List.map(~f=slide_roundtrip_case);
 
 let text_fixed_point_case = (~name, text) =>
   test_case(
