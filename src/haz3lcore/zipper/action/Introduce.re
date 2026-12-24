@@ -132,7 +132,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             let hole = empty_hole();
             (
               switch (t) {
-              | {term: TupLabel({term: Label(l), _}, _), _} =>
+              | { term: TupLabel({ term: Label(l), _ }, _), _ } =>
                 tup_label(label(l), hole)
               | _ => hole
               },
@@ -218,8 +218,11 @@ module Make =
   let already_parenthesized = (z: Zipper.t) => {
     let sibs = Siblings.trim_secondary(ZipperBase.sibs_with_sel(z));
     let parent = Ancestors.parent(z.relatives.ancestors);
-    Option.value_map(parent, ~default=false, ~f=(a: Ancestor.t) =>
-      Form.has_label_of(a.form, Parens)
+    (
+      switch (parent) {
+      | Some(Ancestor.Tile(a)) => Form.has_label_of(a.form, Parens)
+      | _ => false
+      }
     )
     && sibs
     |> (((l, r)) => l @ r)
@@ -275,7 +278,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoExp({
         cls: Exp(EmptyHole),
-        message: Exp(Common(Ana(Consistent({ana, _})))),
+        message: Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -286,7 +289,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
   | Some(
       InfoPat({
         cls: Pat(EmptyHole),
-        message: Pat(Common(Ana(Consistent({ana, _})))),
+        message: Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),

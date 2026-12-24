@@ -25,6 +25,7 @@ and tile_ids_of_piece = (p: Piece.t): list(Id.t) =>
   | Tile(t) => [Piece.id(p), ...tile_ids(List.concat(t.children))]
   | Grout(_)
   | Secondary(_)
+  | Splice(_)
   | Projector(_) => []
   };
 
@@ -46,6 +47,7 @@ and piece_fragments =
       | Comment(s) => s
       };
     [(text, [])];
+  | Splice(_)
   | Projector(_) => []
   }
 and tile_fragments =
@@ -108,7 +110,7 @@ let classify_regions =
       ~against=static_typ,
       dynamic_typ,
     );
-  let classes = id => Id.Set.mem(id, dynamic_ids) ? ["dynamic"] : [];
+  let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
 
@@ -369,9 +371,9 @@ let qcheck_dynamic_ids_are_emitted =
       QCheck_Util.arb_typ(~minimal_idents=false, 12),
     ),
     ((static_typ, dynamic_typ)) => {
-      let {dynamic_ids, emitted, _} =
+      let { dynamic_ids, emitted, _ } =
         dynamic_ids_and_printed(~static_typ, ~dynamic_typ);
-      Id.Set.subset(dynamic_ids, emitted);
+      Id.Set.is_subset(dynamic_ids, ~of_=emitted);
     },
   );
 
@@ -391,12 +393,12 @@ let qcheck_fully_dynamic_colours_everything =
         | _ => true
         },
       );
-      let {dynamic_ids, tiles, _} =
+      let { dynamic_ids, tiles, _ } =
         dynamic_ids_and_printed(
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
         );
-      Id.Set.subset(tiles, dynamic_ids);
+      Id.Set.is_subset(tiles, ~of_=dynamic_ids);
     },
   );
 
@@ -407,7 +409,7 @@ let qcheck_identical_colours_nothing =
     ~count=300,
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     typ => {
-      let {dynamic_ids, _} =
+      let { dynamic_ids, _ } =
         dynamic_ids_and_printed(~static_typ=typ, ~dynamic_typ=typ);
       Id.Set.is_empty(dynamic_ids);
     },
@@ -451,22 +453,174 @@ let count_tests =
         check_count(
           "an empty sig prints from rep_id",
           1,
-          Sig([]) |> Typ.temp,
+          Sig(Open([])) |> Typ.temp,
         );
         let sig_item = (): Sig.t => Sig.temp(EmptyHole);
         check_count(
           "a one-item sig prints from rep_id",
           1,
-          Sig([sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item()])) |> Typ.temp,
         );
         check_count(
           "a three-item sig needs two separators plus rep_id",
           3,
-          Sig([sig_item(), sig_item(), sig_item()]) |> Typ.temp,
+          Sig(Open([sig_item(), sig_item(), sig_item()])) |> Typ.temp,
         );
       },
     ),
   ];
+/* Normalization strips Parens, so printing restores the ones a type needs,
+   including inside a signature's items. */
+let closed = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+let parens_tests = [
+  test_case(
+    "a signature item's arrow keeps its parentheses",
+    `Quick,
+    () => {
+      let int = Typ.temp(Atom(Int));
+      let arrow = (a, b) => Typ.temp(Arrow(a, b));
+      let f_ty = arrow(arrow(int, int), int);
+      check(
+        string,
+        "printed",
+        "{ let f:(Int -> Int) -> Int }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("f", f_ty))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+  test_case(
+    "a signature item's signature is not parenthesized",
+    `Quick,
+    () => {
+      let inner =
+        closed([Sig.item_of_member(Val("x", Typ.temp(Atom(Int))))]);
+      check(
+        string,
+        "printed",
+        "{ let m:{ let x:Int } }",
+        TypToSegment.typ_to_segment(
+          ~settings,
+          closed([Sig.item_of_member(Val("m", inner))]),
+        )
+        |> Printer.of_segment(~holes="?"),
+      );
+    },
+  ),
+];
+
+/* The cursor inspector's full view (^ticket(467)) lays a type out on the
+   view's own path: CursorInspector's settings with inline off, then
+   PrettySegment.prettify to the panel's width. A module type there read as
+   a staircase: each member further right than the one before, and each
+   broken at its `=` though it fit on one line. */
+let full_view = (~width: int, src: string): string =>
+  typ(src)
+  |> TypToSegment.typ_to_segment(
+       ~settings={
+         ...Web.CursorInspector.code_view_settings,
+         inline: false,
+       },
+     )
+  |> PrettySegment.prettify(~width)
+  |> Printer.of_segment(~holes="?")
+  |> StringUtil.trim_trailing_whitespace;
+
+/* ^slider's type, from the livelits playground's emotion slide, with its
+   members' types written out. */
+let slider_typ = "(String, Int, Int, String) -> {type Model = Int; type Action = Int; type Expansion = Int; let init : Int; let update : Int -> Int -> Int; let view : Int -> String; let expand : Int -> Int; let shape : Int}";
+
+let indent_of = (line: string): int =>
+  String.length(line) - String.length(StringUtil.trim_leading(line));
+
+let full_view_tests = (
+  "TypToSegment.FullView",
+  [
+    /* Was "a module type that fits stays on one line". Dev's
+       PrettySegment.delimited_breaks puts each item of a body of more than
+       one on its own line on purpose, even where the body would fit. */
+    test_case(
+      "a module type with several members puts each on a line, even where it fits",
+      `Quick,
+      () => {
+        let laid = full_view(~width=400, slider_typ);
+        check(
+          int,
+          "member lines:\n" ++ laid,
+          8,
+          List.count(
+            String.split(laid, ~on='\n'),
+            ~f=l => {
+              let t = StringUtil.trim_leading(l);
+              String.is_prefix(t, ~prefix="type ")
+              || String.is_prefix(t, ~prefix="let ");
+            },
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a module type that does not fit: its members at one indentation, each on a line",
+      `Quick,
+      () =>
+      List.iter(
+        [60, 100],
+        ~f=width => {
+          let laid = full_view(~width, slider_typ);
+          let lines = String.split(laid, ~on='\n');
+          let members =
+            List.filter(
+              lines,
+              ~f=l => {
+                let t = StringUtil.trim_leading(l);
+                String.is_prefix(t, ~prefix="type ")
+                || String.is_prefix(t, ~prefix="let ");
+              },
+            );
+          let show = Printf.sprintf("at width %d:\n%s", width, laid);
+          check(
+            int,
+            "every member starts a line, " ++ show,
+            8,
+            List.length(members),
+          );
+          check(
+            list(int),
+            "the members share one indentation, " ++ show,
+            List.map(members, ~f=_ => indent_of(List.hd_exn(members))),
+            List.map(members, ~f=indent_of),
+          );
+          check(
+            bool,
+            "no member is broken at its = (each fits), " ++ show,
+            true,
+            List.for_all(
+              lines,
+              ~f=l => {
+                let t = String.strip(l);
+                !String.equal(t, "=") && !String.is_prefix(t, ~prefix="= ");
+              },
+            )
+            && List.for_all(members, ~f=l =>
+                 !String.is_prefix(String.strip(l), ~prefix="type ")
+                 || String.contains(l, '=')
+               ),
+          );
+          check(
+            bool,
+            "no line is wider than the panel, " ++ show,
+            true,
+            List.for_all(lines, ~f=l => String.length(l) <= width),
+          );
+        },
+      )
+    ),
+  ],
+);
+
 /* The tiles of a segment that print one token, by id, with that token. */
 let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
   List.concat_map(
@@ -483,6 +637,7 @@ let rec token_tiles = (s: Segment.t): list((Id.t, string)) =>
         @ token_tiles(List.concat(t.children))
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => [],
   );
 
@@ -497,8 +652,8 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
       typ,
     );
   List.filter_map(token_tiles(segment), ~f=((id, token)) =>
-    Id.Map.find_opt(id, shown)
-    |> Option.map(~f=({written, tag, _}: Typ.shown_var) =>
+    Id.Map.find(shown, id)
+    |> Option.map(~f=({ written, tag, _ }: Typ.shown_var) =>
          (token, written ++ Option.value(tag, ~default=""))
        )
   );
@@ -600,6 +755,8 @@ let shown_var_tests = [
 
 let tests = [
   ("TypToSegment.Regions", region_tests),
+  ("TypToSegment.Parens", parens_tests),
+  full_view_tests,
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

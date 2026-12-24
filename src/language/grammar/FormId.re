@@ -11,7 +11,7 @@
  * Form.get_atomic_form). Declaration order is classification and
  * remolding priority for tokens matching more than one class. */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type atomic_form =
   | Var
   | DrvVar
@@ -48,7 +48,7 @@ type atomic_form =
  * prefix `+` = SumSingle). Within a family, (out sort -> mold) is a
  * function, so (family, sort) determines a mold; the family
  * invariants are machine-checked in test/Test_FormId.re. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type family =
   | TypeArrow
   | CellJoin
@@ -95,6 +95,8 @@ type family =
   | ApExpTyp
   | Case
   | Test
+  | Quote
+  | Unquote
   | ProofOf
   | ProofObject
   | HintedTest
@@ -139,14 +141,20 @@ type family =
   | LetBind
   | Index
   | Assign
+  | Bind
   | Theorem
   | TypeAlias
   | ModBody
   | ModLet
+  /* SigTypeAbstract precedes ModType: `type` typed in a signature expands to
+     the bare form (Form.Expansion takes the first family that matches); `=`
+     then upgrades it (Insert.upgrade_bare_sig_type). */
+  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
-  | SigLet;
+  | SigLet
+  | SigModule;
 
 /* A form identity, sort-free: label is derived from the form alone;
  * the mold is derived from (form, sort) where sort is the tile's
@@ -160,7 +168,7 @@ type family =
  *   solely for the InfixDelimiterPrefix mechanism (see Form.re's
  *   infix_delimiter_ops_prefixes rationale); never produced by
  *   classification, only by remold shape-fitting. */
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Compound(family)
   | Tok(Token.t)
@@ -217,6 +225,8 @@ let label_of_family: family => Label.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
+  | Quote => ["quote", "end"]
+  | Unquote => ["unquote", "end"]
   | ProofOf => ["proof_of", "end"]
   | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
@@ -259,14 +269,17 @@ let label_of_family: family => Label.t =
   | LetBind => ["let", "<-", "in"]
   | Index => Token.listlit_lbl
   | Assign => [":="]
+  | Bind => ["do", "<-", "in"]
   | Theorem => ["theorem", "=", "in"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
+  | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
-  | SigLet => ["let"];
+  | SigLet => ["let"]
+  | SigModule => ["module"];
 
 let label_of: t => Label.t =
   fun

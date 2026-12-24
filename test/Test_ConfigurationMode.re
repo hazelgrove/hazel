@@ -10,7 +10,7 @@ open Haz3lcore;
    cause, since neither shows up in a type-level test. */
 
 let pieces_of = (config_type): Base.segment => {
-  let (_, source) = Web.ConfigurationMode.Model.default_source(config_type);
+  let source = Web.ConfigurationMode.Model.default_source(config_type);
   Zipper.zip(PersistentZipper.unpersist(source, ~root=Exp));
 };
 
@@ -24,7 +24,7 @@ let rec bad_tiles = (seg: Base.segment): list(string) =>
           let here =
             List.length(t.shards) != List.length(t.children) + 1
               ? [
-                String.concat(~sep="", Tile.label(t))
+                String.concat(Tile.label(t))
                 ++ " shards="
                 ++ string_of_int(List.length(t.shards))
                 ++ " children="
@@ -46,6 +46,8 @@ let rec ids_of = (seg: Base.segment): list(Id.t) =>
         | Grout(g) => [g.id]
         | Secondary(s) => [s.id]
         | Projector(pr) => [pr.id]
+        /* content is one segment, not a list of them */
+        | Splice(sp) => [sp.id, ...ids_of(sp.content)]
         },
     seg,
   );
@@ -231,10 +233,8 @@ let value_read_back_matches_the_event = () => {
     bool,
     "get_value returns the very value UpdateResult carried",
     true,
-    switch (Web.EvalResult.Model.get_value(evaluated(result))) {
-    | Some(v) => phys_equal(v, result)
-    | None => false
-    },
+    Web.EvalResult.Model.get_value(evaluated(result))
+    |> Option.exists(~f=v => phys_equal(v, result)),
   );
 };
 

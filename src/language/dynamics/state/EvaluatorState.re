@@ -18,7 +18,7 @@ open Util;
  most of the work in appending states.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   initial_step_count: int,
   theorems: list((Id.t, string, Environment.t(Exp.t), Exp.t)),
@@ -76,7 +76,7 @@ let empty_at = (step_count: int): t => {
   step_count,
 };
 
-let get_step_count = ({step_count, _}: t): int => step_count;
+let get_step_count = ({ step_count, _ }: t): int => step_count;
 
 let shift_sample = (delta: int, s: Sample.t): Sample.t => {
   ...s,
@@ -90,22 +90,18 @@ let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
   let probes =
     Id.Map.fold(
-      (id, ext_samples, acc) => {
+      ext.probes,
+      ~init=base.probes,
+      ~f=(~key as id, ~data as ext_samples, acc) => {
         let samples =
           if (delta == 0) {
             ext_samples;
           } else {
             List.map(~f=shift_sample(delta), ext_samples);
           };
-        let existing =
-          switch (Id.Map.find_opt(id, acc)) {
-          | Some(l) => l
-          | None => []
-          };
-        Id.Map.add(id, samples @ existing, acc);
+        let existing = Id.Map.find(acc, id) |> Option.value(~default=[]);
+        Id.Map.set(acc, ~key=id, ~data=samples @ existing);
       },
-      ext.probes,
-      base.probes,
     );
   let tests =
     List.fold_left(
@@ -172,17 +168,24 @@ let record_event = (state: t, ev: ObsTrace.event): t => {
   };
 };
 
-let get_tests = ({tests, _}) => tests;
+let get_tests = ({ tests, _ }) => tests;
 
-let get_probes = ({probes, _}) => probes;
+let get_probes = ({ probes, _ }) => probes;
 
-let get_theorems = ({theorems, _}) => theorems;
+let get_theorems = ({ theorems, _ }) => theorems;
 
-let get_incr_eval = ({incr_eval, _}: t) => incr_eval;
+let get_incr_eval = ({ incr_eval, _ }: t) => incr_eval;
 
 let add_incr_entry = (state: t, id: Id.t, entry: IncrEval.entry(t)): t => {
   ...state,
   incr_eval: IncrEval.add_entry(id, entry, state.incr_eval),
+};
+
+/* One step with no effects: the count goes up, and nothing else changes.
+   update does the same, then folds the step's effects in. */
+let tick = (state: t): t => {
+  ...state,
+  step_count: state.step_count + 1,
 };
 
 let update =
@@ -209,7 +212,7 @@ let update =
       ),
   };
 
-  let add_theorem = ({theorems, _} as es, id, name, env, goal) => {
+  let add_theorem = ({ theorems, _ } as es, id, name, env, goal) => {
     {
       ...es,
       theorems: theorems |> List.append([(id, name, env, goal)]),
@@ -237,7 +240,7 @@ let update =
            * for programs with many calls but no probes on them. */
           let state =
             switch (arg_opt) {
-            | Some(arg) when Id.Map.mem(app_id, eval_info.targets) =>
+            | Some(arg) when Id.Map.mem(eval_info.targets, app_id) =>
               record_event(
                 state,
                 ObsTrace.CallEnter({
@@ -254,7 +257,7 @@ let update =
             call_stack,
             add_test(state, instance_report),
           )
-        | RecordPatMatch({samples: sample_closures, _}) =>
+        | RecordPatMatch({ samples: sample_closures, _ }) =>
           /* Pattern probes are recorded at the current step, then we
            * increment to ensure patterns don't share step boundaries
            * with subsequent expressions (which would cause incorrect

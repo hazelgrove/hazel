@@ -24,11 +24,21 @@ module ViewCache = {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    /* The MVU app store lives in the web model, out of reach here; app
+     * projectors read it through AppBridge, so its counter is the cache's
+     * only handle on "the app state changed". Zero for kinds that don't
+     * read the store, so a ticking app doesn't invalidate every projector. */
+    app_version: int,
+    /* Views close over the cell size (view_seg renders code with it, and
+     * projectors that resize themselves convert pixels with it), so a zoom
+     * or font-size change has to expire the entry. */
+    font_metrics: FontMetrics.t,
     status: View.status,
     model: string,
     view: View.t,
   };
-  let cache: Stdlib.Hashtbl.t(Id.t, entry) = Stdlib.Hashtbl.create(64);
+  let cache: Hashtbl.t(Id.t, entry) =
+    Hashtbl.create(~size=64, (module Id.Key));
 
   let lookup =
       (
@@ -40,9 +50,11 @@ module ViewCache = {
         ~core_settings,
         ~status,
         ~model,
+        ~app_version,
+        ~font_metrics,
       )
       : option(View.t) =>
-    switch (Stdlib.Hashtbl.find_opt(cache, id)) {
+    switch (Hashtbl.find(cache, id)) {
     | Some(e)
         when
           phys_equal(e.statics_map, statics_map)
@@ -51,6 +63,8 @@ module ViewCache = {
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
           && Poly.equal(e.core_settings, core_settings)
           && e.settings_version == ProbeProj.Settings.version^
+          && Int.equal(e.app_version, app_version)
+          && Poly.equal(e.font_metrics, font_metrics)
           && Poly.equal(e.status, status)
           && String.equal(e.model, model) =>
       Some(e.view)
@@ -67,18 +81,22 @@ module ViewCache = {
         ~core_settings,
         ~status,
         ~model,
+        ~app_version,
+        ~font_metrics,
         ~view,
       ) =>
-    Stdlib.Hashtbl.replace(
+    Hashtbl.set(
       cache,
-      id,
-      {
+      ~key=id,
+      ~data={
         statics_map,
         dynamics_map,
         sample_focus,
         elaborated,
         core_settings,
         settings_version: ProbeProj.Settings.version^,
+        app_version,
+        font_metrics,
         status,
         model,
         view,
@@ -105,7 +123,7 @@ let filter_by_visibility =
     : list('a) =>
   switch (visible) {
   | None => data
-  | Some({first, last}) =>
+  | Some({ first, last }) =>
     List.filter(
       ~f=
         item => {
@@ -122,11 +140,24 @@ let filter_by_visibility =
 module Model = {
   type status = ProjectorBase.View.status;
 
+  /* Which layers of a view to render in the current frame. Projectors
+   * render all layers in their own frame. Probes on terms inside a
+   * splice render in two frames: the owning splice's sub-editor draws
+   * the term-anchored layers (highlight, indicator) but never the
+   * offside sample view — chips don't go into splices — while the root
+   * editor draws only the offside view, repositioned beside the host
+   * projector (see RefractorView.mk_data). */
+  type layers =
+    | All
+    | OffsideOnly
+    | NoOffside;
+
   type projector_data = {
     p: Piece.projector,
     info: ProjectorBase.info,
     measurement: Measured.measurement,
     offside_base: int,
+    render_layers: layers,
     status,
     /* Map refs for view cache identity comparison. `elaborated` is the whole-
      * editor elaborated Exp.t that P.view() may consume via info.elaborated;
@@ -143,25 +174,18 @@ module Model = {
   /* Is projector indicated and if so what side is the caret on? */
   let indication = (p: option(Indicated.piece), id) =>
     switch (p) {
-    | Some({piece: p, side: d, _}) when Id.equal(Piece.id(p), id) =>
+    | Some({ piece: p, side: d, _ }) when Id.equal(Piece.id(p), id) =>
       Some(Direction.toggle(d))
     | _ => None
     };
 
-  /* Find the end of row offset position in grid units. Starts after
-     any quiver offside boxes on the row (RowOffsets registry; quiver
-     renders first) — the extra gap leaves room for probe controls
-     drawn left of the sample chips. */
-  let stack_gap = 2;
+  /* Find the end of row offset position in grid units. */
   let offside_base =
       (~offset: int, measurement: Measured.measurement, measured: Measured.t)
       : int => {
-    let standard = Measured.start_row_width(measurement, measured) + offset;
-    let after_quiver = {
-      let c = RowOffsets.claimed(~row=measurement.origin.row);
-      c == 0 ? 0 : c + stack_gap;
-    };
-    max(standard, after_quiver) - measurement.origin.col;
+    Measured.start_row_width(measurement, measured)
+    + offset
+    - measurement.origin.col;
   };
 
   let mk_status =
@@ -170,39 +194,55 @@ module Model = {
         ~editor_active: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
-        ~info: ProjectorBase.info,
+        ~error: bool,
+        ~warning: bool,
         ~id: Id.t,
         ~sort: Sort.t,
       )
       : status => {
     sort,
-    error:
-      Option.map(~f=Language.Info.is_error, info.statics)
-      |> Option.value(~default=false),
-    warning:
-      Option.map(~f=Language.Info.is_warning, info.statics)
-      |> Option.value(~default=false),
+    error,
+    warning,
     kind: p.kind,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
+    placement: p.placement,
   };
 
   let mk =
       (
         ~syntax: CachedSyntax.t,
+        /* The projectors to render in this frame: top-level projectors
+         * for the main editor, a splice's own projectors for a
+         * sub-editor. Nested projectors are rendered by the sub-editor
+         * of the splice that hosts them, not by the outer frame. */
+        ~projector_list: list(Id.t),
         ~indicated: option(Indicated.piece),
         ~statics: Language.Statics.Map.t,
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~elaborated: option(Language.Exp.t),
+        ~error_ids: list(Id.t),
+        ~warning_ids: list(Id.t),
       ) => {
-    let {projectors, measured, term_data, selection_ids, _}: CachedSyntax.t = syntax;
+    let { projectors, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
+    let measured = CachedSyntax.measured(syntax);
+    /* Where the editor shows each error and warning. A projector hides its
+       syntax, so a problem anywhere in it, projectors it folds included, is
+       shown at the projector, as next/previous problem finds it. */
+    let shown_at = ids =>
+      List.filter_map(
+        ids,
+        ~f=ErrorSites.located(~info_map=statics, ~measured),
+      );
+    let errors_shown_at = shown_at(error_ids);
+    let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
       ~f=
-        ((id, _)) => {
-          let* p = Id.Map.find_opt(id, projectors);
+        id => {
+          let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
             ProjectorInfo.mk_info(
@@ -218,6 +258,7 @@ module Model = {
             measurement,
             offside_base:
               offside_base(~offset=offside_offset, measurement, measured),
+            render_layers: All,
             status:
               mk_status(
                 p,
@@ -225,7 +266,8 @@ module Model = {
                 ~editor_active,
                 ~indicated,
                 ~selection_ids,
-                ~info,
+                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
+                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
                 ~id,
               ),
             statics_map: statics,
@@ -234,7 +276,7 @@ module Model = {
             elaborated,
           };
         },
-      Id.Map.bindings(projectors),
+      projector_list,
     );
   };
 };
@@ -243,21 +285,51 @@ module Model = {
  * to token decorations. This can be made transparent
  * in the CSS if no backing is wanted */
 let backing_deco =
-    (~font_metrics: FontMetrics.t, ~measurement: Measured.measurement, p) =>
-  ShardDec.relative({
+    (
+      ~font_metrics: FontMetrics.t,
+      ~measurement: Measured.measurement,
+      ~shape: ProjectorCore.Shape.t,
+      p,
+    ) => {
+  let dims: ShardDec.shard_dims = {
     font_metrics,
     measurement,
     tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
-  });
+  };
+  switch (shape.vertical) {
+  | Tab(rows) when rows > 0 => ShardDec.relative_tab(dims, ~rows)
+  | _ => ShardDec.relative(dims)
+  };
+};
+
+/* The backing needs the projector shape (a Tab draws differently);
+   mirrors ShapeMapSemantics placement switch. */
+let shape_of = (p: Base.projector, info: ProjectorBase.info) => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  /* Splice sizes are intrinsic to the projector's own syntax -- they do
+     not depend on where the parent lays it out -- so this measures them
+     here rather than threading the view's map down. */
+  let splice_size_map = Measured.splice_sizes(p.syntax);
+  let splice_size = (id: Id.t): Util.Point.t =>
+    Measured.splice_size_of(splice_size_map, id);
+  switch (p.placement) {
+  | Sidebar => ProjectorChip.shape(p)
+  | Inline => P.placeholder(p.model, info, splice_size)
+  };
+};
 
 /* Adds attributes to a projector UI to support
  * custom styling when selected or indicated */
 let projector_clss =
     (
       ~view_error: bool=false,
-      {kind, sort, indication, selected, error, warning}: Model.status,
+      /* Docked: the div holds a chip, not the projector's own UI, so CSS
+       * can neutralize this kind's styling and make every chip look alike */
+      ~chipped: bool=false,
+      { kind, sort, indication, selected, error, warning, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
+  @ (chipped ? ["chipped"] : [])
   @ (selected ? ["selected"] : [])
   @ (error || view_error ? ["error"] : [])
   @ (warning ? ["warning"] : [])
@@ -279,6 +351,7 @@ let view_wrapper =
       ~measurement: Measured.measurement,
       ~status: Model.status,
       ~view_error: bool=false,
+      ~chipped: bool=false,
       ~idx: int,
       ~kind: ProjectorCore.Kind.t,
       ~id: Id.t,
@@ -287,14 +360,14 @@ let view_wrapper =
   div(
     ~key="proj-" ++ Id.to_string(id),
     ~attrs=[
-      Attr.classes(projector_clss(~view_error, status)),
+      Attr.classes(projector_clss(~view_error, ~chipped, status)),
       /* Stopping propagation here stops the base editor's
        * drag-select interaction from being triggered.
        * However, we let right-clicks bubble through so the
        * context menu can be shown. */
-      Attr.on_pointerdown(evt =>
+      Attr.on_pointerdown_js_of_ocaml(evt =>
         switch (Pointer.Event.mk(evt)) {
-        | {button: Right, _} => Effect.Ignore /* Let right-clicks bubble for context menu */
+        | { button: Right, _ } => Effect.Ignore /* Let right-clicks bubble for context menu */
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
@@ -314,8 +387,14 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | Remove => Project(RemoveIndicated)
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
+  | ToggleSyntax => Project(ToggleSyntax(idx))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
+  | JoinTextLines(start, finish, d) =>
+    Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | SetTerm(term, preserve_splices) =>
+    Project(SetTerm(idx, term, preserve_splices))
+  | Unproject(seg) => Project(Unproject(idx, seg))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -353,7 +432,7 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
     ~attrs=[
       Attr.classes(["below-wrapper"]),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
-      Attr.on_scroll(evt => {
+      Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
@@ -370,19 +449,10 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (
-      ~background=false,
-      ~classes=?,
-      ~is_single_line=false,
-      font_metrics,
-      _sort,
-      segment,
-    )
-    : Node.t => {
+    (~background=false, ~classes=?, font_metrics, _sort, segment): Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
-  let measured =
-    Measured.of_segment(~is_single_line, segment, shape_map, Id.Map.empty);
+  let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
   let code =
     Code.view(
       ~classes?,
@@ -428,16 +498,7 @@ let text_code = (segment): Node.t =>
         [
           div(
             ~attrs=[Attr.classes(["token", "Exp"])],
-            [
-              Node.text(
-                Printer.of_segment(
-                  ~holes="?",
-                  ~indent="",
-                  ~is_single_line=true,
-                  segment,
-                ),
-              ),
-            ],
+            [Node.text(Printer.of_segment(~holes="?", segment))],
           ),
         ],
       ),
@@ -447,7 +508,6 @@ let text_code = (segment): Node.t =>
 let flex_code =
     (
       ~font_metrics,
-      ~single_line=false, /* Perf optimization if you promise it's single-line */
       ~background=?,
       ~text_only=false,
       ~classes=?,
@@ -456,15 +516,50 @@ let flex_code =
     ) => {
   text_only
     ? text_code(segment)
-    : simple_code(
-        ~background?,
-        ~classes?,
-        ~is_single_line=single_line,
-        font_metrics,
-        sort,
-        segment,
-      );
+    : simple_code(~background?, ~classes?, font_metrics, sort, segment);
 };
+
+/* Default fallback splice renderer: non-interactive simple_code. Used
+ * when a ProjectorView caller does not provide a richer ~render_splice
+ * callback (e.g. read-only code viewers). */
+let default_render_splice =
+    (
+      font_metrics: FontMetrics.t,
+      ~projector_idx: int,
+      ~splice_idx: int,
+      splice: Base.splice,
+    )
+    : Node.t => {
+  ignore(projector_idx);
+  ignore(splice_idx);
+  div(
+    ~attrs=[Attr.classes(["splice", "inner-editor"])],
+    [simple_code(~background=true, font_metrics, Sort.Any, splice.content)],
+  );
+};
+
+/* Abbreviated read-only rendering of a projector's underlying syntax,
+ * shown in the sidebar card header. */
+let chip_syntax = (~font_metrics: FontMetrics.t, p: Base.projector): Node.t =>
+  flex_code(
+    ~font_metrics,
+    ~text_only=true,
+    Language.Sort.Exp,
+    ProjectorChip.segment(p),
+  );
+
+/* What a sidebar-docked projector leaves behind at the code site: one
+ * fixed glyph, identical for every kind, drawn in the space reserved by
+ * ProjectorChip.shape. Clicking it reveals the projector's card. */
+let chip = (~open_panel: Ui_effect.t(unit)): Node.t =>
+  div(
+    ~attrs=[
+      Attr.classes(["proj-chip"]),
+      Attr.title("Show in the Projectors panel"),
+      Attr.on_click(_ => open_panel),
+    ],
+    [text(ProjectorChip.glyph)],
+  );
 
 /* Route top-level metadata to the projector view function. */
 let mk_view =
@@ -472,6 +567,8 @@ let mk_view =
       inject: Action.t => Ui_effect.t(unit),
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~render_splice:
+         (~projector_idx: int, ~splice_idx: int, Base.splice) => Node.t,
       {
         p,
         info,
@@ -484,18 +581,48 @@ let mk_view =
       }: Model.projector_data,
       projector_list: list(Id.t),
     )
-    : View.t =>
+    : View.t => {
+  /* Kinds with out-of-band state get a version counter in the key: apps
+     read the AppStore; livelits read the optimistic table, whose updates
+     must repaint before the debounced statics refresh. */
+  let app_version =
+    switch (p.kind) {
+    | ProjectorCore.Kind.HTML => AppBridge.version^
+    /* (foreign-ref design) and ForeignStore, which a view's foreign_get
+       reads; both only grow, so their sum changes when either does */
+    | ProjectorCore.Kind.Livelit =>
+      LivelitProj.optimistic_version^ + Language.ForeignStore.version^
+    | _ => 0
+    };
+  /* Splice-bearing projectors render live sub-editors whose caret and
+   * selection decorations depend on the zipper — which is not part of
+   * the cache key — so their views must be rebuilt every frame. */
+  let rec has_splices = (seg: Base.segment): bool =>
+    List.exists(seg, ~f=(piece: Base.piece) =>
+      switch (piece) {
+      | Splice(_) => true
+      | Tile(t) => List.exists(t.children, ~f=has_splices)
+      | Projector(_)
+      | Grout(_)
+      | Secondary(_) => false
+      }
+    );
+  let cacheable = !has_splices(p.syntax);
   switch (
-    ViewCache.lookup(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-    )
+    cacheable
+      ? ViewCache.lookup(
+          p.id,
+          ~statics_map,
+          ~dynamics_map,
+          ~sample_focus,
+          ~elaborated,
+          ~core_settings,
+          ~status,
+          ~model=p.model,
+          ~app_version,
+          ~font_metrics,
+        )
+      : None
   ) {
   | Some(view) =>
     ViewCache.hits := ViewCache.hits^ + 1;
@@ -507,6 +634,31 @@ let mk_view =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
+    /* Walk the projector's syntax (including tile children) collecting every
+     * splice regardless of nesting. Splices inside nested projectors are not
+     * collected — those belong to the inner projector. */
+    let rec collect_splices = (seg: Base.segment): list(Base.splice) =>
+      List.concat_map(seg, ~f=(p: Base.piece) =>
+        switch (p) {
+        | Splice(s) => [s, ...collect_splices(s.content)]
+        | Tile(t) => List.concat_map(t.children, ~f=collect_splices)
+        | Projector(_)
+        | Grout(_)
+        | Secondary(_) => []
+        }
+      );
+    let splices = collect_splices(p.syntax);
+    let splice_view = (id: Id.t) =>
+      switch (
+        List.findi(splices, ~f=(_, s: Base.splice) => Id.equal(s.id, id))
+      ) {
+      | None => span_c("splice-missing", [Node.text("?")])
+      | Some((splice_idx, splice)) =>
+        render_splice(~projector_idx=idx, ~splice_idx, splice)
+      };
+    let splice_size_map = Measured.splice_sizes(p.syntax);
+    let splice_size = (id: Id.t): Util.Point.t =>
+      Measured.splice_size_of(splice_size_map, id);
     let view =
       P.view({
         model: p.model,
@@ -514,6 +666,10 @@ let mk_view =
         local: a => {
           let new_model = P.update(p.model, info, a);
           inject(Project(SetModel(idx, p.kind, new_model)));
+        },
+        local_quiet: a => {
+          let new_model = P.update(p.model, info, a);
+          inject(Project(SetModelQuiet(idx, p.kind, new_model)));
         },
         parent: a =>
           switch (a) {
@@ -528,40 +684,41 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
-        view_seg:
-          (
-            ~single_line=?,
-            ~background=?,
-            ~classes=?,
-            ~text_only=?,
-            sort,
-            segment,
-          ) =>
+        view_seg: (~background=?, ~classes=?, ~text_only=?, sort, segment) =>
           flex_code(
             ~font_metrics,
-            ~single_line?,
             ~background?,
             ~classes?,
             ~text_only?,
             sort,
             segment,
           ),
+        splice_view,
+        splice_size,
+        splices,
         status,
         core_settings,
+        col_width: font_metrics.col_width,
+        row_height: font_metrics.row_height,
       });
-    ViewCache.store(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-      ~view,
-    );
+    if (cacheable) {
+      ViewCache.store(
+        p.id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~core_settings,
+        ~status,
+        ~model=p.model,
+        ~app_version,
+        ~font_metrics,
+        ~view,
+      );
+    };
     view;
   };
+};
 
 /* Extract and collate different layers of the resulting view
  * in order to stratify z-levels across all projectors */
@@ -572,7 +729,12 @@ let split_views =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~skip_inline: bool,
-      {p, offside_base, measurement, status, _} as projector_data: Model.projector_data,
+      /* What clicking a chip does; supplied by the code editor, which is
+       * the only caller that can render one */
+      ~open_panel: Ui_effect.t(unit)=Effect.Ignore,
+      ~render_splice:
+         (~projector_idx: int, ~splice_idx: int, Base.splice) => Node.t,
+      { p, offside_base, measurement, status, render_layers, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
@@ -580,11 +742,14 @@ let split_views =
     List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
     |> Option.map(~f=fst)
     |> Option.value_exn;
+  let chipped =
+    !skip_inline && ProjectorCore.Placement.is_sidebar(p.placement);
   let views =
     mk_view(
       inject,
       font_metrics,
       ~core_settings,
+      ~render_splice,
       projector_data,
       projector_list,
     );
@@ -596,10 +761,12 @@ let split_views =
       ~measurement,
       ~status,
       ~view_error=views.error,
+      ~chipped,
       ~idx,
       ~kind=p.kind,
       ~id=p.id,
     );
+  let shape = shape_of(p, projector_data.info);
   let line_view = {
     let offside_view =
       views.offside
@@ -617,14 +784,45 @@ let split_views =
       views.below
       |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
       |> Option.to_list;
+    /* A Tab projector's wrapper div spans only its top row (that is all
+       the measurement covers), so mount the GUI in an extent layer sized
+       to the full hang-below region; per-kind CSS positions within it. */
+    let tab_extent = (view: Node.t): Node.t =>
+      switch (shape.vertical) {
+      | Tab(rows) when rows > 0 =>
+        div(
+          ~attrs=[
+            Attr.class_("tab-extent"),
+            Attr.create(
+              "style",
+              Printf.sprintf(
+                "top: 1px; bottom: auto; height: %fpx;",
+                float_of_int(rows + 1) *. font_metrics.row_height -. 2.,
+              ),
+            ),
+          ],
+          [view],
+        )
+      | _ => view
+      };
+    /* A docked projector shows a chip here; its primary UI is rendered by
+     * ProjectorPanel instead. Overlay and offside layers are unaffected by
+     * placement. Refractors (skip_inline) never occupy the inline slot. */
+    let inline_view =
+      skip_inline
+        ? [] : chipped ? [chip(~open_panel)] : [tab_extent(views.inline)];
     wrapper(
-      (skip_inline ? [] : [views.inline])
-      @ [backing_deco(~font_metrics, ~measurement, p)]
+      inline_view
+      @ [backing_deco(~font_metrics, ~measurement, ~shape, p)]
       @ offside_view
       @ below_view,
     );
   };
-  let overlay_view = Option.map(~f=v => wrapper([v]), views.overlay);
+  let overlay_view =
+    Option.map(
+      ~f=v => wrapper([v]),
+      Poly.equal(render_layers, Model.OffsideOnly) ? None : views.overlay,
+    );
   (line_view, overlay_view);
 };
 
@@ -640,9 +838,20 @@ let all =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~visible: option(visible_rows)=?,
+      /* Reveals the Projectors panel; what a chip click does */
+      ~open_panel: Ui_effect.t(unit)=Effect.Ignore,
+      ~render_splice:
+         option(
+           (~projector_idx: int, ~splice_idx: int, Base.splice) => Node.t,
+         )=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {
+  let render_splice =
+    Option.value(
+      render_splice,
+      ~default=default_render_splice(font_metrics),
+    );
   /* Sorting the projectors by position tends to be a good
    * z-index default; projectors further to the right or
    * further down count as a higher. On its own this could
@@ -662,6 +871,8 @@ let all =
            split_views(
              ~skip_inline=false,
              ~core_settings,
+             ~open_panel,
+             ~render_splice,
              inject,
              make_active,
              font_metrics,
@@ -670,7 +881,7 @@ let all =
            ),
        )
     |> List.unzip;
-  let overlay_views = List.filter_map(~f=Fn.id, overlay_views);
+  let overlay_views = List.filter_opt(overlay_views);
   [
     div_c(
       "projectors",
@@ -679,11 +890,112 @@ let all =
   ];
 };
 
+/* Primary views of the projectors docked to the sidebar, ordered as they
+ * read on screen. The chip at the code site and the view
+ * returned here are the two halves of a docked projector; `mk_view` is
+ * placement-agnostic, so this is the same node the inline placement would
+ * have shown. Viewport culling is deliberately not applied: the panel
+ * shows docked projectors whether or not they're scrolled into view. */
+let sidebar_views =
+    (
+      inject: Action.t => Ui_effect.t(unit),
+      font_metrics: FontMetrics.t,
+      ~core_settings: Language.CoreSettings.t,
+      projector_data: list(Model.projector_data),
+      projector_list: list(Id.t),
+    )
+    : list((Base.projector, Node.t)) => {
+  /* Order cards the way they read on screen. Deliberately NOT by position
+   * in projector_list: MakeTerm logs projectors during a skel-driven
+   * descent, so that list's order follows the traversal, not the source.
+   * The measured origin is unambiguous. */
+  let syntax_order = (d: Model.projector_data) => (
+    d.measurement.origin.row,
+    d.measurement.origin.col,
+  );
+  /* In the panel there is no absolutely-positioned box from the code
+   * editor, so projectors that size themselves against it (height: 100%,
+   * e.g. TextArea) would collapse to nothing. Give them the same number
+   * of rows the inline placement would have reserved.
+   *
+   * HTML is the exception: an app in the panel sizes to its own content
+   * (see proj-html.css), so imposing a height here would either clip it or
+   * leave dead space. That also keeps a docked app's height out of the
+   * projector model, which matters because model state has no textual
+   * form and so cannot survive a backup_text round-trip. */
+  let docked_style = (d: Model.projector_data): string =>
+    switch (d.p.kind) {
+    | HTML => ""
+    | _ =>
+      let (module P) = ProjectorInit.to_module(d.p.kind);
+      let splice_size_map = Measured.splice_sizes(d.p.syntax);
+      let splice_size = (id: Id.t): Util.Point.t =>
+        Measured.splice_size_of(splice_size_map, id);
+      let rows =
+        switch (P.placeholder(d.p.model, d.info, splice_size)) {
+        | { vertical: Inline, _ } => 1
+        | { vertical: Tab(n) | Block(n), _ } => n + 1
+        };
+      Printf.sprintf(
+        "height: %fpx;",
+        float_of_int(rows) *. font_metrics.row_height,
+      );
+    };
+  projector_data
+  |> List.filter(~f=(d: Model.projector_data) =>
+       ProjectorCore.Placement.is_sidebar(d.p.placement)
+     )
+  |> List.sort(~compare=(d1, d2) =>
+       compare(syntax_order(d1), syntax_order(d2))
+     )
+  |> List.map(~f=(d: Model.projector_data) => {
+       /* The sidebar card is a preview, not an editing surface, so its
+          splices render read-only rather than as live sub-editors. */
+       let views =
+         mk_view(
+           inject,
+           font_metrics,
+           ~core_settings,
+           ~render_splice=default_render_splice(font_metrics),
+           d,
+           projector_list,
+         );
+       /* Same class list the code-site wrapper applies, so per-kind CSS
+        * still matches; the panel overrides the absolute positioning. */
+       (
+         d.p,
+         div(
+           ~attrs=[
+             Attr.classes(projector_clss(~view_error=views.error, d.status)),
+             Attr.create("style", docked_style(d)),
+           ],
+           [views.inline],
+         ),
+       );
+     });
+};
+
 let move_dir = (key: Key.t): option(Direction.t) =>
   switch (key) {
-  | {key: D("ArrowLeft"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowLeft"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Left)
-  | {key: D("ArrowRight"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _} =>
+  | {
+      key: D("ArrowRight"),
+      sys: _,
+      shift: Up,
+      meta: Up,
+      ctrl: Up,
+      alt: Up,
+      _,
+    } =>
     Some(Right)
   | _ => None
   };
@@ -705,7 +1017,10 @@ let key_handoff =
     Siblings.neighbors(editor.state.zipper.relatives.siblings),
   ) {
   | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({id, kind, _})), _)) =>
+  /* A docked projector has no UI at the code site to hand off to */
+  | (Some(Left), (Some(Projector({ placement: Sidebar, _ })), _))
+  | (Some(Right), (_, Some(Projector({ placement: Sidebar, _ })))) => None
+  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
@@ -713,7 +1028,7 @@ let key_handoff =
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
       ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({id, kind, _})))) =>
+  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

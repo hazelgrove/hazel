@@ -1,5 +1,3 @@
-include Sexplib.Std;
-
 /* Parens exist in the menhir AST only as explicit ParenExp/ParenPat/
    ParenTyp nodes, and conversion neither invents nor drops them —
    MakeTerm parity depends on it (a bare tuple/sum/poly stays bare;
@@ -130,7 +128,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let float_op_of_menhir_ast = (op: AST.op_bin_float): op_bin_float => {
     switch (op) {
     | Plus => Plus
@@ -147,14 +145,14 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let string_op_of_menhir_ast = (op: AST.op_bin_string): op_bin_string => {
     switch (op) {
     | Concat => Concat
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let poly_op_of_menhir_ast = (op: AST.op_bin_poly): op_bin_poly => {
     switch (op) {
     | Equals => Equals
@@ -162,7 +160,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let bool_op_of_menhir_ast = (op: AST.op_bin_bool): op_bin_bool => {
     switch (op) {
     | And => And
@@ -170,7 +168,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let int_op_of_menhir_ast = (op: AST.op_bin_int): op_bin_num => {
     switch (op) {
     | Plus => Plus
@@ -185,7 +183,7 @@ module Operators = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   let of_menhir_ast = (op: AST.bin_op): op_bin => {
     switch (op) {
     | IntOp(op_int) => Int(int_op_of_menhir_ast(op_int))
@@ -211,8 +209,9 @@ let rec mpat_of_pat = (p: IndicatedG.pat): Language.Grammar.mpat_t(bool) => {
    `a ⧖ b ⧖ c` left-nested; the term has ONE flat MultiHole (MakeTerm
    parity: `1 ⧖ 2 ⧖ 3` zips to a single hole), so conversion flattens
    the chain, and a MultiHole whose items are all of one sort prints
-   back as a chain. Mixed-sort MultiHoles have no textual spelling and
-   stay unsupported. One helper per direction, shared by every sort. */
+   back as a chain. Mixed-sort MultiHoles have no textual spelling, so
+   converting one raises. One helper per direction, shared by every
+   sort. */
 module BinHoleChain = {
   /* left-nested AST chain -> its converted operands, in order */
   let flatten =
@@ -231,7 +230,7 @@ module BinHoleChain = {
   };
 
   /* MultiHole items, all of the sort [project] accepts -> left-nested
-     AST chain */
+     AST chain; None if they aren't at least two items of that sort */
   let of_items =
       (
         ~project: Language.Grammar.any_t('a) => option('term),
@@ -239,16 +238,20 @@ module BinHoleChain = {
         ~mk: ('ast, 'ast) => 'ast,
         items: list(Language.Grammar.any_t('a)),
       )
-      : 'ast =>
+      : option('ast) =>
     switch (Option.all(List.map(~f=project, items))) {
     | Some([x1, x2, ...rest]) =>
-      List.fold_left(
-        ~f=(acc, x) => mk(acc, conv(x)),
-        ~init=mk(conv(x1), conv(x2)),
-        rest,
+      Some(
+        List.fold_left(
+          ~f=(acc, x) => mk(acc, conv(x)),
+          ~init=mk(conv(x1), conv(x2)),
+          rest,
+        ),
       )
-    | _ => raise(Failure("MultiHole not supported"))
+    | _ => None
     };
+
+  let unsupported = () => raise(Failure("MultiHole not supported"));
 };
 
 module rec Exp: {
@@ -292,10 +295,14 @@ module rec Exp: {
       | Label(s)
       | Constructor(s, None) => dot(of_menhir_ast(e1), label(s))
       | EmptyHole => dot(of_menhir_ast(e1), empty_hole())
+      /* A livelit module member, `Lib.^flag`, as MakeTerm keeps it. */
+      | LivelitName(_) => dot(of_menhir_ast(e1), of_menhir_ast(e2))
       | _ => dot(of_menhir_ast(e1), multi_hole([Exp(of_menhir_ast(e2))]))
       }
     | Let(p, e1, e2) =>
       let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
+    | Bind(p, e1, e2) =>
+      bind_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | Theorem(p, e1, e2) =>
       theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))
@@ -371,6 +378,8 @@ module rec Exp: {
       |> multi_hole
     | Seq(e1, e2) => seq(of_menhir_ast(e1), of_menhir_ast(e2))
     | Test(e) => test(of_menhir_ast(e))
+    | Quote(e) => quote(of_menhir_ast(e))
+    | Unquote(e) => unquote(of_menhir_ast(e))
     | HintedTest(e, hint) =>
       hinted_test(of_menhir_ast(e), of_menhir_ast(hint))
     | Cons(e1, e2) => cons(of_menhir_ast(e1), of_menhir_ast(e2))
@@ -425,6 +434,7 @@ module rec Exp: {
     | Tuple(l) => TupleExp(List.map(~f=of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
+    | Bind(p, e1, e2) => Bind(Pat.of_core(p), of_core(e1), of_core(e2))
     | Theorem(p, e1, e2) =>
       Theorem(Pat.of_core(p), of_core(e1), of_core(e2))
     | ProofObject(t) => ProofObject(Exp.of_core(t))
@@ -449,10 +459,12 @@ module rec Exp: {
     | EmptyHole => EmptyHole
     | Seq(e1, e2) => Seq(of_core(e1), of_core(e2))
     | Test(e) => Test(of_core(e))
+    | Quote(e) => Quote(of_core(e))
+    | Unquote(e) => Unquote(of_core(e))
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
     | Cons(e1, e2) => Cons(of_core(e1), of_core(e2))
     | ListConcat(e1, e2) => ListConcat(of_core(e1), of_core(e2))
-    | Filter(Filter({pat, act}), body) =>
+    | Filter(Filter({ pat, act }), body) =>
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
     | UnOp(op, e) => UnOp(Operators.of_core_op_un(op), of_core(e))
@@ -474,6 +486,7 @@ module rec Exp: {
         ~mk=(l, r) => AST.BinHole(l, r),
         es,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Closure(_) => raise(Failure("Closure not supported"))
     | Parens(e) => ParenExp(of_core(e))
     | Constructor(s, typ) =>
@@ -491,6 +504,7 @@ module rec Exp: {
        meaningful. */
     | DrvQuote(_) => raise(Failure("DrvQuote not supported"))
     | Projector(_, e) => of_core(e)
+    | Splice(e) => of_core(e)
     | Module(items) => Module(List.map(~f=ModItem.of_core, items))
     | ModuleExp(mp, def, body) =>
       ModuleExp(pat_of_mpat(mp), of_core(def), of_core(body))
@@ -517,6 +531,24 @@ module rec Exp: {
           };
         },
         indicated_exp,
+      );
+    let e =
+      Exp.map_term(
+        ~f_mod=
+          (cont, item) => {
+            let item = cont(item);
+            switch (item.term) {
+            | ModExp(e) => Mod.of_exp(e)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) => item
+            };
+          },
+        e,
       );
     let ids = Dynarray.to_list(indicated_ids);
     (e, ids);
@@ -549,7 +581,7 @@ and Typ: {
     | TupleType([t]) => of_menhir_ast(t)
     | TupleType(ts) => prod(List.map(~f=of_menhir_ast, ts))
     | LabelType(s) => label(s)
-    | ExplicitNonlabel => explicit_non_label()
+    | ExplicitNonlabelType => explicit_non_label()
     | TupLabelType(t1, t2) =>
       tup_label(of_menhir_ast(t1), of_menhir_ast(t2))
     | ArrayType(t) => list(of_menhir_ast(t))
@@ -603,7 +635,7 @@ and Typ: {
     | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
-        term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
+        term: Sig(Open(List.map(~f=SigItem.of_menhir_ast, items))),
       }
     | IndicationTyp(t) => {
         annotation: true,
@@ -612,14 +644,6 @@ and Typ: {
     };
   };
 
-  let of_core_type_provenance =
-      (p: IndicatedG.typ_provenance): AST.typ_provenance => {
-    switch (p) {
-    | Internal => Internal
-    | Hole(EmptyHole) => EmptyHole
-    | _ => raise(Failure("Unknown type_provenance"))
-    };
-  };
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
     | Atom(Int) => IntType
@@ -629,6 +653,7 @@ and Typ: {
     | Atom(Bool) => BoolType
     | Atom(Nat) => NatType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    | TypeMember(x) => TypVar(x)
     | Prod(ts) => TupleType(List.map(~f=of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -642,13 +667,18 @@ and Typ: {
         ~mk=(l, r) => AST.BinHoleTyp(l, r),
         ts,
       )
-    | Unknown(p) => UnknownType(of_core_type_provenance(p))
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
+    /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
+       print as `?`), plus InvalidTyp for invalid tokens. */
+    | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
+    | Unknown(Internal) => UnknownType(Internal)
+    | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | Rec(tp, t) => RecType(TPat.of_core(tp), of_core(t))
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
-    | ExplicitNonlabel => (ExplicitNonlabel: AST.typ)
+    | ExplicitNonlabel => (ExplicitNonlabelType: AST.typ)
     | TupLabel(t1, t2) => TupLabelType(of_core(t1), of_core(t2))
     | ProdProjection(t1, t2) => ProdProjection(of_core(t1), of_core(t2))
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
@@ -673,7 +703,10 @@ and Typ: {
     /* Cell(T), Act(T) */
     | Named(name, ts) => NamedType(name, List.map(~f=of_core, ts))
     | Projector(_, t) => of_core(t)
-    | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
+    | Splice(t) => of_core(t)
+    | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Closed(items)) =>
+      Sig(List.map(~f=SigItem.of_core, Language.ClosedSig.items(items)))
     };
   };
 }
@@ -715,6 +748,7 @@ and TPat: {
         ~mk=(l, r) => AST.BinHoleTPat(l, r),
         ts,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     };
   };
 }
@@ -755,7 +789,7 @@ and Pat: {
         annotation: true,
         term: of_menhir_ast(p).term,
       }
-    | ExplicitNonlabel => explicit_non_label()
+    | ExplicitNonlabelPat => explicit_non_label()
     };
   };
   let rec of_core = (pat: IndicatedG.pat): AST.pat => {
@@ -781,12 +815,14 @@ and Pat: {
         ~mk=(l, r) => AST.BinHolePat(l, r),
         ps,
       )
+      |> Option.value_or_thunk(~default=BinHoleChain.unsupported)
     | Asc(p, t) => AscPat(of_core(p), Typ.of_core(t))
     | Parens(p) => ParenPat(of_core(p))
     | Label(s) => LabelPat(s)
-    | ExplicitNonlabel => ExplicitNonlabel
+    | ExplicitNonlabel => ExplicitNonlabelPat
     | TupLabel(p1, p2) => TupLabelPat(of_core(p1), of_core(p2))
     | Projector(_, p) => of_core(p)
+    | Splice(p) => of_core(p)
     };
   };
 }
@@ -801,6 +837,9 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    /* a bare hole in member position is a member hole, as the editor
+       reads it */
+    | ModItemExp(EmptyHole) => empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
     | ModItemModule(p, e) =>
       let mp = mpat_of_pat(Pat.of_menhir_ast(p));
@@ -815,6 +854,8 @@ and ModItem: {
     | ModExp(e) => ModItemExp(Exp.of_core(e))
     | ModuleMod(mp, e) =>
       ModItemModule(Exp.pat_of_mpat(mp), Exp.of_core(e))
+    | ModVal(x, e) =>
+      ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)
@@ -831,6 +872,8 @@ and SigItem: {
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    | SigItemModule(p) => sig_module(mpat_of_pat(Pat.of_menhir_ast(p)))
+    | SigItemTypeAbstract(tp) => sig_type_abstract(TPat.of_menhir_ast(tp))
     };
   };
 
@@ -838,6 +881,8 @@ and SigItem: {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
     | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigTypeAbstract(tp) => SigItemTypeAbstract(TPat.of_core(tp))
+    | SigModule(mp) => SigItemModule(Exp.pat_of_mpat(mp))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => SigItemLet(EmptyHolePat)

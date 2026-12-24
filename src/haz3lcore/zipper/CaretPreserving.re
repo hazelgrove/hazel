@@ -24,21 +24,31 @@ let endpoint_of = (p: Piece.t): endpoint => {
     | Tile(t) => Some(t.shards)
     | Grout(_)
     | Secondary(_)
-    | Projector(_) => None
+    | Projector(_)
+    | Splice(_) => None
     },
 };
+
+/* The tile frames of an ancestor stack. Projector and splice frames have
+   no shards to restore the caret to, so only tile frames are recorded and
+   searched; a caret inside a projector's splice falls back as for a lost
+   ancestor. */
+let tile_ancs = (ancestors: Ancestors.t): list(Ancestor.tile_anc) =>
+  List.filter_map(ancestors, ~f=((a, _): Ancestors.generation) =>
+    Ancestor.is_tile(a)
+  );
 
 /* None for empty or Buffer selections. */
 let get_selection_anchor_info =
     (~cursor_edge: Direction.t, z: Zipper.t): option(selection_anchor_info) =>
   switch (z.selection) {
-  | {content: [], _} => None
-  | {mode: Buffer(_), _} => None
-  | {focus, content: [first_piece, ..._] as content, mode: Normal, _} =>
+  | { content: [], _ } => None
+  | { mode: Buffer(_), _ } => None
+  | { focus, content: [first_piece, ..._] as content, mode: Normal, _ } =>
     Some({
       focus,
       first: endpoint_of(first_piece),
-      last: endpoint_of(ListUtil.last(content)),
+      last: endpoint_of(List.last_exn(content)),
       cursor_edge,
     })
   };
@@ -61,7 +71,7 @@ let get_selection_edge_piece =
   switch (grow_direction, z.selection.content) {
   | (_, []) => None
   | (Left, [p, ..._]) => Some(p)
-  | (Right, content) => ListUtil.last_opt(content)
+  | (Right, content) => List.last(content)
   };
 
 /* Grow from the cursor's edge toward the far endpoint: cursor at the
@@ -70,7 +80,7 @@ let get_selection_edge_piece =
    grows rightward to the last piece. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
-  let {focus: focus_init, first, last, cursor_edge} = anchor_info;
+  let { focus: focus_init, first, last, cursor_edge } = anchor_info;
   let (grow_direction, target) =
     switch (cursor_edge) {
     | Right => (Direction.Left, first)
@@ -117,10 +127,10 @@ let move_to_predecessor = (z: t, predecessor_ids: Id.Map.t(unit)): option(t) => 
   let z = move_to_start(z);
   let rec go = (z: t, best: option(t)): option(t) => {
     let is_pred =
-      switch (z.relatives.siblings |> fst |> ListUtil.last_opt) {
-      | Some(p) => Id.Map.mem(Piece.id(p), predecessor_ids)
-      | None => false
-      };
+      z.relatives.siblings
+      |> fst
+      |> List.last
+      |> Option.exists(~f=p => Id.Map.mem(predecessor_ids, Piece.id(p)));
     let best = is_pred ? Some(z) : best;
     switch (Move.local(ByToken, Right, z)) {
     | Some(z) => go(z, best)
@@ -139,18 +149,14 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
     let match_opt =
       List.find(
         ~f=
-          (a: Ancestors.generation) =>
-            Id.equal(fst(a).id, id)
-            && Option.equal(
-                 Int.equal,
-                 fst(a).shards |> fst |> ListUtil.hd_opt,
-                 shard,
-               ),
-        z.relatives.ancestors,
+          (a: Ancestor.tile_anc) =>
+            Id.equal(a.id, id)
+            && Option.equal(Int.equal, a.shards |> fst |> List.hd, shard),
+        tile_ancs(z.relatives.ancestors),
       );
     let (best, found_exact) =
       switch (match_opt) {
-      | Some((anc, _)) =>
+      | Some(anc) =>
         let current_child = List.length(fst(anc.children));
         if (current_child == child_idx) {
           (Some(z), true);
@@ -161,11 +167,11 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
             | Some(best_z) =>
               switch (
                 List.find(
-                  ~f=(a: Ancestors.generation) => Id.equal(fst(a).id, id),
-                  best_z.relatives.ancestors,
+                  ~f=(a: Ancestor.tile_anc) => Id.equal(a.id, id),
+                  tile_ancs(best_z.relatives.ancestors),
                 )
               ) {
-              | Some((best_anc, _)) =>
+              | Some(best_anc) =>
                 current_child > List.length(fst(best_anc.children))
               | None => true
               }
@@ -198,7 +204,7 @@ let move_to_id =
           false,
         )
       | ([_, ..._] as l, _) when Direction.equal(d_init, Left) => (
-          Id.equal(Piece.id(ListUtil.last(l)), id),
+          Id.equal(Piece.id(List.last_exn(l)), id),
           false,
         )
       | (_, [p, ..._]) when Zipper.equal_caret(caret_init, Outer) => (
@@ -209,12 +215,7 @@ let move_to_id =
       };
     found
       ? needs_adjust ? Move.local(ByToken, Left, z) : Some(z)
-      : (
-        switch (Move.local(ByToken, Right, z)) {
-        | Some(z) => go(z)
-        | None => None
-        }
-      );
+      : Option.bind(Move.local(ByToken, Right, z), ~f=go);
   };
   go(z);
 };
@@ -252,19 +253,8 @@ let reposition_cursor =
       switch (move_to_predecessor(z, predecessor_ids)) {
       | Some(z) => z
       | None =>
-        let rec go = (ancestor_ids, z): option(t) =>
-          switch (ancestor_ids) {
-          | [] => None
-          | [ancestor_id, ...ancestor_ids] =>
-            switch (move_to_id_anc(z, ancestor_id)) {
-            | Some(z) => Some(z)
-            | None => go(ancestor_ids, z)
-            }
-          };
-        switch (go(ancestor_ids, z)) {
-        | Some(z) => z
-        | None => z
-        };
+        List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
+        |> Option.value(~default=z)
       };
     (z, false);
   };
@@ -280,13 +270,13 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
     switch (z.relatives.siblings, z.selection.content) {
     | ((_, [p, ..._]), _) => (Piece.id(p), Right, Right)
     | (([_, ..._] as l, []), _) => (
-        Piece.id(ListUtil.last(l)),
+        Piece.id(List.last_exn(l)),
         Left,
         Left,
       )
     | (([], []), [_, ..._] as sel) =>
       switch (z.selection.focus) {
-      | Right => (Piece.id(ListUtil.last(sel)), Left, Right)
+      | Right => (Piece.id(List.last_exn(sel)), Left, Right)
       | Left => (Piece.id(List.hd_exn(sel)), Right, Left)
       }
     | (([], []), []) => (Id.invalid, Left, Left)
@@ -295,11 +285,11 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
-    z.relatives.ancestors
-    |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
+    tile_ancs(z.relatives.ancestors)
+    |> List.map(~f=(anc: Ancestor.tile_anc) =>
          (
            anc.id,
-           anc.shards |> fst |> ListUtil.hd_opt,
+           anc.shards |> fst |> List.hd,
            List.length(fst(anc.children)),
          )
        );

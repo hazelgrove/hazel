@@ -380,16 +380,12 @@ let field_names: list((string, string)) =
     );
 
 let targets_of = (group: string, name: string): list(string) =>
-  switch (
-    List.Assoc.find(
-      aliases,
-      (group, name),
-      ~equal=Tuple2.equal(~eq1=String.equal, ~eq2=String.equal),
-    )
-  ) {
-  | Some(targets) => targets
-  | None => [name]
-  };
+  List.Assoc.find(
+    aliases,
+    (group, name),
+    ~equal=Tuple2.equal(~eq1=String.equal, ~eq2=String.equal),
+  )
+  |> Option.value(~default=[name]);
 
 /* Not colors: the two flags the theme declares (see BuiltinsColorScheme).
 
@@ -400,18 +396,93 @@ let targets_of = (group: string, name: string): list(string) =>
 let polarity_target = "hazel-color-scheme";
 let contrast_target = "hazel-contrast";
 
+/* Not a color: the livelit syntax toggle's look (BuiltinsColorScheme's
+   reveal_field, + Eye + Triangle + Chevron + Nut). Published as the glyphs themselves, so a stylesheet draws
+   them with `content: var(...)`; [reveal_style] names the choice, for
+   anything that wants to branch on it. An unknown name is the eye. */
+let reveal_style_target = "hazel-livelit-reveal";
+let reveal_closed_target = "livelit-reveal-closed";
+let reveal_open_target = "livelit-reveal-open";
+let reveal_strike_target = "livelit-reveal-strike";
+/* How far the open glyph is turned, and how large the glyph is drawn:
+   a text glyph is smaller than the eye's emoji. */
+let reveal_turn_target = "livelit-reveal-turn";
+let reveal_size_target = "livelit-reveal-size";
+let reveal_targets = [
+  reveal_style_target,
+  reveal_closed_target,
+  reveal_open_target,
+  reveal_strike_target,
+  reveal_turn_target,
+  reveal_size_target,
+];
+let reveal_vars = (style: string): list((string, string)) => {
+  let eye = "\"\xF0\x9F\x91\x81\xEF\xB8\x8F\"";
+  let (style, closed, opened, strike, turn, size) =
+    switch (style) {
+    /* right while hidden, down while shown: the disclosure triangle */
+    | "triangle" => (
+        "triangle",
+        "\"\xE2\x96\xB8\"",
+        "\"\xE2\x96\xBE\"",
+        "0px",
+        "0deg",
+        "1.3em",
+      )
+    /* the same, lighter: one angle, turned down while shown */
+    | "chevron" => (
+        "chevron",
+        "\"\xE2\x9D\xAF\"",
+        "\"\xE2\x9D\xAF\"",
+        "0px",
+        "90deg",
+        "0.9em",
+      )
+    /* the hazelnut: shut, then its cap lifted off (RevealNut) */
+    | "nut" => ("nut", RevealNut.shut, RevealNut.open_, "0px", "0deg", "1em")
+    | _ => ("eye", eye, eye, "1.5px", "0deg", "1em")
+    };
+  [
+    (reveal_style_target, style),
+    (reveal_closed_target, closed),
+    (reveal_open_target, opened),
+    (reveal_strike_target, strike),
+    (reveal_turn_target, turn),
+    (reveal_size_target, size),
+  ];
+};
+
+/* Not a color: how Gamma offers a long type in full (BuiltinsColorScheme's
+   gamma_unfold_field, + Always + OnHover + RightClick), published as
+   always, hover or right-click. Gamma reads the applied value back
+   (gamma_unfold, set by ConfigurationMode.apply_colors) to class its box,
+   and the stylesheet branches on the class: a custom property's value is
+   not something a selector can test. An unknown name is always. */
+let gamma_unfold_target = "hazel-gamma-unfold";
+let gamma_unfold_style = (ctor: string): string =>
+  switch (String.lowercase(ctor)) {
+  | "onhover"
+  | "hover" => "hover"
+  | "rightclick"
+  | "right-click" => "right-click"
+  | _ => "always"
+  };
+let gamma_unfold_vars = (ctor: string): list((string, string)) => [
+  (gamma_unfold_target, gamma_unfold_style(ctor)),
+];
+let gamma_unfold: ref(string) = ref("always");
+
 /* Every CSS custom property the slide is responsible for. This, not
    `field_names`, is the output contract: it is what the stylesheets consume,
    what the tests check against, and what `theme_key` must be salted with. */
-let all_targets: list(string) = [
-  polarity_target,
-  contrast_target,
-  ...List.concat_map(~f=((g, n)) => targets_of(g, n), field_names),
-];
+let all_targets: list(string) =
+  [polarity_target, contrast_target, gamma_unfold_target]
+  @ reveal_targets
+  @ List.concat_map(~f=((g, n)) => targets_of(g, n), field_names);
 
 /* The type the editor threads in as `~ana`, so a slide that stops matching
    the contract goes red in the buffer. */
-let expected_type = CS.typ;
+let expected_type = CS.typ_with_reveal;
 
 let entries_of = (v: Exp.t): list(Exp.t) =>
   switch (v.term) {
@@ -460,13 +531,29 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
             | Matches(b) => [(contrast_target, b ? "high" : "normal")]
             | _ => []
             }
+          | Label(l) when String.equal(l, CS.reveal_field) =>
+            switch (body.term) {
+            /* + Eye + Triangle (CS.reveal_type) */
+            | Constructor(c, _) => reveal_vars(String.lowercase(c))
+            | _ =>
+              /* a slide saved while the choice was a string, "triangle" */
+              switch (Unboxing.unbox(Atom(String), body)) {
+              | Matches(style) => reveal_vars(style)
+              | _ => []
+              }
+            }
+          | Label(l) when String.equal(l, CS.gamma_unfold_field) =>
+            switch (body.term) {
+            | Constructor(c, _) => gamma_unfold_vars(c)
+            | _ => []
+            }
           /* roles nest one level deeper: group -> entries */
           | Label("roles") =>
             List.concat_map(
               ~f=
                 (g: Exp.t) =>
                   switch (g.term) {
-                  | TupLabel({term: Label(gname), _}, members) =>
+                  | TupLabel({ term: Label(gname), _ }, members) =>
                     colors_of_group(gname, members)
                   | _ => []
                   },
@@ -488,6 +575,15 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
    honest answer to a slide that cannot fill the contract. */
 let css_vars_of_value = (value: Exp.t): list((string, string)) => {
   let vars = decoded_vars(value);
+  /* The toggle's look is the one optional part: a Colors slide saved
+     before it was a field still yields its colors, with the eye. */
+  let vars =
+    List.exists(vars, ~f=((t, _)) => String.equal(t, reveal_style_target))
+      ? vars : vars @ reveal_vars("eye");
+  /* ...and Gamma's unfold, a slide saved before it was a field: always. */
+  let vars =
+    List.exists(vars, ~f=((t, _)) => String.equal(t, gamma_unfold_target))
+      ? vars : vars @ gamma_unfold_vars("always");
   let produced =
     List.dedup_and_sort(~compare=String.compare, List.map(~f=fst, vars));
   List.equal(

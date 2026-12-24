@@ -85,6 +85,7 @@ let mk_fix = mk_tile(Fix, Exp);
 let mk_ap_exp = mk_tile(Ap, Exp);
 let mk_ap_pat = mk_tile(Ap, Pat);
 let mk_let = mk_tile(Let, Exp);
+let mk_bind = mk_tile(Bind, Exp);
 let mk_use = mk_tile(Use, Exp);
 let mk_tyalias = mk_tile(TypeAlias, Exp);
 let mk_if = mk_tile(If, Exp);

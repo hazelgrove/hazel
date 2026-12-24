@@ -31,9 +31,12 @@ let run_hazel = path => {
   print_endline(Print.print(evaluated));
 };
 
+/* Code indentation is recomputed by the pretty printer; a multiline
+   comment's continuation rows keep their place relative to its `#`. */
 let strip_leading_whitespace = (s: string): string => {
-  let lines = String.split(s, ~on='\n');
-  let stripped = List.map(~f=String.strip, lines);
+  let lines =
+    String.split(Haz3lcore.Token.trim_leading_code_whitespace(s), ~on='\n');
+  let stripped = List.map(~f=String.rstrip, lines);
   String.concat(~sep="\n", stripped);
 };
 
@@ -62,8 +65,80 @@ let format_hazel = (implicit_hole: string, width, path) => {
   };
 };
 
+/* The --count-passes report: how many analyses statics made of each
+   expression, as a histogram, and the most-analyzed expressions with
+   where they are in the source. */
+let report_pass_counts =
+    (
+      ~source: string,
+      measured: Haz3lcore.Measured.t,
+      counts: Stdlib.Hashtbl.t(Util.Id.t, (int, Language.Exp.t)),
+    ) => {
+  let entries =
+    Stdlib.Hashtbl.fold(
+      (id, (n, _), acc) => [(id, n), ...acc],
+      counts,
+      [],
+    );
+  let distinct = List.length(entries);
+  let total = List.fold(entries, ~init=0, ~f=(acc, (_, n)) => acc + n);
+  Printf.printf(
+    "passes: %d analyses of %d expressions (%.2f per expression)\n",
+    total,
+    distinct,
+    float_of_int(total) /. float_of_int(max(distinct, 1)),
+  );
+  let hist = Stdlib.Hashtbl.create(16);
+  List.iter(entries, ~f=((_, n)) =>
+    Stdlib.Hashtbl.replace(
+      hist,
+      n,
+      1 + Option.value(~default=0, Stdlib.Hashtbl.find_opt(hist, n)),
+    )
+  );
+  Stdlib.Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
+  |> List.sort(
+       ~compare=Tuple2.compare(~cmp1=Int.compare, ~cmp2=Int.compare),
+     )
+  |> List.iter(~f=((n, k)) =>
+       Printf.printf("  analyzed %4dx: %6d expressions\n", n, k)
+     );
+  let lines = Diagnostic.lines_of_string(source);
+  let top =
+    List.filter(entries, ~f=((_, n)) => n > 1)
+    |> List.sort(~compare=((_, a), (_, b)) => Int.compare(b, a));
+  let rec take = (k, xs) =>
+    switch (xs) {
+    | [x, ...rest] when k > 0 => [x, ...take(k - 1, rest)]
+    | _ => []
+    };
+  /* Several ids share a line; show each line once, at its largest count. */
+  let seen = Stdlib.Hashtbl.create(16);
+  let shown =
+    List.filter_map(top, ~f=((id, n)) =>
+      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+      | Some({ origin, _ }) when !Stdlib.Hashtbl.mem(seen, origin.row) =>
+        Stdlib.Hashtbl.add(seen, origin.row, ());
+        let text =
+          origin.row < Array.length(lines)
+            ? String.strip(lines[origin.row]) : "";
+        let text =
+          String.length(text) > 70
+            ? String.sub(text, ~pos=0, ~len=70) ++ "..." : text;
+        Some(
+          Printf.sprintf("  %4dx  line %4d  %s", n, origin.row + 1, text),
+        );
+      | _ => None
+      }
+    );
+  if (!List.is_empty(shown)) {
+    print_endline("most analyzed (one per line):");
+    List.iter(take(25, shown), ~f=print_endline);
+  };
+};
+
 let analyze_hazel =
-    (show_warnings: bool, path: string)
+    (show_warnings: bool, count_passes: bool, path: string)
     : [>
         | `Error(bool, string)
         | `Ok(unit)
@@ -91,52 +166,62 @@ let analyze_hazel =
       );
 
     /* Run static analysis */
+    if (count_passes) {
+      Statics.pass_counts := Some(Stdlib.Hashtbl.create(4096));
+    };
     let (static_map, _) =
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
         term,
       );
+    switch (Statics.pass_counts^) {
+    | Some(counts) =>
+      Statics.pass_counts := None;
+      report_pass_counts(~source=program, measured, counts);
+    | None => ()
+    };
 
-    /* Get errors with their infos for line numbers */
+    /* Get errors with their infos for line numbers. A term with several ids
+       is in the map once per id, so each diagnostic is kept once per term;
+       two terms under one fold print the same text, and both are kept. */
     let formatted_errors =
-      Id.Map.fold(
-        (_id, info, acc) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
+        switch (
+          Diagnostic.format_error_with_location(
+            ~source=program,
+            ~path,
+            ~info_map=static_map,
+            measured,
+            info,
+          )
+        ) {
+        | None => acc
+        | Some(err) => [(err, Info.id_of(info)), ...acc]
+        }
+      )
+      |> List.dedup_and_sort(~compare=Poly.compare)
+      |> List.map(~f=fst);
+
+    let formatted_warnings =
+      if (show_warnings) {
+        Id.Map.fold(
+          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
           switch (
-            Diagnostic.format_error_with_location(
+            Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
+              ~info_map=static_map,
               measured,
               info,
             )
           ) {
           | None => acc
-          | Some(err) => [err, ...acc]
-          },
-        static_map,
-        [],
-      )
-      |> List.dedup_and_sort(~compare=Poly.compare);
-
-    let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          (_id, info, acc) =>
-            switch (
-              Diagnostic.format_warning_with_location(
-                ~source=program,
-                ~path,
-                measured,
-                info,
-              )
-            ) {
-            | None => acc
-            | Some(w) => [w, ...acc]
-            },
-          static_map,
-          [],
+          | Some(w) => [(w, Info.id_of(info)), ...acc]
+          }
         )
-        |> List.dedup_and_sort(~compare=Poly.compare);
+        |> List.dedup_and_sort(~compare=Poly.compare)
+        |> List.map(~f=fst);
       } else {
         [];
       };
@@ -192,7 +277,7 @@ let extract_source_text =
     (~source: string, ~measured: Haz3lcore.Measured.t, id: Util.Id.t)
     : option(string) => {
   switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-  | Some({origin, last}) =>
+  | Some({ origin, last }) =>
     let lines = Diagnostic.lines_of_string(source);
     if (origin.row >= 0 && origin.row < Array.length(lines)) {
       if (origin.row == last.row) {
@@ -228,7 +313,7 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{hint, _}, ..._] when hint != "No hint available." => Some(hint)
+    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
     | _ => None
     };
 
@@ -246,7 +331,7 @@ let format_test_result =
     /* Get line number */
     let location =
       switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({origin, _}) => "line " ++ string_of_int(origin.row + 1)
+      | Some({ origin, _ }) => "line " ++ string_of_int(origin.row + 1)
       | None => "unknown location"
       };
 
@@ -259,10 +344,8 @@ let format_test_result =
 
     /* Get source text */
     let source_text =
-      switch (extract_source_text(~source, ~measured, id)) {
-      | Some(text) => text
-      | None => "<source unavailable>"
-      };
+      extract_source_text(~source, ~measured, id)
+      |> Option.value(~default="<source unavailable>");
 
     Some(status_str ++ " [" ++ location ++ hint_str ++ "]: " ++ source_text);
   };
@@ -350,7 +433,11 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Probe ids up front — statics needs them too, since instrumentation
        (e.g. the livelit view fold-in) happens during elaboration */
-    let base_probe_ids = Haz3lcore.CachedStatics.probe_ids_of_zipper(zipper);
+    let base_probe_ids =
+      Haz3lcore.CachedStatics.probe_ids_of_zipper(
+        ~projectors=make_term_result.projectors,
+        zipper,
+      );
 
     /* Run statics to get info_map and the (instrumented) elaboration */
     let (info_map, elaborated) =
@@ -378,7 +465,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
             root_id,
             syntax.term_data,
             syntax.terms,
-            syntax.measured,
+            Haz3lcore.CachedSyntax.measured(syntax),
             info_map,
           )
         ) {
@@ -387,7 +474,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
             ~f=
               (acc, id_opt) =>
                 switch (id_opt) {
-                | Some(id) => Id.Map.add(id, (), acc)
+                | Some(id) => Id.Map.set(acc, ~key=id, ~data=())
                 | None => acc
                 },
             ~init=Id.Map.empty,
@@ -401,7 +488,10 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Combine base (manual + projector) and auto probes */
     let probe_ids =
-      Id.Map.union((_, _, _) => Some(), base_probe_ids, auto_ids);
+      Id.Map.merge_skewed(
+        base_probe_ids, auto_ids, ~combine=(~key as _, _, _) =>
+        ()
+      );
 
     /* Build probe_map - tells evaluator which expressions to record */
     let sample_map =
@@ -432,11 +522,8 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build a refractor list that includes auto IDs */
         let auto_entries =
-          Id.Map.fold(
-            (id, (), acc) =>
-              [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc],
-            auto_ids,
-            [],
+          Id.Map.fold(auto_ids, ~init=[], ~f=(~key as id, ~data as (), acc) =>
+            [(id, Haz3lcore.Refractors.mk_entry(Probe)), ...acc]
           );
         zipper.refractors.manuals @ auto_entries;
       } else {
@@ -542,10 +629,18 @@ let analyze_cmd = {
     let doc = "Also report warnings (e.g. unused variables).";
     Arg.(value & flag & info(["W", "warnings"], ~doc));
   };
+  let count_passes_arg = {
+    let doc = "Report how many times statics analyzed each expression: a histogram, and the most-analyzed source lines. In a one-pass checker every count is 1.";
+    Arg.(value & flag & info(["count-passes"], ~doc));
+  };
   let info = Cmd.info("analyze", ~doc);
   Cmd.v(
     info,
-    Term.ret(Term.(const(analyze_hazel) $ warnings_arg $ input_arg)),
+    Term.ret(
+      Term.(
+        const(analyze_hazel) $ warnings_arg $ count_passes_arg $ input_arg
+      ),
+    ),
   );
 };
 

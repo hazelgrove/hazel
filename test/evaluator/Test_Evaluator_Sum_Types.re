@@ -100,23 +100,18 @@ let tests = (
     test_case("Invalid constructor match", `Quick, () => {
       evaluation_test(
         "let T = 1 in ?",
-        let_(
-          Pat.(
-            constructor(
-              "T",
-              Some(
-                Some(
-                  Typ.sum([
-                    Variant("T", ConstructorMap.empty_variant_ann, None),
-                    BadEntry(Typ.unknown(Internal)),
-                  ]),
-                ),
-              ),
-            )
-          ),
-          int(1),
-          empty_hole(),
-        ),
+        {
+          let t =
+            Typ.sum([
+              Variant("T", ConstructorMap.empty_variant_ann, None),
+              BadEntry(Typ.unknown(Internal)),
+            ]);
+          let_(
+            Pat.(constructor("T", Some(Some(t)))),
+            asc(int(1), t),
+            empty_hole(),
+          );
+        },
         elaborate(
           let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         ),
@@ -170,7 +165,19 @@ let tests = (
           "Indet when unboxing constructor as list",
           let_(
             Pat.list_lit([]),
-            constructor("On", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "On",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("On", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("type g = + On in let [] = On in")),
@@ -179,7 +186,19 @@ let tests = (
           "Indet when unboxing constructor as cons",
           let_(
             Pat.(cons(wild(), list_lit([]))),
-            constructor("B", Some(Some(Typ.(list(unknown(SynSwitch)))))), // This type on the constructor can't be right
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("B", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(list(unknown(SynSwitch))),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let (_:: []) = type y = + B in B in ?")),
@@ -187,19 +206,52 @@ let tests = (
         evaluation_test(
           "Indet when unboxing constructor as bool",
           if_(
-            constructor("B", Some(Some(Typ.bool()))),
-            asc(bool(false), Typ.unknown(SynSwitch)),
-            asc(constructor("A", Some(None)), Typ.unknown(SynSwitch)),
+            asc(
+              constructor(
+                "B",
+                Some(
+                  Some(
+                    Typ.(
+                      arrow(
+                        float(),
+                        sum([
+                          Variant(
+                            "B",
+                            ConstructorMap.empty_variant_ann,
+                            Some(float()),
+                          ),
+                        ]),
+                      )
+                    ),
+                  ),
+                ),
+              ),
+              Typ.bool(),
+            ),
+            asc(bool(false), Typ.unknown(Internal)),
+            asc(constructor("Qux", Some(None)), Typ.unknown(Internal)),
           ),
           elaborate(
-            parse_exp("type y = + B(Float) in if B then false else A"),
+            parse_exp("type y = + B(Float) in if B then false else Qux"),
           ),
         );
         evaluation_test(
           "Indet when unboxing constructor as tuple",
           let_(
             Pat.tuple([]),
-            constructor("A", Some(Some(Typ.(prod([]))))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.(prod([])),
+            ),
             empty_hole(),
           ),
           elaborate(parse_exp("let () = type x = + A in A in ?")),
@@ -254,17 +306,48 @@ let tests = (
           bin_op(
             String(Concat),
             string(""),
-            constructor("A", Some(Some(Typ.string()))),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.string(),
+            ),
           ),
           elaborate(parse_exp({|type y = + A in ""++A|})),
         );
         evaluation_test(
           "Indet when unboxing constructor as int",
-          un_op(Int(Minus), constructor("A", Some(Some(Typ.int())))),
+          un_op(
+            Int(Minus),
+            asc(
+              constructor(
+                "A",
+                Some(
+                  Some(
+                    Typ.sum([
+                      Variant("A", ConstructorMap.empty_variant_ann, None),
+                    ]),
+                  ),
+                ),
+              ),
+              Typ.int(),
+            ),
+          ),
           elaborate(parse_exp("type y = + A in -A")),
         );
       },
     ),
+    /* The former "builtin constructor annotation stays Var("HTML")" tests
+       are gone: HTML, Attr, Cmd and Sub are no longer global aliases but
+       members of the builtin modules Html, Attr, Cmd and Sub, so the
+       compact_builtin_recs fast path no longer applies to them. */
     test_case(
       "A constructor ascribed a sum under nested rec binders is matched",
       `Quick,

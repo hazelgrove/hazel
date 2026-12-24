@@ -7,6 +7,15 @@ open Poly;
    reparsing. Cache is set from Page.re on copy/cut. */
 let segment_cache: ref(option((string, Segment.t))) = ref(None);
 
+/* Clipboard preprocessing must retain indentation in text bodies,
+   including fragments pasted at an existing comment's inner caret. */
+let prepare_clipboard = (z: Zipper.t, text: string): string =>
+  switch (z.caret, Zipper.caret_token(z)) {
+  | (Inner(_), Some(token))
+      when Token.is_comment(token) || Token.is_string(token) => text
+  | _ => Token.trim_leading_code_whitespace(text)
+  };
+
 let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   switch (seg) {
   | Some(seg) when Segment.deep_tile_complete(seg) =>
@@ -28,17 +37,15 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [] => false
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
-    let last_char = Util.ListUtil.last(chars);
+    let last_char = List.last_exn(chars);
     let left =
-      switch (Zipper.neighbor_token(Left, z)) {
-      | None => false
-      | Some(t) => Token.is_potential_token(Token.append(t, first_char))
-      };
+      Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
+        Token.is_potential_token(Token.append(t, first_char))
+      );
     let right =
-      switch (Zipper.neighbor_token(Right, z)) {
-      | None => false
-      | Some(t) => Token.is_potential_token(Token.append(last_char, t))
-      };
+      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
+        Token.is_potential_token(Token.append(last_char, t))
+      );
     left || right;
   };
 };
@@ -48,7 +55,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
    The segment gets fresh IDs to support multiple pastes. */
 let try_segment_paste =
     (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let trim = Util.StringUtil.trim_leading;
+  let trim = Token.trim_leading_code_whitespace;
   switch (segment_cache^) {
   | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
     if (z.caret != Outer) {
@@ -64,38 +71,122 @@ let try_segment_paste =
   };
 };
 
+/* Line endings as the editor keeps them. Token.to_list segments by
+   grapheme, and "\r\n" is ONE grapheme, so text with Windows line endings
+   arrives as "\r\n" characters, never as a lone "\r": each was inserted as
+   an unknown token, leaving a `¿` hole at the start of every line. A lone
+   "\r" (old Mac endings, or a stray one) is a line break too: skipping it
+   would glue `in\rx` into `inx`. */
+let line_ending = (c: string): string =>
+  switch (c) {
+  | "\r\n"
+  | "\r" => "\n"
+  | c => c
+  };
+
+/* The longest prefix of [chars] that stays one operand, or one operator,
+   at every step: exactly the characters typing would keep appending to
+   the token they start. Brackets, quotes, comment delimiters and
+   whitespace are in neither class, so they always come one at a time. */
+let take_run = (chars: list(string)): option((string, list(string))) => {
+  let same_class =
+    switch (chars) {
+    | [c, ..._] when Token.is_potential_operand(c) =>
+      Some(Token.is_potential_operand)
+    | [c, ..._] when Token.is_potential_operator(c) =>
+      Some(Token.is_potential_operator)
+    | _ => None
+    };
+  let+ same_class = same_class;
+  let fits = t => Token.is_potential_token(t) && same_class(t);
+  let rec go = (acc, rest) =>
+    switch (rest) {
+    | [c, ...rest'] when fits(acc ++ c) => go(acc ++ c, rest')
+    | _ => (acc, rest)
+    };
+  go(List.hd_exn(chars), List.tl_exn(chars));
+};
+
 /* Insert characters one-by-one into a zipper. Used for paste and
-   other operations that start from an existing zipper state. */
+   other operations that start from an existing zipper state.
+   With ~by_run, a run from take_run goes in as one insertion whenever
+   the caret is between tokens, and insertions skip their regrout, which
+   is done once at the end: regrouting walks the whole sibling run, so
+   doing it per insertion made loading quadratic in the run's length. */
 let to_zipper =
-    (~root, ~zipper_init=Zipper.init(), str: string): option(Zipper.t) => {
-  let insert = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
+    (~by_run=false, ~root, ~zipper_init=Zipper.init(), str: string)
+    : option(Zipper.t) => {
+  /* auto_indent off, so the parser reproduces its input without adding
+     spaces. */
+  let insert = (z: Zipper.t, c: string): option(Zipper.t) =>
     try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+      Insert.go(
+        ~auto_indent=false,
+        ~regrout=!by_run,
+        line_ending(c),
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
       None;
     };
-  };
-  let+ z =
-    str
-    |> Token.to_list
-    |> List.fold_left(~f=insert, ~init=Some(zipper_init));
+  let rec go = (z: Zipper.t, chars: list(string)): option(Zipper.t) =>
+    switch (chars) {
+    | [] => Some(z)
+    | [c, ...rest] =>
+      let (s, rest) =
+        switch (
+          by_run
+          && Zipper.equal_caret(z.caret, Outer)
+          && List.is_empty(z.selection.content)
+            ? take_run(chars) : None
+        ) {
+        | Some(run) => run
+        | None => (c, rest)
+        };
+      /* A direct self call, which js_of_ocaml compiles to a loop. Through
+         `let*` it was a call inside Option.bind's closure: a stack frame per
+         run of characters, each holding the zipper it started from, so a
+         20 KB slide overflowed the stack or ran out of memory. */
+      switch (insert(z, s)) {
+      | None => None
+      | Some(z) => go(z, rest)
+      };
+    };
+  let+ z = go(zipper_init, Token.to_list(str));
+  /* ~by_run skipped every per-insertion regrout; do it once here. */
+  let z = by_run ? Zipper.remold_regrout(Left, z, ~root) : z;
   Zipper.rescan_reassemble(~with_parent=true, Left, z, ~root);
 };
 
 /* Check if the zipper is at a "safe split point": top level with
    no incomplete tiles (empty backpack), caret between tokens,
    and we just inserted a whitespace char (ensuring we're at a real
-   token boundary, not mid-identifier like 't' before 'type'). */
-let is_split_point = (c: string, z: Zipper.t): bool =>
+   token boundary, not mid-identifier like 't' before 'type'). At a Mod
+   root a member's definition follows its `let … =` at the top level, so
+   only a member's `;` ends one there. */
+let is_split_point = (~root: Sort.t, c: string, z: Zipper.t): bool =>
   Token.is_secondary(c)
   && z.caret == Outer
-  && z.relatives.ancestors == []
-  && Zipper.local_missing_shards(z) == [];
+  && List.is_empty(z.relatives.ancestors)
+  && List.is_empty(Zipper.local_missing_shards(z))
+  && (
+    root != Sort.Mod
+    || (
+      switch (
+        Siblings.neighbor(
+          Left,
+          Siblings.trim_secondary(z.relatives.siblings),
+        )
+      ) {
+      | Some(Tile(t)) => Tile.is_semi(t)
+      | None
+      | Some(Grout(_) | Projector(_) | Splice(_) | Secondary(_)) => false
+      }
+    )
+  );
 
 /* Strip trailing convex grout from a segment. This grout is the
    artifact of Zipper.init()'s initial placeholder that was never
@@ -103,7 +194,7 @@ let is_split_point = (c: string, z: Zipper.t): bool =>
 let strip_trailing_grout = (seg: Segment.t): Segment.t => {
   let rec strip_right = (rev_seg: Segment.t): Segment.t =>
     switch (rev_seg) {
-    | [Grout({shape: Convex, _}), ...rest] => rest
+    | [Grout({ shape: Convex, _ }), ...rest] => rest
     | [Secondary(_) as s, ...rest] =>
       switch (strip_right(rest)) {
       | stripped when stripped != rest => [s, ...stripped]
@@ -119,53 +210,111 @@ let strip_trailing_grout = (seg: Segment.t): Segment.t => {
    is parsed independently; trailing grout (from Zipper.init) is
    stripped, segments are concatenated, and a final top-level regrout
    ensures shape consistency across boundaries. */
-let to_segment = (str: string, ~root): option(Segment.t) => {
-  let chars = str |> Token.to_list;
+let to_segment_with_manuals =
+    (~by_run=true, str: string, ~root)
+    : option((Segment.t, Refractors.RefractorList.t)) => {
   let segments = ref([]);
+  /* Projectors typed along the way (`^^probe(` and the like) are pinned
+     in each piece's refractors, by piece id; ids survive the split, so
+     every piece's pins are kept and handed back with the segment. */
+  let manuals = ref([]);
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
   let min_segment_size = 100;
-
-  let insert_char = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without
-     * adding spaces. Matches to_zipper's behavior. */
+  /* With ~by_run (the default), as in to_zipper: a run that stays one
+     token goes in as one insertion, and the regrout waits for the end of
+     the segment, where it happens anyway. Each segment starts from a fresh
+     zipper, so this always parses text on its own, which is when that is
+     safe. Over all 117 hazel-programs, with and without it, the result is
+     identical. */
+  let insert = (z: Zipper.t, s: string): option(Zipper.t) =>
     try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+      Insert.go(
+        ~auto_indent=false,
+        ~regrout=!by_run,
+        line_ending(s),
+        z,
+        ~root,
+      )
     ) {
     | exn =>
       print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
       None;
     };
-  };
-
-  List.iter(
-    ~f=
-      c => {
-        current_z := insert_char(current_z^, c);
-        incr(chars_since_split);
-        switch (current_z^) {
-        | None => ()
-        | Some(z) =>
-          if (chars_since_split^ >= min_segment_size && is_split_point(c, z)) {
-            let z = Zipper.remold_regrout(Left, z, ~root);
-            let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-            segments := [strip_trailing_grout(seg), ...segments^];
-            current_z := Some(Zipper.init());
-            chars_since_split := 0;
-          }
+  /* A direct self call, so js_of_ocaml compiles it to a loop. */
+  let rec go = (chars: list(string)) =>
+    switch (chars, current_z^) {
+    | ([], _)
+    | (_, None) => ()
+    | ([c, ...rest], Some(z)) =>
+      let (s, rest) =
+        switch (
+          by_run
+          && Zipper.equal_caret(z.caret, Outer)
+          && List.is_empty(z.selection.content)
+            ? take_run(chars) : None
+        ) {
+        | Some(run) => run
+        | None => (c, rest)
         };
-      },
-    chars,
-  );
+      current_z := insert(z, s);
+      /* the characters this insertion took, counted along the run alone
+         (List.length of what was left made the whole load quadratic in
+         the text's length: about 3 s of a 41 KB slide's parse) */
+      let rec taken = (xs, n) =>
+        phys_equal(xs, rest)
+          ? n
+          : (
+            switch (xs) {
+            | [_, ...xs] => taken(xs, n + 1)
+            | [] => n
+            }
+          );
+      chars_since_split := chars_since_split^ + taken(chars, 0);
+      switch (current_z^) {
+      | Some(z)
+          when
+            chars_since_split^ >= min_segment_size
+            && is_split_point(~root, line_ending(s), z) =>
+        let z = Zipper.remold_regrout(Left, z, ~root);
+        manuals := z.refractors.manuals @ manuals^;
+        let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+        segments := [strip_trailing_grout(seg), ...segments^];
+        current_z := Some(Zipper.init());
+        chars_since_split := 0;
+      | _ => ()
+      };
+      go(rest);
+    };
+  go(Token.to_list(str));
 
   let+ z = current_z^;
   let z = Zipper.remold_regrout(Left, z, ~root);
+  let manuals = z.refractors.manuals @ manuals^;
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let all_segments = List.rev([final_seg, ...segments^]);
   let combined = List.concat(all_segments);
-  Segment.regrout(Nib.Shape.(concave(), concave()), combined);
+  (Segment.regrout(Nib.Shape.(concave(), concave()), combined), manuals);
+};
+
+let to_segment = (~by_run=true, str: string, ~root): option(Segment.t) =>
+  to_segment_with_manuals(~by_run, str, ~root) |> Option.map(~f=fst);
+
+/* to_zipper's result, from the segmented parser (hazelgrove/hazel#2610):
+   linear where to_zipper is quadratic in a long top-level sequence, and
+   the same zipper, projectors and all, on hazel-programs. For text parsed
+   on its own, not inserted into a program. */
+let to_zipper_segmented =
+    (~by_run=true, ~root, str: string): option(Zipper.t) => {
+  let+ (seg, manuals) = to_segment_with_manuals(~by_run, str, ~root);
+  Zipper.unzip(seg)
+  |> Zipper.rescan_reassemble(~with_parent=true, Left, _, ~root)
+  |> ZipperBase.update_manuals(existing =>
+       manuals
+       @ List.filter(existing, ~f=((id, _)) =>
+           !List.Assoc.mem(manuals, id, ~equal=Id.equal)
+         )
+     );
 };
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
@@ -195,7 +344,7 @@ let has_balanced_delimiters = (s: string): bool => {
         },
     chars,
   );
-  ok^ && stack^ == [];
+  ok^ && List.is_empty(stack^);
 };
 
 /* Gate for the FastParse paste attempt (segment splice at the caret).
@@ -212,7 +361,7 @@ let fast_paste_blocker =
     Some("empty clipboard");
   } else if (z.caret != Outer) {
     Some("caret is inside a token");
-  } else if (Zipper.local_missing_shards(z) != []) {
+  } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
     Some("incomplete tiles (missing shards) at the caret");
   } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
     Some("caret sort is not Exp");
@@ -246,7 +395,7 @@ let fast_paste =
       )
     ) {
     | Error(why) => Error("parse bailed — " ++ why)
-    | Ok({segment, refractors}) =>
+    | Ok({ segment, refractors }) =>
       /* Like Zipper.insert_segment, but regrout with Left so the caret
          lands BEFORE any grout a body-less fragment opens (matching the
          typing path), not after it. */
@@ -276,8 +425,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   let len = String.length(clipboard);
   len > 0
   && z.caret == Outer
-  && z.relatives.ancestors == []
-  && Zipper.local_missing_shards(z) == []
+  && List.is_empty(z.relatives.ancestors)
+  && List.is_empty(Zipper.local_missing_shards(z))
   && Relatives.sort(~root, z.relatives) == Sort.Exp
   && has_balanced_delimiters(clipboard)
   && !boundary_merges(clipboard, z);

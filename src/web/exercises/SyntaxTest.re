@@ -8,7 +8,7 @@ open Util;
   e.g. tail recursive function or variable usage.
  */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax_result = {
   results: list(bool),
   percentage: float,
@@ -25,11 +25,14 @@ let rec find_in_let =
         (name: string, upat: Pat.t, def: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   switch (upat.term, def.term) {
   | (Parens(up), Parens(ue))
-  | (Projector(_, up), Projector(_, ue)) => find_in_let(name, up, ue, l)
+  | (Projector(_, up), Projector(_, ue))
+  | (Splice(up), Splice(ue)) => find_in_let(name, up, ue, l)
   | (Parens(up), _)
-  | (Projector(_, up), _) => find_in_let(name, up, def, l)
+  | (Projector(_, up), _)
+  | (Splice(up), _) => find_in_let(name, up, def, l)
   | (_, Parens(ue))
-  | (_, Projector(_, ue)) => find_in_let(name, upat, ue, l)
+  | (_, Projector(_, ue))
+  | (_, Splice(ue)) => find_in_let(name, upat, ue, l)
   | (Asc(up, _), _) => find_in_let(name, up, def, l)
   | (Var(x), Fun(_)) => String.equal(x, name) ? [def, ...l] : l
   | (TupLabel(_, up), TupLabel(_, ue)) => find_in_let(name, up, ue, l)
@@ -66,6 +69,8 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   switch (uexp.term) {
   | Let(up, def, body) =>
     l |> find_in_let(name, up, def) |> find_fn(name, body)
+  | Bind(up, def, body) =>
+    l |> find_in_let(name, up, def) |> find_fn(name, body)
   | Theorem(up, def, body) =>
     l |> find_in_let(name, up, def) |> find_fn(name, body)
   | ListLit(ul)
@@ -79,6 +84,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | TypAp(u1, _)
   | Parens(u1)
   | Projector(_, u1)
+  | Splice(u1)
   | Asc(u1, _)
   | UnOp(_, u1)
   | TyAlias(_, _, u1)
@@ -114,6 +120,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
           switch (item.term) {
           | ModLet(p, def) => acc |> find_in_let(name, p, def)
           | ModuleMod(_, def)
+          | ModVal(_, def)
           | ModExp(def) => acc |> find_fn(name, def)
           | ModType(_, _)
           | Invalid(_)
@@ -133,6 +140,8 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | Atom(_)
   | Label(_)
   | DrvQuote(_)
+  | Quote(_)
+  | Unquote(_)
   | ExplicitNonlabel
   | LivelitName(_)
   | Constructor(_)
@@ -159,14 +168,10 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | Cons(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
   | ListLit(l)
-  | Tuple(l) =>
-    List.fold_left(
-      ~f=(acc, up) => {acc || var_mention_upat(name, up)},
-      ~init=false,
-      l,
-    )
+  | Tuple(l) => List.exists(l, ~f=var_mention_upat(name))
   | Parens(up)
   | Projector(_, up)
+  | Splice(up)
   | TupLabel(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
@@ -196,6 +201,8 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Atom(_)
   | Label(_)
   | DrvQuote(_)
+  | Quote(_)
+  | Unquote(_)
   | ExplicitNonlabel
   | Constructor(_)
   | Undefined
@@ -208,6 +215,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
           switch (item.term) {
           | ModLet(_, def)
           | ModuleMod(_, def)
+          | ModVal(_, def)
           | ModExp(def) => var_mention(name, def)
           | ModType(_, _)
           | Invalid(_)
@@ -222,13 +230,11 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Fun(args, body, _, _) =>
     var_mention_upat(name, args) ? false : var_mention(name, body)
   | ListLit(l)
-  | Tuple(l) =>
-    List.fold_left(
-      ~f=(acc, ue) => {acc || var_mention(name, ue)},
-      ~init=false,
-      l,
-    )
+  | Tuple(l) => List.exists(l, ~f=var_mention(name))
   | Let(p, def, body) =>
+    (var_mention_upat(name, p) ? false : var_mention(name, body))
+    || var_mention(name, def)
+  | Bind(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_mention(name, body))
     || var_mention(name, def)
   | Theorem(p, thm, body) =>
@@ -241,6 +247,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | HintedTest(u, _)
   | Parens(u)
   | Projector(_, u)
+  | Splice(u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
   | Use(_, u)
@@ -292,6 +299,8 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Atom(_)
   | Label(_)
   | DrvQuote(_)
+  | Quote(_)
+  | Unquote(_)
   | ExplicitNonlabel
   | Constructor(_)
   | Undefined
@@ -304,6 +313,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
           switch (item.term) {
           | ModLet(_, def)
           | ModuleMod(_, def)
+          | ModVal(_, def)
           | ModExp(def) => var_applied(name, def)
           | ModType(_, _)
           | Invalid(_)
@@ -321,13 +331,11 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Forall(args, body) =>
     var_mention_upat(name, args) ? false : var_applied(name, body)
   | ListLit(l)
-  | Tuple(l) =>
-    List.fold_left(
-      ~f=(acc, ue) => {acc || var_applied(name, ue)},
-      ~init=false,
-      l,
-    )
+  | Tuple(l) => List.exists(l, ~f=var_applied(name))
   | Let(p, def, body) =>
+    (var_mention_upat(name, p) ? false : var_applied(name, body))
+    || var_applied(name, def)
+  | Bind(p, def, body) =>
     (var_mention_upat(name, p) ? false : var_applied(name, body))
     || var_applied(name, def)
   | Theorem(p, thm, body) =>
@@ -339,6 +347,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | HintedTest(u, _)
   | Parens(u)
   | Projector(_, u)
+  | Splice(u)
   | UnOp(_, u)
   | TyAlias(_, _, u)
   | Use(_, u)
@@ -346,7 +355,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
   | Filter(_, u) => var_applied(name, u)
   | TypAp(u, _) =>
     switch (u.term) {
-    | Var(x) => String.equal(x, name) ? true : false
+    | Var(x) => String.equal(x, name)
     | _ => var_applied(name, u)
     }
   | DynamicErrorHole(_) => false
@@ -395,11 +404,7 @@ let is_recursive = (name: string, uexp: Exp.t): bool => {
   if (List.is_empty(fn_bodies)) {
     false;
   } else {
-    List.fold_left(
-      ~f=(acc, ue) => {acc && var_mention(name, ue)},
-      ~init=true,
-      fn_bodies,
-    );
+    List.for_all(fn_bodies, ~f=var_mention(name));
   };
 };
 
@@ -419,6 +424,8 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Atom(_)
   | Label(_)
   | DrvQuote(_)
+  | Quote(_)
+  | Unquote(_)
   | Constructor(_)
   | Undefined
   | Var(_)
@@ -433,6 +440,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
             switch (item.term) {
             | ModLet(_, def)
             | ModuleMod(_, def)
+            | ModVal(_, def)
             | ModExp(def) => var_mention(name, def)
             | ModType(_, _)
             | Invalid(_)
@@ -452,6 +460,9 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | Let(p, def, body) =>
     var_mention_upat(name, p) || var_mention(name, def)
       ? false : tail_check(name, body)
+  | Bind(p, def, body) =>
+    var_mention_upat(name, p) || var_mention(name, def)
+      ? false : tail_check(name, body)
   | Theorem(p, thm, body) =>
     var_mention_upat(name, p) || var_mention(name, thm)
       ? false : tail_check(name, body)
@@ -459,12 +470,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | ListLit(l)
   | Tuple(l) =>
     //If l has no recursive calls then true
-    !
-      List.fold_left(
-        ~f=(acc, ue) => {acc || var_mention(name, ue)},
-        ~init=false,
-        l,
-      )
+    !List.exists(l, ~f=var_mention(name))
   | Test(_) => false
   | HintedTest(_) => false
   | TyAlias(_, _, u)
@@ -476,7 +482,8 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | TypFun(_, u, _)
   | TypAp(u, _)
   | Parens(u)
-  | Projector(_, u) => tail_check(name, u)
+  | Projector(_, u)
+  | Splice(u) => tail_check(name, u)
   | UnOp(_, u) => !var_mention(name, u)
   | Ap(_, u1, u2) => var_mention(name, u2) ? false : tail_check(name, u1)
   | DeferredAp(fn, args) =>
@@ -512,11 +519,8 @@ let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
   if (List.is_empty(fn_bodies)) {
     false;
   } else {
-    List.fold_left(
-      ~f=
-        (acc, ue) => {acc && var_mention(name, ue) && tail_check(name, ue)},
-      ~init=true,
-      fn_bodies,
+    List.for_all(fn_bodies, ~f=ue =>
+      var_mention(name, ue) && tail_check(name, ue)
     );
   };
 };
@@ -524,7 +528,7 @@ let is_tail_recursive = (name: string, uexp: Exp.t): bool => {
 let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   let results = List.map(~f=pred => {uexp |> pred}, predicates);
   let length = List.length(predicates);
-  let passing = Util.ListUtil.count_pred(res => res, results);
+  let passing = List.count(results, ~f=Fn.id);
 
   {
     results,
@@ -534,7 +538,7 @@ let check = (uexp: Exp.t, predicates: list(Exp.t => bool)): syntax_result => {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type predicate =
   | VarApplied(string)
   | IsRecursive(string)

@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open ProjectorBase;
 open Virtual_dom.Vdom;
@@ -17,7 +20,7 @@ module S = Language.BuiltinsADT.Shortcut;
    can ship with these projectors already attached (see
    ShortcutConfiguration), which needs the serialized model up front. */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     /* what the syntax holds */
     committed: S.binding,
@@ -39,7 +42,7 @@ let model_string = (b: S.binding): string =>
 module M: Projector = {
   module S = S;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     Model.t = {
       committed: S.binding,
@@ -47,7 +50,7 @@ module M: Projector = {
       isRecording: bool,
     };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | StartRecording
     /* A key was pressed during capture. Held in the MODEL rather than
@@ -63,16 +66,17 @@ module M: Projector = {
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
-    switch (binding_of(any)) {
-    | Some(b) =>
-      Some({
-        committed: b,
-        pending: None,
-        isRecording: false,
-      })
-    | None => None
-    };
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(binding_of(any), ~f=b =>
+      (
+        {
+          committed: b,
+          pending: None,
+          isRecording: false,
+        },
+        None,
+      )
+    );
 
   /* Total on purpose: the underlying syntax can be edited out from under a
      projector, and a failwith here takes the whole editor down. */
@@ -142,9 +146,7 @@ module M: Projector = {
      like F12 pushed the clear button onto a second line. */
   let cap_specs = (b: S.binding): list((string, string, string)) =>
     switch (b) {
-    | Unbound => [
-        ({js|–|js}, "kbd-none", "No shortcut. Click to set one."),
-      ]
+    | Unbound => [({js|–|js}, "kbd-none", "No shortcut. Click to set one.")]
     | Bound(mods, key) =>
       List.map(
         ~f=m => (mod_symbol(m), "kbd-mod", mod_tooltip(m)),
@@ -168,10 +170,9 @@ module M: Projector = {
      modifier symbols are single glyphs whose byte length would over-count,
      so anything non-ASCII counts as one column. */
   let display_len = (s: string): int =>
-    String.for_all(s, ~f=c => Stdlib.Char.code(c) < 128)
-      ? String.length(s) : 1;
+    String.for_all(s, ~f=c => Char.to_int(c) < 128) ? String.length(s) : 1;
 
-  let placeholder = (model, info) => {
+  let placeholder = (model, info, _) => {
     let cols =
       model.isRecording
         ? switch (model.pending) {
@@ -201,6 +202,12 @@ module M: Projector = {
     | Some(el) => el##focus
     | None => ()
     };
+
+  /* Edits a literal in the syntax; nothing about it depends on a value
+     computed at run time, and it holds no splices of its own. */
+  let dynamics = false;
+  let splice_rows = (_, _, _) => Id.Map.empty;
+  let context_actions = (_, _, ~splice as _) => [];
 
   let focusable =
     Focusable.{
@@ -279,10 +286,7 @@ module M: Projector = {
   /* What the widget currently shows: a capture in progress wins over what
      the syntax holds, since the syntax is not written until capture ends. */
   let shown_binding = (model, info): S.binding =>
-    switch (model.pending) {
-    | Some(b) => b
-    | None => get(info)
-    };
+    Option.value_or_thunk(model.pending, ~default=() => get(info));
 
   /* Write the captured binding to syntax and leave capture. The ONLY place
      syntax is written, which is what keeps focus alive across keystrokes. */
@@ -344,7 +348,7 @@ module M: Projector = {
       }
     };
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) => {
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) => {
     let binding = shown_binding(model, info);
     let recording = model.isRecording;
     /* Show the chord as it is captured, so you can see what you pressed
@@ -353,8 +357,7 @@ module M: Projector = {
       switch (recording, model.pending) {
       | (true, None) => [cap(({js|press…|js}, "kbd-rec", ""))]
       | (true, Some(b)) =>
-        caps_of_binding(b)
-        @ [cap(({js|↩|js}, "kbd-rec", "Esc to finish"))]
+        caps_of_binding(b) @ [cap(({js|↩|js}, "kbd-rec", "Esc to finish"))]
       | (false, _) => caps_of_binding(binding)
       };
     /* Always rendered for a bound shortcut rather than revealed on hover, so
@@ -366,7 +369,7 @@ module M: Projector = {
             ~attrs=[
               Attr.classes(["keybinding-clear"]),
               Attr.title("Remove this shortcut"),
-              Attr.on_pointerdown(_ =>
+              Attr.on_pointerdown_js_of_ocaml(_ =>
                 Effect.Many([
                   set_binding(info, ~parent, S.Unbound),
                   Effect.Stop_propagation,
@@ -396,18 +399,20 @@ module M: Projector = {
              handle pointerdown too — moving the caret and pulling focus onto
              the cell. No Prevent_default: that would suppress the native
              focus we are relying on. */
-          Attr.on_pointerdown(_ => Effect.Stop_propagation),
-          Attr.on_focus(_ =>
+          Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+          Attr.on_focus_js_of_ocaml(_ =>
             Effect.Many([local(StartRecording), Effect.Stop_propagation])
           ),
           /* Clicking away finishes too, writing whatever was captured. */
-          Attr.on_blur(_ =>
+          Attr.on_blur_js_of_ocaml(_ =>
             Effect.Many([
               finish(model, info, ~local, ~parent),
               Effect.Stop_propagation,
             ])
           ),
-          Attr.on_keydown(key_handler(model, info, ~local, ~parent)),
+          Attr.on_keydown_js_of_ocaml(
+            key_handler(model, info, ~local, ~parent),
+          ),
         ],
         (),
       );

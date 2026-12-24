@@ -5,7 +5,7 @@
 /* The different kinds of projector. New projector
  * types need to be registered here in order to be
  * able to create and update their instances */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Fold
   | Probe
@@ -18,6 +18,7 @@ type t =
   | TextArea
   | Table
   | Csv
+  | HTML
   | Keybinding
   | Color;
 
@@ -31,6 +32,7 @@ let livelit_projectors: list(t) = [
   Table,
   Card,
   Livelit,
+  HTML,
   Keybinding,
   Color,
 ];
@@ -55,6 +57,7 @@ let name = (p: t): string =>
   | TextArea => "text"
   | Table => "table"
   | Csv => "csv"
+  | HTML => "html"
   | Keybinding => "keybinding"
   | Color => "color"
   };
@@ -69,9 +72,6 @@ let of_name_opt = (p: string): option(t) =>
 
 /* Partial: callers must already know the name is a kind. */
 let of_name = (p: string): t =>
-  switch (of_name_opt(p)) {
-  | Some(k) => k
-  | None => failwith("Unknown projector kind")
-  };
+  of_name_opt(p) |> Util.OptUtil.get_or_fail("Unknown projector kind");
 
 let is_name = str => Option.is_some(of_name_opt(str));

@@ -14,7 +14,7 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
   (seg, len_seg(utility, seg));
 };
 
-let abbreviated_seg_of =
+let abbreviated_seg_of_uncached =
     (utility: utility, available: int, exp: Exp.t): (Segment.t, int) => {
   let (abbr_exp, _length) =
     exp
@@ -22,4 +22,30 @@ let abbreviated_seg_of =
     |> Exp.strip_projectors
     |> Abbreviate.abbreviate_exp(~available);
   seg_of_exp(utility, abbr_exp);
+};
+
+/* Remembered per value object, for each (utility, width): every redraw
+   showed each probe's samples by printing the same values again. (The
+   utility is one global record, so this list stays a few entries long.) */
+let abbreviated_memos: ref(list((utility, int, Exp.t => (Segment.t, int)))) =
+  ref([]);
+let abbreviated_seg_of =
+    (utility: utility, available: int, exp: Exp.t): (Segment.t, int) => {
+  let f =
+    switch (
+      List.find(abbreviated_memos^, ~f=((u, a, _)) =>
+        phys_equal(u, utility) && a == available
+      )
+    ) {
+    | Some((_, _, f)) => f
+    | None =>
+      let f =
+        Util.IdentityMemo.memo(
+          abbreviated_seg_of_uncached(utility, available),
+        );
+      abbreviated_memos :=
+        [(utility, available, f), ...List.take(abbreviated_memos^, 31)];
+      f;
+    };
+  f(exp);
 };

@@ -477,13 +477,79 @@ let mismatch = (ana, syn) =>
       ExpectationMismatch({
         ana,
         syn,
+        written_size: None,
       }),
     ]),
   );
 
+/* The Info of every use of the variable [var] in [map]. */
+let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
+  let use = Exp.fresh(Var(var));
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoExp(info) when Equality.syntactic.exp(info.user_term, use) => [
+        info,
+        ...acc,
+      ]
+    | InfoExp(_)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | Secondary(_) => acc
+    }
+  );
+};
+
+/* [var] is used once, with a type written as the alias `T`, which in the
+   use's context stands for [expected]. */
+let check_alias_at_use = (map: Statics.Map.t, var: string, expected: Typ.t) => {
+  let uses = uses_of(map, var);
+  check(int, "number of uses of " ++ var, 1, List.length(uses));
+  let info = List.hd_exn(uses);
+  let ty = info.elab_syn_ty;
+  /* No variable here means the alias was already expanded. */
+  check(
+    option(string),
+    var ++ ": alias as written in " ++ Typ.show(ty),
+    Some("T"),
+    Option.map(~f=TyVar.written, Typ.var_of(ty)),
+  );
+  check(
+    testable_typ,
+    var ++ ": alias meaning at the use",
+    expected,
+    Typ.normalize(info.ctx, ty),
+  );
+};
+
 let tests = (
   "Statics.Types",
   [
+    /* A shadowing alias between binder and use is renamed (Typ.unshadow), so
+       the alias in a variable's type keeps the meaning it had at the binder,
+       while references after the second alias get the new meaning. */
+    test_case(
+      "a shadowed alias keeps its meaning",
+      `Quick,
+      () => {
+        let map =
+          statics(
+            parse_exp(
+              {|type T = Int in
+let x : T = 1 in
+type T = Bool in
+let y : T = true in
+(x, y)|},
+            ),
+          );
+        check_alias_at_use(map, "x", FTemp.Typ.int());
+        check_alias_at_use(map, "y", FTemp.Typ.bool());
+      },
+    ),
     fully_consistent_typecheck(
       "Type alias works for typfun variable",
       {|typfun a -> fun y ->
@@ -495,6 +561,16 @@ let tests = (
           Typ.(poly(TPat.var("a"), arrow(unknown(Internal), var("a"))))
         ),
       ),
+    ),
+    fully_consistent_typecheck(
+      "A type alias shadowed later keeps its meaning in earlier annotations",
+      {|type T = Int in let x : T = 1 in type T = Bool in x + 1|},
+      Some(FTemp.Typ.int()),
+    ),
+    fully_consistent_typecheck(
+      "A type alias shadowed by a type function's variable keeps its meaning",
+      {|type X = Int in let a : X = 1 in (typfun X -> a + 1)@<Bool>|},
+      Some(FTemp.Typ.int()),
     ),
     /* A later alias of the same name must not capture references made by
        earlier aliases: `Skel` means the first `T` (as in OCaml, cf.
@@ -594,6 +670,19 @@ let x : A = 1 in
       1,
       "an unbound name in a constructor's type is not captured by a later alias",
       {|type S = + A(T) in type T = Int in type T = Bool in A(true)|},
+    ),
+    /* A value of the name roots paths (`x.T`) but is not a type, so the
+       name is unbound as a type, and its type leaves the value's scope. */
+    reports_errors(
+      1,
+      "a type named as only a value is not captured by a later alias",
+      {|(let x : Int = 1 in fun (y : x) -> 1)(type x = Int in true)|},
+    ),
+    /* #2956: `let x = y` binds a value, not a type alias of `y`'s. */
+    reports_errors(
+      1,
+      "a let of a variable does not make a type alias of the variable's name",
+      {|let y = 1 in type y = Bool in let x = y in (true : x)|},
     ),
     fully_consistent_typecheck(
       "a renamed type binder does not take a name written in its scope",
@@ -887,6 +976,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -932,6 +1022,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(

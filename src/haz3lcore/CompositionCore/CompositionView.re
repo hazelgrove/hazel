@@ -20,26 +20,26 @@ open Poly;
 
 module Local = {
   module Utils = {
-    let get_individual_ids_of_let = (term: Info.t): (Id.t, Id.t, Id.t) => {
+    /* The definition a `let` or a binding item folds to; type definitions
+       are not folded. */
+    let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
-      | InfoExp({user_term: term, _}) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) => (
-            Pat.rep_id(pat),
-            Exp.rep_id(def),
-            Exp.rep_id(body),
-          )
-        // We won't fold/abstract away type definitions, so no need for this helper to handle them yet
-        | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoExp({ user_term, _ }) =>
+        switch (Exp.term_of(user_term)) {
+        | Let(_, def, _) => Some(Exp.rep_id(def))
+        | _ => None
         }
-      | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoMod({ user_term, _ }) =>
+        Option.bind(Mod.def(user_term), ~f=Any.is_exp)
+        |> Option.map(~f=Exp.rep_id)
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => None
       };
-    };
-
-    let get_def_id_of_let = (term: Info.t): Id.t => {
-      let (_, def, _) = get_individual_ids_of_let(term);
-      def;
-    };
   };
 
   module ViewUtils = {
@@ -77,24 +77,22 @@ module Local = {
       };
     };
 
-    let is_term_folded = (term_data: TermData.t, id: Id.t, z: Zipper.t): bool => {
-      switch (
-        Select.term(
-          ~defs_exclude_bodies=false,
-          ~case_rules=false,
-          term_data,
-          id,
-          z,
-        )
-      ) {
-      | Some(z') =>
-        switch (z'.selection.content) {
-        | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
-        | _ => false
-        }
-      | None => false
-      };
-    };
+    let is_term_folded = (term_data: TermData.t, id: Id.t, z: Zipper.t): bool =>
+      Select.term(
+        ~defs_exclude_bodies=false,
+        ~case_rules=false,
+        term_data,
+        id,
+        z,
+      )
+      |> Option.exists(~f=(z': Zipper.t) =>
+           switch (z'.selection.content) {
+           | [Piece.Projector(pr)] => pr.kind == ProjectorCore.Kind.Fold
+           | []
+           | [Tile(_) | Grout(_) | Secondary(_) | Splice(_)]
+           | [_, _, ..._] => false
+           }
+         );
 
     let collapse_terms = (~z: Zipper.t, ~ids: list(Id.t), ~root) => {
       // Retain only the ids which are not folded
@@ -114,19 +112,10 @@ module Local = {
 
     let collapse_definitions =
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
-      let infos =
-        List.map(~f=(id: Id.t) => Id.Map.find_opt(id, info_map), ids);
       let def_ids =
-        List.filter_map(
-          ~f=
-            (info: option(Info.t)) =>
-              switch (info) {
-              | Some(info) => Some(Utils.get_def_id_of_let(info))
-              | None => None
-              },
-          infos,
-        )
-        |> List.filter(~f=(id: Id.t) => id != Id.invalid);
+        List.filter_map(ids, ~f=(id: Id.t) =>
+          Option.bind(Id.Map.find(info_map, id), ~f=Utils.def_id_of_binding)
+        );
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
   };
@@ -134,7 +123,19 @@ module Local = {
   let projector_to_segment = (pr: Base.projector): Segment.t =>
     switch (pr.kind) {
     | Fold => [Piece.mk_tile((Form.Tok({|⋱|}), Sort.Any), [])]
-    | _ => Triggers.projector_to_invoke(pr)
+    | Probe
+    | Statics
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | Livelit
+    | TextArea
+    | Table
+    | Csv
+    | Keybinding
+    | HTML
+    | Color => Triggers.projector_to_invoke(pr)
     };
 
   module Printer = {
@@ -177,7 +178,7 @@ module Local = {
       | None => z
       | Some(node_map) =>
         let all_top_level_ids =
-          Id.Map.bindings(node_map) |> List.map(~f=fst);
+          Id.Map.to_alist(node_map) |> List.map(~f=fst);
         let expanded_ids =
           List.filter_map(
             ~f=(path: string) => path_to_id_opt(node_map, path),

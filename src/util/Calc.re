@@ -6,7 +6,7 @@
 // ================================================================================
 // t('a) is the basic datatype that stores a value and whether it has been updated
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) =
   | OldValue('a)
   | NewValue('a);
@@ -63,7 +63,7 @@ let is_new = (x: t('a)): bool =>
 
 // ================================================================================
 // saved('a) is used to store a value that has been calculated in the model
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type saved('a) =
   | Pending
   | Calculated('a);
@@ -128,11 +128,13 @@ let update' = (x: t('a), f: 'a => 'b, y: t('b)): t('b) =>
   };
 
 /* Using set, we can compare some value to the previously saved value, and create
-   a new t('a) that indicates whether the value has changed. */
+   a new t('a) that indicates whether the value has changed. The same object is
+   unchanged whatever eq says, so a non-reflexive eq costs one recompute rather
+   than one per frame. */
 let set = (~eq: ('a, 'a) => bool=Poly.equal, x: 'a, y: saved('a)) =>
   switch (y) {
   | Pending => NewValue(x)
-  | Calculated(x') when eq(x, x') => OldValue(x)
+  | Calculated(x') when phys_equal(x, x') || eq(x, x') => OldValue(x)
   | Calculated(_) => NewValue(x)
   };
 

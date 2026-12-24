@@ -1,7 +1,7 @@
 open Util;
 open Language;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   term: Exp.t,
   elaborated: Exp.t,
@@ -42,9 +42,8 @@ let should_probe = (info: Info.t): bool =>
 /* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
 let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
   Id.Map.fold(
-    (id, info, acc) => should_probe(info) ? Id.Map.add(id, (), acc) : acc,
-    info_map,
-    Id.Map.empty,
+    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
+    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
   );
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
@@ -60,40 +59,95 @@ let compute_targets =
     : Sample.targets => {
   let effective_probe_ids =
     settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+  /* The model argument of a projected livelit use, whose value the commit
+     path reads when writing a ^name.update(model, action) transition, and
+     the shape and the drag read too. Under parens; under the splice that
+     holds a use while it shows its syntax (missed, the model went
+     unsampled whenever the syntax showed: the GUI stopped following
+     commits and a livelit whose shape follows its model shrank to the
+     default); and in a direct use with parameters, ^a(args)(model). */
+  let rec livelit_model = (e: Exp.t): option(Id.t) =>
+    switch (e.term) {
+    | Parens(e)
+    | Splice(e) => livelit_model(e)
+    /* the head a bare `^f` or a module member `Lib.^f` */
+    | Ap(_, head, model)
+        when
+          Option.is_some(Language.UserLivelit.head_key(head))
+          || Option.is_some(Language.UserLivelit.ap_head_key(head)) =>
+      Some(Exp.rep_id(model))
+    | _ => None
+    };
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id => settings.probe_all && !Id.Map.mem(id, probe_ids);
+  let ambient = id => settings.probe_all && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
-    (id, (), acc) => {
-      let refs =
+    effective_probe_ids,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as (), acc) => {
+      let entries =
         switch (Statics.Map.lookup_exp(id, info_map)) {
-        | Some(_) when ambient(id) => []
-        | Some(_) => Statics.Map.refs_in(info_map, id)
+        /* A livelit projector's samples are read only for their value;
+           its refs would capture the whole livelit record per sample.
+           Also target the model argument, for the commit path. */
+        | Some({
+            user_term: { term: Projector({ kind: Livelit, _ }, inner), _ },
+            _,
+          }) =>
+          let model =
+            switch (livelit_model(inner)) {
+            | Some(model_id) => [(model_id, { Sample.refs: [] })]
+            | None => []
+            };
+          [(id, { Sample.refs: [] }), ...model];
+        | Some(_) when ambient(id) => [(id, { refs: [] })]
+        | Some(_) => [(id, { refs: Statics.Map.refs_in(info_map, id) })]
         | None =>
           switch (Statics.Map.lookup_pat(id, info_map)) {
-          | Some(_) when ambient(id) => []
-          | Some(_) => Statics.Map.bound_in(info_map, id)
-          | None => []
+          | Some(_) when ambient(id) => [(id, { refs: [] })]
+          | Some(_) => [(id, { refs: Statics.Map.bound_in(info_map, id) })]
+          | None => [(id, { refs: [] })]
           }
         };
-      let spec: Sample.capture_spec = {refs: refs};
-      Id.Map.add(id, spec, acc);
+      List.fold(entries, ~init=acc, ~f=(acc, (id, spec)) =>
+        Id.Map.set(acc, ~key=id, ~data=spec)
+      );
     },
-    effective_probe_ids,
-    Id.Map.empty,
   );
 };
 
-/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals).
+/* Ids of projectors which opt into dynamic information (Projector.dynamics).
+ * Probing a projector's term id is what populates its `info.dynamics`, so
+ * such a projector can see the live value of the syntax it replaces. */
+let projector_probe_ids =
+    (projectors: Id.Map.t(Base.projector)): Id.Map.t(unit) =>
+  Id.Map.fold(
+    projectors,
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as p: Base.projector, acc) => {
+      let (module P) = ProjectorInit.to_module(p.kind);
+      P.dynamics ? Id.Map.set(acc, ~key=id, ~data=()) : acc;
+    },
+  );
+
+/* Extract probe IDs directly from zipper's refractors (manuals + ephemerals),
+ * plus the ids of any dynamics-requesting projectors.
  * Map values to unit since we only need the IDs as keys. */
-let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
-  Id.Map.union(
-    (_, _, _) => Some(),
-    Id.Map.map(_ => (), Id.Map.of_list(z.refractors.manuals)),
-    Id.Map.map(_ => (), z.refractors.multis.ephemerals),
+let probe_ids_of_zipper =
+    (~projectors=Id.Map.empty, z: Zipper.t): Id.Map.t(unit) =>
+  Id.Map.merge_skewed(
+    Id.Map.merge_skewed(
+      Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
+      Id.Map.map(z.refractors.multis.ephemerals, ~f=_ => ()),
+      ~combine=(~key as _, _, _) =>
+      ()
+    ),
+    projector_probe_ids(projectors),
+    ~combine=(~key as _, _, _) =>
+    ()
   );
 
 let init_from_term =
@@ -138,8 +192,10 @@ let init_from_term =
  * existing info_map. Cheap: O(|probe_ids|) fold. Used at the end of
  * Editor.Update.calculate to pick up refractor changes made by probe
  * effects (collision cleanup, auto-probe regen), without redoing statics. */
-let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
-  let probe_ids = probe_ids_of_zipper(z);
+let with_targets =
+    (~settings: CoreSettings.t, ~projectors=Id.Map.empty, z: Zipper.t, s: t)
+    : t => {
+  let probe_ids = probe_ids_of_zipper(~projectors, z);
   let targets = compute_targets(~settings, ~info_map=s.info_map, ~probe_ids);
   {
     ...s,
@@ -199,7 +255,8 @@ let init =
   let (make_term_result, completion) =
     MakeTerm.from_zip_for_sem_with_completion(z, ~root);
   let term = make_term_result.term |> stitch;
-  let probe_ids = probe_ids_of_zipper(z);
+  let probe_ids =
+    probe_ids_of_zipper(~projectors=make_term_result.projectors, z);
 
   let st = {
     ...

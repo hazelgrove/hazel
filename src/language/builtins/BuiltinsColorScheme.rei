@@ -1,0 +1,12 @@
+module Fresh = IdTagged.FreshGrammar;
+let palette: list(string);
+let role_groups: list((string, list(string)));
+let polarity_field: string;
+let contrast_field: string;
+let type_aliases: list((string, Typ.t));
+let typ: Typ.t;
+let reveal_field: string;
+let reveal_type: Typ.t;
+let gamma_unfold_field: string;
+let gamma_unfold_type: Typ.t;
+let typ_with_reveal: Typ.t;

@@ -88,10 +88,14 @@ let copy_color_map_of_specceds =
     List.fold_left(
       ~f=
         (new_map, (spec, syntax)) =>
-          switch (Haz3lcore.Id.Map.find_opt(Drv.Any.rep_id(syntax), map)) {
+          switch (Haz3lcore.Id.Map.find(map, Drv.Any.rep_id(syntax))) {
           | None => new_map
           | Some(color) =>
-            Haz3lcore.Id.Map.add(Drv.Any.rep_id(spec), color, new_map)
+            Haz3lcore.Id.Map.set(
+              new_map,
+              ~key=Drv.Any.rep_id(spec),
+              ~data=color,
+            )
           },
       ~init=Haz3lcore.Id.Map.empty,
       terms,
@@ -112,10 +116,7 @@ let copy_color_map =
     | NotEqual(specced1, specced2) => [specced1, specced2]
     | FailUnbox(specced, _) => [specced]
     | FailTest(map, test) =>
-      test
-      |> RuleFormula.get_symbols
-      |> List.map(~f=RuleVerify.Map.find_opt(_, map))
-      |> List.filter_map(~f=Fn.id)
+      test |> RuleFormula.get_symbols |> List.filter_map(~f=Map.find(map, _))
     };
   copy_color_map_of_specceds(terms, color_map);
 };
@@ -137,7 +138,7 @@ let label_view = (~label) =>
 
 let premises_view =
     (
-      ~spec as {prems, tests, _}: RuleSpec.t,
+      ~spec as { prems, tests, _ }: RuleSpec.t,
       ~rule,
       ~color_map: ColorSteps.t,
       ~globals,
@@ -207,7 +208,7 @@ let rule_example_view_of_info =
       Attr.class_("drv-explainthis-section"),
     ],
     switch (info.rule) {
-    | Some({spec, rule}) =>
+    | Some({ spec, rule }) =>
       deduction_view(
         ~spec,
         ~rule=Some(RuleImage.to_image(rule)),

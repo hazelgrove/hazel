@@ -172,6 +172,303 @@ module Option = {
   ];
 };
 
+// Event data types for keyboard and mouse events.
+// Labeled so handlers can use projection (e.key, e.ctrl) instead of
+// positional destructuring.
+module Event = {
+  let field = (name: string, ty: Typ.t): Typ.t =>
+    tup_label(label(name), ty);
+
+  // KeyEvent: (key=String, code=String, ctrl=Bool, shift=Bool, alt=Bool, meta=Bool)
+  let key: Typ.t =
+    prod([
+      field("key", string()),
+      field("code", string()),
+      field("ctrl", bool()),
+      field("shift", bool()),
+      field("alt", bool()),
+      field("meta", bool()),
+    ]);
+
+  // MouseEvent: (x=Float, y=Float, button=Int, ctrl=Bool, shift=Bool, alt=Bool, meta=Bool,
+  //              occurred=Float, handled=Float)
+  // button: 0=left, 1=middle, 2=right
+  //
+  // occurred: the browser's own stamp for when the event happened.
+  // handled:  when Hazel got round to dispatching it.
+  // Both are performance.now()-relative milliseconds, so their
+  // DIFFERENCE is how long the event waited on a busy editor -- the one
+  // number a program can use to measure Hazel's responsiveness from the
+  // inside. Appended last so anything reading the older fields by
+  // position is undisturbed.
+  let mouse: Typ.t =
+    prod([
+      field("x", float()),
+      field("y", float()),
+      field("button", int()),
+      field("ctrl", bool()),
+      field("shift", bool()),
+      field("alt", bool()),
+      field("meta", bool()),
+      field("occurred", float()),
+      field("handled", float()),
+    ]);
+};
+
+module HTML = {
+  // Helper for elements with attrs and children: (List(Attr), List(HTML))
+  let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
+  // Helper for elements with attrs only: List(Attr)
+  let attrs_only = () => list(var("Attr"));
+
+  let t: Typ.t =
+    IdTagged.FreshGrammar.Typ.rec_(
+      IdTagged.FreshGrammar.TPat.var("HTML"),
+      sum_type([
+        // === Text content ===
+        ("Text", Some(string())),
+        // === Primitive value display (convenience) ===
+        ("Bool", Some(bool())),
+        ("Int", Some(int())),
+        ("Float", Some(float())),
+        // === Structural elements ===
+        ("Div", Some(elem_body())),
+        ("Span", Some(elem_body())),
+        ("P", Some(elem_body())),
+        ("Pre", Some(elem_body())),
+        ("Code", Some(elem_body())),
+        ("Blockquote", Some(elem_body())),
+        // === Headings ===
+        ("H1", Some(elem_body())),
+        ("H2", Some(elem_body())),
+        ("H3", Some(elem_body())),
+        ("H4", Some(elem_body())),
+        ("H5", Some(elem_body())),
+        ("H6", Some(elem_body())),
+        // === Lists ===
+        ("Ul", Some(elem_body())),
+        ("Ol", Some(elem_body())),
+        ("Li", Some(elem_body())),
+        // === Forms ===
+        ("Form", Some(elem_body())),
+        ("Label", Some(elem_body())),
+        ("Input", Some(attrs_only())),
+        ("TextArea", Some(prod([attrs_only(), string()]))), // attrs, content
+        ("Button", Some(elem_body())), // Changed: now takes children too
+        ("Select", Some(elem_body())),
+        ("Option", Some(prod([attrs_only(), string()]))), // attrs, label text
+        // === Links and media ===
+        ("A", Some(elem_body())),
+        ("Img", Some(attrs_only())),
+        // === Tables ===
+        ("Table", Some(elem_body())),
+        ("Thead", Some(elem_body())),
+        ("Tbody", Some(elem_body())),
+        ("Tr", Some(elem_body())),
+        ("Th", Some(elem_body())),
+        ("Td", Some(elem_body())),
+        // === Semantic sections ===
+        ("Header", Some(elem_body())),
+        ("Footer", Some(elem_body())),
+        ("Nav", Some(elem_body())),
+        ("Main", Some(elem_body())),
+        ("Section", Some(elem_body())),
+        ("Article", Some(elem_body())),
+        ("Aside", Some(elem_body())),
+        // === Utility elements ===
+        ("Br", None),
+        ("Hr", Some(attrs_only())),
+        /* Splice(r): place the splice `r` names here -- a hole holding
+           the client's own code, edited in place inside the widget and
+           typed in the client's scope. The ref comes from the model:
+           a field marked with parens has type (ref=SpliceRef, value=t). */
+        ("Splice", Some(var("SpliceRef"))),
+        /* SpliceResult(r): the value the splice `r` names had in this
+           run, drawn by Hazel as it draws any value. result_view makes
+           one (Sec. 3.2.3, "Result Rendering"); like Splice, what it
+           draws is under Hazel's control, not the livelit's. */
+        ("SpliceResult", Some(var("SpliceRef"))),
+        // === Generic element (escape hatch) ===
+        // Node(tagName, attrs, children)
+        ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
+      ]),
+    );
+
+  let attr: Typ.t =
+    sum_type([
+      // === Identity ===
+      ("Id", Some(string())),
+      ("Class", Some(string())),
+      ("Classes", Some(list(string()))),
+      // === Common properties ===
+      ("Disabled", Some(bool())),
+      ("Placeholder", Some(string())),
+      ("Value", Some(string())),
+      ("Checked", Some(bool())),
+      ("Selected", Some(bool())),
+      ("ReadOnly", Some(bool())),
+      ("Required", Some(bool())),
+      ("AutoFocus", Some(bool())),
+      // === Links/media ===
+      ("Href", Some(string())),
+      ("Src", Some(string())),
+      ("Alt", Some(string())),
+      ("Title", Some(string())),
+      ("Target", Some(string())),
+      // === Input specifics ===
+      ("Type", Some(string())),
+      ("Name", Some(string())),
+      ("Min", Some(string())),
+      ("Max", Some(string())),
+      ("Step", Some(string())),
+      ("MaxLength", Some(int())),
+      ("Pattern", Some(string())),
+      // === Layout ===
+      ("Width", Some(string())),
+      ("Height", Some(string())),
+      ("ColSpan", Some(int())),
+      ("RowSpan", Some(int())),
+      // === Styling ===
+      ("Style", Some(list(prod([string(), string()])))),
+      // === Data attributes ===
+      ("Data", Some(prod([string(), string()]))), // data-{name}={value}
+      // === Event handlers (Elm-style: handlers produce messages) ===
+      // Simple events: handler IS the msg value (Unknown)
+      ("OnClick", Some(unknown(Internal))),
+      ("OnDoubleClick", Some(unknown(Internal))),
+      ("OnMouseEnter", Some(unknown(Internal))),
+      ("OnMouseLeave", Some(unknown(Internal))),
+      ("OnFocus", Some(unknown(Internal))),
+      ("OnBlur", Some(unknown(Internal))),
+      ("OnSubmit", Some(unknown(Internal))),
+      // Events with mouse data: MouseEvent -> msg
+      ("OnMouseDown", Some(arrow(var("MouseEvent"), unknown(Internal)))),
+      ("OnMouseUp", Some(arrow(var("MouseEvent"), unknown(Internal)))),
+      ("OnMouseMove", Some(arrow(var("MouseEvent"), unknown(Internal)))),
+      // Mouse events with element-relative position: (x, y) in px -> msg
+      ("OnClickAt", Some(arrow(prod([int(), int()]), unknown(Internal)))),
+      (
+        "OnMouseDownAt",
+        Some(arrow(prod([int(), int()]), unknown(Internal))),
+      ),
+      (
+        "OnMouseMoveAt",
+        Some(arrow(prod([int(), int()]), unknown(Internal))),
+      ),
+      (
+        "OnMouseUpAt",
+        Some(arrow(prod([int(), int()]), unknown(Internal))),
+      ),
+      // Wheel with element-relative position: (x, y, dx, dy) -> msg
+      (
+        "OnWheelAt",
+        Some(
+          arrow(prod([int(), int(), float(), float()]), unknown(Internal)),
+        ),
+      ),
+      // Events with key data: KeyEvent -> msg
+      ("OnKeyDown", Some(arrow(var("KeyEvent"), unknown(Internal)))),
+      ("OnKeyUp", Some(arrow(var("KeyEvent"), unknown(Internal)))),
+      ("OnKeyPress", Some(arrow(var("KeyEvent"), unknown(Internal)))),
+      // Events with string data: String -> msg
+      ("OnInput", Some(arrow(string(), unknown(Internal)))),
+      ("OnChange", Some(arrow(string(), unknown(Internal)))),
+      // === Generic attribute escape hatches ===
+      ("Create", Some(prod([string(), string()]))), // generic attr(name, value)
+      ("BoolAttr", Some(prod([string(), bool()]))) // generic bool attr
+    ]);
+};
+
+// Command type for side effects (fire-and-forget)
+module Cmd = {
+  let t: Typ.t =
+    IdTagged.FreshGrammar.Typ.rec_(
+      IdTagged.FreshGrammar.TPat.var("Cmd"),
+      sum_type([
+        // === No-op ===
+        ("CmdNone", None),
+        // === Batch multiple commands ===
+        ("CmdBatch", Some(list(var("Cmd")))),
+        // === DOM manipulation ===
+        ("Focus", Some(string())), // element id
+        ("Blur", Some(string())), // element id
+        ("ScrollIntoView", Some(string())), // element id
+        ("ScrollTo", Some(prod([string(), float(), float()]))), // id, x, y
+        // === Clipboard ===
+        ("CopyToClipboard", Some(string())),
+        // === Time-delayed message dispatch ===
+        ("Delay", Some(prod([float(), unknown(Internal)]))), // ms, msg
+        // === Sound ===
+        ("PlayTone", Some(prod([float(), float()]))), // freq Hz, duration ms
+        // === Speech ===
+        ("Say", Some(string())),
+        // === Randomness (Elm-style: drawn at the boundary, not in eval) ===
+        ("Random", Some(arrow(float(), unknown(Internal)))), // [0,1) -> msg
+        // === Debugging ===
+        ("Log", Some(string())),
+      ]),
+    );
+};
+
+// Subscription type for event sources (continuous events)
+module Sub = {
+  let t: Typ.t =
+    IdTagged.FreshGrammar.Typ.rec_(
+      IdTagged.FreshGrammar.TPat.var("Sub"),
+      sum_type([
+        // === No-op ===
+        ("SubNone", None),
+        // === Batch multiple subscriptions ===
+        ("SubBatch", Some(list(var("Sub")))),
+        // === Window events ===
+        // OnResize: (Int, Int) -> msg
+        (
+          "OnResize",
+          Some(arrow(prod([int(), int()]), unknown(Internal))),
+        ),
+        // OnVisibilityChange: Bool -> msg
+        ("OnVisibilityChange", Some(arrow(bool(), unknown(Internal)))),
+        // === Global keyboard (document level) ===
+        // OnDocumentKeyDown: KeyEvent -> msg
+        (
+          "OnDocumentKeyDown",
+          Some(arrow(var("KeyEvent"), unknown(Internal))),
+        ),
+        // OnDocumentKeyUp: KeyEvent -> msg
+        (
+          "OnDocumentKeyUp",
+          Some(arrow(var("KeyEvent"), unknown(Internal))),
+        ),
+        // === Time-based ===
+        // Every: (interval ms, Float -> msg)
+        (
+          "Every",
+          Some(prod([float(), arrow(float(), unknown(Internal))])),
+        ),
+        // AnimationFrame: Float -> msg
+        ("AnimationFrame", Some(arrow(float(), unknown(Internal)))),
+      ]),
+    );
+};
+
+// App type for full applications with Elm-style MVU architecture
+// App = (init_model, update, view, subs) where
+//   update: (msg, model) -> model, or (msg, model) -> (model, Cmd)
+//   view: model -> HTML
+//   subs: model -> Sub
+module App = {
+  let t: Typ.t =
+    prod([
+      unknown(Internal), // init_model
+      arrow(
+        prod([unknown(Internal), unknown(Internal)]), // update: (msg, model) ->
+        unknown(Internal),
+      ), //   model (or (model, Cmd))
+      arrow(unknown(Internal), var("HTML")), // view: model -> HTML
+      arrow(unknown(Internal), var("Sub")) // subs: model -> Sub
+    ]);
+};
+
 module JSON = {
   /* Self-reference for the recursive type */
   let self: Typ.t = var("JSON");
@@ -197,6 +494,19 @@ module JSON = {
         ("Null", None),
       ]),
     );
+};
+
+// Text footprint of a livelit's GUI: the livelit `shape` member.
+// Inline(w) is one line wide w columns; Block(w, h) and Tab(w, h) are
+// h lines tall — code flows below a Block but continues on the TOP
+// line beside a Tab.
+module LivelitShape = {
+  let t: Typ.t =
+    sum_type([
+      ("Inline", Some(int())),
+      ("Block", Some(prod([int(), int()]))),
+      ("Tab", Some(prod([int(), int()]))),
+    ]);
 };
 
 /* Keyboard shortcuts, used as the analyzed type of the Shortcuts config
@@ -241,14 +551,14 @@ module Shortcut = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -394,7 +704,7 @@ module Color = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)
@@ -561,9 +871,8 @@ module Color = {
     let (lc, mc, sc) = (l_ *. l_ *. l_, m_ *. m_ *. m_, s_ *. s_ *. s_);
     let byte = v =>
       int_of_float(
-        Stdlib.Float.round(
-          Stdlib.Float.min(1., Stdlib.Float.max(0., srgb_of_linear(v)))
-          *. 255.,
+        HazelFloat.round(
+          HazelFloat.clamp(srgb_of_linear(v), ~lo=0., ~hi=1.) *. 255.,
         ),
       );
     (
@@ -601,8 +910,8 @@ module Color = {
 
   let rgb_of_hsv = ((h, s, v): (float, float, float)): (int, int, int) => {
     let h = Float.mod_float(Float.mod_float(h, 360.) +. 360., 360.);
-    let s = Stdlib.Float.min(1., Stdlib.Float.max(0., s));
-    let v = Stdlib.Float.min(1., Stdlib.Float.max(0., v));
+    let s = HazelFloat.clamp(s, ~lo=0., ~hi=1.);
+    let v = HazelFloat.clamp(v, ~lo=0., ~hi=1.);
     let sector = h /. 60.;
     let i = int_of_float(Float.round_down(sector));
     let f = sector -. Float.round_down(sector);
@@ -620,7 +929,7 @@ module Color = {
       | 4 => (t, p, v)
       | _ => (v, p, q)
       };
-    let byte = x => int_of_float(Stdlib.Float.round(x *. 255.));
+    let byte = x => int_of_float(HazelFloat.round(x *. 255.));
     (byte(r), byte(g), byte(b));
   };
 
@@ -638,8 +947,8 @@ module Color = {
       float_of_int(g) /. 255.,
       float_of_int(b) /. 255.,
     );
-    let mx = Stdlib.Float.max(rf, Stdlib.Float.max(gf, bf));
-    let mn = Stdlib.Float.min(rf, Stdlib.Float.min(gf, bf));
+    let mx = HazelFloat.max(rf, HazelFloat.max(gf, bf));
+    let mn = HazelFloat.min(rf, HazelFloat.min(gf, bf));
     let d = mx -. mn;
     let h =
       if (Float.equal(d, 0.)) {
@@ -670,8 +979,8 @@ module Color = {
     let s = String.strip(String.lowercase(s));
     let hex_digit = c =>
       switch (c) {
-      | '0' .. '9' => Some(Stdlib.Char.code(c) - 48)
-      | 'a' .. 'f' => Some(Stdlib.Char.code(c) - 87)
+      | '0' .. '9' => Some(Char.to_int(c) - 48)
+      | 'a' .. 'f' => Some(Char.to_int(c) - 87)
       | _ => None
       };
     /* The length check has to gate the indexing, not sit beside it in a
@@ -725,6 +1034,796 @@ module Color = {
 };
 
 // List of type aliases to add to the context
+// Some are sum types (with constructors), others are product types (no constructors)
+
+/* ===== Opt-in HTML modules (prototype) =====
+   Html, Attr, Cmd and Sub are builtin MODULE VALUES rather than ~120 global
+   constructor names and seven global type aliases. A program writes
+   `Html.div([Attr.style(...)], [Html.text("hi")])`, annotates with `Html.T`,
+   `Attr.T`, `Cmd.T`, `Sub.T`, `Html.App`, `Attr.KeyEvent`, and no user name
+   can collide with the substrate (a module called `App` used to lose its
+   type members to the builtin alias `App`). Each value member is the
+   constructor itself, as a function; the constructor NAMES are unchanged, so
+   the renderer and the MVU runtime need no change. */
+module HtmlModules = {
+  let path = (m: string, t: string): Typ.t =>
+    Typ.fresh(
+      ProdProjection(
+        Typ.fresh(Var(TyVar.of_written(m))),
+        Typ.fresh(Label(t)),
+      ),
+    );
+
+  /* Where the old global aliases now live. */
+  let homes = [
+    ("HTML", ("Html", "T")),
+    ("Attr", ("Attr", "T")),
+    ("Cmd", ("Cmd", "T")),
+    ("Sub", ("Sub", "T")),
+    ("App", ("Html", "App")),
+    ("KeyEvent", ("Attr", "KeyEvent")),
+    ("MouseEvent", ("Attr", "MouseEvent")),
+  ];
+
+  /* Free references to the old global aliases become paths into the
+     modules; a reference to the module's own alias becomes its member T.
+     Rec-bound occurrences (HTML inside Rec(HTML, ...)) are left alone by
+     Typ.subst. */
+  let qualify = (~self: string, ty: Typ.t): Typ.t =>
+    List.fold_left(
+      homes,
+      ~init=ty,
+      ~f=(ty, (alias, (m, t))) => {
+        let target =
+          String.equal(alias, self)
+            ? Typ.fresh(Var(TyVar.of_written("T"))) : path(m, t);
+        Typ.subst(target, Fresh.TPat.var(alias), ty);
+      },
+    );
+
+  /* CmdNone -> none, OnClickAt -> on_click_at, H1 -> h1, Type -> type_ */
+  let member_name = (ctr: string): string =>
+    switch (ctr) {
+    | "CmdNone"
+    | "SubNone" => "none"
+    | "CmdBatch"
+    | "SubBatch" => "batch"
+    | "Type" => "type_"
+    | _ =>
+      let b = Buffer.create(16);
+      String.iteri(
+        ctr,
+        ~f=(i, c) => {
+          if (i > 0
+              && Char.equal(Char.uppercase(c), c)
+              && !Char.equal(Char.lowercase(c), c)) {
+            Buffer.add_char(b, '_');
+          };
+          Buffer.add_char(b, Char.lowercase(c));
+        },
+      );
+      Buffer.contents(b);
+    };
+
+  let variants = (ty: Typ.t): list((string, option(Typ.t))) => {
+    let of_sum = sm =>
+      List.filter_map(
+        sm,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, t) => Some((c, t))
+          | _ => None,
+      );
+    switch (Typ.term_of(ty)) {
+    | Sum(sm) => of_sum(sm)
+    | Rec(_, body) =>
+      switch (Typ.term_of(body)) {
+      | Sum(sm) => of_sum(sm)
+      | _ => []
+      }
+    | _ => []
+    };
+  };
+
+  /* A module named [name] whose type members are [types]; the member T is
+     the sum whose constructors become the value members. [self] is the old
+     global alias this module replaces. */
+  let mk =
+      (~name: string, ~self: string, ~types: list((string, Typ.t)))
+      : BuiltinsUtil.const => {
+    let ctors = List.Assoc.find_exn(types, ~equal=String.equal, "T");
+    let q = qualify(~self);
+    let self_t = Typ.fresh(Var(TyVar.of_written("T")));
+    let members =
+      variants(ctors)
+      |> List.map(~f=((ctr, arg)) => {
+           let member_ty =
+             switch (arg) {
+             | None => self_t
+             | Some(a) => arrow(q(a), self_t)
+             };
+           /* The annotation names the type by its path, `Html.T`, the way
+              the global alias used to stay `Var("HTML")`: compact, resolved
+              lazily by Ascriptions through the builtin context. */
+           let ctor_ty =
+             switch (arg) {
+             | None => path(name, "T")
+             | Some(a) => arrow(q(a), path(name, "T"))
+             };
+           (
+             member_name(ctr),
+             member_ty,
+             Exp.fresh(Constructor(ctr, Some(Some(ctor_ty)))),
+           );
+         });
+    let sig_items =
+      List.map(types, ~f=((n, ty)) =>
+        Sig.item_of_member(Sig.TypeManifest(n, q(ty)))
+      )
+      @ List.map(members, ~f=((n, ty, _)) =>
+          Sig.item_of_member(Sig.Val(n, ty))
+        );
+    let mod_items =
+      List.map(members, ~f=((n, _, v)) => Mod.fresh(ModVal(n, v)));
+    {
+      name,
+      typ: Sig(Open(sig_items)),
+      imp: Exp.fresh(Module(mod_items)),
+    };
+  };
+};
+
+let module_builtins: list(BuiltinsUtil.const) = [
+  HtmlModules.mk(
+    ~name="Html",
+    ~self="HTML",
+    ~types=[("T", HTML.t), ("App", App.t)],
+  ),
+  HtmlModules.mk(
+    ~name="Attr",
+    ~self="Attr",
+    ~types=[
+      ("T", HTML.attr),
+      ("KeyEvent", Event.key),
+      ("MouseEvent", Event.mouse),
+    ],
+  ),
+  HtmlModules.mk(~name="Cmd", ~self="Cmd", ~types=[("T", Cmd.t)]),
+  HtmlModules.mk(~name="Sub", ~self="Sub", ~types=[("T", Sub.t)]),
+];
+
+/* The term a builtin module member denotes (a constructor), so statics
+   can elaborate `Html.div` to `Div` directly: the runtime then never holds
+   or substitutes the module value itself, and results print as before. */
+let builtin_module_member = (m: string, x: string): option(Exp.t) =>
+  /* (the local module Option above shadows Stdlib.Option) */
+  switch (
+    List.find(module_builtins, ~f=(c: BuiltinsUtil.const) =>
+      String.equal(c.name, m)
+    )
+  ) {
+  | Some({ imp, _ }) =>
+    switch (Exp.term_of(imp)) {
+    | Module(items) =>
+      List.fold_left(items, ~init=None, ~f=(acc, item: Mod.t) =>
+        switch (item.term) {
+        | ModVal(y, v) when String.equal(y, x) => Some(v)
+        | _ => acc
+        }
+      )
+    | _ => None
+    }
+  | None => None
+  };
+
+/* THE LIVELIT TYPE. The signature every user-defined livelit definition is
+   checked against, at the definition site (UserLivelit.detect). Writing it
+   once, here, is what lets the check be a signature check rather than four
+   hand-rolled member comparisons.
+
+   Model, Action and Expansion are ABSTRACT: each livelit chooses them, and
+   the signature only says that the four members agree about them. The check
+   realizes each abstract member by the definition's own manifest type
+   (Typ.sig_sub), so `expand` is checked at that sum with that
+   livelit's actual types -- which is the obligation the paper discharges
+   per use, moved to the definition.
+
+   Nothing SEALS a livelit with this signature: sealing would hide
+   Expansion, and a use of ^name must keep synthesizing it concretely for
+   clients to reason about. `shape` and helper members are deliberately
+   absent -- they are optional, and extra members are allowed by width
+   subtyping. */
+/* ---- Figure 3's two command monads --------------------------------- */
+
+/* Hazel's type language has Poly and Rec but NO application: `typ_term`
+   carries no Ap. That is why Option above is monomorphic with a hole
+   rather than Option(a), and it is why the paper's UpdateCmd(t) and
+   ViewCmd(t) are BUILT here rather than spelled -- the same way
+   livelit_expand_typ builds expand's type out of Model and Expansion.
+
+   A livelit definition never writes these types. Analysis against the
+   realized signature supplies them, which is the route that already lets
+   Functional and Macro resolve without a `type Expand` member. */
+
+/* A type, as a value. Enough to NAME the type a splice holds, which is
+   all new_splice asks of it.
+
+   Deliberately NOT the quotation of Sec. 3.2.5. Naming Int is a choice
+   from a closed set; quoting an expression is not, and the two want
+   different machinery. Keeping them apart is what lets a splice be
+   created before Exp is inhabited. */
+let typ_typ: Typ.t =
+  sum_type([
+    ("IntT", None),
+    ("FloatT", None),
+    ("BoolT", None),
+    ("StringT", None),
+    /* No declared type: the splice is typed by its code. For a splice
+       whose type is not a base type -- a sum, or a livelit's type
+       parameter -- which this closed list cannot name. */
+    ("AnyT", None),
+  ]);
+
+/* A splice editor's size (Sec. 3.2.3). The paper's Dim "currently
+   supports only a fixed character width, with overflow causing
+   scrolling", so a character count is the whole of it -- and the
+   constructor is FixedWidth, the name Figure 3 uses at line 38. */
+let dim_typ: Typ.t = sum_type([("FixedWidth", Some(int()))]);
+
+/* What eval_splice answers with. Sec. 3.2.3 leaves it to each provider
+   whether indeterminate results are supported -- "this behavior is
+   highly domain-specific" -- so both arms are visible and a view decides
+   what to do with Indet. */
+let result_typ: Typ.t =
+  sum_type([("Val", Some(unknown(Internal))), ("Indet", None)]);
+
+/* The two monads, as command trees.
+
+   Each is a Rec whose arms are Pure and one per command, and every
+   command carries a CONTINUATION from its own answer. That is what makes
+   sequencing expressible without do-notation, which Hazel does not have:
+   `bind` builds a tree and the system interprets it, rather than the
+   livelit running anything itself.
+
+   Sec. 3.2.4 is explicit that the difference between them is the point:
+   "The UpdateCmd monad does not itself have the ability to request
+   evaluation (eval_splice), because the model should not depend directly
+   on which closure the user has selected." Two capability sets, not one
+   monad used twice -- so eval_splice, editor and result_view appear in
+   ViewCmd only, and new_splice and set_splice in UpdateCmd only.
+
+   Not built on the Cmd type above, though the two look alike. Cmd is
+   fire-and-forget -- CmdNone, CmdBatch of a list, no Pure and no
+   continuation -- so it can neither return a value nor let one command's
+   answer decide the next. Both are exactly what these need: new_splice
+   hands back a ref that the rest of the sequence uses. Cmd's shape is
+   still the precedent for how a recursive effect type is declared here,
+   which is why these are built the same way. */
+
+/* Every arm but Pure is the same in every UpdateCmd(t), so it is built
+   ONCE and shared: meeting two command types then meets those arms by
+   identity (Typ.meet's first check) instead of walking them. For ViewCmd
+   that is most of the cost of checking a view; see view_cmd_arms. */
+let update_cmd_arms: list((string, option(Typ.t))) = {
+  let self = var("$UpdateCmd");
+  [
+    /* A bind is a node, not a step: `do p <- c in body` IS a command
+       tree rather than something that reduces to one, so the evaluator
+       leaves it alone and the interpreter walks it. The paper is clear
+       that these commands are the system's to run.
+
+       The bound command's payload type cannot be written here. It is
+       existential -- `c` is a command of SOME a, and the continuation
+       consumes that same a -- and the type language has neither
+       existentials nor application. Unknown is the honest spelling.
+       The precision is not lost, only moved: the Bind FORM's typing
+       rule checks c against M(a) and the pattern against a. */
+    (
+      "Bind",
+      Some(prod([unknown(Internal), arrow(unknown(Internal), self)])),
+    ),
+    /* new_splice : (Typ, Maybe(Exp)) -> UpdateCmd(SpliceRef) */
+    (
+      "NewSplice",
+      Some(
+        prod([
+          prod([var("Typ"), var("Option")]),
+          arrow(var("SpliceRef"), self),
+        ]),
+      ),
+    ),
+    /* set_splice : (SpliceRef, Exp) -> UpdateCmd(()) */
+    (
+      "SetSplice",
+      Some(
+        prod([
+          prod([var("SpliceRef"), var("Exp")]),
+          arrow(prod([]), self),
+        ]),
+      ),
+    ),
+    /* (Matthew and Cyrus, 2026-12-16) foreign data: a value the editor
+       keeps beside the program, named by a ForeignRef.
+       foreign_new : a -> UpdateCmd(ForeignRef) allocates the ref's id and
+       stores the value; foreign_set : (ForeignRef, a) -> UpdateCmd(())
+       replaces it; foreign_get : ForeignRef -> UpdateCmd(a) reads it. The
+       value's type cannot be written here, as Bind's cannot. */
+    (
+      "NewForeign",
+      Some(prod([unknown(Internal), arrow(var("ForeignRef"), self)])),
+    ),
+    (
+      "SetForeign",
+      Some(
+        prod([
+          prod([var("ForeignRef"), unknown(Internal)]),
+          arrow(prod([]), self),
+        ]),
+      ),
+    ),
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
+    ),
+  ];
+};
+
+let update_cmd = (t: Typ.t): Typ.t =>
+  rec_(
+    Fresh.TPat.var("$UpdateCmd"),
+    sum_type([("Pure", Some(t)), ...update_cmd_arms]),
+  );
+
+/* Shared for the same reason as update_cmd_arms, and here it matters:
+   Editor's arm carries Html.T, a sum of 100+ recursive variants once
+   normalized, and each check against a ViewCmd type used to meet two
+   fresh copies of all four arms. Measured on Color (Figure 3), meets of
+   ViewCmd types were 2.3 s of its 2.1-4 s of statics. */
+let view_cmd_arms: list((string, option(Typ.t))) = {
+  let self = var("$ViewCmd");
+  [
+    /* A bind is a node, not a step: `do p <- c in body` IS a command
+       tree rather than something that reduces to one, so the evaluator
+       leaves it alone and the interpreter walks it. The paper is clear
+       that these commands are the system's to run.
+
+       The bound command's payload type cannot be written here. It is
+       existential -- `c` is a command of SOME a, and the continuation
+       consumes that same a -- and the type language has neither
+       existentials nor application. Unknown is the honest spelling.
+       The precision is not lost, only moved: the Bind FORM's typing
+       rule checks c against M(a) and the pattern against a. */
+    (
+      "Bind",
+      Some(prod([unknown(Internal), arrow(unknown(Internal), self)])),
+    ),
+    /* eval_splice : SpliceRef -> ViewCmd(Maybe(Result)) */
+    (
+      "EvalSplice",
+      Some(prod([var("SpliceRef"), arrow(var("Option"), self)])),
+    ),
+    /* foreign_get : ForeignRef -> ViewCmd(a), as in UpdateCmd */
+    (
+      "GetForeign",
+      Some(prod([var("ForeignRef"), arrow(unknown(Internal), self)])),
+    ),
+    /* editor : (SpliceRef, Dim) -> ViewCmd(Html(a)) */
+    (
+      "Editor",
+      Some(
+        prod([
+          prod([var("SpliceRef"), var("Dim")]),
+          arrow(HtmlModules.path("Html", "T"), self),
+        ]),
+      ),
+    ),
+    /* result_view : (SpliceRef, Dim) -> ViewCmd(Maybe(Html(a))) */
+    (
+      "ResultView",
+      Some(
+        prod([
+          prod([var("SpliceRef"), var("Dim")]),
+          arrow(var("Option"), self),
+        ]),
+      ),
+    ),
+  ];
+};
+
+let view_cmd = (t: Typ.t): Typ.t =>
+  rec_(
+    Fresh.TPat.var("$ViewCmd"),
+    sum_type([("Pure", Some(t)), ...view_cmd_arms]),
+  );
+
+/* Which of the two monads a type is, and what it is a command OF.
+
+   The knowledge of the encoding lives here, next to the builders, so a
+   reader never has to reconstruct it from a pattern match elsewhere. The
+   tag is the Rec's binder name, which is why the builders chose names no
+   user can write: `$UpdateCmd` is not a type variable anyone can bind.
+
+   The payload is read off the Pure arm, because Pure is the arm that
+   holds the monad's own answer -- update_cmd(t) puts t there and nowhere
+   else. */
+type cmd_monad =
+  | UpdateMonad
+  | ViewMonad;
+
+let show_cmd_monad = (m: cmd_monad): string =>
+  switch (m) {
+  | UpdateMonad => "UpdateCmd"
+  | ViewMonad => "ViewCmd"
+  };
+
+let monad_of_typ = (ty: Typ.t): option((cmd_monad, Typ.t)) =>
+  switch (Typ.term_of(ty)) {
+  | Rec(tp, body) =>
+    let named =
+      switch (TPat.tyvar_of_utpat(tp)) {
+      | Some(v) =>
+        switch (TyVar.as_written(v)) {
+        | Some("$UpdateCmd") => Some(UpdateMonad)
+        | Some("$ViewCmd") => Some(ViewMonad)
+        | _ => None
+        }
+      | None => None
+      };
+    switch (named, Typ.term_of(body)) {
+    | (Some(which), Sum(variants)) =>
+      variants
+      |> List.find_map(~f=(v: ConstructorMap.variant(Typ.t)) =>
+           switch (v) {
+           | Variant("Pure", _, Some(payload)) => Some((which, payload))
+           | Variant(_, _, _)
+           | BadEntry(_) => None
+           }
+         )
+    | (_, _) => None
+    };
+  | _ => None
+  };
+
+/* The members every livelit has. */
+let livelit_common = (model, action) => [
+  Sig.item_of_member(Sig.TypeAbstract("Model")),
+  Sig.item_of_member(Sig.TypeAbstract("Action")),
+  Sig.item_of_member(Sig.TypeAbstract("Expansion")),
+  /* init : UpdateCmd(Model), the paper's (Sec. 3.2.1, Fig. 3 l.8-13): a
+     command, so it can make the first splices with new_splice. It is
+     performed when a use is created (Triggers.expand_livelit), and the
+     model it answers, with its splices, becomes the use's text. */
+  Sig.item_of_member(Sig.Val("init", update_cmd(model))),
+  /* Figure 3, curried as the paper curries it:
+       update : Model -> Action -> UpdateCmd(Model)
+       view   : Model -> ViewCmd(Html(Action))
+     Both were plain functions returning plain values. They are commands
+     now because that is the only way a splice can be written or read:
+     set_splice lives in UpdateCmd and eval_splice in ViewCmd, and neither
+     is reachable from a function that merely returns. */
+  Sig.item_of_member(
+    Sig.Val("update", arrow(model, arrow(action, update_cmd(model)))),
+  ),
+  Sig.item_of_member(
+    Sig.Val("view", arrow(model, view_cmd(HtmlModules.path("Html", "T")))),
+  ),
+];
+
+/* ONE signature, and `expand` is a SUM. A livelit's use denotes either a
+   VALUE, which `Functional` computes, or a PROGRAM, which `Macro` writes
+   while handing back the splices it refers to (Figure 3 of the livelits
+   paper, Omar et al., PLDI 2021).
+
+   This replaces an earlier design with two signatures, LivelitFun and
+   LivelitMac, carrying members `expand_fun` and `expand_mac`. The reason
+   given for splitting them was that a signature can only say a member is
+   REQUIRED -- optional members are expressed by leaving them out, since
+   extra members are allowed by width subtyping -- so "exactly one of
+   expand_fun / expand_mac" could not be said inside a single signature.
+
+   A sum says exactly that, and says it in the member's own type rather
+   than in the module system: `expand` is required, and its value commits
+   to one arm. Which kind a livelit is stops being a question about which
+   signature it answers to and becomes a question about how it inhabits
+   one type, which is the question it always was.
+
+   The Macro arm's expansion is a FUNCTION of its splices, and that shape
+   does two jobs at once: a splice passed as an argument is evaluated
+   outside the expansion, so a binder inside cannot capture it, AND the
+   expansion can be checked once against the splices' declared types
+   without knowing their contents. Capture avoidance and compositional
+   typing are the same decision.
+
+   The Macro arm is not yet usable: `Exp` below is an uninhabited
+   placeholder, so a Macro expansion can be written but never returns a
+   value. That is the honest state of it -- there is no quoted-code type,
+   no quotation syntax, and no splice_new. The arm is here so the target
+   is legible and so the two kinds have names.
+
+   Full words until someone picks something shorter. */
+/* Built here rather than inline, because the use site needs the SAME sum
+   with the livelit's concrete Model and Expansion substituted in
+   (UserLivelit.member_ty). Two copies would drift. */
+let livelit_expand_typ = (~model: Typ.t, ~expansion: Typ.t): Typ.t =>
+  sum_type([
+    ("Functional", Some(arrow(model, expansion))),
+    (
+      "Macro",
+      Some(arrow(model, prod([var("Exp"), list(var("SpliceRef"))]))),
+    ),
+  ]);
+
+/* The constructors have to be IN SCOPE at the definition site, or
+   `let expand = Functional(...)` fails with "Constructor is not defined"
+   -- measured, and while it was unresolved it silently disabled BOTH the
+   definition-site and the use-site expansion checks, which is the §3.2.5
+   obligation this whole file exists to discharge.
+
+   A livelit therefore declares the sum itself, as a `type Expand` member.
+   That is one repeated line per definition, and it is the price of
+   keeping the check: a GLOBAL alias would cost the author nothing and
+   put the constructors in scope the way `Ord` puts `Lt` there, but its
+   arms would have to be unknown -- Model and Expansion are per-livelit
+   while the alias is global -- so `Functional(f)` would synthesize at the
+   alias's type, f's real type would be widened away, and sig_sub would
+   have nothing left to compare. Measured: a livelit declaring
+   `Expansion = String` whose Functional returns Int then reports no
+   errors at all.
+
+   The durable fix is probably to make the definition-site member check
+   ANALYTIC -- analyze `expand` against the realized signature type rather
+   than synthesize and compare afterwards, which is what the declared and
+   annotated forms do implicitly and why they still catch the mismatch.
+   Open question for Cyrus, since the sum was his suggestion. */
+
+let livelit: Typ.t = {
+  let model = var("Model");
+  let action = var("Action");
+  let expansion = var("Expansion");
+  sig_(
+    livelit_common(model, action)
+    @ [
+      Sig.item_of_member(
+        Sig.Val("expand", livelit_expand_typ(~model, ~expansion)),
+      ),
+    ],
+  );
+};
+
+/* `Exp` is code as a value. Its first constructors LIFT a value computed
+   by the livelit into code: IntLit is the one Figure 3 writes (l.49-52:
+   set_splice(model.r, IntLit(c.r))), and FloatLit, StringLit and BoolLit
+   do the same for Hazel's other base types. A quotation cannot do this --
+   `quote c.r end` quotes the expression c.r, not its value -- so lifting
+   grows with Hazel's base types, one constructor each. Quoted code, `quote
+   e end`, is the rest of Exp, and needs no constructor per form. */
+let exp_typ: Typ.t =
+  rec_(
+    Fresh.TPat.var("Exp"),
+    sum_type([
+      ("IntLit", Some(int())),
+      ("FloatLit", Some(float())),
+      ("StringLit", Some(string())),
+      ("BoolLit", Some(bool())),
+      /* Code built from author-supplied names, for what a fixed quotation
+         cannot write: a function over as many splices as a model has
+         (Sec. 3.2.5's dataframe). Ident("x") is the variable x;
+         Lambda(("x", e)) is fun x -> e. Hygiene is the author's: a name
+         chosen twice is captured like any shadowing binder. */
+      ("Ident", Some(string())),
+      ("Lambda", Some(prod([string(), var("Exp")]))),
+      /* A binder the SYSTEM names: Abs(fun x -> c) is fun v -> c[x := v]
+         for a v no program can write, chosen when the code is decoded. So
+         no binder the author generates can capture another fragment's
+         variable -- hygiene by construction, where Lambda leaves the
+         names to the author. */
+      ("Abs", Some(arrow(var("Exp"), var("Exp")))),
+    ]),
+  );
+
+/* The code an Exp value denotes: a quotation's body, or the expression a
+   constructor spells. None for anything else.
+
+   `apply` runs an Abs's function on a fresh variable. It needs the
+   evaluator, which this library cannot call (the evaluator depends on the
+   builtins), so the caller passes it: the livelit mechanism does, when it
+   decodes a Macro use (UserLivelit). Without it an Abs does not decode, and
+   %fill_quote keeps such a value, unresolved, as an antiquote in the body
+   (`unquote <value> end`), for that final decoding to resolve. `fresh`
+   names the variables, distinct within one decoding. */
+let rec code_of_exp_value =
+        (
+          ~apply: option((DHExp.t, DHExp.t) => option(DHExp.t))=?,
+          ~fresh: ref(int)=ref(0),
+          d: DHExp.t,
+        )
+        : option(Exp.t) => {
+  let decode = code_of_exp_value(~apply?, ~fresh);
+  let rec strip = (d: DHExp.t): DHExp.t =>
+    switch (d.term) {
+    | Asc(inner, _)
+    | Parens(inner) => strip(inner)
+    | Closure(_, inner) =>
+      /* a closure around a CONSTRUCTOR value is a wrapper; around a
+         function it is the function, which Abs needs whole */
+      switch (strip(inner).term) {
+      | Fun(_) => d
+      | _ => strip(inner)
+      }
+    | _ => d
+    };
+  let d = strip(d);
+  switch (d.term) {
+  | Quote(body) =>
+    /* A body may hold antiquotes %fill_quote could not decode (they
+       contain an Abs); decode them now, if we can. */
+    let failed = ref(false);
+    let body =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            | Quote(_) => e
+            | Unquote(v) =>
+              switch (decode(v)) {
+              | Some(code) => code
+              | None =>
+                failed := true;
+                e;
+              }
+            | _ => continue(e)
+            },
+        body,
+      );
+    switch (failed^, apply) {
+    | (true, Some(_)) => None
+    | _ => Some(body)
+    };
+  | Ap(Forward, fn, arg) =>
+    switch (strip(fn).term, strip(arg).term) {
+    | (Constructor("IntLit", _), Atom(Int(_)) as n)
+    | (Constructor("FloatLit", _), Atom(Float(_)) as n)
+    | (Constructor("StringLit", _), Atom(String(_)) as n)
+    | (Constructor("BoolLit", _), Atom(Bool(_)) as n) =>
+      Some(n |> Exp.fresh)
+    | (Constructor("Ident", _), Atom(String(x))) =>
+      Some(Var(x) |> Exp.fresh)
+    | (Constructor("Lambda", _), Tuple([x, body])) =>
+      switch (strip(x).term, decode(body)) {
+      | (Atom(String(x)), Some(body)) =>
+        Some(
+          Fun((Var(x): Pat.term) |> Pat.fresh, body, None, None) |> Exp.fresh,
+        )
+      | _ => None
+      }
+    | (Constructor("Abs", _), _) =>
+      switch (apply) {
+      | None => None
+      | Some(apply) =>
+        let v = "%v" ++ string_of_int(fresh^);
+        incr(fresh);
+        let var_value =
+          IdTagged.FreshGrammar.(
+            Exp.ap(Forward, Exp.constructor("Ident", None), Exp.string(v))
+          );
+        switch (apply(strip(arg), var_value)) {
+        | Some(body) =>
+          switch (decode(body)) {
+          | Some(body) =>
+            Some(
+              Fun((Var(v): Pat.term) |> Pat.fresh, body, None, None)
+              |> Exp.fresh,
+            )
+          | None => None
+          }
+        | None => None
+        };
+      }
+    | _ => None
+    }
+  | _ => None
+  };
+};
+
+/* The placeholder an antiquote leaves in its quotation's body, the i-th
+   in document order. `%` is not lexable, so no program can write one. */
+let unquote_placeholder = (i: int): string =>
+  "%unquote_" ++ string_of_int(i);
+
+/* %fill_quote((quote <body with placeholders> end, [e_0, ..., e_n])): the
+   quotation with each placeholder replaced by the code its Exp denotes.
+   What a quotation containing antiquotes elaborates to (Statics). */
+let fill_quote_name = "%fill_quote";
+
+let fill_quote: BuiltinsUtil.fn = {
+  let rec strip = (d: DHExp.t): DHExp.t =>
+    switch (d.term) {
+    | Asc(inner, _)
+    | Parens(inner) => strip(inner)
+    | _ => d
+    };
+  {
+    name: fill_quote_name,
+    arg:
+      Prod([
+        Unknown(Internal) |> Typ.temp,
+        List(unknown(Internal)) |> Typ.temp,
+      ]),
+    ret: Unknown(Internal),
+    imp: d =>
+      switch (strip(d).term) {
+      | Tuple([q, fills]) =>
+        switch (strip(q).term, strip(fills).term) {
+        | (Quote(body), ListLit(fills)) =>
+          /* A value that does not decode here (it holds an Abs, whose
+             function only the livelit mechanism can run) stays in the body
+             as an antiquote of the value itself, for the final decoding. */
+          let codes =
+            List.map(fills, ~f=v =>
+              switch (code_of_exp_value(v)) {
+              | Some(code) => code
+              | None => IdTagged.FreshGrammar.Exp.unquote(v)
+              }
+            );
+
+          let body =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) =>
+                  switch (e.term) {
+                  | Var(x) =>
+                    switch (
+                      List.find(
+                        List.mapi(codes, ~f=(i, c) => (i, c)), ~f=((i, _)) =>
+                        String.equal(unquote_placeholder(i), x)
+                      )
+                    ) {
+                    | Some((_, code)) => code
+                    | None => e
+                    }
+                  | _ => continue(e)
+                  },
+              body,
+            );
+          Some(Quote(body) |> Exp.fresh);
+        | _ => None
+        }
+      | _ => None
+      },
+    custom_statics: None,
+  };
+};
+
+/* A SpliceRef is a handle to a hole holding the client's own code. It
+   carries the splice's id, which is what the projector resolves when a
+   view says `editor(r, ...)` or `Html.splice(r)`, and the VALUE that
+   code had in this run of the program, which is what eval_splice reads.
+
+   The value rides in the ref because the use's model argument is
+   evaluated in the use's own scope, once per run: the paper's "the
+   closure the user has selected" (Sec. 3.2.3) is then simply the run a
+   view sample came from, and a view and the refs it reads always come
+   from the same run. A ref from new_splice carries a hole.
+
+   The constructor is visible, so a client can in principle forge one,
+   or take the value out of one in update, which Sec. 3.2.4 is designed
+   to prevent. A forged or stale id renders as an error rather than
+   anything dangerous. Making the type genuinely abstract wants an
+   unwritable constructor or a sealed module -- worth doing, not worth
+   blocking on. */
+let splice_ref_typ: Typ.t =
+  sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
+
+/* A ForeignRef names a value the editor keeps beside the program: its id,
+   allocated by foreign_new, and the value as the text last recorded it (a
+   snapshot), as a SpliceRef carries its splice's value. */
+let foreign_ref_typ: Typ.t =
+  sum_type([("ForeignRef", Some(prod([string(), unknown(Internal)])))]);
+
+/* the ForeignRef constructor's own type, for a pattern on it */
+let foreign_ref_ctor_typ: Typ.t =
+  arrow(prod([string(), unknown(Internal)]), foreign_ref_typ);
+
 let type_aliases: list((string, Typ.t)) = [
   ("Ord", Ord.t),
   ("Option", Option.t),
@@ -734,6 +1833,14 @@ let type_aliases: list((string, Typ.t)) = [
   ("Shortcut", Shortcut.typ),
   ("ColorValue", Color.typ),
   ("$Meta", meta_type),
+  ("LivelitShape", LivelitShape.t),
+  ("Exp", exp_typ),
+  ("Typ", typ_typ),
+  ("Dim", dim_typ),
+  ("Result", result_typ),
+  ("SpliceRef", splice_ref_typ),
+  ("ForeignRef", foreign_ref_typ),
+  ("Livelit", livelit),
 ];
 
 let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
@@ -747,29 +1854,392 @@ let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
 let types: list(Ctx.entry) =
   List.map(~f=((name, typ)) => create_type_alias(name, typ), type_aliases);
 
-// Add constructors for type aliases to the context
+// Add constructors for sum type aliases to the context
+// Product types (like KeyEvent, MouseEvent) have no constructors
 let constructors: Ctx.t = {
   List.fold_left(
     ~f=
       (ctx, (name, typ)) => {
-        let cons_map =
-          switch (Typ.term_of(typ)) {
-          | Sum(cons_map) => cons_map
-          | Rec(_, tbody) =>
-            switch (Typ.term_of(tbody)) {
-            | Sum(cons_map) => cons_map
-            | _ => failwith("Type alias must be a sum type")
-            }
-          | _ => failwith("Type alias must be a sum type")
-          };
-        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
+        /* Product aliases (Dim, LivelitShape, ...) have no constructors. */
+        switch (Typ.term_of(typ)) {
+        | Sum(cons_map) =>
+          Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+        | Rec(_, tbody) =>
+          switch (Typ.term_of(tbody)) {
+          | Sum(cons_map) =>
+            Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map)
+          | _ => ctx
+          }
+        | _ => ctx
+        }
       },
     ~init=Ctx.empty,
     type_aliases,
   );
 };
 
-let builtins = Option.builtins;
+/* ---- bind and return, with real types ------------------------------ */
+
+/* These carry honest System-F types rather than the holes every other
+   builtin here uses for genericity:
+
+     return : forall a. a -> M(a)
+     bind   : forall a. forall b. (M(a), a -> M(b)) -> M(b)
+
+   Expressible because the application to `a` happens in OCaml, when the
+   type is built -- the object language never applies a type constructor,
+   which it cannot do.
+
+   There are FOUR of these and not two because Hazel's kinds are
+   `Singleton | Abstract` with no arrow: a type variable stands for a
+   type, never for a type constructor, so `forall M. a -> M(a)` cannot be
+   written and each monad needs its own pair. Nobody writes these names --
+   `do` elaborates to them and supplies the instantiations -- so the
+   duplication costs a reader nothing.
+
+   They are `const` builtins because `hazel_fn` forces `arrow(arg, ret)`
+   and a forall is not an arrow. */
+
+/* %splice_value((model, "<id>")): the value the ref named <id> carries
+   inside an evaluated model. A Macro livelit's use applies its quotation to
+   these, not to the splices' code again (UserLivelit / Statics' Macro
+   path): the model is evaluated once, in the client's scope, and each ref
+   in it already holds its splice's value from that run -- which is what
+   eval_splice reads too. `%` is not lexable, so no program can name or
+   shadow it. */
+/* %foreign_value((id, init)): what ForeignStore holds under id now, else
+   init (the value the ForeignRef carries in the text). foreign_query reads
+   a ref by it. */
+let foreign_value_name = "%foreign_value";
+let foreign_value: BuiltinsUtil.fn = {
+  name: foreign_value_name,
+  arg: Prod([Atom(String) |> Typ.temp, Unknown(Internal) |> Typ.temp]),
+  ret: Unknown(Internal),
+  imp: d =>
+    switch (ForeignStore.strip(d).term) {
+    | Tuple([id, init]) =>
+      switch (ForeignStore.strip(id).term) {
+      | Atom(String(id)) => Some(ForeignStore.get(id, ~init))
+      | _ => None
+      }
+    | _ => None
+    },
+  custom_statics: None,
+};
+
+let splice_value_name = "%splice_value";
+
+let splice_value: BuiltinsUtil.fn = {
+  let rec strip = (d: DHExp.t): DHExp.t =>
+    switch (d.term) {
+    | Asc(inner, _)
+    | Parens(inner) => strip(inner)
+    | _ => d
+    };
+  let ref_payload = (d: DHExp.t): option((string, DHExp.t)) =>
+    switch (strip(d).term) {
+    | Ap(Forward, fn, body) =>
+      switch (strip(fn).term, strip(body).term) {
+      | (Constructor("SpliceRef", _), Tuple([id, v])) =>
+        switch (strip(id).term) {
+        | Atom(String(s)) => Some((s, v))
+        | _ => None
+        }
+      | _ => None
+      }
+    | _ => None
+    };
+  let find = (id: string, model: DHExp.t): option(DHExp.t) => {
+    let found = ref(None);
+    let _ =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (found^, ref_payload(e)) {
+            | (None, Some((x, v))) when String.equal(x, id) =>
+              found := Some(v);
+              e;
+            | _ => continue(e)
+            },
+        model,
+      );
+    found^;
+  };
+  {
+    name: splice_value_name,
+    arg: Prod([Unknown(Internal) |> Typ.temp, Atom(String) |> Typ.temp]),
+    ret: Unknown(Internal),
+    imp: d =>
+      switch (strip(d).term) {
+      | Tuple([model, id]) =>
+        switch (strip(id).term) {
+        | Atom(String(id)) => find(id, model)
+        | _ => None
+        }
+      | _ => None
+      },
+    custom_statics: None,
+  };
+};
+
+let monad_ops: list(const) = {
+  let a = () => var("a");
+  let b = () => var("b");
+  let tp = n => Fresh.TPat.var(n);
+  let ret_op = (~name: string, ~cmd: Typ.t => Typ.t): const => {
+    name,
+    typ: Typ.term_of(poly(tp("a"), arrow(a(), cmd(a())))),
+    imp:
+      Fresh.(
+        Exp.(
+          typ_fun(
+            tp("a"),
+            fn(
+              Pat.var("x"),
+              ap(
+                Forward,
+                constructor("Pure", Some(Some(cmd(a())))),
+                var("x"),
+              ),
+              None,
+              None,
+            ),
+            None,
+          )
+        )
+      ),
+  };
+  let bind_op = (~name: string, ~cmd: Typ.t => Typ.t): const => {
+    name,
+    typ:
+      Typ.term_of(
+        poly(
+          tp("a"),
+          poly(
+            tp("b"),
+            arrow(prod([cmd(a()), arrow(a(), cmd(b()))]), cmd(b())),
+          ),
+        ),
+      ),
+    imp:
+      Fresh.(
+        Exp.(
+          typ_fun(
+            tp("a"),
+            typ_fun(
+              tp("b"),
+              fn(
+                Pat.var("ck"),
+                ap(
+                  Forward,
+                  constructor("Bind", Some(Some(cmd(b())))),
+                  var("ck"),
+                ),
+                None,
+                None,
+              ),
+              None,
+            ),
+            None,
+          )
+        )
+      ),
+  };
+  [
+    ret_op(~name="update_return", ~cmd=update_cmd),
+    bind_op(~name="update_bind", ~cmd=update_cmd),
+    ret_op(~name="view_return", ~cmd=view_cmd),
+    bind_op(~name="view_bind", ~cmd=view_cmd),
+  ];
+};
+
+/* ---- Figure 3's splice commands ------------------------------------ */
+
+/* Each is a ONE-NODE tree: the constructor holding its arguments and a
+   continuation that stops immediately at Pure. Nothing here performs
+   anything -- `new_splice(t, e)` does not create a splice, it describes
+   creating one. The `do` form grafts a longer sequence on, and the
+   livelit machinery is what finally walks the tree and acts.
+
+   That indirection is the point rather than an artifact: creating a
+   splice changes the editor, and evaluation cannot change the editor. */
+/* Wrapped in a fix, as every list builtin is, though it never recurs:
+   the environment holds this term unevaluated, and a bare `fun` looked
+   up from there has no closure, so applying it is Indet. That left each
+   splice command a stuck application the runners could not read. */
+let cmd_ctor = (~ctor: string, ~cmd_ty: Typ.t): Exp.t =>
+  Fresh.(
+    Exp.(
+      fix_f(
+        Pat.var("self"),
+        fn(
+          Pat.var("args"),
+          ap(
+            Forward,
+            constructor(ctor, Some(Some(cmd_ty))),
+            tuple([
+              var("args"),
+              fn(
+                Pat.var("x"),
+                ap(
+                  Forward,
+                  constructor("Pure", Some(Some(cmd_ty))),
+                  var("x"),
+                ),
+                None,
+                None,
+              ),
+            ]),
+          ),
+          None,
+          Some(ctor),
+        ),
+        None,
+      )
+    )
+  );
+
+/* The paper spells these new_splice / set_splice / eval_splice (Sec.
+   3.2.1, 3.2.4, 3.2.3). Those names are kept: this is the interface the
+   paper describes, and a livelit author reading Figure 3 should find the
+   same words here. */
+let splice_builtins: list(hazel_fn) = [
+  {
+    /* new_splice : (Typ, Maybe(Exp)) -> UpdateCmd(SpliceRef) */
+    str: "fun args -> NewSplice((args, fun r -> Pure(r)))",
+    name: "new_splice",
+    arg: Prod([var("Typ"), var("Option")]),
+    ret: Typ.term_of(update_cmd(var("SpliceRef"))),
+    imp: cmd_ctor(~ctor="NewSplice", ~cmd_ty=update_cmd(var("SpliceRef"))),
+  },
+  {
+    /* set_splice : (SpliceRef, Exp) -> UpdateCmd(()) */
+    str: "fun args -> SetSplice((args, fun u -> Pure(u)))",
+    name: "set_splice",
+    arg: Prod([var("SpliceRef"), var("Exp")]),
+    ret: Typ.term_of(update_cmd(prod([]))),
+    imp: cmd_ctor(~ctor="SetSplice", ~cmd_ty=update_cmd(prod([]))),
+  },
+  {
+    /* eval_splice : SpliceRef -> ViewCmd(Maybe(Result)) */
+    str: "fun args -> EvalSplice((args, fun r -> Pure(r)))",
+    name: "eval_splice",
+    arg: Typ.term_of(var("SpliceRef")),
+    ret: Typ.term_of(view_cmd(var("Option"))),
+    imp: cmd_ctor(~ctor="EvalSplice", ~cmd_ty=view_cmd(var("Option"))),
+  },
+  {
+    /* editor : (SpliceRef, Dim) -> ViewCmd(Html(a)) */
+    str: "fun args -> Editor((args, fun h -> Pure(h)))",
+    name: "editor",
+    arg: Prod([var("SpliceRef"), var("Dim")]),
+    ret: Typ.term_of(view_cmd(HtmlModules.path("Html", "T"))),
+    imp:
+      cmd_ctor(
+        ~ctor="Editor",
+        ~cmd_ty=view_cmd(HtmlModules.path("Html", "T")),
+      ),
+  },
+  {
+    /* result_view : (SpliceRef, Dim) -> ViewCmd(Maybe(Html(a))) */
+    str: "fun args -> ResultView((args, fun h -> Pure(h)))",
+    name: "result_view",
+    arg: Prod([var("SpliceRef"), var("Dim")]),
+    ret: Typ.term_of(view_cmd(var("Option"))),
+    imp: cmd_ctor(~ctor="ResultView", ~cmd_ty=view_cmd(var("Option"))),
+  },
+  {
+    /* foreign_new : a -> UpdateCmd(ForeignRef) */
+    str: "fun args -> NewForeign((args, fun r -> Pure(r)))",
+    name: "foreign_new",
+    arg: Typ.term_of(unknown(Internal)),
+    ret: Typ.term_of(update_cmd(var("ForeignRef"))),
+    imp:
+      cmd_ctor(~ctor="NewForeign", ~cmd_ty=update_cmd(var("ForeignRef"))),
+  },
+  {
+    /* foreign_set : (ForeignRef, a) -> UpdateCmd(()) */
+    str: "fun args -> SetForeign((args, fun u -> Pure(u)))",
+    name: "foreign_set",
+    arg: Prod([var("ForeignRef"), unknown(Internal)]),
+    ret: Typ.term_of(update_cmd(prod([]))),
+    imp: cmd_ctor(~ctor="SetForeign", ~cmd_ty=update_cmd(prod([]))),
+  },
+  {
+    /* foreign_get : ForeignRef -> UpdateCmd(a), and ViewCmd(a): one name
+       for both, so its result type is left unknown here and each `do`
+       checks it against the command type it is in */
+    str: "fun args -> GetForeign((args, fun x -> Pure(x)))",
+    name: "foreign_get",
+    arg: Typ.term_of(var("ForeignRef")),
+    ret: Typ.term_of(unknown(Internal)),
+    imp:
+      cmd_ctor(~ctor="GetForeign", ~cmd_ty=update_cmd(unknown(Internal))),
+  },
+  {
+    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+       is a query, "a special form of foreign_get, with a projection given
+       somehow (a pure function?), and a request for how often it's
+       updated for that context")
+       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+       applied to what the ref names; the Float is how stale the answer
+       may be, in seconds. Here, in the interpreter, it is the projection
+       of the value ForeignStore holds under the ref's id (the value the
+       ref carries, until something is stored). hazel-jit compiles a call of it by
+       name ($R.query): the answer is kept for its period, each call site
+       its own. */
+    str: {|fix foreign_query -> fun (r, f, period) -> case r
+             | ForeignRef(id, v) => f(v)
+           end|},
+    name: "foreign_query",
+    arg:
+      Prod([
+        var("ForeignRef"),
+        arrow(unknown(Internal), unknown(Internal)),
+        float(),
+      ]),
+    ret: Unknown(Internal),
+    imp:
+      Fresh.(
+        Exp.(
+          fix_f(
+            Pat.var("foreign_query"),
+            fn(
+              Pat.tuple([Pat.var("r"), Pat.var("f"), Pat.var("period")]),
+              match(
+                var("r"),
+                [
+                  (
+                    Pat.ap(
+                      Pat.constructor(
+                        "ForeignRef",
+                        Some(Some(foreign_ref_ctor_typ)),
+                      ),
+                      Pat.tuple([Pat.var("id"), Pat.var("v")]),
+                    ),
+                    ap(
+                      Forward,
+                      var("f"),
+                      ap(
+                        Forward,
+                        builtin_fun(foreign_value_name),
+                        tuple([var("id"), var("v")]),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              None,
+              Some("foreign_query+"),
+            ),
+            None,
+          )
+        )
+      ),
+  },
+];
+
+let builtins = Option.builtins @ splice_builtins;
 let constructor_entries = constructors.entries @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the

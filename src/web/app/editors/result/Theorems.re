@@ -4,7 +4,7 @@ open Language;
 open Poly;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type theorem = {
     name: string,
     ctx: Calc.saved(Ctx.t),
@@ -14,7 +14,7 @@ module Model = {
     stepper_view: StepperView.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent_theorem = {stepper_view: StepperView.Model.persistent};
 
   let theorem_init = name => {
@@ -26,13 +26,13 @@ module Model = {
     stepper_view: StepperView.Model.init,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     thm_map: Id.Map.t(theorem),
     thms: Calc.saved(list(Id.t)),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {thm_map: Id.Map.t(persistent_theorem)};
 
   let init = {
@@ -42,26 +42,22 @@ module Model = {
 
   let persist = (model: t): persistent => {
     thm_map:
-      Id.Map.map(
-        (thm: theorem) =>
-          {stepper_view: StepperView.Model.persist(thm.stepper_view)},
-        model.thm_map,
+      Id.Map.map(model.thm_map, ~f=(thm: theorem) =>
+        { stepper_view: StepperView.Model.persist(thm.stepper_view) }
       ),
   };
 
   let unpersist = (p: persistent): t => {
     thm_map:
-      Id.Map.map(
-        (p_thm: persistent_theorem): theorem =>
-          {
-            name: "?",
-            ctx: Calc.Pending,
-            env: Calc.Pending,
-            sem_ctx: Calc.Pending,
-            goal_exp: Calc.Pending,
-            stepper_view: StepperView.Model.unpersist(p_thm.stepper_view),
-          },
-        p.thm_map,
+      Id.Map.map(p.thm_map, ~f=(p_thm: persistent_theorem): theorem =>
+        {
+          name: "?",
+          ctx: Calc.Pending,
+          env: Calc.Pending,
+          sem_ctx: Calc.Pending,
+          goal_exp: Calc.Pending,
+          stepper_view: StepperView.Model.unpersist(p_thm.stepper_view),
+        }
       ),
     thms: Calc.Pending,
   };
@@ -76,7 +72,7 @@ module Model = {
           (acc, id) =>
             acc
             +. (
-              switch (Id.Map.find_opt(id, model.thm_map)) {
+              switch (Id.Map.find(model.thm_map, id)) {
               | Some(thm) =>
                 StepperView.Model.get_validity(thm.stepper_view)
                 == Some(true)
@@ -94,7 +90,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TheoremUpdate(int, StepperView.Update.t);
 
@@ -116,7 +112,7 @@ module Update = {
       let id_and_thm = {
         open OptUtil.Syntax;
         let* id = List.nth(model.thms |> Calc.get_saved([]), n);
-        let* thm = Id.Map.find_opt(id, model.thm_map);
+        let* thm = Id.Map.find(model.thm_map, id);
         Some((id, thm));
       };
       switch (id_and_thm) {
@@ -124,13 +120,13 @@ module Update = {
         let* stepper_view =
           StepperView.Update.update(~settings, action, thm.stepper_view);
         let thm_map =
-          Id.Map.add(
-            id,
-            {
+          Id.Map.set(
+            model.thm_map,
+            ~key=id,
+            ~data={
               ...thm,
               stepper_view,
             },
-            model.thm_map,
           );
         Model.{
           ...model,
@@ -146,7 +142,7 @@ module Update = {
         ~settings: Calc.t(CoreSettings.t),
         ~statics: Calc.t(Haz3lcore.CachedStatics.t),
         ~dynamics: Calc.t(option(Dynamics.t)),
-        {thm_map, thms}: Model.t,
+        { thm_map, thms }: Model.t,
       ) => {
     let settings' = {
       ...Calc.get_value(settings),
@@ -202,9 +198,10 @@ module Update = {
       |> List.fold_left(
            ~f=
              (acc, (id, name, env', rule: ProofRule.t)) =>
-               Id.Map.update(
+               Id.Map.change(
+                 acc,
                  id,
-                 (opt: option(Model.theorem)) => {
+                 ~f=(opt: option(Model.theorem)) => {
                    let Model.{
                      name: _,
                      ctx,
@@ -217,7 +214,7 @@ module Update = {
 
                    let goal_exp =
                      Calc.set(
-                       ~eq=Exp.fast_equal_with_lexemes,
+                       ~eq=Exp.fast_equal_with_annotations,
                        rule |> ProofRule.conclusion_exp,
                        goal_exp,
                      );
@@ -264,7 +261,6 @@ module Update = {
                      stepper_view,
                    });
                  },
-                 acc,
                ),
            ~init=thm_map,
          );
@@ -278,14 +274,14 @@ module Update = {
 
 module Focus = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = (int, StepperView.Focus.t);
 
   let get_cursor_info = (~inject, ~focus: t, model: Model.t) => {
     let id_and_thm = {
       open OptUtil.Syntax;
       let* id = List.nth(model.thms |> Calc.get_saved([]), focus |> fst);
-      let* thm = Id.Map.find_opt(id, model.thm_map);
+      let* thm = Id.Map.find(model.thm_map, id);
       Some((id, thm));
     };
     switch (id_and_thm) {
@@ -333,8 +329,8 @@ module View = {
       List.mapi(
         ~f=
           (idx, id) => {
-            let Model.{stepper_view, name, _} =
-              Id.Map.find(id, model.thm_map);
+            let Model.{ stepper_view, name, _ } =
+              Id.Map.find_exn(model.thm_map, id);
             let status =
               switch (StepperView.Model.get_validity(stepper_view)) {
               | Some(true) =>

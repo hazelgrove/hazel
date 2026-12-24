@@ -6,7 +6,8 @@ module Model = Util.Menu;
 
 type command =
   | Perform(Haz3lcore.Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  | CopyDeepLink;
 
 module WithContext: {
   let update:
@@ -21,8 +22,11 @@ module WithContext: {
   /** `None` for keys the menu doesn't handle, so the editor sees them. */
   let handle_listener_key:
     (
+      ~linkable: bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.TermBase.exp_t,
+      ~syntax: Haz3lcore.CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       ~zipper: Haz3lcore.ZipperBase.t,
       ~dispatch_menu: Model.action => Ui_effect.t(unit),
       ~dispatch_action: command => Ui_effect.t(unit),
@@ -34,11 +38,13 @@ module WithContext: {
 
 let view:
   (
+    ~linkable: bool,
     ~inject: command => Ui_effect.t(unit),
     ~inject_menu: Model.action => Ui_effect.t(unit),
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     ~elaborated: Language.TermBase.exp_t,
+    ~dynamics: Language.Dynamics.Map.t,
     ~font_metrics: FontMetrics.t,
     ~model: Util.Menu.t,
     Haz3lcore.ZipperBase.t

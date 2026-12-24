@@ -54,13 +54,12 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t =
-      () => {
-        ids: [Id.invalid],
-        secondary: IdTagged.IdTag.empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      };
+    let default_value: unit => IdTagged.IdTag.t = () => {
+      ids: [Id.invalid],
+      secondary: IdTagged.IdTag.empty_secondary,
+      incomplete: [],
+      lexeme: None,
+    };
   });
 let tests = (
   "ExpToSegment",
@@ -85,7 +84,7 @@ let tests = (
       `Quick,
       () =>
       switch (Parser.to_term("1 : (+ R(Float, Float))", ~root=Exp)) {
-      | Some({term: Asc(_, {term: Parens(t), _}), _}) =>
+      | Some({ term: Asc(_, { term: Parens(t), _ }), _ }) =>
         check(
           string,
           "type",
@@ -379,6 +378,80 @@ let tests = (
         );
       },
     ),
+    /* The stepper substitutes into a module's items, so their operands need
+       the same parentheses as anywhere else. */
+    test_case(
+      "Module items are parenthesized",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sum = Exp.(bin_op(Int(Plus), int(3), int(3)));
+        let m =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), sum),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.(bin_op(Int(Times), sum, int(2))),
+            ),
+          ]);
+        check(
+          string,
+          "An item's operand",
+          {|{ let x = 3 + 3; let y = (3 + 3) * 2 }|},
+          print_seg(exp_to_segment(m)),
+        );
+        check(
+          string,
+          "A module needs no parentheses of its own",
+          {|let M = { let x = 3 + 3; let y = (3 + 3) * 2 } in M|},
+          print_seg(
+            exp_to_segment(Exp.(let_(Pat.var("M"), m, var("M")))),
+          ),
+        );
+      },
+    ),
+    /* Evaluation binds a module item's value as a ModVal under the
+       module's name. */
+    test_case(
+      "An evaluated module item prints as a module item",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let inner = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("N", inner)),
+            Language.Mod.fresh(ModVal("y", Exp.int(2))),
+          ]);
+        let printed = print_seg(exp_to_segment(m));
+        check(
+          string,
+          "printed",
+          {|{ module N = { let x = 1 }; let y = 2 }|},
+          printed,
+        );
+        check(
+          bool,
+          "parses as a module item",
+          true,
+          switch (Parser.to_term(printed, ~root=Exp)) {
+          | Some({ term: Module([{ term: ModuleMod(_), _ }, _]), _ }) =>
+            true
+          | _ => false
+          },
+        );
+        /* and is the same module (2493/F20) */
+        check(
+          bool,
+          "parses back to an equal module",
+          true,
+          Parser.to_term(printed, ~root=Exp)
+          |> Option.value_map(~default=false, ~f=parsed =>
+               Language.Exp.fast_equal(parsed, m)
+             ),
+        );
+      },
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
@@ -410,6 +483,36 @@ let tests = (
     }),
     test_case("Cons followed by negation", `Quick, () =>
       equivalent_to_make_term({|"":: - a|})
+    ),
+    test_case(
+      "Negation binds tighter than ascription",
+      `Quick,
+      () => {
+        let print = e =>
+          print_seg(
+            ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, e),
+          );
+        IdTagged.FreshGrammar.(
+          {
+            check(
+              string,
+              "asc of neg: no parens",
+              "- x:Int",
+              print(
+                Exp.asc(Exp.un_op(Int(Minus), Exp.var("x")), Typ.int()),
+              ),
+            );
+            check(
+              string,
+              "neg of asc: parens",
+              "- (x:Int)",
+              print(
+                Exp.un_op(Int(Minus), Exp.asc(Exp.var("x"), Typ.int())),
+              ),
+            );
+          }
+        );
+      },
     ),
     test_case("Function call", `Quick, () => {
       equivalent_to_make_term("a(1, 2)")
@@ -507,7 +610,7 @@ let tests = (
         );
         /* Verify round-trip: segment → term → segment preserves float minus */
         switch (MakeTerm.for_projection(seg)) {
-        | Some(Exp({term: BinOp(Float(Minus), _, _), _})) => ()
+        | Some(Exp({ term: BinOp(Float(Minus), _, _), _ })) => ()
         | _ =>
           Alcotest.fail("Expected BinOp(Float(Minus), ...) after round-trip")
         };
@@ -524,6 +627,36 @@ let tests = (
           ),
         ),
       )
+    }),
+    test_case(
+      "A projected module or signature literal hugs its dot", `Quick, () =>
+      List.iter(
+        ~f=
+          ((source, expected)) =>
+            switch (Parser.to_term(source, ~root=Exp)) {
+            | Some(term) =>
+              check(
+                string,
+                source,
+                expected,
+                print_seg(exp_to_segment(term)),
+              )
+            | None => Alcotest.fail("Failed to parse " ++ source)
+            },
+        [
+          ("{ let x = 1 }.x", "{ let x = 1 }.x"),
+          ("{}.x", "{}.x"),
+          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+        ],
+      )
+    ),
+    /* A type path binds tighter than `->` and `,`, as in the Menhir
+       grammar (#2493/F51) */
+    test_case("ProdProjection - in a function type", `Quick, () => {
+      type_equivalent_to_make_term("a.T -> a.b.T")
+    }),
+    test_case("ProdProjection - in a tuple type", `Quick, () => {
+      type_equivalent_to_make_term("(a.T, a.b.T)")
     }),
     test_case("ProdProjection - basic product type", `Quick, () => {
       type_equivalent_to_make_term("(a=Int, b=String).a")
@@ -639,6 +772,17 @@ let roundtrip_text_test = (name: string, input: string) =>
     }
   });
 
+/* Like roundtrip_text_test, but pins a deliberate normalization. */
+let normalizes_text_test = (name: string, input: string, expected: string) =>
+  test_case(name, `Quick, () => {
+    switch (Parser.to_term(input, ~root=Exp)) {
+    | Some(term) =>
+      let output = print_seg(exp_to_segment_roundtrip(term));
+      check(string, {|Normalized text|}, expected, output);
+    | None => Alcotest.fail({|Failed to parse|})
+    }
+  });
+
 /* Test that a string round-trips through segment → term → segment */
 /* known_equiv_gap: strict mod-grout equivalence finding not yet fixed —
    an explicit worklist, not an acceptance. Empty as of 2026-07-02: the
@@ -681,6 +825,7 @@ let rec tile_ids = (seg: Segment.t): list(string) =>
        | Secondary(_)
        | Grout(_) => []
        | Projector(pr) => ["PROJ:" ++ Id.to_string(pr.id)]
+       | Splice(sp) => tile_ids(sp.content)
        }
      );
 
@@ -717,6 +862,44 @@ let roundtrip_tests = (
     roundtrip_test({|Explicit hole operand|}, {|1 + ?|}),
     roundtrip_test({|LLM hole|}, {|1 + ??|}),
     roundtrip_test({|Float pattern|}, {|fun 3.14 -> 1|}),
+    /* A negative literal pattern folds the minus into the literal and
+       keeps the space after it and the literal's spelling (#2968). Text
+       only: the folded atom reprints as one `-1` token, not `-` `1`. */
+    roundtrip_text_test(
+      {|Negative int pattern|},
+      {|case 0 | -1 => 1 | _ => 0 end|},
+    ),
+    roundtrip_text_test(
+      {|Negative float pattern|},
+      {|case 0. | -1.5 => 1 | _ => 0 end|},
+    ),
+    roundtrip_text_test({|Negative pattern: spaced|}, {|fun  -1  -> 1|}),
+    roundtrip_text_test({|Negative pattern: tuple|}, {|fun (-1, -2.) -> 1|}),
+    roundtrip_text_test({|Negative pattern: list|}, {|fun [-1, -2] -> 1|}),
+    roundtrip_text_test(
+      {|Negative pattern: spellings|},
+      {|fun (-1.50, -1e3, -0x10) -> 1|},
+    ),
+    roundtrip_text_test(
+      {|Negative pattern: annotated|},
+      {|fun -1 : Int -> 1|},
+    ),
+    /* The folded atom is one token, so the gap between the minus and the
+       literal is normalized away (it cannot live inside an int token). */
+    normalizes_text_test(
+      {|Negative pattern: gap after minus|},
+      {|fun - 1 -> 1|},
+      {|fun -1 -> 1|},
+    ),
+    normalizes_text_test(
+      {|Negative pattern: gap after minus in list|},
+      {|fun [-1, - 2] -> 1|},
+      {|fun [-1, -2] -> 1|},
+    ),
+    roundtrip_test(
+      {|Negative folded pattern|},
+      {|case 0 | -^^fold(1) => 1 | _ => 0 end|},
+    ),
     roundtrip_test({|Label: unnecessary backticks|}, {|(`a`=1)|}),
     roundtrip_test({|Label: backticked dot|}, {|x.`a`|}),
     roundtrip_test({|Label: backticked pat|}, {|fun (`a`=x) -> x|}),
@@ -1035,6 +1218,22 @@ end|}),
     roundtrip_test(
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: type member|},
+      {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module member|},
+      {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: abstract type member|},
+      {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: abstract type member last|},
+      {|type S = { let x : Int; type T } in 1|},
     ),
   ],
 );
@@ -1365,7 +1564,7 @@ let roundtrip_grout_text_test = (name: string, input: string) =>
    visible segment -> complete (recording shard provenance) -> term ->
    print (strip pass truncates completed tiles back to original shards).
    Text compared with grout hidden on both sides (regrout normalizes). */
-let check_incomplete_roundtrip = (seg: Segment.t): unit => {
+let check_incomplete_roundtrip = (~mold_sorts=true, seg: Segment.t): unit => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
   let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
@@ -1383,17 +1582,21 @@ let check_incomplete_roundtrip = (seg: Segment.t): unit => {
   check(list(string), "roundtrip tile ids", tile_ids(seg), tile_ids(seg2));
   check(
     bool,
-    "roundtrip equiv (strict mod grout)",
+    "roundtrip equiv (mod grout)",
     true,
-    Segment.equiv_mod_grout(seg, seg2),
+    Segment.equiv_mod_grout(~mold_sorts, seg, seg2),
   );
 };
 
-let roundtrip_incomplete_test = (name: string, input: string) =>
+/* ~mold_sorts=false is for a stranded prefix op outside an expression:
+   `!` only has an expression mold, so its operand parses, and reprints,
+   at sort Exp, while the original tile has the sort of its position. */
+let roundtrip_incomplete_test =
+    (~mold_sorts=true, name: string, input: string) =>
   test_case(name, `Quick, () => {
     switch (Parser.to_segment(input, ~root=Exp)) {
     | None => Alcotest.fail("parse failed")
-    | Some(seg) => check_incomplete_roundtrip(seg)
+    | Some(seg) => check_incomplete_roundtrip(~mold_sorts, seg)
     }
   });
 
@@ -1472,6 +1675,26 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test(
       {|Module: incomplete item + brace|},
       {|{ let x = 1; let y |},
+    ),
+    /* #2856: an item with no `=` and a juxtaposed type pattern keeps
+       every token, the trailing `w` included */
+    roundtrip_incomplete_test(
+      {|Module: type item missing = keeps every token|},
+      {|{ type ? x Nat w }|},
+    ),
+    /* No Sig counterpart since modules II part 3: in a signature, `type ?`
+       is a whole abstract member, so the tokens after it are items of
+       their own and print with separators between them. */
+    /* a stranded prefix operator in the type-pattern position */
+    roundtrip_incomplete_test(
+      ~mold_sorts=false,
+      {|Module: type item with prefix op and definition|},
+      {|{ type !x = Nat }|},
+    ),
+    roundtrip_incomplete_test(
+      ~mold_sorts=false,
+      {|Sig: type item with prefix op and definition|},
+      {|1 : { type !x = Nat }|},
     ),
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},
@@ -1619,6 +1842,55 @@ let roundtrip_projector_tests = (
   ],
 );
 
+/* `:` is an operator character: printed flush against a following operator
+   character the two lex as one token (`:+` is no form), so should_add_space
+   keeps them apart. `$` is a name character and still needs the gap. */
+let spacing_tests = (
+  "Ascription spacing",
+  [
+    test_case(
+      "`:` stays apart from a following operator character",
+      `Quick,
+      () => {
+        check(
+          bool,
+          ": then +",
+          true,
+          ExpToSegment.should_add_space(":", "+"),
+        );
+        check(
+          bool,
+          ": then $",
+          true,
+          ExpToSegment.should_add_space(":", "$"),
+        );
+      },
+    ),
+    test_case(
+      "printing a parenthesized bare sum is idempotent",
+      `Quick,
+      () => {
+        let src = {|type T = + Adid in ?|};
+        switch (Parser.to_term(src, ~root=Exp)) {
+        | None => fail("failed to parse " ++ src)
+        | Some(exp) =>
+          let once = print_seg(exp_to_segment(exp));
+          switch (Parser.to_term(once, ~root=Exp)) {
+          | None => fail("failed to reparse " ++ once)
+          | Some(exp') =>
+            check(
+              string,
+              "second print equals the first",
+              once,
+              print_seg(exp_to_segment(exp')),
+            )
+          };
+        };
+      },
+    ),
+  ],
+);
+
 /* P2: segment fixpoint. Render a generated exp to text, parse it to a
    parser-canonical segment, and check MakeTerm . PreserveExact-print is
    the identity on it: text always; tile ids only for hole-free renders
@@ -1646,7 +1918,10 @@ let arb_segment_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1683,7 +1958,7 @@ let perturb_spaces = (seed: int, text: string): string => {
       },
     text,
   );
-  String.concat(~sep="", List.rev(out^));
+  String.concat(List.rev(out^));
 };
 
 let arb_perturbed_fixpoint =
@@ -1693,7 +1968,7 @@ let arb_perturbed_fixpoint =
     ~count=50,
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 5),
-      QCheck.small_nat,
+      QCheck.nat_small,
     ),
     ((exp, seed)) => {
       let text =
@@ -1713,7 +1988,10 @@ let arb_perturbed_fixpoint =
         && List.equal(String.equal, tile_ids(seg), tile_ids(seg2))
         && Segment.equiv_mod_grout(seg, seg2)
         /* P3 closure: reparsing the print gives the same term */
-        && Language.Exp.fast_equal_with_lexemes(term, MakeTerm.go(seg2).term);
+        && Language.Exp.fast_equal_with_annotations(
+             term,
+             MakeTerm.go(seg2).term,
+           );
       };
     },
   );
@@ -1810,6 +2088,34 @@ let pad_ids_tests = (
           List.length(ids),
           List.length(List.dedup_and_sort(~compare=String.compare, ids)),
         );
+      },
+    ),
+  ],
+);
+
+let idempotence_tests = (
+  "Print idempotence",
+  [
+    test_case(
+      "printing a parenthesized bare sum is idempotent",
+      `Quick,
+      () => {
+        let src = {|type T = + Adid in ?|};
+        switch (Parser.to_term(src, ~root=Exp)) {
+        | None => fail("failed to parse " ++ src)
+        | Some(exp) =>
+          let once = print_seg(exp_to_segment(exp));
+          switch (Parser.to_term(once, ~root=Exp)) {
+          | None => fail("failed to reparse " ++ once)
+          | Some(exp') =>
+            check(
+              string,
+              "second print equals the first",
+              once,
+              print_seg(exp_to_segment(exp')),
+            )
+          };
+        };
       },
     ),
   ],
@@ -1917,14 +2223,13 @@ let renamed_binder_tests = (
     ),
     /* A binder written where its name was free can end up, by substitution,
        around a renaming of that name. Its whole scope is in the term, so
-       it is the one printed apart; the renaming keeps `T1` for where it
-       prints apart itself. */
+       it is the one printed apart, with the lowest number free. */
     test_case(
       "a written binder under a renaming of its name that its scope uses prints apart",
       `Quick,
       () =>
       prints_as(
-        "typfun T -> typfun T2 -> (? : T)",
+        "typfun T -> typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun Ta -> typfun T -> (? : Ta)",
@@ -1936,7 +2241,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> (? : T)",
+        "typfun T1 -> (? : T)",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> (? : Ta)",
@@ -1962,7 +2267,7 @@ let renamed_binder_tests = (
       `Quick,
       () =>
       prints_as(
-        "typfun T2 -> fun (x : T -> (T(Int) + C(T2))) -> x",
+        "typfun T1 -> fun (x : T -> (T(Int) + C(T1))) -> x",
         parse_renaming(
           [("Ta", TyVar_Util.renamed("T", 1))],
           "typfun T -> fun (x : Ta -> (T(Int) + C(T))) -> x",
@@ -2024,7 +2329,196 @@ let renamed_binder_tests = (
   ],
 );
 
+/* The operands of an operator hole (concave grout, printed `⧖`) are
+   parenthesized at its precedence (#2953), so the printed text reparses
+   with the hole where it was rather than, e.g., inside an else branch. */
+let operator_hole_operand_tests = {
+  let unit = Exp.fresh(Tuple([]));
+  let hole = (xs: list(Any.t)) => Exp.fresh(MultiHole(xs));
+  let var = x => Pat.fresh(Var(x));
+  let int = n => Exp.fresh(Atom(Int(Util.Bigint.of_int(n))));
+  let fun_x = Exp.fresh(Fun(var("x"), Exp.fresh(Var("x")), None, None));
+  /* A hole as MakeTerm builds it for an unknown or stranded operator */
+  let with_op_lexeme = (op, t: IdTagged.t(_)) => {
+    ...t,
+    annotation: {
+      ...t.annotation,
+      lexeme: Some(op),
+    },
+  };
+  let prints_with_hole_as =
+      (~settings=exp_to_segment_settings, name, expected, exp) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let printed =
+          Printer.of_segment(
+            ~holes="?",
+            ~concave_holes=Token.concave_hole_marker,
+            ~refractors=[],
+            ExpToSegment.exp_to_segment(~settings, exp),
+          );
+        check(string, "printed", expected, printed);
+      },
+    );
+  (
+    "ExpToSegment: operator hole operands",
+    [
+      prints_with_hole_as(
+        "if operand",
+        "(if () then ? else ()) ⧖()",
+        hole([
+          Exp(Exp.fresh(If(unit, Exp.fresh(EmptyHole), unit))),
+          Exp(unit),
+        ]),
+      ),
+      prints_with_hole_as(
+        "sequence operand",
+        "((); ()) ⧖()",
+        hole([Exp(Exp.fresh(Seq(unit, unit))), Exp(unit)]),
+      ),
+      prints_with_hole_as(
+        "right-hand operand",
+        "3 ⧖(fun x -> x)",
+        hole([Exp(int(3)), Exp(fun_x)]),
+      ),
+      /* Structural mode emits only the parens in the term */
+      prints_with_hole_as(
+        ~settings={
+          ...exp_to_segment_settings,
+          parenthesization: Structural,
+        },
+        "structural",
+        "fun x -> x ⧖3",
+        hole([Exp(fun_x), Exp(int(3))]),
+      ),
+      /* A hole carrying an operator lexeme prints that operator between
+         its operands, so they are parenthesized at its precedence, not
+         at concave grout's: here `*` binds tighter than `::` */
+      prints_with_hole_as(
+        "defined infix op lexeme",
+        "fun ((x:: xs) * y) -> ()",
+        Exp.fresh(
+          Fun(
+            Pat.fresh(
+              MultiHole([
+                Pat(Pat.fresh(Cons(var("x"), var("xs")))),
+                Pat(var("y")),
+              ]),
+            )
+            |> with_op_lexeme("*"),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      /* An unknown op is molded at max precedence (Form.unmolded_mold):
+         compound operands are wrapped, atoms are not */
+      prints_with_hole_as(
+        "unknown infix op lexeme",
+        "(1 + 2) @@@ 3",
+        hole([
+          Exp(Exp.fresh(BinOp(Int(Plus), int(1), int(2)))),
+          Exp(int(3)),
+        ])
+        |> with_op_lexeme("@@@"),
+      ),
+      prints_with_hole_as(
+        "stranded prefix op lexeme",
+        "fun (-(x:: xs)) -> ()",
+        Exp.fresh(
+          Fun(
+            Pat.fresh(
+              MultiHole([Pat(Pat.fresh(Cons(var("x"), var("xs"))))]),
+            )
+            |> with_op_lexeme("-"),
+            unit,
+            None,
+            None,
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "nested pattern hole operand",
+        "fun ((x ⧖y) ⧖z) -> ()",
+        {
+          let pat_hole = (xs: list(Any.t)) => Pat.fresh(MultiHole(xs));
+          Exp.fresh(
+            Fun(
+              pat_hole([
+                Pat(pat_hole([Pat(var("x")), Pat(var("y"))])),
+                Pat(var("z")),
+              ]),
+              unit,
+              None,
+              None,
+            ),
+          );
+        },
+      ),
+      prints_with_hole_as(
+        "forall type operand",
+        "():((poly a -> a) ⧖Bool)",
+        Exp.fresh(
+          Asc(
+            unit,
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Poly(
+                          TPat.fresh(Var(TyVar.of_written("a"))),
+                          Typ.fresh(Var(TyVar.of_written("a"))),
+                        ),
+                      ),
+                    ),
+                    Typ(Typ.fresh(Atom(Bool))),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      /* An unknown op in a type: the arrow operand binds looser than
+         `@@@`, so it is wrapped rather than reparsed as
+         `Int -> (Int @@@ Bool)` */
+      prints_with_hole_as(
+        "unknown infix op lexeme in a type",
+        "():((Int -> Int) @@@ Bool)",
+        Exp.fresh(
+          Asc(
+            unit,
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Typ(
+                      Typ.fresh(
+                        Arrow(Typ.fresh(Atom(Int)), Typ.fresh(Atom(Int))),
+                      ),
+                    ),
+                    Typ(Typ.fresh(Atom(Bool))),
+                  ]),
+                ),
+              ),
+            )
+            |> with_op_lexeme("@@@"),
+          ),
+        ),
+      ),
+    ],
+  );
+};
+
 let all = [
+  spacing_tests,
+  idempotence_tests,
+  operator_hole_operand_tests,
   renamed_binder_tests,
   tests,
   pad_ids_tests,

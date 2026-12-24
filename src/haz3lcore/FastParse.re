@@ -88,15 +88,16 @@ let gap_pieces = (gap: string): list(Piece.t) => {
         go(i + 1, [Piece.Secondary(Secondary.mk_newline(Id.mk())), ...acc])
       | '\r' => go(i + 1, acc)
       | '#' =>
-        /* single-line comment: consume through the closing # */
+        /* A comment is one secondary, including its internal linebreaks. */
         let j = ref(i + 1);
-        while (j^ < n
-               && !Char.equal(gap.[j^], '#')
-               && !Char.equal(gap.[j^], '\n')) {
+        while (j^ < n && !Char.equal(gap.[j^], '#')) {
           incr(j);
         };
         if (j^ < n && Char.equal(gap.[j^], '#')) {
           let comment = String.sub(gap, ~pos=i, ~len=j^ - i + 1);
+          if (String.contains(comment, '\r')) {
+            raise(Mismatch);
+          };
           go(
             j^ + 1,
             [Piece.Secondary(Secondary.mk(Id.mk(), comment)), ...acc],
@@ -269,16 +270,26 @@ let weave =
       Token.of_projector_invoke_base(trigger),
       ~f=Language.ProjectorKind.of_name_opt,
     );
+  /* A `_sidebar` placement suffix names a docked projector PIECE, so such a
+     trigger materializes even when its kind is otherwise a refractor. */
+  let trigger_is_docked = (trigger: string): bool =>
+    switch (Token.of_projector_invoke_parts(trigger)) {
+    | Some((_, Sidebar)) => true
+    | Some((_, Inline))
+    | None => false
+    };
   let trigger_is_refractor = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(
+      trigger_kind(trigger),
+      ~f=Language.ProjectorKind.is_refractor,
+    )
+    && !trigger_is_docked(trigger);
   let trigger_is_projector = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => !Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(trigger_kind(trigger), ~f=kind =>
+      !Language.ProjectorKind.is_refractor(kind)
+    )
+    || Option.is_some(trigger_kind(trigger))
+    && trigger_is_docked(trigger);
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -312,7 +323,7 @@ let weave =
           Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
           ...tail,
         ];
-      | [Tile({children: [[Tile(unit_tile)]], _} as ap_tile), ...rest]
+      | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
             && Tile.is_empty_tuple_shaped(unit_tile)
@@ -381,7 +392,11 @@ let weave =
             })
           : Piece.Tile(t),
       ];
-    | Projector(_) => raise(Mismatch)
+    /* A splice's content is edited by its own sub-editor and does not
+       appear in the printed source this path is matching against, so
+       the fast path cannot apply -- fall back to the full parse. */
+    | Projector(_)
+    | Splice(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {
         raise(Mismatch);
@@ -553,7 +568,10 @@ let parsed_of_text =
        spliced separators (leading/trailing ;) fail the wrap parse and
        fall back — they are small. */
     switch (attempt(~materialize, "{" ++ String.strip(text) ++ "}")) {
-    | Some({segment: [Tile({children: [inner], _} as bt)], refractors})
+    | Some({
+        segment: [Tile({ children: [inner], _ } as bt)],
+        refractors,
+      })
         when Tile.has_label(bt, ["{", "}"]) =>
       Ok({
         segment: inner,

@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the functor to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   // Updated
   scrut: CodeEditable.Model.t,
@@ -23,20 +23,20 @@ type model'('stepper) = {
   validity: Calc.saved(option(bool)),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   scrut: CodeEditable.Model.persistent,
   cases: list(InductionCase.persistent'('stepper)),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   | ScrutUpdate(CodeEditable.Update.t)
   | CaseUpdate(int, InductionCase.action'('step))
   | AddCase
   | RemoveCase(int);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   | Scrut(CodeEditable.Selection.t)
   | Case(int, InductionCase.focus'('step));
@@ -90,13 +90,13 @@ module F =
        ) => {
   module InductionCase = InductionCase.F(Stepper);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model) => {
@@ -191,13 +191,13 @@ module F =
         ~ctx=Calc.get_value(ctx).ctx,
         ~dynamics=Dynamics.Map.empty,
         ~is_edited=true,
-        ~stitch=x => x,
+        ~stitch=Fn.id,
         ~is_dynamic_term=true,
         scrut,
       );
     let elab_scrut_raw =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(scrut).elaborated,
         elab_scrut_raw,
       );
@@ -218,12 +218,12 @@ module F =
         | None =>
           raise(Failure("Missing type info for induction step scrutinee"))
         };
-      Calc.set(~eq=Typ.fast_equal, self_ty, scrut_ty);
+      Calc.set(~eq=Typ.fast_equal_with_annotations, self_ty, scrut_ty);
     };
     let scrut_co_ctx = {
       let self_co_ctx =
         switch (Statics.Map.lookup_exp(scrut_rep_id, scrut_statics.info_map)) {
-        | Some({co_ctx, _}) => co_ctx
+        | Some({ co_ctx, _ }) => co_ctx
         | None => CoCtx.empty
         };
       Calc.set(self_co_ctx, scrut_co_ctx);
@@ -243,7 +243,7 @@ module F =
           ),
         cases,
       )
-      |> ListUtil.unzip3;
+      |> List.unzip3;
 
     let new_join_exp =
       List.fold_left(
@@ -263,7 +263,7 @@ module F =
       );
     let join_exp =
       Calc.set(
-        ~eq=Exp.fast_equal_with_lexemes,
+        ~eq=Exp.fast_equal_with_annotations,
         new_join_exp |> Option.value(~default=Exp.fresh(EmptyHole)),
         join_exp,
       );
@@ -274,7 +274,7 @@ module F =
         let.calc constraints = Calc.combine_list(constraints)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let constraints = List.filter_map(~f=Fn.id, constraints);
+        let constraints = List.filter_opt(constraints);
         Poly.equal(
           Coverage.check(
             constraints,

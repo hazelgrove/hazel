@@ -8,7 +8,7 @@ open Poly;
 let print =
     (~settings: Settings.t, editor: CodeWithStatics.Model.t, key: string)
     : unit => {
-  let {editor: {state: {zipper, _}, _}, statics, _}: CodeWithStatics.Model.t = editor;
+  let { editor: { state: { zipper, _ }, _ }, statics, _ }: CodeWithStatics.Model.t = editor;
   let term = statics.term;
   let map = statics.info_map;
   let print = print_endline;
@@ -28,7 +28,7 @@ let print =
     switch (index) {
     | Some(index) =>
       print("id:" ++ Id.to_string(index));
-      switch (Id.Map.find_opt(index, map)) {
+      switch (Id.Map.find(map, index)) {
       | Some(ci) => print(Language.Info.show(ci))
       | None => print("DEBUG: No CI found for index")
       };
@@ -37,19 +37,16 @@ let print =
   | "F7" => print(Haz3lcore.BuiltinsPrinter.builtin_value_signatures())
   | "F8" =>
     let collect_print_samples =
-        ({probes, _}: Language.EvaluatorState.t): list(Language.Sample.t) =>
-      Id.Map.fold(
-        (_, samples, acc) =>
-          List.fold_left(
-            ~f=
-              (acc, sample) =>
-                sample.Language.Sample.origin == Language.Sample.Print
-                  ? [sample, ...acc] : acc,
-            ~init=acc,
-            samples,
-          ),
-        probes,
-        [],
+        ({ probes, _ }: Language.EvaluatorState.t): list(Language.Sample.t) =>
+      Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as samples, acc) =>
+        List.fold_left(
+          ~f=
+            (acc, sample) =>
+              sample.Language.Sample.origin == Language.Sample.Print
+                ? [sample, ...acc] : acc,
+          ~init=acc,
+          samples,
+        )
       );
 
     let collect_print_outputs =

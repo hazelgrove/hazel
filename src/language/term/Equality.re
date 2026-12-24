@@ -146,16 +146,23 @@ let equality =
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
     | (Parens(x), _) when ignore_parens => exp'(x, e2)
     | (_, Parens(x)) when ignore_parens => exp'(e1, x)
+    /* A Splice is projector syntax -- the editable hole inside a
+       projector -- so it is transparent exactly when projectors are.
+       It is not a paren: menhir parses source text and can never
+       produce one, so gating this on ignore_parens left the corpus
+       differential comparing 15 Splice nodes against nothing. */
     | (Projector(_, x), _) when ignore_projectors => exp'(x, e2)
     | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
+    | (Splice(x), _) when ignore_projectors => exp'(x, e2)
+    | (_, Splice(x)) when ignore_projectors => exp'(e1, x)
     | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, e1), _)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, e1), _)
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, e2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, e2))
         when ignore_explicit_unlabelling =>
       exp'(e1, e2)
 
@@ -184,7 +191,7 @@ let equality =
             let* env1 = env1;
             let v = Environment.lookup(env1, x);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, x) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, x) => None
             | _ => v
             };
           };
@@ -192,7 +199,7 @@ let equality =
             let* env2 = env2;
             let v = Environment.lookup(env2, y);
             switch (v) {
-            | Some({term: Var(v), _}) when String.equal(v, y) => None
+            | Some({ term: Var(v), _ }) when String.equal(v, y) => None
             | _ => v
             };
           };
@@ -228,10 +235,7 @@ let equality =
         let* env2 = env2;
         Environment.lookup(env2, y);
       };
-      switch (lookup2) {
-      | Some(v2) => exp'(e1, v2)
-      | None => false
-      };
+      Option.exists(lookup2, ~f=v2 => exp'(e1, v2));
 
     // Wrappers otherwise: compare.
     | (DynamicErrorHole(x, err1), DynamicErrorHole(y, err2)) =>
@@ -242,6 +246,8 @@ let equality =
     | (Projector(d1, x), Projector(d2, y)) =>
       Grammar.equal_projector_data(d1, d2) && exp'(x, y)
     | (Projector(_), _) => false
+    | (Splice(x), Splice(y)) => exp'(x, y)
+    | (Splice(_), _) => false
     | (Asc(x, t1), Asc(y, t2)) => typ'(t1, t2) && exp'(x, y)
     | (Asc(_), _) => false
     | (Filter(f1, x), Filter(f2, y)) => filter'(f1, f2) && exp'(x, y)
@@ -285,6 +291,16 @@ let equality =
       | None => false
       }
     | (Let(_, _, _), _) => false
+    /* Same binding shape as Let, so alpha-equivalence is the same
+       question: the bound name scopes over the body only. */
+    | (Bind(p1, e1, e2), Bind(p2, e3, e4)) =>
+      switch (pat'(p1, p2)) {
+      | Some(alphas_exp') =>
+        exp(alphas_exp, alphas_typ, e1, e3)
+        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
+      | None => false
+      }
+    | (Bind(_, _, _), _) => false
     | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
       switch (pat'(p1, p2)) {
       | Some(alphas_exp') =>
@@ -356,7 +372,7 @@ let equality =
     | (Undefined, _) => false
     | (Deferral(pos1), Deferral(pos2)) => pos1 == pos2
     | (Deferral(_), _) => false
-    | (Atom(c1), Atom(c2)) => c1 == c2
+    | (Atom(c1), Atom(c2)) => Atom.same(c1, c2)
     | (Atom(_), _) => false
     | (Label(l1), Label(l2)) => String.equal(l1, l2)
     | (Label(_), _) => false
@@ -386,6 +402,10 @@ let equality =
     | (Seq(_, _), _) => false
     | (Test(e1), Test(e2)) => exp'(e1, e2)
     | (Test(_), _) => false
+    | (Quote(e1), Quote(e2)) => exp'(e1, e2)
+    | (Quote(_), _) => false
+    | (Unquote(e1), Unquote(e2)) => exp'(e1, e2)
+    | (Unquote(_), _) => false
     | (HintedTest(e1, e2), HintedTest(e3, e4)) =>
       exp'(e1, e3) && exp'(e2, e4)
     | (HintedTest(_, _), _) => false
@@ -463,6 +483,33 @@ let equality =
     Option.is_some(
       pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2),
     )
+  /* [pat_names_equal] for module patterns, used for SigModule. */
+  and mpat_names_equal =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        mp1: TermBase.MPat.t,
+        mp2: TermBase.MPat.t,
+      )
+      : bool => {
+    let mne = mpat_names_equal(alphas_exp, alphas_typ);
+    let typ' = typ(alphas_exp, alphas_typ);
+    let any' = any(alphas_exp, alphas_typ);
+    switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Asc(m1, t1), Asc(m2, t2)) => mne(m1, m2) && typ'(t1, t2)
+    | (EmptyHole, EmptyHole) => true
+    | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
+    | (MultiHole(xs1), MultiHole(xs2)) =>
+      List.length(xs1) == List.length(xs2)
+      && List.for_all2_exn(~f=any', xs1, xs2)
+    | (Var(_), _)
+    | (Asc(_), _)
+    | (EmptyHole, _)
+    | (Invalid(_), _)
+    | (MultiHole(_), _) => false
+    };
+  }
   and mod_ =
       (
         alphas_exp: Alphas.t(string),
@@ -477,6 +524,35 @@ let equality =
     let any' = any(alphas_exp, alphas_typ);
     let mpat' = (mp1, mp2) =>
       Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
+    let binds = (x, p: Pat.t) =>
+      switch (Annotated.term_of(p)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Wild
+      | ExplicitNonlabel
+      | Atom(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Cons(_)
+      | Tuple(_)
+      | Label(_)
+      | TupLabel(_)
+      | Parens(_)
+      | Projector(_)
+      | Splice(_)
+      | Ap(_)
+      | Asc(_) => false
+      };
+    let binds_mpat = (x, mp: TermBase.MPat.t) =>
+      switch (Annotated.term_of(mp)) {
+      | Var(y) => String.equal(x, y)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Asc(_) => false
+      };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
@@ -490,6 +566,9 @@ let equality =
        so compare literally, not with alpha-equiv. */
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
       pat_names_equal(alphas_exp, alphas_typ, p1, p2) && exp'(e1, e2)
+    /* An evaluated binding equals the literal binding `let x = e`. */
+    | (ModVal(x1, e1), ModLet(p2, e2)) => binds(x1, p2) && exp'(e1, e2)
+    | (ModLet(p1, e1), ModVal(x2, e2)) => binds(x2, p1) && exp'(e1, e2)
     | (ModLet(_, _), _) => false
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       tpat'(tp1, tp2) && typ'(t1, t2)
@@ -498,7 +577,16 @@ let equality =
     | (ModExp(_), _) => false
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
       mpat'(mp1, mp2) && exp'(e1, e2)
+    /* An evaluated binding with a capitalized name prints as, and so
+       equals, the literal `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModuleMod(mp2, e2)) =>
+      binds_mpat(x1, mp2) && exp'(e1, e2)
+    | (ModuleMod(mp1, e1), ModVal(x2, e2)) =>
+      binds_mpat(x2, mp1) && exp'(e1, e2)
     | (ModuleMod(_, _), _) => false
+    | (ModVal(x1, e1), ModVal(x2, e2)) =>
+      String.equal(x1, x2) && exp'(e1, e2)
+    | (ModVal(_, _), _) => false
     };
   }
   and pat =
@@ -529,6 +617,8 @@ let equality =
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
     | (Projector(_, x), _) when ignore_projectors => pat'(x, p2)
     | (_, Projector(_, x)) when ignore_projectors => pat'(p1, x)
+    | (Splice(x), _) when ignore_projectors => pat'(x, p2)
+    | (_, Splice(x)) when ignore_projectors => pat'(p1, x)
     | (Asc(x, _), _) when ignore_ascriptions => pat'(x, p2)
     | (_, Asc(x, _)) when ignore_ascriptions => pat'(p1, x)
 
@@ -539,6 +629,8 @@ let equality =
         when Grammar.equal_projector_data(d1, d2) =>
       pat'(x, y)
     | (Projector(_), _) => None
+    | (Splice(x), Splice(y)) => pat'(x, y)
+    | (Splice(_), _) => None
     | (Asc(x, t1), Asc(y, t2)) =>
       if (typ'(t1, t2)) {
         pat'(x, y);
@@ -587,24 +679,24 @@ let equality =
     // Other forms
     | (Wild, Wild) => Some(Alphas.empty)
     | (Wild, _) => None
-    | (Atom(c1), Atom(c2)) when c1 == c2 => Some(Alphas.empty)
+    | (Atom(c1), Atom(c2)) when Atom.same(c1, c2) => Some(Alphas.empty)
     | (Atom(_), _) => None
     | (Label(l1), Label(l2)) when String.equal(l1, l2) => Some(Alphas.empty)
     | (Label(_), _) => None
     | (Tuple(xs1), Tuple(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (Tuple(_), _) => None
     | (ListLit(xs1), ListLit(xs2)) when List.length(xs1) == List.length(xs2) =>
-      ListUtil.fold_left_opt(
+      OptUtil.fold_left_opt(
         (alphas, (x, y)) =>
           pat'(x, y) |> Option.map(~f=Alphas.combine(_, alphas)),
-        Alphas.empty,
         List.zip_exn(xs1, xs2),
+        Alphas.empty,
       )
     | (ListLit(_), _) => None
     | (Cons(p1, p2), Cons(p3, p4)) =>
@@ -649,10 +741,12 @@ let equality =
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
     | (Projector(_, x), _) when ignore_projectors => typ'(x, t2)
     | (_, Projector(_, x)) when ignore_projectors => typ'(t1, x)
-    | (TupLabel({term: ExplicitNonlabel, _}, t1), _)
+    | (Splice(x), _) when ignore_projectors => typ'(x, t2)
+    | (_, Splice(x)) when ignore_projectors => typ'(t1, x)
+    | (TupLabel({ term: ExplicitNonlabel, _ }, t1), _)
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
-    | (_, TupLabel({term: ExplicitNonlabel, _}, t2))
+    | (_, TupLabel({ term: ExplicitNonlabel, _ }, t2))
         when ignore_explicit_unlabelling =>
       typ'(t1, t2)
 
@@ -661,6 +755,8 @@ let equality =
     | (Parens(_), _) => false
     | (Projector(d1, x), Projector(d2, y)) => d1 == d2 && typ'(x, y)
     | (Projector(_), _) => false
+    | (Splice(x), Splice(y)) => typ'(x, y)
+    | (Splice(_), _) => false
 
     // Forms with type binders
     | (Rec(tp1, t1), Rec(tp2, t2)) =>
@@ -686,6 +782,8 @@ let equality =
       | NotEquiv => false
       }
     | (Var(_), _) => false
+    | (TypeMember(x), TypeMember(y)) => String.equal(x, y)
+    | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -737,9 +835,17 @@ let equality =
     | (ProdExtension(_), _) => false
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
-    | (Sig(items1), Sig(items2)) =>
-      List.length(items1) == List.length(items2)
-      && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ))
+    | (Sig(s1), Sig(s2)) =>
+      let items = (items1, items2) =>
+        List.length(items1) == List.length(items2)
+        && List.for_all2_exn(items1, items2, ~f=sig_(alphas_exp, alphas_typ));
+      switch (s1, s2) {
+      | (Open(items1), Open(items2)) => items(items1, items2)
+      | (Closed(c1), Closed(c2)) =>
+        items(ClosedSig.items(c1), ClosedSig.items(c2))
+      | (Open(_), Closed(_))
+      | (Closed(_), Open(_)) => false
+      };
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false
@@ -772,6 +878,12 @@ let equality =
     | (SigType(tp1, t1), SigType(tp2, t2)) =>
       tpat'(tp1, tp2) && typ'(t1, t2)
     | (SigType(_, _), _) => false
+    | (SigTypeAbstract(tp1), SigTypeAbstract(tp2)) => tpat'(tp1, tp2)
+    | (SigTypeAbstract(_), _) => false
+    /* Sub-module member names are labels too: compare literally. */
+    | (SigModule(mp1), SigModule(mp2)) =>
+      mpat_names_equal(alphas_exp, alphas_typ, mp1, mp2)
+    | (SigModule(_), _) => false
     };
   }
   and mpat =
@@ -883,7 +995,7 @@ let equality =
       : bool => {
     let exp' = exp(alphas_exp, alphas_typ);
     switch (f1, f2) {
-    | (Filter({pat: pat1, act: act1}), Filter({pat: pat2, act: act2})) =>
+    | (Filter({ pat: pat1, act: act1 }), Filter({ pat: pat2, act: act2 })) =>
       exp'(pat1, pat2) && act1 == act2
     | (Filter(_), _) => false
     | (Residue(_), Residue(_)) => f1 == f2
@@ -992,3 +1104,77 @@ let ignoring_ascriptions =
     ...semantic_settings,
     ignore_ascriptions: true,
   });
+
+/* In-order trace of the display-significant annotation fields (lexemes and
+   shard-provenance masks) across every IdTagged node of any term sort.
+   Paired with structural equality (which guarantees aligned structure),
+   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
+   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
+   for every sort. */
+let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
+  let acc = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    continue(t);
+  };
+  let f_any = (continue, a: Any.t) =>
+    switch (a) {
+    | Drv(d) =>
+      let _ =
+        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+      a;
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any () => continue(a)
+    };
+  let _ =
+    TermBase.Any.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_any,
+      any,
+    );
+  acc^;
+};
+
+/* Lift any Equality.equality record so every sort also compares
+   display-significant annotations (lexemes and shard-provenance masks).
+   Recompute/caching gates comparing terms must use an annotation-aware
+   equality (e.g. `fast_equal_with_annotations`) rather than annotation-blind
+   structural equality. */
+let with_annotations = (eq: equality): equality => {
+  let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
+      (wrap, cmp, a, b) =>
+    IdTagged.with_annotation_trace(
+      ~trace=x => annotation_trace(wrap(x)),
+      ~eq=cmp,
+      a,
+      b,
+    );
+  {
+    exp: lift(e => Exp(e), eq.exp),
+    pat: lift(p => Pat(p), eq.pat),
+    typ: lift(t => Typ(t), eq.typ),
+    tpat: lift(tp => TPat(tp), eq.tpat),
+    rul: lift(r => Rul(r), eq.rul),
+    mod_: lift(m => Mod(m), eq.mod_),
+    sig_: lift(s => Sig(s), eq.sig_),
+    mpat: lift(mp => MPat(mp), eq.mpat),
+    any: lift(Fn.id, eq.any),
+  };
+};
+
+let syntactic_with_annotations = with_annotations(syntactic);
+let semantic_with_annotations = with_annotations(semantic);

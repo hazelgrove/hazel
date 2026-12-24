@@ -12,11 +12,12 @@ type t = ZipperBase.t;
    stale history. */
 
 module ShardKey = {
+  [@deriving sexp_of]
   type t = (Id.t, list(int));
   let compare = Poly.compare;
 };
 
-module ShardKeySet = Stdlib.Set.Make(ShardKey);
+module ShardKeySet = Set.Make_plain(ShardKey);
 
 type request = {
   left: list(Token.t),
@@ -78,7 +79,7 @@ let rec local_missing_tokens_segment =
      );
 
 let request_of_relatives =
-    ({siblings: (pre, suf), ancestors}: Relatives.t): option(request) => {
+    ({ siblings: (pre, suf), ancestors }: Relatives.t): option(request) => {
   let left =
     local_missing_tokens_segment(~side=Left, pre)
     @ tokens_of_shards(Ancestors.local_missing_shards(ancestors));
@@ -121,7 +122,7 @@ let rec tokens_of_segment = (seg: Segment.t): list(Token.t) =>
 and tokens_of_piece = (piece: Piece.t): list(Token.t) =>
   switch (piece) {
   | Piece.Tile(tile)
-      when List.length(tile.shards) == 1 && tile.children == [] =>
+      when List.length(tile.shards) == 1 && List.is_empty(tile.children) =>
     tokens_of_shards([tile])
   | Piece.Tile(tile) => tokens_of_segment(Tile.disassemble(tile))
   | _ => []
@@ -212,7 +213,7 @@ let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
   );
 
 let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
-  TupleUtil.map2(flatten_tiles_with_incomplete, (pre, suf));
+  Tuple2.map((pre, suf), ~f=flatten_tiles_with_incomplete);
 
 /* Repair-scope crack: also explode incomplete multi-delimiter tiles
    into shard singletons (children interleaved) — rescan only matches
@@ -270,7 +271,11 @@ let freshen_ancestor_shards =
               }),
               ...acc_seg,
             ],
-            Id.Map.add(fresh_id, (ancestor_id, tile.shards), acc_map),
+            Id.Map.set(
+              acc_map,
+              ~key=fresh_id,
+              ~data=(ancestor_id, tile.shards),
+            ),
           );
         | _ => ([piece, ...acc_seg], acc_map)
         },
@@ -289,7 +294,7 @@ let flatten_generation =
     : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
   let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
   let (right_dis, fresh_map) =
-    freshen_ancestor_shards(ancestor.id, fresh_map, right_dis);
+    freshen_ancestor_shards(Ancestor.id(ancestor), fresh_map, right_dis);
   (
     Siblings.concat([siblings, (left_dis, right_dis), parent_sibs]),
     fresh_map,
@@ -345,9 +350,11 @@ let repair_fresh_ids =
         ~f=
           (acc, piece) =>
             switch (piece) {
-            | Piece.Tile(tile) =>
-              ShardKeySet.add((tile.id, tile.shards), acc)
-            | _ => acc
+            | Piece.Tile(tile) => Set.add(acc, (tile.id, tile.shards))
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_)
+            | Splice(_) => acc
             },
         ~init=ShardKeySet.empty,
         fst(siblings) @ snd(siblings),
@@ -357,19 +364,18 @@ let repair_fresh_ids =
         ~f=
           fun
           | Piece.Tile(tile) =>
-            switch (Id.Map.find_opt(tile.id, fresh_map)) {
+            switch (Id.Map.find(fresh_map, tile.id)) {
             | Some((original_id, shards))
-                when
-                  !ShardKeySet.mem((original_id, shards), stolen_originals) =>
+                when !Set.mem(stolen_originals, (original_id, shards)) =>
               Piece.Tile({
                 ...tile,
                 id: original_id,
               })
             | _ => Piece.Tile(tile)
             }
-          | piece => piece,
+          | (Piece.Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => piece,
       );
-    TupleUtil.map2(repair, siblings);
+    Tuple2.map(siblings, ~f=repair);
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -381,7 +387,7 @@ let crack_rescan_repair =
     : Siblings.t => {
   let cracked = crack_siblings(siblings);
   let cracked =
-    explode ? TupleUtil.map2(explode_incomplete, cracked) : cracked;
+    explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
   cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
 };
 
@@ -428,9 +434,7 @@ let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
     complete_multitiles: List.length(complete_ids),
     incomplete_multitiles,
     preserved_anchors:
-      List.length(
-        List.filter(~f=id => Id.Map.mem(id, anchors), complete_ids),
-      ),
+      List.count(complete_ids, ~f=id => Id.Map.mem(anchors, id)),
   };
 };
 
@@ -455,7 +459,7 @@ let accept_candidate =
      trivially preserved in the base itself. */
   let anchors =
     List.fold_left(
-      ~f=(m, id) => Id.Map.add(id, (), m),
+      ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=()),
       ~init=Id.Map.empty,
       base_complete_ids,
     );
@@ -514,7 +518,7 @@ let rec has_orphaned_trailing_shard = (seg: Segment.t): bool =>
       | Piece.Tile(tile) =>
         !Tile.is_complete(tile)
         && Tile.is_multidelimiter(tile)
-        && Tile.left_missing_shards(tile) != []
+        && !List.is_empty(Tile.left_missing_shards(tile))
         || List.exists(~f=has_orphaned_trailing_shard, tile.children)
       | _ => false,
     seg,
@@ -575,7 +579,8 @@ let go_request = (z: t): t =>
          retry. This handles cascading reassociation where completing
          one layer reveals that an outer ancestor also needs work. */
       let (siblings, affected_ancestors, outer_ancestors) =
-        if (siblings_have_incomplete(siblings) && outer_ancestors != []) {
+        if (siblings_have_incomplete(siblings)
+            && !List.is_empty(outer_ancestors)) {
           let (siblings, more_affected, outer, more_fresh) =
             flatten_to_depth(
               ~fresh_map,
@@ -663,9 +668,9 @@ let flatten_and_repair = (z: t): t => {
   ascend(0);
 };
 
-/* Entry point. Run the cheap request-driven path first; only if it makes no
-   change consider the spine-flattening fallback, and only when something
-   actually warrants repair.
+/* Run the cheap request-driven path first; only if it makes no change consider
+   the spine-flattening fallback, and only when something actually warrants
+   repair.
 
    The guard keeps the hot per-keystroke path O(local): for a single-character
    Insert/Destruct we flatten only when the caret's immediate siblings hold an
@@ -690,8 +695,50 @@ let go_with = (~thorough: bool, z: t): t => {
   };
 };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+/* Splice and projector ancestor frames are hard reassociation
+ * boundaries: their disassembly is lossy (Ancestor.disassemble yields
+ * empty segments for them), so flattening through one destroys the
+ * projector. Reassociation therefore acts within the innermost splice
+ * only — an edit inside a splice reassociates exactly as it would in a
+ * standalone editor holding the splice's content. */
+let split_at_boundary = (ancs: Ancestors.t): (Ancestors.t, Ancestors.t) => {
+  let rec split = (acc, ancs: Ancestors.t) =>
+    switch (ancs) {
+    | [] => (List.rev(acc), [])
+    | [(Ancestor.Projector(_) | Ancestor.Splice(_), _), ..._] => (
+        List.rev(acc),
+        ancs,
+      )
+    | [frame, ...rest] => split([frame, ...acc], rest)
+    };
+  split([], ancs);
+};
+
+let within_boundary = (f: t => t, z: t): t => {
+  let (inner_ancs, boundary_ancs) = split_at_boundary(z.relatives.ancestors);
+  if (List.is_empty(boundary_ancs)) {
+    f(z);
+  } else {
+    let z_inner = {
+      ...z,
+      relatives: {
+        Relatives.siblings: z.relatives.siblings,
+        ancestors: inner_ancs,
+      },
+    };
+    let z_inner = f(z_inner);
+    {
+      ...z_inner,
+      relatives: {
+        Relatives.siblings: z_inner.relatives.siblings,
+        ancestors: z_inner.relatives.ancestors @ boundary_ancs,
+      },
+    };
+  };
+};
+
+let go = (z: t): t => within_boundary(go_with(~thorough=false), z);
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */
-let go_thorough = (z: t): t => go_with(~thorough=true, z);
+let go_thorough = (z: t): t => within_boundary(go_with(~thorough=true), z);

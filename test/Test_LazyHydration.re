@@ -7,7 +7,7 @@ open Poly;
 
 let zip_len = (sp: ScratchMode.Scratchpad.t): int =>
   switch (sp.kind) {
-  | Code({editor, _}) =>
+  | Code({ editor, _ }) =>
     List.length(Haz3lcore.Zipper.zip(editor.editor.editor.state.zipper))
   | Drv(_) => (-1)
   };
@@ -33,6 +33,7 @@ let tests = (
             ~settings,
             ~default_names=names,
             ~default_current=0,
+            ~reconcile=false,
           );
         check(
           int,

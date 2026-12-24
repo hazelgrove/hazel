@@ -19,26 +19,23 @@ module type PARAMS = {
 };
 
 module Make = (P: PARAMS) : Projector => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let value_of = (any: Language.Any.t): option(P.t) =>
     switch (any) {
-    | Exp({term: Atom(a), _}) => P.of_atom(a)
+    | Exp({ term: Atom(a), _ }) => P.of_atom(a)
     | _ => None
     };
 
-  let init = (any: Language.Any.t) =>
-    switch (value_of(any)) {
-    | Some(_) => Some()
-    | None => None
-    };
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(value_of(any), ~f=_ => ((), None));
 
   let get = (info: info): P.t =>
     switch (
-      info.syntax |> info.utility.seg_to_term |> OptUtil.and_then(value_of)
+      info.syntax |> info.utility.seg_to_term |> Option.bind(~f=value_of)
     ) {
     | Some(v) => v
     | None => failwith(P.name ++ ": Get: not " ++ P.literal ++ " literal")
@@ -63,15 +60,22 @@ module Make = (P: PARAMS) : Projector => {
     };
 
   let focusable = Focusable.non;
+  let dynamics = false;
   let elaborate_syntax = false;
-  let placeholder = (_, _) => ProjectorCore.Shape.inline(10);
+  let placeholder = (_, _, _) => ProjectorCore.Shape.inline(10);
+  let splice_rows = (_, _, _) => Id.Map.empty;
+  let context_actions = (_, _, ~splice as _) => [];
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Util.WebUtil.range(
-        ~attrs=[Attr.on_input((_, v) => parent(SetSyntax(put(info, v))))],
+        ~attrs=[
+          Attr.on_input_js_of_ocaml((_, v) =>
+            parent(SetSyntax(put(info, v)))
+          ),
+        ],
         info |> get |> P.to_string,
       ),
     );

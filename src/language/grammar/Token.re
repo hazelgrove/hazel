@@ -1,10 +1,10 @@
 open Util;
 
 // make an enum
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type bad_token_cls =
   | Other
   | BadInt;
@@ -43,8 +43,13 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_regexp = regexp("^#[^#\n]*#$"); /* Multiline comments not supported */
-let is_comment = t => match(comment_regexp, t) || String.equal(t, "#");
+let comment_regexp = regexp("^#[^#]*#$");
+/* JS regex `$` also matches before a final newline. Do not absorb the
+   newline typed AFTER a closed comment into that comment. */
+let is_comment = t =>
+  String.is_suffix(~suffix="#", t)
+  && match(comment_regexp, t)
+  || String.equal(t, "#");
 let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
@@ -114,6 +119,136 @@ let is_string_or_comment = t =>
   is_string(t) || is_comment(t) || is_quoted_label(t);
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
+
+/* Number of leading ASCII spaces in one line of a token's text. */
+let leading_spaces = (line: string): int => {
+  let n = ref(0);
+  while (n^ < String.length(line) && Char.equal(line.[n^], ' ')) {
+    incr(n);
+  };
+  n^;
+};
+
+/* Re-indent the continuation rows (every line after the first) of a
+   multiline comment: f(i, line) is line i's new count of leading spaces. */
+let map_continuation_indents =
+    (~f: (int, string) => int, text: string): string =>
+  switch (String.split(text, ~on='\n')) {
+  | [] => text
+  | [first, ...rest] =>
+    let rest =
+      List.mapi(
+        rest,
+        ~f=(i, line) => {
+          let n = leading_spaces(line);
+          let k = max(0, f(i + 1, line));
+          k == n
+            ? line
+            : String.make(k, ' ')
+              ++ String.sub(line, ~pos=n, ~len=String.length(line) - n);
+        },
+      );
+    String.concat(~sep="\n", [first, ...rest]);
+  };
+
+/* Continuation rows sit at absolute columns, so when a comment's opening
+   `#` moves by delta they move with it, stopping at column 0. Blank rows
+   are not padded. */
+let shift_continuation_rows = (delta: int, text: string): string =>
+  delta == 0
+    ? text
+    : map_continuation_indents(
+        text,
+        ~f=(_, line) => {
+          let n = leading_spaces(line);
+          n == String.length(line) && delta > 0 ? n : n + delta;
+        },
+      );
+
+/* Where grapheme offset k of `before` lands in `after`, when the two
+   differ only in the leading spaces of their lines. */
+let realign_offset = (~before: string, ~after: string, k: int): int => {
+  let rec go = (acc, k, bs, rest) =>
+    switch (bs, rest) {
+    | ([b, ...bs], [a, ...rest])
+        when k > length(b) && !List.is_empty(rest) =>
+      go(acc + length(a) + 1, k - length(b) - 1, bs, rest)
+    | ([b, ..._], [a, ..._]) =>
+      let (nb, na) = (leading_spaces(b), leading_spaces(a));
+      acc + (k >= nb ? k - nb + na : min(k, na));
+    | _ => acc + k
+    };
+  go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
+};
+
+/* Source indentation is recomputed for code, but leading whitespace inside
+   a comment is content: a continuation row loses only as much as the row
+   its comment opened on, so it keeps its place relative to the `#`. Scan
+   ASCII delimiters without changing UTF-8 bytes; hashes in strings or
+   quoted labels must not open comments. */
+let trim_leading_code_whitespace = (s: string): string => {
+  let s =
+    s
+    |> StringUtil.replace(regexp("\r\n"), _, "\n")
+    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let result = Buffer.create(String.length(s));
+  let quote = ref(None);
+  let escaped = ref(false);
+  let line_start = ref(true);
+  /* columns dropped from the current line, and from the line the open
+     comment started on */
+  let line_cut = ref(0);
+  let comment_cut = ref(0);
+  String.iter(
+    ~f=
+      c =>
+        if (Char.equal(c, '\n')) {
+          Buffer.add_char(result, c);
+          line_start := true;
+          line_cut := 0;
+          if (!Option.equal(Char.equal, quote^, Some('#'))) {
+            quote := None;
+          };
+          escaped := false;
+        } else if (line_start^
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
+                   && (
+                     switch (quote^) {
+                     | None => true
+                     | Some('#') => line_cut^ < comment_cut^
+                     | Some(_) => false
+                     }
+                   )) {
+          incr(line_cut);
+        } else {
+          Buffer.add_char(result, c);
+          line_start := false;
+          switch (quote^) {
+          | Some('#') =>
+            if (Char.equal(c, '#')) {
+              quote := None;
+            }
+          | Some(q) =>
+            if (escaped^) {
+              escaped := false;
+            } else if (Char.equal(c, '\\')) {
+              escaped := true;
+            } else if (Char.equal(c, q)) {
+              quote := None;
+            }
+          | None =>
+            if (Char.equal(c, '#')
+                || Char.equal(c, '"')
+                || Char.equal(c, '`')) {
+              quote := Some(c);
+              comment_cut := line_cut^;
+            }
+          };
+        },
+    s,
+  );
+  Buffer.contents(result);
+};
 
 let true_ = "true";
 let false_ = "false";
@@ -364,12 +499,11 @@ let const_mono_delims =
   @ bools
   @ [undefined, wild, empty_list, empty_tuple, empty_module, empty_string];
 
-let bad_token_cls: string => bad_token_cls =
-  t =>
-    switch () {
-    | _ when is_bad_int(t) => BadInt
-    | _ => Other
-    };
+let bad_token_cls: string => bad_token_cls = t =>
+  switch () {
+  | _ when is_bad_int(t) => BadInt
+  | _ => Other
+  };
 
 /* Explicit hole syntax */
 
@@ -406,9 +540,19 @@ let is_llm_hole = t =>
 /* Projector invocation textual syntax */
 let projector_invoke_prefix = "^^";
 
-/* Strip the `^^` prefix, yielding the invoke body — option suffix and all,
-   unlike of_projector_invoke_base below. No validation; that is
-   is_projector_invoke's job.
+/* A docked projector's invoke token carries its placement, so that a
+   projector survives a round-trip through text (a slide stores both a
+   zipper and its backup_text; if placement were only in the zipper the two
+   would disagree). `_` is safe as a separator: no kind name contains one. */
+let projector_invoke_sidebar = "_sidebar";
+
+/* A projector showing its own syntax says so the same way: `^^livelit_syntax`,
+   before any placement suffix (`^^livelit_syntax_sidebar`). */
+let projector_invoke_syntax = "_syntax";
+
+/* Strip the `^^` prefix, yielding the invoke body — option and placement
+   suffixes and all, unlike of_projector_invoke_base below. No validation;
+   that is is_projector_invoke's job.
      "^^probe_table" ==> Some("probe_table")   (base gives Some("probe"))
      "^^p"           ==> Some("p")   (no such kind; still stripped)
      "let" / "^^"    ==> None */
@@ -420,6 +564,48 @@ let of_projector_invoke = (input: t): option(t) =>
     None;
   };
 
+/* Split a trailing placement suffix off the invoke body. Placement is a
+   SUFFIX and the option split below reads the FIRST `_`, so placement must
+   come off first: "probe_table_sidebar" ==> ("probe_table", Sidebar). */
+let strip_suffix = (~suffix, body: t): option(t) =>
+  String.is_suffix(body, ~suffix)
+    ? Some(String.drop_suffix(body, String.length(suffix))) : None;
+
+let split_invoke_placement = (body: t): (t, ProjectorPlacement.t) =>
+  switch (strip_suffix(~suffix=projector_invoke_sidebar, body)) {
+  | Some(body) => (body, ProjectorPlacement.Sidebar)
+  | None => (body, ProjectorPlacement.Inline)
+  };
+
+/* The show-syntax suffix, which comes off after placement's. */
+let split_invoke_syntax = (body: t): (t, bool) =>
+  switch (strip_suffix(~suffix=projector_invoke_syntax, body)) {
+  | Some(body) => (body, true)
+  | None => (body, false)
+  };
+
+/* Invoke body and placement, split apart. The body keeps any option suffix.
+   "^^slider_sidebar" ==> Some(("slider", Sidebar))
+   "^^probe_table"    ==> Some(("probe_table", Inline)) */
+let of_projector_invoke_parts =
+    (input: t): option((t, ProjectorPlacement.t)) =>
+  Option.map(
+    of_projector_invoke(input),
+    ~f=body => {
+      let (body, placement) = split_invoke_placement(body);
+      (fst(split_invoke_syntax(body)), placement);
+    },
+  );
+
+/* Whether an invoke token asks for its projector's syntax to be shown.
+   "^^livelit_syntax" / "^^livelit_syntax_sidebar" ==> true */
+let of_projector_invoke_show_syntax = (input: t): bool =>
+  switch (of_projector_invoke(input)) {
+  | Some(body) =>
+    snd(split_invoke_syntax(fst(split_invoke_placement(body))))
+  | None => false
+  };
+
 /* A `_opt` suffix on the invoke body is a trigger OPTION (e.g. the
    probe renderer in `^^probe_table`) — stripped for validity; Triggers
    parses the option itself. `_` is safe: no kind name contains one,
@@ -429,19 +615,10 @@ let of_projector_invoke = (input: t): option(t) =>
      "probe_table" ==> ("probe", Some("table"))
      "probe_a_b"   ==> ("probe", Some("a_b")) */
 let split_invoke_opt = (body: t): (t, option(t)) =>
-  switch (StringUtil.split_first(~on='_', body)) {
+  switch (String.lsplit2(body, ~on='_')) {
   | Some((base, opt)) => (base, Some(opt))
   | None => (body, None)
   };
-
-/* The option a trigger token selects, if it carries one.
-   "^^probe_table" ==> Some("table")
-   "^^probe"       ==> None
-   "let"           ==> None   (not a trigger at all) */
-let of_projector_invoke_opt = (input: t): option(t) =>
-  Option.bind(of_projector_invoke(input), ~f=body =>
-    snd(split_invoke_opt(body))
-  );
 
 /* The kind name a trigger token names, with any option stripped.
    "^^probe_table" ==> Some("probe")
@@ -453,24 +630,45 @@ let of_projector_invoke_base = (input: t): option(t) =>
     of_projector_invoke(input),
   );
 
-/* Does this token name a known projector kind? Checks the WHOLE body, so a
-   trigger carrying an option fails here even though its base names a kind
-   — Triggers.is_refractor_trigger is the option-aware counterpart, which
-   is why Triggers.expand_projector tries the refractor arm first.
-     "^^probe" / "^^slider" ==> true
-     "^^probe_table"        ==> false  (no kind is named "probe_table")
-     "^^p" / "let" / "^^"   ==> false */
+/* Does this token name a known projector kind? Checks the whole body modulo
+   placement, so a trigger carrying an option fails here even though its base
+   names a kind — Triggers.is_refractor_trigger is the option-aware
+   counterpart, which is why Triggers.expand_projector tries the refractor
+   arm first.
+     "^^probe" / "^^slider" / "^^slider_sidebar" ==> true
+     "^^probe_table"                             ==> false  (no such kind)
+     "^^p" / "let" / "^^"                        ==> false */
 let is_projector_invoke = (str: t): bool =>
-  switch (of_projector_invoke(str)) {
-  | Some(name) => ProjectorKind.is_name(name)
-  | None => false
-  };
+  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
 
-/* The trigger token naming a kind. Never carries an option suffix; callers
-   that want one (Triggers.refractor_to_invoke) append `_opt` themselves.
-     Probe ==> "^^probe" */
-let mk_projector_invoke = (kind: ProjectorKind.t): string =>
-  append(projector_invoke_prefix, ProjectorKind.name(kind));
+/* The trigger token naming a kind, plus any option and placement suffixes.
+   Suffix ORDER is load-bearing: the option is read from the first `_` of the
+   placement-stripped body, so placement goes last.
+     Probe                                 ==> "^^probe"
+     Probe ~opt="table"                    ==> "^^probe_table"
+     Slider ~placement=Sidebar             ==> "^^slider_sidebar" */
+let mk_projector_invoke =
+    (
+      ~opt: option(t)=?,
+      ~placement=ProjectorPlacement.Inline,
+      ~show_syntax=false,
+      kind: ProjectorKind.t,
+    )
+    : string =>
+  append(projector_invoke_prefix, ProjectorKind.name(kind))
+  ++ (
+    switch (opt) {
+    | Some(opt) => "_" ++ opt
+    | None => ""
+    }
+  )
+  ++ (show_syntax ? projector_invoke_syntax : "")
+  ++ (
+    switch (placement) {
+    | Inline => ""
+    | Sidebar => projector_invoke_sidebar
+    }
+  );
 
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";

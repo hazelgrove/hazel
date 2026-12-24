@@ -3,22 +3,73 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
-let by_char_left = (z: t): option(t) =>
+/* Two flavors of horizontal movement:
+ *
+ * - CONFINED (built on plain [Zipper.move]): never crosses a splice or
+ *   projector boundary. All geometric scans — point resolution
+ *   ([do_towards_point]), extremes, id jumps — must be confined, since
+ *   they hold a single frame's measured and would consult it with a
+ *   caret from another frame after crossing (=> find_p crash).
+ *
+ * - STRUCTURAL: user-facing arrow movement. Additionally enters a
+ *   neighboring projector's first/last splice, and exits the current
+ *   splice at its edges (to the next/previous splice of the same
+ *   projector, or out past it). */
+
+let exit_current_splice = (d: Direction.t, z: t): option(t) => {
+  let+ relatives = Relatives.exit_splice(d, z.relatives);
+  {
+    ...z,
+    relatives: Relatives.reassemble(relatives),
+  };
+};
+
+/* Entering a neighboring projector: moving right lands at the left
+ * edge of its first splice, moving left at the right edge of its last
+ * splice. Projectors without splices are skipped as opaque units. */
+let enter_neighbor_projector = (d: Direction.t, z: t): option(t) =>
+  switch (z.caret) {
+  | Outer =>
+    switch (Relatives.pop(d, z.relatives)) {
+    | Some((Projector(pr), rs)) =>
+      Relatives.enter_projector(d, pr, rs.siblings, rs.ancestors)
+      |> Option.map(~f=relatives =>
+           {
+             ...z,
+             relatives,
+           }
+         )
+    | _ => None
+    }
+  | Inner(_) => None
+  };
+
+let structural_move = (d: Direction.t, z: t): option(t) =>
+  switch (enter_neighbor_projector(d, z)) {
+  | Some(_) as entered => entered
+  | None =>
+    switch (move(d, z)) {
+    | Some(_) as moved => moved
+    | None => exit_current_splice(d, z)
+    }
+  };
+
+let by_char_left_with = (mv, z: t): option(t) =>
   switch (z.caret, Caret.nhbr_max_idx(Left, z)) {
-  | (Outer, None) => move(Left, z)
-  | (Outer, Some(max_idx)) => z |> Caret.set(Inner(max_idx)) |> move(Left)
+  | (Outer, None) => mv(Direction.Left, z)
+  | (Outer, Some(max_idx)) => z |> Caret.set(Inner(max_idx)) |> mv(Left)
   | (Inner(char), None | Some(_)) when char == 0 =>
     z |> Caret.set(Outer) |> Option.some
   | (Inner(char), None | Some(_)) =>
     z |> Caret.set(Inner(char - 1)) |> Option.some
   };
 
-let by_char_right = (z: t): option(t) =>
+let by_char_right_with = (mv, z: t): option(t) =>
   switch (z.caret, Caret.nhbr_max_idx(Right, z)) {
-  | (Outer, None) => move(Right, z)
+  | (Outer, None) => mv(Direction.Right, z)
   | (Outer, Some(_)) => z |> Caret.set(Inner(0)) |> Option.some
   | (Inner(char), Some(max_idx)) when char >= max_idx =>
-    z |> Caret.set(Outer) |> move(Right)
+    z |> Caret.set(Outer) |> mv(Right)
   | (Inner(_), None) =>
     /* Inner references the right-side piece. If the right neighbor
      * isn't a multi-char token (grout, projector, single-char token,
@@ -28,25 +79,25 @@ let by_char_right = (z: t): option(t) =>
      * the post-unselect right neighbor can't accept it: col advances
      * by 1 per step but row never changes, so `(Under, _)` keeps
      * recursing. */
-    z |> Caret.set(Outer) |> move(Right)
+    z |> Caret.set(Outer) |> mv(Right)
   | (Inner(char), Some(_)) =>
     z |> Caret.set(Inner(char + 1)) |> Option.some
   };
 
-let by_char = (d: Direction.t, z: t): option(t) =>
+let by_char_with = (mv, d: Direction.t, z: t): option(t) =>
   switch (d) {
-  | Left => by_char_left(z)
-  | Right => by_char_right(z)
+  | Left => by_char_left_with(mv, z)
+  | Right => by_char_right_with(mv, z)
   };
 
-let by_token = (d: Direction.t, z: t): option(t) =>
+let by_token_with = (mv, d: Direction.t, z: t): option(t) =>
   switch (z.caret) {
-  | Outer => move(d, z)
+  | Outer => mv(d, z)
   | Inner(_) =>
     let z = Caret.set(Outer, z);
     switch (d) {
     | Left => Some(z)
-    | Right => move(Right, z)
+    | Right => mv(Direction.Right, z)
     };
   };
 
@@ -61,14 +112,14 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && (
     switch (z.relatives.siblings) {
     | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
       let rec all_white = (ps: list(Piece.t)) =>
         /* scanning right-to-left from the caret */
         switch (ps) {
-        | [] => z.relatives.ancestors == [] /* buffer start */
+        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
         | [Piece.Secondary(s), ...rest] =>
           Secondary.is_space(s)
             ? all_white(rest) : Secondary.is_linebreak(s)
@@ -79,16 +130,25 @@ let in_skippable_indent = (z: t): bool =>
     }
   );
 
-let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => {
+let local_with =
+    (mv, chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => {
   let z = unselect(z);
   switch (chunkiness) {
-  | ByToken => by_token(d, z)
+  | ByToken => by_token_with(mv, d, z)
   /* BySmart is a selection-only granularity; for caret movement it
    * degrades to ByChar. Never emitted for Move actions in practice. */
   | ByChar
-  | BySmart => by_char(d, z)
+  | BySmart => by_char_with(mv, d, z)
   };
 };
+
+/* Confined movement: geometric scans, extremes, jumps. */
+let by_char = by_char_with((d, z) => move(d, z));
+let by_token = by_token_with((d, z) => move(d, z));
+let local = local_with((d, z) => move(d, z));
+
+/* Structural movement: user-facing arrow keys. */
+let local_structural = local_with(structural_move);
 
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
@@ -123,15 +183,15 @@ let jump_to_side_of_id_by_walking = (d: Direction.t, z, id): option(t) => {
 
 /* Where the walk above ends, found without walking. It goes to one end of
  * the program and steps a token at a time back until the piece is beside
- * the caret: a Zipper.move per token, so focusing a projector near the end
- * of a long program pays for every token before it. `local` steps into
- * tiles but not into a projector's syntax, so when the piece is reached
- * through tiles alone the walk stops at the one boundary beside it, in its
- * own segment: nothing earlier in the walk's order has it as a neighbour
- * (a tile's own children come after its left side and before its right
- * side). That zipper is built here directly. A piece inside a projector's
- * syntax, or no such piece, is left to the walk. Test_Move checks the two
- * agree. */
+ * the caret, which costs a Zipper.move per token -- ~150 ms of focusing
+ * Tree Care's widget. `local` steps into tiles but not into a projector's
+ * syntax, so when the piece is reached through tiles alone the walk stops
+ * at the one boundary beside it, in its own segment: nothing earlier in
+ * the walk's order has it as a neighbour (a tile's own children come after
+ * its left side and before its right side). That zipper is built here
+ * directly. Anything else -- the caret inside a splice, where the walk is
+ * confined; the piece inside a projector or splice; no such piece -- is
+ * left to the walk. Test_Move checks the two agree. */
 let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
   List.exists(
     ~f=
@@ -140,7 +200,8 @@ let rec has_id_deep = (id: Id.t, seg: Segment.t): bool =>
         || (
           switch (p) {
           | Tile(t) => List.exists(t.children, ~f=has_id_deep(id))
-          | Projector(pr) => has_id_deep(id, [pr.syntax])
+          | Projector(pr) => has_id_deep(id, pr.syntax)
+          | Splice(sp) => has_id_deep(id, sp.content)
           | Grout(_)
           | Secondary(_) => false
           }
@@ -184,13 +245,15 @@ let relatives_beside_id =
               | [c, ...after] => (c, after)
               | [] => failwith("relatives_beside_id: child index")
               };
-            let anc: Ancestor.t = {
-              id: t.id,
-              form: t.form,
-              sort: t.sort,
-              shards: ListUtil.split_n(k + 1, t.shards),
-              children: (before, after),
-            };
+            let (sh_l, sh_r) = ListUtil.split_n(k + 1, t.shards);
+            let anc =
+              Ancestor.Tile({
+                id: t.id,
+                form: t.form,
+                sort: t.sort,
+                shards: (sh_l, sh_r),
+                children: (before, after),
+              });
             switch (in_seg(c, [(anc, sibs), ...ancestors])) {
             | Some(_) as found => found
             | None => child(k + 1)
@@ -200,7 +263,7 @@ let relatives_beside_id =
         | Some(_) as found => found
         | None => go([p, ...pre_rev], rest)
         };
-      | [Projector(_) as p, ..._] when has_id_deep(id, [p]) =>
+      | [(Projector(_) | Splice(_)) as p, ..._] when has_id_deep(id, [p]) =>
         raise(Not_through_tiles)
       | [p, ...rest] => go([p, ...pre_rev], rest)
       };
@@ -216,15 +279,32 @@ let relatives_beside_id =
 let direct_jumps = ref(0);
 
 let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
-  let z' = unselect(z);
-  switch (relatives_beside_id(d, id, Zipper.zip(z'))) {
-  | Some(relatives) =>
+  let in_splice =
+    List.exists(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+      switch (a) {
+      | Ancestor.Tile(_) => false
+      | Projector(_)
+      | Splice(_) => true
+      }
+    );
+  let direct =
+    in_splice
+      ? None
+      : {
+        let z = unselect(z);
+        relatives_beside_id(d, id, Zipper.zip(z))
+        |> Option.map(~f=relatives =>
+             {
+               ...z,
+               relatives,
+               caret: Outer,
+             }
+           );
+      };
+  switch (direct) {
+  | Some(_) =>
     incr(direct_jumps);
-    Some({
-      ...z',
-      relatives,
-      caret: Outer,
-    });
+    direct;
   | None => jump_to_side_of_id_by_walking(d, z, id)
   };
 };
@@ -242,14 +322,20 @@ let jump_to_side_of_id = (d: Direction.t, z, id): option(t) => {
 /* (tile_id, shard_idx) precisely identifies a single shard of a tile.
  * Shards of a multi-shard tile share `tile_id` so id alone is
  * ambiguous; `shard_idx` is the shard's index within the tile's label. */
-let shard_locator = (p: option(Piece.t)): option((Id.t, int)) =>
+type inner_locator =
+  | Shard(Id.t, int)
+  | SecondaryId(Id.t);
+
+let inner_locator_of_piece = (p: option(Piece.t)): option(inner_locator) =>
   switch (p) {
   | Some(Tile(t)) =>
     switch (t.shards) {
-    | [idx] => Some((t.id, idx))
+    | [idx] => Some(Shard(t.id, idx))
     | _ => None
     }
-  | _ => None
+  | Some(Secondary(s)) => Some(SecondaryId(s.id))
+  | Some(Grout(_) | Projector(_) | Splice(_))
+  | None => None
   };
 
 /* Navigate so the right-generalized neighbor is the shard identified
@@ -275,16 +361,23 @@ let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
 
 /* Post-unselect canonicalization for collapsing a char-level selection
  * to an Inner caret target. Pre-unselect, capture the boundary piece
- * via `shard_locator`; pass `target_caret` and `locator` here after
+ * via `inner_locator_of_piece`; pass `target_caret` and `locator` here after
  * `Zipper.directional_unselect`. No-op for Outer targets or when the
- * boundary piece isn't a single-shard tile. */
+ * boundary piece isn't a token. Comments need the same restoration as
+ * tiles: reassembly can leave them to the left of another token while
+ * Inner still indexes the original comment. */
 let canonicalize_inner_unselect =
-    (~locator: option((Id.t, int)), ~target_caret: CaretBase.t, z: t): t =>
+    (~locator: option(inner_locator), ~target_caret: CaretBase.t, z: t): t =>
   switch (locator, target_caret) {
-  | (Some((tile_id, shard_idx)), Inner(_)) =>
+  | (Some(Shard(tile_id, shard_idx)), Inner(_)) =>
     switch (jump_to_shard(z, tile_id, shard_idx)) {
     | Some(z') => Zipper.Caret.set(target_caret, z')
     | None => Zipper.Caret.set(target_caret, z)
+    }
+  | (Some(SecondaryId(id)), Inner(_)) =>
+    switch (jump_to_side_of_id(Left, z, id)) {
+    | Some(z') => Zipper.Caret.set(target_caret, z')
+    | None => z
     }
   | _ => z
   };
@@ -293,19 +386,7 @@ let canonicalize_inner_unselect =
  * then checks if it's indicated. If not, move one token
  * to the right. I believe but have not proved this
  * always results in the token being indicated  */
-/* first anchor that resolves wins; callers pass the preferred id
-   followed by fallbacks (e.g. its statics ancestors) so a vanished
-   id can never dump the caret at the document default */
-let rec jump_to_first_indicated = (z: t, ids: list(Id.t)): option(t) =>
-  switch (ids) {
-  | [] => None
-  | [id, ...rest] =>
-    switch (jump_to_id_indicated(z, id)) {
-    | Some(z') => Some(z')
-    | None => jump_to_first_indicated(z, rest)
-    }
-  }
-and jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
+let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
   if (id == indicated_id) {
@@ -336,15 +417,13 @@ let skip_refractor_dead_rows =
     )
     : int =>
   Id.Map.fold(
-    (id, height, acc) =>
-      switch (Measured.find_by_id(id, measured)) {
-      | Some({last, _})
-          when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
-        dir > 0 ? last.row + height + 1 : last.row
-      | _ => acc
-      },
-    refractor_rows,
-    candidate,
+    refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
+    switch (Measured.find_by_id(id, measured)) {
+    | Some({ last, _ })
+        when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
+      dir > 0 ? last.row + height + 1 : last.row
+    | _ => acc
+    }
   );
 
 let vertical =
@@ -378,6 +457,105 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
     |> Option.value(~default=z),
   );
 
+/* Rebuild the zipper with the caret at the far left of the fully-zipped
+ * segment. Used to normalize out of splice/projector descent before a
+ * token-scan (movement cannot cross splice boundaries, so scans started
+ * inside a splice never see the rest of the document). */
+let to_top = (z: t): t => {
+  let z = Zipper.unselect(z);
+  let seg = Zipper.unselect_and_zip(z);
+  {
+    ...z,
+    caret: Outer,
+    relatives: {
+      siblings: (Segment.empty, seg),
+      ancestors: [],
+    },
+  };
+};
+
+/* Descend into the splice with the given id, wherever it lives. The
+ * splice's immediate host projector may itself sit inside another
+ * projector's splice, so descent recurses frame by frame: enter the
+ * parent splice first, then scan (with plain moves, which stay within
+ * the current frame and skip over nested projectors) to the host
+ * projector and enter through it to the target splice. The caret lands
+ * at the target splice's left edge. */
+let rec enter_splice_by_id =
+        (~projectors: Id.Map.t(Base.projector), ~splice_id: Id.t, z: t)
+        : option(t) => {
+  let bindings = Id.Map.to_alist(projectors);
+  /* Immediate host: the projector owning the splice within its own
+   * frame (not through a nested projector). */
+  let* (pr_id, _) =
+    List.find(bindings, ~f=((_, pr: Base.projector)) =>
+      List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) =>
+        Id.equal(s.id, splice_id)
+      )
+    );
+  /* The frame hosting that projector: some splice, or the top level. */
+  let parent_splice =
+    bindings
+    |> List.concat_map(~f=((_, pr: Base.projector)) =>
+         Segment.direct_splices(pr.syntax)
+       )
+    |> List.find(~f=(s: Base.splice) =>
+         List.exists(
+           Segment.frame_projector_ids(s.content),
+           ~f=Id.equal(pr_id),
+         )
+       );
+  let* z =
+    switch (parent_splice) {
+    | Some(s) => enter_splice_by_id(~projectors, ~splice_id=s.id, z)
+    | None => Some(to_top(z))
+    };
+  let at_host = ((_, r): Zipper.neighbors) =>
+    switch (r) {
+    | Some(p) => Id.equal(Piece.id(p), pr_id)
+    | None => false
+    };
+  let* z =
+    at_host(Zipper.generalized_neighbors(z))
+      ? Some(z) : do_until(move(Right), at_host, z);
+  switch (Relatives.pop(Right, z.relatives)) {
+  | Some((Projector(pr), rs)) when Id.equal(pr.id, pr_id) =>
+    let+ relatives =
+      Relatives.enter_projector(
+        ~pred=(s: Base.splice) => Id.equal(s.id, splice_id),
+        Right,
+        pr,
+        rs.siblings,
+        rs.ancestors,
+      );
+    {
+      ...z,
+      caret: Outer,
+      relatives,
+    };
+  | _ => None
+  };
+};
+
+/* Land the caret at [goal] in the coordinate frame of splice [splice_id],
+ * entering the splice first if the caret isn't already inside it.
+ * [measured] must be the splice's own measured (its cached frame). */
+let to_splice_point =
+    (
+      ~measured: Measured.t,
+      ~projectors: Id.Map.t(Base.projector),
+      ~splice_id: Id.t,
+      ~goal: Point.t,
+      z: t,
+    )
+    : option(t) => {
+  let* z =
+    Zipper.splice_context(z) == Some(splice_id)
+      ? Some(Zipper.unselect(z))
+      : enter_splice_by_id(~projectors, ~splice_id, z);
+  to_point(~measured, ~goal, z);
+};
+
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
 let to_end: t => t = do_to_extreme(local(ByToken, Right));
@@ -402,7 +580,11 @@ let rec skip_spaces = (d: Direction.t, z: t): t =>
 
 /* Move to the literal line boundary, without crossing it. */
 let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
-  do_until_linebreak(local(ByToken, d), d, z);
+  do_until_text_linebreak(
+    (d, z) => local(multiline_step(d, z) ? ByChar : ByToken, d, z),
+    d,
+    z,
+  );
 
 /* Move to the line boundary, then skip back past leading/trailing
  * spaces to the first/last content on the line. A line of only spaces
@@ -420,7 +602,7 @@ let to_linebreak = (d: Direction.t, z: t): option(t) => {
 let to_next_problem =
     (
       ~measured: Measured.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       d: Direction.t,
       z: t,
     )
@@ -429,13 +611,13 @@ let to_next_problem =
   /* Sort problem IDs by measured position */
   let sorted =
     problem_ids
-    |> Stdlib.Seq.filter_map(id =>
+    |> Sequence.filter_map(~f=id =>
          switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
+         | Some({ origin, _ }) => Some((id, origin))
          | None => None
          }
        )
-    |> Stdlib.List.of_seq
+    |> Sequence.to_list
     |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
   switch (sorted) {
   | [] => None
@@ -474,7 +656,7 @@ let to_next_problem =
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -483,12 +665,15 @@ let move_dispatch =
     )
     : option(t) =>
   switch (d) {
-  | Local(d, chunk) => local(chunk, d, z)
+  | Local(d, chunk) => local_structural(chunk, d, z)
   | Start => Some(to_start(z))
   | End => Some(to_end(z))
   | Line(d) => to_linebreak(d, z)
   | Vertical(d, _) => vertical(~measured, ~refractor_rows, ~col_target, d, z)
   | Point(goal, _) => to_point(~measured, ~goal, z)
+  /* SplicePoint needs the target splice's own measured and the projector
+   * map; it is dispatched directly by Perform, not through here. */
+  | SplicePoint(_) => None
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
   | Goal(TileId(id)) => jump_to_id_indicated(z, id)
@@ -508,13 +693,14 @@ let pre_unselect = (a: Action.move, z: t): t => {
     | End
     | Line(_)
     | Point(_)
+    | SplicePoint(_)
     | Goal(_) => z.selection.focus
     };
   let landing_at_anchor = d != z.selection.focus;
   let target_caret: CaretBase.t =
     landing_at_anchor ? z.selection.anchor_caret : z.caret;
   let locator =
-    shard_locator(
+    inner_locator_of_piece(
       landing_at_anchor
         ? Selection.anchor_piece(z.selection)
         : Selection.focus_piece(z.selection),
@@ -535,7 +721,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),

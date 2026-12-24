@@ -11,16 +11,19 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type display =
     | Evaluation(Calc.saved(option((Exp.t, CodeSelectable.Model.t))))
     | Stepper(StepperView.Model.t);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
+    /* ForeignStore.version at the last run: a write to foreign data runs
+       the program again, since its queries read the store (^ticket(1071)) */
+    cached_foreign: Calc.saved(int),
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     incr_eval: Calc.saved(EvaluatorState.incr_eval),
@@ -34,7 +37,7 @@ module Model = {
     theorems: Theorems.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     stepper: option(StepperView.Model.persistent),
     theorems: Theorems.Model.persistent,
@@ -44,6 +47,7 @@ module Model = {
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
+    cached_foreign: Calc.Pending,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
@@ -71,6 +75,7 @@ module Model = {
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
+        cached_foreign: Calc.Pending,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
@@ -127,7 +132,7 @@ module Model = {
      carries a result no `UpdateResult` will ever be sent for. */
   let get_value = (model: t): option(Exp.t) =>
     switch (Calc.get_value(model.result)) {
-    | ProgramResult.ResultOk({result, _}) => Some(result)
+    | ProgramResult.ResultOk({ result, _ }) => Some(result)
     | ProgramResult.ResultFail(_)
     | ProgramResult.ResultPending(_) => None
     };
@@ -136,7 +141,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
@@ -144,6 +149,16 @@ module Update = {
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    /* What UpdateStreamingEval, MergeStreamingEval and UpdateResult do, in
+       order, as one action: the reuse plan if it was held back (see
+       EvalRequest), streams, and the result if it has come. The page
+       recomputes its view after every action, so as separate actions they
+       cost a redraw each, most of them showing nothing new. */
+    | ApplyWorkerMessages(
+        option(IncrEval.outbox(EvaluatorState.t)),
+        list(IncrEval.outbox(EvaluatorState.t)),
+        option(ProgramResult.t(ProgramResult.inner)),
+      )
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
@@ -153,29 +168,82 @@ module Update = {
     switch (action) {
     | UpdateResult(_)
     | UpdateStreamingEval(_)
-    | MergeStreamingEval(_) => true
+    | MergeStreamingEval(_)
+    | ApplyWorkerMessages(_) => true
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
 
+  let with_result = (result, model: Model.t): Model.t => {
+    ...model,
+    result: Calc.NewValue(result),
+    pending_eval_ids:
+      switch (result) {
+      | ProgramResult.ResultPending(_) => model.pending_eval_ids
+      | ProgramResult.ResultOk(_)
+      | ProgramResult.ResultFail(_) => []
+      },
+  };
+
+  /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
+   * frozen debug tint; also seed the streaming outbox / pending worklist. */
+  let with_plan =
+      (
+        ~settings: Settings.t,
+        stream: IncrEval.outbox(EvaluatorState.t),
+        model: Model.t,
+      )
+      : Model.t => {
+    ...model,
+    result: Calc.NewValue(ProgramResult.evaluating),
+    predicted_reuse: stream.completed,
+    streaming_outbox: Calc.Calculated(Some(stream)),
+    streaming_state: Calc.Pending,
+    pending_eval_ids:
+      /* The pending sweep feeds only the (default-off) incremental
+         deco, and clearing it walks every reused elaboration subtree
+         — skip the walk when nothing will read it. */
+      settings.show_incremental_deco
+        ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
+        : [],
+  };
+
+  let with_merged_stream =
+      (~settings: Settings.t, stream, model: Model.t): Model.t => {
+    let current =
+      model.streaming_outbox
+      |> Calc.get_saved(None)
+      |> Option.value(~default=IncrEval.empty_outbox);
+    {
+      ...model,
+      streaming_outbox:
+        Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
+      streaming_state: Calc.Pending,
+      pending_eval_ids:
+        settings.show_incremental_deco
+          ? EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids)
+          : [],
+    };
+  };
+
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
-    | (ToggleStepper, {display: Stepper(_), _}) =>
+    | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
         display: Evaluation(Calc.Pending),
       }
       |> Updated.return
-    | (ToggleStepper, {display: Evaluation(_), _}) =>
+    | (ToggleStepper, { display: Evaluation(_), _ }) =>
       {
         ...model,
         display: Stepper(StepperView.Model.init),
       }
       |> Updated.return
-    | (StepperAction(a), {display: Stepper(stepper), _}) =>
+    | (StepperAction(a), { display: Stepper(stepper), _ }) =>
       let* stepper = StepperView.Update.update(~settings, a, stepper);
       {
         ...model,
@@ -184,7 +252,7 @@ module Update = {
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
     | (
         EvalEditorAction(a),
-        {display: Evaluation(Calculated(Some((exp, editor)))), _},
+        { display: Evaluation(Calculated(Some((exp, editor)))), _ },
       ) =>
       let* editor = CodeSelectable.Update.update(~settings, a, editor);
       {
@@ -200,44 +268,30 @@ module Update = {
         theorems,
       };
     | (UpdateResult(result), _) =>
-      {
-        ...model,
-        result: Calc.NewValue(result),
-        pending_eval_ids:
-          switch (result) {
-          | ProgramResult.ResultPending(_) => model.pending_eval_ids
-          | ProgramResult.ResultOk(_)
-          | ProgramResult.ResultFail(_) => []
-          },
-      }
-      |> Updated.return_quiet
-    | (UpdateStreamingEval(stream), _) =>
-      /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
-       * frozen debug tint; also seed the streaming outbox / pending worklist. */
-      {
-        ...model,
-        result: Calc.NewValue(ProgramResult.evaluating),
-        predicted_reuse: stream.completed,
-        streaming_outbox: Calc.Calculated(Some(stream)),
-        streaming_state: Calc.Pending,
-        pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
-      }
-      |> Updated.return_quiet
-    | (MergeStreamingEval(stream), _) =>
-      let current =
-        model.streaming_outbox
-        |> Calc.get_saved(None)
-        |> Option.value(~default=IncrEval.empty_outbox);
-      {
-        ...model,
-        streaming_outbox:
-          Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
-        streaming_state: Calc.Pending,
-        pending_eval_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
-      }
+      with_result(result, model) |> Updated.return_quiet
+    | (ApplyWorkerMessages(plan, streams, result), _) =>
+      let model =
+        List.fold_left(
+          streams,
+          ~init=
+            switch (plan) {
+            | Some(plan) => with_plan(~settings, plan, model)
+            | None => model
+            },
+          ~f=(model, stream) =>
+          with_merged_stream(~settings, stream, model)
+        );
+      (
+        switch (result) {
+        | Some(result) => with_result(result, model)
+        | None => model
+        }
+      )
       |> Updated.return_quiet;
+    | (UpdateStreamingEval(stream), _) =>
+      with_plan(~settings, stream, model) |> Updated.return_quiet
+    | (MergeStreamingEval(stream), _) =>
+      with_merged_stream(~settings, stream, model) |> Updated.return_quiet
     };
   };
 
@@ -251,6 +305,7 @@ module Update = {
           cached_settings,
           elab,
           cached_targets,
+          cached_foreign,
           result,
           dynamics,
           incr_eval,
@@ -267,13 +322,14 @@ module Update = {
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
-      Calc.set(~eq=Exp.fast_equal_with_lexemes, statics.elaborated, elab);
+      Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
         statics.targets,
         cached_targets,
       );
+    let foreign = Calc.set(Language.ForeignStore.version^, cached_foreign);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -281,12 +337,18 @@ module Update = {
     let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
-     * entries contain OCaml closures. */
+     * entries contain OCaml closures. LAZY: the projection folds the
+     * WHOLE info_map (O(program)), and this calculate runs on every
+     * action — including each streaming-eval update, where nothing
+     * forces it. Post-load stream processing on mega programs was
+     * paying it hundreds of times. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=Calc.get_value(settings).probe_all,
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=Calc.get_value(settings).probe_all,
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -294,7 +356,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc _ = foreign;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -302,8 +365,12 @@ module Update = {
         | Some(queue_worker) =>
           queue_worker({
             expr: elab,
-            eval_info_map,
-            prev: prev_incr,
+            eval_info_map: Lazy.force(eval_info_map),
+            /* The worker keeps its own cache from this key's last run. */
+            prev: IncrEval.empty,
+            use_held_prev: true,
+            foreign: Language.ForeignStore.snapshot(),
+            foreign_version: Language.ForeignStore.version^,
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -311,8 +378,13 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map,
-              prev: prev_incr,
+              eval_info_map: Lazy.force(eval_info_map),
+              /* a cache from before a foreign write may hold a query's
+                 old answer */
+              prev: Calc.is_new(foreign) ? IncrEval.empty : prev_incr,
+              use_held_prev: false,
+              foreign: Language.ForeignStore.snapshot(),
+              foreign_version: Language.ForeignStore.version^,
             })
           ) {
           | Ok((exp, state)) =>
@@ -368,7 +440,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
@@ -380,11 +452,9 @@ module Update = {
       |> {
         let.calc elab = elab
         and.calc streaming_outbox = streaming_outbox;
-        switch (streaming_outbox) {
-        | Some(streaming_outbox) =>
-          Some(StreamCollector.collect_stream_state(streaming_outbox, elab))
-        | None => None
-        };
+        Option.map(streaming_outbox, ~f=streaming_outbox =>
+          StreamCollector.collect_stream_state(streaming_outbox, elab)
+        );
       };
 
     // Turn state into dynamics map
@@ -402,11 +472,43 @@ module Update = {
         and.calc streaming_state = streaming_state;
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
-          Some(dynamics_of_state(state))
+          let fresh = dynamics_of_state(state);
+          /* Streaming restarts with empty results on every eval, so for
+             short evaluations test marks blink out and probe/livelit
+             samples drop to nothing (livelits then dim to their
+             last-good view). Keep the previous run's entries for
+             anything the stream hasn't reached yet — fresh results win
+             per id, and entries for deleted ids are harmless (nothing
+             looks them up) and are replaced wholesale at ResultOk. */
+          switch (dynamics |> Calc.get_saved(None)) {
+          | Some(old) =>
+            let fresh_ids =
+              List.map(~f=fst, fresh.Dynamics.test_results.test_map);
+            let carried =
+              List.filter(
+                ~f=((id, _)) => !List.mem(fresh_ids, id, ~equal=Id.equal),
+                old.Dynamics.test_results.test_map,
+              );
+            Some({
+              ...fresh,
+              test_results:
+                TestResults.mk_results(
+                  fresh.Dynamics.test_results.test_map @ carried,
+                ),
+              probe_map:
+                Id.Map.merge_skewed(
+                  fresh.Dynamics.probe_map,
+                  old.Dynamics.probe_map,
+                  ~combine=(~key as _, fresh_samples, _old) =>
+                  fresh_samples
+                ),
+            });
+          | None => Some(fresh)
+          };
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)
-        | (ProgramResult.ResultOk({state, _}), _) =>
+        | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
       };
@@ -424,7 +526,7 @@ module Update = {
         | (ProgramResult.ResultPending(_), None) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
         | (ProgramResult.ResultFail(_), _) => IncrEval.empty
-        | (ProgramResult.ResultOk({state, _}), _) => state.incr_eval
+        | (ProgramResult.ResultOk({ state, _ }), _) => state.incr_eval
         };
       };
 
@@ -438,7 +540,7 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
-            | ResultOk({result: exp, _}) =>
+            | ResultOk({ result: exp, _ }) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
                  so the result editor is rooted at Exp. */
@@ -506,6 +608,7 @@ module Update = {
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,
+        cached_foreign: foreign |> Calc.save,
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,
@@ -522,7 +625,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
@@ -572,21 +675,55 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
-    | Timeout => "Evaluation timed out"
+    | Timeout =>
+      Printf.sprintf(
+        "Evaluation timed out after %d s",
+        WorkerClient.eval_timeout_ms / 1000,
+      )
     };
 
-  let result_status_of: ProgramResult.t('a) => string =
-    fun
-    | ResultPending(_) => "pending"
-    | ResultOk(_) => "ok"
-    | ResultFail(_) => "fail";
-
-  let status_classes_of: ProgramResult.t('a) => list(string) =
-    fun
-    | ResultPending(AwaitingWorkerAck) => ["pending", "pending-ack"]
-    | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
-    | ResultOk(_) => ["ok"]
-    | ResultFail(_) => ["fail"];
+  /* A failed evaluation has no result to show: just its message, with
+     neither the status block (spinner and ≡) nor the result editor. The
+     result editor is only built (via [code_view]) when there is a result. */
+  let result_bar =
+      (
+        ~code_view: unit => option(Node.t),
+        result: ProgramResult.t(ProgramResult.inner),
+      )
+      : list(Node.t) => {
+    let status_and_result = (~status, ~status_classes) => [
+      div(
+        ~attrs=[Attr.classes(["status", ...status_classes])],
+        [
+          div(~attrs=[Attr.classes(["spinner"])], []),
+          div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
+        ],
+      ),
+      div(
+        ~attrs=[Attr.classes(["result", status])],
+        Option.to_list(code_view()),
+      ),
+    ];
+    switch (result) {
+    | ResultFail(err) => [
+        div(
+          ~attrs=[Attr.classes(["error-msg"])],
+          [text(error_msg(err))],
+        ),
+      ]
+    | ResultPending(AwaitingWorkerAck) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-ack"],
+      )
+    | ResultPending(Evaluating) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-evaluating"],
+      )
+    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    };
+  };
 
   let live_eval =
       (
@@ -599,7 +736,7 @@ module View = {
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
     let editor = Option.map(~f=snd, editor);
-    let code_view =
+    let code_view = () =>
       Option.map(
         ~f=
           (editor: CodeSelectable.Model.t) =>
@@ -620,33 +757,10 @@ module View = {
             ),
         editor,
       );
-    let exn_view =
-      switch (result) {
-      | ResultFail(err) => [
-          div(
-            ~attrs=[Attr.classes(["error-msg"])],
-            [text(error_msg(err))],
-          ),
-        ]
-      | _ => []
-      };
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        exn_view
-        @ [
-          div(
-            ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
-            [
-              div(~attrs=[Attr.classes(["spinner"])], []),
-              div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
-            ],
-          ),
-          div(
-            ~attrs=[Attr.classes(["result", result_status_of(result)])],
-            Option.to_list(code_view),
-          ),
-        ]
+        result_bar(~code_view, result)
         @ (
           locked
             ? []
@@ -702,7 +816,7 @@ module View = {
   let test_status_icon_view =
       (~font_metrics, insts, ms: Haz3lcore.Measured.Shards.t): option(Node.t) =>
     switch (ms) {
-    | [(_, {origin: _, last}), ..._] =>
+    | [(_, { origin: _, last }), ..._] =>
       let status = insts |> TestMap.joint_status |> TestStatus.to_string;
       let pos = DecUtil.abs_position(~font_metrics, last);
       Some(
@@ -723,10 +837,10 @@ module View = {
       List.filter_map(
         ~f=
           ((id, insts)) =>
-            switch (Id.Map.find_opt(id, measured.tiles)) {
-            | Some(ms) => test_status_icon_view(~font_metrics, insts, ms)
-            | None => None
-            },
+            Id.Map.find(measured.tiles, id)
+            |> Option.bind(~f=ms =>
+                 test_status_icon_view(~font_metrics, insts, ms)
+               ),
         test_results.test_map,
       ),
     );
@@ -762,7 +876,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]
@@ -815,7 +929,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]
@@ -838,7 +952,7 @@ module View = {
             | Some(result) => [
                 test_result_layer(
                   ~font_metrics=globals.font_metrics,
-                  ~measured=editor.syntax.measured,
+                  ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
                   result,
                 ),
               ]
@@ -855,7 +969,7 @@ module View = {
         | Some(result) => [
             test_result_layer(
               ~font_metrics=globals.font_metrics,
-              ~measured=editor.syntax.measured,
+              ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
               result,
             ),
           ]

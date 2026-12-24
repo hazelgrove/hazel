@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = (Segment.t, Segment.t);
 
 let unzip: (int, Segment.t) => t = ListUtil.split_n;
@@ -16,9 +16,9 @@ let prepend = (d: Direction.t, seg: Segment.t, (l, r): t): t =>
 let concat = (sibss: list(t)): t =>
   sibss
   |> List.unzip
-  |> PairUtil.map_fst(List.rev)
-  |> PairUtil.map_fst(List.concat)
-  |> PairUtil.map_snd(List.concat);
+  |> Tuple2.map_fst(~f=List.rev)
+  |> Tuple2.map_fst(~f=List.concat)
+  |> Tuple2.map_snd(~f=List.concat);
 
 let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
   Segment.remold(zip(sibs), s) |> unzip(List.length(pre));
@@ -52,31 +52,54 @@ let pop = (from: Direction.t, (pre, suf): t): option((Piece.t, t)) =>
        })
   };
 
-let incomplete_tiles = TupleUtil.map2(Segment.incomplete_tiles);
+let incomplete_tiles = Tuple2.map(~f=Segment.incomplete_tiles);
 
 let local_missing_shards = (sibs: t): list(Tile.t) => {
   let (l, r) = incomplete_tiles(sibs);
   /* Reversing is important here as want to match the lexically closest */
   (l |> List.map(~f=Tile.right_missing_shards) |> List.rev |> List.concat)
-  @ (r |> List.map(~f=Tile.left_missing_shards) |> List.concat);
+  @ (r |> List.concat_map(~f=Tile.left_missing_shards));
 };
 
-let split_by_matching = id => TupleUtil.map2(Segment.split_by_matching(id));
+let split_by_matching = id => Tuple2.map(~f=Segment.split_by_matching(id));
 
 /* Reassemble each side independently (standard behavior) */
-let reassemble = TupleUtil.map2(Segment.reassemble);
+let reassemble = Tuple2.map(~f=Segment.reassemble);
 
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
  * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
-  let pre = Segment.presplit_orphans(pre);
-  let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
-};
+let has_incomplete =
+  List.exists(
+    ~f=
+      fun
+      | Piece.Tile(t) => !Tile.is_complete(t)
+      | _ => false,
+  );
+
+let has_multishard_orphan =
+  List.exists(
+    ~f=
+      fun
+      | Piece.Tile(t) => !Tile.is_complete(t) && List.length(t.shards) > 1
+      | _ => false,
+  );
+
+/* Returns its argument itself when nothing changed: no incomplete tile,
+   or no orphan to presplit and no shard converted. Callers can then tell
+   "no change" by identity instead of comparing every sibling. */
+let rescan = ((pre, suf) as sibs: t): t =>
+  if (!has_incomplete(pre) && !has_incomplete(suf)) {
+    sibs;
+  } else {
+    let presplit = has_multishard_orphan(pre) || has_multishard_orphan(suf);
+    let pre = Segment.presplit_orphans(pre);
+    let suf = Segment.presplit_orphans(suf);
+    let n = List.length(pre);
+    let (combined, converted) = Segment.rescan_changed(pre @ suf);
+    presplit || converted ? ListUtil.split_n(n, combined) : sibs;
+  };
 
 let regrout = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
@@ -87,12 +110,14 @@ let regrout = ((pre, suf): t) => {
 
 let neighbor = (d: Direction.t, (l, r): t): option(Piece.t) =>
   switch (d) {
-  | Left => ListUtil.last_opt(l)
-  | Right => ListUtil.hd_opt(r)
+  | Left => List.last(l)
+  | Right => List.hd(r)
   };
 
-let neighbors: t => (option(Piece.t), option(Piece.t)) =
-  n => (neighbor(Left, n), neighbor(Right, n));
+let neighbors: t => (option(Piece.t), option(Piece.t)) = n => (
+  neighbor(Left, n),
+  neighbor(Right, n),
+);
 
 let trim_secondary = ((l_sibs, r_sibs): t) => (
   Segment.trim_secondary(Right, l_sibs),

@@ -4,12 +4,10 @@ open Mark;
 open Test_Statics_Prelude;
 open Poly;
 
-/* InexhaustiveMatch carries elab_syn_ty for the match head; statics may use a type
-   alias (e.g. Var("Tree")) vs Unknown. Coverage tests care about the example
-   pattern and nested marks, not the exact syntactic type form. */
+/* The example pattern is compared up to its ids. */
 let rec equal_mark_for_coverage = (m1: Mark.t, m2: Mark.t): bool =>
   switch (m1, m2) {
-  | (InexhaustiveMatch(_, ms1, p1), InexhaustiveMatch(_, ms2, p2)) =>
+  | (InexhaustiveMatch(ms1, p1), InexhaustiveMatch(ms2, p2)) =>
     List.equal(equal_mark_for_coverage, ms1, ms2) && Any.fast_equal(p1, p2)
   | _ => m1 == m2
   };
@@ -26,13 +24,13 @@ let equal_errors_map_coverage = Id.Map.equal(equal_issue_for_coverage);
 
 let issue_map_of_marks_map =
     (m: Id.Map.t(list(Mark.t))): Id.Map.t(Test_Statics_Prelude.issue) =>
-  Id.Map.map(ms => Marks(ms), m);
+  Id.Map.map(m, ~f=ms => Marks(ms));
 
 let testable_error_map =
   testable(
     Fmt.using(
       m =>
-        Id.Map.bindings(m)
+        Id.Map.to_alist(m)
         |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
         |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
@@ -79,7 +77,7 @@ let has_errors =
         };
 
       let show_error_map = (m: Id.Map.t(Test_Statics_Prelude.issue)): string =>
-        Id.Map.bindings(m)
+        Id.Map.to_alist(m)
         |> List.sort(~compare=(a, b) => Id.compare(fst(a), fst(b)))
         |> List.map(~f=((id, iss)) =>
              Id.show(id) ++ " => " ++ show_issue(iss)
@@ -171,7 +169,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -211,7 +208,6 @@ let odd_length : [Int] -> Bool =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), list_lit([]))),
@@ -290,7 +286,6 @@ let list_inexhaustive_nil =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(list_lit([]))),
         ),
@@ -311,7 +306,6 @@ let list_inexhaustive_cons =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(cons(wild(), cons(wild(), wild()))),
@@ -336,7 +330,6 @@ let list_inexhaustive_cons_long =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -366,7 +359,6 @@ let list_inexhaustive_tuple_with_elt =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -391,7 +383,6 @@ let list_inexhaustive_triple =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -416,7 +407,6 @@ let list_inexhaustive_triple_elt_first =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -441,7 +431,6 @@ let list_inexhaustive_middle_quad =
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -482,7 +471,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(big_int(Bigint.of_int(0))),
@@ -504,7 +492,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -542,6 +529,67 @@ case x
 end|},
   );
 
+/* The Menhir parser reads no negative float patterns, so these parse
+   with the editor's parser. */
+let has_redundant_arm = (name, src, expected) =>
+  test_case(name, `Quick, () =>
+    check(
+      bool,
+      src,
+      expected,
+      statics(parse_exp(src))
+      |> collect_errors
+      |> Id.Map.exists(~f=marks => List.mem(marks, Redundant, ~equal=(==))),
+    )
+  );
+
+let floats_signed_zeros =
+  has_redundant_arm(
+    "Floats: -0.0 is a different arm from 0.0",
+    "let x : Float = ? in case x | 0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+let floats_signed_zero_redundant =
+  has_redundant_arm(
+    "Floats: a repeated -0.0 is redundant",
+    "let x : Float = ? in case x | -0.0 => 1 | -0.0 => 2 | _ => 3 end",
+    true,
+  );
+
+/* In a later column, 0.0 and -0.0 key different submatrices. */
+let floats_signed_zeros_tuple =
+  has_redundant_arm(
+    "Floats: (-0.0, true) is a different arm from (0.0, true)",
+    "let x : (Float, Bool) = ? in case x | (0.0, true) => 1 | (-0.0, true) => 2 | _ => 3 end",
+    false,
+  );
+
+/* Coverage keys a later column by bits too, not by a 12-digit
+   `string_of_float`. */
+let floats_twelve_digits_tuple =
+  has_redundant_arm(
+    "Floats: floats that agree to 12 digits are different arms",
+    "let x : (Float, Bool) = ? in case x | (_, true) => 1 | (1.0000000000001, false) => 2 | (1.0000000000002, false) => 3 | _ => 4 end",
+    false,
+  );
+
+let floats_ints_unknown =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ? in one column",
+    "let x : ? = ? in case x | 0 => 1 | 0.0 => 2 | _ => 3 end",
+    false,
+  );
+
+/* Under `?`, int and float arms key different submatrices, so 0 and 0.0
+   don't merge: (0.0, true) reaches arm 3. */
+let floats_ints_unknown_tuple =
+  has_redundant_arm(
+    "Floats: 0.0 is a different arm from 0 under ?",
+    "let x : ? = ? in case x | (0, true) => 1 | (0.0, false) => 2 | (0.0, true) => 3 | _ => 4 end",
+    false,
+  );
+
 let floats_non_exhaustive =
   has_errors(
     "Floats: Non-Exhaustive",
@@ -554,7 +602,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(float(0.0))),
         ),
@@ -574,7 +621,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([float(1.0), wild()])),
@@ -622,7 +668,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string("*"))),
         ),
@@ -642,7 +687,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(string(""))),
         ),
@@ -663,7 +707,6 @@ end}}}|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(tuple([string("*"), wild()])),
@@ -714,14 +757,12 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(true))),
         ),
       ]),
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(bool(false))),
         ),
@@ -824,7 +865,6 @@ end}}} in ?
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -851,7 +891,6 @@ let x : Rank = ? in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
         ),
@@ -874,7 +913,6 @@ let f = {{{fun Ace -> ?}}} in
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(IdTagged.FreshGrammar.Pat.(constructor("Jack", None))),
         ),
@@ -900,7 +938,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -927,6 +964,23 @@ let f = fun (x : Tree) ->
     | Node(x::y::tl) => Node(f(x)::[f(Node(y::tl))])
     | Leaf(x) => Leaf(x)
     | Empty => Empty
+  end
+in ?|},
+  );
+
+let seen_ctrs_then_truth_exhaustive =
+  no_errors(
+    "Seen constructors, ints and strings followed by a wildcard column",
+    {|
+type T = +A + B(Int) + C(String) in
+let f = fun (x : (T, Int)) ->
+  case x
+    | (A, 1) => 0
+    | (B(2), 2) => 0
+    | (C("s"), _) => 0
+    | (A, _) => 0
+    | (B(_), _) => 0
+    | (C(_), _) => 0
   end
 in ?|},
   );
@@ -1000,7 +1054,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1027,7 +1080,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1080,7 +1132,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1115,7 +1166,6 @@ in ?|},
     [
       Marks([
         InexhaustiveMatch(
-          FTemp.Typ.unknown(Internal),
           [],
           Grammar.Pat(
             IdTagged.FreshGrammar.Pat.(
@@ -1154,11 +1204,9 @@ let labeled_tuple_additional_error = {
                         Some(
                           Marks([
                             Redundant,
-                            TupleLabelError({
-                              malformed_labels: [],
-                              duplicate_labels: [],
-                              invalid_labels: ["a"],
-                              typ:
+                            ExpectationMismatch({
+                              ana: FTemp.Typ.prod([]),
+                              syn:
                                 FTemp.Typ.prod([
                                   FTemp.Typ.list(
                                     FTemp.Typ.unknown(Internal),
@@ -1168,31 +1216,15 @@ let labeled_tuple_additional_error = {
                                     FTemp.Typ.unknown(Internal),
                                   ),
                                 ]),
+                              written_size: Some(2),
                             }),
                           ]),
                         ),
                       [
                         list_lit([]),
                         tup_label(
-                          ~ann=
-                            Some(
-                              Marks([
-                                TupleLabelError({
-                                  malformed_labels: [],
-                                  duplicate_labels: [],
-                                  invalid_labels: ["a"],
-                                  typ:
-                                    FTemp.Typ.tup_label(
-                                      FTemp.Typ.label("a"),
-                                      FTemp.Typ.unknown(Internal),
-                                    ),
-                                }),
-                              ]),
-                            ),
-                          label(
-                            ~ann=Some(Marks([InvalidLabel("a", [])])),
-                            "a",
-                          ),
+                          ~ann=Some(Marks([InvalidLabel("a", [])])),
+                          label("a"),
                           empty_hole(),
                         ),
                       ],
@@ -1294,6 +1326,89 @@ let regression_2074_tuplabel_emptyhole_label =
     }
   );
 
+/* `Ctr.float_of_ctr` decodes the ctrs `Ctr.of_float` makes, compared by
+   bits so -0.0 survives, and gives `None` (shown as a wildcard) for any
+   other ctr: one without the "f" prefix, one whose payload after it is not
+   an int64, or one `of_float` wouldn't write even though the payload
+   parses as an int64. */
+let float_ctr_decoding = (name, ctr, expected: option(float)) =>
+  test_case(name, `Quick, () =>
+    check(
+      option(int64),
+      name,
+      Option.map(~f=Util.FloatUtil.bits, expected),
+      Option.map(~f=Util.FloatUtil.bits, Coverage.Ctr.float_of_ctr(ctr)),
+    )
+  );
+
+let float_ctr_decoding_tests = [
+  float_ctr_decoding(
+    "Float ctr: round-trips 1.5",
+    Coverage.Ctr.of_float(1.5),
+    Some(1.5),
+  ),
+  float_ctr_decoding(
+    "Float ctr: round-trips -0.0",
+    Coverage.Ctr.of_float(-0.0),
+    Some(-0.0),
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (int ctr)",
+    Coverage.Ctr.of_sint(5),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (string ctr)",
+    Coverage.Ctr.of_string("f1"),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: missing prefix (empty)",
+    Coverage.Ctr.mk("", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (false ctr)",
+    Coverage.Ctr.false_ctr,
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (empty)",
+    Coverage.Ctr.mk("f", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: malformed payload (int64 overflow)",
+    Coverage.Ctr.mk("f99999999999999999999", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (leading zeros)",
+    Coverage.Ctr.mk("f007", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (plus sign)",
+    Coverage.Ctr.mk("f+5", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (hex)",
+    Coverage.Ctr.mk("f0x10", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: non-canonical payload (underscore)",
+    Coverage.Ctr.mk("f1_0", 0),
+    None,
+  ),
+  float_ctr_decoding(
+    "Float ctr: canonical payload with arguments",
+    Coverage.Ctr.mk("f0", 1),
+    None,
+  ),
+];
+
 let tests = (
   "Pattern Coverage Checker",
   [
@@ -1325,6 +1440,12 @@ let tests = (
     integers_tuple_non_exhaustive,
     integers_redundant,
     floats_exhaustive,
+    floats_signed_zeros,
+    floats_signed_zero_redundant,
+    floats_signed_zeros_tuple,
+    floats_twelve_digits_tuple,
+    floats_ints_unknown,
+    floats_ints_unknown_tuple,
     floats_non_exhaustive,
     floats_tuple_non_exhaustive,
     floats_redundant,
@@ -1344,6 +1465,7 @@ let tests = (
     rank_fun_inexhaustive,
     nested_constructors_inexhaustive,
     nested_constructors_exhaustive,
+    seen_ctrs_then_truth_exhaustive,
     multiple_holes_irredundant,
     unknown_scrutinee_exhaustive,
     unknown_scrutinee_redundant_vars,
@@ -1361,5 +1483,6 @@ let tests = (
     exhaustive_strings_with_wilds,
     exhaustive_bools_with_wilds,
     regression_2074_tuplabel_emptyhole_label,
-  ],
+  ]
+  @ float_ctr_decoding_tests,
 );

@@ -1,27 +1,27 @@
 open Ppx_yojson_conv_lib.Yojson_conv;
 open Js_of_ocaml;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type dir =
   | KeyUp
   | KeyDown;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type key =
   | D(string)
   | U(string);
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type sys =
   | Mac
   | PC;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type held =
   | Down
   | Up;
 
-[@deriving (show({with_path: false}), yojson)]
+[@deriving (show({ with_path: false }), yojson)]
 type t = {
   key,
   code: string,
@@ -30,6 +30,11 @@ type t = {
   meta: held,
   ctrl: held,
   alt: held,
+  /* Tag of the DOM element the keydown originated from, e.g. "INPUT",
+     "TEXTAREA", "SELECT", "BODY". Listeners use this to skip handling
+     when the user is typing into a form element. */
+  target_tag: option(string),
+  target_id: option(string),
 };
 
 let get_key = evt =>
@@ -53,14 +58,30 @@ let to_held: bool => held = b => b ? Down : Up;
 let get_code = evt =>
   Js.to_string(Js.Optdef.get(evt##.code, () => Js.string("")));
 
+let get_target_tag_and_id = (evt): (option(string), option(string)) =>
+  switch (Js.Opt.to_option(evt##.target)) {
+  | None => (None, None)
+  | Some(el) =>
+    let el = Js.Unsafe.coerce(el);
+    let tag = Js.to_string(el##.tagName);
+    let id =
+      Js.Optdef.case(el##.id, () => None, s => Some(Js.to_string(s)));
+    (Some(tag), id);
+  };
+
 let mk = (dir, evt): t => {
-  key: key_of(dir, evt),
-  code: get_code(evt),
-  sys: Os.is_mac^ ? Mac : PC,
-  shift: to_held(shift_held(evt)),
-  meta: to_held(meta_held(evt)),
-  ctrl: to_held(ctrl_held(evt)),
-  alt: to_held(alt_held(evt)),
+  let (target_tag, target_id) = get_target_tag_and_id(evt);
+  {
+    key: key_of(dir, evt),
+    code: get_code(evt),
+    sys: Os.is_mac^ ? Mac : PC,
+    shift: to_held(shift_held(evt)),
+    meta: to_held(meta_held(evt)),
+    ctrl: to_held(ctrl_held(evt)),
+    alt: to_held(alt_held(evt)),
+    target_tag,
+    target_id,
+  };
 };
 
 /* Keyboard event handler for focusable components.
@@ -68,8 +89,8 @@ let mk = (dir, evt): t => {
 let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
   Virtual_dom.Vdom.(
     Attr.many([
-      Attr.on_keydown(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup(evt => f(mk(KeyUp, evt))),
+      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
+      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
       Attr.tabindex(0),
     ])
   );
@@ -80,7 +101,7 @@ let handler = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
 let listener = (~f: t => Virtual_dom.Vdom.Effect.t(unit)) =>
   Virtual_dom.Vdom.(
     Attr.many([
-      Attr.on_keydown(evt => f(mk(KeyDown, evt))),
-      Attr.on_keyup(evt => f(mk(KeyUp, evt))),
+      Attr.on_keydown_js_of_ocaml(evt => f(mk(KeyDown, evt))),
+      Attr.on_keyup_js_of_ocaml(evt => f(mk(KeyUp, evt))),
     ])
   );

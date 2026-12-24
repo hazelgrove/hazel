@@ -1,7 +1,7 @@
 open Sexplib.Std;
 open Ppx_yojson_conv_lib.Yojson_conv;
 // invariant: List.length(as) == List.length(bs) + 1
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a, 'b) = (list('a), list('b));
 
 let mk = (as_: list('a), bs: list('b)): t('a, 'b) => {
@@ -15,7 +15,7 @@ let first_a = ((as_, _): t('a, _)): 'a => {
 };
 let last_a = ((as_, _): t('a, _)): 'a => {
   assert(!List.is_empty(as_));
-  ListUtil.last(as_);
+  List.last_exn(as_);
 };
 
 let rev = (rev_a, rev_b, (as_, bs): t('a, 'b)): t('a, 'b) => (
@@ -27,6 +27,13 @@ let cons = (a: 'a, b: 'b, (as_, bs): t('a, 'b)): t('a, 'b) => (
   [a, ...as_],
   [b, ...bs],
 );
+let singleton = (a: 'a): t('a, _) => ([a], []);
+
+let map_hd = (f_a: 'a => 'a, (as_, bs): t('a, 'b)): t('a, 'b) => (
+  [as_ |> List.hd_exn |> f_a, ...as_ |> List.tl_exn],
+  bs,
+);
+
 let get_as: t('a, _) => list('a) = fst;
 let get_bs: t(_, 'b) => list('b) = snd;
 

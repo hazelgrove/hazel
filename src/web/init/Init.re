@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
   editor:
@@ -10,7 +9,11 @@ let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
 };
 
 let documentation_slides: list((string, PersistentZipper.t)) =
-  Docslides.Slides.all_slides @ B2t2.Slides.all_slides;
+  Docslides.Slides.all_slides
+  @ Livelitdemos.Slides.all_slides
+  @ Livelitdemos.Slides.playground_slides
+  @ Mvu.Slides.all_slides
+  @ B2t2.Slides.all_slides;
 
 /* LAZY: the CLI links this module (--linkall) and must not pay the
    all-slides unpersist at module init; the browser forces it on first
@@ -45,9 +48,8 @@ let find_documentation_slide = (name: string) => {
 
 let default_documentation_slide_name =
     (name: string): CellEditor.Model.persistent => {
-  OptUtil.get(
-    () => empty_cell_editor_persistent(~root=Exp),
-    find_documentation_slide(name),
+  Option.value_or_thunk(find_documentation_slide(name), ~default=() =>
+    empty_cell_editor_persistent(~root=Exp)
   );
 };
 

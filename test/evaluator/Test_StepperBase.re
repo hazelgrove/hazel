@@ -140,10 +140,8 @@ module InductionCaseHelpers = {
       : Web.InductionCase.model'(StepperBase.step_model) => {
     let goal_exp = parse_exp(goal_str);
     let step =
-      switch (build_step_chain(step_kinds)) {
-      | Some(s) => s
-      | None => StepperBase.init_step
-      };
+      build_step_chain(step_kinds)
+      |> Option.value(~default=StepperBase.init_step);
     mk_case(~pattern_str, ~inner_exp=goal_exp, ~step, ());
   };
 
@@ -605,7 +603,7 @@ let tests = (
         // Need to add xs to context with List type for IH generation to work
         let xs_entry: Ctx.entry =
           VarEntry({
-            name: "xs",
+            name: TyVar.of_written("xs"),
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,
@@ -617,7 +615,7 @@ let tests = (
 
         // Verify the proof
         switch (model.step_kind) {
-        | InductionStep({cases, is_exhaustive, validity, _}) =>
+        | InductionStep({ cases, is_exhaustive, validity, _ }) =>
           check(int, "should have 2 cases", 2, List.length(cases));
           check(
             bool,

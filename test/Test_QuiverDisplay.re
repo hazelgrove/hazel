@@ -16,13 +16,12 @@ let font_metrics: FontMetrics.t = {
 };
 
 let chips_of = (input: string): list((int, int, string)) => {
-  let z =
-    Test_Editing.perform(Zipper.init(), Test_Editing.mk(input ++ "¦"));
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(input ++ "¦"));
   let syntax = CachedSyntax.init(z);
   let engine_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let caret = Zipper.Caret.point(syntax.measured, z);
+  let caret = Zipper.Caret.point(CachedSyntax.measured(syntax), z);
   QuiverDec.bubbles(
-    ~measured=syntax.measured,
+    ~measured=CachedSyntax.measured(syntax),
     ~font_metrics,
     ~caret_pos=Some((caret.row, caret.col)),
     ~owned=CompletionQuery.chips_at_caret(~seg=engine_seg, z),
@@ -87,8 +86,8 @@ let flagpole_edges =
                                     CaretDec.caret_base_path(side, shape)
                                   ) {
                                   | [
-                                      Util.SvgUtil.Path.M({x, y}),
-                                      H_({dx}),
+                                      Util.SvgUtil.Path.M({ x, y }),
+                                      H_({ dx }),
                                       ..._,
                                     ] =>
                                     let origin_x =

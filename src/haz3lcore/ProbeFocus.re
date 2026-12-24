@@ -1,13 +1,12 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
  * collision cleanup, dead-pin drop, ephemeral regeneration, and
  * sample-focus resolution/alignment against the latest dynamics. */
-open Util;
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.sample_focus.pending_focus) {
   | None => z
-  | Some({probe_id, target_stack}) =>
+  | Some({ probe_id, target_stack }) =>
     switch (Dynamics.Map.lookup(probe_id, dynamics)) {
     | None => z
     | Some(samples) =>
@@ -27,7 +26,7 @@ let cursor_is_aligned_uncached =
     true;
   } else {
     let all_probe_ids =
-      List.map(~f=fst, Id.Map.bindings(z.refractors.multis.ephemerals))
+      List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
       @ List.map(~f=fst, z.refractors.manuals);
     List.exists(
       ~f=
@@ -84,14 +83,18 @@ let cursor_is_aligned = (~dynamics: Dynamics.Map.t, z: Zipper.t): bool => {
 let caret_nearest_ephemeral =
     (~syntax: CachedSyntax.t, z: Zipper.t): option(Id.t) => {
   switch (Indicated.index(z)) {
-  | Some(piece_id) when Id.Map.mem(piece_id, z.refractors.multis.ephemerals) =>
+  | Some(piece_id) when Id.Map.mem(z.refractors.multis.ephemerals, piece_id) =>
     Some(piece_id)
   | _ =>
-    let caret_pt = Zipper.Caret.point(syntax.measured, z);
-    Id.Map.bindings(z.refractors.multis.ephemerals)
+    let caret_pt = Zipper.Caret.point(CachedSyntax.measured(syntax), z);
+    Id.Map.to_alist(z.refractors.multis.ephemerals)
     |> List.find_map(~f=((id, _)) =>
          switch (
-           TermData.extreme_measures(id, syntax.term_data, syntax.measured)
+           TermData.extreme_measures(
+             id,
+             syntax.term_data,
+             CachedSyntax.measured(syntax),
+           )
          ) {
          | Some((start_pt, end_pt))
              when
@@ -138,7 +141,7 @@ let resolve_pending_probe_cursor =
         (None, false);
       } else {
         let all_ids =
-          List.map(~f=fst, Id.Map.bindings(z.refractors.multis.ephemerals))
+          List.map(~f=fst, Id.Map.to_alist(z.refractors.multis.ephemerals))
           @ List.map(~f=fst, z.refractors.manuals);
         switch (all_ids) {
         | [] => (None, false)
@@ -167,7 +170,7 @@ let resolve_pending_probe_cursor =
           id =>
             switch (Dynamics.Map.lookup(id, dynamics)) {
             | Some([_, ..._] as s) => Some((id, s))
-            | Some([]) => None
+            | Some([])
             | None => None
             },
         ids,
@@ -175,10 +178,10 @@ let resolve_pending_probe_cursor =
     switch (first_with_samples) {
     | Some((probe_id, samples)) =>
       let ap_id =
-        switch (Statics.Map.lookup(probe_id, info_map)) {
-        | Some(statics) => Sample.Focus.cur_var_ap(statics)
-        | None => None
-        };
+        Option.bind(
+          Statics.Map.lookup(probe_id, info_map),
+          ~f=Sample.Focus.cur_var_ap,
+        );
       let selected =
         Sample.Selection.most_aligned_sample(
           ~ap_id,
@@ -246,14 +249,11 @@ let drop_dead_pin = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
         };
       let alive = (s: Sample.t) => {
         let s_ids = CallStack.ids_of_stack(s.call_stack);
-        ListUtil.is_suffix_of(pinned_ids, s_ids)
+        List.is_suffix(s_ids, ~suffix=pinned_ids, ~equal=Id.equal)
         || Option.equal(Id.equal, Some(s.syntax_id), head_id)
         && List.equal(Id.equal, s_ids, tail_ids);
       };
-      Id.Map.exists(
-        (_, samples) => List.exists(~f=alive, samples),
-        dynamics,
-      )
+      Id.Map.exists(dynamics, ~f=samples => List.exists(~f=alive, samples))
         ? Some(stack) : None;
     | x => x
     }

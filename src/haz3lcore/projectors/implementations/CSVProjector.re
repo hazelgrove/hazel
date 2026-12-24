@@ -5,7 +5,7 @@ open ProjectorBase;
 let clss = Attr.classes;
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model =
     | NoFile // No file selected
     | FileLoaded({
@@ -13,7 +13,7 @@ module M: Projector = {
         content: string,
         with_headers: bool,
       }); // File loaded with header toggle
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | SetFile({
         filename: string,
@@ -22,13 +22,13 @@ module M: Projector = {
     | ToggleHeaders
     | Reset;
 
-  let init = (a: Language.Any.t): option(model) => {
+  let init = (a: Language.Any.t, _) => {
     switch (a) {
-    | Exp({term: ListLit([]), _}) => Some(NoFile) // No file selected
+    | Exp({ term: ListLit([]), _ }) => Some((NoFile, None)) // No file selected
     | _ => None
     };
   };
-  let put = (info, rows: CsvUtil.csv_data): Base.segment => {
+  let put = (info, rows: CsvUtil.csv_data): Language.Any.t => {
     let exp: Language.Exp.term =
       switch (rows) {
       | CsvUtil.WithHeaders(rows) =>
@@ -79,8 +79,7 @@ module M: Projector = {
       };
 
     switch (
-      info.utility.lift_syntax(
-        ~inline=true,
+      info.utility.lift_term(
         fun
         | Exp(any) =>
           Exp({
@@ -96,23 +95,25 @@ module M: Projector = {
     };
   };
 
-  let reset_syntax = (info: info): Base.segment => {
+  let reset_syntax = (info: info): Language.Any.t => {
     put(info, CsvUtil.WithoutHeaders([]));
   };
 
   let focusable = Focusable.non;
+  let dynamics = false;
   let elaborate_syntax = false;
-  let placeholder = (m, _) =>
+  let placeholder = (m, _, _) =>
     switch (m) {
-    | FileLoaded({filename, _}) =>
+    | FileLoaded({ filename, _ }) =>
       ProjectorCore.Shape.inline(
         Unicode.Width.columns_of_string(filename) + 6,
       ) // Account for reset button and toggle
-    | NoFile => ProjectorCore.Shape.inline(13)
+    | NoFile => ProjectorCore.Shape.inline(11)
     };
+  let splice_rows = (_, _, _) => Id.Map.empty;
   let update = (m: model, _, action: action) => {
     switch (action) {
-    | SetFile({filename, content}) =>
+    | SetFile({ filename, content }) =>
       FileLoaded({
         filename,
         content,
@@ -120,13 +121,13 @@ module M: Projector = {
       })
     | ToggleHeaders =>
       switch (m) {
-      | FileLoaded({filename, content, with_headers}) =>
+      | FileLoaded({ filename, content, with_headers }) =>
         FileLoaded({
           filename,
           content,
           with_headers: !with_headers,
         })
-      | _ => m
+      | NoFile => m
       }
     | Reset => NoFile
     };
@@ -135,7 +136,7 @@ module M: Projector = {
   let file_select_button =
       (
         ~tooltip="",
-        _,
+        input_id: string,
         icon,
         on_input:
           option(Js_of_ocaml.Js.t(Js_of_ocaml.File.file)) =>
@@ -143,20 +144,31 @@ module M: Projector = {
       ) => {
     Node.(
       Util.WebUtil.(
-        /* https://stackoverflow.com/questions/572768/styling-an-input-type-file-button */
-        label([
-          // ~attrs=[Attr.for_(id)],
+        /* Programmatic click, not label activation: Firefox refuses to
+           open the picker for a label wrapping a hidden file input. */
+        span([
           File_select.single(
             ~extra_attrs=[
               Attr.class_("file-select-button"),
-              // Attr.id(id),
+              Attr.id(input_id),
             ],
             ~accept=[`Extension("csv")],
             ~on_input,
             (),
           ),
           span(
-            ~attrs=[clss(["icon"]), Attr.title(tooltip)],
+            ~attrs=[
+              clss(["icon"]),
+              Attr.title(tooltip),
+              Attr.on_click(_ => {
+                switch (JsUtil.get_elem_by_id_opt(input_id)) {
+                | Some(el) =>
+                  Js_of_ocaml.Js.Unsafe.meth_call(el, "click", [||]) |> ignore
+                | None => ()
+                };
+                Virtual_dom.Vdom.Effect.Stop_propagation;
+              }),
+            ],
             [text(icon)],
           ),
         ])
@@ -164,15 +176,16 @@ module M: Projector = {
     );
   };
   let error = (_, _): option(ProjectorBase.error) => None;
+  let context_actions = (_, _, ~splice as _) => [];
 
-  let view = ({model, info, local, parent, _}: View.args(model, action)) =>
+  let view = ({ model, info, local, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.span(
         switch (model) {
         | NoFile => [
             file_select_button(
               ~tooltip="Load CSV",
-              "import-csv",
+              "csv-file-" ++ Id.cls(info.id),
               "Load CSV",
               (file: option(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))) => {
               switch (file) {
@@ -187,6 +200,7 @@ module M: Projector = {
                         CsvUtil.parse_csv_with_headers(content),
                       );
                     Bonsai.Effect.Expert.handle(
+                      ~on_exn=raise,
                       Effect.Many([
                         local(
                           SetFile({
@@ -194,7 +208,7 @@ module M: Projector = {
                             content,
                           }),
                         ),
-                        parent(SetSyntax(put(info, csv_data))),
+                        parent(SetTerm(put(info, csv_data), false)),
                       ]),
                     );
                   },
@@ -204,16 +218,16 @@ module M: Projector = {
               }
             }),
           ]
-        | FileLoaded({filename, content, with_headers}) => [
+        | FileLoaded({ filename, content, with_headers }) => [
             Node.div(
               ~attrs=[Attr.class_("csv-loaded-container")],
               [
                 Node.span(
                   ~attrs=[
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       Effect.Many([
                         local(Reset),
-                        parent(SetSyntax(reset_syntax(info))),
+                        parent(SetTerm(reset_syntax(info), false)),
                       ])
                     }),
                     Attr.class_("reset-button"),
@@ -230,7 +244,7 @@ module M: Projector = {
                     clss(
                       ["toggle-switch"] @ (with_headers ? ["active"] : []),
                     ),
-                    Attr.on_click(_ => {
+                    Attr.on_click_js_of_ocaml(_ => {
                       let csv_data =
                         if (with_headers) {
                           CsvUtil.WithoutHeaders(
@@ -243,7 +257,7 @@ module M: Projector = {
                         };
                       Effect.Many([
                         local(ToggleHeaders),
-                        parent(SetSyntax(put(info, csv_data))),
+                        parent(SetTerm(put(info, csv_data), false)),
                       ]);
                     }),
                     Attr.title("Toggle headers"),

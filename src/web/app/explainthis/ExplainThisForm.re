@@ -3,21 +3,21 @@ open Haz3lcore;
 // TODO Make unified way of using consistent metavariables for syntactic forms
 // TODO Use /tau instead of ty when can do that and still have highlighting work
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type typfun_examples =
   | Basic
   | EmptyHole
   | MultiHole /* TODO: Maybe no good examples with Multihole? */
   | Var;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type fun_examples =
   | Basic
   | Wild
@@ -39,7 +39,7 @@ type fun_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type let_examples =
   | Basic
   | Wild
@@ -59,7 +59,7 @@ type let_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -77,7 +77,7 @@ type numeric_bin_op_examples =
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type example_id =
   | RecTyp
   | Deferral
@@ -113,6 +113,7 @@ type example_id =
   | IfTrue
   | IfFalse
   | SeqBasic
+  | BindBasic
   | SeqTest
   | TestTrue
   | TestFalse
@@ -154,7 +155,11 @@ type example_id =
   | SigLet1
   | SigType1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  | ModuleDotTyp1
+  | ModuleDotExp1
+  | SigModule1
+  | SigTypeAbstract1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -166,7 +171,7 @@ type example = {
   message: string,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type pat_sub_form_id =
   | Base
   | EmptyHole
@@ -193,7 +198,7 @@ type pat_sub_form_id =
 /* `enumerate` gives all_of_form_id, which the characterization test uses to
    tell "this doc is not covered by the corpus" apart from "this doc cannot be
    reached at all". */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type form_id =
   | Derivation
   | EmptyHoleExp
@@ -231,6 +236,7 @@ type form_id =
   | LivelitName
   | IfExp
   | SeqExp
+  | BindExp
   | UseExp
   | TestExp
   | HintedTestExp
@@ -305,7 +311,13 @@ type form_id =
   | SigLetDecl
   | SigTypeDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  | ModuleRefTyp
+  | ModuleDotTyp
+  | ModuleMember
+  | ModuleDotExp
+  | SigModuleDecl
+  | SigTypeAbstractDecl;
 
 type form = {
   id: form_id,
@@ -322,7 +334,7 @@ type form = {
 
 /* A group's id is the id of its most specific form, so one enum serves both.
    Kept as a named alias so signatures still say which of the two they mean. */
-[@deriving (show({with_path: false}), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type group_id = form_id;
 
 type group = {

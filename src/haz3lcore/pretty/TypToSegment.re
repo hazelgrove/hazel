@@ -9,7 +9,9 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
+    /* A fold is how the editor shows a written type: a type shown in the
+       inspector or a message is the one it hides (#2177) */
+    |> Typ.forget_projectors
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -23,7 +25,7 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   };
 };
 
-let to_segment = ({typ, settings}) =>
+let to_segment = ({ typ, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.strip_if_incomplete(Typ(typ))
@@ -33,7 +35,7 @@ let diff_ids = (~ctx=?, ~against: t, t: t) =>
   Typ.diff(~ctx?, against.typ, t.typ) |> Id.Set.of_list;
 
 let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
-  let {typ, _} = prepare(~settings, typ);
+  let { typ, _ } = prepare(~settings, typ);
   let ok = ref(true);
   let _ =
     Typ.map_term(

@@ -104,13 +104,33 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
 (* Same name alphabet as `identifier`, minus `'`, matching Token.is_livelit:
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
-let comment = '#' [^ '#' '\n']* '#'
+let comment = '#' [^ '#']* '#'
 
 rule token = 
     parse 
-    | "undef" { UNDEF}
+    | "undefined" { UNDEF }
     | whitespace {token lexbuf }
-    | comment { token lexbuf }
+    | comment as text {
+        (* The lexer consumes the whole block at once. Keep diagnostics for
+           the following token on the correct line (including CRLF input). *)
+        let n = String.length text in
+        let rec lines i count bol =
+          if i >= n then (count, bol) else
+          match text.[i] with
+          | '\r' when i + 1 < n && Char.equal text.[i + 1] '\n' ->
+              lines (i + 2) (count + 1) (i + 2)
+          | '\r' | '\n' -> lines (i + 1) (count + 1) (i + 1)
+          | _ -> lines (i + 1) count bol
+        in
+        let count, bol = lines 0 0 0 in
+        if count > 0 then begin
+          let pos = lexbuf.lex_curr_p in
+          lexbuf.lex_curr_p <- { pos with
+            pos_lnum = pos.pos_lnum + count;
+            pos_bol = pos.pos_cnum - n + bol }
+        end;
+        token lexbuf
+      }
     | newline { advance_line lexbuf; token lexbuf}
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
@@ -122,6 +142,9 @@ rule token =
     | "false" { FALSE }
     | "module" { MODULE }
     | "let" { LET }
+    | "do" { DO }
+    | "quote" { QUOTE }
+    | "unquote" { UNQUOTE }
     | "in" { IN }
     | "end" { END }
     | "fun" { FUN }
@@ -138,6 +161,7 @@ rule token =
     | "{" { push_delim '{'; OPEN_CURLY }
     | "}" { pop_delim (); CLOSE_CURLY }
     | "->" { DASH_ARROW }
+    | "<-" { LEFT_ARROW }
     | "=>" { EQUAL_ARROW }
     | "=" { SINGLE_EQUAL }
     | "..." { TUPLE_EXTENSION }
@@ -152,8 +176,7 @@ rule token =
     | "/" { DIVIDE }
     | "**" {POWER}
     | "<" { LESS_THAN}
-    (* the action syntax: let x <- m in e, c := v. One token each, as the editor lexes them *)
-    | "<-" { LEFT_ARROW }
+    (* the action syntax: c := v, one token, as the editor lexes it (and `<-` above, for let x <- m in e) *)
     | ":=" { COLON_EQUAL }
     | "<=" { LESS_THAN_EQUAL }
     | ">" { GREATER_THAN }

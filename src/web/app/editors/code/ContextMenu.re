@@ -26,10 +26,10 @@ let menu_width_estimate = 180.0; /* px - based on min-width: 160px + padding */
  * stays local to the editor menu. */
 let direction_class = (dir: Menu.open_direction): string =>
   switch (dir) {
-  | {vertical: `Down, horizontal: `Right} => "open-down-right"
-  | {vertical: `Down, horizontal: `Left} => "open-down-left"
-  | {vertical: `Up, horizontal: `Right} => "open-up-right"
-  | {vertical: `Up, horizontal: `Left} => "open-up-left"
+  | { vertical: `Down, horizontal: `Right } => "open-down-right"
+  | { vertical: `Down, horizontal: `Left } => "open-down-left"
+  | { vertical: `Up, horizontal: `Right } => "open-up-right"
+  | { vertical: `Up, horizontal: `Left } => "open-up-left"
   };
 
 let caret_menu_gap = 0.0;
@@ -40,13 +40,17 @@ let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
   row_height +. shadow;
 };
 
-let pos_style =
+/* Where the menu's corner goes, in pixels from the code container's
+ * origin. The menu is position: fixed (see FloatingElement): it usually
+ * extends past the code's top or bottom edge, where the box a cell's code
+ * scrolls in (cell.css) would clip it. */
+let pos_attrs =
     (
       point: Point.t,
       font_metrics: FontMetrics.t,
       direction: Menu.open_direction,
     )
-    : string => {
+    : list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
   let caret_top = Float.of_int(point.row) *. font_metrics.row_height;
   let caret_bottom = caret_top +. caret_bottom_offset(font_metrics);
@@ -55,7 +59,15 @@ let pos_style =
     | `Down => caret_bottom +. caret_menu_gap
     | `Up => caret_top -. caret_menu_gap
     };
-  sprintf("position: absolute; left: %fpx; top: %fpx;", left, top);
+  [
+    Attr.create("data-float-anchor-class", "code-container"),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-left", Float.to_string(left)),
+    Attr.create(
+      "style",
+      "position: fixed; visibility: hidden; top: 0; left: 0;",
+    ),
+  ];
 };
 
 /* ============================================================
@@ -69,6 +81,7 @@ module Shortcuts = {
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
+  let placement = () => Os.is_mac^ ? "⌥S" : "Alt+S";
   let introduce = () => Os.is_mac^ ? "⌘I" : "Ctrl+I";
   let select_current_term = () => Os.is_mac^ ? "⌘D" : "Ctrl+D";
   let cut = () => Os.is_mac^ ? "⌘X" : "Ctrl+X";
@@ -82,7 +95,12 @@ module Shortcuts = {
  * the view layer supplies the text (see CodeEditable.perform_from_menu). */
 type command =
   | Perform(Action.t)
-  | PasteFromClipboard;
+  | PasteFromClipboard
+  /* A link to what is under the cursor. Like Paste, not an editor action:
+     the URL is assembled from things the editor does not know -- which slide
+     this is and what the sidebar is showing -- and written to the system
+     clipboard (see CodeEditable.perform_from_menu). */
+  | CopyDeepLink;
 
 let action_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, action) =>
   Menu.action_item(
@@ -166,7 +184,7 @@ let type_annotation_data =
 
 let jump_to_binding_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (OptUtil.and_then(Language.Info.get_binding_site, ci)) {
+  switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -183,7 +201,7 @@ let introduce_data =
   | Some(
       Language.Info.InfoExp({
         cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -199,7 +217,7 @@ let introduce_data =
   | Some(
       Language.Info.InfoPat({
         cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ana, _})))),
+        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
         ctx,
         _,
       }),
@@ -227,7 +245,8 @@ let introduce_data =
  * would prompt on every right-click. Rich web editors (Google Docs, VS
  * Code for the Web) leave Paste enabled for the same reason and only
  * find out at click time. */
-let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
+let clipboard_data =
+    (~linkable: bool, z: Zipper.t): list(Menu.item(command)) => {
   let has_selection = !Selection.is_empty(z.selection);
   [
     action_item(
@@ -243,7 +262,22 @@ let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
       Action.Copy,
     ),
     command_item(~shortcut=Shortcuts.paste(), "Paste", PasteFromClipboard),
-  ];
+  ]
+  /* Only where a link can name where it lands: the documentation deck
+     addresses its slides by name, and nothing else does yet, so elsewhere
+     the row would copy a link back to whatever the follower had open. */
+  @ (
+    linkable
+      ? [
+        command_item(
+          ~tooltip=
+            "Copy a link to this term, on this slide, with the sidebar as it is",
+          "Copy URL",
+          CopyDeepLink,
+        ),
+      ]
+      : []
+  );
 };
 
 let select_current_term_data = (): list(Menu.item(command)) => [
@@ -259,14 +293,13 @@ module Projectors = {
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.for_index(z)) {
-      | Some({piece: Projector({syntax, _}), _}) =>
-        MakeTerm.for_projection(Piece.unparenthesize(syntax))
+      | Some({ piece: Projector({ syntax, _ }), _ }) =>
+        MakeTerm.for_projection(syntax)
       | _ =>
         let* info = Indicated.ci_of(z, info_map);
         Language.Info.any_of(info);
       }
-    | [Projector({syntax, _})] =>
-      MakeTerm.for_projection(Piece.unparenthesize(syntax))
+    | [Projector({ syntax, _ })] => MakeTerm.for_projection(syntax)
     | seg => MakeTerm.for_projection(seg)
     };
 
@@ -280,7 +313,7 @@ module Projectors = {
       : option(ProjectorCore.Kind.t) => {
     let (module P) = ProjectorInit.to_module(kind);
     let* term = target_term(z, info_map);
-    switch (P.init(term)) {
+    switch (P.init(term, [])) {
     | Some(_) => Some(kind)
     | None =>
       if (P.elaborate_syntax) {
@@ -289,7 +322,7 @@ module Projectors = {
           let term_id = Language.Exp.rep_id(exp);
           switch (Language.Exp.find_by_id(term_id, elaborated)) {
           | Some(elab_exp) =>
-            let+ _ = P.init(Exp(elab_exp));
+            let+ _ = P.init(Exp(elab_exp), []);
             kind;
           | None => None
           };
@@ -302,12 +335,36 @@ module Projectors = {
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {
-    let* {piece, _} = Indicated.for_index(z);
+    let* { piece, _ } = Indicated.for_index(z);
     switch (piece) {
-    | Projector({kind, _}) => Some(kind)
+    | Projector({ kind, _ }) => Some(kind)
     | _ => None
     };
   };
+
+  let indicated_placement = (z: Zipper.t): option(ProjectorCore.Placement.t) => {
+    let* { piece, _ } = Indicated.for_index(z);
+    switch (piece) {
+    | Projector({ placement, _ }) => Some(placement)
+    | _ => None
+    };
+  };
+
+  /* Dock/undock the indicated projector's primary UI to the sidebar */
+  let placement_data = (z: Zipper.t): list(Menu.item(command)) =>
+    switch (indicated_placement(z)) {
+    | None => []
+    | Some(placement) => [
+        action_item(
+          ~shortcut=Shortcuts.placement(),
+          switch (placement) {
+          | Inline => "Move to sidebar"
+          | Sidebar => "Move inline"
+          },
+          Action.Project(TogglePlacement),
+        ),
+      ]
+    };
 
   let shortcut_of =
       (
@@ -334,6 +391,7 @@ module Projectors = {
     | Csv => "CSV"
     | Table => "Table"
     | Livelit => "Livelit"
+    | HTML => "HTML"
     | Keybinding => "Keybinding"
     | Color => "Color"
     | Probe => "Probe" /* shouldn't appear in menu */
@@ -399,7 +457,7 @@ module Projectors = {
       );
     };
 
-    List.map(~f=make_item, kinds);
+    List.map(~f=make_item, kinds) @ placement_data(z);
   };
 };
 
@@ -419,6 +477,60 @@ let refractor_actions_data =
   @ type_annotation_data(~can_type=can_statics, probe_status, ci);
 };
 
+/* Actions contributed by the projector whose splice hosts the caret.
+ * Only the innermost host is consulted: for a table nested inside a
+ * table cell, the menu shows the inner table's actions. */
+module SpliceHost = {
+  let rec find_host =
+          (splice_id: Id.t, seg: Segment.t): option(Base.projector) =>
+    List.find_map(seg, ~f=(p: Base.piece) =>
+      switch (p) {
+      | Projector(pr) =>
+        List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) =>
+          Id.equal(s.id, splice_id)
+        )
+          ? Some(pr) : find_host(splice_id, pr.syntax)
+      | Splice(s) => find_host(splice_id, s.content)
+      | Tile(t) => List.find_map(t.children, ~f=find_host(splice_id))
+      | Grout(_)
+      | Secondary(_) => None
+      }
+    );
+
+  let data =
+      (
+        ~syntax: CachedSyntax.t,
+        ~info_map: Language.Statics.Map.t,
+        ~dynamics: Language.Dynamics.Map.t,
+        ~elaborated: Language.Exp.t,
+        z: Zipper.t,
+      )
+      : list(Menu.item(command)) =>
+    {
+      let* splice_id = Zipper.splice_context(z);
+      /* Search the full document segment from the zipper: in a splice
+       * sub-editor, [syntax]'s main_splice is swapped to the splice's
+       * own frame, whose segment doesn't contain the host projector. */
+      let* pr = find_host(splice_id, Zipper.unselect_and_zip(z));
+      let+ (idx, _) =
+        List.findi(syntax.projector_list, ~f=(_, id) => Id.equal(id, pr.id));
+      let (module P) = ProjectorInit.to_module(pr.kind);
+      let info =
+        ProjectorInfo.mk_info(
+          pr,
+          ~sample_focus=z.refractors.sample_focus,
+          ~statics=info_map,
+          ~dynamics,
+          ~elaborated=Some(elaborated),
+        );
+      P.context_actions(pr.model, info, ~splice=splice_id)
+      |> List.map(~f=({ label, action }: ProjectorBase.context_action) =>
+           action_item(label, ProjectorView.handle(idx, pr.kind, action))
+         );
+    }
+    |> Option.value(~default=[]);
+};
+
 /* ============================================================
  * Menu assembly
  * ============================================================
@@ -429,17 +541,22 @@ let refractor_actions_data =
 
 let get_sections =
     (
+      ~linkable: bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~syntax: CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       z: Zipper.t,
     )
     : list(list(Menu.item(command))) => {
   let ci = Indicated.ci_of(z, info_map);
   [
+    /* Section 0: Actions from the projector hosting the caret's splice */
+    SpliceHost.data(~syntax, ~info_map, ~dynamics, ~elaborated, z),
     /* Section 1: Navigation & Selection */
     jump_to_binding_data(ci) @ select_current_term_data(),
     /* Section 2: Clipboard */
-    clipboard_data(z),
+    clipboard_data(~linkable, z),
     /* Section 3: Refactoring */
     introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
@@ -453,26 +570,24 @@ let get_sections =
 /* Flatten sections by interspersing `Menu.Divider` between non-empty ones. */
 let flatten_sections =
     (sections: list(list(Menu.item(command)))): list(Menu.item(command)) =>
-  List.fold_left(
-    ~f=
-      (acc, section) =>
-        switch (acc, section) {
-        | (_, []) => acc
-        | ([], items) => items
-        | (acc, items) => acc @ [Menu.divider] @ items
-        },
-    ~init=[],
-    sections,
-  );
+  sections
+  |> List.filter(~f=section => !List.is_empty(section))
+  |> List.intersperse(~sep=[Menu.divider])
+  |> List.concat;
 
 let get_all_items =
     (
+      ~linkable: bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~syntax: CachedSyntax.t,
+      ~dynamics: Language.Dynamics.Map.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(
+    get_sections(~linkable, ~info_map, ~elaborated, ~syntax, ~dynamics, z),
+  );
 
 /* ============================================================
  * Update + keyboard
@@ -496,8 +611,11 @@ module WithContext = {
    * `Some(effect)` for handled keys, `None` to let the editor see them. */
   let handle_listener_key =
       (
+        ~linkable: bool,
         ~info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
+        ~syntax: CachedSyntax.t,
+        ~dynamics: Language.Dynamics.Map.t,
         ~zipper: Zipper.t,
         ~dispatch_menu: Menu.action => Ui_effect.t(unit),
         ~dispatch_action: command => Ui_effect.t(unit),
@@ -505,7 +623,15 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~info_map, ~elaborated, zipper);
+    let items =
+      get_all_items(
+        ~linkable,
+        ~info_map,
+        ~elaborated,
+        ~syntax,
+        ~dynamics,
+        zipper,
+      );
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -537,9 +663,13 @@ let get_direction =
   | Some(container) =>
     let rect = container##getBoundingClientRect;
     let caret_left =
-      rect##.left +. Float.of_int(point.col) *. font_metrics.col_width;
+      Js_of_ocaml.Js.to_float(rect##.left)
+      +. Float.of_int(point.col)
+      *. font_metrics.col_width;
     let caret_top =
-      rect##.top +. Float.of_int(point.row + 1) *. font_metrics.row_height;
+      Js_of_ocaml.Js.to_float(rect##.top)
+      +. Float.of_int(point.row + 1)
+      *. font_metrics.row_height;
     let space =
       Menu.space_from(
         ~anchor_top=caret_top,
@@ -557,18 +687,21 @@ let get_direction =
 
 let view =
     (
+      ~linkable: bool,
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
+      ~dynamics: Language.Dynamics.Map.t,
       ~font_metrics: FontMetrics.t,
       ~model: Menu.t,
       z: Haz3lcore.Zipper.t,
     )
     : Node.t => {
-  let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let caret_point = Zipper.Caret.point(CachedSyntax.measured(syntax), z);
+  let items =
+    get_all_items(~linkable, ~info_map, ~elaborated, ~syntax, ~dynamics, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,
@@ -583,12 +716,15 @@ let view =
   } else {
     let direction = get_direction(caret_point, font_metrics);
     let dir_class = direction_class(direction);
-    let style = pos_style(caret_point, font_metrics, direction);
-
     div(
       ~attrs=[
-        Attr.classes(["context-menu", "nut-menu", dir_class]),
-        Attr.create("style", style),
+        Attr.classes([
+          "context-menu",
+          "nut-menu",
+          "floating-fixed",
+          dir_class,
+        ]),
+        ...pos_attrs(caret_point, font_metrics, direction),
       ],
       [div_c("group", [div_c("contents", menu_items)])],
     );

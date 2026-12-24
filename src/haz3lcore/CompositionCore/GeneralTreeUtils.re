@@ -3,6 +3,17 @@ open Language;
 open Language.Statics;
 open HighLevelNodeMap.Utils;
 
+/* The entries of [info_map] at [roots] and below them. */
+let subtree_under = (roots: list(Id.t), info_map: Id.Map.t(Info.t)) =>
+  Id.Map.filteri(info_map, ~f=(~key as id, ~data as child) =>
+    List.exists(~f=Id.equal(id), roots)
+    || List.exists(
+         ~f=
+           root => List.exists(~f=Id.equal(root), Info.ancestors_of(child)),
+         roots,
+       )
+  );
+
 let subtree_of =
     (
       ~info: Info.t,
@@ -14,9 +25,9 @@ let subtree_of =
     : Statics.Map.t => {
   let map =
     switch (info) {
-    | InfoExp({user_term: term, _}) =>
+    | InfoExp({ user_term: term, _ }) =>
       switch (Exp.term_of(term)) {
-      | Let(pat, def, body) when Option.is_some(FunctionSugar.detect(pat)) =>
+      | Let(pat, def, body) when Option.is_some(Pat.function_sugar(pat)) =>
         /* The surface f(args) binder is only a function definition in
            its enclosing let. Rechecking it as a standalone pattern
            incorrectly demands that f be a constructor. Reuse the
@@ -25,14 +36,7 @@ let subtree_of =
           (of_pat ? [Pat.rep_id(pat)] : [])
           @ (of_def ? [Exp.rep_id(def)] : [])
           @ (of_body ? [Exp.rep_id(body)] : []);
-        Id.Map.filter(
-          (id, child) =>
-            List.mem(roots, id, ~equal=Id.equal)
-            || List.exists(roots, ~f=root =>
-                 List.mem(Info.ancestors_of(child), root, ~equal=Id.equal)
-               ),
-          orig_info_map,
-        );
+        subtree_under(roots, orig_info_map);
       | Let(pat, def, body) =>
         let pat_info = pat_to_pat(pat, orig_info_map);
         let def_info = exp_to_exp(def, orig_info_map);
@@ -184,6 +188,17 @@ let subtree_of =
           ),
         )
       }
+    | InfoMod({ user_term: item, _ }) =>
+      /* A module item has no body. The statics of the requested parts are
+         reused as they are: an item is checked as part of its module. */
+      let roots =
+        List.filter_map(
+          ~f=
+            ((wanted, part)) =>
+              wanted ? Option.map(~f=Any.rep_id, part) : None,
+          [(of_pat, Mod.pat(item)), (of_def, Mod.def(item))],
+        );
+      subtree_under(roots, orig_info_map);
     | _ => raise(Failure("Current node is not an expression"))
     };
 
@@ -206,7 +221,7 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -225,6 +240,11 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
       body_coctx,
     );
+  | InfoMod({ co_ctx, scope_co_ctx, _ }) =>
+    VarMap.filter(
+      ((var_name, _)) => !VarMap.contains(co_ctx, var_name),
+      scope_co_ctx,
+    )
   | _ =>
     raise(
       Failure("Current node is not a let, type alias, or module expression"),
@@ -239,6 +259,7 @@ let rec var_names_of_pat = (pat: Pat.t): list(string) => {
   | TupLabel(pat1, pat2)
   | Cons(pat1, pat2) => var_names_of_pat(pat1) @ var_names_of_pat(pat2)
   | Parens(pat)
+  | Splice(pat)
   | Asc(pat, _) => var_names_of_pat(pat)
   | ListLit(pats)
   | Tuple(pats) => List.concat_map(~f=var_names_of_pat, pats)
@@ -267,6 +288,41 @@ let get_refs_to_after_pattern_edit =
     )
     : CoCtx.t => {
   let exp_to_info = (term: Exp.t): Info.t => exp_to_info(term, info_map);
+  /* Fn-sugar (`let f(x) = def`) scopes f AND the params over the def (it
+     desugars to a recursive `let f = fun x -> def`), so recursive calls
+     and param uses live in the def's co_ctx; over the body only f is
+     bound. Applied only when old and new patterns are both sugar — for
+     plain lets the pattern does not scope over the def. Note the
+     whole-let co_ctx unions in the def's co_ctx unfiltered, so for
+     recursive bindings the pre-edit co_ctx filter below would wrongly
+     drop the body's refs to f. */
+  let is_sugar = (p: Pat.t) => Option.is_some(Pat.function_sugar(p));
+  let refs_after_sugar_edit = (~p_old: Pat.t, ~def: Exp.t, ~body_coctx) => {
+    let old_names = var_names_of_pat(p_old);
+    let head_names = var_names_of_pat(Pat.binder(p_old));
+    let def_refs =
+      switch (exp_to_info(def)) {
+      | InfoExp({ co_ctx, _ }) =>
+        VarMap.filter(
+          ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
+          co_ctx,
+        )
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => []
+      };
+    let body_refs =
+      VarMap.filter(
+        ((n, _)) => List.mem(head_names, n, ~equal=String.equal),
+        body_coctx,
+      );
+    def_refs @ body_refs;
+  };
   switch (pre_edit_let_info, post_edit_let_info) {
   | (InfoExp(pre_let), InfoExp(term_after)) =>
     let entire_coctx = pre_let.co_ctx;
@@ -276,7 +332,7 @@ let get_refs_to_after_pattern_edit =
       | TyAlias(_, _, body)
       | ModuleExp(_, _, body) =>
         switch (exp_to_info(body)) {
-        | InfoExp({co_ctx, _}) => co_ctx
+        | InfoExp({ co_ctx, _ }) => co_ctx
         | _ =>
           raise(
             Failure("Body of let/type alias/module is not an expression"),
@@ -289,50 +345,48 @@ let get_refs_to_after_pattern_edit =
           ),
         )
       };
-    /* Fn-sugar (`let f(x) = def`) scopes f AND the params over the def (it
-       desugars to a recursive `let f = fun x -> def`), so recursive calls
-       and param uses live in the def's co_ctx; over the body only f is
-       bound. Applied only when old and new patterns are both sugar — for
-       plain lets the pattern does not scope over the def. Note the
-       whole-let co_ctx unions in the def's co_ctx unfiltered, so for
-       recursive bindings the entire_coctx filter below would wrongly drop
-       the body's refs to f. */
-    let sugar_head_name = (p: Pat.t): option(string) =>
-      switch (FunctionSugar.detect(p)) {
-      | Some((f_name, _, _)) =>
-        switch (Pat.term_of(f_name)) {
-        | Var(n) => Some(n)
-        | _ => None
-        }
-      | None => None
-      };
     switch (
       Exp.term_of(pre_let.user_term),
       Exp.term_of(term_after.user_term),
     ) {
     | (Let(p_old, _, _), Let(p_new, def, _))
-        when
-          Option.is_some(sugar_head_name(p_old))
-          && Option.is_some(FunctionSugar.detect(p_new)) =>
-      let old_names = var_names_of_pat(p_old);
-      let head_name = Option.value_exn(sugar_head_name(p_old));
-      let def_refs =
-        switch (exp_to_info(def)) {
-        | InfoExp({co_ctx, _}) =>
-          VarMap.filter(
-            ((n, _)) => List.mem(old_names, n, ~equal=Poly.equal),
-            co_ctx,
-          )
-        | _ => []
-        };
-      let body_refs =
-        VarMap.filter(((n, _)) => String.equal(n, head_name), body_coctx);
-      def_refs @ body_refs;
+        when is_sugar(p_old) && is_sugar(p_new) =>
+      refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
     | _ =>
       VarMap.filter(
         ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
         body_coctx,
       )
+    };
+  | (InfoMod(pre_item), InfoMod(item_after)) =>
+    let body_coctx = item_after.scope_co_ctx;
+    let unaffected = () =>
+      VarMap.filter(
+        ((var_name, _)) => !VarMap.contains(pre_item.co_ctx, var_name),
+        body_coctx,
+      );
+    switch (pre_item.user_term.term) {
+    | ModLet(p_old, _) when is_sugar(p_old) =>
+      switch (item_after.user_term.term) {
+      | ModLet(p_new, def) when is_sugar(p_new) =>
+        refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ModLet(_)
+      | ModType(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | ModVal(_) => unaffected()
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModLet(_)
+    | ModType(_)
+    | ModExp(_)
+    | ModuleMod(_)
+    | ModVal(_) => unaffected()
     };
   | _ =>
     raise(
@@ -345,7 +399,7 @@ let get_refs_to_after_pattern_edit =
 
 let get_var_names_from_pat = (curr: Info.t): list(string) => {
   switch (curr) {
-  | InfoPat({user_term: term, _}) => var_names_of_pat(term)
+  | InfoPat({ user_term: term, _ }) => var_names_of_pat(term)
   | _ => raise(Failure("Pat is not a pattern"))
   };
 };
@@ -356,25 +410,29 @@ let get_var_names_from_pat = (curr: Info.t): list(string) => {
     even one already shadowed locally — counts. */
 let name_occurs_within =
     (~root_id: Id.t, ~info_map: Id.Map.t(Info.t), name: string): bool => {
-  Id.Map.exists(
-    (_id, info: Info.t) =>
-      List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
-      && (
-        switch (info) {
-        | InfoExp({user_term, _}) =>
-          switch (Exp.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
-        | InfoPat({user_term, _}) =>
-          switch (Pat.term_of(user_term)) {
-          | Var(n) => String.equal(n, name)
-          | _ => false
-          }
+  Id.Map.exists(info_map, ~f=(info: Info.t) =>
+    List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
+    && (
+      switch (info) {
+      | InfoExp({ user_term, _ }) =>
+        switch (Exp.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
         | _ => false
         }
-      ),
-    info_map,
+      | InfoPat({ user_term, _ }) =>
+        switch (Pat.term_of(user_term)) {
+        | Var(n) => String.equal(n, name)
+        | _ => false
+        }
+      | InfoDrv(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | Secondary(_) => false
+      }
+    )
   );
 };
 
@@ -397,12 +455,8 @@ let update_use_sites_of_var =
                 let id = entry.CoCtx.id;
                 switch (Select.tile(id, acc_z')) {
                 | Some(z') =>
-                  switch (
-                    Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
-                  ) {
-                  | Some(z'') => z''
-                  | None => z'
-                  }
+                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
+                  |> Option.value(~default=z')
                 | None => acc_z'
                 };
               },
@@ -433,7 +487,7 @@ let update_use_sites_of_pat =
    that case up front (see the Update(Pattern) arm in [[CompositionGo]]), so
    hitting it here is a hard error rather than a silent no-op.
    */
-  switch (ListUtil.opt_zip(old_names, new_names)) {
+  switch (ListUtil.combine_opt(old_names, new_names)) {
   | None =>
     raise(
       Failure(

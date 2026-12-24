@@ -12,10 +12,10 @@ open Poly;
      2. Editor.Model.mk(~root) propagates this sort to the term builder so
         the initial zipper is constructed with the correct sort. */
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Perform.state;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     root: Sort.t,
     state,
@@ -32,7 +32,7 @@ module Model = {
     syntax: CachedSyntax.init(zipper),
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     root: Sort.t,
     zipper: PersistentZipper.t,
@@ -60,7 +60,7 @@ module Model = {
       ed.state.zipper
       |> Zipper.unselect_and_zip
       |> Segment.convex_grout
-      |> Util.ListUtil.last_opt;
+      |> List.last;
     Language.Statics.Map.ctx_of(grout.id, info_map);
   };
 };
@@ -150,7 +150,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        {state, syntax, root}: Model.t,
+        { state, syntax, root }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -168,11 +168,23 @@ module Update = {
       );
 
     /* 2. Record target column if moving up/down */
-    let state = update_col_target(~measured=syntax.measured, a, state);
+    let state =
+      update_col_target(~measured=CachedSyntax.measured(syntax), a, state);
 
     /* 3. Update the zipper */
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
+
+    /* Layout-level edits (projector SetModel) are run through `calculate`
+     * with is_edited=false so statics/evaluation are reused, but the
+     * syntax cache must still be rebuilt: the model lives in the segment
+     * and feeds placeholder shapes/measured. Mark it old here so
+     * CachedSyntax.calculate takes the full-rebuild path. */
+    let syntax =
+      switch (Action.recompute_level(a)) {
+      | Layout => CachedSyntax.mark_old(syntax)
+      | Full => syntax
+      };
 
     Model.{
       root,
@@ -191,7 +203,7 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        {syntax, state, root}: Model.t,
+        { syntax, state, root }: Model.t,
       )
       : Model.t => {
     /* 1. Recalculate the autocomplete buffer if necessary.
@@ -215,14 +227,12 @@ module Update = {
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
-      PerfTimer.time("editor-syntax", () =>
-        CachedSyntax.calculate(
-          zipper,
-          statics.info_map,
-          new_dynamics,
-          ~elaborated=Some(statics.elaborated),
-          syntax,
-        )
+      CachedSyntax.calculate(
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
       );
 
     /* 3. Probe effects: collision cleanup, auto-probe regeneration,
@@ -276,5 +286,5 @@ module Update = {
   };
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Model.t;

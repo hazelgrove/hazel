@@ -11,7 +11,9 @@ let max_ack_retries = 3;
 let eval_timeout_ms = 20000; // Evaluation timeout in ms
 
 type callbacks = {
-  on_result: Response.t => unit,
+  on_result:
+    (~final_streams: list((key, ServerMessage.stream_update)), Response.t) =>
+    unit,
   on_timeout: Request.batch => unit,
   on_ack: ServerMessage.reuse_predictions => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
@@ -34,6 +36,10 @@ let worker_coverage = (): list(string) =>
 let next_request_id = ref(0);
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
+
+/* The request whose messages are still being taken, if any. */
+let latest_request_id = (): option(int) =>
+  Option.map(~f=l => l.request.request_id, latest_request^);
 let eval_timeout_id = ref(None);
 
 let clear_timer = timer_ref => {
@@ -98,7 +104,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
             | Expire => on_expire()
             }
           ),
-          float_of_int(delay_ms),
+          Js.float(float_of_int(delay_ms)),
         ),
       );
   };
@@ -109,7 +115,7 @@ let set_deadline = (timer_ref, ~delay_ms: int, on_expire: unit => unit) => {
  * and timers for superseded requests are dropped. */
 let with_latest = (request_id, f) =>
   switch (latest_request^) {
-  | Some({request: {request_id: latest_id, _}, _} as latest)
+  | Some({ request: { request_id: latest_id, _ }, _ } as latest)
       when request_id == latest_id =>
     f(latest)
   | Some(_)
@@ -122,8 +128,30 @@ let with_latest = (request_id, f) =>
  *
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
+/* Whether the worker's table of shared values (Util.ShareCodec) must start
+   over with the next request: at first, after the worker restarts, after a
+   Resend, or after a request could not be shared. */
+let share_reset = ref(true);
+
 let post_evaluate = (worker, request: Request.t) => {
-  let encoded = Active.encode_request(ClientMessage.Evaluate(request));
+  if (Util.ShareCodec.Client.size() > Util.ShareCodec.max_entries) {
+    share_reset := true;
+  };
+  let reset = share_reset^;
+  if (reset) {
+    Util.ShareCodec.Client.reset();
+  };
+  let msg =
+    switch (Util.ShareCodec.Client.encode(request)) {
+    | shared =>
+      share_reset := false;
+      ClientMessage.EvaluateShared(reset, shared);
+    | exception _ =>
+      /* too deep to walk: send it whole, and start the tables over */
+      share_reset := true;
+      ClientMessage.Evaluate(request);
+    };
+  let encoded = Active.encode_request(msg);
   EvalMetrics.record_sent(~request, ~encoded);
   worker##postMessage(encoded);
 };
@@ -145,46 +173,106 @@ let cancel = (): unit => {
   latest_request := None;
 };
 
+/* Shared responses (WorkerServer.post_message): after one named a value
+   this client does not hold, the rest of the old stream is ignored until
+   the worker starts its table over. */
+let awaiting_response_reset = ref(false);
+
+/* A response as the worker meant it, a shared one decoded. None: ignored,
+   while waiting for the worker's reset. Error: it named a value this
+   client does not hold; the caller asks for the reset (and the
+   evaluation again, whose answer it was). */
+let unshare = (msg: ServerMessage.t): option(result(ServerMessage.t, unit)) =>
+  switch (msg) {
+  | ServerMessage.Shared(reset, shared) =>
+    if (reset) {
+      Util.ShareCodec.Worker.reset();
+      awaiting_response_reset := false;
+    };
+    if (awaiting_response_reset^) {
+      None;
+    } else {
+      switch (Util.ShareCodec.Worker.decode(shared)) {
+      | msg => Some(Ok(msg))
+      | exception _ =>
+        Util.ShareCodec.Worker.reset();
+        awaiting_response_reset := true;
+        Some(Error());
+      };
+    };
+  | msg => Some(Ok(msg))
+  };
+
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
-      switch (Active.decode_response(evt##.data)) {
-      | ServerMessage.Ack({request_id}) =>
-        /* Liveness only — reuse tinting arrives next via ReusePlan. */
-        with_latest(request_id, _ => clear_timer(ack_timeout_id))
-      | ServerMessage.ReusePlan({request_id, initial}) =>
-        with_latest(request_id, latest => latest.callbacks.on_ack(initial))
-      | ServerMessage.Stream({request_id, key, update}) =>
-        with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
-        )
-      | ServerMessage.Result(result) as msg =>
-        with_latest(
-          result.request_id,
-          latest => {
-            clear_timeouts();
-            latest_request := None;
-            /* Hand the result off first; benchmarking the other encodings
-             * can take tens of ms and must not delay evaluation latency. */
-            latest.callbacks.on_result(result.response);
-            WorkerMetrics.record_response(result.request_id, msg);
-            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-          },
-        )
-      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+      let handle = (msg: ServerMessage.t) =>
+        switch (msg) {
+        | ServerMessage.Shared(_) => () /* unshared before here */
+        | ServerMessage.Resend({ request_id }) =>
+          with_latest(
+            request_id,
+            latest => {
+              share_reset := true;
+              post_evaluate(worker, latest.request);
+            },
+          )
+        | ServerMessage.Ack({ request_id }) =>
+          /* Liveness only — reuse tinting arrives next via ReusePlan. */
+          with_latest(request_id, _ => clear_timer(ack_timeout_id))
+        | ServerMessage.ReusePlan({ request_id, initial }) =>
+          with_latest(request_id, latest => latest.callbacks.on_ack(initial))
+        | ServerMessage.Stream({ request_id, key, update }) =>
+          with_latest(request_id, latest =>
+            latest.callbacks.on_stream(key, update)
+          )
+        | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+        | ServerMessage.Result(result) as msg =>
+          with_latest(
+            result.request_id,
+            latest => {
+              clear_timeouts();
+              latest_request := None;
+              /* Hand the result off first; benchmarking the other encodings
+               * can take tens of ms and must not delay evaluation latency. */
+              latest.callbacks.on_result(
+                ~final_streams=
+                  List.map(
+                    ~f=(st: ServerMessage.stream) => (st.key, st.update),
+                    result.final_streams,
+                  ),
+                result.response,
+              );
+              WorkerMetrics.record_response(result.request_id, msg);
+              EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
+            },
+          )
+        };
+      switch (unshare(Active.decode_response(evt##.data))) {
+      | Some(Ok(msg)) => handle(msg)
+      | None => ()
+      | Some(Error ()) =>
+        worker##postMessage(
+          Active.encode_request(ClientMessage.ResetResponses),
+        );
+        switch (latest_request^) {
+        | Some(latest) => post_evaluate(worker, latest.request)
+        | None => ()
+        };
       };
       Js._true;
     });
 };
 
-let init_worker: unit => Js.t(Worker.worker(Active.request, Active.response)) =
-  () => {
-    let worker = Worker.create(name);
-    setup_worker_message_handler(worker);
-    worker;
-  };
+let init_worker
+    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+    () => {
+  let worker = Worker.create(name);
+  setup_worker_message_handler(worker);
+  worker;
+};
 
 /* Main starts the worker at page load (see there); get_worker also creates
    it on first use if nothing has yet. Not at module init: the test binary
@@ -205,6 +293,7 @@ let get_worker = () =>
 
 let restart_worker = (): unit => {
   EvalMetrics.incr_restarts();
+  share_reset := true;
   switch (worker_ref.contents) {
   | Some(w) => w##terminate
   | None => ()
@@ -288,7 +377,22 @@ let supersede =
       (
         batch @ carried,
         {
-          on_result: split(prev.callbacks.on_result, callbacks.on_result),
+          /* The branch's on_result also carries the final stream updates;
+             split them by key along with the response. */
+          on_result: (~final_streams, items) => {
+            let (old_s, fresh_s) =
+              List.partition_tf(final_streams, ~f=((key, _)) =>
+                is_old(key)
+              );
+            let (old, fresh) =
+              List.partition_tf(items, ~f=((key, _)) => is_old(key));
+            if (!List.is_empty(old)) {
+              prev.callbacks.on_result(~final_streams=old_s, old);
+            };
+            if (!List.is_empty(fresh)) {
+              callbacks.on_result(~final_streams=fresh_s, fresh);
+            };
+          },
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
           on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
           on_stream: (key, update) =>
@@ -304,7 +408,12 @@ let supersede =
 let request =
     (
       batch: Request.batch,
-      ~on_result: Response.t => unit,
+      ~on_result:
+         (
+           ~final_streams: list((key, ServerMessage.stream_update)),
+           Response.t
+         ) =>
+         unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: ServerMessage.reuse_predictions => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,

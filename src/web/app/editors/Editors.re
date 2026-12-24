@@ -1,21 +1,25 @@
 open Util;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type mode =
-    | Scratch
-    | Documentation
-    | Exercises
-    | Config
-    | Tutorial;
+    EditorMode.t = | Scratch | Documentation | Exercises | Config | Tutorial;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Model.t)
     | Documentation(ScratchMode.Model.t)
     | Exercises(ExercisesMode.Model.t)
     | Config(ConfigurationMode.Model.t)
     | Tutorial(TutorialsMode.Model.t);
+
+  let mode_of: t => mode =
+    fun
+    | Scratch(_) => Scratch
+    | Documentation(_) => Documentation
+    | Exercises(_) => Exercises
+    | Config(_) => Config
+    | Tutorial(_) => Tutorial;
 
   let mode_string: t => string =
     fun
@@ -35,14 +39,12 @@ module Model = {
     fun
     | Scratch(m)
     | Documentation(m) =>
-      switch (List.nth(m.scratchpads, m.current)) {
-      | Some(sp) =>
+      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
         switch (sp.kind) {
         | Code(_) => true
         | Drv(_) => false
         }
-      | None => false
-      }
+      )
     | Tutorial(_) => true
     | Config(_)
     | Exercises(_) => false;
@@ -83,7 +85,7 @@ module Model = {
    may read as "Derivations"; we accept that during deserialization and
    coerce to Scratch. */
 module StoreMode = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Model.mode;
   let key_string = Store.key_to_string(Store.Mode);
   let default = (): Model.mode => Tutorial;
@@ -139,28 +141,67 @@ module Store = {
 
   let load_scratch = (~settings) => {
     let (default_current, default_names) = scratch_defaults();
+    /* No reconcile: the scratch default is a seed ("Scratchpad 1"), not
+       shipped content, so splicing it back in would hand a fresh empty
+       pad to everyone who renamed or deleted theirs. */
     ScratchMode.Persist.load_all(
       "scratch",
       ~settings,
       ~default_names,
       ~default_current,
+      ~reconcile=false,
     )
     |> ScratchMode.integrate_share(~settings);
   };
 
   let load_documentation = (~settings) => {
     let (default_current, default_names) = doc_defaults();
+    /* Reconcile: these are shipped reference slides, so a browser that
+       has been here before still has to pick up ones added since. */
     ScratchMode.Persist.load_all(
       "doc",
       ~settings,
       ~default_names,
       ~default_current,
+      ~reconcile=true,
     );
   };
 
   let load_config = (~settings) =>
     ConfigurationMode.StoreConfig.load()
     |> ConfigurationMode.Model.unpersist(~settings);
+
+  /* A `?slide=` names a documentation slide, so open the deck there instead
+     of wherever this browser left it. Matching against the deck as loaded
+     rather than the shipped names is what survives a slide added, removed or
+     renamed since this browser last visited. A name that matches nothing is
+     ignored rather than opening the deck somewhere arbitrary: a link that has
+     gone stale should be no worse than no link at all.
+
+     `hydrate_current` is not optional: `load_all` reads only the slide it
+     opens on and leaves every other one dormant, so moving `current` without
+     it lands on a placeholder -- the deck names the right slide, the
+     breadcrumb agrees, and the editor is empty. */
+  let linked_slide = (~settings): option(ScratchMode.Model.t) =>
+    switch (DeepLink.slide()) {
+    | None => None
+    | Some(_) =>
+      let m = load_documentation(~settings);
+      switch (DeepLink.slide_index(ScratchMode.Model.scratchpad_names(m))) {
+      | None => None
+      | Some(current) =>
+        Some(
+          ScratchMode.Persist.hydrate_current(
+            ~settings,
+            "doc",
+            {
+              ...m,
+              current,
+            },
+          ),
+        )
+      };
+    };
 
   let load = (~settings, ~instructor_mode) => {
     let has_share_params =
@@ -170,21 +211,24 @@ module Store = {
     if (has_share_params) {
       Model.Scratch(load_scratch(~settings));
     } else {
-      let mode = StoreMode.load();
-      switch (mode) {
-      | Scratch => Model.Scratch(load_scratch(~settings))
-      | Documentation => Model.Documentation(load_documentation(~settings))
-      | Tutorial =>
-        Model.Tutorial(
-          TutorialsMode.Store.load(~settings, ~instructor_mode)
-          |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
-        )
-      | Exercises =>
-        Model.Exercises(
-          ExercisesMode.Store.load(~settings, ~instructor_mode)
-          |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
-        )
-      | Config => Model.Config(load_config(~settings))
+      switch (linked_slide(~settings)) {
+      | Some(m) => Model.Documentation(m)
+      | None =>
+        switch (StoreMode.load()) {
+        | Scratch => Model.Scratch(load_scratch(~settings))
+        | Documentation => Model.Documentation(load_documentation(~settings))
+        | Tutorial =>
+          Model.Tutorial(
+            TutorialsMode.Store.load(~settings, ~instructor_mode)
+            |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
+          )
+        | Exercises =>
+          Model.Exercises(
+            ExercisesMode.Store.load(~settings, ~instructor_mode)
+            |> ExercisesMode.Model.unpersist(~settings, ~instructor_mode),
+          )
+        | Config => Model.Config(load_config(~settings))
+        }
       };
     };
   };
@@ -221,7 +265,7 @@ module Store = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | SwitchMode(Model.mode)
     /* Switch to Config mode showing a particular config slide. */
@@ -419,7 +463,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Scratch(ScratchMode.Selection.t)
     | Exercises(ExercisesMode.Selection.t)
@@ -427,6 +471,32 @@ module Selection = {
     | Configuration(ConfigurationMode.Selection.t)
     | Assistant;
   /* Assistant = user has focus in the sidebar (e.g. agent panel text box) */
+
+  /* Only derivations have cells that an edit can remove. */
+  let clamp = (~selection: t, editors: Model.t): t =>
+    switch (selection) {
+    | Scratch(s) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        Scratch(ScratchMode.Selection.clamp(~selection=s, m))
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => selection
+      }
+    | Exercises(s) =>
+      switch (editors) {
+      | Exercises(m) =>
+        Exercises(ExercisesMode.Selection.clamp(~selection=s, m))
+      | Scratch(_)
+      | Documentation(_)
+      | Config(_)
+      | Tutorial(_) => selection
+      }
+    | Tutorial(_)
+    | Configuration(_)
+    | Assistant => selection
+    };
 
   let get_cursor_info =
       (
@@ -679,19 +749,11 @@ module View = {
         [
           select(
             ~attrs=[
-              Attr.on_change(_ =>
+              Attr.on_change_js_of_ocaml(_ =>
                 fun
                 | "Scratch" => inject(Update.SwitchMode(Scratch))
                 | "Documentation" => inject(Update.SwitchMode(Documentation))
-                | "Tutorial" =>
-                  // Default the sidebar to the task reference panel so
-                  // tutorial users see the reference material on entry.
-                  Ui_effect.Many([
-                    inject(Update.SwitchMode(Tutorial)),
-                    globals.inject_global(
-                      Set(Sidebar(SwitchPanel(TaskReference))),
-                    ),
-                  ])
+                | "Tutorial" => inject(Update.SwitchMode(Tutorial))
                 | "Exercises" => inject(Update.SwitchMode(Exercises))
                 | "Configuration" => inject(Update.SwitchMode(Config))
                 | _ => failwith("Invalid mode")

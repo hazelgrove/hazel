@@ -2,19 +2,19 @@ open MenhirParser;
 open Alcotest;
 open Language;
 module Fresh = IdTagged.FreshGrammar;
+// This is syntactic with ignore_wrappers=true
+let exp_equal =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+    })
+  ).
+    exp;
+
 let alco_check =
-  (testable(Fmt.using(Exp.show, Fmt.string)))(
-    // This is syntactic with ignore_wrappers=true
-    Equality.(
-      equality({
-        ...syntactic_settings,
-        ignore_parens: true,
-        ignore_projectors: true,
-      })
-    ).
-      exp,
-  )
-  |> Alcotest.check;
+  (testable(Fmt.using(Exp.show, Fmt.string)))(exp_equal) |> Alcotest.check;
 
 let strip_wrap =
   Exp.map_term(
@@ -111,16 +111,30 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
+let menhir_parse = (actual: string) =>
+  Grammar.map_exp_annotation(
+    _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
+    Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
+  );
+
 let menhir_maketerm_equivalent_test =
     (~speed_level=`Quick, name: string, actual: string) =>
   test_case(name, speed_level, () => {
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
-      Grammar.map_exp_annotation(
-        _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-        Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
-      ),
+      menhir_parse(actual),
+    )
+  });
+
+/* A known divergence: goes red once the two parsers agree, when the case
+   should become a menhir_maketerm_equivalent_test. */
+let menhir_maketerm_divergent_test = (name: string, actual: string) =>
+  test_case(name, `Quick, () => {
+    Alcotest.(check(bool))(
+      "Menhir and MakeTerm still disagree",
+      false,
+      exp_equal(make_term_parse(actual), menhir_parse(actual)),
     )
   });
 
@@ -518,6 +532,14 @@ let tests =
         "type T = Act(Int) + Other in 1",
       ),
       named_type_conversion,
+      menhir_maketerm_equivalent_test(
+        "a labeled bare tuple at a let",
+        "let a, b = x=1, 2 in a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "a module's last member a hole",
+        "let m = {\n  let a = 1;\n  ?\n} in m",
+      ),
       /* Gap fill 2026-08-14: ascribed unit parameter (UNIT lives at the
          funPat level, which had no ascription production). */
       menhir_maketerm_equivalent_test(
@@ -547,6 +569,18 @@ let tests =
       menhir_maketerm_equivalent_test(
         "multi-param fun with ascription",
         "fun a, b : (Int, Int) -> a",
+      ),
+      menhir_maketerm_equivalent_test(
+        "livelit binder and member access",
+        "let ^p = { let init = 50; let update = fun (m, a) : (Int, Int) -> a; let view = fun m : Int -> m; let expand = Functional(fun m : Int -> m) } in ^p.update((^p.init, 3))",
+      ),
+      menhir_maketerm_equivalent_test(
+        "livelit use in projector position",
+        "let ^p = { let init = 50 } in ^^livelit(^p(3))",
+      ),
+      menhir_maketerm_equivalent_test(
+        "livelit graph slice",
+        "type G = ([Int], [(Int, Int)]) in let ^g = { type Model = ([(Int, Int)], Int); type Action = + Down(Int, Int) + Up; let init : Model = ([(1, 2)], 0); let hit = fun ns, x -> case ns | [] => 0 | (i, _) :: tl => if i == x then i else hit(tl, x) end; let update = fun (m, a) : (Model, Action) -> case a | Down(x, y) => ([(x, y)], hit([(1, 2)], x)) | Up => m end; let view = fun m : Model -> Text(\"g\"); let expand = Functional(fun m : Model -> ([1], []) : G) } in counts(case ^g.expand | Functional(f) => f(^g.init) | Macro(_) => ([], []) end)",
       ),
       full_parser_test("Integer Literal", int(8), "8"),
       full_parser_test(
@@ -596,6 +630,16 @@ let tests =
       skip_menhir_maketerm_equivalent_test(
         "Ascribed cons-chain parameter (element vs chain binding)",
         "fun x :: y : [T] -> 1",
+      ),
+      /* #2728: the editor lexes a flush `:+` as one token. */
+      menhir_maketerm_divergent_test(
+        "Ascription abutting a sum type (`:+` lexes as one token)",
+        "let x :+ To = To in x",
+      ),
+      /* The same program spaced, as the printer emits it. */
+      menhir_maketerm_equivalent_test(
+        "Ascription spaced from a sum type",
+        "let x : + To = To in x",
       ),
       full_parser_test(
         "String Literal",
@@ -686,6 +730,11 @@ let tests =
         "x(_)",
       ),
       full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
+      full_parser_test(
+        "Unary minus binds tighter than ascription",
+        asc(un_op(Int(Minus), var("x")), Typ.int()),
+        "-x : Int",
+      ),
       full_parser_test(
         "ListLit",
         list_lit([int(1), int(2), int(3)]),
@@ -1250,6 +1299,30 @@ let ex5 = list_of_mylist(x) in
         {|type S = { type T = Int; let x : Int } in 1|},
       ),
       menhir_maketerm_equivalent_test(
+        "Sig manifest type member used by a member",
+        {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with module member",
+        {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m.y|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with unannotated module member",
+        {|type S = { module Inner; let y : Int } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig abstract type member",
+        {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M.x|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig with only an abstract type member",
+        {|type S = { type T } in 1|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Sig abstract type member after a value member",
+        {|let m : { let x : Int; type T } = { let x = 1; type T = Int } in m|},
+      ),
+      menhir_maketerm_equivalent_test(
         "Sig type unannotated member",
         {|let m : { let x } = { let x = 1 } in m|},
       ),
@@ -1318,3 +1391,283 @@ let concave_marker_group = (
   "MenhirParser.ConcaveMarker",
   concave_marker_tests,
 );
+
+/* Menhir AST shrinkers, and converting core types to Menhir's AST. */
+let shrink_and_convert_group = {
+  let exp = testable(MenhirParser.AST.pp_exp, MenhirParser.AST.equal_exp);
+  let pat = testable(MenhirParser.AST.pp_pat, MenhirParser.AST.equal_pat);
+  let typ = testable(MenhirParser.AST.pp_typ, MenhirParser.AST.equal_typ);
+  let of_core = (t: Typ.t) =>
+    t
+    |> Grammar.map_typ_annotation(_ => false)
+    |> MenhirParser.Conversion.Typ.of_core;
+  let shrinks = (shrink, x) => {
+    let shrunk = ref([]);
+    shrink(x, y => shrunk := [y, ...shrunk^]);
+    List.rev(shrunk^);
+  };
+  (
+    "MenhirParser.ShrinkAndConvert",
+    [
+      /* A shrinker that yields its own input never stops shrinking. */
+      test_case(
+        "Shrinking ExplicitNonlabel ends",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          check(
+            bool,
+            "expression",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_exp, ExplicitNonlabel: exp),
+              ExplicitNonlabel,
+            ),
+          );
+          check(
+            bool,
+            "pattern",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_pat, ExplicitNonlabelPat: pat),
+              ExplicitNonlabelPat,
+            ),
+          );
+          check(
+            bool,
+            "type",
+            false,
+            List.mem(
+              ~equal=Poly.equal,
+              shrinks(shrink_typ, ExplicitNonlabelType: typ),
+              ExplicitNonlabelType,
+            ),
+          );
+        },
+      ),
+      /* So a counterexample inside one of these can still get smaller. */
+      test_case(
+        "Shrinking goes inside parentheses, tuples and modules",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let check_inside = (name, shrink, wraps, before, after) =>
+            List.iteri(wraps, ~f=(i, wrap) =>
+              check(
+                bool,
+                name ++ " " ++ Int.to_string(i),
+                true,
+                List.mem(
+                  ~equal=Poly.equal,
+                  shrinks(shrink, wrap(before)),
+                  wrap(after),
+                ),
+              )
+            );
+          check_inside(
+            "expression",
+            shrink_exp,
+            [
+              e => ParenExp(e),
+              e => IndicationExp(e),
+              e => TupleExp([TupLabel(Label("x"), e)]),
+              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemExp(e)]),
+              e => Module([ModItemModule(VarPat("M"), e)]),
+            ],
+            Test(Undefined),
+            Undefined,
+          );
+          check_inside(
+            "pattern",
+            shrink_pat,
+            [p => ParenPat(p), p => IndicationPat(p)],
+            ConsPat(WildPat, EmptyHolePat),
+            WildPat,
+          );
+          check_inside(
+            "type",
+            shrink_typ,
+            [
+              t => ParenTyp(t),
+              t => IndicationTyp(t),
+              t => SumTyp([Variant("A", Some(t))]),
+              t => Sig([SigItemLet(AscPat(WildPat, t))]),
+              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+            ],
+            ArrayType(VoidType),
+            VoidType,
+          );
+          /* Each candidate once, and a labeled field never without its tuple. */
+          check(
+            list(exp),
+            "a tuple of one expression",
+            [TupleExp([]), Undefined, Test(Undefined)],
+            shrinks(shrink_exp, TupleExp([Test(Undefined)])),
+          );
+          check(
+            list(exp),
+            "a tuple of one empty tuple expression",
+            [TupleExp([])],
+            shrinks(shrink_exp, TupleExp([TupleExp([])])),
+          );
+          check(
+            list(exp),
+            "a tuple of one labeled expression",
+            [
+              TupleExp([]),
+              Test(Undefined),
+              TupleExp([TupLabel(Label("x"), Undefined)]),
+            ],
+            shrinks(
+              shrink_exp,
+              TupleExp([TupLabel(Label("x"), Test(Undefined))]),
+            ),
+          );
+          check(
+            list(pat),
+            "a tuple of one pattern",
+            [TuplePat([]), WildPat, VarPat("x"), VarPat("y")],
+            shrinks(shrink_pat, TuplePat([VarPat("y")])),
+          );
+          check(
+            list(pat),
+            "a tuple of one empty tuple pattern",
+            [TuplePat([])],
+            shrinks(shrink_pat, TuplePat([TuplePat([])])),
+          );
+          check(
+            list(pat),
+            "a tuple of one labeled pattern",
+            [
+              TuplePat([]),
+              VarPat("y"),
+              TuplePat([TupLabelPat(LabelPat("x"), WildPat)]),
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("x"))]),
+            ],
+            shrinks(
+              shrink_pat,
+              TuplePat([TupLabelPat(LabelPat("x"), VarPat("y"))]),
+            ),
+          );
+          check(
+            list(typ),
+            "a tuple of one type",
+            [TupleType([]), VoidType, ArrayType(VoidType)],
+            shrinks(shrink_typ, TupleType([ArrayType(VoidType)])),
+          );
+          check(
+            list(typ),
+            "a tuple of one empty tuple type",
+            [TupleType([])],
+            shrinks(shrink_typ, TupleType([TupleType([])])),
+          );
+          check(
+            list(typ),
+            "a tuple of one labeled type",
+            [
+              TupleType([]),
+              ArrayType(VoidType),
+              TupleType([TupLabelType(LabelType("x"), VoidType)]),
+            ],
+            shrinks(
+              shrink_typ,
+              TupleType([
+                TupLabelType(LabelType("x"), ArrayType(VoidType)),
+              ]),
+            ),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking a string literal drops whole characters",
+        `Quick,
+        () => {
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_exp(Atom(String("a日b")), e =>
+            switch (e) {
+            | Atom(String(s)) => shrunk := [s, ...shrunk^]
+            | _ => ()
+            }
+          );
+          check(
+            list(string),
+            "shrinks",
+            ["a日", "b", "ab", "日b"],
+            List.rev(shrunk^),
+          );
+        },
+      ),
+      /* man, ZWJ, woman, ZWJ, girl: one grapheme, so it goes whole. */
+      test_case(
+        "Shrinking a string literal drops whole grapheme clusters",
+        `Quick,
+        () => {
+          let family = "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7";
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_exp(Atom(String("a" ++ family)), e =>
+            switch (e) {
+            | Atom(String(s)) => shrunk := [s, ...shrunk^]
+            | _ => ()
+            }
+          );
+          check(
+            list(string),
+            "shrinks",
+            ["", "a", family],
+            List.rev(shrunk^),
+          );
+        },
+      ),
+      test_case(
+        "Shrinking a name gives x",
+        `Quick,
+        () => {
+          let shrunk = ref([]);
+          MenhirParser.AST.shrink_ident("日", s => shrunk := [s, ...shrunk^]);
+          check(list(string), "shrinks", ["x"], shrunk^);
+        },
+      ),
+      test_case("Shrinking x ends", `Quick, () =>
+        check(
+          list(string),
+          "shrinks",
+          [],
+          shrinks(MenhirParser.AST.shrink_ident, "x"),
+        )
+      ),
+      test_case("Every generated float has a literal", `Quick, () =>
+        check(
+          list(float(0.)),
+          "nan or infinite",
+          [],
+          QCheck.Gen.generate(
+            ~rand=Stdlib.Random.State.make([|42|]),
+            ~n=20000,
+            MenhirParser.AST.gen_float_literal,
+          )
+          |> List.filter(~f=x => !Float.is_finite(x)),
+        )
+      ),
+      /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
+      test_case("A SynSwitch type converts to a hole", `Quick, () =>
+        check(
+          typ,
+          "converts",
+          UnknownType(EmptyHole),
+          of_core(Typ.fresh(Unknown(SynSwitch))),
+        )
+      ),
+      test_case("An invalid type converts to its token", `Quick, () =>
+        check(
+          typ,
+          "converts",
+          InvalidTyp("@"),
+          of_core(Typ.fresh(Unknown(Hole(Invalid("@"))))),
+        )
+      ),
+    ],
+  );
+};

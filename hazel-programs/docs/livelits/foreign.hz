@@ -1,0 +1,119 @@
+# Foreign: data beside the program #
+
+# Each click adds rows of 128 cells to this tape, a cellular automaton. #
+# The tape is FOREIGN data: the livelit's init allocates it with #
+# foreign_new, which answers a ForeignRef, the tape's id and the value #
+# it starts from. The tape itself lives in a store beside the program, #
+# never in this text: the model is the ref; update reads the tape with #
+# foreign_get and writes it with foreign_set, and view reads it with #
+# foreign_get. A click changes the store, not the text. #
+
+type Grid = [[Bool]] in
+
+# What the program may read of the tape: its grid and its row count #
+type Tape = (grid = Grid, rows = Int) in
+
+# A QUERY for a Tape: the ref, how stale an answer may be in seconds, #
+# and a projection from what the ref holds to the Tape #
+type Query = (foreign_ref = ForeignRef, period = Float, project = Grid -> Tape) in
+
+let ^tape = {
+  type Model = ForeignRef;
+  type Action = + Grow(Int);
+
+  # To the program, a use is a query, given how stale its answer may be #
+  type Expansion = Float -> Query;
+
+  # Rule 110: a cell's next state, from its left neighbor, itself and #
+  # its right neighbor. Its patterns travel and collide; it can compute #
+  # anything a computer can #
+  let rule : (Bool, Bool, Bool) -> Bool = fun (a, b, c) -> if a && b && c then false else b || c;
+
+  # The row after a row. The tape is a ring: a is the cell to the left, #
+  # and wrap, the row's first cell, is the last cell's right neighbor #
+  let next : (Bool, [Bool], Bool) -> [Bool] = fun (a, cells, wrap) ->
+    case cells
+    | [] => []
+    | b :: rest => (case rest | [] => rule(a, b, wrap) | c :: _ => rule(a, b, c) end) :: next(b, rest, wrap)
+    end;
+
+  let last : [Bool] -> Bool = fun cells ->
+    case cells | [] => false | c :: rest => (case rest | [] => c | _ => last(rest) end) end;
+
+  let step : [Bool] -> [Bool] = fun row ->
+    case row | [] => [] | c :: _ => next(last(row), row, c) end;
+
+  # The first row: 128 cells, a scattering of them alive #
+  let first : Int -> [Bool] = fun i ->
+    if i >= 128 then [] else (int_mod(i * 37 + int_mod(i * i, 11), 7) < 3) :: first(i + 1);
+
+  let grow : (Grid, Int) -> Grid = fun (g, n) ->
+    if n <= 0 then g else
+    case g | [] => grow([first(0)], n - 1) | row :: _ => grow(step(row) :: g, n - 1) end;
+
+  # init allocates the tape, empty #
+  let init = foreign_new([]);
+
+  # update reads the tape, grows it, and stores it again. The model, #
+  # the ref, is as it was #
+  let rows = fun a : Action -> case a | Grow(n) => n end;
+
+  let update = fun r : Model -> fun a : Action ->
+    do g <- foreign_get(r) in
+    do _u <- foreign_set(r, grow(g, rows(a))) in
+    Pure(r);
+
+  # The view draws the newest 40 rows, one line of text each: the row's #
+  # number, then its cells #
+  let line : [Bool] -> String = fun cells ->
+    case cells | [] => "" | c :: rest => (if c then "█" else " ") ++ line(rest) end;
+
+  let number : Int -> String = fun k ->
+    (if k < 10 then "    " else if k < 100 then "   " else if k < 1000 then "  " else if k < 10000 then " " else "")
+    ++ string_of_int(k) ++ "  ";
+
+  # (the grid's newest n rows, each with its number; k is the first one's) #
+  let newest : (Grid, Int, Int) -> [(Int, [Bool])] = fun (g, n, k) ->
+    case g | [] => [] | row :: rest => if n <= 0 then [] else (k, row) :: newest(rest, n - 1, k - 1) end;
+
+  let view = fun r : Model ->
+    do g <- foreign_get(r) in
+    Pure(
+    Html.div([Attr.style([("font-family", "system-ui, sans-serif")])], [
+      Html.div([Attr.style([("display", "flex"), ("gap", "0.5em"), ("align-items", "center")])], [
+        Html.button([Attr.on_click(Grow(1))], [Html.text("1 row")]),
+        Html.button([Attr.on_click(Grow(100))], [Html.text("100 rows")]),
+        Html.text(string_of_int(length(g) * 128) ++ " cells in the store")
+      ]),
+      Html.div([Attr.style([("display", "flex"), ("flex-direction", "column-reverse"), ("font-family", "monospace"),
+                            ("font-size", "10px"), ("line-height", "10px"), ("white-space", "pre"), ("margin-top", "8px")])],
+        map(newest(g, 40, length(g)), fun (k, row) -> Html.div([], [Html.text(number(k) ++ line(row))])))
+    ]));
+
+  # expand builds the query. Nothing is read here: the program's own #
+  # field reads and cases on the query do the reading #
+  let expand = Functional(fun r : Model -> fun stale : Float ->
+    (foreign_ref = r, period = stale, project = fun g : Grid -> (grid = g, rows = length(g))));
+
+  let shape = Block(80, 19)
+} in
+
+# ---- The use: its model is the ref init answered ---- #
+
+let tape = ^^livelit(^tape(ForeignRef("0b6f4c2e-9d1a-4e57-8c3b-5a7e2f1d1011", []))) in
+
+# ---- The program reads the data by ordinary syntax ---- #
+# tape(1.) is a query, not the data. A field read of it, or a case on #
+# it, is ordinary syntax: Hazel sees the query's type and elaborates #
+# the read into foreign_query(ref, projection, period), with the read #
+# inside the projection. Each read is its own context, answered at its #
+# own rate: the first two at most 1 second stale, the third 5 seconds #
+
+let fresh = tape(1.) in
+let rows = fresh.rows in
+let alive = case fresh
+  | (grid = [], rows = _) => 0
+  | (grid = row :: _, rows = _) => length(filter(row, fun c -> c))
+end in
+let slower = tape(5.).rows in
+string_of_int(rows) ++ " rows; " ++ string_of_int(alive) ++ " cells alive in the newest; " ++ string_of_int(slower) ++ " rows, at most 5 s stale"

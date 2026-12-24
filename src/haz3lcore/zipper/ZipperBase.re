@@ -3,7 +3,7 @@ open Poly;
 
 include CaretBase;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type caret = CaretBase.t;
 
 /* Refractor state extracted to Refractors.re - see state location docs there */
@@ -11,7 +11,7 @@ module Refractor = Refractors;
 
 // shards may appear in the selection or siblings; "missing" shards
 // (the derived missing-shard set) are those an incomplete tile still lacks
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   selection: Selection.t,
   relatives: Relatives.t,
@@ -77,21 +77,20 @@ let update_refractor =
     : t =>
   z
   |> update_manuals(map => ListUtil.assoc_update(id, f, map))
-  |> update_ephemerals(map => Id.Map.update(id, f, map));
+  |> update_ephemerals(map => Id.Map.change(map, id, ~f));
 
 let update_relatives = (f: Relatives.t => Relatives.t, z: t): t => {
   ...z,
   relatives: f(z.relatives),
 };
 
-let update_siblings: (Siblings.t => Siblings.t, t) => t =
-  f =>
-    update_relatives(rs =>
-      {
-        ...rs,
-        siblings: f(rs.siblings),
-      }
-    );
+let update_siblings: (Siblings.t => Siblings.t, t) => t = f =>
+  update_relatives(rs =>
+    {
+      ...rs,
+      siblings: f(rs.siblings),
+    }
+  );
 
 let put_siblings = (siblings, z: t): t => update_siblings(_ => siblings, z);
 
@@ -101,8 +100,8 @@ let parent = (z: t): option(Piece.t) =>
 let sibs_with_sel =
     (
       {
-        selection: {content, focus, _},
-        relatives: {siblings: (l_sibs, r_sibs), _},
+        selection: { content, focus, _ },
+        relatives: { siblings: (l_sibs, r_sibs), _ },
         _,
       }: t,
     )
@@ -115,14 +114,42 @@ let sibs_with_sel =
 module MapPiece = {
   type updater = Piece.t => Segment.t;
 
+  /* Identity-preserving: a piece, segment or tile with nothing changed
+     beneath it comes back as the same object. Incremental layers key on
+     piece identity -- MakeTerm.Incr reuses an item only if its pieces are
+     the same objects (Segment.ptr_eq), Measured's cache likewise -- and
+     rebuilding every record re-minted the whole program: a livelit's
+     commit (ProjectorPerform.update, through fast_local_seg's general
+     case) re-parsed every item, about 30% of a Kids' Choice slider
+     release in Firefox. */
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
     seg |> List.concat_map(~f=p => f(p)) |> List.map(~f=of_piece(f));
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
     switch (piece) {
-    | Tile(t) => Tile(of_tile(f, t))
+    | Tile(t) =>
+      let t' = of_tile(f, t);
+      phys_equal(t', t) ? piece : Tile(t');
+    | Projector(pr) =>
+      /* Projector syntax and splice contents are ordinary zipped
+       * pieces: recurse so updates reach projectors/pieces nested
+       * inside other projectors' splices. */
+      let syntax = of_segment(f, pr.syntax);
+      phys_equal(syntax, pr.syntax)
+        ? piece
+        : Projector({
+            ...pr,
+            syntax,
+          });
+    | Splice(s) =>
+      let content = of_segment(f, s.content);
+      phys_equal(content, s.content)
+        ? piece
+        : Splice({
+            ...s,
+            content,
+          });
     | Grout(_)
-    | Projector(_)
     | Secondary(_) => piece
     };
   }
@@ -138,15 +165,24 @@ module MapPiece = {
     of_segment(f, snd(sibs)),
   );
 
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
+  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t =>
+    switch (ancestor) {
+    | Tile(a) =>
+      Ancestor.Tile({
+        ...a,
+        children: (
+          List.map(fst(a.children), ~f=of_segment(f)),
+          List.map(snd(a.children), ~f=of_segment(f)),
+        ),
+      })
+    | Projector(a) =>
+      Ancestor.Projector({
+        ...a,
+        before: of_segment(f, a.before),
+        after: of_segment(f, a.after),
+      })
+    | Splice(_) => ancestor
     };
-  };
 
   let of_generation =
       (f: updater, generation: Ancestors.generation): Ancestors.generation => (
@@ -231,15 +267,22 @@ module MapSegment = {
     of_segment(f, snd(sibs)),
   );
 
-  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
+  /* Tile ancestors only: like Segment.map_deep, this does not reach into
+     a projector's syntax or a splice's content, which Indentation also
+     leaves to their own frames. */
+  let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t =>
+    switch (ancestor) {
+    | Tile(a) =>
+      Tile({
+        ...a,
+        children: (
+          List.map(fst(a.children), ~f=of_segment(f)),
+          List.map(snd(a.children), ~f=of_segment(f)),
+        ),
+      })
+    | Projector(_)
+    | Splice(_) => ancestor
     };
-  };
 
   let of_generation =
       (f: updater, generation: Ancestors.generation): Ancestors.generation => (

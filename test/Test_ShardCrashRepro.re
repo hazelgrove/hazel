@@ -58,9 +58,10 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) =>
-         List.map(~f=i => (t.id, i), t.shards)
-         @ List.concat_map(~f=id_shard_pairs, t.children)
-       | Projector(pr) => id_shard_pairs([pr.syntax])
+         List.map(t.shards, ~f=i => (t.id, i))
+         @ List.concat_map(t.children, ~f=id_shard_pairs)
+       | Projector(pr) => id_shard_pairs(pr.syntax)
+       | Splice(sp) => id_shard_pairs(sp.content)
        | Grout(_)
        | Secondary(_) => []
        }
@@ -68,12 +69,12 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
 
 let duplicate_pairs = (seg: Segment.t): list((Id.t, int)) => {
   let pairs = id_shard_pairs(seg);
-  let tbl = Stdlib.Hashtbl.create(64);
+  let tbl = Hash_set.Poly.create(~size=64, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -293,8 +294,7 @@ let sample_to_seg = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold((_, ss, acc) => acc @ ss, probes, []);
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {
@@ -425,12 +425,18 @@ let tests = {
 let pairs_of_siblings = ((l, r): Siblings.t) =>
   id_shard_pairs(l) @ id_shard_pairs(r);
 
-let pairs_of_ancestor = (a: Ancestor.t) => {
-  let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
-  let kids =
-    List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
-  own @ kids;
-};
+/* An ancestor is now one of three shapes. Only a tile ancestor owns
+   shards; a projector ancestor contributes the syntax flanking the
+   zipped splice, and a splice ancestor carries no segments of its own
+   (its projector context is the next generation up). */
+let pairs_of_ancestor = (a: Ancestor.t) =>
+  switch (a) {
+  | Tile(a) =>
+    List.map(fst(a.shards) @ snd(a.shards), ~f=i => (a.id, i))
+    @ List.concat_map(fst(a.children) @ snd(a.children), ~f=id_shard_pairs)
+  | Projector(a) => id_shard_pairs(a.before) @ id_shard_pairs(a.after)
+  | Splice(_) => []
+  };
 
 let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
   id_shard_pairs(z.selection.content)
@@ -442,12 +448,12 @@ let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
 
 let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   let pairs = zipper_pairs(z);
-  let tbl = Stdlib.Hashtbl.create(256);
+  let tbl = Hash_set.Poly.create(~size=256, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -624,8 +630,7 @@ let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   );
 
 let check_sample_values_drawer = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold((_, ss, acc) => acc @ ss, probes, []);
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {

@@ -22,8 +22,6 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
     ),
   );
 
-/* literal text only: indentation is materialized as space pieces, so
-   re-deriving it at print time (~indent) would double-count */
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
@@ -743,6 +741,38 @@ let update_pattern_tests = (
         check_rendered(
           "update_pat_funlet_member_rename",
           "let m = {\n  let aux(x) = x + 1;\n  let g(y) = aux(y)\n} in m.g(2)",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member (internal uses follow)",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1;\n  let y = x\n} in m.y",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_member_rename",
+          "let m = {\n  let z = 1;\n  let y = z\n} in m.y",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member with no use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1\n} in 42",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_unused_member_rename",
+          "let m = {\n  let z = 1\n} in 42",
           result,
         );
       },
@@ -1748,7 +1778,7 @@ let high_level_node_map_tests = (
         let code = "type Color = + White + Black in type PieceType = + Pawn + Knight + Bishop + Rook + Queen + King in type Piece = (Color, PieceType) in type Square = + Empty + Occupied(Piece) in type Board = [[Square]] in let initial_board : Board = [[Occupied((White, Rook))]] in ?";
         let node_map = build_node_map(code);
         let all_names =
-          Id.Map.bindings(node_map)
+          Id.Map.to_alist(node_map)
           |> List.map(~f=((_, n: HighLevelNodeMap.node)) => n.name)
           |> List.sort(~compare=String.compare);
         check(
@@ -3295,25 +3325,15 @@ let error_print_tests = (
    ============================================================ */
 
 let get_tool_name = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("name", func)) {
-    | Some(name_json) => API.Json.str(name_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("name"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let get_tool_description = (tool: API.Json.t): option(string) => {
-  switch (API.Json.dot("function", tool)) {
-  | Some(func) =>
-    switch (API.Json.dot("description", func)) {
-    | Some(desc_json) => API.Json.str(desc_json)
-    | None => None
-    }
-  | None => None
-  };
+  API.Json.dot("function", tool)
+  |> Option.bind(~f=API.Json.dot("description"))
+  |> Option.bind(~f=API.Json.str);
 };
 
 let tool_json_tests = (
@@ -3374,8 +3394,9 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        /* 36 while DocPacks is empty (read_docs is not offered) */
-        check(int, "tool count", 36, List.length(tools));
+        /* 37 with read_docs: DocPacks is non-empty on this branch
+           (36 when the registry is empty and read_docs is not offered) */
+        check(int, "tool count", 37, List.length(tools));
       },
     ),
     test_case(
@@ -3383,7 +3404,7 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        let first_tool = List.nth_exn(tools, 0);
+        let first_tool = List.hd_exn(tools);
         switch (get_tool_name(first_tool)) {
         | Some("expand") => ()
         | Some(name) =>
@@ -4317,7 +4338,7 @@ fib(10)|};
               bool,
               "statics rebuild on probed fib is non-empty",
               true,
-              Id.Map.cardinal(info_map2) > 0,
+              Id.Map.length(info_map2) > 0,
             );
             switch (HighLevelNodeMap.build(z2, info_map2)) {
             | None =>
@@ -5130,7 +5151,7 @@ let whitespace_normalization_tests = (
    ============================================================ */
 
 /* Module MEMBER operations: paths descend into module literals
-   ("m/x"). The node map chains through the statics expansion
+   ("m/x", "^w/init"). The node map chains through the statics expansion
    (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
    work at member granularity. */
 let module_member_tests = (
@@ -5148,6 +5169,22 @@ let module_member_tests = (
         check_rendered(
           "member_update_def",
           "let m = { let x = 5; let y = 2 } in m",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_definition on a livelit member",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let ^w = { let x = 1; let y = 2 } in 3",
+            Update(Definition, "^w/y", "9"),
+          );
+        check_rendered(
+          "livelit_member_update_def",
+          "let ^w = { let x = 1; let y = 9 } in 3",
           result,
         );
       },

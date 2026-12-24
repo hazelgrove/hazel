@@ -3,7 +3,7 @@ open ProjectorBase;
 open Virtual_dom.Vdom;
 open Node;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   [@default "⋱"]
   text: string,
@@ -24,24 +24,29 @@ let t_of_sexp = (sexp: Sexplib.Sexp.t): t =>
   };
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
     | Toggle;
 
-  let init = _ => Some(default);
+  let init = (_, _) =>
+    Some((default, None: option(ProjectorBase.init_override)));
 
   let focusable = Focusable.non;
+  let dynamics = false;
   let elaborate_syntax = false;
 
-  let placeholder = (m, _) =>
+  let splice_rows = (_, _, _) => Id.Map.empty;
+
+  let placeholder = (m, _, _) =>
     ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
   let update = (m, _, _) => {
     ...m,
     expanded: !m.expanded,
   };
   let error = (_, _): option(ProjectorBase.error) => None;
+  let context_actions = (_, _, ~splice as _) => [];
 
   let hover_view = (view_seg: View.seg, m, info: info) => {
     let seg = Segment.unparenthesize(info.syntax);
@@ -63,7 +68,9 @@ module M: Projector = {
   };
 
   let view =
-      ({model, info, local, view_seg, status, _}: View.args(model, action)) =>
+      (
+        { model, info, local, view_seg, status, _ }: View.args(model, action),
+      ) =>
     ProjectorBase.View.mk(
       if (model.always_render) {
         /* Always render mode: Use checkbox hack for CSS-only toggle */
@@ -90,7 +97,7 @@ module M: Projector = {
       } else {
         div(
           ~attrs=[
-            Attr.on_double_click(_ =>
+            Attr.on_double_click_js_of_ocaml(_ =>
               Option.is_some(status.indication)
                 ? local(Toggle) : Ui_effect.Ignore
             ),

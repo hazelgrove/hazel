@@ -15,18 +15,52 @@ let normalize = (s: string): string =>
   s |> Util.StringUtil.trim_leading |> Util.StringUtil.strip_final_newline;
 
 let cache:
-  Stdlib.Hashtbl.t((Haz3lcore.Sort.t, string), option(Haz3lcore.Segment.t)) =
-  Stdlib.Hashtbl.create(64);
+  Hashtbl.t((Haz3lcore.Sort.t, string), option(Haz3lcore.Segment.t)) =
+  Hashtbl.Poly.create(~size=64, ());
 
 let to_segment =
     (~root: Haz3lcore.Sort.t, text: string): option(Haz3lcore.Segment.t) => {
   let text = normalize(text);
   let key = (root, text);
-  switch (Stdlib.Hashtbl.find_opt(cache, key)) {
+  switch (Hashtbl.find(cache, key)) {
   | Some(seg) => seg
   | None =>
     let seg = Haz3lcore.Parser.to_segment(text, ~root);
-    Stdlib.Hashtbl.replace(cache, key, seg);
+    Hashtbl.set(cache, ~key, ~data=seg);
     seg;
   };
 };
+
+/* The recovering parser is near-quadratic in a long `let ... in` chain,
+   which is what a Livelit Playground slide is: 452 s for full-body.hz
+   (122 KB) in MenhirCorpus alone, on a laptop. Programs longer than this
+   are parsed by it only in the weekly Extended run (QCHECK_LONG=1, a
+   350-minute budget); per PR, their cases are skipped, and say so. They
+   still load (FastParse), type-check and evaluate in the quick tests:
+   Unproject, IncrSlides. A shipped slide's text is its file with the
+   indentation trimmed, about 15% shorter: Hair is 34 KB as a file and
+   29 KB as a slide, so the bound is below both. */
+let long_text = 25_000;
+
+let in_long_run = Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"));
+
+let skip_if_long = (text: string): unit =>
+  if (String.length(text) > long_text && !in_long_run) {
+    Alcotest.skip();
+  };
+
+let rec find_hz = (dir: string): list(string) =>
+  switch (Stdlib.Sys.readdir(dir)) {
+  | entries =>
+    entries
+    |> Array.to_list
+    |> List.concat_map(~f=entry => {
+         let path = Filename.concat(dir, entry);
+         switch (Stdlib.Sys.is_directory(path)) {
+         | true => find_hz(path)
+         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
+         | exception _ => []
+         };
+       })
+  | exception _ => []
+  };

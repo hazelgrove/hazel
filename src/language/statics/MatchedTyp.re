@@ -6,10 +6,9 @@
 
 open Typ;
 
-/* [ty] in weak head normal form, a recursive type unrolled. A self-loop has
-   no unrolling and stays a Rec, which has no shape. */
-let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let ty = weak_head_normalize(ctx, ty);
+/* Unroll a type already in weak head normal form. A self-loop has no
+   unrolling and stays a Rec, which has no shape. */
+let head_of_whnf = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   switch (term_of(ty)) {
   | Rec(_) =>
     switch (unroll(ty)) {
@@ -29,14 +28,18 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   | Label(_)
   | TupLabel(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_)
   | Poly(_)
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => ty
+  | Sig(_)
+  | TypeMember(_) => ty
   };
-};
+
+let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  head_of_whnf(ctx, weak_head_normalize(ctx, ty));
 
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
@@ -65,37 +68,41 @@ let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
-let rec prod_strict:
-  type a.
-    (Ctx.t, list(a), a => option((string, a)), Typ.t, (string, a) => a) =>
-    (list(a), option(list(Typ.t))) =
-  (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
-    switch (term_of(head(ctx, ty))) {
-    | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
-    | Prod(tys: list(Typ.t)) =>
-      if (List.length(es) != List.length(tys)) {
-        (es, None);
-      } else {
-        (
-          LabeledTuple.rearrange(
-            match_tup_label,
-            get_label_es,
-            tys,
-            es,
-            constructor,
-          ),
-          Some(tys),
-        );
-      }
-    | Unknown(SynSwitch) => (
-        es,
-        Some(
-          List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp),
+let rec prod_strict
+        : type a.
+            (
+              Ctx.t,
+              list(a),
+              a => option((string, a)),
+              Typ.t,
+              (string, a) => a
+            ) =>
+            (list(a), option(list(Typ.t))) =
+        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
+  | Prod(tys: list(Typ.t)) =>
+    if (List.length(es) != List.length(tys)) {
+      (es, None);
+    } else {
+      (
+        LabeledTuple.rearrange(
+          match_tup_label,
+          get_label_es,
+          tys,
+          es,
+          constructor,
         ),
-      )
-    | _ => (es, None)
-    };
+        Some(tys),
+      );
+    }
+  | Unknown(SynSwitch) => (
+      es,
+      Some(List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp)),
+    )
+  | _ => (es, None)
   };
+};
 
 let prod = (ctx, es, get_label_es, ty, constructor) => {
   let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);
@@ -135,7 +142,7 @@ let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
 
 let label = (ctx, ty): option((Typ.t, Typ.t)) =>
   switch (term_of(head(ctx, ty))) {
-  | TupLabel({term: Label(ml), _}, ty) => Some((Label(ml) |> temp, ty))
+  | TupLabel({ term: Label(ml), _ }, ty) => Some((Label(ml) |> temp, ty))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
   | _ => None

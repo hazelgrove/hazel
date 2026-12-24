@@ -1,4 +1,4 @@
-[@deriving (show({with_path: false}), sexp, yojson, enumerate, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
   | EmptyHole
@@ -25,6 +25,15 @@ let rename = (x: TyVar.t, tp: t): t => {
   };
 };
 
+/* [tp] as the user wrote it: a renamed binder back under its written name. */
+let as_written = (tp: t): t =>
+  switch (tp.term) {
+  | Var(x) => rename(TyVar.of_written(TyVar.written(x)), tp)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => tp
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.TPat.term =>
   switch (tms) {
   | [] => EmptyHole
@@ -45,8 +54,7 @@ let show_cls: cls => string =
   | EmptyHole => "Type alias hole"
   | Var => "Type alias";
 
-let temp: term => t =
-  term => {
-    term,
-    annotation: IdTagged.IdTag.temp(),
-  };
+let temp: term => t = term => {
+  term,
+  annotation: IdTagged.IdTag.temp(),
+};

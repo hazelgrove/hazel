@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
@@ -8,11 +11,11 @@ open Poly;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type selection = Editors.Selection.t;
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     globals: Globals.Model.t,
     editors: Editors.Model.t,
@@ -21,6 +24,19 @@ module Model = {
   };
 
   let equal = phys_equal;
+
+  let tutorial_reference_of =
+      (editors: Editors.Model.t): option(TutorialReferencePanel.context) =>
+    switch (editors) {
+    | Tutorial(t) =>
+      TutorialReferencePanel.of_lesson(
+        TutorialsMode.Model.get_current(t).editors,
+      )
+    | Scratch(_)
+    | Documentation(_)
+    | Exercises(_)
+    | Config(_) => None
+    };
 
   let reset = (~font_metrics=?, ()) => {
     let globals = Globals.Model.init(~font_metrics?, ());
@@ -71,7 +87,7 @@ module Update = {
     let get_scratchpad_editor = (m: ScratchMode.Model.t) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => editor.editor
+      | Code({ editor, _ }) => editor.editor
       /* For Drv scratch slides, expose the Setup editor so the sidebar's
          problem panel reflects errors from Setup only and ignores problems
          inside the derivation trees themselves. */
@@ -97,7 +113,7 @@ module Update = {
         : list((option(string), list(CodeEditable.Model.t))) => {
       let sp = List.nth_exn(m.scratchpads, m.current);
       switch (sp.kind) {
-      | Code({editor, _}) => [(None, [editor.editor])]
+      | Code({ editor, _ }) => [(None, [editor.editor])]
       | Drv(dm) =>
         /* Scratch/documentation Drv slides don't render the Prelude. */
         DerivationExerciseMode.Model.get_problem_editors(
@@ -126,12 +142,12 @@ module Update = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type benchmark_action =
     | Start
     | Finish;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Globals(Globals.Update.t)
     | Editors(Editors.Update.t)
@@ -152,6 +168,27 @@ module Update = {
         action: Globals.Update.t,
         model: Model.t,
       ) => {
+    // AppStore effect context: msgs re-enter through AppViewMsg; cmds run
+    // through CmdRunner.
+    let schedule_app_msg = (id, m) =>
+      schedule_action(Globals(AppViewMsg(id, m)));
+    let run_app_cmd = (ctx: Haz3lcore.CmdRunner.context, cmd) =>
+      Bonsai.Effect.Expert.handle(
+        ~on_exn=raise,
+        Haz3lcore.CmdRunner.run(ctx, cmd),
+      );
+    /* The store is an input to projector views that their memo cache can't
+       see (ProjectorView.ViewCache); the counter is how it participates. */
+    let with_apps = (model: Model.t, apps): Model.t => {
+      Haz3lcore.AppBridge.bump();
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          apps,
+        },
+      };
+    };
     let jump_to_tile = id => {
       let jump =
         Editors.Selection.jump_to_tile(
@@ -199,8 +236,15 @@ module Update = {
       }
       |> Updated.return_quiet(~scroll=IfCaretVisible)
     | Set(action) =>
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(model.editors));
       let* settings =
-        Settings.Update.update(~action, ~settings=model.globals.settings);
+        Settings.Update.update(
+          ~mode=Editors.Model.mode_of(model.editors),
+          ~tutorial_reference_available,
+          ~action,
+          ~settings=model.globals.settings,
+        );
       {
         ...model,
         globals: {
@@ -295,6 +339,61 @@ module Update = {
         },
       }
       |> return_quiet
+    | AppViewMsg(id, msg) =>
+      model
+      |> with_apps(
+           _,
+           AppStore.dispatch(
+             ~schedule_msg=schedule_app_msg,
+             ~run_cmd=run_app_cmd,
+             id,
+             msg,
+             model.globals.apps,
+           ),
+         )
+      |> return_quiet
+    /* Init doubles as rebind: memos re-derive from the incoming closures;
+       the model survives when the new view accepts it (live-edit keeps app
+       state). See AppStore.init. */
+    | InitAppView(id, source_result, init_model, update_fn, view_fn, subs_fn) =>
+      model
+      |> with_apps(
+           _,
+           AppStore.init(
+             ~schedule_msg=schedule_app_msg,
+             id,
+             ~source_result,
+             ~init_model,
+             ~update_fn,
+             ~view_fn,
+             ~subs_fn=Some(subs_fn),
+             ~checkpoint=AppBridgeInstall.take_checkpoint(id),
+             model.globals.apps,
+           ),
+         )
+      |> return_quiet
+    | ToggleContextUnfold(key) =>
+      let unfolded = model.globals.context_unfolded;
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          context_unfolded:
+            List.mem(unfolded, key, ~equal=String.equal)
+              ? List.filter(unfolded, ~f=k => !String.equal(k, key))
+              : [key, ...unfolded],
+        },
+      }
+      |> return_quiet;
+    | SetContextMenu(context_menu) =>
+      {
+        ...model,
+        globals: {
+          ...model.globals,
+          context_menu,
+        },
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
@@ -303,6 +402,9 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
@@ -326,7 +428,7 @@ module Update = {
           let current = List.nth_exn(model.scratchpads, model.current);
           let (ext, contents) =
             switch (current.kind) {
-            | Code({editor, _}) =>
+            | Code({ editor, _ }) =>
               /* Slides are text-backed: export the committed-.hz form
                  (marker-printed content + one final newline). */
               (
@@ -349,7 +451,7 @@ module Update = {
           let contents =
             Tutorial.export_module(
               current.editors.module_name,
-              {eds: current.editors},
+              { eds: current.editors },
             );
           (filename, contents);
         | Exercises(model) =>
@@ -449,6 +551,8 @@ module Update = {
         explain_this,
       };
     | MakeActive(selection) =>
+      // TODO(gc): run AppStore.gc against the live syntax ids here once they
+      // are cheap to obtain; nothing reclaims store entries today.
       {
         ...model,
         selection,
@@ -480,6 +584,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =
@@ -560,18 +671,24 @@ module Update = {
           ~selection=model.selection,
           editors,
         );
+      let tutorial_reference_available =
+        Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
         PerfMetrics.time_colors(() =>
           switch (derivation_info) {
           | Some(_) =>
             ExplainThis.get_color_map_deduction(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               derivation_info,
             )
           | None =>
             ExplainThis.get_color_map(
               ~globals=model.globals,
+              ~mode=Editors.Model.mode_of(editors),
+              ~tutorial_reference_available,
               ~explainThisModel=model.explain_this,
               cursor_info.info,
             )
@@ -700,6 +817,15 @@ module View = {
       let meta_effects =
         Bool.equal(model.globals.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
+      /* Skip page-level shortcuts when the user is typing in a form
+         element (e.g. an <input>/<textarea>/<select> rendered by a
+         HazelDOM sidebar app). (dev's #2649 took out the clipboard shim,
+         a textarea that needed page handling and was carved out here.) */
+      let target_is_input =
+        switch (key.target_tag) {
+        | Some("INPUT" | "TEXTAREA" | "SELECT") => true
+        | _ => false
+        };
       /* Page-level keys only. Editor-specific keys are handled by
        * each editor's own Key.handler and won't bubble here
        * (they call Stop_propagation). */
@@ -780,12 +906,12 @@ module View = {
         };
       Effect.(
         switch (page_action) {
-        | None => meta_effects == [] ? Ignore : Many(meta_effects)
-        | Some(action) =>
+        | Some(action) when !target_is_input =>
           Many(
             [Prevent_default, Stop_propagation, inject(action)]
             @ meta_effects,
           )
+        | _ => meta_effects == [] ? Ignore : Many(meta_effects)
         }
       );
     };
@@ -793,7 +919,7 @@ module View = {
       Key.listener(~f=handle_key_event),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
-      Attr.on_blur(_ =>
+      Attr.on_blur_js_of_ocaml(_ =>
         model.globals.meta_down
           ? Effect.Many([inject(Globals(SetMetaDown(false)))])
           : Effect.Ignore
@@ -939,7 +1065,7 @@ module View = {
         ~log_model,
         ~inject: Update.t => Ui_effect.t(unit),
         ~cursor: Cursor.cursor(Editors.Update.t),
-        {globals, editors, explain_this: explainThisModel, selection} as model: Model.t,
+        { globals, editors, explain_this: explainThisModel, selection } as model: Model.t,
       ) => {
     let log_count = LogCount.get();
     let globals = {
@@ -949,16 +1075,23 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
       export_all: Export.export_all,
+      sidebar_state:
+        SidebarModel.Settings.current(
+          ~mode=Editors.Model.mode_of(editors),
+          globals.settings.sidebar,
+        ),
+      slide_name:
+        switch (editors) {
+        | Documentation(m) =>
+          List.nth(ScratchMode.Model.scratchpad_names(m), m.current)
+        | _ => None
+        },
     };
+    /* Point the core-side app bridge at this frame's store + inject, so
+       inline app projectors (HTMLProj) can reach the AppStore. */
+    AppBridgeInstall.install(~globals);
     let bottom_bar = CursorInspector.view(~globals, cursor);
-    let tutorial_reference =
-      switch (editors) {
-      | Tutorial(t) =>
-        TutorialReferencePanel.of_lesson(
-          TutorialsMode.Model.get_current(t).editors,
-        )
-      | _ => None
-      };
+    let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(
         ~globals,
@@ -1048,12 +1181,13 @@ module View = {
             [Editors.Model.mode_string(editors)]
             @ Editors.Model.extra_main_classes(editors),
           ),
-          Attr.on_scroll(on_scroll),
+          Attr.on_scroll_js_of_ocaml(on_scroll),
         ],
         editors_view,
       ),
       sidebar,
       bottom_bar,
+      CursorInspector.expanded_view(~globals, cursor),
       ContextInspector.view(~globals, cursor.info),
       HoverRuleSpec.view(~globals),
     ];

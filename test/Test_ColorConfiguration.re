@@ -104,9 +104,16 @@ let plausible = s =>
   )
   && !List.exists(~f=bad => contains(bad, s), ["nan", "inf", "e-", "e+"]);
 
-/* Two emitted properties carry flags rather than colors, and are the only
+/* Three emitted properties carry flags rather than colors (the polarity,
+   the contrast, and how Gamma offers a long type in full), and the rest
+   the livelit toggle's look (glyphs and a stroke width); they are the only
    ones this check does not apply to. */
-let flags = [CC.polarity_target, CC.contrast_target];
+let flags = [
+  CC.polarity_target,
+  CC.contrast_target,
+  CC.gamma_unfold_target,
+  ...CC.reveal_targets,
+];
 
 let unparseable = vars =>
   vars
@@ -164,8 +171,7 @@ let words = text =>
 
 let flags_are_read_once = () => {
   let ws = words(strip_comments(CC.source.backup_text));
-  let occurrences = w =>
-    List.length(List.filter(~f=x => String.equal(x, w), ws));
+  let occurrences = w => List.count(ws, ~f=String.equal(w));
   /* one binding plus one use */
   check(
     int,
@@ -346,6 +352,16 @@ let a_non_theme_yields_no_colors = () =>
     ],
   );
 
+/* Where the UPDATE_* modes write. dune runs the tests inside _build, where the
+   first match for a path is dune's copy; the file to rewrite is the source. */
+let to_rewrite = (~rel, found) => {
+  let cwd = Stdlib.Sys.getcwd();
+  switch (String.substr_index(cwd, ~pattern="/_build/")) {
+  | Some(i) => Filename.concat(String.prefix(cwd, i), rel)
+  | None => found
+  };
+};
+
 /* ── Golden: every variable, every scheme ──────────────────────────────
 
       The slide is 165 variables across four schemes, and the interesting
@@ -374,7 +390,7 @@ let golden_path = () =>
     /* First run, or the file was deleted: write where the tree root is. */
     switch (
       List.find(
-        ~f=d => Stdlib.Sys.file_exists(d),
+        ~f=Stdlib.Sys.file_exists,
         [
           "test/goldens",
           "../test/goldens",
@@ -412,25 +428,12 @@ let render_golden = (): string => {
   Buffer.contents(buf);
 };
 
-let read_file = (path: string): string => {
-  let ic = Stdlib.open_in_bin(path);
-  let n = Stdlib.in_channel_length(ic);
-  let s = Stdlib.really_input_string(ic, n);
-  Stdlib.close_in(ic);
-  s;
-};
-
-let write_file = (path: string, s: string): unit => {
-  let oc = Stdlib.open_out_bin(path);
-  Stdlib.output_string(oc, s);
-  Stdlib.close_out(oc);
-};
-
 let colors_match_golden = () => {
   let path = golden_path();
   let actual = render_golden();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_COLOR_GOLDEN"))) {
-    write_file(path, actual);
+    let path = to_rewrite(~rel="test/goldens/colors.tsv", path);
+    Out_channel.write_all(path, ~data=actual);
     check(bool, "golden rewritten (" ++ path ++ ")", true, true);
   } else if (!Stdlib.Sys.file_exists(path)) {
     failwith(
@@ -439,7 +442,7 @@ let colors_match_golden = () => {
       ++ " -- run UPDATE_COLOR_GOLDEN=1 ./run_tests test 'ColorConfiguration'",
     );
   } else {
-    let expected = read_file(path);
+    let expected = In_channel.read_all(path);
     /* Report the differing LINES, not a 40KB blob: alcotest would print both
        whole files and the actual change would be unfindable. */
     let split = t =>
@@ -565,7 +568,7 @@ let render_theme_css = (): string => {
       light,
     )
     |> List.map(~f=((n, v)) => Printf.sprintf("  --%s: %s;\n", n, v))
-    |> String.concat(~sep="");
+    |> String.concat;
   {|/* GENERATED FILE -- DO NOT EDIT.
 
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
@@ -592,11 +595,12 @@ let theme_css_is_current = () => {
   let path = theme_css_path();
   let wanted = render_theme_css();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
-    write_file(path, wanted);
+    let path = to_rewrite(~rel=theme_css_rel, path);
+    Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {
     let split = t => String.split(t, ~on='\n');
-    let (e, a) = (split(wanted), split(read_file(path)));
+    let (e, a) = (split(wanted), split(In_channel.read_all(path)));
     check(
       list(string),
       theme_css_rel ++ " is stale (missing; run `make update-css-defaults`)",
@@ -610,6 +614,259 @@ let theme_css_is_current = () => {
       List.filter(~f=l => !List.mem(e, l, ~equal=String.equal), a),
     );
   };
+};
+
+/* The livelit toggle's look, chosen with the slide's ^reveal livelit:
+   Triangle publishes the disclosure glyphs, right then down, and no
+   strike. [binding] replaces the whole `let livelit_reveal = ... in`. */
+let reveal_literal = "let livelit_reveal = ^^livelit(^reveal(Eye)) in";
+
+let source_with_binding = (binding: string) =>
+  switch (split_on_string(~needle=reveal_literal, CC.source.backup_text)) {
+  | [before, after] =>
+    before ++ binding ++ after |> Haz3lcore.PersistentZipper.of_slide_text
+  | parts =>
+    failf(
+      "colors.hz: expected one %s, found %d",
+      reveal_literal,
+      List.length(parts) - 1,
+    )
+  };
+
+let source_with_reveal = (ctor: string) =>
+  source_with_binding(
+    "let livelit_reveal = ^^livelit(^reveal(" ++ ctor ++ ")) in",
+  );
+
+let reveal_of = vars =>
+  List.filter(vars, ~f=((n, _)) =>
+    List.mem(CC.reveal_targets, n, ~equal=String.equal)
+  )
+  |> List.sort(~compare=Poly.compare);
+
+let triangle_reveals = () => {
+  let vars = CC.vars_of_source(source_with_reveal("Triangle"));
+  check(
+    int,
+    "the whole theme, still",
+    List.length(CC.all_targets),
+    List.length(vars),
+  );
+  check(
+    list(pair(string, string)),
+    "the triangle's glyphs",
+    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
+    reveal_of(vars),
+  );
+  check(
+    string,
+    "right while hidden, down while shown",
+    "triangle \"\xE2\x96\xB8\" \"\xE2\x96\xBE\" 0px 0deg 1.3em",
+    String.concat(~sep=" ", List.map(CC.reveal_vars("triangle"), ~f=snd)),
+  );
+};
+
+/* A Colors slide saved before livelit-reveal was a field: it must still
+   yield its whole theme -- the user's colors -- with the eye, not nothing.
+   Rebuilt from today's slide by taking the field back out. */
+let a_slide_saved_before_the_toggle_keeps_its_colors = () => {
+  let text = CC.source.backup_text;
+  let drop = (needle, s) =>
+    switch (split_on_string(~needle, s)) {
+    | [a, b] => a ++ b
+    | parts =>
+      failf(
+        "colors.hz: expected one %S, found %d",
+        needle,
+        List.length(parts) - 1,
+      )
+    };
+  let old =
+    text
+    |> drop(reveal_literal)
+    |> (
+      s =>
+        /* the scheme, no longer extended with the toggle's look */
+        switch (split_on_string(~needle="end) ... (", s)) {
+        | [a, _] => a ++ "end)"
+        | _ =>
+          failf("colors.hz: expected the scheme extended once at the end")
+        }
+    );
+  let vars =
+    CC.vars_of_source(Haz3lcore.PersistentZipper.of_slide_text(old));
+  let committed = CC.vars_of_source(CC.source);
+  check(
+    int,
+    "every property, the toggle's defaulted",
+    List.length(CC.all_targets),
+    List.length(vars),
+  );
+  check(
+    list(pair(string, string)),
+    "the same colors as with the field",
+    List.sort(committed, ~compare=Poly.compare),
+    List.sort(vars, ~compare=Poly.compare),
+  );
+};
+
+/* How Gamma offers a long type in full (^ticket(468)), chosen with the
+   slide's ^unfold livelit: each choice publishes its one name, and the
+   rest of the theme is unchanged. The committed slide says Always, which
+   is also what a slide saved before the field gets. */
+let unfold_literal = "let gamma_unfold = ^^livelit(^unfold(Always)) in";
+
+let unfold_choices = () => {
+  let committed = CC.vars_of_source(CC.source);
+  check(
+    option(string),
+    "the committed slide: always",
+    Some("always"),
+    List.Assoc.find(committed, ~equal=String.equal, CC.gamma_unfold_target),
+  );
+  List.iter(
+    [("OnHover", "hover"), ("RightClick", "right-click")],
+    ~f=((ctor, published)) => {
+      let text =
+        switch (
+          split_on_string(~needle=unfold_literal, CC.source.backup_text)
+        ) {
+        | [before, after] =>
+          before
+          ++ "let gamma_unfold = ^^livelit(^unfold("
+          ++ ctor
+          ++ ")) in"
+          ++ after
+        | parts =>
+          failf(
+            "colors.hz: expected one %s, found %d",
+            unfold_literal,
+            List.length(parts) - 1,
+          )
+        };
+      let vars =
+        CC.vars_of_source(Haz3lcore.PersistentZipper.of_slide_text(text));
+      check(
+        int,
+        ctor ++ ": the whole theme, still",
+        List.length(CC.all_targets),
+        List.length(vars),
+      );
+      check(
+        option(string),
+        ctor ++ " publishes " ++ published,
+        Some(published),
+        List.Assoc.find(vars, ~equal=String.equal, CC.gamma_unfold_target),
+      );
+      check(
+        list(pair(string, string)),
+        ctor ++ ": every other property as committed",
+        List.filter(committed, ~f=((n, _)) =>
+          !String.equal(n, CC.gamma_unfold_target)
+        )
+        |> List.sort(~compare=Poly.compare),
+        List.filter(vars, ~f=((n, _)) =>
+          !String.equal(n, CC.gamma_unfold_target)
+        )
+        |> List.sort(~compare=Poly.compare),
+      );
+    },
+  );
+};
+
+let chevron_reveals = () => {
+  let vars = CC.vars_of_source(source_with_reveal("Chevron"));
+  check(
+    int,
+    "the whole theme, still",
+    List.length(CC.all_targets),
+    List.length(vars),
+  );
+  check(
+    list(pair(string, string)),
+    "the chevron's glyphs",
+    List.sort(CC.reveal_vars("chevron"), ~compare=Poly.compare),
+    reveal_of(vars),
+  );
+  check(
+    string,
+    "one angle, turned down while shown",
+    "chevron \"\xE2\x9D\xAF\" \"\xE2\x9D\xAF\" 0px 90deg 0.9em",
+    String.concat(~sep=" ", List.map(CC.reveal_vars("chevron"), ~f=snd)),
+  );
+};
+
+/* The hazelnut: two images, shut and with its cap off, as data URIs. */
+let nut_reveals = () => {
+  let vars = CC.vars_of_source(source_with_reveal("Nut"));
+  check(
+    int,
+    "the whole theme, still",
+    List.length(CC.all_targets),
+    List.length(vars),
+  );
+  check(
+    list(pair(string, string)),
+    "the nut's glyphs",
+    List.sort(CC.reveal_vars("nut"), ~compare=Poly.compare),
+    reveal_of(vars),
+  );
+  let get = n => List.Assoc.find_exn(vars, ~equal=String.equal, n);
+  let prefix = "url(\"data:image/svg+xml,";
+  let is_image = v =>
+    String.length(v) > String.length(prefix) && String.is_prefix(v, ~prefix);
+  check(
+    bool,
+    "shut is an image",
+    true,
+    is_image(get(CC.reveal_closed_target)),
+  );
+  check(
+    bool,
+    "open is an image",
+    true,
+    is_image(get(CC.reveal_open_target)),
+  );
+  check(
+    bool,
+    "and a different one",
+    true,
+    !String.equal(get(CC.reveal_closed_target), get(CC.reveal_open_target)),
+  );
+  check(
+    bool,
+    "nothing a url(\"...\") cannot carry",
+    false,
+    List.exists(['"', '#', '<', '>', '\n'], ~f=c =>
+      String.contains(
+        get(CC.reveal_open_target)
+        |> (v => String.sub(v, ~pos=5, ~len=String.length(v) - 7)),
+        c,
+      )
+    ),
+  );
+};
+
+/* A slide saved in the hour the choice was a string,
+   `let livelit_reveal = "triangle" in`: still its colors, and still the
+   triangle. */
+let a_slide_saved_with_the_string_keeps_its_choice = () => {
+  let vars =
+    CC.vars_of_source(
+      source_with_binding("let livelit_reveal = \"triangle\" in"),
+    );
+  check(
+    int,
+    "the whole theme",
+    List.length(CC.all_targets),
+    List.length(vars),
+  );
+  check(
+    list(pair(string, string)),
+    "the triangle's glyphs",
+    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
+    reveal_of(vars),
+  );
 };
 
 let tests = [
@@ -663,6 +920,20 @@ let tests = [
         "schemes are pairwise distinct",
         `Slow,
         schemes_are_pairwise_distinct,
+      ),
+      test_case("triangle reveals", `Quick, triangle_reveals),
+      test_case("chevron reveals", `Quick, chevron_reveals),
+      test_case("nut reveals", `Quick, nut_reveals),
+      test_case("Gamma's unfold choices", `Quick, unfold_choices),
+      test_case(
+        "a slide saved with the string keeps its choice",
+        `Quick,
+        a_slide_saved_with_the_string_keeps_its_choice,
+      ),
+      test_case(
+        "a slide saved before the toggle keeps its colors",
+        `Quick,
+        a_slide_saved_before_the_toggle_keeps_its_colors,
       ),
     ],
   ),

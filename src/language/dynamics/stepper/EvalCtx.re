@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type term =
   | Closure([@show.opaque] Environment.t(Exp.t), t)
   | Filter(TermBase.StepperFilterKind.t, t)
@@ -8,6 +8,10 @@ type term =
   | Seq2(DHExp.t, t)
   | Let1(Pat.t, t, DHExp.t)
   | Let2(Pat.t, DHExp.t, t)
+  /* prefix, item whose definition is the hole, suffix */
+  | ModuleItem(list(Mod.t), Mod.t, t, list(Mod.t))
+  /* Evaluating one definition of a module value. */
+  | ModuleVal(list(Mod.t), t, (list(DHExp.t), list(DHExp.t)))
   | Theorem(Pat.t, DHExp.t, t)
   | Fun(Pat.t, t, option(Typ.t), option(Var.t))
   | FixF(Pat.t, t, option(Environment.t(Exp.t)))
@@ -55,7 +59,7 @@ and t =
 let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
   switch (ctx) {
   | Mark => d
-  | Term({term, ids}) =>
+  | Term({ term, ids }) =>
     let wrap = DHExp.mk(ids);
     switch (term) {
     | Closure(env, ctx) =>
@@ -81,7 +85,7 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       DeferredAp(d1, d2s) |> wrap;
     | DeferredAp2(d1, ctx, (ld, rd)) =>
       let d2 = compose(ctx, d);
-      DeferredAp(d1, ListUtil.rev_concat(ld, [d2, ...rd])) |> wrap;
+      DeferredAp(d1, List.rev_append(ld, [d2, ...rd])) |> wrap;
     | If1(ctx, d2, d3) =>
       let d' = compose(ctx, d);
       If(d', d2, d3) |> wrap;
@@ -138,19 +142,26 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       Dot(d1, d2) |> wrap;
     | Tuple(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      Tuple(ListUtil.rev_concat(ld, [d, ...rd])) |> wrap;
+      Tuple(List.rev_append(ld, [d, ...rd])) |> wrap;
     | ListLit(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      ListLit(ListUtil.rev_concat(ld, [d, ...rd])) |> wrap;
+      ListLit(List.rev_append(ld, [d, ...rd])) |> wrap;
     | MultiHole(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
-      MultiHole(ListUtil.rev_concat(ld, [Exp(d), ...rd])) |> wrap;
+      MultiHole(List.rev_append(ld, [Exp(d), ...rd])) |> wrap;
     | Let1(dp, ctx, d2) =>
       let d = compose(ctx, d);
       Let(dp, d, d2) |> wrap;
     | Let2(dp, d1, ctx) =>
       let d = compose(ctx, d);
       Let(dp, d1, d) |> wrap;
+    | ModuleItem(prefix, item, ctx, suffix) =>
+      let d = compose(ctx, d);
+      Module(prefix @ [Mod.with_def(item, d)] @ suffix) |> wrap;
+    | ModuleVal(items, ctx, (ld, rd)) =>
+      let d = compose(ctx, d);
+      Module(Mod.with_modval_defs(items, List.rev_append(ld, [d, ...rd])))
+      |> wrap;
     | Theorem(dp, d1, ctx) =>
       let d = compose(ctx, d);
       Theorem(dp, d1, d) |> wrap;
@@ -168,7 +179,7 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
       Match(d, rules) |> wrap;
     | MatchRule(scr, p, ctx, (lr, rr)) =>
       let d = compose(ctx, d);
-      Match(scr, ListUtil.rev_concat(lr, [(p, d), ...rr])) |> wrap;
+      Match(scr, List.rev_append(lr, [(p, d), ...rr])) |> wrap;
     | TypAp(ctx, ty) =>
       let d = compose(ctx, d);
       TypAp(d, ty) |> wrap;

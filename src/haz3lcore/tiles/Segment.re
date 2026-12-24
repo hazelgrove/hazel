@@ -3,7 +3,7 @@ open Poly;
 
 exception Empty_segment;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = Base.segment;
 
 /* Structural equivalence for roundtrip properties: the canonical
@@ -124,7 +124,7 @@ and incomplete_tiles_deep_acc = (acc, seg: t) =>
   );
 
 let incomplete_tiles_to_missing_shards = seg =>
-  seg |> List.map(~f=Tile.missing_shards) |> List.concat;
+  seg |> List.concat_map(~f=Tile.missing_shards);
 
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
@@ -158,8 +158,7 @@ let shape_affix =
       let (wgw, s, tl) = go(tl, r);
       let shape =
         switch (Piece.shapes(p)) {
-        | Some(shapes) =>
-          shapes |> (d == Left ? TupleUtil.swap : Fn.id) |> fst
+        | Some(shapes) => shapes |> (d == Left ? Tuple2.swap : Fn.id) |> fst
         | None => s
         };
       switch (p) {
@@ -169,6 +168,7 @@ let shape_affix =
         (([[w, ...ws], ...wss], gs), shape, tl);
       | Grout(g) => (Aba.cons([], g, wgw), shape, tl)
       | Projector(_) => (empty_wgw, shape, tl)
+      | Splice(_) => (empty_wgw, shape, tl)
       | Tile(_) => (empty_wgw, shape, tl)
       };
     };
@@ -190,11 +190,34 @@ let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t) =>
   }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
-  let+ remolded =
+  /* No form for this label in s: an incomplete tile with its first shard
+     takes a compound form of s spelled by its present shards. (A lone `=`
+     must keep owing its `let`, not become the labeled-tuple `=`.) */
+  let candidates =
     switch (Form.remold_candidates(Tile.label(t), s)) {
-    | [] => None
+    | [] when !Tile.has_end(Left, t) => []
+    | [] =>
+      let shards = List.init(List.length(t.shards), ~f=Fun.id);
+      Form.compound_remold_candidates(Tile.effective_label(t), s)
+      |> List.map(~f=form =>
+           {
+             ...t,
+             form,
+             sort: s,
+             shards,
+           }
+         );
     | forms =>
       forms
+      /* A keyword stays a keyword: a compound tile whose label is a single
+         token (`type`, `let`, `module`) is not remolded into the atomic
+         operand that token also lexes as. */
+      |> List.filter(~f=((form, _)) =>
+           switch (t.form, form) {
+           | (Form.Compound(_), Form.Tok(_)) => false
+           | _ => true
+           }
+         )
       |> List.map(~f=((form, sort)) =>
            {
              ...t,
@@ -202,15 +225,17 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
              sort,
            }
          )
-      |> (
-        fun
-        | [_] as ts => ts
-        | ts =>
-          ts
-          |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
-      )
-      |> ListUtil.hd_opt
     };
+  let+ remolded =
+    candidates
+    |> (
+      fun
+      | [_] as ts => ts
+      | ts =>
+        ts
+        |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
+    )
+    |> List.hd;
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
   let children =
@@ -261,12 +286,14 @@ and remold_template = (sort: Sort.t, shape, seg: t): t => {
     | Secondary(_)
     | Grout(_)
     | Projector(_) => [hd, ...remold(shape, tl)]
+    | Splice(s) => [remold_splice(sort, s), ...remold(shape, tl)]
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort}) when List.mem(subsort, sort, ~equal=Poly.equal) =>
+        | (_, { shape, sort })
+            when List.mem(subsort, sort, ~equal=Poly.equal) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold(shape, rest);
         | _ => [Tile(t), ...remold(snd(Tile.shapes(t)), tl)]
@@ -287,6 +314,9 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
     | Projector(_) =>
       let (remolded, shape, rest) = remold_uni(shape, tl);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) = remold_uni(shape, tl);
+      ([remold_splice(sort, s), ...remolded], shape, rest);
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None => ([], shape, seg)
@@ -297,7 +327,8 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort}) when List.mem(subsort, sort, ~equal=Poly.equal) =>
+        | (_, { shape, sort })
+            when List.mem(subsort, sort, ~equal=Poly.equal) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           let (remolded_rest, shape, rest) = remold_uni(shape, rest);
           ([Piece.Tile(t), ...remolded] @ remolded_rest, shape, rest);
@@ -310,6 +341,18 @@ and remold_template_uni = (sort: Sort.t, shape, seg: t): (t, Nib.Shape.t, t) => 
     }
   };
 }
+/* What follows t: while t still owes shards, its next child, remolded in
+   that child's sort (`x : T` typed after a `let` still owed its `=` is a
+   pattern whatever came before the `let`); otherwise more of the same sort. */
+and remold_after = (t: Tile.t, tl: t, same_sort: (Nib.Shape.t, t) => t): t =>
+  if (Tile.has_end(Right, t)) {
+    [Tile(t), ...same_sort(snd(Tile.shapes(t)), tl)];
+  } else {
+    let (_, r) = Tile.nibs(t);
+    [Tile(t), ...remold(~shape=r.shape, tl, r.sort)];
+  }
+and remold_splice = (s: Sort.t, sp: Base.splice): Piece.t =>
+  Piece.mk_splice(~id=sp.id, remold(sp.content, s))
 and remold_typ = (shape, seg: t): t =>
   switch (seg) {
   | [] => []
@@ -318,9 +361,13 @@ and remold_typ = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_typ(shape, tl)]
     | Projector(p) => [hd, ...remold_typ(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Typ, s),
+        ...remold_typ(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Typ, shape, t)) {
-      | None => [Tile(t), ...remold_typ(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_typ)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
@@ -342,6 +389,10 @@ and remold_typ_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_typ_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_typ_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(Typ, s), ...remolded], shape, rest);
     | Tile(t) =>
       /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
@@ -397,6 +448,10 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_pat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_pat_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(Pat, s), ...remolded], shape, rest);
     | Tile(t) =>
       switch (remold_tile(Pat, shape, t)) {
       | None => ([], shape, seg)
@@ -407,7 +462,7 @@ and remold_pat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Pat, ...parent_sorts]);
           let (remolded_pat, shape, rest) =
@@ -429,16 +484,20 @@ and remold_pat = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_pat(shape, tl)]
     | Projector(p) => [hd, ...remold_pat(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Pat, s),
+        ...remold_pat(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Pat, shape, t)) {
-      | None => [Tile(t), ...remold_pat(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_pat)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Pat]);
           [Piece.Tile(t), ...remolded] @ remold_pat(shape, rest);
@@ -460,6 +519,10 @@ and remold_tpat_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_tpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_tpat_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(TPat, s), ...remolded], shape, rest);
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
       | None => ([], shape, seg)
@@ -489,16 +552,20 @@ and remold_tpat = (shape, seg: t): t =>
         hd,
         ...remold_tpat(snd(ProjectorCore.shapes(p)), tl),
       ]
+    | Splice(s) => [
+        remold_splice(TPat, s),
+        ...remold_tpat(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => [Tile(t), ...remold_tpat(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_tpat)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.TPat]);
           [Piece.Tile(t), ...remolded] @ remold_tpat(shape, rest);
@@ -520,6 +587,10 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_exp_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_exp_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(Exp, s), ...remolded], shape, rest);
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
       | None => ([], shape, seg)
@@ -543,28 +614,28 @@ and remold_exp_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         )
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded_tpat, shape, rest) =
             remold_tpat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_tpat] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded_pat, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_pat] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Exp, ...parent_sorts]);
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_typ] @ remolded_exp, shape, rest);
-        | (_, {shape, sort: Rul}) =>
+        | (_, { shape, sort: Rul }) =>
           // TODO review short circuit
           ([Tile(t)], shape, tl)
-        | (_, {shape, sort: Drv(_) as sort}) =>
+        | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded_drv, shape, rest) =
             remold_template_uni(sort, shape, tl);
           let (remolded_exp, shape, rest) = remold_exp_uni(shape, rest, []);
@@ -585,6 +656,10 @@ and remold_rul = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_rul(shape, tl)]
     | Projector(p) => [hd, ...remold_rul(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Rul, s),
+        ...remold_rul(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Rul, shape, t)) {
       | Some(t) when !Tile.has_end(Right, t) =>
@@ -593,11 +668,11 @@ and remold_rul = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded, shape, rest) =
             remold_exp_uni(shape, tl, [Sort.Rul]);
           [Piece.Tile(t), ...remolded] @ remold_rul(shape, rest);
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Rul]);
           // TODO(d) continuing onto rule might not be right right...
@@ -623,29 +698,33 @@ and remold_exp = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_exp(shape, tl)]
     | Projector(p) => [hd, ...remold_exp(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Exp, s),
+        ...remold_exp(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Exp, shape, t)) {
-      | None => [Tile(t), ...remold_exp(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_exp)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Rul}) => [Tile(t), ...remold_rul(shape, tl)]
-        | (_, {shape, sort: Drv(_) as sort}) =>
+        | (_, { shape, sort: Rul }) => [Tile(t), ...remold_rul(shape, tl)]
+        | (_, { shape, sort: Drv(_) as sort }) =>
           let (remolded, shape, rest) = remold_template_uni(sort, shape, tl);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
-        | (_, {shape, sort: Mod}) =>
+        | (_, { shape, sort: Mod }) =>
           let (remolded, shape, rest) =
             remold_mod_uni(shape, tl, [Sort.Exp]);
           [Piece.Tile(t), ...remolded] @ remold_exp(shape, rest);
@@ -667,6 +746,10 @@ and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
       let (remolded, shape, rest) =
         remold_mod_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
       ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_mod_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(Mod, s), ...remolded], shape, rest);
     | Tile(t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None => ([], shape, seg)
@@ -677,25 +760,25 @@ and remold_mod_uni = (shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
         ([Tile(t), ...remolded], shape, []);
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded_pat, shape, rest) =
             remold_pat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_pat] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded_tpat, shape, rest) =
             remold_tpat_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_tpat] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded_typ, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
             remold_mod_uni(shape, rest, parent_sorts);
           ([Piece.Tile(t), ...remolded_typ] @ remolded_mod, shape, rest);
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded_exp, shape, rest) =
             remold_exp_uni(shape, tl, [Sort.Mod, ...parent_sorts]);
           let (remolded_mod, shape, rest) =
@@ -717,12 +800,18 @@ and remold_mod = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_mod(shape, tl)]
     | Projector(p) => [hd, ...remold_mod(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Mod, s),
+        ...remold_mod(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module items */
         switch (remold_tile(Exp, shape, t)) {
-        | None => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
+        | None => remold_after(t, tl, remold_mod)
+        | Some(t) when !Tile.has_end(Right, t) =>
+          remold_after(t, tl, remold_mod)
         | Some(t) =>
           let (remolded, shape, rest) =
             remold_exp_uni(snd(Tile.shapes(t)), tl, [Mod]);
@@ -734,16 +823,16 @@ and remold_mod = (shape, seg: t): t =>
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
-        | (_, {shape, sort: Exp}) =>
+        | (_, { shape, sort: Exp }) =>
           let (remolded, shape, rest) = remold_exp_uni(shape, tl, [Mod]);
           [Piece.Tile(t), ...remolded] @ remold_mod(shape, rest);
         | _ => [Tile(t), ...remold_mod(snd(Tile.shapes(t)), tl)]
@@ -759,25 +848,80 @@ and remold_sig = (shape, seg: t): t =>
     | Secondary(_)
     | Grout(_) => [hd, ...remold_sig(shape, tl)]
     | Projector(p) => [hd, ...remold_sig(snd(ProjectorCore.shapes(p)), tl)]
+    | Splice(s) => [
+        remold_splice(Sig, s),
+        ...remold_sig(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_sig)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Pat}) =>
+        | (_, { shape, sort: Pat }) =>
           let (remolded, shape, rest) = remold_pat_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | (_, {shape, sort: TPat}) =>
+        | (_, { shape, sort: TPat }) =>
           let (remolded, shape, rest) = remold_tpat_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) = remold_typ_uni(shape, tl, [Sig]);
           [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
+        | (_, { shape, sort: MPat }) =>
+          let (remolded, shape, rest) = remold_mpat_uni(shape, tl, [Sig]);
+          [Piece.Tile(t), ...remolded] @ remold_sig(shape, rest);
         | _ => [Tile(t), ...remold_sig(snd(Tile.shapes(t)), tl)]
+        }
+      }
+    }
+  }
+and remold_mpat_uni =
+    (shape, seg: t, parent_sorts: list(Sort.t)): (t, Nib.Shape.t, t) =>
+  switch (seg) {
+  | [] => ([], shape, [])
+  | [hd, ...tl] =>
+    switch (hd) {
+    | Secondary(_)
+    | Grout(_) =>
+      let (remolded, shape, rest) = remold_mpat_uni(shape, tl, parent_sorts);
+      ([hd, ...remolded], shape, rest);
+    | Projector(p) =>
+      let (remolded, shape, rest) =
+        remold_mpat_uni(snd(ProjectorCore.shapes(p)), tl, parent_sorts);
+      ([hd, ...remolded], shape, rest);
+    | Splice(s) =>
+      let (remolded, shape, rest) =
+        remold_mpat_uni(Nib.Shape.Convex, tl, parent_sorts);
+      ([remold_splice(MPat, s), ...remolded], shape, rest);
+    | Tile(t) =>
+      switch (remold_tile(MPat, shape, t)) {
+      | None => ([], shape, seg)
+      | Some(t) when !Tile.has_end(Right, t) =>
+        let (_, r) = Tile.nibs(t);
+        let remolded = remold(~shape=r.shape, tl, r.sort);
+        let (_, shape, _) = shape_affix(Left, remolded, r.shape);
+        ([Tile(t), ...remolded], shape, []);
+      | Some(t) =>
+        switch (Tile.nibs(t)) {
+        | (_, { shape, sort: Typ }) =>
+          let (remolded_typ, shape, rest) =
+            remold_typ_uni(shape, tl, [Sort.MPat, ...parent_sorts]);
+          let (remolded_mpat, shape, rest) =
+            remold_mpat_uni(shape, rest, parent_sorts);
+          ([Piece.Tile(t), ...remolded_typ] @ remolded_mpat, shape, rest);
+        | (
+            _,
+            {
+              sort: Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat,
+              _,
+            },
+          ) =>
+          let (remolded, shape, rest) =
+            remold_mpat_uni(snd(Tile.shapes(t)), tl, parent_sorts);
+          ([Tile(t), ...remolded], shape, rest);
         }
       }
     }
@@ -793,16 +937,20 @@ and remold_mpat = (shape, seg: t): t =>
         hd,
         ...remold_mpat(snd(ProjectorCore.shapes(p)), tl),
       ]
+    | Splice(s) => [
+        remold_splice(MPat, s),
+        ...remold_mpat(Nib.Shape.Convex, tl),
+      ]
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => [Tile(t), ...remold_mpat(snd(Tile.shapes(t)), tl)]
+      | None => remold_after(t, tl, remold_mpat)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         let remolded = remold(~shape=r.shape, tl, r.sort);
         [Tile(t), ...remolded];
       | Some(t) =>
         switch (Tile.nibs(t)) {
-        | (_, {shape, sort: Typ}) =>
+        | (_, { shape, sort: Typ }) =>
           let (remolded, shape, rest) =
             remold_typ_uni(shape, tl, [Sort.MPat]);
           [Piece.Tile(t), ...remolded] @ remold_mpat(shape, rest);
@@ -841,21 +989,13 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   let ws = ((wss, gs): t): seg => {
-    let extra =
-      switch (Grout.redeem_space_from(gs)) {
-      | Some(w) => [w]
-      | None => []
-      };
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
     List.(map(concat(wss) @ extra, ~f=Piece.secondary));
   };
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
   let strip_grout = ((wss, gs): t): t => {
-    let extra =
-      switch (Grout.redeem_space_from(gs)) {
-      | Some(w) => [w]
-      | None => []
-      };
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
     Aba.mk([List.concat(wss) @ extra], []);
   };
 
@@ -876,11 +1016,7 @@ module Trim = {
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
-      let extra =
-        switch (Grout.redeem_space_from(gs)) {
-        | Some(w) => [w]
-        | None => []
-        };
+      let extra = Option.to_list(Grout.redeem_space_from(gs));
       Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
       let (_, gs) as merged = merge(trim);
@@ -895,6 +1031,8 @@ module Trim = {
     |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
     |> List.concat;
 };
+
+let convex_wrapper_inner_shapes = Nib.Shape.(concave(), concave());
 
 let rec regrout = ((l, r), seg) => {
   let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
@@ -911,28 +1049,30 @@ and regrout_affix =
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
-            ProjectorCore.shapes(pr) |> (d == Left ? TupleUtil.swap : Fn.id);
+            ProjectorCore.shapes(pr) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
+        | Splice(s) =>
+          /* Splice nibs are Convex/Convex from the outside; from the inside
+           * the content occupies an environment whose left/right boundaries
+           * face Concave (mirror of the splice's outer Convex shape). Pass
+           * (concave, concave) so [regrout] adds grouts to make the content's
+           * ends Convex (matching the splice piece's outer shape). */
+          let content = regrout(convex_wrapper_inner_shapes, s.content);
+          let p = Piece.mk_splice(~id=s.id, content);
+          let trim = Trim.regrout((Convex, r), trim);
+          (Trim.empty, Convex, [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
           let children =
-            List.fold_right(
-              ~f=
-                (hd, tl) => {
-                  let tl = tl;
-                  let hd = regrout(Nib.Shape.(concave(), concave()), hd);
-                  [hd, ...tl];
-                },
-              ~init=[],
-              t.children,
+            List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
+              [regrout(convex_wrapper_inner_shapes, hd), ...tl]
             );
           let p =
             Piece.Tile({
               ...t,
               children,
             });
-          let (l', r') =
-            Tile.shapes(t) |> (d == Left ? TupleUtil.swap : Fn.id);
+          let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         }
@@ -951,7 +1091,7 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   );
 
 let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
+  List.map(~f=regrout(convex_wrapper_inner_shapes), children);
 
 let rec reassemble = (seg: t): t =>
   switch (incomplete_tiles(seg)) {
@@ -1024,7 +1164,12 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
-let rescan = (seg: t): t => {
+/* Also says whether any piece came out different, so a caller can skip
+   comparing the whole segment. A conversion can hand back a piece equal
+   to the one it replaces (an orphan shard already carrying its
+   ancestor's id), so the flag compares that one piece. */
+let rescan_changed = (seg: t): (t, bool) => {
+  let changed = ref(false);
   let has_incomplete =
     List.exists(
       ~f=
@@ -1036,7 +1181,7 @@ let rescan = (seg: t): t => {
       seg,
     );
   if (!has_incomplete) {
-    seg;
+    (seg, false);
   } else {
     /* Walk left-to-right with a STACK of expectation frames.
      * Each incomplete tile pushes a new frame with its missing shards.
@@ -1073,6 +1218,10 @@ let rescan = (seg: t): t => {
         | Secondary(_)
         | Grout(_)
         | Projector(_) => [hd, ...go(~frame, ~stack, tl)]
+        | Splice(s) => [
+            Piece.mk_splice(~id=s.id, go(s.content)),
+            ...go(~frame, ~stack, tl),
+          ]
         | Tile(t) =>
           let (entries, max_idx) = frame;
           if (List.length(t.shards) == 1) {
@@ -1086,6 +1235,9 @@ let rescan = (seg: t): t => {
             | Some(target_shard) when shard_idx(target_shard) > max_idx =>
               let idx = shard_idx(target_shard);
               let converted = Piece.Tile(target_shard);
+              if (!Poly.equal(converted, hd)) {
+                changed := true;
+              };
               let entries =
                 List.filter(~f=((k, _)) => !String.equal(k, tok), entries);
               /* If this frame is exhausted, pop to previous frame */
@@ -1115,33 +1267,33 @@ let rescan = (seg: t): t => {
           };
         }
       };
-    go(seg);
+    let seg = go(seg);
+    (seg, changed^);
   };
 };
 
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
-  (trim_l, d, ps) => {
-    switch (d) {
-    | Left => ps |> trim_l
-    | Right => ps |> List.rev |> trim_l |> List.rev
-    };
+    (trim_l, d, ps) => {
+  switch (d) {
+  | Left => ps |> trim_l
+  | Right => ps |> List.rev |> trim_l |> List.rev
   };
+};
 
-let trim_secondary: (Direction.t, t) => t =
-  (d, ps) => {
-    /* Trims leading/trailing secondary */
-    let rec trim_l = xs =>
-      switch (xs) {
-      | [] => []
-      | [Piece.Secondary(_), ...xs] => trim_l(xs)
-      | [_, ..._] => xs
-      };
-    trim_f(trim_l, d, ps);
-  };
+let trim_secondary: (Direction.t, t) => t = (d, ps) => {
+  /* Trims leading/trailing secondary */
+  let rec trim_l = xs =>
+    switch (xs) {
+    | [] => []
+    | [Piece.Secondary(_), ...xs] => trim_l(xs)
+    | [_, ..._] => xs
+    };
+  trim_f(trim_l, d, ps);
+};
 
 let edge_shape_of = (d: Direction.t, ps: t): option(Nib.Shape.t) => {
   let trimmed = trim_secondary(d, ps);
-  switch (d, ListUtil.hd_opt(trimmed), ListUtil.last_opt(trimmed)) {
+  switch (d, List.hd(trimmed), List.last(trimmed)) {
   | (Right, _, Some(p)) => p |> Piece.shapes |> Option.map(~f=snd)
   | (Left, Some(p), _) => p |> Piece.shapes |> Option.map(~f=fst)
   | _ => None
@@ -1151,21 +1303,107 @@ let edge_shape_of = (d: Direction.t, ps: t): option(Nib.Shape.t) => {
 let edge_direction_of = (d: Direction.t, ps: t): option(Direction.t) =>
   Option.map(~f=Nib.Shape.absolute(d), edge_shape_of(d, ps));
 
+/* Split a segment at top-level comma tiles: the groups between commas
+ * alternating with the comma pieces themselves (a segment with no
+ * commas yields a single group; an empty segment yields one empty
+ * group). Comma pieces are preserved so callers can reassemble the
+ * segment without disturbing piece ids. */
+let split_at_commas = (seg: t): Aba.t(t, Base.piece) =>
+  List.fold_right(seg, ~init=Aba.singleton([]), ~f=(p: Base.piece, acc) =>
+    switch (p) {
+    | Tile(t) when Tile.is_comma(t) => Aba.cons([], p, acc)
+    | _ => Aba.map_hd(g => [p, ...g], acc)
+    }
+  );
+
+/* Drop leading and trailing secondary (whitespace/comment) pieces. */
+let trim_outer_secondary = (seg: t): t =>
+  seg |> trim_secondary(Left) |> trim_secondary(Right);
+
 let rec holes = (segment: t): list(Grout.t) =>
   List.concat_map(
     ~f=
       fun
       | Piece.Secondary(_)
       | Projector(_) => []
+      | Splice(s) => holes(s.content)
       | Tile(t) => List.concat_map(~f=holes, t.children)
       | Grout(g) => [g],
     segment,
   );
 
+/* All splices in the segment, including those nested inside tile
+ * children, projector syntax, and other splices' content. */
+let rec splices = (segment: t): list(Base.splice) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Secondary(_)
+      | Grout(_) => []
+      | Splice(s) => [s, ...splices(s.content)]
+      | Projector(pr) => splices(pr.syntax)
+      | Tile(t) => List.concat_map(~f=splices, t.children),
+    segment,
+  );
+
+/* Splices belonging to this segment's own frame: recurses into tile
+ * children and splice contents, but not across projector boundaries —
+ * splices inside a nested projector's syntax belong to that projector. */
+let rec direct_splices = (segment: t): list(Base.splice) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Secondary(_)
+      | Grout(_)
+      | Projector(_) => []
+      | Splice(s) => [s, ...direct_splices(s.content)]
+      | Tile(t) => List.concat_map(~f=direct_splices, t.children),
+    segment,
+  );
+
+/* Projectors visible in this segment's own frame: those in the segment
+ * or inside tile children, but not across splice or projector
+ * boundaries (those belong to other frames). */
+let rec frame_projector_ids = (segment: t): list(Id.t) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Projector(pr) => [pr.id]
+      | Tile(t) => List.concat_map(~f=frame_projector_ids, t.children)
+      | Splice(_)
+      | Grout(_)
+      | Secondary(_) => [],
+    segment,
+  );
+
+let get_childrens: t => list(t) =
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Tile(t) => t.children
+      | _ => [],
+  );
+
+let rec get_incomplete_ids = (seg: t): list(Id.t) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Tile(t) => {
+          let ids = List.concat_map(~f=get_incomplete_ids, t.children);
+          Tile.is_complete(t) ? ids : [t.id, ...ids];
+        }
+      | _ => [],
+    seg,
+  );
+
+let ids_of_incomplete_tiles_in_bidelimiteds = (seg: t): list(Id.t) =>
+  get_childrens(seg) |> List.concat |> get_incomplete_ids;
+
 let rec ids = (s: t): list(Id.t) => List.concat_map(~f=ids_of_piece, s)
 and ids_of_piece = (p: Piece.t): list(Id.t) =>
   switch (p) {
   | Tile(t) => [Piece.id(p), ...ids(List.concat(t.children))]
+  | Splice(s) => [Piece.id(p), ...ids(s.content)]
   | Grout(_)
   | Secondary(_)
   | Projector(_) => [Piece.id(p)]
@@ -1176,6 +1414,7 @@ let first_string =
   | [] => "EMPTY"
   | [Piece.Secondary(w), ..._] => Secondary.get_string(w.content)
   | [Piece.Projector(_), ..._] => "PROJECTOR"
+  | [Piece.Splice(_), ..._] => "SPLICE"
   | [Piece.Grout(_), ..._] => "?"
   | [Piece.Tile(t), ..._] => Tile.token(t, 0);
 
@@ -1183,11 +1422,12 @@ let last_string =
   fun
   | [] => "EMPTY"
   | xs =>
-    switch (ListUtil.last(xs)) {
+    switch (List.last_exn(xs)) {
     | Piece.Secondary(w) => Secondary.get_string(w.content)
     | Piece.Grout(_) => "?"
     | Piece.Projector(_) => "PROJECTOR"
-    | Piece.Tile(t) => Tile.label(t) |> ListUtil.last
+    | Piece.Splice(_) => "SPLICE"
+    | Piece.Tile(t) => Tile.label(t) |> List.last_exn
     };
 
 let sort_of = (skel: Skel.t, seg: t): Sort.t =>
@@ -1243,17 +1483,7 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
       } else {
         let deeper =
           switch ((p: Piece.t)) {
-          | Tile(t) =>
-            List.fold_left(
-              ~f=
-                (acc, ch) =>
-                  switch (acc) {
-                  | Some(_) => acc
-                  | None => find_ctx(ch, id)
-                  },
-              ~init=None,
-              t.children,
-            )
+          | Tile(t) => List.find_map(t.children, ~f=ch => find_ctx(ch, id))
           | _ => None
           };
         switch (deeper) {
@@ -1361,14 +1591,17 @@ module IDs = {
         id,
       })
     | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
+      let syntax = replace(p.syntax);
       Projector({
         ...p,
         syntax,
         id,
       });
+    | Splice(s) =>
+      Splice({
+        id,
+        content: replace(s.content),
+      })
     };
   };
 
@@ -1380,7 +1613,8 @@ module IDs = {
     | Tile(t) => [id, ...List.concat_map(~f=all, t.children)]
     | Grout(_)
     | Secondary(_) => [id]
-    | Projector(p) => [id, ...all_piece(p.syntax)]
+    | Projector(p) => [id, ...all(p.syntax)]
+    | Splice(s) => [id, ...all(s.content)]
     };
   };
 };
@@ -1459,20 +1693,23 @@ module SecondaryCollection = {
           let before = collect_before(seg, idx);
           let after = collect_after(seg, idx);
           switch (piece) {
-          | Piece.Tile({id, children, _}) =>
+          | Piece.Tile({ id, children, _ }) =>
             /* Add secondary for this tile and recurse into children */
-            let acc = Id.Map.add(id, (before, after), acc);
+            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
             List.fold_left(
               ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
               ~init=acc,
               children,
             );
-          | Piece.Projector({id, syntax, _}) =>
+          | Piece.Projector({ id, syntax, _ }) =>
             /* Add secondary for projector and recurse into its content */
-            let acc = Id.Map.add(id, (before, after), acc);
-            let inner_seg = Piece.unparenthesize(syntax);
-            collect_from_seg(inner_seg, acc);
-          | Piece.Grout({id, _}) => Id.Map.add(id, (before, after), acc)
+            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
+            collect_from_seg(syntax, acc);
+          | Piece.Splice({ id, content }) =>
+            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
+            collect_from_seg(content, acc);
+          | Piece.Grout({ id, _ }) =>
+            Id.Map.set(acc, ~key=id, ~data=(before, after))
           | _ => acc
           };
         },
@@ -1525,10 +1762,10 @@ module SecondaryCollection = {
     let root = Skel.root(skel);
     let root_indices = Aba.get_as(root);
     let acc =
-      switch (List.nth(root_indices, 0)) {
+      switch (List.hd(root_indices)) {
       | Some(first_idx) =>
         switch (piece_id(seg, first_idx)) {
-        | Some(id) => Id.Map.add(id, (before, after), acc)
+        | Some(id) => Id.Map.set(acc, ~key=id, ~data=(before, after))
         | None => acc
         }
       | None => acc
@@ -1543,17 +1780,17 @@ module SecondaryCollection = {
         ~f=
           (acc, idx) =>
             switch (List.nth(seg, idx)) {
-            | Some(Piece.Tile({children, _})) =>
+            | Some(Piece.Tile({ children, _ })) =>
               List.fold_left(
                 ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
                 ~init=acc,
                 children,
               )
-            | Some(Piece.Projector({syntax, _})) =>
-              /* Projectors wrap their content in parentheses. Extract the inner
-                 segment and recursively collect secondary from it. */
-              let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(inner_seg, acc);
+            | Some(Piece.Projector({ syntax, _ })) =>
+              /* Recursively collect secondary from the projector's syntax segment. */
+              collect_from_seg(syntax, acc)
+            | Some(Piece.Splice({ content, _ })) =>
+              collect_from_seg(content, acc)
             | _ => acc
             },
         ~init=acc,
@@ -1593,3 +1830,6 @@ let ptr_eq = (a: t, b: t): bool =>
   phys_equal(a, b)
   || List.length(a) == List.length(b)
   && List.for_all2_exn(a, b, ~f=phys_equal);
+
+/* dev's interface name for the branch's rescan_changed. */
+let rescan = (seg: t): t => fst(rescan_changed(seg));
