@@ -1478,20 +1478,25 @@ and uexp_to_info_map =
           switch (Typ.tuple_type(MatchedTyp.head(ctx, says))) {
           | Entries(fields)
               when List.length(fields) == List.length(inferred_es) =>
+            let place = ((inferred_label, entry)) =>
+              switch (inferred_label) {
+              | Some(name) =>
+                TupleEntry.term_claim(TupleEntry.labeled(name, ()))
+              | None => TupleEntry.value_claim(TupleEntry.map(ignore, entry))
+              };
             TupleEntry.arrange(
-              ~place=
-                ((inferred_label, entry)) =>
-                  switch (inferred_label) {
-                  | Some(name) =>
-                    TupleEntry.term_claim(TupleEntry.labeled(name, ()))
-                  | None =>
-                    TupleEntry.term_claim(TupleEntry.map(ignore, entry))
-                  },
+              ~place,
               ~entry=Typ.label_claim,
               inferred_es,
               fields,
             )
-            |> List.map(~f=field => of_entry(TupleEntry.value(field)))
+            |> List.map2_exn(inferred_es, ~f=(entry, field) =>
+                 TupleEntry.may_line_up(
+                   place(entry),
+                   Typ.label_claim(field),
+                 )
+                   ? of_entry(TupleEntry.value(field)) : None
+               );
           | Entries(_)
           | MayBeTuple
           | NoTuple =>

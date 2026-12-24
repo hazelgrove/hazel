@@ -319,6 +319,29 @@ let tests = (
         ),
       )
     ),
+    test_case("Mismatched tuple labels do not pass beside", `Quick, () =>
+      List.iter(
+        [
+          "(a=x, b=y) == (a=S(1), c=S(1))",
+          "(a=x, b=y) == (_=S(1), a=S(1))",
+          "(a=x, b=y) == (S(1), S(1))",
+        ],
+        ~f=src => {
+          let program =
+            "type O(t) = + N + S(t) in "
+            ++ "let x : O(Int) = S(1) in let y : O(Bool) = S(true) in "
+            ++ src;
+          let (marks, result) = outcome(program);
+          check(int, src ++ " has only the == mark", 1, marks);
+          check(
+            bool,
+            src ++ " does not cast to Bool",
+            false,
+            String.is_substring(result, ~substring=":Bool"),
+          );
+        },
+      )
+    ),
     /* The type of an argument is not looked at, so where only that says it, the
        program waits. */
     test_case("Where no type is written, == waits", `Quick, () =>
