@@ -38,17 +38,33 @@ let step_to_value =
   go(step_limit, elaborate(parse_exp(src)));
 };
 
+/* A program with an error can get stuck, and then does so at the same term
+   both ways. */
 let steps_to_value = (name, src) =>
-  test_case(name, `Quick, () =>
-    check(
-      testable(
-        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-        Equality.ignoring_ascriptions.exp,
-      ),
-      "the stepper and the evaluator reach the same value",
-      parse_and_evaluate(src),
-      step_to_value(src),
-    )
+  test_case(
+    name,
+    `Quick,
+    () => {
+      Test_Statics_Prelude.(
+        check(
+          list(testable_issue),
+          "the program has no errors",
+          [],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          ),
+        )
+      );
+      check(
+        testable(
+          Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+          Equality.ignoring_ascriptions.exp,
+        ),
+        "the stepper and the evaluator reach the same value",
+        parse_and_evaluate(src),
+        step_to_value(src),
+      );
+    },
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
@@ -375,7 +391,7 @@ mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
       "Stepper: a signature's recursive member under an implicit typfun",
       {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
   { let two = fun x -> Cons(x, Cons(x, Nil)) } in
-(m@<Int>).two(4)|},
+m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
