@@ -2035,16 +2035,20 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       QCheck.Test.make(
-        ~name, ~count=max(8, count / 20), QCheck.make(~print, gen), input => {
-        tried := tried^ + 1;
-        switch (verdict(input)) {
-        | SaysNothing => true
-        | Holds =>
-          checked := checked^ + 1;
-          true;
-        | Fails(message) => QCheck.Test.fail_report(message)
-        };
-      }),
+        ~name,
+        ~count=max(8, count / 20),
+        QCheck.make(~print, gen),
+        input => {
+          tried := tried^ + 1;
+          switch (verdict(input)) {
+          | SaysNothing => true
+          | Holds =>
+            checked := checked^ + 1;
+            true;
+          | Fails(message) => QCheck.Test.fail_report(message)
+          };
+        },
+      ),
     );
   test_case(
     name,
