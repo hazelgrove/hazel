@@ -10,15 +10,22 @@ open Poly;
 
 let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
 
-let graph_module =
-  List.find(
-    ~f=Stdlib.Sys.file_exists,
-    [
-      "hazel-programs/docs/livelits/graph-editor.hz",
-      "../hazel-programs/docs/livelits/graph-editor.hz",
-    ],
-  )
-  |> Option.map(~f=In_channel.read_all);
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
 
 let verbatim = (name, txt) =>
   test_case(name, `Quick, () => {
@@ -566,19 +573,12 @@ let tests = (
         FastParse.of_text(~root=Mod, "let x = 1") != None,
       )
     }),
-    test_case("graph module chunk: verbatim + fast", `Quick, () => {
-      switch (graph_module) {
-      | None => () /* corpus unreachable (sandboxed) */
-      | Some(src) =>
-        /* the module chunk (the realistic agent insert), without the
-           ^^livelit uses that trail it */
-        let start =
-          Str.search_forward(Str.regexp_string("let ^graph"), src, 0);
-        let stop =
-          Str.search_forward(Str.regexp_string("} in"), src, start) + 4;
-        let src = String.sub(src, ~pos=start, ~len=stop - start) ++ " ?";
+    test_case(
+      "graph module chunk: verbatim + fast",
+      `Quick,
+      () => {
         let t0 = Stdlib.Sys.time();
-        switch (FastParse.of_text(~root=Exp, src)) {
+        switch (FastParse.of_text(~root=Exp, graph_module)) {
         | None => fail("fast path rejected the graph program")
         | Some(seg) =>
           let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
@@ -586,12 +586,12 @@ let tests = (
           check(
             testable(Fmt.string, String.equal),
             "graph module chunk verbatim",
-            src,
+            graph_module,
             print_seg(seg),
           );
           check(bool, "under 250ms", true, ms < 250.);
         };
-      }
-    }),
+      },
+    ),
   ],
 );
