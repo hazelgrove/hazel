@@ -40,10 +40,12 @@ module Expansion: {
   let get: (Sort.t, Token.t) => (Label.t, Util.Direction.t);
   type place = {
     local: Sort.t,
-    parent: Sort.t,
+    around: Lazy.t(list(Sort.t)),
     in_case: Lazy.t(bool),
   };
   let typed: (place, Token.t) => (Sort.t, Label.t, Util.Direction.t);
+  /* For a token that opens one form here and another there, the labels that
+     `typed` can give it; none for the others. */
   let choices: Token.t => list(Label.t);
   let is_leading: Token.t => bool;
 };

@@ -497,34 +497,29 @@ let accept_candidate =
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
-    |> Relatives.reassemble(
-         ~edit=
-           Edited({
-             was: {
-               siblings: (Relatives.zip(base_scope), []),
-               ancestors: [],
-             },
-             root: Ancestors.sort(root, outer_ancestors),
-           }),
-       );
+    |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
+    /* A form that is put together no longer hides a delimiter after it from the
+       form around: the `=` after the `}` of `let x : {type t = Int} = 1`, which
+       the `type` had until its own was typed. */
+    let z' =
+      Zipper.rescan({
+        ...z,
+        relatives: {
+          siblings: local_relatives.siblings,
+          ancestors: local_relatives.ancestors @ outer_ancestors,
+        },
+      });
     /* Otherwise, when reassociation absorbs a sibling that was serving as an
        operand (e.g. an `in` monotile that was the outer let's body) into a
        form as a shard, the siblings are left nonconvex and Segment.skel
        crashes downstream. */
     {
-      ...z,
-      relatives: {
-        siblings: local_relatives.siblings,
-        ancestors: local_relatives.ancestors @ outer_ancestors,
-      },
+      ...z',
+      relatives: Relatives.settle(~was=Zipper.zip(z), ~root, z'.relatives),
     }
-    |> Zipper.remold_regrout(Left, ~root)
-    /* A form that is put together no longer hides a delimiter after it from
-       the form around: the `=` after the `}` of `let x : {type t = Int} = 1`,
-       which the `type` had until its own was typed. */
-    |> Zipper.rescan_reassemble(~with_parent=true, Left, ~root);
+    |> Zipper.regrout(Left);
   } else {
     z;
   };

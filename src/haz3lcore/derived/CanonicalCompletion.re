@@ -883,9 +883,10 @@ let insert_openers =
          (at, idx, leading_shards(t), t.id, act)
        );
   let absorbed = ref([]);
-  let rec splice = (i, ps, sched) =>
+  /* [acc] is the result so far, reversed: a tail call for each piece */
+  let rec splice = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
+    | [] => List.rev_append(acc, ps)
     | [(at, _, openers, tid, act), ...rest] when at == i =>
       switch (act) {
       | ReplaceJunction
@@ -905,19 +906,24 @@ let insert_openers =
             ReplaceWitness({ debris: Some(_), _ }),
             [_, Piece.Grout({ shape: Concave, _ }), ...ptl],
           ) =>
-          openers @ splice(i + 2, ptl, rest)
-        | (_, [_, ...ptl]) => openers @ splice(i + 1, ptl, rest)
-        | (_, []) => openers @ splice(i, ps, rest)
+          splice(List.rev_append(openers, acc), i + 2, ptl, rest)
+        | (_, [_, ...ptl]) =>
+          splice(List.rev_append(openers, acc), i + 1, ptl, rest)
+        | (_, []) => splice(List.rev_append(openers, acc), i, ps, rest)
         };
-      | Splice => openers @ splice(i, ps, rest)
+      | Splice => splice(List.rev_append(openers, acc), i, ps, rest)
       }
     | _ =>
       switch (ps) {
-      | [] => List.concat_map(~f=((_, _, o, _, _)) => o, sched)
-      | [p, ...ptl] => [p, ...splice(i + 1, ptl, sched)]
+      | [] =>
+        List.rev_append(
+          acc,
+          List.concat_map(~f=((_, _, o, _, _)) => o, sched),
+        )
+      | [p, ...ptl] => splice([p, ...acc], i + 1, ptl, sched)
       }
     };
-  let seg = splice(0, subseg, scheduled);
+  let seg = splice([], 0, subseg, scheduled);
   (seg, absorbed^);
 };
 
@@ -1132,8 +1138,11 @@ let line_has_content = (rest: Segment.t): bool => {
 let partition_segment =
     (~use_indent_heuristic=true, ~absorb_empty_lines=false, seg: Segment.t)
     : list((Segment.t, list(Tile.t))) => {
+  /* [parts], the partitions before, last one first, keeps the recursion a tail
+     call: each line of a paste can be a partition. */
   let rec go =
           (
+            parts: list((Segment.t, list(Tile.t))),
             seg: Segment.t,
             acc: Segment.t,
             incomplete_acc: list(Tile.t),
@@ -1144,7 +1153,7 @@ let partition_segment =
           ) /* indent of first incomplete tile */
           : list((Segment.t, list(Tile.t))) => {
     switch (seg) {
-    | [] => [(List.rev(acc), List.rev(incomplete_acc))]
+    | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     /* Heuristic 1: blank line (two consecutive linebreaks) */
     | [Secondary(w1), Secondary(w2), ...rest]
@@ -1152,11 +1161,19 @@ let partition_segment =
       if (incomplete_before) {
         let current = List.rev([Piece.Secondary(w1), ...acc]);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining =
-          go(rest, [Secondary(w2)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w2)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       } else {
         go(
+          parts,
           rest,
           [Secondary(w2), Secondary(w1), ...acc],
           incomplete_acc,
@@ -1180,10 +1197,19 @@ let partition_segment =
             && !continuation_line(incomplete_acc, rest) =>
         let current = List.rev(acc);
         let current_incomplete = List.rev(incomplete_acc);
-        let remaining = go(rest, [Secondary(w)], [], false, 0, false, None);
-        [(current, current_incomplete), ...remaining];
+        go(
+          [(current, current_incomplete), ...parts],
+          rest,
+          [Secondary(w)],
+          [],
+          false,
+          0,
+          false,
+          None,
+        );
       | _ =>
         go(
+          parts,
           rest,
           [Secondary(w), ...acc],
           incomplete_acc,
@@ -1196,6 +1222,7 @@ let partition_segment =
 
     | [Secondary(s) as p, ...rest] when Secondary.is_space(s) && !past_indent =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1207,6 +1234,7 @@ let partition_segment =
 
     | [Secondary(_) as p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1223,6 +1251,7 @@ let partition_segment =
         | some => some
         };
       go(
+        parts,
         rest,
         [p, ...acc],
         [t, ...incomplete_acc],
@@ -1234,6 +1263,7 @@ let partition_segment =
 
     | [p, ...rest] =>
       go(
+        parts,
         rest,
         [p, ...acc],
         incomplete_acc,
@@ -1244,7 +1274,7 @@ let partition_segment =
       )
     };
   };
-  go(seg, [], [], false, 0, false, None);
+  go([], seg, [], [], false, 0, false, None);
 };
 
 /* === Orphaned rule chains ===
@@ -1315,17 +1345,18 @@ let splice_at_indices =
     (seg: Segment.t, inserts: list((int, Piece.t))): Segment.t => {
   let sorted =
     List.sort(~compare=((a, _), (b, _)) => compare(a, b), inserts);
-  let rec go = (i, ps, sched) =>
+  let rec go = (acc, i, ps, sched) =>
     switch (sched) {
-    | [] => ps
-    | [(at, piece), ...rest] when at == i => [piece, ...go(i, ps, rest)]
+    | [] => List.rev_append(acc, ps)
+    | [(at, piece), ...rest] when at == i =>
+      go([piece, ...acc], i, ps, rest)
     | _ =>
       switch (ps) {
-      | [] => List.map(~f=snd, sched)
-      | [p, ...ptl] => [p, ...go(i + 1, ptl, sched)]
+      | [] => List.rev_append(acc, List.map(~f=snd, sched))
+      | [p, ...ptl] => go([p, ...acc], i + 1, ptl, sched)
       }
     };
-  go(0, seg, sorted);
+  go([], 0, seg, sorted);
 };
 
 let case_wrap_shards = (id: Id.t): (Piece.t, Piece.t) => {
@@ -2168,13 +2199,13 @@ let rec complete_segment =
       seg_with_shards
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
-    /* Reassemble to combine same-ID shards; remold to get correct
+    /* Reassemble to combine same-ID shards; settle to get correct
        molds. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
        top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
       seg
-      |> Segment.reassemble(~since=Edited(seg))
+      |> Segment.reassemble
       |> List.map(~f=(p: Piece.t) =>
            switch (p) {
            | Tile(t) =>
@@ -2185,7 +2216,8 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled = deep_reassemble(regrouted) |> Segment.remold(_, sort);
+    let reassembled =
+      Segment.settle(~was=seg, deep_reassemble(regrouted), sort);
 
     /* Regrout again: remold may have changed shapes */
     let completed_seg =

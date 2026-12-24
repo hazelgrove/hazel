@@ -25,8 +25,8 @@ let remold = ((pre, _) as sibs: t, s: Sort.t): t =>
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
-  let (_, l, _) = Segment.shape_affix(Left, pre, s);
-  let (_, r, _) = Segment.shape_affix(Right, suf, s);
+  let l = Segment.shape_affix(Left, pre, s);
+  let r = Segment.shape_affix(Right, suf, s);
   (l, r);
 };
 
@@ -64,8 +64,7 @@ let local_missing_shards = (sibs: t): list(Tile.t) => {
 let split_by_matching = id => Tuple2.map(~f=Segment.split_by_matching(id));
 
 /* Reassemble each side independently (standard behavior) */
-let reassemble = (~since: Segment.since) =>
-  Tuple2.map(~f=Segment.reassemble(~since));
+let reassemble = Tuple2.map(~f=Segment.reassemble);
 
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),

@@ -72,6 +72,28 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
   go();
 };
 
+/* Float literals lose their source spelling through the menhir AST (the
+   printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
+   same float, the sign of zero included — the SOURCE token is what lands, so
+   MakeTerm re-reads the source spelling and meaning is preserved. Both sides
+   must be float-syntax (dot/exponent): an int/float pair is a genuine sort
+   difference and must still mismatch. */
+let float_equal_toks = (a: string, b: string): bool => {
+  let float_value = (s: string): option(float) =>
+    String.exists(
+      ~f=
+        c => Char.equal(c, '.') || Char.equal(c, 'e') || Char.equal(c, 'E'),
+      s,
+    )
+      ? float_of_string_opt(s) : None;
+  switch (float_value(a), float_value(b)) {
+  | (Some(x), Some(y)) => FloatUtil.same(x, y)
+  | (None, None)
+  | (None, Some(_))
+  | (Some(_), None) => false
+  };
+};
+
 /* A gap string becomes Secondary pieces: comments whole, whitespace
    char-by-char (matching what typing produces). */
 let gap_pieces = (gap: string): list(Piece.t) => {
@@ -150,24 +172,6 @@ let weave =
      handful, flip priorities and land provenance first. Members: float
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
-  /* Float literals lose their source spelling through the menhir AST
-     (the printer emits e.g. "400.000000" for source "400.0"). Accept
-     value-equal float spellings — the SOURCE token is what lands, so
-     MakeTerm re-reads the source spelling and meaning is preserved.
-     Both sides must be float-syntax (dot/exponent): an int/float pair
-     is a genuine sort difference and must still mismatch. */
-  let float_value = (s: string): option(float) =>
-    String.exists(
-      ~f=
-        c => Char.equal(c, '.') || Char.equal(c, 'e') || Char.equal(c, 'E'),
-      s,
-    )
-      ? float_of_string_opt(s) : None;
-  let float_equal_toks = (a: string, b: string): bool =>
-    switch (float_value(a), float_value(b)) {
-    | (Some(x), Some(y)) => Float.equal(x, y)
-    | _ => false
-    };
   /* The printer quotes labels only when necessary; a source label may
      carry backticks the reprint drops. Source spelling lands. (The
      both-plain and both-quoted arms only see unequal spellings — equal
@@ -545,18 +549,18 @@ let attempt =
     };
   };
 
-/* Whether typing the text of `seg` at `place`, from left to right, gives its
-   tokens and forms too. Typed, a character joins the token before it if the two
-   can be one: `+-` in `1+-2` is one, and two to Menhir. What a token opens is
-   asked of the function that typing asks, so a `let` in a signature opens a
-   signature's; Menhir takes a word that it does not know for a variable, as the
-   derivations' `of_prop`.
+/* `seg` as typing its text at `place`, from left to right, would give it, or
+   None if that has other tokens or forms. Typed, a character joins the token
+   before it if the two can be one: `+-` in `1+-2` is one, and two to Menhir.
+   What a token opens is asked of the function that typing asks, so a `let` in a
+   signature opens a signature's; Menhir takes a word that it does not know for a
+   variable, as the derivations' `of_prop`.
    Menhir's lexer also has tokens that typing never makes, as a string with an
    escaped quote.
-   Last, remolding must agree with Menhir on what a symbol is where, as it does
-   not on the `+` of `(1 : A + B)`. What is not in another form is as paste will
-   remold it, with what is around it. */
-let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
+   What a symbol is where, remolding says: Menhir has another `+` in
+   `(1 : A + B)`. */
+let as_typed =
+    (~place: Form.Expansion.place, seg: Segment.t): option(Segment.t) => {
   open OptUtil.Syntax;
   let joins = (before: option(Token.t), t: Token.t) =>
     Option.exists(before, ~f=before =>
@@ -564,30 +568,22 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
         Token.append(before, fst(Token.split_nth(t, 1))),
       )
     );
-  let stays = (seg, sort) =>
-    List.for_all2_exn(
-      seg, Segment.remold(seg, sort), ~f=(p: Piece.t, q: Piece.t) =>
-      switch (p, q) {
-      | (Tile(t), Tile(u)) => t.form == u.form && Sort.equal(t.sort, u.sort)
-      | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
-      | (Grout(_) | Secondary(_) | Projector(_), _) => true
-      }
-    );
   /* `before` is the token that the next one would stand against, if any; and
-     `place.local` what comes after the last tile, as in Relatives.sort */
+     `pre` what is before it, last piece first. */
   let rec go =
-          ((before, place: Form.Expansion.place), seg: Segment.t)
-          : option((option(Token.t), Form.Expansion.place)) =>
+          (~place, before: option(Token.t), seg: Segment.t)
+          : option((option(Token.t), Segment.t)) =>
     List.fold(
       seg,
-      ~init=Some((before, place)),
+      ~init=Some((before, [])),
       ~f=(state, p) => {
-        let* (before, place) = state;
+        let* (before, pre) = state;
         switch (p) {
         | Piece.Secondary(_)
         | Grout(_)
-        | Projector(_) => Some((None, place))
+        | Projector(_) => Some((None, [p, ...pre]))
         | Tile(t) =>
+          let place = Segment.place_after(place, pre);
           let opens_the_same = token => {
             let (_, label, _) = Form.Expansion.typed(place, token);
             List.equal(String.equal, label, Tile.label(t));
@@ -611,18 +607,23 @@ let reads_as_typed = (~place: Form.Expansion.place, seg: Segment.t): bool => {
                  },
                  (state, child, i) => {
                    let* (before, last) = state;
-                   let inside = Segment.place_inside(t, last);
-                   let* _ = stays(child, inside.local) ? Some() : None;
-                   let* (before, _) = go((before, inside), child);
+                   let place = Segment.place_inside(place, t, last);
+                   let* (before, _) = go(~place, before, child);
                    let+ before = shard(before, i);
                    (before, i);
                  },
                );
-          (before, Segment.place_after(place, p));
+          (before, [p, ...pre]);
         };
       },
     );
-  Option.is_some(go((None, place), Segment.remold(seg, place.local)));
+  let seg = Segment.settle(~was=[], seg, place.local);
+  switch (go(~place, None, seg)) {
+  | Some(_) => Some(seg)
+  | None =>
+    note("typed, it has other tokens");
+    None;
+  };
 };
 
 /* Binding-chain fragments (agent insert convention: "let y = 2 in") are
@@ -650,6 +651,7 @@ let parsed_of_text =
     )
     : result(parsed, string) => {
   bail_note := None;
+  let text = StringUtil.unix_linebreaks(text);
   let attempt = attempt(~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));

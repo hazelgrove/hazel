@@ -5,6 +5,8 @@ type tok = {
   text: string,
 };
 type materialize = (string, Segment.t) => option(Piece.t);
+/* Whether two float tokens spell the same float */
+let float_equal_toks: (string, string) => bool;
 type parsed = {
   segment: Segment.t,
   refractors: list((Util.Id.t, string)),
@@ -25,4 +27,6 @@ let of_text:
     string
   ) =>
   option(Segment.t);
-let reads_as_typed: (~place: Form.Expansion.place, Segment.t) => bool;
+/* A parsed segment as typing its text at `place` would give it, or None if that
+   has other tokens. */
+let as_typed: (~place: Form.Expansion.place, Segment.t) => option(Segment.t);

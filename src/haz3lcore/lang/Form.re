@@ -598,13 +598,20 @@ module Expansion = {
     )
     |> List.concat;
 
+  let by_token =
+    sorted_expansions
+    |> List.map(~f=((token, sort, label, d)) =>
+         (token, (sort, (label, d)))
+       )
+    |> Hashtbl.of_alist_multi((module String));
+
   /* Try to get expansion for a token in a specific sort context.
      Returns None if no expansion exists for this sort. */
-  let try_get = (sort: Sort.t, t: Token.t): option((Label.t, Direction.t)) => {
-    sorted_expansions
-    |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort)
-    |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
-  };
+  let try_get = (sort: Sort.t, t: Token.t): option((Label.t, Direction.t)) =>
+    Option.bind(
+      Hashtbl.find(by_token, t),
+      ~f=List.Assoc.find(_, sort, ~equal=Sort.equal),
+    );
 
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
@@ -634,36 +641,38 @@ module Expansion = {
     };
   };
 
-  /* Where a token is typed. */
+  /* Where a token is typed: what is before it says, and not whether the forms
+     around it are closed already. So a form chosen there is right however the
+     text came to be. */
   type place = {
     /* What the tile before it goes on with */
     local: Sort.t,
-    /* What it is all inside of */
-    parent: Sort.t,
+    /* What it is inside of: the forms that are open there, innermost first, and
+       the program */
+    around: Lazy.t(list(Sort.t)),
     /* Whether there is a `case` for a `|` to be a rule of */
     in_case: Lazy.t(bool),
   };
 
   /* The sort that decides: the first that expands the token of the local one,
-     the parent's, and Exp. As in remolding, what has no form in its place is
-     the expression it would be on its own: bare expressions are module items,
-     and read as expressions between the braces of a signature and the brackets
-     of a type too, closed already or not.
-     Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
-     or SigSeq over CellJoin). */
-  let effective_sort = ({ local, parent, _ }: place, t: Token.t): Sort.t =>
-    if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
-      parent;
+     those around, and Exp. As in remolding, what has no form in its place is the
+     expression it would be on its own: bare expressions are module items, and
+     read as expressions between the braces of a signature and the brackets of a
+     type too. Which sort a semicolon has, remolding says. */
+  let effective_sort = ({ local, around, _ }: place, t: Token.t): Sort.t => {
+    let expands = sort => Option.is_some(try_get(sort, t));
+    if (expands(local) || !Hashtbl.mem(by_token, t)) {
+      local;
     } else {
-      [local, parent, Exp]
-      |> List.find(~f=sort => Option.is_some(try_get(sort, t)))
-      |> Option.value(~default=parent);
+      List.find(Lazy.force(around) @ [Exp], ~f=expands)
+      |> Option.value(~default=local);
     };
+  };
 
   /* The label of the form that a typed token opens, or is by itself, its sort,
      and the direction to expand it in: rightwards for leading delimiters,
      leftwards for trailing ones. Typing asks it (Insert), and so does paste of
-     what was parsed otherwise (FastParse.reads_as_typed). */
+     what was parsed otherwise (FastParse.as_typed). */
   let typed = (place: place, t: Token.t): (Sort.t, Label.t, Direction.t) => {
     let sort = effective_sort(place, t);
     let (label, d) =
@@ -693,8 +702,7 @@ module Expansion = {
     (sort, label, d);
   };
 
-  /* The labels that a token can have as the first of its form, for those that
-     have one here and another there: `let`, `type`, `module`, `rec`, `|`. */
+  /* Those are `let`, `type`, `module`, `rec` and `|`. */
   let choices: Token.t => list(Label.t) = {
     let sorts = List.map(sorted_expansions, ~f=((_, sort, _, _)) => sort);
     let tbl =
@@ -704,7 +712,7 @@ module Expansion = {
            let label_at = ((sort, in_case)) => {
              let place = {
                local: sort,
-               parent: sort,
+               around: lazy([]),
                in_case: lazy(in_case),
              };
              let (_, label, _) = typed(place, token);
@@ -722,12 +730,21 @@ module Expansion = {
     token => Hashtbl.find(tbl, token) |> Option.value(~default=[]);
   };
 
-  /* Check if token is a leading delimiter in ANY sort (sort-agnostic) */
-  let is_leading = (t: Token.t): bool =>
-    switch (List.Assoc.find(expansions, t, ~equal=Poly.equal)) {
-    | Some((_, Left)) => true
-    | _ => false
-    };
+  /* Whether the token is a leading delimiter in any sort. Asked on every
+     shard insertion, so the answers are tabulated once (see
+     is_infix_delimiter_op_prefix). */
+  let is_leading: Token.t => bool = {
+    let tbl =
+      expansions
+      |> List.filter_map(~f=((t, (_, d): (Label.t, Direction.t))) =>
+           switch (d) {
+           | Left => Some(t)
+           | Right => None
+           }
+         )
+      |> Hash_set.of_list((module String));
+    t => Hash_set.mem(tbl, t);
+  };
 };
 
 /* FormId lookup/classification layer (property-tested in

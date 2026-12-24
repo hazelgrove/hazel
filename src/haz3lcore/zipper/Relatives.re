@@ -66,110 +66,13 @@ let parent =
  * infix operators with heterogeneous child sorts (e.g. type
  * annotation ':' in patterns). This looks at the right nib
  * of the last tile to the left, which determines what sort
- * should come next - the same logic used by Segment.remold.
- * As there, a tile that no sort has a form for has no say:
- * the `rec` of `1 : ^w^ rec t -> t` is a type's. */
+ * should come next - the same logic used by Segment.remold. */
 let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t =>
-  List.rev(pre)
-  |> List.find_map(~f=p =>
-       Piece.is_tile(p)
-       |> Option.filter(~f=t => !Segment.is_unmolded(t))
-       |> Option.map(~f=t => snd(Tile.nibs(t)).sort)
-     )
-  |> Option.value_or_thunk(~default=() => Ancestors.sort(root, ancestors));
+  Segment.sort_after(Ancestors.sort(root, ancestors), List.rev(pre));
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   ancestors,
-};
-
-/* Remold what lies around the ancestors that changed since `was`: those that
- * a delimiter completed around the caret, or added to. The text beside such an
- * ancestor was molded as the unfinished form's child: typing `let ` before
- * `x = 1; x` in `{ x = 1; x }` reads `1; x` as a pattern until the `=` is found
- * to be the `let`'s. Outermost first, as an ancestor's mold gives what is
- * inside it its sort. What is outside the outermost change stays, and so does
- * what stood before that already, since text is molded from left to right. */
-let remold_ancestors = (~was: t, { siblings, ancestors }: t, root: Sort.t): t => {
-  let before_caret = fst(was.siblings);
-  /* `before` is what stood in the generation's place */
-  let remold_generation =
-      (
-        ~before: Segment.t,
-        (a, (pre, suf)): Ancestors.generation,
-        outer: Ancestors.t,
-      )
-      : Ancestors.generation => {
-    let settled =
-      List.zip_with_remainder(pre, before)
-      |> fst
-      |> List.take_while(~f=((p, q)) => phys_equal(p, q))
-      |> List.map(~f=fst);
-    let changed = List.drop(pre, List.length(settled));
-    let (changed, rest) =
-      Segment.remold_after(
-        settled,
-        changed @ [Piece.Tile(Ancestor.zip(Segment.empty, a)), ...suf],
-        Ancestors.sort(root, outer),
-      )
-      |> ListUtil.split_n(List.length(changed));
-    switch (rest) {
-    | [Tile({ form, sort, children, _ }), ...suf] =>
-      let (left, right) =
-        ListUtil.split_n(List.length(fst(a.children)), children);
-      (
-        {
-          ...a,
-          form,
-          sort,
-          children:
-            (left, List.drop(right, 1))
-            |> Tuple2.map(~f=Segment.inner_regrout),
-        },
-        (settled @ changed, suf),
-      );
-    | []
-    | [Grout(_) | Secondary(_) | Projector(_), ..._] =>
-      failwith("remold_ancestors: remolding keeps every piece")
-    };
-  };
-  let same = List.equal(phys_equal);
-  let rec go = (~was: Ancestors.t, ~outer, ancestors: Ancestors.t) =>
-    switch (was, ancestors) {
-    | (_, []) => outer
-    | (
-        [(b, (pre_b, suf_b)), ...was],
-        [(a, (pre, suf)) as gen, ...inner],
-      )
-        when Id.equal(a.id, b.id) && Poly.equal(a.shards, b.shards) =>
-      let gen =
-        same(pre, pre_b) && same(suf, suf_b)
-          ? gen : remold_generation(~before=pre_b, gen, outer);
-      let outer = [gen, ...outer];
-      Mold.equal(Ancestor.mold(fst(gen)), Ancestor.mold(b))
-        ? go(~was, ~outer, inner) : inside_changed(~outer, inner);
-    | (_, [gen, ...inner]) =>
-      let before =
-        switch (was) {
-        | [(_, (pre, _)), ..._] => pre
-        | [] => before_caret
-        };
-      let gen = remold_generation(~before, gen, outer);
-      inside_changed(~outer=[gen, ...outer], inner);
-    }
-  /* What stands there stood somewhere else, or has another sort now */
-  and inside_changed = (~outer, ancestors) =>
-    switch (ancestors) {
-    | [] => outer
-    | [gen, ...inner] =>
-      let gen = remold_generation(~before=[], gen, outer);
-      inside_changed(~outer=[gen, ...outer], inner);
-    };
-  {
-    siblings,
-    ancestors:
-      go(~was=List.rev(was.ancestors), ~outer=[], List.rev(ancestors)),
-  };
 };
 
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
@@ -231,90 +134,84 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   };
 };
 
-/* Mold and grout everything that changed since `was`, which was settled itself.
- * For who makes ancestors other than by `reassemble`. */
-let settle = (~was: t, ~root, d: Direction.t, rs: t): t =>
-  remold_ancestors(~was, rs, root) |> remold(_, root) |> regrout(d);
-
-/* The children of `a`, with the sorts they are molded at. */
-let known_children = (a: Ancestor.t) =>
-  Tuple2.map2(a.shards, a.children, ~f=(shards, children) =>
-    Segment.with_known_sorts({
-      id: a.id,
-      form: a.form,
-      sort: a.sort,
-      shards,
-      children,
-    })
-  );
-
-/* `a`, just put together, with `children` molded for their places in it
- * (Segment.settle_children). */
-let settle_ancestor =
-    (~since: Segment.since, a: Ancestor.t, (kids_l, kids_r)): Ancestor.t => {
-  let settle = Segment.settle_children(~since, Ancestor.mold(a));
-  let (shards_l, shards_r) = a.shards;
+/* The molds of all of the program, which was `was` before the edit and had them
+ * (Segment.settle). */
+let settle = (~was: Segment.t, ~root: Sort.t, rs: t): t => {
+  let (inside, ancestors) =
+    List.fold_right(
+      rs.ancestors,
+      ~init=(Segment.settle(~was, zip(rs), root), []),
+      ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
+      switch (ListUtil.split_n(List.length(pre), seg)) {
+      | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
+        let (kids_l, kids) =
+          ListUtil.split_n(List.length(fst(a.children)), children);
+        let (inside, kids_r) = ListUtil.split_first(kids);
+        let a = {
+          ...a,
+          form,
+          sort,
+          children: (kids_l, kids_r),
+        };
+        (inside, [(a, (pre, suf)), ...outer]);
+      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
+        failwith("Relatives.settle: settling keeps every piece")
+      }
+    );
   {
-    ...a,
-    children: (settle(shards_l, kids_l), settle(shards_r, kids_r)),
+    siblings: ListUtil.split_n(List.length(fst(rs.siblings)), inside),
+    ancestors,
   };
 };
 
 /* Move the shards of `a` that stand among the text inside it, and what is
- * beyond them, into `a`. None if there are none. What `a` and those shards
- * have in them already is settled; the text between them is not. */
+ * beyond them, into `a`. None if there are none. */
 let absorb =
-    (~since: Segment.since, a: Ancestor.t, sibs: Siblings.t)
-    : option((Ancestor.t, Siblings.t)) => {
-  /* Each child with the sort it is molded at, if it has been settled */
-  let known = Segment.with_known_sorts;
+    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) => {
   let flatten_match =
     Aba.fold_right(
       (t: Tile.t, kid, (shards, kids)) =>
-        Aba.mk(t.shards @ shards, known(t) @ [(kid, None), ...kids]),
-      (t: Tile.t) => Aba.mk(t.shards, known(t)),
+        Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
+      (t: Tile.t) => Aba.mk(t.shards, t.children),
     );
   let (match_l, match_r) =
     sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
   let (shards_l, shards_r) = a.shards;
-  let (kids_l, kids_r) = known_children(a);
+  let (kids_l, kids_r) = a.children;
   let (shards_l, kids_l, l) =
     switch (match_l) {
     | None => (shards_l, kids_l, fst(sibs))
     | Some((outer_l, match_l, inner_l)) =>
       let (shards, kids) = flatten_match(match_l);
-      (shards_l @ shards, kids_l @ [(outer_l, None), ...kids], inner_l);
+      (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
     };
   let (shards_r, kids_r, r) =
     switch (match_r) {
     | None => (shards_r, kids_r, snd(sibs))
     | Some((inner_r, match_r, outer_r)) =>
       let (shards, kids) = flatten_match(match_r);
-      (shards @ shards_r, kids @ [(outer_r, None), ...kids_r], inner_r);
+      (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
     };
   switch (match_l, match_r) {
   | (None, None) => None
   | (Some(_), _)
   | (_, Some(_)) =>
     Some((
-      settle_ancestor(
-        ~since,
-        {
-          ...a,
-          shards: (shards_l, shards_r),
-        },
-        (kids_l, kids_r),
-      ),
+      {
+        ...a,
+        shards: (shards_l, shards_r),
+        children: (kids_l, kids_r),
+      },
       (l, r),
     ))
   };
 };
 
-let reassemble_parent = (~since, rs: t): t =>
+let reassemble_parent = (rs: t): t =>
   switch (rs.ancestors) {
   | [] => rs
   | [(a, sibs), ...ancs] =>
-    switch (absorb(~since, a, rs.siblings)) {
+    switch (absorb(a, rs.siblings)) {
     | None => rs
     | Some((a, siblings)) => {
         siblings,
@@ -323,33 +220,10 @@ let reassemble_parent = (~since, rs: t): t =>
     }
   };
 
-let reassemble_siblings = (~since, rs: t) => {
-  ...rs,
-  siblings: Siblings.reassemble(~since, rs.siblings),
-};
-
-/* What happened to the code before its parts are put together. */
-type edit =
-  /* Nothing: the caret moved, or a selection grew. */
-  | Same_code
-  /* It was `was`, which was settled. */
-  | Edited({
-      was: t,
-      root: Sort.t,
-    });
-
-/* Put together what belongs together around the caret. The one way to do so,
- * for a move as for an edit, and an edit cannot leave out what the code was:
- * any can take forms apart, or let others come together, and what is beside
- * and inside them has other molds then. The `->` of `let 1 typfun a in = t -> a`
- * is the `typfun`'s once the `in` is gone. Only the siblings stay as they are
- * molded; more may be put beside the caret before the caller settles them. */
-let reassemble = (~edit: edit, rs: t): t => {
-  let since: Segment.since =
-    switch (edit) {
-    | Same_code => Same_code
-    | Edited({ was, _ }) => Edited(Siblings.zip(was.siblings))
-    };
+/* Put together what belongs together around the caret. No molds or holes change:
+ * after a move none has to, and what an edit changes is settled as the action
+ * ends (Settle). */
+let reassemble = (rs: t): t => {
   let rec go = (rs: t): t =>
     switch (Segment.incomplete_tiles(snd(rs.siblings))) {
     | [] => rs
@@ -381,26 +255,54 @@ let reassemble = (~edit: edit, rs: t): t => {
             ...rs,
             siblings: (outer_l, outer_r),
           });
-        /* Both sides are put together already. Only if their shards were
-           remolded apart can the right side have other sorts inside it. */
         let a = Ancestor.reassemble(match_l, match_r);
-        let known = match =>
-          Segment.with_known_sorts(Tile.reassemble(match));
-        let a =
-          settle_ancestor(~since, a, (known(match_l), known(match_r)));
-        let ancestors = [(a, rs.siblings), ...rs.ancestors];
-        let siblings = (inner_l, inner_r);
         {
-          ancestors,
-          siblings,
+          ancestors: [(a, rs.siblings), ...rs.ancestors],
+          siblings: (inner_l, inner_r),
         };
       }
     };
-  let put =
-    rs |> reassemble_siblings(~since) |> reassemble_parent(~since) |> go;
-  switch (edit) {
-  | Same_code => put
-  | Edited({ was, _ }) when phys_equal(was.ancestors, put.ancestors) => put
-  | Edited({ was, root }) => remold_ancestors(~was, put, root)
-  };
+  {
+    ...rs,
+    siblings: Siblings.reassemble(rs.siblings),
+  }
+  |> reassemble_parent
+  |> go;
+};
+
+/* `seg` with the caret where it is in `rs`: they have the same tokens and holes,
+ * but not in the same forms. */
+let rezip = (rs: t, seg: Segment.t): t => {
+  let rec count = (seg: Segment.t): int =>
+    List.sum((module Int), seg, ~f=p =>
+      switch (p) {
+      | Tile(t) => count_in(t.shards, t.children)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => 1
+      }
+    )
+  and count_in = (shards, children) =>
+    List.length(shards) + List.sum((module Int), children, ~f=count);
+  let rec split = (n, pre, seg: Segment.t): Siblings.t =>
+    switch (seg) {
+    | [p, ...suf] when count([p]) <= n =>
+      split(n - count([p]), [p, ...pre], suf)
+    | [Tile(t), ...suf] when n > 0 =>
+      split(n, pre, Tile.disassemble(t) @ suf)
+    | []
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] => (
+        List.rev(pre),
+        seg,
+      )
+    };
+  let before =
+    List.sum((module Int), rs.ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
+      count(pre) + count_in(fst(a.shards), fst(a.children))
+    )
+    + count(fst(rs.siblings));
+  reassemble({
+    siblings: split(before, [], seg),
+    ancestors: [],
+  });
 };

@@ -363,8 +363,8 @@ let typing_test = () => {
       typed(String.make(40, '1')),
     );
   let small = remolded(20);
-  /* 80 on 2026-12-23: two for each character. */
-  within_budget("typing, small branch", ~what=Tiles, ~budget=88, small);
+  /* 40 on 2026-12-23: one for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=44, small);
   check(int, "typing, large branch: the same", small, remolded(320));
 };
 
@@ -415,31 +415,26 @@ let closing_test = () => {
     within_budget(name ++ ", small", ~what=Tiles, ~budget, small);
     check(int, name ++ ", large: the same", small, count(320));
   };
-  /* 11 on 2026-12-23: three for a letter, and `1` in its new place */
+  /* 8 on 2026-12-23: two for a letter, and `1` in its new place */
   in_budget(
     "completing an if",
-    ~budget=12,
+    ~budget=8,
     remolded(
       ~before=n => "if " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " then 1 ",
       "else",
     ),
   );
   let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in") ++ " ";
-  /* 4 on 2026-12-23: the parens and what is in them */
+  /* 3 on 2026-12-23: the parens and what is in them */
   in_budget(
     "parens after definitions, opened last",
-    ~budget=4,
+    ~budget=3,
     remolded(~before=lets, ~after="1)", "("),
   );
-  /* Any key remolds what stands beside the caret, here the definitions before
-     it, once. Closing a form does no more than that and the form. */
-  let more_than_a_letter = n =>
-    remolded(~before=n => lets(n) ++ "(1", ")", n)
-    - remolded(~before=n => lets(n) ++ "1", "1", n);
   in_budget(
     "parens after definitions, closed",
-    ~budget=1,
-    more_than_a_letter,
+    ~budget=3,
+    remolded(~before=n => lets(n) ++ "(1", ")"),
   );
   /* 3 on 2026-12-23. A derivation's expressions are one run (2888/F40). */
   in_budget(
@@ -459,10 +454,10 @@ let closing_test = () => {
       ~after="",
       [Select(Resize(Local(Left, ByChar))), Insert("(")],
     );
-  in_budget("wrapping after definitions", ~budget=4, wrapped(~before=lets));
+  in_budget("wrapping after definitions", ~budget=3, wrapped(~before=lets));
   in_budget(
     "wrapping the last operand",
-    ~budget=4,
+    ~budget=3,
     wrapped(~before=n => parts(~sep=" + ", n, i => "x" ++ i) ++ " + "),
   );
 };
@@ -471,7 +466,7 @@ let closing_test = () => {
    another (2888/F18): not by an ordinary key, however many forms are around. */
 let choosing_test = () => {
   let items = n => parts(~sep="; ", n, i => "let x" ++ i ++ " = 1");
-  let chosen = (~after=n => "; " ++ items(n) ++ "}", before, keys, n) =>
+  let chosen = (~after=n => " ; " ++ items(n) ++ "}", before, keys, n) =>
     forms_chosen(
       ~before="{" ++ items(n) ++ before,
       ~after=after(n),
@@ -482,21 +477,104 @@ let choosing_test = () => {
     check(int, name ++ ", large", expected, count(80));
   };
   same("a number", 0, chosen("; 1", "234"));
-  same("an operator and a parenthesis", 0, chosen("; 1", " + (2)"));
-  same("a definition", 0, chosen("", "; let y = 2"));
+  same("an operator", 0, chosen("; 1", " + 2"));
+  same(
+    "a definition after them",
+    0,
+    chosen(~after=_ => "}", "", "; let y = 2"),
+  );
   same("a type", 0, chosen("; let y", " : Int"));
+  /* What follows is inside a parenthesis until it is closed, and inside a
+     definition until its `=` is there: twice another. */
+  check(int, "a parenthesis", 2 * 80, chosen("; 1", " + (2)", 80));
+  check(int, "a definition", 2 * 80, chosen("", "; let y = 2", 80));
   same(
     "a `;` before an item: that one",
     1,
     chosen(~after=_ => " let y = 2}", "", ";"),
   );
+  /* Where all that follow are others now, each is remolded a few times, and not
+     once for every other. 14, 30, 11 and 27 tiles for each on 2026-12-23; what
+     is typed is deleted first. */
+  let linear = (name, ~budget, ~before, actions) =>
+    List.iter([20, 80], ~f=n =>
+      within_budget(
+        Printf.sprintf("%s, %d items", name, n),
+        ~what=Tiles,
+        ~budget=budget * n,
+        tiles_remolded(~before, ~after=items(n) ++ "}", actions),
+      )
+    );
+  let delete = Haz3lcore.Action.Destruct(Local(Left, ByChar));
+  linear("a `;` deleted", ~budget=15, ~before="{let y = 2;", [delete]);
+  linear(
+    "a `;` typed",
+    ~budget=33,
+    ~before="{let y = 2;",
+    [delete, ...typed(";")],
+  );
+  linear("a `{` deleted", ~budget=12, ~before="{", [delete]);
+  linear("a `{` typed", ~budget=29, ~before="{", [delete, ...typed("{")]);
+};
+
+/* What a paste remolds is linear in its size, also where it is typed key by key
+   (2888/F57). `budget` is the tiles for each line; 320 lines only where Menhir
+   reads them, as typing takes seconds. */
+let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
+  test_case(name, `Quick, () =>
+    List.iter(sizes, ~f=n =>
+      within_budget(
+        Printf.sprintf("%s, %d lines", name, n),
+        ~what=Tiles,
+        ~budget=budget * n,
+        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+      )
+    )
+  );
+let pasted_tests = {
+  let modl = (first, n) =>
+    "{ "
+    ++ first
+    ++ "; "
+    ++ parts(~sep="; ", n, i => "let x" ++ i ++ " = 0")
+    ++ " }";
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in");
+  [
+    pasted(
+      "a sum in a module",
+      ~sizes=[20, 80, 320],
+      ~budget=12,
+      modl("let a = (1 : A + B)"),
+    ),
+    pasted(
+      "an escaped quote in a module",
+      ~budget=57,
+      modl({|let s = "a\"b"|}),
+    ),
+    pasted(
+      "a derivation in a module",
+      ~budget=36,
+      modl("let d = of_alfa_exp 1 + 2 end"),
+    ),
+    pasted("a derivation of definitions", ~budget=24, n =>
+      "of_alfa_exp " ++ lets(n) ++ " 1 end"
+    ),
+    pasted("an abstract type in a signature", ~budget=56, n =>
+      "type S = { type t; "
+      ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
+      ++ " } in 0"
+    ),
+    pasted("a parenthesis in a string over two lines", ~budget=7, n =>
+      "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s"
+    ),
+  ];
 };
 
 let tests = (
   "PerfBudgets",
   [
     test_case(
-      "Typing beside many forms: none chosen again",
+      "Choosing forms again: only those that an edit changes, in linear work",
       `Quick,
       choosing_test,
     ),
@@ -529,5 +607,6 @@ let tests = (
       `Quick,
       fresh_grammar_test,
     ),
-  ],
+  ]
+  @ pasted_tests,
 );
