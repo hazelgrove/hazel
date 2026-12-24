@@ -59,7 +59,7 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
           || shape_eq()
         };
       };
-    ta.id == tb.id
+    Id.equal(ta.id, tb.id)
     && Tile.label(ta) == Tile.label(tb)
     && mold_eq(Tile.mold(ta), Tile.mold(tb))
     && ta.shards == tb.shards
@@ -70,13 +70,13 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
          ~f=equiv_mod_grout(~mold_sorts),
        );
   | (Secondary(wa), Secondary(wb)) =>
-    wa.id == wb.id && wa.content == wb.content
+    Id.equal(wa.id, wb.id) && wa.content == wb.content
   | (Projector(pa), Projector(pb)) =>
     /* projector-internal syntax is regenerated from the term on print
        and is a declared exclusion of the roundtrip property domain —
        compare identity only until projector internals are
        fidelity-tracked */
-    pa.id == pb.id && pa.kind == pb.kind
+    Id.equal(pa.id, pb.id) && pa.kind == pb.kind
   | _ => false
   };
 
@@ -1208,7 +1208,7 @@ and regrout_affix =
 let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
   Aba.split(
     fun
-    | Piece.Tile(t) when t.id == id => Either.Second(t)
+    | Piece.Tile(t) when Id.equal(t.id, id) => Either.Second(t)
     | p => Either.First(p),
   );
 
@@ -1561,6 +1561,38 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
   go(0, seg);
 };
 
+/* pointer-elementwise equality: caret moves rebuild the top-level list
+   but reuse its pieces, so this cheaply tells moved from edited */
+let ptr_eq = (a: t, b: t): bool => {
+  let rec go = (xs, ys) =>
+    switch (xs, ys) {
+    | ([], []) => true
+    | ([x, ...xs], [y, ...ys]) => phys_equal(x, y) && go(xs, ys)
+    | _ => false
+    };
+  phys_equal(a, b) || go(a, b);
+};
+
+/* whether remolding [a] into [b] changed nothing: it keeps an unchanged
+   tile's record, under a new piece, and every piece that is no tile */
+let same_tiles = (a: t, b: t): bool => {
+  let same = (p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) => phys_equal(t, u)
+    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+    | (Grout(_) | Secondary(_) | Projector(_), Tile(_)) => false
+    | (
+        Grout(_) | Secondary(_) | Projector(_),
+        Grout(_) | Secondary(_) | Projector(_),
+      ) =>
+      true
+    };
+  switch (List.for_all2(~f=same, a, b)) {
+  | Ok(same) => same
+  | Unequal_lengths => false
+  };
+};
+
 /* what a positional scan may step over — the choice is load-bearing */
 let skip_space = (p: Piece.t): bool => Piece.is_space(p);
 let skip_secondary = (p: Piece.t): bool =>
@@ -1661,6 +1693,60 @@ module IDs = {
 };
 
 let to_string = Base.segment_to_string;
+
+/* only with its `in`: an unfinished `let x =` runs on into what follows */
+let is_in_tile = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(t) =>
+    Tile.ends_with_in(t)
+    && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
+  | _ => false
+  };
+/* top-level item slices: each ends with an `…in` tile or top-level `;`
+   (the rest is the tail). Per-item completion's unit
+   (CanonicalCompletion.complete_items). ItemSpans cuts at a subset of
+   these (Test_ItemSpans) */
+let top_items = (seg: t): list(t) => {
+  let arr = Array.of_list(seg);
+  let len = Array.length(arr);
+  let slice = (a, b) => Array.to_list(Array.sub(arr, ~pos=a, ~len=b - a));
+  let rec walk = (i, start, acc) =>
+    if (i >= len) {
+      start < len ? List.rev([slice(start, len), ...acc]) : List.rev(acc);
+    } else if (is_in_tile(arr[i]) || Piece.is_semi(arr[i])) {
+      walk(i + 1, i + 1, [slice(start, i + 1), ...acc]);
+    } else {
+      walk(i + 1, start, acc);
+    };
+  walk(0, 0, []);
+};
+
+/* restore piece identity after a whole-segment rebuild: a rebuilt piece
+   equal to [old]'s same-id piece becomes that old object. remold/regrout
+   re-mint every piece, which would make pointer-keyed incremental layers
+   O(program). also returns the unrestored (new or changed) ids: the
+   dirty set for sparse regrout */
+let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
+  if (phys_equal(old, neu)) {
+    (neu, Id.Set.empty);
+  } else {
+    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
+    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+    let dirty = ref(Id.Set.empty);
+    let restored =
+      List.map(
+        ~f=
+          p =>
+            switch (Hashtbl.find(tbl, Piece.id(p))) {
+            | Some(o) when phys_equal(o, p) || Poly.equal(o, p) => o
+            | _ =>
+              dirty := Id.Set.add(dirty^, Piece.id(p));
+              p;
+            },
+        neu,
+      );
+    (restored, dirty^);
+  };
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
@@ -1838,9 +1924,3 @@ module SecondaryCollection = {
   let collect = (~levels: levels, seg: t): secondary_map =>
     collect_from_seg(levels, seg, Id.Map.empty);
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);

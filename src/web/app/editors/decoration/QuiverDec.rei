@@ -18,6 +18,7 @@ let flagpole_geometry:
 let delimiters_len: list(Haz3lcore.CanonicalCompletion.delimiter_info) => int;
 let bubbles:
   (
+    ~root: Haz3lcore.Sort.t,
     ~measured: Haz3lcore.Measured.t,
     ~font_metrics: FontMetrics.t,
     ~caret_pos: option((int, int)),
@@ -27,6 +28,7 @@ let bubbles:
   list(positioned_insertion);
 let view:
   (
+    ~root: Haz3lcore.Sort.t,
     ~measured: Haz3lcore.Measured.t,
     ~font_metrics: FontMetrics.t,
     ~flagpole: bool=?,

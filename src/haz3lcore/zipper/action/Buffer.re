@@ -8,8 +8,10 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
   | Normal => z
   };
 
-let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~ci), z);
+let set_tydi_buffer =
+    (~root: Sort.t, ~seg=?, ci: option(Language.Info.t), z: Zipper.t)
+    : Zipper.t =>
+  OptUtil.replace(TyDi.set_buffer(~root, ~seg?, ~ci), z);
 
 let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   switch (
@@ -24,7 +26,8 @@ let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   };
 
 let buffer_accept =
-    (~ci: option(Language.Info.t), z: Zipper.t): option(Zipper.t) =>
+    (~root: Sort.t, ~ci: option(Language.Info.t), z: Zipper.t)
+    : option(Zipper.t) =>
   switch (z.selection.mode) {
   | Normal => None
   | Buffer(Parsed) => Some(Zipper.directional_unselect(Right, z))
@@ -44,7 +47,7 @@ let buffer_accept =
       switch (quoted_label) {
       | Some(quoted) =>
         let* z = Destruct.delete(Left, z);
-        Parser.to_zipper(~root=Exp, ~zipper_init=z, quoted);
+        Parser.to_zipper(~root, ~zipper_init=z, quoted);
       | None =>
         if (Token.match(Token.regexp(".*\\)::$"), completion)) {
           /* Slightly hacky. There's currently only one genre of completion
@@ -53,24 +56,30 @@ let buffer_accept =
            * want the caret to end up to the left of the first hole, whereas
            * pasting would leave it to the left of the second. Thus we move
            * left to the previous hole. */
-          let* z = Parser.to_zipper(~root=Exp, ~zipper_init=z, completion);
+          let* z = Parser.to_zipper(~root, ~zipper_init=z, completion);
           let* z = Move.to_next_grout(Left, z);
           Move.local(ByToken, Left, z);
         } else {
-          Parser.to_zipper(~root=Exp, ~zipper_init=z, completion);
+          Parser.to_zipper(~root, ~zipper_init=z, completion);
         }
       };
     }
   };
 
 let go =
-    (~ci: option(Language.Info.t), a: Action.buffer, z: Zipper.t)
+    (
+      ~root: Sort.t,
+      ~seg=?,
+      ~ci: option(Language.Info.t),
+      a: Action.buffer,
+      z: Zipper.t,
+    )
     : Result.t(Zipper.t, Action.Failure.t) =>
   switch (a) {
-  | Set(TyDi) => Ok(set_tydi_buffer(ci, z))
+  | Set(TyDi) => Ok(set_tydi_buffer(~root, ~seg?, ci, z))
   | Set(LLM(response)) => Ok(set_llm_buffer(z, response))
   | Accept =>
-    buffer_accept(~ci, z)
+    buffer_accept(~root, ~ci, z)
     |> Result.of_option(~error=Action.Failure.CantAccept)
   | Clear => Ok(buffer_clear(z))
   };

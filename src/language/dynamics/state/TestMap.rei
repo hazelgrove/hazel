@@ -5,6 +5,8 @@ type instance_report = {
   hint: option(string),
 };
 let joint_status: list(instance_report) => TestStatus.t;
+/* Each instance's hint, if it has one. */
+let joint_hints: list(instance_report) => list(option(string));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type report = (Util.Id.t, list(instance_report));
 [@deriving (show({ with_path: false }), sexp, yojson)]

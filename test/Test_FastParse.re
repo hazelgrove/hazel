@@ -103,13 +103,48 @@ let delims_typed_in = (name, marked, typed) =>
     },
   );
 
+/* typed key by key at the caret (¦) of a loaded program: the editor reads
+   the result as it reads the same text loaded whole */
+let typed_in = (name, marked, typed) =>
+  test_case(
+    name ++ " (typed in place)",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_TabDispatch.padding_zipper(marked),
+          List.map(~f=c => Action.Insert(c), Token.to_list(typed)),
+        );
+      let loaded =
+        Util.StringUtil.plain_split(marked, "¦") |> String.concat(~sep=typed);
+      check(
+        bool,
+        "MakeTerm reads the typed and loaded text identically: " ++ name,
+        true,
+        Language.Equality.(
+          equality({
+            ...syntactic_settings,
+            ignore_parens: false,
+          }).
+            exp
+        )(
+          MakeTerm.go(Zipper.unselect_and_zip(z)).term,
+          MakeTerm.go(
+            Option.value_exn(Parser.to_segment(loaded, ~root=Exp)),
+          ).
+            term,
+        ),
+      );
+    },
+  );
+
 let rejected = (name, txt) =>
   test_case(name ++ " (falls back)", `Quick, () => {
     check(
       bool,
       "fast path bails: " ++ name,
       true,
-      FastParse.of_text(~root=Exp, txt) == None,
+      Option.is_none(FastParse.of_text(~root=Exp, txt)),
     )
   });
 
@@ -131,6 +166,36 @@ let parameterized_type_sources = [
   ("parenthesized rec binder", "type T = rec (t) -> [t] in 0"),
   ("parenthesized alias", "type (T) = Int in 0"),
 ];
+
+/* a segment's structure, ids aside: tiles' forms, molds and shards,
+   grout shapes, secondaries' contents */
+let rec shape = (seg: Segment.t): string =>
+  String.concat(
+    ~sep="",
+    List.map(
+      ~f=
+        (p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            "<"
+            ++ Form.show(t.form)
+            ++ ":"
+            ++ Mold.show(Tile.mold(t))
+            ++ ":"
+            ++ String.concat(~sep=",", List.map(~f=string_of_int, t.shards))
+            ++ String.concat(
+                 ~sep="",
+                 List.map(~f=c => "[" ++ shape(c) ++ "]", t.children),
+               )
+            ++ ">"
+          | Grout(g) => Grout.show_shape(g.shape)
+          | Secondary(w) =>
+            Language.Secondary.show_secondary_content(w.content)
+          | Projector(pr) => "P" ++ shape([pr.syntax])
+          },
+      seg,
+    ),
+  );
 
 let tests = (
   "FastParse",
@@ -335,6 +400,11 @@ let tests = (
       "let m = {\n  let a = 1;\n  ¦\n} in m",
       "case {let b = a}",
     ),
+    typed_in(
+      "a case among a module's members",
+      "let m = {\n  let a = 1;\n  ¦\n} in m",
+      "case a | _ => 1 end",
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
@@ -517,8 +587,8 @@ let tests = (
           text,
           PersistentZipper.persist(z).backup_text,
         );
-        /* the doc-slide unchanged-check compares this print against the
-           stored text minus its final newline (ScratchMode.persist) */
+        /* the config-slide unchanged-check compares this print against
+           the stored text minus its final newline (ConfigurationMode) */
         let seg = Zipper.unselect_and_zip(z);
         check(
           string,
@@ -551,7 +621,12 @@ let tests = (
             ~root=Exp,
           );
         let (before_caret, _) = z.relatives.siblings;
-        check(bool, "nothing precedes the caret", true, before_caret == []);
+        check(
+          bool,
+          "nothing precedes the caret",
+          true,
+          List.is_empty(before_caret),
+        );
       },
     ),
     test_case("mod root wraps and unwraps", `Quick, () => {
@@ -559,7 +634,7 @@ let tests = (
         bool,
         "member chunk fast-paths at Mod root",
         true,
-        FastParse.of_text(~root=Mod, "let x = 1") != None,
+        Option.is_some(FastParse.of_text(~root=Mod, "let x = 1")),
       )
     }),
   ]
