@@ -319,6 +319,34 @@ let dispatch_table: list((string, DHExp.t, option(string))) =
     ({|fun s -> ?|}, string("x"), None),
   ];
 
+/* Whether a handler, given a payload, makes a msg at all: for msgs no
+   table above can compare. */
+let makes_msg_table: list((string, DHExp.t, bool)) =
+  IdTagged.FreshGrammar.Exp.[
+    /* A function is a value, though its body is not one. */
+    ({|fun s -> fun t -> s ++ t|}, string("a"), true),
+    ({|fun s -> (s, fun t -> t)|}, string("a"), true),
+    /* A function beside a failure does not hide it. */
+    ({|fun n -> (1 / n, fun t -> t)|}, int(0), false),
+  ];
+
+let makes_msg_tests =
+  List.map(makes_msg_table, ~f=((handler, payload, makes)) =>
+    test_case(handler, `Quick, () =>
+      check(
+        bool,
+        "makes a msg",
+        makes,
+        Result.is_ok(
+          HazelDOM.msg_of(
+            Test_Evaluator_Prelude.parse_and_evaluate(handler),
+            payload,
+          ),
+        ),
+      )
+    )
+  );
+
 let dispatch_tests =
   List.map(dispatch_table, ~f=((handler, payload, expected)) =>
     test_case(handler, `Quick, () =>
@@ -775,6 +803,7 @@ let tests = (
   @ render_tests
   @ namespace_tests
   @ dispatch_tests
+  @ makes_msg_tests
   @ event_tests
   @ livelit_tests
   @ strip_tests,

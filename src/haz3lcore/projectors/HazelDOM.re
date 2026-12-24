@@ -61,6 +61,25 @@ let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
 /* A handler runs inside the browser's event, so past this it is dropped. */
 let handler_step_limit = 100000;
 
+/* Whether a finished evaluation's result is a value. A function is one,
+   whatever its body; but evaluation has by now taken off the closure
+   around it, and ValueChecker takes a function with none for a step still
+   to make. So each function is put out of sight first. */
+let is_value = (d: DHExp.t): bool =>
+  ValueChecker.is_value(
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | Fun(_)
+          | TypFun(_)
+          | FixF(_) => Exp.tuple([])
+          | _ => continue(e)
+          },
+      d,
+    ),
+  );
+
 /* The msg a payload event makes: the handler applied to the payload. A
    handler that loops would freeze the editor, so one that runs past
    handler_step_limit makes none. Nor does one that fails: a failure does
@@ -76,7 +95,7 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) when ValueChecker.is_value(msg) => Ok(msg)
+    | LimitedCompleted((msg, _)) when is_value(msg) => Ok(msg)
     | LimitedCompleted(_) =>
       Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
