@@ -323,26 +323,17 @@ let atom_lexeme =
    beside it competes with for the operand between them. None where nothing is
    open: at an atom or a delimiter, before a prefix (`fun x -> …`) and after a
    postfix (`f(…)`). */
-type sides = {
-  left: option(Precedence.t),
-  right: option(Precedence.t),
-};
-let closed = {
-  left: None,
-  right: None,
-};
-let infix = p => {
-  left: Some(p),
-  right: Some(p),
-};
-let prefix = p => {
-  left: None,
-  right: Some(p),
-};
-let postfix = p => {
-  left: Some(p),
-  right: None,
-};
+type sides = Direction.t => option(Precedence.t);
+let closed: sides = _ => None;
+let infix = (p): sides => _ => Some(p);
+let prefix = (p): sides =>
+  fun
+  | Left => None
+  | Right => Some(p);
+let postfix = (p): sides =>
+  fun
+  | Left => Some(p)
+  | Right => None;
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
@@ -362,7 +353,7 @@ let rec sides = (piece: Any.t): sides =>
     | ListConcat(_) => infix(Precedence.concat)
     | TupleExtension(_) => infix(Precedence.plus)
     | Dot(_) => infix(Precedence.dot)
-    | Asc(_, t) => asc_sides(t)
+    | Asc(_, t) => before_type(Precedence.asc, t)
     | Seq(_) => infix(Precedence.semi)
     | Ap(Reverse, _, _) => infix(Precedence.eqs)
     | Tuple([]) => closed // the atomic () token (#2296)
@@ -424,7 +415,7 @@ let rec sides = (piece: Any.t): sides =>
     | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
     | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
     | Cons(_) => infix(Precedence.cons)
-    | Asc(_, t) => asc_sides(t)
+    | Asc(_, t) => before_type(Precedence.asc, t)
     | Tuple([]) => closed
     | Tuple([_]) => infix(Precedence.lab)
     | Tuple(_) => infix(Precedence.comma)
@@ -444,11 +435,11 @@ let rec sides = (piece: Any.t): sides =>
   | Typ(t) =>
     switch (t.term) {
     | ProdProjection(_) => infix(Precedence.type_dot)
-    | ProdExtension(_) => infix(Precedence.ap)
+    | ProdExtension(_, t) => before_type(Precedence.ap, t)
     | Prod([]) => closed
     | Prod([_]) => infix(Precedence.lab)
     | Prod(_) => infix(Precedence.comma)
-    | Arrow(_) => infix(Precedence.type_arrow)
+    | Arrow(_, t) => before_type(Precedence.type_arrow, t)
     | Sum([]) => closed // the atomic token Void
     | Sum(_) when has_leading_plus(t) => prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
@@ -494,37 +485,40 @@ let rec sides = (piece: Any.t): sides =>
   | Any(_) => closed
   }
 
-/* Its type has parens where it needs them, but see holds_terms. */
-and asc_sides = (t: Typ.t): sides => {
-  left: Some(Precedence.asc),
-  right: looser(Some(Precedence.asc), sides(Typ(t)).right),
-}
+/* An operator before a type, which has parens where it needs them, but see
+   holds_terms. */
+and before_type = (operator: Precedence.t, t: Typ.t): sides =>
+  fun
+  | Left => Some(operator)
+  | Right => looser(Some(operator), sides(Typ(t), Right))
 
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
    before. */
-and hole_sides = (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)) => {
+and hole_sides =
+    (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)): sides => {
   let own = Some(hole_precedence(sort, ann, pieces));
-  switch (op_lexeme(ann), pieces) {
-  | (_, []) => closed
-  | (None, [piece]) => sides(piece)
-  | (Some(_), [piece]) => {
-      left: None,
-      right: looser(own, sides(piece).right),
-    }
-  | (_, [first, ...rest]) => {
-      left: looser(own, sides(first).left),
-      right:
-        is_hole_application(ann, pieces)
-          ? None : looser(own, sides(List.last_exn(rest)).right),
-    }
-  };
+  /* A side is worked out when it is asked for: with the outer one of each
+     nested hole, a chain of them would take quadratic time. */
+  side =>
+    switch (op_lexeme(ann), pieces, side) {
+    | (_, [], _) => None
+    | (None, [piece], _) => sides(piece, side)
+    | (Some(_), [_], Left) => None
+    | (_, [first, ..._], Left) => looser(own, sides(first, Left))
+    | (_, _, Right) when is_hole_application(ann, pieces) => None
+    | (_, [_, ..._], Right) =>
+      looser(own, sides(List.last_exn(pieces), Right))
+    };
 };
 
 /* The loosest operator open on either side. */
 let external_precedence = (piece: Any.t): Precedence.t => {
-  let { left, right } = sides(piece);
-  Option.value(looser(left, right), ~default=Precedence.max);
+  let open_at = sides(piece);
+  Option.value(
+    looser(open_at(Left), open_at(Right)),
+    ~default=Precedence.max,
+  );
 };
 /* As an operand every sum takes parens: Menhir reads none bare. So does a
    binder in a tuple, for whoever reads it: `((poly t -> t), Int)`. */
@@ -596,35 +590,49 @@ let paren_pat_assoc_at =
       ? Pat.fresh(Parens(pat)) : pat
   };
 
-/* Whether an ascribed type has terms among its pieces: an operator that is an
-   expression's only ends the type before it, so in `1 : rec t -> t + Int` it
-   adds two expressions. Parentheses around such a type would make them types.
-   An operator that ends the type needs those parentheses, but for a prefix form
-   before it, which takes it in. */
-let rec holds_terms = (~after_prefix=false, typ: Typ.t): bool => {
-  let go = holds_terms(~after_prefix);
+/* A function's parameter. One ascribed a type that would take in the function's
+   arrow gets parens, `fun (x : fun y -> y) -> x`. */
+let paren_param =
+    (~parenthesization: Settings.parenthesization, pat: Pat.t): Pat.t =>
+  switch (parenthesization, pat.term) {
+  | (Defensive, Asc(_, t))
+      when Option.exists(sides(Typ(t), Right), ~f=p => p > Precedence.asc) =>
+    Pat.fresh(Parens(pat))
+  /* no other pattern ends in a type of its own */
+  | _ => pat
+  };
+
+/* Whether a type that ends an ascription has terms that parentheses around it
+   would make types: an operator that is an expression's only ends the type
+   before it, but a binder takes it in, so `1 : rec t -> t + Int` has two
+   expressions after the `->`. Outside a binder that is so where the `:` cannot
+   take the hole's first piece from it: `x : Int !: 1`, `1 : fun x -> 1`. */
+let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
+  let go = holds_terms(~in_binder);
   switch (typ.term) {
-  | Unknown(Hole(MultiHole(_)))
-      when operator_ends_type(typ.annotation) && !after_prefix =>
-    false
   | Unknown(Hole(MultiHole(pieces))) =>
-    List.exists(pieces, ~f=piece =>
-      switch (piece) {
-      | Exp(_)
-      | Pat(_) => true
-      | Typ(t) => go(t)
-      | TPat(_)
-      | Rul(_)
-      | Drv(_)
-      | Mod(_)
-      | Sig(_)
-      | MPat(_)
-      | Label(_)
-      | Any(_) => false
-      }
+    (
+      in_binder
+      || !operator_ends_type(typ.annotation)
+      && Option.for_all(sides(Typ(typ), Left), ~f=p => p < Precedence.asc)
     )
+    && List.exists(pieces, ~f=piece =>
+         switch (piece) {
+         | Exp(_)
+         | Pat(_) => true
+         | Typ(t) => go(t)
+         | TPat(_)
+         | Rul(_)
+         | Drv(_)
+         | Mod(_)
+         | Sig(_)
+         | MPat(_)
+         | Label(_)
+         | Any(_) => false
+         }
+       )
   | Rec(_, t)
-  | Poly(_, t) => holds_terms(~after_prefix=true, t)
+  | Poly(_, t) => holds_terms(~in_binder=true, t)
   /* a label's own pieces are no ascribed type's */
   | ProdProjection(t, _) => go(t)
   | Arrow(l, r)
@@ -646,9 +654,11 @@ let rec holds_terms = (~after_prefix=false, typ: Typ.t): bool => {
   };
 };
 
+/* [is_last]: whether the type can be the last of an ascription (holds_terms) */
 let paren_typ_at =
     (
       ~parenthesization: Settings.parenthesization,
+      ~is_last=false,
       internal_precedence: Precedence.t,
       typ: Typ.t,
     )
@@ -656,7 +666,8 @@ let paren_typ_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) >= internal_precedence && !holds_terms(typ)
+    external_precedence_typ(typ) >= internal_precedence
+    && !(is_last && holds_terms(typ))
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -675,6 +686,7 @@ let paren_item_typ =
 let paren_typ_assoc_at =
     (
       ~parenthesization: Settings.parenthesization,
+      ~is_last=false,
       internal_precedence: Precedence.t,
       typ: Typ.t,
     )
@@ -682,7 +694,8 @@ let paren_typ_assoc_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) > internal_precedence && !holds_terms(typ)
+    external_precedence_typ(typ) > internal_precedence
+    && !(is_last && holds_terms(typ))
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -929,9 +942,9 @@ let paren_juxtaposed =
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
   let operand = (i, piece) => {
-    let { left, right } = sides(piece);
-    (!after_operator(i) || reads_bare(Right, left))
-    && (i == last || reads_bare(Left, right))
+    let open_at = sides(piece);
+    (!after_operator(i) || reads_bare(Right, open_at(Left)))
+    && (i == last || reads_bare(Left, open_at(Right)))
       ? piece : enclose(piece);
   };
   let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
@@ -1097,7 +1110,7 @@ let rec parenthesize =
     |> rewrap
   | Fun(p, e, typ, n) =>
     Fun(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p) |> paren_param(~parenthesization),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       typ, // argument_pat groups the elaborated type with the pattern at print time
       n,
@@ -1105,7 +1118,7 @@ let rec parenthesize =
     |> rewrap
   | Forall(p, e) =>
     Forall(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_pat(p) |> paren_param(~parenthesization),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
     )
     |> rewrap
@@ -1264,7 +1277,7 @@ let rec parenthesize =
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.asc),
+      parenthesize_typ(t) |> paren_typ_at(~is_last=true, Precedence.asc),
     )
     |> rewrap
   | Asc(e, _) => parenthesize(~already_paren, e) // skip ascription if not showing
@@ -1688,7 +1701,7 @@ and parenthesize_pat =
       | Sum(_)
       | Rec(_)
       | Poly(_)
-      | Sig(_) => paren_typ_at(Precedence.max, t)
+      | Sig(_) => paren_typ_at(~is_last=true, Precedence.max, t)
       },
     )
     |> rewrap;
@@ -1726,9 +1739,23 @@ and parenthesize_typ =
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
       ? inner : Parens(inner) |> Typ.fresh;
+  /* What comes before a type's operator. A term there ends the ascription it is
+     in, and with it the type, however tight its operator (`1 : a !!! 1 -> b`). */
+  let left_operand = t => {
+    let t = parenthesize_typ(t);
+    switch (t.term) {
+    | Unknown(Hole(MultiHole(pieces)))
+        when
+          parenthesization == Defensive
+          && !List.for_all(pieces, ~f=p => Option.is_some(Any.is_typ(p))) =>
+      Typ.fresh(Parens(t))
+    /* no other type has a term outside of delimiters */
+    | _ => paren_typ_at(Precedence.type_arrow, t)
+    };
+  };
   /* A binder takes in all that comes after it. */
   let binder_body = t =>
-    holds_terms(~after_prefix=true, t)
+    holds_terms(~in_binder=true, t)
       ? t : paren_typ_assoc_at(Precedence.type_binder, t);
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -1801,7 +1828,7 @@ and parenthesize_typ =
     ProdProjection(
       /* The parsers disagree about arrows. What binds tighter, a projection
          or a constructor's argument, reads the same bare. */
-      parenthesize_typ(t) |> paren_typ_at(Precedence.type_arrow),
+      left_operand(t),
       parenthesize_label(~beside=Precedence.type_dot, l),
     )
     |> rewrap
@@ -1810,8 +1837,9 @@ and parenthesize_typ =
        Menhir does the opposite. Projections bind tighter than extensions
        in both parsers. */
     ProdExtension(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
+      left_operand(t1),
+      parenthesize_typ(t2)
+      |> paren_typ_at(~is_last=true, Precedence.type_arrow),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -1826,8 +1854,9 @@ and parenthesize_typ =
     |> rewrap
   | Arrow(t1, t2) =>
     Arrow(
-      parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
+      left_operand(t1),
+      parenthesize_typ(t2)
+      |> paren_typ_assoc_at(~is_last=true, Precedence.type_arrow),
     )
     |> rewrap
   | Sum(ts) =>
@@ -2183,8 +2212,8 @@ and parenthesize_label =
         MultiHole(
           switch (parenthesization, kids) {
           | (Defensive, [kid]) =>
-            let { left, right } = sides(kid);
-            switch (looser(left, right), kid) {
+            let open_at = sides(kid);
+            switch (looser(open_at(Left), open_at(Right)), kid) {
             | (Some(loosest), _) =>
               loosest >= beside ? [enclose(kid)] : kids
             | (
@@ -2339,6 +2368,7 @@ let argument_pat = (~settings: Settings.t, p: Pat.t, t: option(Typ.t)): Pat.t =>
          ~show_ascriptions=settings.show_ascriptions,
          ~show_filters=settings.show_filters,
        )
+    |> paren_param(~parenthesization=settings.parenthesization)
   };
 
 /* A variable, or a cut label, keeps its sort even if its name is no token of the language:
@@ -4064,8 +4094,33 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
   | MultiHole(pieces) =>
+    let (piece_settings, pieces) =
+      switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
+      /* The operand in `- - 0` is a 0 that only its spelling gives a minus.
+         Bare, it would read as one literal with the hole's. */
+      | (AutoFormat, Some("-"), [Pat({ term: Atom(Int(n)), annotation })])
+          when Bigint.(n == zero) => (
+          {
+            ...settings,
+            use_literal_lexemes: true,
+          },
+          [
+            (
+              Pat({
+                term: Atom(Int(n)),
+                annotation: {
+                  ...annotation,
+                  lexeme: Some("-0"),
+                },
+              }): Any.t
+            ),
+          ],
+        )
+      /* any other operand is no literal after a minus */
+      | _ => (settings, pieces)
+      };
     let+ segs =
-      pieces |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
+      pieces |> List.map(~f=any_to_pretty(~settings=piece_settings)) |> all;
     wrap(
       pat,
       hole_pieces(
