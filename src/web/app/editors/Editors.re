@@ -178,7 +178,7 @@ module Store = {
       | Documentation => Model.Documentation(load_documentation(~settings))
       | Tutorial =>
         Model.Tutorial(
-          TutorialsMode.Store.load(~settings, ~instructor_mode)
+          TutorialsMode.Store.load()
           |> TutorialsMode.Model.unpersist(~settings, ~instructor_mode),
         )
       | Exercises =>
@@ -323,10 +323,7 @@ module Update = {
           Model.Config(Store.load_config(~settings=globals.settings.core))
         | Tutorial =>
           Model.Tutorial(
-            TutorialsMode.Store.load(
-              ~settings=globals.settings.core,
-              ~instructor_mode=globals.settings.instructor_mode,
-            )
+            TutorialsMode.Store.load()
             |> TutorialsMode.Model.unpersist(
                  ~settings=globals.settings.core,
                  ~instructor_mode=globals.settings.instructor_mode,

@@ -101,12 +101,12 @@ let print_matching = (substr: string): unit =>
           print_string(decode_spec(spec));
           print_endline("");
         },
-    Web.TutorialSettings.lessons,
+    Web.TutorialText.all(),
   );
 
 let write_all = (dir: string): unit => {
   ensure_dir(dir);
-  let specs = Web.TutorialSettings.lessons;
+  let specs = Web.TutorialText.all();
   List.iteri(
     ~f=
       (i, spec) => {
@@ -173,7 +173,7 @@ let verify = (verbose: bool): unit => {
             }
           ),
       ~init=(0, 0),
-      Web.TutorialSettings.lessons,
+      Web.TutorialText.all(),
     );
   Printf.printf(
     "\n%d/%d slides round-trip cleanly (%d mismatched)\n",

@@ -15,7 +15,7 @@ let import = (all: Export.all) =>
     ~import_log=_ => (),
     all |> Export.yojson_of_all |> Yojson.Safe.to_string,
     ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_specs=TutorialSettings.lessons,
+    ~tutorial_lessons=TutorialSettings.lessons,
   );
 
 let doc_names = (documentation: string): list(string) => {
@@ -197,7 +197,7 @@ let pre_configuration_import_keeps_configuration = () => {
     ~import_log=_ => (),
     old_export,
     ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_specs=TutorialSettings.lessons,
+    ~tutorial_lessons=TutorialSettings.lessons,
   );
   check(
     string,

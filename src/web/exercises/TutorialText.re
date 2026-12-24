@@ -2,8 +2,9 @@
  * TutorialText: build Tutorial.spec records from the .hzt lesson sources
  * embedded by the tutorialslides library. This replaces the old
  * `./hazel gen-tutorial` codegen step: the .hzt files are compiled in as
- * raw text (ppx_blob) and parsed here at startup, so editing a slide is
- * just editing its .hzt and rebuilding.
+ * raw text (ppx_blob), so editing a slide is just editing its .hzt and
+ * rebuilding. Titles and ids are read at startup; a lesson's programs are
+ * parsed when it is first asked for.
  *
  * The .hzt marker format (see hazel-programs/tutorial/README.md):
  * @title/@prompt/@code/@test/@solution/@hint/@reference/@hints/@flags
@@ -235,10 +236,14 @@ let title_of = (rel: string): string => {
 let id_string = (i: int): string =>
   Printf.sprintf("%08x-7507-4000-8000-000000000000", 0x70000000 + i);
 
+/* How many lesson programs have been parsed; for tests. */
+let parses: ref(int) = ref(0);
+
 /* Fast-first text->zipper (FastParse, then the recovering parser); a
    total parse failure loads an empty buffer rather than failing boot. */
 let zipper_of =
-    (~label: string, ~rel: string, text: string): Haz3lcore.Zipper.t =>
+    (~label: string, ~rel: string, text: string): Haz3lcore.Zipper.t => {
+  incr(parses);
   switch (
     Haz3lcore.PersistentZipper.parse_text(
       ~source=label ++ " of " ++ rel,
@@ -251,19 +256,24 @@ let zipper_of =
     prerr_endline("PARSE FAILED (" ++ label ++ " of " ++ rel ++ ")");
     Haz3lcore.Zipper.init();
   };
+};
 
-let spec_of = (i: int, (rel, raw): (string, string)): Tutorial.spec => {
-  let s = parse_sections(raw);
+type lesson = {
+  id: Haz3lcore.Id.t,
+  title: string,
+  spec: Lazy.t(Tutorial.spec),
+};
+
+let spec_of =
+    (~id: Haz3lcore.Id.t, ~title: string, rel: string, s: sections)
+    : Tutorial.spec => {
   /* Indentation is stored as whitespace in the editor, so preserve the
      leading spaces authored in the lesson source. */
   let code = String.strip(s.code);
   let test = String.equal(s.test, "") ? "test true end" : s.test;
   {
-    id:
-      Option.value_exn(
-        Haz3lcore.Id.of_string(Option.value(s.id, ~default=id_string(i))),
-      ),
-    title: String.equal(s.title, "") ? title_of(rel) : s.title,
+    id,
+    title,
     version: s.version,
     module_name: module_name_of(rel),
     prompt: String.equal(s.prompt, "") ? default_prompt : s.prompt,
@@ -281,5 +291,22 @@ let spec_of = (i: int, (rel, raw): (string, string)): Tutorial.spec => {
   };
 };
 
-let all: list(Tutorial.spec) =
-  List.mapi(~f=spec_of, Tutorialslides.Slides.all);
+let lesson_of = (i: int, (rel, raw): (string, string)): lesson => {
+  let s = parse_sections(raw);
+  let id =
+    Option.value_exn(
+      Haz3lcore.Id.of_string(Option.value(s.id, ~default=id_string(i))),
+    );
+  let title = String.equal(s.title, "") ? title_of(rel) : s.title;
+  {
+    id,
+    title,
+    spec: lazy(spec_of(~id, ~title, rel, s)),
+  };
+};
+
+let lessons: list(lesson) =
+  List.mapi(~f=lesson_of, Tutorialslides.Slides.all);
+
+let all = (): list(Tutorial.spec) =>
+  List.map(~f=l => Lazy.force(l.spec), lessons);

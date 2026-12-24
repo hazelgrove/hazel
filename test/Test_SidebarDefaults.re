@@ -422,7 +422,7 @@ let active_panel_of = (page: Page.Model.t) =>
   );
 
 let find_lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
+  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
     String.equal(s.title, title)
   );
 
@@ -435,10 +435,12 @@ let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
     Tutorial({
       current: 0,
       exercises: [
-        TutorialMode.Model.of_spec(
-          ~settings=settings.core,
-          ~instructor_mode=false,
-          spec,
+        Lazy.from_val(
+          TutorialMode.Model.of_spec(
+            ~settings=settings.core,
+            ~instructor_mode=false,
+            spec,
+          ),
         ),
       ],
     });

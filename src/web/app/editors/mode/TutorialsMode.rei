@@ -1,8 +1,16 @@
+module Exercise: {
+  type t = Lazy.t(TutorialMode.Model.t);
+  let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
+  let sexp_of_t: t => Sexplib0.Sexp.t;
+  let t_of_sexp: Sexplib0.Sexp.t => t;
+  let yojson_of_t: t => Yojson.Safe.t;
+  let t_of_yojson: Yojson.Safe.t => t;
+};
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     current: int,
-    exercises: list(TutorialMode.Model.t),
+    exercises: list(Exercise.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -11,7 +19,9 @@ module Model: {
   };
   let unpersist: (~settings: 'a, ~instructor_mode: bool, persistent) => t;
   let get_current: t => TutorialMode.Model.t;
+  let put_current: (t, TutorialMode.Model.t) => t;
   let paths: t => list(SlidePath.t);
+  let titles: t => list(string);
 };
 module StoreTutorialKey: {
   type t = Haz3lcore.Id.t;
@@ -38,23 +48,18 @@ module Store: {
     (~settings: 'a, Tutorial.p(Haz3lcore.Zipper.t), ~instructor_mode: bool) =>
     TutorialMode.Model.t;
   let load_exercise:
-    (
-      ~settings: 'a,
-      Haz3lcore.Id.t,
-      Tutorial.p(Haz3lcore.Zipper.t),
-      ~instructor_mode: bool
-    ) =>
+    (Haz3lcore.Id.t, ~default: unit => TutorialMode.Model.persistent) =>
     TutorialMode.Model.persistent;
   let save: (Model.t, ~instructor_mode: bool) => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
-  let load: (~settings: 'a, ~instructor_mode: bool) => Model.persistent;
+  let load: unit => Model.persistent;
   let export: (~settings: 'a, ~instructor_mode: bool) => string;
   let import:
     (
       ~settings: 'a,
       string,
-      ~tutorial_specs: list(Tutorial.p(Haz3lcore.Zipper.t)),
+      ~tutorial_lessons: list(TutorialText.lesson),
       ~instructor_mode: bool
     ) =>
     unit;

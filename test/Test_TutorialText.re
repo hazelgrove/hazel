@@ -7,6 +7,78 @@ open Web;
    subdirectory, which is how a lesson picks up a folder without an explicit
    title. */
 
+/* Read as this module is linked, after `web` and before any test runs: what
+   loading the modules so far has parsed. */
+let parses_at_load = TutorialText.parses^;
+
+let store_tests = [
+  test_case("loading parses no lesson", `Quick, () =>
+    check(int, "programs parsed", 0, parses_at_load)
+  ),
+  test_case(
+    "a lesson is parsed once, when first asked for",
+    `Quick,
+    () => {
+      /* A fresh one: other tests may have asked for the listed lessons. */
+      let before = TutorialText.parses^;
+      let lesson =
+        TutorialText.lesson_of(0, List.hd_exn(Tutorialslides.Slides.all));
+      check(int, "title and id parse nothing", before, TutorialText.parses^);
+      ignore(Lazy.force(lesson.spec): Tutorial.spec);
+      let parsed = TutorialText.parses^;
+      check(bool, "asking parses", true, parsed > before);
+      ignore(Lazy.force(lesson.spec): Tutorial.spec);
+      check(int, "once", parsed, TutorialText.parses^);
+    },
+  ),
+  test_case(
+    "Tutorial mode builds only the lesson shown, with its saved work",
+    `Quick,
+    () => {
+      let lessons = TutorialSettings.lessons;
+      let lesson = List.nth_exn(lessons, 1);
+      let saved =
+        Haz3lcore.PersistentZipper.of_text(
+          "let saved_work = 1 in saved_work",
+        );
+      let model =
+        TutorialsMode.Model.unpersist(
+          ~settings=Language.CoreSettings.on,
+          ~instructor_mode=false,
+          {
+            cur_exercise: lesson.id,
+            exercise_data:
+              List.map(lessons, ~f=(l: TutorialText.lesson) =>
+                (
+                  l.id,
+                  Haz3lcore.Id.equal(l.id, lesson.id)
+                    ? [(Tutorial.YourImpl, saved)] : [],
+                )
+              ),
+          },
+        );
+      let built = () => List.count(model.exercises, ~f=Lazy.is_val);
+      check(
+        list(string),
+        "the menu's titles",
+        List.map(lessons, ~f=(l: TutorialText.lesson) => l.title),
+        TutorialsMode.Model.titles(model),
+      );
+      check(int, "the menu builds none", 0, built());
+      let exercise = TutorialsMode.Model.get_current(model);
+      check(
+        string,
+        "the saved work",
+        "let saved_work = 1 in saved_work",
+        Haz3lcore.MarkerParse.to_text(
+          exercise.editors.your_impl.state.zipper,
+        ),
+      );
+      check(int, "one built", 1, built());
+    },
+  ),
+];
+
 let title_of_tests =
   [
     ("a numbered lesson", "01-holes.hzt", "01 - Holes"),
@@ -63,7 +135,7 @@ f(3)|};
     `Quick,
     () => {
       let lesson =
-        List.find_exn(TutorialText.all, ~f=(spec: Tutorial.spec) =>
+        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
           String.equal(spec.title, "Basics / Mean of String Integers")
         );
       check(
@@ -84,7 +156,7 @@ string_mean(["1", "2", "3"])|},
     `Quick,
     () => {
       let lesson =
-        List.find_exn(TutorialText.all, ~f=(spec: Tutorial.spec) =>
+        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
           String.equal(
             spec.title,
             "Tuple Structural Operations / Labeled Tuple Extension",
@@ -110,6 +182,7 @@ string_mean(["1", "2", "3"])|},
 ];
 
 let tests = [
+  ("TutorialText.laziness", store_tests),
   ("TutorialText.title_of", title_of_tests),
   ("TutorialText.indentation", indentation_tests),
 ];
