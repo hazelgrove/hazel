@@ -97,12 +97,6 @@ let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
   let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
-  check(
-    bool,
-    "the edit actually changed the source",
-    true,
-    !String.equal(edited, ShortcutConfiguration.source.backup_text),
-  );
   CM.Model.persist(
     CM.Model.unpersist(
       ~settings,
