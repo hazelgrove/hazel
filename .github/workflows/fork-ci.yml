@@ -39,7 +39,9 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # Informational: GitHub not answering must not fail the run.
       - name: Compare with dev
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 bench/test_times.py compare --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
