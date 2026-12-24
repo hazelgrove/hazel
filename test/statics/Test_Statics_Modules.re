@@ -5040,6 +5040,10 @@ let test_path_root_by_definition =
           {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
           [],
         ),
+        (
+          {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m.T } in fun (s : S) -> s.x + 1|},
+          [],
+        ),
         /* In a program. */
         (
           {|module M = { type T = Int } in type M(a) = { type T = a } in let x : M.T = 1 in x|},
