@@ -132,7 +132,18 @@ let opening = [
     );
   }),
   case("a name that is a storage key of its own is not taken", () => {
+    let sexp_of_agent = (a: Agent.Persistent.t) =>
+      a |> Agent.Persistent.sexp_of_t |> Sexplib.Sexp.to_string;
+    let empty_agent = Agent.Utils.init();
+    let seeded =
+      Agent.Utils.append_message(
+        ~chat_id=empty_agent.chat_system.current,
+        Message.Utils.mk_user_message("keep this conversation"),
+        empty_agent,
+      )
+      |> Agent.Persistent.persist;
     visit(~name="Demo", "1");
+    ScratchMode.Persist.save_agent(prefix, "Demo", seeded);
     visit(~name="_meta", "2");
     visit(~name="Demo:agent", "3");
     check_stored(
@@ -147,9 +158,21 @@ let opening = [
     );
     check(
       bool,
-      "Demo's conversation still loads",
-      true,
-      Option.is_some(ScratchMode.Persist.load_agent(prefix, "Demo")),
+      "seeded conversation differs from a fresh empty one",
+      false,
+      String.equal(
+        sexp_of_agent(seeded),
+        sexp_of_agent(Agent.Persistent.persist(empty_agent)),
+      ),
+    );
+    check(
+      option(string),
+      "Demo's conversation is unchanged",
+      Some(sexp_of_agent(seeded)),
+      Option.map(
+        ScratchMode.Persist.load_agent(prefix, "Demo"),
+        ~f=sexp_of_agent,
+      ),
     );
   }),
 ];
