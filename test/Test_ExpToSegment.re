@@ -451,6 +451,36 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "An elaborated recursive module binding hides its fix",
+      `Quick,
+      () => {
+        let printed = hide_fixpoints =>
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                hide_fixpoints,
+              },
+              Test_Evaluator_Prelude.(
+                elaborate(parse_exp("{ module M = fun x -> M(x) }"))
+              ),
+            ),
+          );
+        check(
+          string,
+          "hidden",
+          "module M = fun x -> M(x) in (M=M)",
+          printed(true),
+        );
+        check(
+          string,
+          "shown",
+          "module M = fix M -> fun x -> M(x) in (M=M)",
+          printed(false),
+        );
+      },
+    ),
     test_case("Function call with label arguments", `Quick, () => {
       equivalent_to_make_term({|omit_labels((a=1), `a`)|})
     }),
