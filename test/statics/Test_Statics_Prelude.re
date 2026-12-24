@@ -289,7 +289,7 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       switch (info) {
       | InfoTyp({
           user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
+          marks: [TypFreeTypeVariable(_) | TypFreePathRoot(_), ..._],
           _,
         }) => [
           x,
