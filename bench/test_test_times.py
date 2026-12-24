@@ -52,6 +52,9 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual(tt.read_trace([finish(["./run_node.sh", "-q"], 9, code=1)], "/r")[1:3],
                          (9, False))
         self.assertEqual(tt.read_trace([], "/r")[1:3], (None, False))
+        # with its report as a target it is still the run, and no build step
+        event = finish(["./run_node.sh", "-q"], 9, ["/r/test/junit_tests_quick.xml"])
+        self.assertEqual(tt.read_trace([event], "/r"), ({}, 9, True, 0))
 
     def test_cached_steps_keep_the_time_of_the_run_that_did_them(self):
         with tempfile.TemporaryDirectory() as root:

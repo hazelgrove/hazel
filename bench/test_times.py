@@ -108,12 +108,13 @@ def read_trace(events, root):
         # dune gives them relative to the workspace, unless --build-dir is not.
         paths = [os.path.abspath(t) for t in targets]
         inside = [t[len(root) + 1:] for t in paths if t.startswith(root + "/")]
-        if inside:
-            main = next((t for t in inside if t.endswith(".cmo")), inside[0])
-            steps[main] = steps.get(main, 0) + seconds
-        elif args[-1:] == ["-q"] and any(a.endswith("run_node.sh") for a in args):
+        # First, as its report may be a target too.
+        if args[-1:] == ["-q"] and any(a.endswith("run_node.sh") for a in args):
             # bash's own time has that of the processes it waited for.
             run, passed = seconds, code == 0
+        elif inside:
+            main = next((t for t in inside if t.endswith(".cmo")), inside[0])
+            steps[main] = steps.get(main, 0) + seconds
         elif not {"-modules", "-config", "--version", "--build-config"} & set(args):
             scripts += seconds
     return steps, run, passed, scripts
