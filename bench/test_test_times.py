@@ -169,6 +169,16 @@ class Compare(unittest.TestCase):
                     {"merge_base_commit": {"sha": "m"}} if "/compare/" in path else listed)):
                 self.assertEqual(list(tt.dev_commits("r", "dev", head)), found)
 
+    def test_dev_commits_go_on_past_a_page(self):
+        def gh(path, *_):
+            if "/compare/" in path:
+                return {"merge_base_commit": {"sha": "99"}}
+            first = int(path.split("sha=")[1].split("&")[0])
+            return [{"sha": str(n), "parents": [{"sha": str(n - 1)}]} for n in range(first, first - 4, -1)]
+        with mock.patch.object(tt, "gh", gh):
+            self.assertEqual(list(tt.dev_commits("r", "dev", "pr")),
+                             [str(99 - n) for n in range(tt.LOOK_BACK)])
+
     def test_stored_numbers_of_the_nearest_commit_that_fits(self):
         def artifact(sha, repo=1):
             return {"expired": False, "name": sha, "workflow_run": {

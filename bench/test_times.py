@@ -383,14 +383,21 @@ def dev_commits(repo, dev, head):
     """dev's own commits, newest first: the merge base of the head and the
     first parents before it. A commit of dev is compared with the one before."""
     start = gh(f"repos/{repo}/compare/{dev}...{head}")["merge_base_commit"]["sha"]
-    parents = {c["sha"]: c["parents"][0]["sha"] for c in gh(
-        f"repos/{repo}/commits?sha={start}&per_page=100") if c["parents"]}
-    sha = parents.get(start) if start == head else start
+    parents = {}
+
+    def parent(sha):
+        # A page also lists the commits of merged branches, so its 100 hold only
+        # some 10 to 20 of dev's own.
+        if sha not in parents:
+            parents.update({c["sha"]: c["parents"][0]["sha"] if c["parents"] else None for c in gh(
+                f"repos/{repo}/commits?sha={sha}&per_page=100")})
+        return parents[sha]
+    sha = parent(start) if start == head else start
     for _ in range(LOOK_BACK):
         if sha is None:
             return
         yield sha
-        sha = parents.get(sha)
+        sha = parent(sha)
 
 
 def stored(repo, commits, like):
