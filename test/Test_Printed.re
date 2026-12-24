@@ -477,8 +477,10 @@ module Law = {
         },
       ~f_typ=
         (continue, t) => {
-          /* Neither elaboration nor evaluation goes into a malformed type, and
-             what is in one does not always read back as it would elsewhere. */
+          /* What is in a malformed type does not always read back as it would
+             elsewhere: a function with the type of its argument does not.
+             Evaluation can put one there, as it substitutes in the expressions
+             in a type, so the law does not cover all that it makes. */
           let t =
             switch (t.term) {
             | Unknown(Hole(MultiHole(_))) => t
@@ -656,8 +658,8 @@ let law_tells_sums_apart =
     )
   );
 
-/* A disguise puts a form where elaboration or evaluation would, so never in a
-   malformed type, where `?:(Int)` does not read as a pattern with its type. */
+/* In a malformed type, `?:(Int)` does not read as a pattern with its type, so
+   the law leaves such types out (see `Law.disguise`). */
 let law_disguises_no_malformed_type =
   test_case(
     "the law disguises nothing in a malformed type",
