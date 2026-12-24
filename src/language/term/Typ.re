@@ -2170,8 +2170,7 @@ let rec meet =
       Prod(
         List.map3_exn(slots, tys, closed, ~f=(slot, ty, closed) =>
           closed_if(closed, TupleEntry.with_slot(slot, ty))
-        )
-        |> drop_explicit_nonlabel,
+        ),
       )
       |> temp;
     };
