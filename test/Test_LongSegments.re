@@ -74,7 +74,8 @@ let tests = (
           repeat(() => [tile(["."]), tile(["a"])]),
           repeat(() =>
             [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-          ),
+          )
+          |> List.take(_, n),
           [Piece.mk_tile(Form.classify_label(Exp, ["(", ")"]), [words])],
           [tile(["a"]), ...repeat(() => [space(), space()])],
         ],
