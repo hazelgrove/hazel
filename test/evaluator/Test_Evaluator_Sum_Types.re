@@ -342,5 +342,14 @@ let tests = (
         "let f = fun (v : rec x -> rec y -> + A + B(y)) -> case v | A => 0 | B(_) => 1 end in f(B(A))",
       )
     ),
+    test_case(
+      "A constructor lifted into a singleton labeled tuple is matched",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "1",
+        "let x : (a=(+A+B)) = A in case x.a | A => 1 | B => 2 end",
+      )
+    ),
   ],
 );

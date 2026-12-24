@@ -3051,12 +3051,25 @@ and uexp_to_info_map =
     // We can flatten this by pulling it up on the case match but since OCaml is strict it'll be evaluated.
     // So for performance reasons we'll just do it here.
     let (e, _, m) = go(~ana=syn, uexp, m);
+    /* A constructor is never itself a tuple. It may still synthesize ? here,
+       where only the type inside the label declares it, so it is lifted
+       unless that type says nothing. A capitalized name bound as a variable
+       is not a constructor. */
+    let lifts_as_ctr =
+      switch (Exp.ctr_name(uexp), Typ.weak_head_normalize(ctx, ana_ty).term) {
+      | (None, _)
+      | (_, Unknown(_)) => false
+      /* Every other type, present or future, says something. */
+      | (Some(name), _) => Option.is_none(Ctx.lookup_var(ctx, name))
+      };
 
     switch (Typ.weak_head_normalize(ctx, e.elab_syn_ty).term) {
     | Prod([{ term: TupLabel({ term: Label(l2), _ }, _), _ }])
         when String.equal(l1, l2) =>
       default_case()
-    | Unknown(_) => default_case() // TODO I don't know if this is correct
+    | Unknown(_) when !lifts_as_ctr => default_case() // TODO I don't know if this is correct
+    /* Every other type, present or future, is a value to put under the
+       label, and so is a constructor. */
     | _ => autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     };
   | _ => default_case()
@@ -4101,8 +4114,27 @@ and upat_to_info_map =
         | Var(name) when String.equal(name, l1) =>
           /* Pattern name matches label - this is destructuring */
           elaborate_singleton_tuple(upat, ana_ty, l1, m)
-        | _ =>
-          /* Pattern name doesn't match label - use full tuple type */
+        | Constructor(_) =>
+          /* Never a tuple, though it synthesizes ? where only the type
+             inside the label declares it */
+          elaborate_singleton_tuple(upat, ana_ty, l1, m)
+        | Var(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Wild
+        | ExplicitNonlabel
+        | Atom(_)
+        | ListLit(_)
+        | Cons(_)
+        | Tuple(_)
+        | Label(_)
+        | TupLabel(_)
+        | Parens(_)
+        | Ap(_)
+        | Projector(_)
+        | Asc(_) =>
+          /* Not destructuring - use full tuple type */
           default_case()
         }
       | _ => elaborate_singleton_tuple(upat, ana_ty, l1, m)
