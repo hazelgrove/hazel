@@ -19,8 +19,8 @@ module Scratchpad = {
   /* Lazy hydration: boot builds a full editor (parse + statics cache +
      agent state) for the CURRENT slide only; every other slide is a
      blank placeholder with [dormant] set, swapped for the real slide on
-     first switch (Persist.hydrate_current). save_current refuses to
-     write a dormant placeholder over the stored slide. */
+     first switch (Persist.hydrate_current). Persist.save_slide refuses
+     to write a dormant placeholder over the stored slide. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     name: string,
