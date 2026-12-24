@@ -493,10 +493,31 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
    parentheses, which are kept. Any other tpat is returned unchanged. */
 /* A tpat `MultiHole` is a comma list only if its root tile is a comma:
    a concave grout (`a ⧖ b`, or juxtaposed `a b` in the editor) gives a
-   `MultiHole` of the same shape, which must stay a hole. */
+   `MultiHole` of the same shape, which must stay a hole. A projector on
+   a `TPat` has no term node of its own (`ProjWrap`), so its id stands in
+   for the folded segment and we unwrap it to inspect the inner root. */
+let rec is_comma_piece = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile(_) => Piece.is_comma(p)
+  | Projector({ syntax, _ }) =>
+    let seg = Piece.unparenthesize(syntax);
+    switch (Segment.skel(seg)) {
+    | Bin(_, root, _)
+    | Op(root) =>
+      switch (List.nth(seg, Aba.first_a(root))) {
+      | Some(inner) => is_comma_piece(inner)
+      | None => false
+      }
+    | Pre(_)
+    | Post(_) => false
+    };
+  | Grout(_)
+  | Secondary(_) => false
+  };
+
 let is_comma_tpat_list = (tp: TPat.t): bool =>
   switch (TermData.root_piece(IdTagged.rep_id(tp), term_data^)) {
-  | Some(p) => Piece.is_comma(p)
+  | Some(p) => is_comma_piece(p)
   | None => false
   };
 
