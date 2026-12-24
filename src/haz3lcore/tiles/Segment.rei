@@ -38,6 +38,9 @@ module Trim: {
   let to_seg: t => list(Piece.piece);
 };
 let regrout: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
+/* regrout, for a segment whose tiles' children are all regrouted already:
+   the same result, without going through them again. */
+let regrout_top: ((Nib.Shape.t, Nib.Shape.t), t) => list(Piece.piece);
 let regrout_affix:
   (Util.Direction.t, t, Nib.Shape.t) => (Trim.t, Nib.Shape.t, t);
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);

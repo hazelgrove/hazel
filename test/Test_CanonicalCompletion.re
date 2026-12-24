@@ -293,6 +293,65 @@ let regrout_debug_tests = [
   ),
 ];
 
+/* complete_segment regrouts one level of a healthy program and relies on this
+   for the levels below. The input is stripped of its grout, so completion has
+   to put back every hole. Regrouting mints an id for each piece of grout it
+   adds, so comparing ids too shows that it had nothing left to do. */
+let regrouted_at_every_level = {
+  /* Nested to depth n, with some operands and closing delimiters missing: a
+     level with nothing to complete relies on its children also when they had
+     to be completed. */
+  let rec program = (n: int): QCheck.Gen.t(string) => {
+    open QCheck.Gen;
+    let leaf = oneof_list(["", "1"]);
+    if (n == 0) {
+      leaf;
+    } else {
+      let inner = program(n - 1);
+      oneof([
+        map(e => "(" ++ e ++ ")", inner),
+        map(e => "[" ++ e ++ "]", inner),
+        map(e => "fun x -> " ++ e, inner),
+        map2((d, e) => "let x = " ++ d ++ " in " ++ e, inner, leaf),
+        map2((l, r) => l ++ " + (" ++ r ++ ")", leaf, inner),
+        map2(
+          (s, e) => "case " ++ s ++ " | x => " ++ e ++ " end",
+          leaf,
+          inner,
+        ),
+        map(e => "(" ++ e, inner),
+        map(e => "let x = " ++ e, inner),
+        map2((s, e) => "case " ++ s ++ " | x => " ++ e, leaf, inner),
+      ]);
+    };
+  };
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="completion leaves every level regrouted",
+      ~count=100,
+      QCheck.make(
+        ~print=Fun.id,
+        QCheck.Gen.(bind(int_range(1, 6), program)),
+      ),
+      text => {
+        let input =
+          must_parse(text)
+          |> Segment.map_deep(List.filter(~f=p => !Piece.is_grout(p)));
+        let completed =
+          CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, input).
+            completed_seg;
+        let again =
+          Segment.regrout(Nib.Shape.(concave(), concave()), completed);
+        Sexplib.Sexp.equal(
+          Segment.sexp_of_t(completed),
+          Segment.sexp_of_t(again),
+        );
+      },
+    ),
+  );
+};
+
 /* Test Segment.regrout: explore its behavior */
 let regrout_tests = [
   test_case(
@@ -2163,7 +2222,10 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
   ("CanonicalCompletion: regrout-debug", regrout_debug_tests),
   /* Building block tests - verify Segment.reassemble and regrout behavior */
   ("CanonicalCompletion: reassemble", reassemble_tests),
-  ("CanonicalCompletion: regrout", regrout_tests),
+  (
+    "CanonicalCompletion: regrout",
+    regrout_tests @ [regrouted_at_every_level],
+  ),
   /* Main completion tests */
   ("CanonicalCompletion: baseline", run_baseline_tests),
   (

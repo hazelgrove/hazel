@@ -117,14 +117,10 @@ let known: list(exception_) = {
         "nested parens",
       ],
     ),
-    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. It
-       happens in "nested recursive" too, but does not show by depth 4. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
-    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
     /* Statics' reuse_probe repairs the ctx of every info inside a
        definition, at each level of nesting. What is left of #2603. */
     hold(2., Statics, ["nested functions"]),
+    hold(2., Edit, ["nested functions"]),
     /* A let that calls itself still has its definition analyzed about three
        times, so 3^depth. That is no power of n: 3.6 is about what it fits as
        over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
