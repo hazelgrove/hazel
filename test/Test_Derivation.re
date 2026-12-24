@@ -920,7 +920,7 @@ let test_read_only_result_action = () => {
     "UpdateResult lands in a read-only cell",
     true,
     phys_equal(
-      result_of(send(UpdateResult(Web.WorkerClient.upcoming_request(), ProgramResult.evaluating)).model.cells),
+      result_of(send(UpdateResult(ProgramResult.evaluating)).model.cells),
       ProgramResult.evaluating,
     ),
   );
@@ -1073,7 +1073,7 @@ let test_scratch_drv_refresh_statics = () => {
           ~settings,
           ~is_documentation=false,
           ~schedule_action=_ => (),
-          DrvAction(Editor(goal, ResultAction(UpdateResult(Web.WorkerClient.upcoming_request(), eval_result)))),
+          DrvAction(Editor(goal, ResultAction(UpdateResult(eval_result)))),
           scratch,
         ).
           model;

@@ -41,7 +41,7 @@ module Model: {
   /* The run that `dynamics` come from. */
   let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => list(Language.Id.t);
-  /* Whether the answer to this request is of the program as it now is. */
+  /* Whether this is the request that the model waits for or was last answered. */
   let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
@@ -52,20 +52,14 @@ module Update: {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    /* The worker's answers, each with the number of its request
-       (WorkerClient) */
-    | UpdateResult(
-        int,
-        Language.ProgramResult.t(Language.ProgramResult.inner),
-      )
+    | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | UpdateStreamingEval(
-        int,
         Language.IncrEval.outbox(Language.EvaluatorState.t),
       )
-    | MergeStreamingEval(
-        int,
-        Language.IncrEval.outbox(Language.EvaluatorState.t),
-      )
+    | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
+    /* What the worker says to the request of this number: one of the three
+       above. Ignored by a model that did not ask it. */
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
   let applies_to_read_only: t => bool;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);

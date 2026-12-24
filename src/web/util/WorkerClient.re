@@ -33,7 +33,7 @@ let worker_coverage = (): list(string) =>
 
 /* The number of the last request. */
 let next_request_id = ref(0);
-/* The last request there was when the page gave up on whatever was running. */
+/* The last request there was when the page last cancelled. */
 let last_abandoned = ref(0);
 
 let upcoming_request = (): int => next_request_id^ + 1;
@@ -142,11 +142,11 @@ let fail_latest = latest => {
 };
 
 /* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when another state comes to the page (slide/exercise switch, undo, redo)
- * so stale stream chunks cannot land on it. No request until now is answered
- * any more, so a cell that still waits for one asks again (EvalResult). The worker may still finish the
- * abandoned request; client-side with_latest ignores its messages. A
- * subsequent request() posts Evaluate and the server abandons stale slices. */
+ * Used when another state comes to the page (slide/exercise switch, undo,
+ * redo). A cell that still waits for an earlier request then asks again
+ * (EvalResult). The worker may still finish the abandoned request; client-side
+ * with_latest ignores its messages. A subsequent request() posts Evaluate and
+ * the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;

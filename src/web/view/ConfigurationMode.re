@@ -387,13 +387,14 @@ module Update = {
     | CellAction(a) =>
       switch (a) {
       | CellEditor.Update.ResultAction(
-          UpdateResult(request_id, ResultOk({ result, _ })),
+          Answer(request_id, UpdateResult(ResultOk({ result, _ }))),
         ) =>
         let (config_type, ed) = Model.get_current_config(model);
         if (EvalResult.Model.takes_answer(request_id, ed.result)) {
           perform_side_effect(~schedule_global, model, config_type, result);
         };
-      // Continue with normal cell update
+      /* Only a new value is applied. Every action, whichever it is, goes on
+         to the normal cell update below. */
       | _ => ()
       };
 
@@ -486,10 +487,7 @@ module Update = {
       );
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
-    EvalRequest.request(
-      worker_request^, ~pos_of_key=Fn.id, ~dispatch, ~on_timeout=timeout =>
-      List.iter(~f=((key, _)) => dispatch(key, timeout))
-    );
+    EvalRequest.request(worker_request^, ~pos_of_key=Fn.id, ~dispatch);
     let model = {
       ...model,
       configs:

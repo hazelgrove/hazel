@@ -133,14 +133,12 @@ module Model = {
     eval_is_pending(model) ? model.pending_eval_ids : [];
 
   /* An answer can come to a state that did not ask for it: the page has gone
-     back to an earlier program meanwhile (undo), or on to a later one. An
-     answer may still be to a later request than this cell's own, as a theorem
-     exercise gives the lemmas' result to its prelude. */
+     back to an earlier state meanwhile (undo), or on to a later one. */
   let takes_answer = (request_id: int, model: t): bool =>
-    request_id >= model.asked && !WorkerClient.is_abandoned(request_id);
+    request_id == model.asked;
 
-  /* Its request will not be answered: undo has restored a state that was still
-     waiting. */
+  /* It waits for a request that will not be answered, as a state that undo
+     restores can. */
   let must_ask_again = (model: t): bool =>
     eval_is_pending(model) && WorkerClient.is_abandoned(model.asked);
 
@@ -168,19 +166,21 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
-    | UpdateResult(int, ProgramResult.t(ProgramResult.inner))
-    | UpdateStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
-    | MergeStreamingEval(int, IncrEval.outbox(EvaluatorState.t))
+    | UpdateResult(ProgramResult.t(ProgramResult.inner))
+    | UpdateStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
+    | Answer(int, t)
     | TheoremsAction(Theorems.Update.t);
 
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
      purpose, so a new action has to be classified here. */
-  let applies_to_read_only = (action: t): bool =>
+  let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
-    | UpdateResult(_, _)
-    | UpdateStreamingEval(_, _)
-    | MergeStreamingEval(_, _) => true
+    | UpdateResult(_)
+    | UpdateStreamingEval(_)
+    | MergeStreamingEval(_) => true
+    | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
     | EvalEditorAction(_)
@@ -188,7 +188,7 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
@@ -226,14 +226,10 @@ module Update = {
         ...model,
         theorems,
       };
-    | (
-        UpdateResult(request_id, _) | UpdateStreamingEval(request_id, _) |
-        MergeStreamingEval(request_id, _),
-        _,
-      )
-        when !Model.takes_answer(request_id, model) =>
-      model |> Updated.return_quiet
-    | (UpdateResult(_, result), _) =>
+    | (Answer(request_id, action), _) =>
+      Model.takes_answer(request_id, model)
+        ? update(~settings, action, model) : Updated.return_quiet(model)
+    | (UpdateResult(result), _) =>
       {
         ...model,
         result: Calc.NewValue(result),
@@ -245,7 +241,7 @@ module Update = {
           },
       }
       |> Updated.return_quiet
-    | (UpdateStreamingEval(_, stream), _) =>
+    | (UpdateStreamingEval(stream), _) =>
       /* Worker ReusePlan arrives here (via on_ack). Snapshot it for the
        * frozen debug tint; also seed the streaming outbox / pending worklist. */
       {
@@ -258,7 +254,7 @@ module Update = {
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
       }
       |> Updated.return_quiet
-    | (MergeStreamingEval(_, stream), _) =>
+    | (MergeStreamingEval(stream), _) =>
       let current =
         model.streaming_outbox
         |> Calc.get_saved(None)
