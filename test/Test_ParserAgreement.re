@@ -182,7 +182,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
+        "x | y | A | 1 | 007 | ? | _ | ^o^ | ^o^ | A ( x ) | ^o^ ( x ) | x ( ) | [ x ] | ( x ) | `a-b` | ( a = x ) | ( _ = x , ? = y ) | A ( ? = x ) | x : "
         ++ t,
       ~operators=":: | :: | ⧖ | = | = | ,",
     );
@@ -191,7 +191,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
     let* t = typ;
     chain(
       ~operands=
-        "x | y | A | 1 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
+        "x | y | A | 1 | 007 | 1.50 | ? | _ | ^o^ | ^o^ | - x | ! x | f ( x ) | ^o^ ( x ) | x @< A > | let x = 1 in x | type t = A in x | module M = 1 in x | theorem x = 1 in x | use A in x | eval x in x | fun x -> x | if x then y else x | ( x ) | [ x ] | `a-b` | ( a = x ) | ( _ = x , ? = y ) | f ( ? = x ) | f ( a = _ ) | t . a | x : A | x : "
         ++ t,
       ~operators="+ | - | :: | @ | ... | . | ; | && | == | ⧖ | , | , | = | =",
     );
@@ -439,10 +439,44 @@ let found = [
       "type t = (`a\nb` = Int) in 1",
     ],
   ),
+  (
+    "a number as a label, by its spelling",
+    [
+      "(007 = 1)",
+      "(1, 007 = 1)",
+      "x . 007",
+      "x . 1.00",
+      "x . 1.",
+      "x.007",
+      "x . # c # 007",
+      "x . (007)",
+      "x . (1.)",
+      "type t = (007 = Int) in 1",
+      "type t = A . 007 in 1",
+      "type t = + A(007 = Int) in 1",
+      "let (007 = x) = 1 in x",
+      "let A(007 = x) = 1 in x",
+      "fun 007 = x -> x",
+      "case 1 | 007 = x => x end",
+      "f(007 = 1)",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a number that is no label, or one spelled as it is printed",
+    [
+      "(7 = 1)",
+      "x . 7",
+      "x . 1.5",
+      "007",
+      "1.00 + 1.",
+      "let 007 = 1 in 2",
+      "case 1 | 007 => 1 end",
+    ],
+  ),
   (
     "`...` after an ascription, and after an arrow",
     [

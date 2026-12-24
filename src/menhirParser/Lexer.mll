@@ -301,14 +301,23 @@ rule raw_token =
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
 
 {
+(* A number whose token does not say how it was spelled, `007` or `1.`. *)
+let spelling_lost text = function
+  | INT i -> not (String.equal text (Language.Atom.to_literal (Int i)))
+  | FLOAT f -> not (String.equal text (Language.Atom.to_literal (Float f)))
+  | _ -> false
+
 (* The parser's token, or a failure where a gap, or its lack, makes the editor
-   read other tokens than these. *)
+   read other tokens than these. After a dot is a label's place, where the
+   editor keeps a number as it is spelled. *)
 let token lexbuf =
   let token = raw_token lexbuf in
   let text = lexeme lexbuf in
   let last, last_end = !last_token in
   if gap_matters ~gap:(lexeme_start lexbuf > last_end) last text then
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
+  if String.equal last "." && spelling_lost text token then
+    raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
   last_token := (text, lexeme_end lexbuf);
   token
 }

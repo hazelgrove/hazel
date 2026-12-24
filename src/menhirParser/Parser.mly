@@ -569,7 +569,12 @@ label:
     | WILD { NonLabel }
     | QUESTION { LabelHole }
     (* Ill-sorted labels appear in error-demo slides: (1="hello") *)
-    | i = INT { IllSortedLabel (Bigint.to_string i) }
+    | i = INT {
+        let literal = Bigint.to_string i in
+        (* The editor keeps the spelling, such as `007`. *)
+        if $endofs(i) - $startofs(i) <> String.length literal then give_up ();
+        IllSortedLabel literal
+      }
 
 tupTypeEntry:
     | t = typ {t}
