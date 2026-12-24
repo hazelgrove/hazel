@@ -13,7 +13,7 @@ const path = require('node:path');
 const { merge, parse } = require('./merge_junit.js');
 
 // Cases 0..22: 3 fails, 4 errors and 5 is skipped if FAIL is set. CRASH=i (or
-// "all") exits shard i before it reports, SKIP_ALL skips every case, and
+// "all") exits shard i before it reports, KILLED=i has a signal do so, SKIP_ALL skips every case, and
 // GITHUB_ACTIONS ends the output as Alcotest does there. HANG makes every shard
 // write its process id to pid<i> and wait, the first only until there is a file
 // "go"; one that is never stopped writes "gave-up" and goes on. Written the way the junit library prints.
@@ -24,6 +24,7 @@ const STAND_IN = `
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
+  if (env.KILLED === String(i)) process.kill(process.pid, 'SIGKILL');
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
     for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
@@ -162,6 +163,35 @@ test('the report has a failing entry for a shard that crashed', () => {
     assert.match(stdout, new RegExp(`^${tests} tests: 0 failed, 0 skipped$`, 'm'));
     assert.match(stdout, /^1 of 4 shards left no complete report/m);
   }
+});
+
+// Stands in for perf stat, which exits with 0 when a signal ends its command.
+const PERF = `#!/usr/bin/env bash
+while [ "$1" != -- ]; do
+  [ "$1" != -o ] || echo '100,,instructions:u,1,100.00,,' >"$2"
+  shift
+done
+shift
+"$@"
+code=$?
+[ "$code" -lt 128 ] || exit 0
+exit "$code"
+`;
+
+test('a shard that a signal ends under perf fails and prints its log', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'perf'), PERF, { mode: 0o755 });
+  const { cwd, status, stdout, xml } = run({
+    KILLED: '1',
+    HAZEL_TEST_SHARDS: '2',
+    HAZEL_TEST_COUNT_INSTRUCTIONS: '1',
+    PATH: `${bin}:${process.env.PATH}`,
+  });
+  assert.equal(status, 1);
+  assert.deepEqual(shardFiles(cwd), ['0.log', '0.perf', '0.xml', '1.log', '1.perf']);
+  assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
+  assert.match(stdout, /^1 of 2 shards failed: 1$/m);
+  assert.equal(missingEntries(xml).length, 1);
 });
 
 test('if every shard crashes, the report has their entries', () => {
@@ -491,6 +521,7 @@ function runProgram(js, args, env = {}) {
   delete inherited.ALCOTEST_QUICK_TESTS;
   delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
+  const times = path.join(cwd, 'junit_tests.times');
   // Files, as in run_node.sh.
   const stdout = path.join(cwd, 'stdout');
   const stderr = path.join(cwd, 'stderr');
@@ -513,6 +544,7 @@ function runProgram(js, args, env = {}) {
     stdout: fs.readFileSync(stdout, 'utf8'),
     stderr: fs.readFileSync(stderr, 'utf8').slice(-2000),
     xml: fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : null,
+    times: fs.existsSync(times) ? fs.readFileSync(times, 'utf8') : null,
   };
 }
 
@@ -575,6 +607,13 @@ test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
   const { xml } =
     expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
   assert.ok(parse(xml).counts.tests > 0);
+});
+
+test('a case\'s time is written beside the report, one line per case', runner, () => {
+  const { times } = expectStatus(0, ['test', '^Passes$']);
+  assert.match(times, /^Passes\tquick\t\d+\.\d{4}\nPasses\tslow\t\d+\.\d{4}\n$/);
+  const failed = expectStatus(1, ['test', '^Fails$']);
+  assert.match(failed.times, /^Fails\talways\t\d+\.\d{4}\n$/);
 });
 
 // merge_junit.js passes reports that count failures, so CI depends on this.
