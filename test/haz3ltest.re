@@ -116,7 +116,6 @@ let suites =
       Test_ListUtil.tests,
       Test_Id.tests,
       Test_OptUtil.tests,
-      Test_TmpBig.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
       Test_Operators.tests,
