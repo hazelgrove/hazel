@@ -131,8 +131,8 @@ let rec has_hole_binder = (pat: t): bool =>
   | MultiHole(_) => true
   | Parens(pat)
   | Projector(_, pat)
-  | Asc(pat, _)
-  | Ap(_, pat) => has_hole_binder(pat)
+  | Asc(pat, _) => has_hole_binder(pat)
+  | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
       has_hole_binder(TupleEntry.value(entry))

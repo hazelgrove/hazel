@@ -1098,6 +1098,51 @@ let test_projection_label_disambiguates_module_and_type =
     },
   );
 
+let test_sig_module_binder_highlights_projection_label =
+  test_case(
+    "Sig: module declaration binder highlights qualified projection uses",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "type S = { module M : { type T = Int } } in fun (x : S.M.T) -> x",
+          ),
+        );
+      let (mpat_id, mpat_info) =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoMPat({ user_term: { term: Var("M"), _ }, _ }) =>
+              Some((id, info))
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let label_id =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("M"), _ }, _ }) =>
+              Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let ids = highlight_ids(info_map, mpat_info);
+      check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
+      check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -1127,5 +1172,6 @@ let tests = (
     test_ctr_and_module_of_one_name,
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
+    test_sig_module_binder_highlights_projection_label,
   ],
 );

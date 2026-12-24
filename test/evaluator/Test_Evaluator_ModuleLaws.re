@@ -883,6 +883,8 @@ let holes_in_items = [
   "let ? = 20",
   "let (?, _) = (20, 1)",
   "module ? = { let z = 20 }",
+  "type (?) = Int",
+  "type ?(a) = Int",
 ];
 let binds_a_hole_as_a_hole_item = drawn => {
   let program = with_hole_filled(drawn, "?");
