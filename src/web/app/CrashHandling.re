@@ -41,14 +41,9 @@ module Update = {
   [@deriving (sexp, yojson)]
   type t = Logged.Update.t;
 
-  let keep_environment =
-      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state => {
-    let page =
-      Page.Model.keep_environment(
-        ~live_rows?,
-        ~from=from.current.current,
-        state.current.current,
-      );
+  let map_page =
+      (f: Page.Model.t => Page.Model.t, state: Model.state): Model.state => {
+    let page = f(state.current.current);
     phys_equal(page, state.current.current)
       ? state
       : {
@@ -59,6 +54,28 @@ module Update = {
         },
       };
   };
+
+  let keep_environment =
+      (~live_rows=?, ~from: Model.state, state: Model.state): Model.state =>
+    map_page(
+      Page.Model.keep_environment(~live_rows?, ~from=from.current.current),
+      state,
+    );
+
+  /* The crash screen hears no key releases, and drops the SetMetaDown that a
+     window blur sends, so nothing counts as held on leaving it. */
+  let release_modifier: Model.state => Model.state =
+    map_page(page =>
+      page.globals.meta_down
+        ? {
+          ...page,
+          globals: {
+            ...page.globals,
+            meta_down: false,
+          },
+        }
+        : page
+    );
 
   let update =
       (
@@ -73,7 +90,7 @@ module Update = {
     | Globals(ClearException) =>
       clear_last_exception();
       clear_current_exception();
-      model |> Updated.return_quiet;
+      Model.{ model: release_modifier(model.model) } |> Updated.return_quiet;
     | Globals(RethrowException) =>
       switch (last_exception^) {
       | None => model |> Updated.return_quiet
@@ -89,7 +106,8 @@ module Update = {
            one that drew. */
         Model.{
           model:
-            keep_environment(~live_rows=false, ~from=model.model, good_model),
+            keep_environment(~live_rows=false, ~from=model.model, good_model)
+            |> release_modifier,
         }
         |> Updated.return_quiet;
       | None =>

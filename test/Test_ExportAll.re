@@ -272,6 +272,7 @@ let with_live_environment = (page: Page.Model.t): Page.Model.t =>
 
 let check_live_environment =
     (
+      ~expect_meta_down=true,
       ~label: string,
       ~expect_rows: option(Globals.VisibleRows.t),
       g: Globals.t,
@@ -282,7 +283,7 @@ let check_live_environment =
     true,
     FontMetrics.equal(g.font_metrics, measured_metrics),
   );
-  check(bool, label ++ ": held modifier survives", true, g.meta_down);
+  check(bool, label ++ ": held modifier", expect_meta_down, g.meta_down);
   check(
     string,
     label ++ ": settings filter survives",
@@ -452,8 +453,9 @@ let restore_last_known_good_keeps_environment = () => {
   };
 
   /* Snapshot captured before font measurement (default 10x10 metrics) on the
-     same editor: recovery keeps the live metrics, modifier and filter, but
-     the snapshot's own rows, since the live ones may be what crashed. */
+     same editor: recovery keeps the live metrics and filter, but the
+     snapshot's own rows, since the live ones may be what crashed, and no held
+     modifier, since its release may have gone unheard. */
   let drawn_rows: Globals.VisibleRows.t = {
     first: 0,
     last: 40,
@@ -465,6 +467,7 @@ let restore_last_known_good_keeps_environment = () => {
   let current = Page.Store.load() |> with_live_environment;
   let restored_same = restore(~good=good_same, ~current);
   check_live_environment(
+    ~expect_meta_down=false,
     ~label="RestoreLastKnownGood (same editor)",
     ~expect_rows=Some(drawn_rows),
     restored_same.globals,
@@ -475,6 +478,7 @@ let restore_last_known_good_keeps_environment = () => {
     Page.Store.load() |> page_update(Editors(SwitchMode(Scratch)));
   let restored_other = restore(~good=good_other, ~current);
   check_live_environment(
+    ~expect_meta_down=false,
     ~label="RestoreLastKnownGood (different editor)",
     ~expect_rows=None,
     restored_other.globals,
@@ -548,6 +552,51 @@ let calculate_crash_keeps_environment = () => {
   );
 };
 
+/* The crash screen hears no key releases, and drops the SetMetaDown that a
+   window blur sends. */
+let dismissing_crash_screen_releases_modifier = () => {
+  HazelDB.kv_clear();
+  let update = (action, model) =>
+    CrashHandling.Update.update(
+      ~import_log=_ => (),
+      ~get_log_and=_ => (),
+      ~schedule_action=_ => (),
+      action,
+      model,
+    ).
+      model;
+  let held: CrashHandling.Model.t = {
+    model: {
+      current: {
+        current: Page.Store.load() |> with_live_environment,
+        undo_stack: [],
+        redo_stack: [],
+      },
+      future_log: [],
+      past_log: [],
+      replay_messages: [],
+      replay_toggle: false,
+    },
+  };
+  CrashHandling.current_exception := Some(CrashHandling.Update("boom"));
+  let dismissed =
+    held
+    |> update(Globals(SetMetaDown(false)))
+    |> update(Globals(ClearException));
+  check(
+    bool,
+    "exception cleared",
+    true,
+    Option.is_none(CrashHandling.current_exception^),
+  );
+  check(
+    bool,
+    "no modifier held",
+    false,
+    dismissed.model.current.current.globals.meta_down,
+  );
+};
+
 let tests = (
   "ExportAll",
   [
@@ -605,6 +654,11 @@ let tests = (
       "a crash in calculate keeps the live page environment",
       `Quick,
       calculate_crash_keeps_environment,
+    ),
+    test_case(
+      "dismissing the crash screen releases a held modifier",
+      `Quick,
+      dismissing_crash_screen_releases_modifier,
     ),
   ],
 );
