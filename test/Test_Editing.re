@@ -5167,6 +5167,21 @@ let char_selection_tests = [
       );
     },
   ),
+  test_case(
+    "Paste from a clipboard without text",
+    `Quick,
+    () => {
+      let paste = text => {
+        Parser.segment_cache := None;
+        let z = mk_zipper("f(§1¦) + 2");
+        Web.CodeEditable.paste_of_clipboard(z, text)
+        |> Option.map(~f=action => printer(perform(z, [action])));
+      };
+      let check = check(option(testable(Fmt.string, String.equal)));
+      check("no text: no action", None, paste(""));
+      check("text", Some("f(3¦) + 2"), paste("3"));
+    },
+  ),
   /* P. Cut and paste with char-level selections */
   test_case(
     "Cut and paste partial keyword (via Cut)",

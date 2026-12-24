@@ -51,6 +51,10 @@ let incr_eval_overlay_for:
     'a => Virtual_dom.Vdom.Node.t
   ) =>
   list(Virtual_dom.Vdom.Node.t);
+/* The paste of the text read from the clipboard; none if it holds no text, so
+ * that the selection stays. */
+let paste_of_clipboard:
+  (Haz3lcore.Zipper.t, string) => option(Haz3lcore.Action.t);
 module View: {
   type event =
     | MakeActive;
