@@ -94,58 +94,6 @@ let gives_up_on_each_test = (name: string, texts: list(string)) =>
     )
   );
 
-/* A known disagreement between the parsers: goes red once they agree. */
-let parsers_disagree_test = (name: string, actual: string) =>
-  test_case(name, `Quick, () =>
-    check(
-      bool,
-      "the parsers agree",
-      false,
-      same_term(
-        make_term_parse(actual),
-        Grammar.map_exp_annotation(
-          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-          Conversion.Exp.of_menhir_ast(Interface.parse_program(actual)),
-        ),
-      ),
-    )
-  );
-
-/* A known disagreement, with what each parser reads the text as (written
-   with the parens that make both agree). Goes red once either reading
-   changes. */
-let parsers_read_test =
-    (name: string, ~text: string, ~editor: string, ~menhir: string) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let menhir_parse = (s: string): Exp.t =>
-        Grammar.map_exp_annotation(
-          _: IdTagged.IdTag.t => IdTagged.IdTag.temp(),
-          Conversion.Exp.of_menhir_ast(Interface.parse_program(s)),
-        );
-      check(
-        bool,
-        "the editor reads it as " ++ editor,
-        true,
-        same_term(make_term_parse(text), make_term_parse(editor)),
-      );
-      check(
-        bool,
-        "Menhir reads it as " ++ menhir,
-        true,
-        same_term(menhir_parse(text), menhir_parse(menhir)),
-      );
-      check(
-        bool,
-        "the two readings are the same term",
-        false,
-        same_term(make_term_parse(text), menhir_parse(text)),
-      );
-    },
-  );
-
 let full_parser_test = (name: string, exp: Exp.t, actual: string) =>
   test_case(
     name,
@@ -1152,25 +1100,20 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ["a.b()", "a.b.c()", "1 + a.b().c", "a.b () :: d"],
         ),
         /* The editor splits the member in two, `x` and a hole with `A`. */
-        parsers_disagree_test(
+        menhir_gives_up_test(
           "an ascribed expression as a module's member",
           "{ let y = 1; x : A }",
         ),
         /* In a case rule the editor makes a hole of two pieces of the token and
-           its argument, though elsewhere it reads an application, as Menhir
-           does everywhere. #2888 settles these: with it the editor reads an
-           application here too, and they belong with the texts that agree. */
-        parsers_disagree_test(
-          "an invalid token applied to an argument in a case rule",
-          "case 1 | y => ^o^(1) end",
-        ),
-        parsers_disagree_test(
-          "an invalid token applied to `()` in a case rule",
-          "case 1 | y => ^o^() end",
-        ),
-        parsers_disagree_test(
-          "an invalid token applied after an operator in a case rule",
-          "case 1 | y => 2 + ^o^(1) end",
+           its argument, though elsewhere it reads an application. #2888 has it
+           read one here too. */
+        gives_up_on_each_test(
+          "an invalid token applied",
+          [
+            "case 1 | y => ^o^(1) end",
+            "case 1 | y => ^o^() end",
+            "case 1 | y => 2 + ^o^(1) end",
+          ],
         ),
         menhir_gives_up_test(
           "an argument after a fun parameter's bare ascription",
@@ -1836,7 +1779,9 @@ let ex5 = list_of_mylist(x) in
         ),
         full_parser_test(
           "Module binder named Unknown",
-          Fresh.Exp.(module_exp(Fresh.MPat.var("Unknown"), int(1), int(2))),
+          Fresh.Exp.(
+            module_exp(Fresh.MPat.var("Unknown"), int(1), int(2))
+          ),
           {|module Unknown = 1 in 2|},
         ),
         full_parser_test(
@@ -2416,10 +2361,59 @@ let found_parse = [
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         Conversion.Exp.of_menhir_ast(
-          Interface.parse_program("x.<<y ? `DivideByZero`>>"),
+          Interface.parse_program("x. <<y ? `DivideByZero`>>"),
         ),
       ),
     )
+  ),
+  /* What a field name is marked with stays: its indication, and the error on a
+     tip that names no field. */
+  test_case(
+    "A projection keeps the marks of its field",
+    `Quick,
+    () => {
+      open AST;
+      let indicated = e =>
+        Conversion.Exp.(get_indicated_ids(of_menhir_ast(e)))
+        |> snd
+        |> List.length;
+      List.iter(
+        ~f=e => check(int, show_exp(e), 1, indicated(e)),
+        [
+          Dot(Var("x"), IndicationExp(Var("y"))),
+          Dot(Var("x"), IndicationExp(EmptyHole)),
+          Dot(Var("x"), IndicationExp(Atom(Int(Bigint.one)))),
+          Dot(
+            Var("x"),
+            IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          TypAp(
+            Var("x"),
+            ProdProjection(TypVar("A"), IndicationTyp(TypVar("b"))),
+          ),
+        ],
+      );
+      let error = DynamicErrorHole(Atom(Int(Bigint.one)), "DivideByZero");
+      check(
+        testable(pp_exp, equal_exp),
+        "the error on a tip that names no field",
+        Dot(Var("x"), error),
+        Conversion.Exp.(of_core(of_menhir_ast(Dot(Var("x"), error)))),
+      );
+    },
+  ),
+  /* Shrinking `f(_, x)` gives this AST; it prints as `f(_)`, so it has to be
+     the partial application that reads back as. */
+  test_case(
+    "An argument tuple of one `_` is a partial application", `Quick, () =>
+    switch (
+      Conversion.Exp.of_menhir_ast(ApExp(Var("f"), TupleExp([Deferral]))).
+        term
+    ) {
+    | DeferredAp(_, [_]) => ()
+    /* Any other term is the failure this looks for. */
+    | _ => fail("not a partial application")
+    }
   ),
   /* Shrink/`~rev` must map every core typ provenance into a Menhir AST form. */
   test_case(

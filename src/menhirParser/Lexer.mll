@@ -25,7 +25,28 @@ let hint_token () = Int.incr open_hints; HINT
 let test_token () =
   if !open_hints > 0 then (Int.decr open_hints; HINT_TEST) else TEST
 
-let reset () = delim_stack := []; open_hints := 0
+(* The token before, and where it ended. *)
+let last_token = ref ("", 0)
+
+let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0)
+
+(* Whether the editor reads two tokens otherwise for the gap between them.
+   Without one, it goes on with a token as long as it can: `x=-1` has the
+   operator `=-`, and `test$_$` is one name. With one, brackets hold a hole:
+   `[ ]` is a list of one. *)
+let gap_matters ~gap last next =
+  if gap then
+    match last, next with
+    | "[", "]" | "{", "}" -> true
+    | _ -> false
+  else
+    match last, next with
+    | "", _ | _, "" | "[", "]" | "{", "}" -> false
+    | _ ->
+      let first =
+        if Char.to_int next.[0] < 128 then String.prefix next 1
+        else fst (Language.Token.split_nth next 1) in
+      Language.Token.is_potential_token (last ^ first)
 
 (* Keywords matched after lexing an identifier rather than as rules of their
    own: one more literal rule per keyword overflows ocamllex's transition
@@ -135,10 +156,10 @@ let comment = '#' [^ '#']* '#'
 let invalid_face =
   "^o^" | "^_^" | "^w^" | "o^o" | "?_?" | "$_$"
 
-rule token = 
+rule raw_token = 
     parse 
     | invalid_face as s { INVALID s }
-    | whitespace {token lexbuf }
+    | whitespace { raw_token lexbuf }
     | comment as text {
         (* The lexer consumes the whole block at once. Keep diagnostics for
            the following token on the correct line (including CRLF input). *)
@@ -158,9 +179,9 @@ rule token =
             pos_lnum = pos.pos_lnum + count;
             pos_bol = pos.pos_cnum - n + bol }
         end;
-        token lexbuf
+        raw_token lexbuf
       }
-    | newline { advance_line lexbuf; token lexbuf}
+    | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
     | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
@@ -201,6 +222,7 @@ rule token =
     | "/" { DIVIDE }
     | "**" {POWER}
     | "<" { LESS_THAN}
+    | "<<" { ERROR_HOLE }
     | "<=" { LESS_THAN_EQUAL }
     | ">" { GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }
@@ -271,3 +293,16 @@ rule token =
     | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
+
+{
+(* The parser's token, or a failure where a gap, or its lack, makes the editor
+   read other tokens than these. *)
+let token lexbuf =
+  let token = raw_token lexbuf in
+  let text = lexeme lexbuf in
+  let last, last_end = !last_token in
+  if gap_matters ~gap:(lexeme_start lexbuf > last_end) last text then
+    raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
+  last_token := (text, lexeme_end lexbuf);
+  token
+}
