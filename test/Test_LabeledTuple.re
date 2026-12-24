@@ -62,8 +62,10 @@ let tuples = (n: int): list(list(string)) => {
 };
 let written = String.concat(~sep=", ");
 
-let line_up_all = (places: list(string), entries: list(string)) =>
+let line_up_all =
+    (~shared_holes=?, places: list(string), entries: list(string)) =>
   TupleEntry.line_up_all(
+    ~shared_holes?,
     List.map(places, ~f=place),
     List.map(entries, ~f=entry),
   );
@@ -283,8 +285,9 @@ let random_arrange_once_is_enough = {
 };
 
 /* Filling the label holes changes no answer but "not known yet", and that one
-   is given only where some fill fits. */
-let fills_keep_the_answer = () => {
+   is given only where some fill fits. With `shared_holes`, two holes at one
+   place are filled alike. */
+let fills_keep_the_answer = (~shared_holes, ()) => {
   let rec fills = (used, labels) =>
     switch (labels) {
     | [] => [[]]
@@ -301,7 +304,18 @@ let fills_keep_the_answer = () => {
   let fills = labels =>
     fills(labels |> List.filter(~f=l => !String.equal(l, "_")), labels);
   let check = (places, entries) => {
-    let filled = List.cartesian_product(fills(places), fills(entries));
+    let filled =
+      List.cartesian_product(fills(places), fills(entries))
+      |> List.filter(~f=((places', entries')) =>
+           !shared_holes
+           || List.for_all2_exn(
+                List.zip_exn(places, entries),
+                List.zip_exn(places', entries'),
+                ~f=((l1, l2), (l1', l2')) =>
+                !(String.equal(l1, "?") && String.equal(l2, "?"))
+                || String.equal(l1', l2')
+              )
+         );
     let fails = (places', entries') =>
       failf(
         "(%s) at (%s) lines up otherwise as (%s) at (%s)",
@@ -316,7 +330,7 @@ let fills_keep_the_answer = () => {
       | Misfit => false
       | MayFit(_) => failf("a hole is left")
       };
-    switch (line_up_all(places, entries)) {
+    switch (line_up_all(~shared_holes, places, entries)) {
     | Fit(_) =>
       List.find(filled, ~f=fill => !all_known(fill))
       |> Option.iter(~f=((ps, es)) => fails(ps, es))
@@ -472,7 +486,12 @@ let tests = (
     test_case(
       "Whether entries fit does not change as their label holes are filled",
       `Quick,
-      fills_keep_the_answer,
+      fills_keep_the_answer(~shared_holes=false),
+    ),
+    test_case(
+      "Nor where two holes at one place are one hole",
+      `Quick,
+      fills_keep_the_answer(~shared_holes=true),
     ),
     test_case(
       "extension: repeated label in e2, last binding wins",
