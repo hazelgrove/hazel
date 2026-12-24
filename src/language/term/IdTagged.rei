@@ -50,6 +50,8 @@ module IdTag: {
     masks: list((list(int), list((int, int)))),
   };
   let annotation_entry_of: t => annotation_entry;
+  /* The same type, written the same and called the same, whatever its ids. */
+  let equal_with_names: (Grammar.typ_t(t), Grammar.typ_t(t)) => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
