@@ -121,6 +121,74 @@ let note_tests = [
     "let x = 1 in let y = x in let n = A.start in",
     [("y", None), ("n", None)],
   ),
+  notes_test(
+    "Duplicate pattern variable does not carry earlier binding's stands_for",
+    "let (x, x) = (A, { type T = String; let x : T = \"hi\" }) in",
+    [("x", None)],
+  ),
+  test_case(
+    "Duplicate pattern variable does not make leave_scope unsound",
+    `Quick,
+    () => {
+      let source = {|
+        module A = { type T = Int; let x : T = 1 } in
+        let y = (
+          let (x, x) = (A, { type T = String; let x : T = "hi" }) in
+          let v : x.T = "hi" in
+          v
+        ) in
+        y + 1
+      |};
+      let map = statics(parse_exp(source));
+      let y_info =
+        info_where(
+          map,
+          fun
+          | Var("y") => true
+          | _ => false,
+        );
+      check(
+        bool,
+        "y has type String, not A.T",
+        true,
+        Typ.equal(y_info.syn_ty, Atom(String) |> Typ.temp),
+      );
+      check(
+        bool,
+        "y + 1 is marked inconsistent",
+        true,
+        !List.is_empty(y_info.marks),
+      );
+    },
+  ),
+  test_case(
+    "Signature-annotated module item is a module of its own",
+    `Quick,
+    () => {
+      let source = {|
+        module A = { type T = Int; let x : T = 1 } in
+        module M : { module B : { type T = String; let x : T }; let y : Int } = {
+          module B = A;
+          let y = (let w = (module C = B in let v : C.T = "hi" in v) in w + 1)
+        } in
+        M.y
+      |};
+      let map = statics(parse_exp(source));
+      let w_info =
+        info_where(
+          map,
+          fun
+          | Var("w") => true
+          | _ => false,
+        );
+      check(
+        bool,
+        "w + 1 is marked inconsistent rather than adopting A.T",
+        true,
+        !List.is_empty(w_info.marks),
+      );
+    },
+  ),
 ];
 
 let canonical_tests = [

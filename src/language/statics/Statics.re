@@ -568,14 +568,14 @@ and uexp_to_info_map =
   };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
-     pattern leaves open taken from [ana_pat]: the signature's expectation
-     on the binding when it is a module item. [ctx_scope] binds the pattern
+     pattern leaves open taken from [expectation], the signature's on the
+     binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        ~ana_pat: option(Typ.t)=None,
+        ~expectation: option(ModuleHelpers.pat_expectation)=None,
         p: Pat.t,
         def: Exp.t,
         m,
@@ -583,6 +583,11 @@ and uexp_to_info_map =
       : (let_binding, Map.t) => {
     let go = go(~ancestors);
     let written_def = def;
+    let (ana_pat, declared) =
+      switch (expectation) {
+      | Some({ ty, names }) => (Some(ty), names)
+      | None => (None, [])
+      };
     let binder_info = binder_info(~ctx, ~ancestors);
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
@@ -873,7 +878,14 @@ and uexp_to_info_map =
         def_elab,
         ty_p,
         ctx_scope:
-          ModuleNames.note(m, ~ctx, ~scope=p_scope.ctx, p, written_def),
+          ModuleNames.note(
+            m,
+            ~ctx,
+            ~scope=p_scope.ctx,
+            ~declared,
+            p,
+            written_def,
+          ),
         is_rec,
       },
       m,
@@ -3442,17 +3454,12 @@ and uexp_to_info_map =
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
-        let ana_pat =
-          Option.map(
-            ~f=(e: ModuleHelpers.pat_expectation) => e.ty,
-            expectation,
-          );
         let checked =
           Option.value_map(
             expectation, ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
             List.map(~f=Mod.label(item), e.names)
           );
-        let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
+        let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
         let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)

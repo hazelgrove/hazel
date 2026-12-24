@@ -85,11 +85,13 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): Typ.t => {
   };
 };
 
-/* The path each variable of [pat] is bound to, in the order they are bound. */
+/* The path each variable of [pat] is bound to, in the order they are bound. By
+   its place, as a pattern can have two of one name. */
 let rec paths_of_vars =
-        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((string, Typ.t)) =>
+        (ctx: Ctx.t, pat: Pat.t, named: Typ.t): list((TyVar.t, Typ.t)) =>
   switch (pat.term, Typ.term_of(named)) {
-  | (Var(x), _) => is_path(named) ? [(x, named)] : []
+  | (Var(x), _) =>
+    is_path(named) ? [(TyVar.at(x, Binder(Pat.rep_id(pat))), named)] : []
   | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(ctx, pat, named)
   | (Tuple(pats), Prod(_)) =>
     let expected_labels =
@@ -141,8 +143,17 @@ let rec depth = (path: Typ.t): int =>
   };
 
 let note =
-    (m: StaticsBase.Map.t, ~ctx: Ctx.t, ~scope: Ctx.t, pat: Pat.t, def: Exp.t)
+    (
+      m: StaticsBase.Map.t,
+      ~ctx: Ctx.t,
+      ~scope: Ctx.t,
+      ~declared: list(Var.t)=[],
+      pat: Pat.t,
+      def: Exp.t,
+    )
     : Ctx.t => {
+  let is_declared = ((x, _)) =>
+    List.mem(declared, TyVar.written(x), ~equal=String.equal);
   let is_bound = path =>
     Typ.long_path_root(path)
     |> Option.exists(~f=root =>
@@ -152,6 +163,7 @@ let note =
      bound in: they are named by it. */
   let paths =
     paths_of_vars(ctx, pat, named_by(m, def))
+    |> List.filter(~f=Fn.non(is_declared))
     |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
          Int.compare(depth(path1), depth(path2))
        );
@@ -159,7 +171,7 @@ let note =
      to it here, which is that of a module of its own. */
   let (_, notes) =
     List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
-      switch (Ctx.lookup_var(scope, x)) {
+      switch (Ctx.lookup_var_named(scope, x)) {
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);
