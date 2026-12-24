@@ -24,6 +24,7 @@ module Print = {
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     term
+    |> Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty))
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
