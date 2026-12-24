@@ -384,7 +384,8 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 
 /* Whether [m] is the meet of [l] and [r]: each where the other is unknown, and
    both everywhere else, as far down as [limit] triples of small types go.
-   Without [held], an entry `(?)` is as `?`, which may take a label. */
+   Without [held], an entry `(?)` or `_ = ?` is as `?`, which may take a
+   label. */
 let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
 let is_meet =
     (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
@@ -423,23 +424,25 @@ let is_meet =
     };
   /* What is known of a label: that there may be any, that it is not known yet,
      that there is none, or its name. */
-  let label = (entry: TupleEntry.t(Typ.t)) =>
-    switch (TupleEntry.type_claim(entry)) {
-    | Open => `Any
-    | Closed =>
+  let label = (entry: TupleEntry.t(Typ.t)) => {
+    let none =
       switch (expose(TupleEntry.value(entry))) {
       | Unknown(_) when !held => `Any
       | _ => `None
-      }
+      };
+    switch (TupleEntry.type_claim(entry)) {
+    | Open => `Any
+    | Closed => none
     | Written(_, l) =>
       switch (l.term) {
       | Label(name) => `Name(name)
-      | ExplicitNonlabel => `None
+      | ExplicitNonlabel => none
       | EmptyHole
       | Invalid(_)
       | MultiHole(_) => `Unknown
       }
     };
+  };
   /* Entries meet in place, and an entry of the meet has the label that is known
      of either. */
   let tuples = (ls, rs, ms) =>

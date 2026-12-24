@@ -42,10 +42,11 @@ let head = (ty: Typ.t): Typ.term =>
 /* Whether [a] says all that [b] does, and whether they say the same. Where
    statics says so it is so; where it does not see it, the check of
    Test_Statics_TypeEquality can, which looks at the types as far as they go.
-   `(?)` is `?` here. An entry of a tuple's type that is `(?)` takes no label,
-   which statics knows of `(e : A, 1)` where `A` is an alias of `?`. The
-   elaboration does not: a cast to `(?)` gives a value nothing
-   (TupleEntry.close_type_if). */
+   `(?)` and `_ = ?` are `?` here. An entry of a tuple's type that is one of
+   them takes no label, which statics knows of `(e : A, 1)` where `A` is an alias
+   of `?`, and of `(e, 1)` at `(_ = ?, Int)`. The elaboration does not: a cast to
+   `(?)` gives a value nothing (TupleEntry.close_type_if), and a tuple gets no
+   `_` that the program does not write. */
 let at_least = (a: Typ.t, b: Typ.t): bool =>
   Typ.is_more_precise(Ctx.empty, a, b)
   || is_meet(~held=false, Ctx.empty, a, b, a);
@@ -238,8 +239,11 @@ let rec type_of =
           |> List.filter_map(~f=((arg, ty)) =>
                is_left(arg) ? Some(ty) : None
              );
+        /* Nor is it known what one takes that has a hole for a label. */
+        let waits = List.exists(args, ~f=TupleEntry.label_unknown);
         let ty_in =
           switch (left) {
+          | _ when waits => unknown
           | [ty] => TupleEntry.value(ty)
           | tys => Prod(tys) |> temp
           };
@@ -1181,10 +1185,51 @@ let label_from_the_type =
     )
   );
 
+let explicit_nonlabel =
+  Alcotest.(
+    test_case("an entry that only its type gives a `_`", `Quick, () =>
+      List.iter(
+        [
+          "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
+          "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
+          "let t : (Int, _=?) = (1, (true : ?)) in t",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
+/* A partial application takes `?` while the program does not say yet what label
+   its function's argument has. */
+let label_not_known_yet =
+  Alcotest.(
+    test_case("a partial application at a label not known yet", `Quick, () =>
+      List.iter(
+        [
+          "type T(a) = + C((?=a, Bool)) in let c : T(Int) = C(1, true) in C(_, true)",
+          "type T = + C((?=Int, Bool)) in C(_, true)",
+          "let f : (?=Int, Bool) -> Int = ? in f(_, true)",
+          "let f : (?=Int, Bool) -> Int = ? in f(1, _)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
     label_from_the_type,
+    label_not_known_yet,
+    explicit_nonlabel,
     slides,
     elaborations(
       ~speed_level=`Quick,
