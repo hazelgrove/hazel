@@ -31,6 +31,10 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: list(Id.t),
+    /* What a render marks pending while awaiting the worker's ack:
+     * pending_eval_ids less the last plan's reuse. Made in calculate once
+     * per request, so a render only reads it. */
+    awaiting_pending_ids: list(Id.t),
     display,
     theorems: Theorems.Model.t,
   };
@@ -52,6 +56,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
+    awaiting_pending_ids: [],
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
@@ -79,6 +84,7 @@ module Model = {
         streaming_outbox: Calc.Pending,
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
+        awaiting_pending_ids: [],
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -123,10 +129,7 @@ module Model = {
   let pending_eval_ids = (model: t): list(Id.t) =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(AwaitingWorkerAck) =>
-      EvalWorklist.remove_streamed_ids(
-        IncrEval.outbox_of_completed(model.predicted_reuse),
-        model.pending_eval_ids,
-      )
+      model.awaiting_pending_ids
     | ProgramResult.ResultPending(Evaluating) => model.pending_eval_ids
     | ProgramResult.ResultOk(_)
     | ProgramResult.ResultFail(_) => []
@@ -251,6 +254,8 @@ module Update = {
         streaming_state: Calc.Pending,
         pending_eval_ids:
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
+        awaiting_pending_ids:
+          EvalWorklist.remove_streamed_ids(stream, model.awaiting_pending_ids),
       }
       |> Updated.return_quiet;
     };
@@ -273,6 +278,7 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          awaiting_pending_ids,
           display,
           theorems,
         }: Model.t,
@@ -396,6 +402,19 @@ module Update = {
       /* No new request or result since the last calculate, so the stored
        * plan (set otherwise only by UpdateStreamingEval) is current. */
       | (OldValue(_), _) => predicted_reuse
+      };
+
+    let awaiting_pending_ids =
+      switch (result) {
+      | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
+        EvalWorklist.remove_streamed_ids(
+          IncrEval.outbox_of_completed(predicted_reuse),
+          pending_eval_ids,
+        )
+      | NewValue(ProgramResult.ResultPending(Evaluating))
+      | NewValue(ProgramResult.ResultOk(_))
+      | NewValue(ProgramResult.ResultFail(_)) => []
+      | OldValue(_) => awaiting_pending_ids
       };
 
     let streaming_state =
@@ -534,6 +553,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        awaiting_pending_ids,
         display,
         theorems,
       }: Model.t
