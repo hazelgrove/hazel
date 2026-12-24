@@ -76,13 +76,10 @@ let evaluation_tests = [
     if_(bin_op(Int(LessThan), div_hole, int(0)), int(1), int(2)),
   ),
   evaluates_to("let f = fun x -> x in f(7 / 0)", div_hole),
-  /* through a deferred application: the hole wraps the completed call, under
-     the ascription that a partial application puts on its result */
-  evaluates_to("int_mod(7, _)(0)", asc(int_mod_hole, Typ.int())),
-  evaluates_to(
-    "let f = int_mod(_, 0) in f(7)",
-    asc(int_mod_hole, Typ.int()),
-  ),
+  /* through a deferred application: the hole wraps the completed call. Only a
+     partial application that takes labels has a cast. */
+  evaluates_to("int_mod(7, _)(0)", int_mod_hole),
+  evaluates_to("let f = int_mod(_, 0) in f(7)", int_mod_hole),
 ];
 
 /* A final hole is indeterminate: not a value, but nothing left to step. */

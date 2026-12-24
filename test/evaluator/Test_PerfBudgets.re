@@ -384,7 +384,7 @@ let key_nodes_test = () => {
             |> calculate(~is_edited=true)
             |> move
             |> calculate(~is_edited=false);
-          let measure = (what, f) => {
+          let measure = (~budget=0, what, f) => {
             let before = IdTagged.built^;
             let after: Web.CellEditor.Model.t = f(cell);
             let name =
@@ -397,7 +397,7 @@ let key_nodes_test = () => {
             within_budget(
               "nodes: " ++ name,
               ~what=Nodes,
-              ~budget=0,
+              ~budget,
               IdTagged.built^ - before,
             );
             /* statics builds its casts uncounted, so ask for this too */
@@ -424,7 +424,11 @@ let key_nodes_test = () => {
           measure("caret move", cell =>
             calculate(~is_edited=false, move(cell))
           );
-          measure("deferred key", cell =>
+          /* The result's own editor is calculated at every edit. Under
+             probe_all that looks for the terms of the value that can be probed
+             (CachedStatics.all_probeable_ids), a walk that builds it anew: here
+             one number, however long the program is. */
+          measure(~budget=probe_all ? 1 : 0, "deferred key", cell =>
             calculate(
               ~is_edited=true,
               ~statics_mode=Defer,
