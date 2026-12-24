@@ -99,6 +99,10 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  /* What a sum type means: a map from constructors, whose entries have no
+     order, and of several for one constructor only the first counts. Without
+     this, all the entries as they are written. */
+  sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool, // an entry `_ = e` ≈ the entry `e`
   closures_by_id: bool, /* Currently "false" option is not implemented.
@@ -142,6 +146,7 @@ let is_context_free =
         ignore_dynamic_errors: _,
         ignore_function_types: _,
         ignore_constructor_types: _,
+        sums_as_maps: _,
         ignore_function_names: _,
         ignore_explicit_unlabelling: _,
         closures_by_id: _,
@@ -172,6 +177,7 @@ let equality_keeping =
         ignore_dynamic_errors,
         ignore_function_types,
         ignore_constructor_types,
+        sums_as_maps,
         ignore_function_names,
         ignore_explicit_unlabelling,
         closures_by_id,
@@ -793,7 +799,9 @@ let equality_keeping =
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
       /* Does not normalize the types. */
-      ConstructorMap.equal(typ', variants1, variants2)
+      sums_as_maps
+        ? ConstructorMap.equal(typ', variants1, variants2)
+        : ConstructorMap.equal_ordered(typ', variants1, variants2)
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
@@ -1088,6 +1096,7 @@ let syntactic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  sums_as_maps: false,
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   closures_by_id: true,
@@ -1111,6 +1120,7 @@ let semantic_settings = {
   ignore_ascriptions: false,
   ignore_function_types: false,
   ignore_constructor_types: false,
+  sums_as_maps: true,
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality

@@ -2532,6 +2532,33 @@ let test_provenance_tells_patterns_apart = () => {
     "A(x)",
     "B(x)",
     "(a=x, _)",
+/* A sum type is shown with its entries in the order in which they are written,
+ * and with those that repeat a constructor. */
+let test_sum_annotation_edit = () => {
+  let exp = parse_exp("let x : A + B = ? in x");
+  let reversed =
+    TermBase.Exp.map_term(
+      ~f_typ=
+        (continue, t: Typ.t) =>
+          switch (t.term) {
+          | Sum(entries) => {
+              ...t,
+              term: Sum(List.rev(entries)),
+            }
+          /* There is only the one sum. */
+          | _ => continue(t)
+          },
+      exp,
+    );
+  check_edit(~expected="? : (B + A)", exp, reversed);
+  let exp = parse_exp("let x : A + A(Int) = ? in x");
+  check_edit(
+    ~expected="? : (A + A(String))",
+    exp,
+    replace_annotation(~from="Int", ~to_="String", exp),
+  );
+};
+
     "(b=x, _)",
     "x : Int",
     "x : String",
@@ -3560,6 +3587,11 @@ let tests = (
       "append keeps the order of samples, whichever state is larger",
       `Quick,
       test_append_keeps_the_order_of_samples,
+    ),
+    test_case(
+      "Editing the entries of a sum type re-evaluates what shows it",
+      `Quick,
+      test_sum_annotation_edit,
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,

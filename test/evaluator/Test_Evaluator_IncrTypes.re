@@ -1035,7 +1035,7 @@ let gen_edit = (st): edit => {
 };
 
 /* Results compared as they are shown: `_=1` is not `1`, nor is a label hole a
-   malformed label. */
+   malformed label, nor `A + B` the type `B + A`. */
 let testable_as_shown =
   Alcotest.testable(
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
@@ -1043,6 +1043,7 @@ let testable_as_shown =
       equality({
         ...semantic_settings,
         ignore_explicit_unlabelling: false,
+        sums_as_maps: false,
         ignore_unknown_provenance: false,
       })
     ).

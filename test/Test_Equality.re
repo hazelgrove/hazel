@@ -958,6 +958,34 @@ let tests = (
       },
     ),
     test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
       "A malformed type pattern compares its pieces, not only their count",
       `Quick,
       () => {
