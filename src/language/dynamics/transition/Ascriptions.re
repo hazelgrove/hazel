@@ -478,11 +478,13 @@ let overrides = {
 let lifts_after_all = {
   let rec may_be_one_label = (body: Typ.t): bool =>
     switch (Typ.term_of(body)) {
-    | Prod(entries) => List.length(entries) == 1
+    | Prod([entry]) => Option.is_some(Typ.match_tup_label(entry))
+    | Prod([] | [_, _, ..._]) => false
     | Rec(_, body)
     | TypAbs(_, body)
     | Parens(body)
     | Projector(_, body) => may_be_one_label(body)
+    | TypParamAp(fn, _) => may_be_one_label(fn)
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
@@ -492,10 +494,9 @@ let lifts_after_all = {
     | Poly(_)
     | ProofOf(_)
     | Sig(_) => false
-    /* Not plain: what a name or an application stands for */
+    /* Not plain: what a name or an unreduced form stands for */
     | Unknown(_)
     | Var(_)
-    | TypParamAp(_)
     | TypTuple(_)
     | Deferral
     | ProdProjection(_)

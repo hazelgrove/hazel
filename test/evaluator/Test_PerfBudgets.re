@@ -345,6 +345,12 @@ case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
       ("", "Int", "n"),
       ("", "(a=Int)", "(a=n)"),
       ("type R = (a = R -> Int) in\n", "R", "(? : R)"),
+      ("type U = (_ = U -> Int) in\n", "((a=Int), U)", "((a=n), (? : U))"),
+      (
+        "type F(a) = + Z + Succ(a, F(a)) in\ntype T = F(T) in\n",
+        "((a=Int), T)",
+        "((a=n), Z)",
+      ),
     ],
     ~f=((decls, field, value)) => {
       let of_rounds = n =>
