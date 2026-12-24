@@ -1316,39 +1316,60 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* The type names in `elab` that nothing in it binds, in every type an
+     expression holds: written on it, stored on a function, or carried by a
+     constructor, which map_term passes over. A `proof_of` quotes the program's
+     proposition as it was written, and a hole what could not be read as a type,
+     so names within those are the program's (Typ.free_vars leaves them out). */
+  let unresolved_type_names = (elab: Exp.t): list(string) => {
+    let unresolved = ref([]);
+    let note = (~bound, ty: Typ.t) => {
+      unresolved := Typ.free_vars(~bound, ty) @ unresolved^;
+      ty;
+    };
+    let rec visit = (~bound, e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            | TypFun(tp, body, _) =>
+              let bound = Option.to_list(TPat.tyvar_of_utpat(tp)) @ bound;
+              let _ = visit(~bound, body);
+              e;
+            | Constructor(_, Some(Some(ty))) =>
+              let _ = note(~bound, ty);
+              e;
+            /* map_term finds the types in every other expression, and none
+               binds a type name in an elaboration, where TyAlias is erased */
+            | _ => continue(e)
+            },
+        ~f_pat=
+          (continue, p) =>
+            switch (p.term) {
+            | Constructor(_, Some(Some(ty))) =>
+              let _ = note(~bound, ty);
+              p;
+            /* map_term finds the types in every other pattern */
+            | _ => continue(p)
+            },
+        ~f_typ=(_, ty) => note(~bound, ty),
+        e,
+      );
+    let _ = visit(~bound=[], elab);
+    List.map(unresolved^, ~f=TyVar.written);
+  };
+
   /* Evaluation has no context to look a type alias up in, and TyAlias is
      erased, so no type in an elaboration names one. Checked again on its own,
      as each step is, the elaboration then has no error and elaborates to
-     itself. The sources call their aliases T, F and S. */
-  let aliases = ["T", "F", "S"];
+     itself. */
   let names_no_alias = (~elaborates_to_itself=true, name: string, src: string) =>
     test_case(
       "No alias in the elaboration of " ++ name,
       `Quick,
       () => {
         let elab = elaborate(parse_exp(src));
-        let named = ref([]);
-        let _ =
-          Exp.map_term(
-            ~f_typ=
-              (continue, t: Typ.t) => {
-                switch (t.term) {
-                | Var(v)
-                    when
-                      List.mem(
-                        aliases,
-                        TyVar.written(v),
-                        ~equal=String.equal,
-                      ) =>
-                  named := [TyVar.written(v), ...named^]
-                /* only a variable names an alias; continue visits the rest */
-                | _ => ()
-                };
-                continue(t);
-              },
-            elab,
-          );
-        check(list(string), "aliases named", [], named^);
+        check(list(string), "names", [], unresolved_type_names(elab));
         let (info_map, again) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
         check(
@@ -1363,7 +1384,71 @@ module RuntimeSafeElaboration = {
       },
     );
 
+  /* The same of any program. A random one hardly ever uses a name it
+     declares, so in each one the number and truth value types are written by
+     an alias, and the constructors are those of an alias's sum. */
+  let no_alias_in_any_elaboration = {
+    module T = IdTagged.FreshGrammar.Typ;
+    module TP = IdTagged.FreshGrammar.TPat;
+    let with_aliases =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            | Constructor(_) => E.constructor("Yes", None)
+            /* any other expression is kept */
+            | _ => continue(e)
+            },
+        ~f_pat=
+          (continue, p) =>
+            switch (p.term) {
+            | Constructor(_) =>
+              IdTagged.FreshGrammar.Pat.constructor("Yes", None)
+            /* any other pattern is kept */
+            | _ => continue(p)
+            },
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Atom(Int) => T.var("Number")
+            | Atom(Bool) => T.var("Choice")
+            /* any other type is kept, with those in it named */
+            | _ => continue(ty)
+            },
+      );
+    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      QCheck.Test.make(
+        ~name="No type in an elaborated term names an alias",
+        ~count=500,
+        QCheck_Util.arb_exp_full(),
+        e => {
+          let program =
+            E.ty_alias(
+              TP.var("Number"),
+              T.int(),
+              E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
+            );
+          switch (unresolved_type_names(dhexp_of_uexp(program))) {
+          | [] => true
+          | names =>
+            QCheck.Test.fail_reportf(
+              "names %s",
+              String.concat(~sep=", ", names),
+            )
+          };
+        },
+      ),
+    );
+  };
+
   let alias_tests = [
+    no_alias_in_any_elaboration,
+    names_no_alias(
+      "a constructor and a constructor pattern",
+      "type T = + A(Int) in type S = T in let x : S = A(1) in case x | A(n) => A(n) end",
+    ),
     names_no_alias(
       "an annotated function",
       "type T = Int in fun (x : T) -> x",

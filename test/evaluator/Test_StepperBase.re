@@ -314,6 +314,42 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a literal in the pattern of an induction case takes the type matched on",
+      `Quick,
+      () => {
+        let step_kind =
+          InductionCaseHelpers.mk_induction_with_cases(
+            ~scrut_str="1.5",
+            ~cases=[
+              InductionCaseHelpers.mk_case(
+                ~pattern_str="1",
+                ~inner_exp=parse_exp("true"),
+                (),
+              ),
+            ],
+          );
+        let (model, _, _) =
+          test_calculate(
+            ~exp=parse_exp("true"),
+            ~ctx=Builtins.ctx_init(None),
+            mk_test_step(~step_kind, ()),
+          );
+        switch (model.step_kind) {
+        | InductionStep({ cases: [case], _ }) =>
+          switch (
+            Calc.get_saved_exc(~print="pattern", case.elab_pattern).term
+          ) {
+          | Atom(atom) =>
+            check(string, "literal", Atom.show(Float(1.)), Atom.show(atom))
+          /* the pattern typed above is a literal */
+          | _ => Alcotest.fail("expected a literal")
+          }
+        /* the step kind above has one case */
+        | _ => Alcotest.fail("expected one case")
+        };
+      },
+    ),
     // ============================================================
     // SingleStep tests
     // ============================================================
