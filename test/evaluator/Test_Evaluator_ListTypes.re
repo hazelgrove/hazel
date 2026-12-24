@@ -223,20 +223,8 @@ let rec is_unsettled = (value: Exp.t): bool =>
   | _ => false
   };
 
-/* Read at once: typing a long program in takes most of a random case. */
-let parse = (src: string): Exp.t =>
-  Haz3lcore.(
-    switch (
-      FastParse.of_text(~root=Exp, src)
-      |> Option.bind(~f=MakeTerm.for_projection)
-    ) {
-    | Some(Exp(e)) => e
-    | _ => Test_Evaluator_Prelude.parse_exp(src)
-    }
-  );
-
 let keeps_type = (src: string): bool => {
-  let uexp = parse(src);
+  let uexp = AtOnce.exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(uexp);
   switch (Haz3lcore.ErrorPrint.all(info_map)) {
   | [_, ..._] => QCheck.assume_fail()
@@ -277,15 +265,18 @@ let keeps_type = (src: string): bool => {
 let rec casts = (e: Exp.t): list(Typ.t) =>
   switch (e.term) {
   | Asc(e, ty) => [ty, ...casts(e)]
+  /* Nothing else is a cast. */
   | _ => []
   };
-/* The rows of two casts or more in `value`, each with what it is on: a part's own row begins below it,
-   so the tail of a row is not one. */
+
+/* The rows of two casts or more in `value`, each with what it is on: a
+   part's own row begins below it, so the tail of a row is not one. */
 let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   let found = ref([]);
   let rec skip = (e: Exp.t) =>
     switch (e.term) {
     | Asc(e, _) => skip(e)
+    /* Nothing else is a cast. */
     | _ => e
     };
   let rec go = (e: Exp.t): Exp.t =>
@@ -296,7 +287,8 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
           | [_, _, ..._] as row =>
             found := [(skip(e), row), ...found^];
             go(skip(e));
-          | _ => continue(e)
+          | [_]
+          | [] => continue(e)
           },
       e,
     );
@@ -334,7 +326,8 @@ let cast_often = (rs): string => {
 
 /* Every list on the way to the value of `src` keeps the law too. */
 let keeps_law = (src: string): bool => {
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(parse(src));
+  let (info_map, elab) =
+    StandaloneProgram.statics_and_elab(AtOnce.exp(src));
   let rec go = (~fuel, e) =>
     switch (bad_lists(e)) {
     | [bad, ..._] =>
@@ -375,7 +368,7 @@ let steps_lawfully = ((v, (vs, us), ty)): bool => {
   open IdTagged.FreshGrammar;
   let value = src =>
     Test_Evaluator_Prelude.evaluate(
-      snd(StandaloneProgram.statics_and_elab(parse(src))),
+      snd(StandaloneProgram.statics_and_elab(AtOnce.exp(src))),
     );
   let ty = Test_Statics_Prelude.parse_typ(print_ty(ty));
   let keeps = (what, e) => {
@@ -447,7 +440,7 @@ let random = (~holds=keeps_type, ~speed_level, ~count, name) =>
    those are one. One on a hole holds a type at most twice, and two that agree
    where the second gives a list less. */
 let short_rows = (src: string): bool => {
-  let (_, elab) = StandaloneProgram.statics_and_elab(parse(src));
+  let (_, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
   let count = (row, ty) => List.count(row, ~f=Typ.fast_equal(ty));
   let is_value = (e: Exp.t) =>
     switch (e.term) {
@@ -656,14 +649,14 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
-    random_casts(~speed_level=`Quick, ~count=100, "random casts in a row"),
+    random_casts(~speed_level=`Quick, ~count=25, "random casts in a row"),
     random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
-    random_steps(~speed_level=`Quick, ~count=100, "random steps"),
+    random_steps(~speed_level=`Quick, ~count=25, "random steps"),
     random_steps(~speed_level=`Slow, ~count=2000, "random steps, more"),
     random(
       ~holds=keeps_law,
       ~speed_level=`Quick,
-      ~count=50,
+      ~count=15,
       "a random list, step by step",
     ),
     random(
@@ -672,7 +665,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
       ~count=300,
       "a random list, step by step, more",
     ),
-    random(~speed_level=`Quick, ~count=100, "a random list"),
+    random(~speed_level=`Quick, ~count=25, "a random list"),
     random(~speed_level=`Slow, ~count=2000, "a random list, more"),
   ],
 );

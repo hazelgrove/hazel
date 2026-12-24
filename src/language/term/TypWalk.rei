@@ -22,7 +22,7 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms.
+     TermBase's holds_other_terms, Equality.annotation_trace.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, resolve_vars (once under each binder, as it names
      binders apart from those around them), TyDiForms.normalize_unknowns.
@@ -50,8 +50,8 @@
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no
      variable), pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
-     types of a program in Statics. For a name given to something at run time
+     Abbreviate, TypToSegment and ExpToSegment, the types of a program in
+     Statics. For a name given to something at run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
