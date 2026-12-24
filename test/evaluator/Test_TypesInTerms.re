@@ -12,7 +12,7 @@ let uses = 20;
    is part of the value. */
 let parse = (ctrs): Exp.t => {
   let many = f => List.init(uses, ~f) |> String.concat;
-  Test_Evaluator_Prelude.parse_exp(
+  AtOnce.exp(
     "type T = "
     ++ (
       List.init(ctrs, ~f=i => "+ C" ++ Int.to_string(i) ++ "(Int) ")
@@ -110,7 +110,7 @@ let prints_lists = (name, with_: Exp.t => Exp.t) =>
     () => {
       let built = ctrs => {
         let value =
-          Test_Evaluator_Prelude.parse_and_evaluate(
+          AtOnce.exp(
             "type T = "
             ++ (
               List.init(ctrs, ~f=i => "+ C" ++ Int.to_string(i) ++ "(Int) ")
@@ -120,6 +120,8 @@ let prints_lists = (name, with_: Exp.t => Exp.t) =>
             ++ (List.init(uses, ~f=_ => "([] : [T]), ") |> String.concat)
             ++ "0)",
           )
+          |> Test_Evaluator_Prelude.elaborate
+          |> Test_Evaluator_Prelude.evaluate
           |> with_;
         nodes_built(() =>
           ignore(

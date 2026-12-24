@@ -260,11 +260,11 @@ let hidden : ? = xs in
           ),
         ),
       );
-    let exp = parse_exp(src);
+    let exp = AtOnce.exp(src);
     let (info_map, _) = StandaloneProgram.statics_and_elab(exp);
     check(list(string), src, [], Haz3lcore.ErrorPrint.all(info_map));
     let (result, _, _, nodes) = work_and_nodes(exp);
-    check(dhexp_typ, src, parse_exp("0"), result);
+    check(dhexp_typ, src, AtOnce.exp("0"), result);
     nodes;
   };
   List.iter(
@@ -339,7 +339,7 @@ let element_casts_test = () => {
   let steps = (~first, ~elem) => {
     let (_, _, steps) =
       work(
-        parse_exp(
+        AtOnce.exp(
           Printf.sprintf(
             {|let f = fun n : Int -> n in let u : ? = 1 in
 let xs : [(%s, Int)] = %s in 0|},
