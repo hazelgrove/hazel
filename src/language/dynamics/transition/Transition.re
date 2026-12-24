@@ -1654,6 +1654,7 @@ module Transition = (EV: EV_MODE) => {
             })
           | `Environment
           | `Substitution =>
+            let suffix = is_last ? close(env, suffix) : suffix;
             Step({
               expr:
                 is_last
@@ -1663,7 +1664,7 @@ module Transition = (EV: EV_MODE) => {
               kind: ModuleDiscardExp,
               is_value: is_last,
               at: Some(at),
-            })
+            });
           };
         switch (item.term) {
         | ModExp(d1) =>

@@ -973,9 +973,21 @@ let test_stuck_module_does_not_capture_earlier_items =
     )
   );
 
+let test_discarded_last_item_closes_trailing_type_items =
+  test_case(
+    "Discarding the last bare expression item closes trailing proof_of type items",
+    `Quick,
+    () =>
+    check_results(
+      ~expected="{ type T = proof_of 1 == 1 end }",
+      {|let x = 1 in { 0; type T = proof_of x == 1 end }|},
+    )
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_discarded_last_item_closes_trailing_type_items,
     test_stuck_module_does_not_capture_earlier_items,
     test_cast_waits_on_label_and_signature_holes_in_type_member,
     test_hole_signature_sealed_at_branch_meet,
