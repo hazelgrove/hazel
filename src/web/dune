@@ -81,7 +81,8 @@
    ppx_blob
    bonsai.ppx_bonsai))
  (preprocessor_deps
-  (glob_files_rec *.hz)))
+  (glob_files_rec *.hz)
+  (file www/style/theme-generated.css)))
 
 (executable
  (name main)
