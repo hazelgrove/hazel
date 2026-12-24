@@ -2079,9 +2079,11 @@ let rec apply_written_abs = (ty: t): t =>
 let max_shown = 200;
 let max_unfolding = 4;
 
-/* How many levels of [ty] to show, if it is to be cut. Parens are no level, so
-   that a type has the same levels with them and without. */
+/* How many levels of [ty] to show, if it is to be cut. Parens are neither a level
+   nor a part, so that a type is cut the same with them and without. */
 let shown_levels = (ty: t): option(int) => {
+  let parts = ty => List.map(parts(ty), ~f=past_parens);
+  let ty = past_parens(ty);
   let is_within = limit => {
     let written = ref(0);
     let rec go = ty => {
@@ -2108,8 +2110,8 @@ let shown_levels = (ty: t): option(int) => {
   if (is_within(max_shown) || is_within(max_unfolding * objects())) {
     None;
   } else {
+    /* Ends, as there are more than [max_shown] parts. */
     let rec levels = (n, written, level: list(t)) => {
-      let level = List.map(level, ~f=past_parens);
       let written = written + List.length(level);
       written > max_shown
         ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=parts));
