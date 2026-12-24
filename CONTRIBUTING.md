@@ -167,17 +167,25 @@ The workflows below run against `hazelgrove/hazel`; see the [Actions tab on
 GitHub](https://github.com/hazelgrove/hazel/actions).
 
 `.github/workflows/ci.yml` runs on **every branch push**, draft PR or not, and
-in the merge queue. It calls `.github/workflows/checks.yml`, which defines three
-checks that run in parallel:
+in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
+`mm/suggested/**`, `tyvars*`, `cut/**`, `small-merge-*`) start neither CI nor a
+preview, so do not open a PR from a branch of this repository with such a name:
+it would never get its required checks. `ci.yml` calls
+`.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
+run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
   are errors (under `dev` they are warnings).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), then the performance tests, which count work
-  (`make test-perf`; see [docs/performance.md](docs/performance.md)), plus the
-  Codecov upload and the coverage artifact (see the
-  [test README](test/README.md#continuous-integration)).
+  (`make test-perf`; see [docs/performance.md](docs/performance.md)).
+- **Coverage** — the quick tests again, instrumented, for the Codecov upload and
+  the coverage artifact (see the
+  [test README](test/README.md#continuous-integration)). Not required. On pushes
+  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
+  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
+  commit has a Coverage run already; not for fork PRs.
 - **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
   queue didn't already pass the commit), to spare the runner limit, or on demand
   via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so
@@ -199,16 +207,16 @@ results are in each job's summary.
 Static and Fast checks share one runner pool, picked by the **Choose runner** job
 in `ci.yml`: the self-hosted `batcat` ARM64 runners if enough of them are idle to
 run the planned checks in parallel, else the self-hosted `fplab` X64 runners on
-the same condition, else GitHub's `ubuntu-24.04-arm`. Full tests, fork PRs and
-pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
+the same condition, else GitHub's `ubuntu-24.04-arm`. Coverage, Full tests, fork
+PRs and pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
 `.github/scripts/choose-runner.test.js`, which the planner's test command above
 also runs.
 
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
-forks**, without the Codecov upload (forks get no secrets) or the coverage
-artifact.
+forks**, without coverage (forks get no secrets for the Codecov upload).
 
-`.github/workflows/deploy.yml` runs on **every branch push** and builds in
+`.github/workflows/deploy.yml` runs on **every branch push**, except to the
+working branches above, and builds in
 `release` mode, deploying to `https://build.hazel.org/<branch name>/` (see
 [docs/deployment.md](docs/deployment.md)).
 Deliberately not gated on the checks: a red suite should not stop you looking at
