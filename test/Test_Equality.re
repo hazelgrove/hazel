@@ -962,6 +962,52 @@ let tests = (
            incremental cache compares syntactically. */
       },
     ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations. A type alias is gone
+           from its elaboration; these forms keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(
+                bool,
+                b ++ " twice",
+                true,
+                Language.Exp.fast_equal_with_annotations(
+                  elaborated(b),
+                  elaborated(b),
+                ),
+              );
+              check(
+                bool,
+                b ++ " vs " ++ c,
+                false,
+                Language.Exp.fast_equal_with_annotations(
+                  elaborated(b),
+                  elaborated(c),
+                ),
+              );
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (rec A B -> Int) -> 1",
+              "fun x : (rec A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
     test_case("Two parses of one derivation quote are equal", `Quick, () =>
       List.iter(
         [
