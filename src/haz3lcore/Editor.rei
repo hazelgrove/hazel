@@ -6,6 +6,7 @@ module Model: {
     root: Language.Sort.t,
     state,
     syntax: CachedSyntax.t,
+    tydi_pending: bool,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -52,6 +53,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: AutoProbe.t,
       ~is_edited: bool,
+      ~statics_fresh: bool=?,
       CachedStatics.t,
       Language.Dynamics.Map.t,
       Model.t

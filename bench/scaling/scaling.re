@@ -277,6 +277,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       col_target: None,
     },
     syntax: syntax_cache,
+    tydi_pending: false,
   };
   let model = calculate(~is_edited=false, cached, model);
   skip_uncounted();

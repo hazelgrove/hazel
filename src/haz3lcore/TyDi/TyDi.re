@@ -115,12 +115,8 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
 /* If there is a monotile to the left of the caret, return it. We
  * currently only make suggestions in such situations */
 let token_to_left = (z: Zipper.t): option(string) =>
-  switch (
-    z.caret,
-    z.relatives.siblings |> fst |> List.rev,
-    z.relatives.siblings |> snd,
-  ) {
-  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
+  switch (z.caret, List.last(fst(z.relatives.siblings))) {
+  | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 =>
     Some(Tile.token(t, 0))
   | _ => None
   };
@@ -168,6 +164,16 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
     | Normal => None
     };
   let* tok_to_left = token_to_left(z);
+  /* Below min_prefix_len only expectation-backed witness suggestions
+   * (FromMissingShards) can pass the length gate; check them before
+   * scanning the full typing context on 1-char tokens in large programs. */
+  let* _ =
+    Util.Unicode.length(tok_to_left) >= min_prefix_len
+    || List.exists(
+         suggest_witnesses(z), ~f=({ content, _ }: TyDiSuggestion.t) =>
+         String.is_prefix(content, ~prefix=tok_to_left)
+       )
+      ? Some() : None;
   /* witness suggestions need no statics — ci is None on exactly the
      states they serve (completion consumed the prefix token) */
   let suggestions =
