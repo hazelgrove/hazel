@@ -729,11 +729,18 @@ module Update = {
              | _ => None
              }
            });
-      /* find_exn cannot fail: the candidates are every positive int. */
+      let is_free =
+        Persist.keys_are_free(
+          "scratch",
+          ~names=Model.scratchpad_names(model),
+        );
+      /* find_exn cannot fail: only finitely many numbers are used or have
+         storage in use. */
       let new_number =
         Sequence.unfold(~init=1, ~f=i => Some((i, i + 1)))
         |> Sequence.find_exn(~f=i =>
              !List.mem(used_numbers, i, ~equal=Int.equal)
+             && is_free(prefix ++ " " ++ string_of_int(i))
            );
 
       add_empty_slide(prefix ++ " " ++ string_of_int(new_number));

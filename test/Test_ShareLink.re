@@ -234,6 +234,31 @@ let renaming = [
   }),
 ];
 
+let adding = [
+  case("a new scratchpad's number is not one whose storage is used", () => {
+    let m: ScratchMode.Model.t = {
+      current: 0,
+      scratchpads: [
+        ScratchMode.Scratchpad.blank_code("Scratchpad 1:agent"),
+      ],
+    };
+    check(
+      list(string),
+      "1 would have its conversation where that program is",
+      ["Scratchpad 1:agent", "Scratchpad 2"],
+      ScratchMode.Update.update(
+        ~schedule_action=_ => (),
+        ~settings=Settings.Model.init,
+        ~is_documentation=false,
+        AddSlide,
+        m,
+      ).
+        model
+      |> ScratchMode.Model.scratchpad_names,
+    );
+  }),
+];
+
 let of_params = params =>
   ShareLink.of_params(List.Assoc.find(params, ~equal=String.equal));
 
@@ -322,6 +347,28 @@ let address = [
         String.is_substring(url, ~substring="debug"),
       );
     });
+  }),
+  case("a page load with a link opens it, whatever the mode was", () => {
+    Editors.StoreMode.save(Documentation);
+    let shared: ShareLink.t = {
+      name: "Demo",
+      text: "1",
+    };
+    at_address("http://localhost/", _ =>
+      at_address(ShareLink.url(shared), _ =>
+        switch (Editors.Store.load(~settings, ~instructor_mode=false)) {
+        | Scratch(m) =>
+          let sp = List.nth_exn(m.scratchpads, m.current);
+          check(
+            pair(string, string),
+            "the shared scratchpad is open",
+            ("Demo", "1"),
+            (sp.name, text_of(sp)),
+          );
+        | other => fail("opened " ++ Editors.Model.mode_string(other))
+        }
+      )
+    );
   }),
   case("only the link is taken out of the address", () =>
     List.iter(
@@ -674,5 +721,5 @@ let toast_tests = [
 
 let tests = (
   "ShareLink",
-  opening @ renaming @ reading @ address @ toast_tests,
+  opening @ renaming @ adding @ reading @ address @ toast_tests,
 );
