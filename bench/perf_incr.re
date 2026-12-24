@@ -254,7 +254,7 @@ let count_work = (~step_limit, ~prev=?, (elab, eval_info)) =>
     )
   ) {
   | None => raise(Unmeasured(OverLimit))
-  | Some(((_, state), steps)) => (state.incr_eval, steps)
+  | Some(((_, state), steps)) => (state, steps)
   };
 
 /* As in WorkerServer.start_evaluation, the scratch run has an empty
@@ -344,8 +344,17 @@ let same_tests = (ids, other_ids, tests: TestMap.t, other_tests: TestMap.t) => {
   );
 };
 
+/* A test that fails is judged on the program as written (original_tests):
+   the edit may well be to what a test expects, and a test the edit breaks
+   says nothing against the measurement, as long as both runs agree. */
 let check_results =
-    (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
+    (
+      ~original_tests: TestMap.t,
+      scratch_ids,
+      incr_ids,
+      (scratch, tests),
+      (incr, incr_tests),
+    ) => {
   let finished = is_value(scratch);
   if (!same_result(scratch, ~a_is_value=finished, incr)) {
     raise(Unmeasured(Mismatch("final result")));
@@ -353,7 +362,7 @@ let check_results =
   if (!same_tests(scratch_ids, incr_ids, tests, incr_tests)) {
     raise(Unmeasured(Mismatch("test results")));
   };
-  let has_status = status =>
+  let has_status = (status, tests: TestMap.t) =>
     List.exists(
       ((_, reports)) =>
         List.exists(
@@ -362,18 +371,19 @@ let check_results =
         ),
       tests,
     );
-  if (!finished || has_status(Indet)) {
+  if (!finished || has_status(Indet, tests)) {
     raise(Unmeasured(Indeterminate));
   };
-  if (has_status(Fail)) {
+  if (has_status(Fail, original_tests)) {
     raise(Unmeasured(FailedTest));
   };
 };
 
 let rep = (~step_limit, ~fresh): rep => {
   let (original, edited, incr_ids) = fresh();
-  let (prev, _) =
+  let (seed, _) =
     count_work(~step_limit, StandaloneProgram.prepare(original));
+  let prev = seed.incr_eval;
   let (_, other_edited, scratch_ids) = fresh();
   let scratch = StandaloneProgram.prepare(other_edited);
   let incr = StandaloneProgram.prepare(edited);
@@ -381,7 +391,13 @@ let rep = (~step_limit, ~fresh): rep => {
     timed_evaluation(~step_limit, ~prev=IncrEval.empty, scratch);
   let (incr_result, incr_ms, pass_ms, stream) =
     timed_evaluation(~step_limit, ~prev, incr);
-  check_results(scratch_ids, incr_ids, scratch_result, incr_result);
+  check_results(
+    ~original_tests=seed.tests,
+    scratch_ids,
+    incr_ids,
+    scratch_result,
+    incr_result,
+  );
   let (_, scratch_steps) = count_work(~step_limit, scratch);
   /* Already a value (a lesson that is a bare 0): nothing to re-evaluate,
      and a ratio of two empty runs' overheads would only skew the report. */
@@ -406,53 +422,68 @@ let rep = (~step_limit, ~fresh): rep => {
 };
 
 let measure =
-    (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
+    (~reps, ~budget_ms, ~step_limit, scenario, path: string)
+    : (outcome, option(int)) => {
   let load = () => scenario == Last ? parse(path) : parse_text(fixture);
-  try(
-    switch (load()) {
-    | None => Unparsed
-    | Some(original) =>
-      switch (literal(scenario, original)) {
-      | None => NoLiteral
-      | Some((_, from, to_)) =>
-        let fresh = () =>
-          switch (load()) {
-          | Some((parsed, ids) as input) =>
-            switch (literal(scenario, input)) {
-            | Some((target, _, to_)) => (
-                parsed.term,
-                edit(scenario, ~target, ~to_, parsed.term),
-                ids,
-              )
-            | None => failwith("perf_incr: a second parse differs")
-            }
-          | None => failwith("perf_incr: a second parse failed")
-          };
-        let start = now();
-        let first = rep(~step_limit, ~fresh);
-        let rec go = (remaining, acc) =>
-          if (remaining == 0 || now() -. start >= budget_ms) {
-            List.rev(acc);
-          } else {
-            let next = rep(~step_limit, ~fresh);
-            if (next.counts != first.counts) {
-              failwith("inconsistent counts across repetitions");
+  let errors = ref(None);
+  let outcome =
+    try(
+      switch (load()) {
+      | None => Unparsed
+      | Some((parsed: MakeTerm.t, _) as original) =>
+        /* How many static errors the program as written has, syntax this
+           build does not know among them. The report runs the base on the
+           head's programs, and a base with more errors than the head is not
+           evaluating the same program. */
+        errors :=
+          Some(
+            StandaloneProgram.statics_and_elab(parsed.term)
+            |> fst
+            |> Statics.Map.error_ids
+            |> List.length,
+          );
+        switch (literal(scenario, original)) {
+        | None => NoLiteral
+        | Some((_, from, to_)) =>
+          let fresh = () =>
+            switch (load()) {
+            | Some((parsed, ids) as input) =>
+              switch (literal(scenario, input)) {
+              | Some((target, _, to_)) => (
+                  parsed.term,
+                  edit(scenario, ~target, ~to_, parsed.term),
+                  ids,
+                )
+              | None => failwith("perf_incr: a second parse differs")
+              }
+            | None => failwith("perf_incr: a second parse failed")
             };
-            go(remaining - 1, [next, ...acc]);
-          };
-        Measured({
-          literal:
-            scenario == Structural
-              ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
-          reps: go(reps - 1, [first]),
-          counts: first.counts,
-        });
+          let start = now();
+          let first = rep(~step_limit, ~fresh);
+          let rec go = (remaining, acc) =>
+            if (remaining == 0 || now() -. start >= budget_ms) {
+              List.rev(acc);
+            } else {
+              let next = rep(~step_limit, ~fresh);
+              if (next.counts != first.counts) {
+                failwith("inconsistent counts across repetitions");
+              };
+              go(remaining - 1, [next, ...acc]);
+            };
+          Measured({
+            literal:
+              scenario == Structural
+                ? "2 -> (2 + 1)" : describe(from) ++ " -> " ++ describe(to_),
+            reps: go(reps - 1, [first]),
+            counts: first.counts,
+          });
+        };
       }
-    }
-  ) {
-  | Unmeasured(outcome) => outcome
-  | e => Failed(Printexc.to_string(e))
-  };
+    ) {
+    | Unmeasured(outcome) => outcome
+    | e => Failed(Printexc.to_string(e))
+    };
+  (outcome, errors^);
 };
 
 let status = outcome =>
@@ -468,11 +499,18 @@ let status = outcome =>
   | Failed(msg) => "error: " ++ msg
   };
 
-let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
+let json_of_outcome =
+    (path: string, errors: option(int), outcome: outcome): Yojson.Safe.t => {
   let floats = (f: rep => float, reps) =>
     `List(List.map(r => `Float(f(r)), reps));
   `Assoc(
     [("program", `String(path)), ("status", `String(status(outcome)))]
+    @ (
+      switch (errors) {
+      | Some(n) => [("static_errors", `Int(n))]
+      | None => []
+      }
+    )
     @ (
       switch (outcome) {
       | Measured({ literal, reps, counts: r }) => [
@@ -582,7 +620,7 @@ let () = {
     |> List.map(((scenario, path)) => {
          /* the path first, so a hang or crash names the program */
          Printf.eprintf("%s: %!", path);
-         let outcome =
+         let (outcome, errors) =
            measure(~reps, ~budget_ms, ~step_limit, scenario, path);
          Printf.eprintf(
            "%s\n%!",
@@ -604,7 +642,7 @@ let () = {
            | Failed(_) => status(outcome)
            },
          );
-         json_of_outcome(path, outcome);
+         json_of_outcome(path, errors, outcome);
        });
   let json =
     `Assoc([
