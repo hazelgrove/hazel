@@ -822,6 +822,14 @@ let together_tests = [
     ["[x, y]", "[x, y, z]", "[z, y, x]"],
     "[Foo(Int)]",
   ),
+  together(
+    "An ignored argument is met even when one side is less precise than the meet",
+    ~said=age_or_size,
+    ages
+    ++ " type F(a, b) = (a, Int) in let x1 : F(?, Age) = (?, 1) in let x2 : F(Int, ?) = (1, 1) in let x3 : F(Int, Size) = (1, 1) in",
+    ["[x1, x2, x3]", "[x1, x3, x2]", "[x2, x3, x1]", "[x3, x2, x1]"],
+    "[F(Int, Int)]",
+  ),
 ];
 
 /* ==================== Laws ==================== */

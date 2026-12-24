@@ -8076,10 +8076,17 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
           })
         : None;
     let met = (a, b) => meet(ctx, a, b) |> Option.value(~default=a);
-    /* Of a name of [a] and one of [b]. */
+    /* Of a name of [a] and one of [b]: use their meet whenever [ty] is at
+       least as precise as both (always in meet_all, and in Cons unless the
+       head is less precise than the tail). */
+    let ty_is_meet =
+      lazy(
+        Bool.equal(same_a, same_b)
+        || is_more_precise(ctx, ty, same_a ? b : a)
+      );
     let same_name =
       one(~args_of=(a, b) =>
-        Bool.equal(same_a, same_b) ? met(a, b) : same_a ? a : b
+        Lazy.force(ty_is_meet) ? met(a, b) : same_a ? a : b
       );
     let names = (~same, x: t): IdTagged.IdTag.names => {
       /* A name of a type that says less than [ty] is none of [ty]'s, but for
