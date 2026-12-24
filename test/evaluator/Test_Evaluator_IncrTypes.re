@@ -1383,7 +1383,7 @@ let gen_edit = (st): edit => {
 };
 
 /* Results compared as they are shown: `_=1` is not `1`, nor is a label hole a
-   malformed label, and a function has its name. */
+   malformed label, nor `A + B` the type `B + A`, and a function has its name. */
 let testable_as_shown =
   Alcotest.testable(
     Fmt.using(
@@ -1411,6 +1411,7 @@ let testable_as_shown =
         ...semantic_settings,
         ignore_explicit_unlabelling: false,
         ignore_function_names: false,
+        sums_as_maps: false,
         ignore_unknown_provenance: false,
       })
     ).
