@@ -405,6 +405,20 @@ let found = [
     ],
   ),
   ("brackets around a gap", ["[ ]", "{ }", "[ # c # ]", "{\n}", "[]", "{}"]),
+  (
+    "derivation keywords",
+    [
+      "of_prop",
+      "(of_prop = 1)",
+      "x . of_prop",
+      "type t = (of_alfa_exp = Int) in 1",
+      "type t = A . of_alfa_typ in 1",
+      "let (of_ctx = x) = 1 in x",
+      "fun of_jdmt = x -> x",
+      "case 1 | of_alfa_pat = x => x end",
+      "f(of_alfa_tpat = 1)",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
