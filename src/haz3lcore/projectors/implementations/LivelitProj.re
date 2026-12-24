@@ -192,6 +192,25 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
+  /* Whether a key event is aimed at a field that edits text, which has
+     shortcuts of its own. A range, a checkbox or a button does not. */
+  let in_text_field = (evt): bool =>
+    Js_of_ocaml.Js.(
+      to_bool(
+        Unsafe.meth_call(
+          Unsafe.get(evt, "target"),
+          "matches",
+          [|
+            Unsafe.inject(
+              string(
+                "textarea, [contenteditable], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color])",
+              ),
+            ),
+          |],
+        ),
+      )
+    );
+
   let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
       switch (exp_info(info)) {
@@ -235,8 +254,15 @@ module M: Projector = {
             ~attrs=[
               Attr.class_(ll_name),
               Attr.id(Id.cls(info.id)),
-              /* keep keys typed into the livelit's own controls out of the editor */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
+              /* Keys typed into the livelit's own controls stay out of the
+                 editor, but a shortcut (Ctrl or Cmd held) reaches it: after a
+                 drag the slider keeps focus, and Ctrl+Z must still undo the
+                 drag. A text field keeps its own shortcuts, as its undo. */
+              Attr.on_keydown(evt =>
+                (Key.ctrl_held(evt) || Key.meta_held(evt))
+                && !in_text_field(evt)
+                  ? Effect.Ignore : Effect.Stop_propagation
+              ),
             ],
             [list_contents],
           );
