@@ -610,12 +610,21 @@ module Expansion = {
     )
     |> List.concat;
 
+  /* Those of a token, in order. Every token typed or pasted asks. */
+  let expansions_of: Token.t => sorted_expansions = {
+    let tbl =
+      sorted_expansions
+      |> List.map(~f=((tok, _, _, _) as expansion) => (tok, expansion))
+      |> Hashtbl.of_alist_multi((module String));
+    t => Hashtbl.find_multi(tbl, t);
+  };
+
   /* Try to get expansion for a token in a specific sort context.
      Returns None if no expansion exists for this sort. */
   let try_get =
       (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) => {
-    sorted_expansions
-    |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort)
+    expansions_of(t)
+    |> List.find(~f=((_, s, _, _)) => s == sort)
     |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
   };
 
@@ -625,23 +634,17 @@ module Expansion = {
      This is because Rul (case rules) contains Exp/Pat operands but has no
      direct forms for things like parens. Other sorts remain strict. */
   let get = (sort: Sort.t, t: Token.t): (FormLabel.t, Direction.t) => {
-    let matching =
-      sorted_expansions
-      |> List.find(~f=((tok, s, _, _)) => String.equal(tok, t) && s == sort);
-    switch (matching) {
-    | Some((_, _, lbl, dir)) => (lbl, dir)
+    switch (try_get(sort, t)) {
+    | Some(expansion) => expansion
     | None =>
       switch (sort) {
       | Rul =>
         /* Rul context: fall back to any expansion since rules contain
            Exp/Pat operands but have no direct operand forms. */
-        let any_match =
-          sorted_expansions
-          |> List.find(~f=((tok, _, _, _)) => String.equal(tok, t));
-        switch (any_match) {
+        switch (List.hd(expansions_of(t))) {
         | Some((_, _, lbl, dir)) => (lbl, dir)
         | None => ([t], Right)
-        };
+        }
       | _ => ([t], Right)
       }
     };
