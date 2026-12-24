@@ -7585,6 +7585,65 @@ let long_segment_tests = {
             }
           )
         );
+        /* Pasting case branches into an open case must expand `|` to a Rule,
+           pasting `;`-separated items into an open module must expand
+           `let`/`type`/`module` in Mod sort, and brackets inside strings,
+           comments or quoted labels must not hide an unmatched closer. */
+        List.iter(
+          [
+            ("case 1 ¦", "| 2 => 3", " end"),
+            ("case 1 | 2 => 3 ¦", "| 4 => 5", " end"),
+            ("case 1 | 2 => ¦", "3 | 4 => 5", " end"),
+            ("{ 1 ¦", "; let x = 2", " }"),
+            ("{ let a = 1 ¦", "; let b = 2", " }"),
+            ("{ 1 ¦", "; type T = Int", " }"),
+            ("{ 1 ¦", "; module M = {}", " }"),
+            ("{ 1 ¦", "+ 2; let x = 3", " }"),
+            ("{ 1 ¦", "1; let x = 2 in x", " }"),
+            ("[¦", "let x = \"[\"]", ""),
+            ("([¦", "\"(\")", ""),
+            ("[(¦", "\"[\"]", ""),
+            ("[(¦", "# [# ]", ""),
+            ("[(¦", "`[`]", ""),
+            ("{ [¦", "\"{\"}", ""),
+            ("[¦", "# [# ]", ""),
+            ("[¦", "\"hello", "x\""),
+            ("[¦", "# comment", "x#"),
+            ("[0¦", ", 1, 2,", ""),
+            ("[0 ¦", ", 1, 2, ", ""),
+            ("let xs = [0¦", ", 1, 2,", ""),
+            ("¦]", "1, 2,", ""),
+            ("let x = 1 ¦", ", 2,", ""),
+          ],
+          ~f=((context, text, after)) => {
+            let z = parse_with_caret(context);
+            let typed =
+              Parser.to_zipper(~root=Exp, ~zipper_init=z, text ++ after)
+              |> Option.value_exn;
+            let pasted =
+              Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                paste(z, text)
+              );
+            let pasted =
+              String.is_empty(after)
+                ? pasted
+                : Parser.to_zipper(~root=Exp, ~zipper_init=pasted, after)
+                  |> Option.value_exn;
+            check(
+              string,
+              context ++ " + " ++ text ++ after,
+              printer(typed),
+              printer(pasted),
+            );
+            let term = z => MakeTerm.go(Zipper.zip(z)).term;
+            check(
+              bool,
+              "same term: " ++ context ++ " + " ++ text ++ after,
+              true,
+              Language.Exp.fast_equal(term(typed), term(pasted)),
+            );
+          },
+        );
       },
     ),
     test_case(
