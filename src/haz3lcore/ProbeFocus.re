@@ -1,6 +1,7 @@
 /* Per-calculate probe upkeep (`editor_effects`, from Editor.calculate):
- * collision cleanup, dead-pin drop, ephemeral regeneration, and
- * sample-focus resolution/alignment against the latest dynamics. */
+ * probes on entries moved to their values, collision cleanup, dead-pin drop,
+ * ephemeral regeneration, and sample-focus resolution/alignment against the
+ * latest dynamics. */
 open Language;
 
 let resolve_pending_focus = (~dynamics: Dynamics.Map.t, z: Zipper.t): Zipper.t =>
@@ -265,6 +266,7 @@ let editor_effects =
     )
     : Zipper.t =>
   z
+  |> ProbePerform.move_probes_to_values(~info_map)
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
