@@ -567,6 +567,21 @@ let type_tests = (
       ~expect=Some("ring"),
     ),
     tydi_test(
+      ~name="Signature item: type",
+      ~code="module M : { ty¦ } = ? in M",
+      ~expect=Some("pe "),
+    ),
+    tydi_test(
+      ~name="Signature item: let",
+      ~code="module M : { type T = Int; le¦ } = ? in M",
+      ~expect=Some("t "),
+    ),
+    tydi_test(
+      ~name="Signature item: module",
+      ~code="module M : { mod¦ } = ? in M",
+      ~expect=Some("ule "),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label prefix match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.My¦",
       ~expect=Some("Type"),
