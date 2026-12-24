@@ -12,9 +12,38 @@ if (typeof document === "undefined") {
   globalThis.document = {
     addEventListener: () => {},
     getElementById: () => null,
+    getElementsByClassName: () => [],
     querySelector: () => null,
     querySelectorAll: () => [],
     activeElement: null,
+  };
+}
+// Nothing here lays a page out, so what is observed is reported when a test
+// says that the page is laid out (FakePage.lay_out).
+if (typeof ResizeObserver === "undefined") {
+  const observers = new Set();
+  globalThis.ResizeObserver = class {
+    constructor(report) {
+      this.report = report;
+      this.observed = [];
+      observers.add(this);
+    }
+    observe(target) {
+      this.observed.push({target});
+    }
+    unobserve(target) {
+      this.observed = this.observed.filter(e => e.target !== target);
+    }
+    disconnect() {
+      this.observed = [];
+    }
+  };
+  globalThis.layOutPage = () => {
+    for (const o of observers) {
+      const entries = o.observed;
+      o.observed = [];
+      if (entries.length > 0) o.report(entries, o);
+    }
   };
 }
 if (typeof IDBKeyRange === "undefined") {

@@ -89,7 +89,7 @@ let place =
         ),
       ),
       (
-        "querySelectorAll",
+        "getElementsByClassName",
         Js.Unsafe.inject(
           Js.wrap_callback(_ =>
             Js.Unsafe.obj([|
@@ -111,7 +111,10 @@ let place =
           ),
         ),
       ],
-      Util.FloatingElement.update_all,
+      () => {
+        Util.FloatingElement.update_all();
+        lay_out();
+      },
     )
   );
   let style = name =>

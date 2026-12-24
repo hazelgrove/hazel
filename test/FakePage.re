@@ -14,3 +14,7 @@ let with_props =
 let document = (): Js.Unsafe.any =>
   Js.Unsafe.inject(Js_of_ocaml.Dom_html.document);
 let window: Js.Unsafe.any = Js.Unsafe.inject(Js.Unsafe.global);
+
+/* The browser has laid the page out: AfterLayout's reads and writes run. */
+let lay_out = (): unit =>
+  Js.Unsafe.fun_call(Js.Unsafe.get(window, Js.string("layOutPage")), [||]);
