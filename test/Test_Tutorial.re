@@ -48,7 +48,7 @@ let test_results_with = (spec: Tutorial.spec, solution): TestResults.t => {
 let solution_cases =
   List.zip_exn(lessons, Tutorialslides.Slides.all)
   |> List.filter(~f=((_, (_, source))) =>
-       String.is_substring(source, ~substring="\n@solution\n")
+       TutorialText.has_solution(source)
      )
   |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
        test_case(

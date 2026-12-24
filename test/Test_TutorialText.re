@@ -86,6 +86,21 @@ let store_tests = [
   ),
 ];
 
+/* The tests of solutions choose their lessons by this. */
+let solution_tests =
+  [
+    ("a marker", "@code\n1\n@solution\n2\n", true),
+    ("a marker with a trailing space", "@code\n1\n@solution \n2\n", true),
+    ("a marker on the first line", "@solution\n2\n", true),
+    ("an empty section", "@solution\n\n@test\n", false),
+    ("no marker", "@code\n1\n", false),
+  ]
+  |> List.map(~f=((name, source, expected)) =>
+       test_case(name, `Quick, () =>
+         check(bool, name, expected, TutorialText.has_solution(source))
+       )
+     );
+
 let title_of_tests =
   [
     ("a numbered lesson", "01-holes.hzt", "01 - Holes"),
@@ -190,6 +205,7 @@ string_mean(["1", "2", "3"])|},
 
 let tests = [
   ("TutorialText.laziness", store_tests),
+  ("TutorialText.has_solution", solution_tests),
   ("TutorialText.title_of", title_of_tests),
   ("TutorialText.indentation", indentation_tests),
 ];

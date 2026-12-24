@@ -253,6 +253,10 @@ let zipper_of =
     Haz3lcore.Zipper.init();
   };
 
+/* Whether a lesson's source has a solution, without parsing its programs. */
+let has_solution = (source: string): bool =>
+  Option.is_some(parse_sections(source).solution);
+
 type lesson = {
   id: Haz3lcore.Id.t,
   title: string,

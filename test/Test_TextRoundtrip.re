@@ -86,7 +86,7 @@ let tutorial_lesson_cases =
          (lesson.title ++ " (tests)", () => spec().hidden_tests.tests),
        ]
        @ (
-         String.is_substring(source, ~substring="\n@solution\n")
+         Web.TutorialText.has_solution(source)
            ? [
              (
                lesson.title ++ " (solution)",

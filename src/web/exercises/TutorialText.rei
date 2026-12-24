@@ -15,6 +15,10 @@ type lesson = {
 /* The lesson at an index of the list, from its filename and source. */
 let lesson_of: (int, (string, string)) => lesson;
 
+/* Whether a lesson's source has a solution, read as `lesson_of` reads it but
+   without parsing its programs. */
+let has_solution: string => bool;
+
 /* Every lesson in Tutorialslides.Slides.all, in that list's order. */
 let lessons: list(lesson);
 
