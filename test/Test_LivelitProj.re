@@ -61,6 +61,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoMod(_))
   | Some(InfoSig(_))
   | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
   | Some(Secondary(_))
   | None => failwith("no expression statics at the projector")
   };
@@ -94,6 +95,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | Sig(_)
   | MPat(_)
   | Drv(_)
+  | Label(_)
   | Any () => None
   };
 
@@ -416,6 +418,30 @@ let tests = (
           Option.map(sent^, ~f=s => Printer.of_segment(s)),
         );
       },
+    ),
+    /* A negative number is typed as a minus sign applied to a literal. */
+    test_case("a livelit of a negative number shows its control", `Quick, () =>
+      List.iter(
+        ["slider", "emotion"],
+        ~f=name => {
+          let (p, info) =
+            info_of_first_projector("^^livelit(^" ++ name ++ "(-5))");
+          let sent = ref(None);
+          let view = view_of(~on_syntax=s => sent := Some(s), info, p);
+          Virtual_dom_test_helpers.Node_helpers.(
+            User_actions.input_text(
+              select_first_exn(view, ~selector="input"),
+              ~text="9",
+            )
+          );
+          check(
+            option(string),
+            name ++ ": syntax sent to the editor",
+            Some("^" ++ name ++ "(9)"),
+            Option.map(sent^, ~f=s => Printer.of_segment(s)),
+          );
+        },
+      )
     ),
   ],
 );

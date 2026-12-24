@@ -157,6 +157,47 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
     }
   );
 
+/* The shape a label takes after this tile, when a label belongs on its right,
+   as after `.` or a tuple's `=`. */
+let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
+  switch (Tile.nibs(t)) {
+  | (_, { shape: Concave(_) as shape, sort: Label }) => Some(shape)
+  | (_, { shape: Convex, sort: Label })
+  | (
+      _,
+      {
+        sort: Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat,
+        _,
+      },
+    ) =>
+    None
+  };
+
+/* Whether a labeled-tuple `=` takes an operand with `shape` to its left */
+let label_fits_after = (shape: Nib.Shape.t): bool =>
+  switch (shape) {
+  | Concave(left) =>
+    Precedence.right_takes_operand(~left, ~right=Precedence.lab)
+  | Convex => false
+  };
+
+/* A tile that has no form at the sort of its segment stays as it is, unless it
+   is molded as a label: only a dot or a labeled-tuple `=` makes it one, so it
+   gets the form its text would have if it were typed there. For the sorts at
+   which a label's text may have no form: names, `_`, quoted labels and holes all
+   have one in expressions, patterns and types. */
+let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
+  if (Sort.equal(Tile.mold(t).out, Label)) {
+    let (form, sort) = Form.classify_label(sort, Tile.label(t));
+    {
+      ...t,
+      form,
+      sort,
+    };
+  } else {
+    t;
+  };
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -176,6 +217,110 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   | Mod => remold_mod(acc, shape, seg)
   | Sig => remold_sig(acc, shape, seg)
   | MPat => remold_mpat(acc, shape, seg)
+  | Label =>
+    let (acc, _, rest) = remold_label_uni(acc, shape, seg);
+    List.rev_append(rest, acc);
+  }
+/* Remolding runs left to right, but a tuple label is only known to be one
+   once the `=` after it is seen: look one piece ahead and mold the operand
+   as a Label when a labeled-tuple `=` follows and takes the operand from
+   what is to its left (`shape`), as in `(x = 1)` but not `(y + x = 1)`.
+   Grout is looked past too: between an operand and an infix `=` it can
+   only be left over from an edit, as in deleting `+ y` from `(x + y=1)`,
+   and the regrout after this remold removes it. */
+and remold_operand =
+    (sort: Sort.t, shape: Nib.Shape.t, t: Tile.t, rest: t): option(Tile.t) => {
+  let as_label =
+    labels_operand(shape, rest) ? remold_tile(Label, shape, t) : None;
+  switch (as_label) {
+  | Some(_) => as_label
+  | None => remold_tile(sort, shape, t)
+  };
+}
+/* Whether an operand with `shape` to its left and `rest` to its right is a
+   tuple label: a labeled-tuple `=` follows and takes it */
+and labels_operand = (shape: Nib.Shape.t, rest: t): bool => {
+  let rec precedes_tuple_label_eq =
+    fun
+    | [Piece.Secondary(_) | Piece.Grout(_), ...tl] =>
+      precedes_tuple_label_eq(tl)
+    | [Piece.Tile(t), ..._] => Tile.has_label_of(t, TupleLabeled)
+    | [Piece.Projector(_), ..._]
+    | [] => false;
+  label_fits_after(shape) && precedes_tuple_label_eq(rest);
+}
+/* Whether a Label-molded tile in `seg` has lost what made it a label: a
+   `.` before it or a labeled-tuple `=` after it, as when typing `>` turns
+   the `=` of `| A =` into the rule's `=>`. `left` is the nib of the tile
+   before, as remolding sees it. */
+and has_stale_label = (~left: option(Nib.t)=None, seg: t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Secondary(_) | Grout(_), ...tl] => has_stale_label(~left, tl)
+  | [Projector(p), ...tl] =>
+    /* A projector has no sort of its own */
+    has_stale_label(
+      ~left=
+        Some({
+          shape: snd(ProjectorCore.shapes(p)),
+          sort: Any,
+        }),
+      tl,
+    )
+  | [Tile(t), ...tl] =>
+    let stale =
+      Sort.equal(Tile.mold(t).out, Label)
+      && (
+        switch (left) {
+        | Some({ sort: Label, shape: Concave(_) }) => false
+        | Some({ shape, _ }) => !labels_operand(shape, tl)
+        | None => !labels_operand(Nib.Shape.concave(), tl)
+        }
+      );
+    stale || has_stale_label(~left=Some(snd(Tile.nibs(t))), tl);
+  }
+/* What [t], just remolded, has on its right when that is a label, and the
+   shape after it. [acc] has [t] already. */
+and remold_label_after = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) =>
+  switch (label_on_right(t)) {
+  | Some(shape) => remold_label_uni(acc, shape, tl)
+  | None => (acc, snd(Tile.shapes(t)), tl)
+  }
+/* A label is a single operand: mold the first piece as a Label and hand
+   back the rest. */
+and remold_label_uni = (acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
+  switch (seg) {
+  | [] => (acc, shape, [])
+  | [hd, ...tl] =>
+    switch (hd) {
+    /* A concave grout before the label can only be left over from an
+       edit, as in deleting `b +` from `e.b + a`; regrouting removes it */
+    | Secondary(_)
+    | Grout({ shape: Concave, _ }) =>
+      remold_label_uni([hd, ...acc], shape, tl)
+    | Grout({ shape: Convex, _ } as g) =>
+      /* An empty label right before an operand is left over too, as in
+         deleting `+` from `e. + a`, or, with an operator's hole between them,
+         `)` from `(e.) a`: the operand is the label */
+      let rec operand_follows = (
+        fun
+        | [Piece.Secondary(_) | Piece.Grout({ shape: Concave, _ }), ...tl] =>
+          operand_follows(tl)
+        | [Piece.Tile(t), ..._] =>
+          Option.is_some(remold_tile(Label, shape, t))
+        | [Piece.Grout({ shape: Convex, _ }) | Piece.Projector(_), ..._]
+        | [] => false
+      );
+      operand_follows(tl)
+        ? remold_label_uni([hd, ...acc], shape, tl)
+        : ([hd, ...acc], snd(Grout.shapes(g)), tl);
+    | Projector(_) => (acc, shape, seg)
+    | Tile(t) =>
+      switch (remold_tile(Label, shape, t)) {
+      | Some(t) => ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+      | None => (acc, shape, seg)
+      }
+    }
   }
 /* After a tile with its right end missing, all the rest is its child. */
 and remold_unclosed = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) => {
@@ -209,6 +354,9 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
     };
   let remolded_mold = Tile.mold(remolded);
   let orig_mold = Tile.mold(t);
+  /* An edit can take from a label what made it one without changing the sort
+     of the child it is in: a labeled-tuple `=` becomes part of a shard (`| A =`
+     of `| A =>`), or parentheses close between the label and its `=`. */
   let children =
     List.fold_right(
       ~f=
@@ -216,8 +364,11 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
           let child =
             if (l
                 + 1 == r
-                && List.nth_exn(remolded_mold.in_, l)
-                != List.nth_exn(orig_mold.in_, l)) {
+                && (
+                  List.nth_exn(remolded_mold.in_, l)
+                  != List.nth_exn(orig_mold.in_, l)
+                  || has_stale_label(child)
+                )) {
               remold(child, List.nth_exn(remolded_mold.in_, l));
             } else {
               child;
@@ -260,7 +411,8 @@ and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
       | None =>
-        remold_template(sort, [Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        let t = without_form(sort, t);
+        remold_template(sort, [Tile(t), ...acc], snd(Tile.shapes(t)), tl);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: sort' })
@@ -329,12 +481,15 @@ and remold_typ = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Typ, shape, t)) {
+      switch (remold_operand(Typ, shape, t, tl)) {
       | None => remold_typ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
-      | Some(t) => remold_typ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+      | Some(t) =>
+        let (acc, shape, rest) =
+          remold_label_after([Tile(t), ...acc], t, tl);
+        remold_typ(acc, shape, rest);
       }
     }
   }
@@ -357,7 +512,7 @@ and remold_typ_uni =
       /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
          follows a Typ child of ModType or SigType. */
-      switch (remold_tile(Typ, shape, t)) {
+      switch (remold_operand(Typ, shape, t, tl)) {
       | None
           when
             Tile.is_semi(t)
@@ -385,12 +540,9 @@ and remold_typ_uni =
           seg,
         )
       | Some(t) =>
-        remold_typ_uni(
-          [Tile(t), ...acc],
-          snd(Tile.shapes(t)),
-          tl,
-          parent_sorts,
-        )
+        let (acc, shape, rest) =
+          remold_label_after([Tile(t), ...acc], t, tl);
+        remold_typ_uni(acc, shape, rest, parent_sorts);
       }
     }
   }
@@ -410,7 +562,7 @@ and remold_pat_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_tile(Pat, shape, t)) {
+      switch (remold_operand(Pat, shape, t, tl)) {
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>
@@ -445,7 +597,7 @@ and remold_pat = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_pat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Pat, shape, t)) {
+      switch (remold_operand(Pat, shape, t, tl)) {
       | None => remold_pat([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -504,7 +656,9 @@ and remold_tpat = (acc: t, shape, seg: t): t =>
       remold_tpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => remold_tpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+      | None =>
+        let t = without_form(TPat, t);
+        remold_tpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
@@ -535,7 +689,7 @@ and remold_exp_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_tile(Exp, shape, t)) {
+      switch (remold_operand(Exp, shape, t, tl)) {
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       /* If we encounter ; and Mod is a parent sort, return to let Mod handle it as ModSeq.
@@ -587,7 +741,12 @@ and remold_exp_uni =
           let (acc, shape, rest) =
             remold_template_uni(sort, [Tile(t), ...acc], shape, tl);
           remold_exp_uni(acc, shape, rest, []);
-        | _ =>
+        | (_, { shape: Concave(_) as shape, sort: Label }) =>
+          let (acc, shape, rest) =
+            remold_label_uni([Tile(t), ...acc], shape, tl);
+          remold_exp_uni(acc, shape, rest, parent_sorts);
+        | (_, { shape: Convex, sort: Label })
+        | (_, { sort: Any | Exp | Mod | Sig | MPat, _ }) =>
           remold_exp_uni(
             [Tile(t), ...acc],
             snd(Tile.shapes(t)),
@@ -645,7 +804,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_exp([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Exp, shape, t)) {
+      switch (remold_operand(Exp, shape, t, tl)) {
       | None => remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -674,7 +833,13 @@ and remold_exp = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) =
             remold_mod_uni([Tile(t), ...acc], shape, tl, [Sort.Exp]);
           remold_exp(acc, shape, rest);
-        | _ => remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        | (_, { shape: Concave(_) as shape, sort: Label }) =>
+          let (acc, shape, rest) =
+            remold_label_uni([Tile(t), ...acc], shape, tl);
+          remold_exp(acc, shape, rest);
+        | (_, { shape: Convex, sort: Label })
+        | (_, { sort: Any | Exp | Sig | MPat, _ }) =>
+          remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
     }
@@ -760,16 +925,14 @@ and remold_mod = (acc: t, shape, seg: t): t =>
       switch (remold_tile(Mod, shape, t)) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module items */
-        switch (remold_tile(Exp, shape, t)) {
+        switch (remold_operand(Exp, shape, t, tl)) {
         | None => remold_mod([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         | Some(t) =>
-          let (acc, shape, rest) =
-            remold_exp_uni(
-              [Tile(t), ...acc],
-              snd(Tile.shapes(t)),
-              tl,
-              [Mod],
-            );
+          /* an operator with a label on its right, as `.` in `{ .a }`,
+             molds what follows as a label first */
+          let (acc, shape, tl) =
+            remold_label_after([Tile(t), ...acc], t, tl);
+          let (acc, shape, rest) = remold_exp_uni(acc, shape, tl, [Mod]);
           remold_mod(acc, shape, rest);
         }
       | Some(t) when !Tile.has_end(Right, t) =>
@@ -809,7 +972,9 @@ and remold_sig = (acc: t, shape, seg: t): t =>
       remold_sig([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(Sig, shape, t)) {
-      | None => remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+      | None =>
+        let t = without_form(Sig, t);
+        remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
@@ -843,7 +1008,9 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
       remold_mpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
-      | None => remold_mpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+      | None =>
+        let t = without_form(MPat, t);
+        remold_mpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
@@ -1433,103 +1600,48 @@ module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Id.Map.t(secondary_runs);
 
+  /* A segment as an array, since a skeleton names its pieces by index:
+     List.nth for each of them would be quadratic. */
+  type pieces = array(Piece.t);
+
   /* Collect secondary pieces immediately before index `idx` in segment */
-  let collect_before = (seg: t, idx: int): list(Secondary.t) => {
+  let collect_before = (seg: pieces, idx: int): list(Secondary.t) => {
     /* Walk backwards from idx-1, collecting consecutive secondary pieces */
     let rec go = (i, acc) =>
       if (i < 0) {
         acc;
       } else {
-        switch (List.nth_exn(seg, i)) {
-        | Piece.Secondary(s) => go(i - 1, [s, ...acc])
-        | _ => acc
+        switch (seg[i]) {
+        | Secondary(s) => go(i - 1, [s, ...acc])
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => acc
         };
       };
     go(idx - 1, []);
   };
 
   /* Collect secondary pieces immediately after index `idx` in segment */
-  let collect_after = (seg: t, idx: int): list(Secondary.t) => {
-    let len = List.length(seg);
+  let collect_after = (seg: pieces, idx: int): list(Secondary.t) => {
+    let len = Array.length(seg);
     let rec go = (i, acc) =>
       if (i >= len) {
         List.rev(acc);
       } else {
-        switch (List.nth_exn(seg, i)) {
-        | Piece.Secondary(s) => go(i + 1, [s, ...acc])
-        | _ => List.rev(acc)
+        switch (seg[i]) {
+        | Secondary(s) => go(i + 1, [s, ...acc])
+        | Tile(_)
+        | Grout(_)
+        | Projector(_) => List.rev(acc)
         };
       };
     go(idx + 1, []);
   };
 
-  /* Get the representative ID for a piece (used as the key in the map) */
-  let piece_id = (seg: t, idx: int): option(Id.t) =>
-    switch (List.nth(seg, idx)) {
-    | Some(Piece.Tile(t)) => Some(t.id)
-    | Some(Piece.Projector(p)) => Some(p.id)
-    | Some(Piece.Grout(g)) => Some(g.id)
-    | _ => None
-    };
-
-  /* Collect secondary from a segment by directly walking through pieces.
-     This handles segments with embedded Secondary pieces (like projector children)
-     where skel() would throw Input_contains_secondary. */
-  let rec collect_from_seg_direct =
-          (seg: t, acc: secondary_map): secondary_map => {
-    /* Find all non-secondary pieces and collect their before/after secondary */
-    let rec find_pieces = (idx, pieces_acc) =>
-      if (idx >= List.length(seg)) {
-        List.rev(pieces_acc);
-      } else {
-        switch (List.nth_exn(seg, idx)) {
-        | Piece.Secondary(_) => find_pieces(idx + 1, pieces_acc)
-        | _ =>
-          find_pieces(
-            idx + 1,
-            [(idx, List.nth_exn(seg, idx)), ...pieces_acc],
-          )
-        };
-      };
-
-    let pieces = find_pieces(0, []);
-    List.fold_left(
-      ~f=
-        (acc, (idx, piece)) => {
-          let before = collect_before(seg, idx);
-          let after = collect_after(seg, idx);
-          switch (piece) {
-          | Piece.Tile({ id, children, _ }) =>
-            /* Add secondary for this tile and recurse into children */
-            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
-            List.fold_left(
-              ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
-              ~init=acc,
-              children,
-            );
-          | Piece.Projector({ id, syntax, _ }) =>
-            /* Add secondary for projector and recurse into its content */
-            let acc = Id.Map.set(acc, ~key=id, ~data=(before, after));
-            let inner_seg = Piece.unparenthesize(syntax);
-            collect_from_seg(inner_seg, acc);
-          | Piece.Grout({ id, _ }) =>
-            Id.Map.set(acc, ~key=id, ~data=(before, after))
-          | _ => acc
-          };
-        },
-      ~init=acc,
-      pieces,
-    );
-  }
-
-  /* Recursively collect secondary from a segment (for compound tile children).
-     Falls back to direct collection when the segment contains Secondary pieces. */
-  and collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
-    try(collect_from_skel(child_seg, skel(child_seg), acc)) {
+  /* Recursively collect secondary from a segment (for compound tile children). */
+  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
+    try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
     | Skel.Nonconvex_segment => acc
-    | Skel.Input_contains_secondary =>
-      /* Segment has embedded Secondary pieces, use direct collection */
-      collect_from_seg_direct(child_seg, acc)
     }
   /* Recursively collect secondary for all terms in the skeleton.
 
@@ -1544,10 +1656,13 @@ module SecondaryCollection = {
      - Pre: before only (after = operand's after)
      - Post: after only (before = operand's before)
 
-     This ensures each piece of secondary is collected exactly once. */
+     This ensures each piece of secondary is collected exactly once.
+
+     An owned boundary is at the node's own root, so there is no need to walk
+     down the skeleton for its range. */
   and collect_from_skel =
-      (seg: t, skel: Skel.t, acc: secondary_map): secondary_map => {
-    let (start_idx, end_idx) = Skel.range(skel);
+      (seg: pieces, skel: Skel.t, acc: secondary_map): secondary_map => {
+    let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
     let (collect_before_boundary, collect_after_boundary) =
@@ -1559,21 +1674,17 @@ module SecondaryCollection = {
       };
 
     let before =
-      collect_before_boundary ? collect_before(seg, start_idx) : [];
-    let after = collect_after_boundary ? collect_after(seg, end_idx) : [];
+      collect_before_boundary ? collect_before(seg, Aba.first_a(root)) : [];
+    let after =
+      collect_after_boundary ? collect_after(seg, Aba.last_a(root)) : [];
 
     /* Add secondary for the root pieces of this skeleton node */
-    let root = Skel.root(skel);
-    let root_indices = Aba.get_as(root);
     let acc =
-      switch (List.hd(root_indices)) {
-      | Some(first_idx) =>
-        switch (piece_id(seg, first_idx)) {
-        | Some(id) => Id.Map.set(acc, ~key=id, ~data=(before, after))
-        | None => acc
-        }
-      | None => acc
-      };
+      Id.Map.set(
+        acc,
+        ~key=Piece.id(seg[Aba.first_a(root)]),
+        ~data=(before, after),
+      );
 
     /* Process children segments of compound tiles.
        For tiles like Let, Fun, etc., the children are in separate segments
@@ -1583,22 +1694,23 @@ module SecondaryCollection = {
       List.fold_left(
         ~f=
           (acc, idx) =>
-            switch (List.nth(seg, idx)) {
-            | Some(Piece.Tile({ children, _ })) =>
+            switch (seg[idx]) {
+            | Tile({ children, _ }) =>
               List.fold_left(
                 ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
                 ~init=acc,
                 children,
               )
-            | Some(Piece.Projector({ syntax, _ })) =>
+            | Projector({ syntax, _ }) =>
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
               collect_from_seg(inner_seg, acc);
-            | _ => acc
+            | Grout(_)
+            | Secondary(_) => acc
             },
         ~init=acc,
-        root_indices,
+        Aba.get_as(root),
       );
 
     /* Process children of this skeleton node (operands between operators) */
@@ -1623,9 +1735,8 @@ module SecondaryCollection = {
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect = (seg: t): secondary_map =>
-    try(collect_from_skel(seg, skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment
-    | Skel.Input_contains_secondary => Id.Map.empty
+    try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
+    | Skel.Nonconvex_segment => Id.Map.empty
     };
 };
 
