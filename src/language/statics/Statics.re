@@ -590,7 +590,9 @@ and uexp_to_info_map =
       | (Some(num_vars), Some(num_fns))
           when num_vars != 0 && num_vars == num_fns =>
         Some(num_vars)
-      | _ => None
+      | (Some(_), Some(_))
+      | (None, _)
+      | (_, None) => None
       };
     let fn_shaped = Option.is_some(fn_vars);
     let is_recursive = (syn: Typ.t) =>
@@ -603,8 +605,9 @@ and uexp_to_info_map =
         | Prod(syns) when List.length(syns) == num_vars =>
           syns
           |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
-        | _ when arrow_like(norm) => num_vars == 1
-        | _ => false
+        /* Any other type is that of a single definition, which is
+           recursive if it is a function, whatever form its type has. */
+        | _ => num_vars == 1 && arrow_like(norm)
         };
       };
     let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
@@ -2308,7 +2311,8 @@ and uexp_to_info_map =
             m,
           );
         };
-      | _ =>
+      /* Whatever else is marked, the name is a constructor. */
+      | (_, None) =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
            - Polymorphic ctx-schema constructors carry the schema
@@ -3217,11 +3221,13 @@ and uexp_to_info_map =
         /* Make sure types don't escape their scope. The elaborated body
            mentions no alias: a type is written out where it goes into an
            elaborated term (embedded_typ). */
-        let ty_escape = Typ.subst(decl.typ, decl.binder, ty_body);
+        let escape = ty =>
+          Typ.leave_scope(~inner=a.ctx_scope, ~outer=ctx, ty)
+          |> Typ.subst(decl.typ, decl.binder);
         add(
           ~elab_term=body_elab,
-          ~elab_syn_ty=ty_escape,
-          ~syn_ty=Typ.subst(decl.typ, decl.binder, syn_ty_body),
+          ~elab_syn_ty=escape(ty_body),
+          ~syn_ty=escape(syn_ty_body),
           ~marks=[],
           ~co_ctx,
           ~probe_targets,
@@ -3285,7 +3291,28 @@ and uexp_to_info_map =
         | Atom(Int) => Some(Int)
         | Atom(Float) => Some(Float)
         | Atom(SInt) => Some(SInt)
-        | _ => None
+        | Atom(Bool | String)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Sum(_)
+        | Prod(_)
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | Poly(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) => None
         };
       let ctx' =
         switch (use_mode) {
@@ -3884,7 +3911,7 @@ and uexp_to_info_map =
           let (have_items, missing_marks) =
             switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
             | [] => (have_items, [])
-            | missing when ModuleHelpers.has_hole_binder(items) => (
+            | missing when Mod.has_hole_item(items) => (
                 have_items @ missing,
                 [],
               )

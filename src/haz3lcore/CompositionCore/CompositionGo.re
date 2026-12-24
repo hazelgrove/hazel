@@ -81,7 +81,15 @@ module Local = {
     let is_module_member = (node: node): bool =>
       switch (node.info) {
       | InfoMod(_) => true
-      | _ => false
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => false
       };
 
     let member_body_error = (what: string) =>

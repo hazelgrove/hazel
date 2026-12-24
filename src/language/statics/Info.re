@@ -560,7 +560,16 @@ let projector_kind_of = (info: t): option(ProjectorKind.t) =>
     Some(kind)
   | InfoTyp({ user_term: { term: Projector({ kind, _ }, _), _ }, _ }) =>
     Some(kind)
-  | _ => None
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 
 let typ_is_constructor_expected = t =>
@@ -646,7 +655,16 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
-  | _ => None
+  | InfoDrv(_)
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 };
 

@@ -359,7 +359,6 @@ let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
-   bind is left as written. The expression of a ProofOf type is resolved when
    bind is left as written, as is one that the expression of a ProofOf type
    binds itself. Resolving a resolved type changes nothing. */
 let resolve_vars: (Ctx.t, t) => t;
@@ -662,10 +661,11 @@ let as_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 
 /* [ty], found where [inner] is in scope, as read where [outer] is, [inner]
-   being [outer] with some values bound: each type path rooted at one of
-   those values (`m` in `m.T`) is replaced by what it denotes in [inner], or
-   by `?` where it denotes nothing there, so no type names a value outside
-   its scope. The values in [keep] may stay named. */
+   being [outer] with some values and type aliases bound: each type path rooted
+   at one of those (`m` in `m.T`) is replaced by what it denotes in [inner], or
+   by `?` where it denotes nothing there, so no type names a value outside its
+   scope. An alias by itself stays, for the caller to substitute. Those in
+   [keep] may stay named. */
 let leave_scope:
   (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 

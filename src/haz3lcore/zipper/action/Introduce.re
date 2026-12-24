@@ -97,7 +97,27 @@ module IntroducePat: Introducable with type t = Pat.t = {
               ),
             )
 
-          | _ => None
+          | Sum(_)
+          | Unknown(_)
+          | Atom(_)
+          | DrvQuoteTy(_)
+          | Var(_)
+          | List(_)
+          | Arrow(_)
+          | TypAbs(_)
+          | TypParamAp(_)
+          | TypTuple(_)
+          | Deferral
+          | Label(_)
+          | Parens(_)
+          | Projector(_)
+          | Rec(_)
+          | Poly(_)
+          | ProofOf(_)
+          | ProdProjection(_)
+          | ProdExtension(_)
+          | Sig(_)
+          | TypeMember(_) => None
           }
         )
       ):
@@ -214,7 +234,24 @@ module IntroduceExp: Introducable with type t = Exp.t = {
             string("")
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
-        | _ => None
+        | Atom(Int | SInt | Nat | Float | Bool)
+        | Sum(_)
+        | Unknown(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | Rec(_)
+        | ProofOf(_)
+        | ProdProjection(_)
+        | ProdExtension(_)
+        | Sig(_)
+        | TypeMember(_) => None
         }
       )
     )
@@ -320,6 +357,8 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
     ) =>
     module IP = Make(IntroducePat);
     IP.introduce(z, ana, ctx);
+  /* What is introduced follows from the type that is expected, and only a
+     hole for an expression or a pattern has one. */
   | _ => None
   };
 };
