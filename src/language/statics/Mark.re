@@ -39,6 +39,13 @@ type tpat_var_err =
   | Other
   | NotCapitalized;
 
+/* What a projection looks for its label in: a module's type is a tuple type
+   too, but its fields are called members. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type label_holder =
+  | Tuple
+  | Module;
+
 /* NOTE: Declaration order is load-bearing.
    The priority of a mark (for cursor inspector / error printer selection)
    is determined by its position in this type: earlier-declared constructors
@@ -59,7 +66,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
+  | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
@@ -70,29 +77,23 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
+      /* How many entries the marked tuple is written with, if it is one:
+         syn leaves out those that repeat a label. */
+      written_size: option(int),
     })
   | BadToken(string)
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   | TypFreeTypeVariable(string)
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
@@ -101,6 +102,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -152,18 +154,14 @@ let syntax_mark: t => option(syntax_mark) =
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
-  | ExplicitNonlabel
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | TypFreeTypeVariable(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
-  | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -171,6 +169,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 
@@ -181,7 +180,8 @@ let syntax_mark: t => option(syntax_mark) =
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
+  | Pat
+  | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)

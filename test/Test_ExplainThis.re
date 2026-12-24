@@ -37,7 +37,11 @@ let qcheck_explainthis_does_not_crash =
       Id.Map.iter(
         info_map,
         ~f=(info: Info.t) => {
-          let _ = ET.color_map_of(~globals, ET.decide(~docs, Some(info)));
+          let _ =
+            ET.color_map_of(
+              ~globals,
+              ET.decide(~docs, ~indicated=None, Some(info)),
+            );
           ();
         },
       );
@@ -114,7 +118,7 @@ let canonical_id = (info_map, id: Id.t): string =>
 /* Only a `Doc` decision names a group and a form; prose and derivation terms
    carry no colorings to characterize. */
 let doc_of = (~docs, info: Info.t): option(ET.doc) =>
-  switch (ET.decide(~docs, Some(info))) {
+  switch (ET.decide(~docs, ~indicated=None, Some(info))) {
   | ET.Doc(d) => Some(d)
   | ET.NoDoc
   | ET.Prose(_)
@@ -253,6 +257,8 @@ let corpus = [
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
   ("dot", "(x=1, y=2).x"),
+  ("tuple4-exp", "(1, 2, 3, 4)"),
+  ("tuple4-pat", "let (a, b, c, d) = ? in a"),
   ("tyalias", "type T = Int in 1"),
   /* The list *expression* forms. Without these the pattern-side cons docs are
      covered but the expression-side ones are not, so a coloring pointing at the
@@ -658,11 +664,10 @@ x:(a) => TypAnnPat colorings=[a,x]|},
   ),
   (
     "fun-tuplabel",
-    {|(x=y) => TuplePat colorings=[]
-`x` => Label colorings=[]
+    {|(x=y) => LabeledPat colorings=[x,y]
 fun (x=y) -> y => (FunctionExp Base) colorings=[(x=y),y]
-fun (x=y) -> y => (FunctionExp TupLabel) colorings=[`x`,y,y]
-x=y => LabeledPat colorings=[`x`,y]
+fun (x=y) -> y => (FunctionExp TupLabel) colorings=[x,y,y]
+x => Label colorings=[]
 y => VarExp colorings=[]
 y => VarPat colorings=[]|},
   ),
@@ -724,22 +729,39 @@ y => VarPat colorings=[]|},
   ),
   (
     "tuplabel-exp",
-    {|(x=1) => TupleExp colorings=[]
+    {|(x=1) => LabeledExp colorings=[1,x]
 1 => IntExp colorings=[]
-`x` => Label colorings=[]
-x=1 => LabeledExp colorings=[1,`x`]|},
+x => Label colorings=[]|},
   ),
   (
     "dot",
-    {|(x=1, y=2) => Tuple2Exp colorings=[x=1,y=2]
+    {|(x=1, y=2) => Tuple2Exp colorings=[1,2]
 (x=1, y=2) => TupleExp colorings=[]
-(x=1, y=2).x => DotExp colorings=[(x=1, y=2),`x`]
+(x=1, y=2).x => DotExp colorings=[(x=1, y=2),x]
 1 => IntExp colorings=[]
 2 => IntExp colorings=[]
-`x` => Label colorings=[]
-`y` => Label colorings=[]
-x=1 => LabeledExp colorings=[1,`x`]
-y=2 => LabeledExp colorings=[2,`y`]|},
+x => Label colorings=[]
+y => Label colorings=[]|},
+  ),
+  (
+    "tuple4-exp",
+    {|(1, 2, 3, 4) => TupleExp colorings=[]
+1 => IntExp colorings=[]
+2 => IntExp colorings=[]
+3 => IntExp colorings=[]
+4 => IntExp colorings=[]|},
+  ),
+  (
+    "tuple4-pat",
+    {|(a, b, c, d) => TuplePat colorings=[]
+? => EmptyHoleExp colorings=[]
+a => VarExp colorings=[]
+a => VarPat colorings=[]
+b => VarPat colorings=[]
+c => VarPat colorings=[]
+d => VarPat colorings=[]
+let (a, b, c, d) = ? in a => (LetExp Base) colorings=[(a, b, c, d),?,a]
+let (a, b, c, d) = ? in a => (LetExp Tuple) colorings=[(a, b, c, d),?,a]|},
   ),
   (
     "cons-exp",
@@ -843,6 +865,7 @@ let expected_groups = [
   "DeferralExp",
   "DeferredApExp",
   "DotExp",
+  "EmptyHoleExp",
   "EmptyHolePat",
   "FloatExp",
   "FloatPat",
@@ -1153,6 +1176,198 @@ let narrow_color_map_tests = [
   ),
 ];
 
+/* A labeled entry's `=` belongs to the term whose entries it is in (a
+   tuple, or a partial application's arguments), so the indicated tile
+   decides whether the cursor gets the labeled-entry doc or that term's. */
+let labeled_entry_group =
+    (
+      ~src: string,
+      ~entries_of: Exp.term => option(list(TupleEntry.t(Exp.t))),
+      ~indicate: list(Id.t) => option(Id.t),
+    )
+    : string => {
+  let info_map = info_map_of(src);
+  let tuple =
+    Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+      switch (acc, info) {
+      | (None, Info.InfoExp({ user_term: { term, _ }, _ })) =>
+        entries_of(term) |> Option.map(~f=entries => (info, entries))
+      | _ => acc
+      }
+    );
+  switch (tuple) {
+  | None => Alcotest.fail("no info for a term with entries")
+  | Some((info, entries)) =>
+    switch (
+      ET.decide(
+        ~docs,
+        ~indicated=indicate(TupleEntry.eq_ids(entries)),
+        Some(info),
+      )
+    ) {
+    | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+    | ET.NoDoc
+    | ET.Prose(_)
+    | ET.Markdown(_)
+    | ET.DrvSyntax(_) => Alcotest.fail("no doc for the tuple")
+    }
+  };
+};
+
+/* The doc at the first `=` of the one info whose term [entries_of] finds
+   entries in, and the doc away from any `=` */
+let eq_docs =
+    (~src: string, ~entries_of: Info.t => option((list(Id.t), Info.t)))
+    : (string, string) => {
+  let found =
+    Id.Map.fold(info_map_of(src), ~init=None, ~f=(~key as _, ~data, acc) =>
+      switch (acc) {
+      | None => entries_of(data)
+      | Some(_) => acc
+      }
+    );
+  switch (found) {
+  | None => Alcotest.fail("no info with entries")
+  | Some((eq_ids, info)) =>
+    let group = indicated =>
+      switch (ET.decide(~docs, ~indicated, Some(info))) {
+      | ET.Doc(d) => Web.ExplainThisForm.show_group_id(d.group.id)
+      | ET.NoDoc
+      | ET.Prose(_)
+      | ET.Markdown(_)
+      | ET.DrvSyntax(_) => Alcotest.fail("no doc")
+      };
+    (group(List.hd(eq_ids)), group(None));
+  };
+};
+
+let labeled_pat_and_typ_docs = () => {
+  Alcotest.(check(pair(string, string)))(
+    "a tuple pattern's `=` explains its labeled entry",
+    ("LabeledPat", "Tuple2Pat"),
+    eq_docs(~src="fun (a=x, b=y) -> x", ~entries_of=info =>
+      switch (info) {
+      | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+  Alcotest.(check(pair(string, string)))(
+    "a product type's `=` explains its labeled entry",
+    ("LabeledTyp", "Tuple2Typ"),
+    eq_docs(~src="let x : (a=Int, b=Int) = ? in x", ~entries_of=info =>
+      switch (info) {
+      | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+        Some((TupleEntry.eq_ids(entries), info))
+      | _ => None
+      }
+    ),
+  );
+};
+
+let labeled_entry_docs = () => {
+  let tuple =
+    labeled_entry_group(
+      ~src="(a=1, b=2)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "the second `=` explains its labeled entry",
+    "LabeledExp",
+    tuple(~indicate=ids => List.nth(ids, 1)),
+  );
+  Alcotest.(check(string))(
+    "a comma explains the tuple",
+    "Tuple2Exp",
+    tuple(~indicate=_ => None),
+  );
+  let partial_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int, y : Int) -> x + y in g(x=1, _)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    partial_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the partial application",
+    "DeferredApExp",
+    partial_ap(~indicate=_ => None),
+  ); /* A singleton's `=` is its only tile, so it explains its entry */
+  Alcotest.(check(string))(
+    "a singleton tuple explains its labeled entry",
+    "LabeledExp",
+    labeled_entry_group(
+      ~src="(a=1)",
+      ~entries_of=
+        fun
+        | Tuple(entries) => Some(entries)
+        | _ => None,
+      ~indicate=_ =>
+      None
+    ),
+  );
+  /* A partial application's parentheses are its own tiles, so only its
+     `=` explains a singleton argument */
+  let singleton_ap =
+    labeled_entry_group(
+      ~src="let g = fun (x : Int) -> x in g(x=_)",
+      ~entries_of=
+        fun
+        | DeferredAp(_, entries) => Some(entries)
+        | _ => None,
+    );
+  Alcotest.(check(string))(
+    "a singleton partial application's `=` explains its labeled argument",
+    "LabeledExp",
+    singleton_ap(~indicate=ids => List.hd(ids)),
+  );
+  Alcotest.(check(string))(
+    "elsewhere it explains the singleton partial application",
+    "DeferredApExp",
+    singleton_ap(~indicate=_ => None),
+  );
+};
+/* An explanation spells a float as the editor does, so a small one isn't
+   rounded to another float. */
+let float_spelling = () =>
+  List.iter(
+    [
+      "case 1.0 | 0.0000172 => 1 | _ => 2 end",
+      "fun 0.0000172 -> 1",
+      "let 0.0000172 = 1.0 in 1",
+    ],
+    ~f=src => {
+      let explanations =
+        info_map_of(src)
+        |> Id.Map.data
+        |> List.concat_map(~f=swept_docs)
+        |> List.map(~f=(d: ET.doc) => d.explanation)
+        |> List.filter(~f=String.is_substring(~substring="`0.0"));
+      Alcotest.(check(bool))(
+        src ++ " has an explanation naming the float",
+        false,
+        List.is_empty(explanations),
+      );
+      List.iter(explanations, ~f=explanation =>
+        Alcotest.(check(bool))(
+          explanation,
+          true,
+          String.is_substring(explanation, ~substring="`0.0000172`"),
+        )
+      );
+    },
+  );
+
 let tests = (
   "ExplainThis",
   narrow_color_map_tests
@@ -1160,6 +1375,19 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_explainthis_does_not_crash),
     Alcotest.test_case("negation labels re-kind by class", `Quick, () =>
       negation_labels()
+    ),
+    Alcotest.test_case(
+      "ExplainThis.decide picks the indicated labeled entry",
+      `Quick,
+      labeled_entry_docs,
+    ),
+    Alcotest.test_case(
+      "A tuple pattern's or product type's = explains its labeled entry",
+      `Quick,
+      labeled_pat_and_typ_docs,
+    ),
+    Alcotest.test_case("explanations spell floats in full", `Quick, () =>
+      float_spelling()
     ),
     coverage_case,
     pairing_case,

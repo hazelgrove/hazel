@@ -24,6 +24,10 @@ let find = (infos: list(Info.t), ~f: Info.t => bool): Info.t =>
     failf("expected one matching info, found %d", List.length(found))
   };
 
+/* Whether [info] is of a type that has an error. */
+let marked_type = (info: Info.t): bool =>
+  Sort.equal(Info.sort_of(info), Typ) && Info.is_error(info);
+
 /* A token as the inspector shows it: its text, the binding a click on it
    jumps to, and the tag shown after it. */
 type token = {
@@ -54,20 +58,15 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
-  let injected = ref([]);
+/* The inspector's view of [info], which reports what is clicked in it to
+   [inject_global]. */
+let view_of = (~inject_global, info: Info.t): H.t => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
-      inject_global: action => {
-        injected := [action, ...injected^];
-        Ui_effect.Ignore;
-      },
+      inject_global,
     };
-  let view =
+  H.unsafe_convert_exn(
     switch (info) {
     | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
       Web.CursorInspector.typ_view(
@@ -94,9 +93,27 @@ let inspect = (info: Info.t): list(token) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) =>
       fail("only the inspector's expression and type views are tested")
-    };
+    },
+  );
+};
+
+/* The tokens of the inspector's view of [info], in order. A link's target
+   is read by clicking it, and the click must go no further than the link:
+   the view is also shown inside things that are themselves clicked. */
+let inspect = (info: Info.t): list(token) => {
+  let injected = ref([]);
+  let view =
+    view_of(
+      ~inject_global=
+        action => {
+          injected := [action, ...injected^];
+          Ui_effect.Ignore;
+        },
+      info,
+    );
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
@@ -146,7 +163,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
-  go(~jumps_to=None, H.unsafe_convert_exn(view));
+  go(~jumps_to=None, view);
 };
 
 /* The id of the binder of type [name] that is bound where [name] already
@@ -179,9 +196,139 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 /* A second `Foo` alias, which statics renames apart from the first. */
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
+/* The inspector's text for the one label in [code] that [f] holds of. */
+let label_message = (code: string, ~f: Info.label => bool): string =>
+  switch (
+    List.filter_map(infos(code), ~f=info =>
+      switch (info) {
+      | InfoLabel(label) when f(label) => Some(label)
+      | _ => None
+      }
+    )
+  ) {
+  | [label] =>
+    Web.CursorInspector.label_info_view(label)
+    |> H.unsafe_convert_exn
+    |> H.inner_text
+    |> String.strip
+  | found =>
+    failf("expected one matching label, found %d", List.length(found))
+  };
+let named = (name: string, label: Info.label): bool =>
+  switch (label.user_term.term) {
+  | Label(n) => String.equal(n, name)
+  | _ => false
+  };
+
 let tests = (
   "CursorInspector",
   [
+    test_case(
+      "a hint that is not a string literal says so",
+      `Quick,
+      () => {
+        let marked =
+          find(infos({|hint "a" ++ "b" test false end|}), ~f=Info.is_error);
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="Expected a string literal"),
+        );
+      },
+    ),
+    test_case("an empty hint still expects a String", `Quick, () =>
+      List.iter(["hint ? test false end", "hint (?) test false end"], ~f=code =>
+        ignore(
+          find(
+            infos(code),
+            ~f=
+              fun
+              | InfoExp({
+                  user_term: { term: EmptyHole, _ },
+                  ana: { term: Atom(String), _ },
+                  _,
+                }) =>
+                true
+              | _ => false,
+          ),
+        )
+      )
+    ),
+    test_case(
+      "a part of an ascribed type that does not fit shows both types",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (String, Int)) in x"),
+            ~f=marked_type,
+          );
+        check(
+          list(string),
+          "the types shown",
+          ["String", "Int"],
+          inspect(marked)
+          |> List.map(~f=t => t.text)
+          |> List.filter(~f=t =>
+               String.equal(t, "String") || String.equal(t, "Int")
+             ),
+        );
+      },
+    ),
+    test_case(
+      "an ascribed tuple type of the wrong size says so in words",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : (Int, Int) = (? : (Int, Int, Int)) in x"),
+            ~f=marked_type,
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(
+            shown,
+            ~substring="Expecting a tuple of 2 elements but got 3 elements",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a tuple of the wrong size is counted with its repeated labels",
+      `Quick,
+      () => {
+        let message = "Expecting a tuple of 3 elements but got 2 elements";
+        let tuple =
+          find(infos("let x : (Int, Int, Int) = (a=1, a=2) in x"), ~f=info =>
+            String.equal(
+              message,
+              Haz3lcore.ErrorPrint.string_of_marks(
+                info,
+                Info.marks_of(info),
+              ),
+            )
+          );
+        let shown =
+          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, tuple));
+        check(
+          bool,
+          "shows the size mismatch in: " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=message),
+        );
+      },
+    ),
     test_case(
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
@@ -349,6 +496,73 @@ let tests = (
             }
           )
           |> subject,
+        );
+      },
+    ),
+    test_case(
+      "a label's message",
+      `Quick,
+      () => {
+        let is_term = (term: Label.term, label: Info.label) =>
+          Label.equal(
+            {
+              ...label.user_term,
+              term,
+            },
+            label.user_term,
+          );
+        List.iter(
+          [
+            ("(x=1)", named("x"), "Label x"),
+            (
+              "(a=1, b=2).b",
+              l => named("b", l) && !List.is_empty(l.dot_labels),
+              "Label b of a tuple with labels: a b",
+            ),
+            (
+              "(a=1, b=2).c",
+              named("c"),
+              "Label c not found in tuple's labels: a b",
+            ),
+            (
+              "(1, 2).a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "().a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "[(1, 2)].a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "module M = { let y = 1 } in M.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
+            (
+              "module M = { } in M.x",
+              named("x"),
+              "Member x not found: this module has no members",
+            ),
+            (
+              "module M = { module N = { let y = 1 } } in M.N.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
+            ("(?=1)", is_term(EmptyHole), "Fillable by any label"),
+            (
+              "(_=1)",
+              is_term(ExplicitNonlabel),
+              "Explicitly unlabeled entry",
+            ),
+          ],
+          ~f=((code, f, expected)) =>
+          check(string, code, expected, label_message(code, ~f))
         );
       },
     ),

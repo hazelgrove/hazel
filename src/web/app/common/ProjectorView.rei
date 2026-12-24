@@ -8,6 +8,7 @@ module ViewCache: {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
+    open_menu: option((string, Util.Menu.state)),
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,
@@ -38,6 +39,8 @@ module ViewCache: {
       ~view: Haz3lcore.ProjectorBase.View.t
     ) =>
     unit;
+  /* Drop all views: for what the lookup does not compare. */
+  let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
   let log_frame: unit => unit;
@@ -61,7 +64,6 @@ module Model: {
   let indication:
     (option(Haz3lcore.Indicated.piece), Util.Id.t) =>
     option(Util.Direction.t);
-  let stack_gap: int;
   let offside_base:
     (~offset: int, Haz3lcore.Measured.measurement, Haz3lcore.Measured.t) => int;
   let mk_status:
