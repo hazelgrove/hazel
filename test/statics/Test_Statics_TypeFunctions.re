@@ -44,10 +44,19 @@ let discarded_argument_test =
             )
           ),
         );
+      /* Of statics alone: Test_Statics_Prelude.statics also goes through each
+         type it records. */
       let work = uses => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "type T0(a) = a in " ++ large ++ uses,
+          );
         let before = TypWalk.work^;
-        no_errors(uses, "type T0(a) = a in " ++ large ++ uses);
-        TypWalk.work^ - before;
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let work = TypWalk.work^ - before;
+        check(int, uses, 0, List.length(errors(info_map)));
+        work;
       };
       List.iter(
         [
@@ -55,13 +64,15 @@ let discarded_argument_test =
           "type Snd(a, b) = b in let x : Snd(T14(Int), Int) = 1 in x",
           "type Snd(a, b) = b in type D = Snd(T14(Int), _) in let x : D(Int) = 1 in x",
         ],
-        ~f=uses =>
-        check(
-          bool,
-          Printf.sprintf("%s takes %d", uses, work(uses)),
-          true,
-          work(uses) < 10_000,
-        )
+        ~f=uses => {
+          let work = work(uses);
+          check(
+            bool,
+            Printf.sprintf("%s takes %d", uses, work),
+            true,
+            work < 10_000,
+          );
+        },
       );
     },
   );
