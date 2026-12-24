@@ -118,8 +118,8 @@ let known: list(exception_) = {
         "module chain",
       ],
     ),
-    /* A module takes a step for each item, and each goes through all of its
-       items for the next one to evaluate (Transition). */
+    /* A member is looked for among all of its module's, for each item sealed to
+       a signature and at each use (Ascriptions.seal, Mod.member). */
     hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). */
