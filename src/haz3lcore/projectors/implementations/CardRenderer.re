@@ -51,6 +51,8 @@ let auto_applies = (v: value): bool =>
    of cards regardless of count. */
 let drawer_rows = (_: value): int => 4;
 
+let drawer_only = false;
+
 let update: (m, a) => m = (_, action) =>
   switch (action) {
   | SetMode(new_mode) => { mode: new_mode }
@@ -190,6 +192,10 @@ module Hand = {
 
 let render =
     (
+      ~scope as _: string,
+      /* A hand of cards is a few rows tall */
+      ~max_rows as _: option(int),
+      ~editor_active as _: bool,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,

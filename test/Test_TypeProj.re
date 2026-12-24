@@ -42,13 +42,21 @@ let shown_on = (x: string, code: string): string => {
         local: _ => Effect.Ignore,
         parent: _ => Effect.Ignore,
         view_seg:
-          (~background as _=?, ~classes as _=?, ~text_only as _=?, _, seg) =>
+          (
+            ~background as _=?,
+            ~classes as _=?,
+            ~text_only as _=?,
+            ~bare as _=?,
+            _,
+            seg,
+          ) =>
           Node.text(Printer.of_segment(~holes="?", seg)),
         status: {
           kind: Statics,
           sort: Exp,
           indication: None,
           selected: false,
+          editor_active: false,
           error: false,
           warning: false,
         },

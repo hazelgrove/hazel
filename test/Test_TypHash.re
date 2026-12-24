@@ -9,7 +9,10 @@ let t = (term: Typ.term): Typ.t => Typ.fresh(term);
 let ty_int = () => t(Atom(Int));
 let ty_bool = () => t(Atom(Bool));
 let arrow = (a, b) => t(Arrow(a, b));
-let labeled = (l, ty) => t(TupLabel(t(Label(l)), ty));
+let labeled = (l, ty) => Typ.labeled_entry(l, ty);
+let prod = entries => t(Prod(entries));
+let unlabeled = (tys: list(Typ.t)): Typ.t =>
+  prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty)));
 let sum = (cs: list((string, option(Typ.t)))): Typ.t =>
   t(
     Sum(
@@ -28,7 +31,7 @@ let hash = (ty: Typ.t): TypHash.t =>
 /* [n] fields, then [last], then a tuple of [n] such fields again */
 let ends_in_own_start = (n, field: unit => Typ.t, last: Typ.t): Typ.t => {
   let fields = () => List.init(n, ~f=_ => field());
-  t(Prod(fields() @ [last, t(Prod(fields()))]));
+  unlabeled(fields() @ [last, unlabeled(fields())]);
 };
 
 let same = (name, a, b) =>
@@ -159,8 +162,16 @@ let twin = (ty: Typ.t): Typ.t =>
         },
     ty,
   );
+/* consistent_by_hash's question, asked with no memo */
+let consistent_directly = (x, y) =>
+  switch (Ascriptions.unroll(y)) {
+  | Some(y) => Ascriptions.unrolled_consistent(x, y)
+  | None => false
+  };
+
 let remembered_is_direct =
   QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
       ~count=500,
@@ -169,15 +180,10 @@ let remembered_is_direct =
         QCheck_Util.arb_typ(~minimal_idents=true, 5),
       ),
       ((a, b)) => {
-        /* consistent_by_hash's question, asked with no memo */
-        let direct = (x, y) =>
-          switch (Ascriptions.unroll(y)) {
-          | Some(y) => Ascriptions.unrolled_consistent(x, y)
-          | None => false
-          };
         let memo = Ascriptions.consistent_by_hash;
         List.for_all(
-          ~f=((x, y)) => Bool.equal(memo(x, y), direct(x, y)),
+          ~f=
+            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
           [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
         );
       },
@@ -192,7 +198,17 @@ let family = arg => {
   let body =
     sum([
       ("Nil", None),
-      ("Cons", Some(t(Prod([variable("a"), applied(variable("a"))])))),
+      (
+        "Cons",
+        Some(
+          t(
+            Prod([
+              Unlabeled(variable("a")),
+              Unlabeled(applied(variable("a"))),
+            ]),
+          ),
+        ),
+      ),
     ]);
   let head = t(Rec(binder("R"), t(TypAbs(binder("a"), body))));
   t(TypParamAp(head, arg));
@@ -247,6 +263,24 @@ let tests = (
       }
     }),
     test_case("the corpus: one hash, one type", `Slow, census),
+    /* 2254/F273 */
+    test_case(
+      "a recursion without a name that is an unbound variable",
+      `Quick,
+      () => {
+        let unnamed = t(Rec(TPat.fresh(EmptyHole), variable("x")));
+        List.iter([ty_int(), variable("x"), variable("y")], ~f=ty =>
+          List.iter([(unnamed, ty), (ty, unnamed)], ~f=((a, b)) =>
+            check(
+              bool,
+              Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
+              consistent_directly(a, b),
+              Ascriptions.consistent_by_hash(a, b),
+            )
+          )
+        );
+      },
+    ),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */
     test_case(
@@ -315,8 +349,8 @@ let tests = (
     ),
     same(
       "a copy with every id replaced",
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
-      t(Prod([labeled("x", ty_int()), labeled("y", ty_bool())])),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
+      prod([labeled("x", ty_int()), labeled("y", ty_bool())]),
     ),
     same(
       "an unknown's provenance does not count",
@@ -331,44 +365,45 @@ let tests = (
     ),
     differ(
       "different labels",
-      labeled("x", ty_int()),
-      labeled("y", ty_int()),
+      prod([labeled("x", ty_int())]),
+      prod([labeled("y", ty_int())]),
+    ),
+    differ(
+      "a labeled field and an unlabeled one",
+      prod([labeled("x", ty_int())]),
+      prod([Unlabeled(ty_int())]),
     ),
     differ("a list and its element", t(List(ty_int())), ty_int()),
     /* strudelize's sound.hz: a pair's running hash met its own last
        part, the same pair, and cancelled to zero */
     differ(
       "two tuples that end in a copy of their own first two parts",
-      t(Prod([ty_int(), ty_bool(), t(Prod([ty_int(), ty_bool()]))])),
-      t(Prod([ty_bool(), ty_int(), t(Prod([ty_bool(), ty_int()]))])),
+      unlabeled([ty_int(), ty_bool(), unlabeled([ty_int(), ty_bool()])]),
+      unlabeled([ty_bool(), ty_int(), unlabeled([ty_bool(), ty_int()])]),
     ),
     /* other shapes that cancelled to zero */
     differ(
       "an empty tuple in a tuple, and a field with a tuple of it",
-      t(Prod([t(Prod([]))])),
-      t(Prod([ty_int(), t(Prod([ty_int()]))])),
+      unlabeled([unlabeled([])]),
+      unlabeled([ty_int(), unlabeled([ty_int()])]),
     ),
     differ(
       "a tuple's own start before its last field",
-      t(
-        Prod([
-          ty_int(),
-          ty_bool(),
-          t(Prod([ty_int(), ty_bool()])),
-          ty_int(),
-        ]),
-      ),
-      t(
-        Prod([
-          ty_bool(),
-          ty_int(),
-          t(Prod([ty_bool(), ty_int()])),
-          ty_int(),
-        ]),
-      ),
+      unlabeled([
+        ty_int(),
+        ty_bool(),
+        unlabeled([ty_int(), ty_bool()]),
+        ty_int(),
+      ]),
+      unlabeled([
+        ty_bool(),
+        ty_int(),
+        unlabeled([ty_bool(), ty_int()]),
+        ty_int(),
+      ]),
     ),
     /* a type with no parts is hashed from its tag alone, an int: 1026 for
-       Unknown and 9098 for ExplicitNonlabel. A tuple of that many fields
+       Unknown. A tuple of that many fields
        must not be confused with that part following them. */
     differ(
       "Unknown after 1026 fields, then a copy of them",
@@ -376,14 +411,13 @@ let tests = (
       ends_in_own_start(1026, ty_bool, t(Unknown(Internal))),
     ),
     differ(
-      "ExplicitNonlabel after 9098 fields, then a copy of them",
-      ends_in_own_start(9098, ty_int, t(ExplicitNonlabel)),
-      ends_in_own_start(9098, ty_bool, t(ExplicitNonlabel)),
-    ),
-    differ(
       "one more field",
-      t(Prod([ty_int(), ty_bool()])),
-      t(Prod([ty_int(), ty_bool(), ty_int()])),
+      prod([Unlabeled(ty_int()), Unlabeled(ty_bool())]),
+      prod([
+        Unlabeled(ty_int()),
+        Unlabeled(ty_bool()),
+        Unlabeled(ty_int()),
+      ]),
     ),
     {
       let a = TyVar.of_written("a");

@@ -1,6 +1,6 @@
 /* 2254/F204. A recursive labeled tuple is a tuple wherever a tuple is
-   expected: at a projection, an extension, and where a single value or
-   pattern is lifted into a tuple of one label. */
+   expected: at a projection and at an extension. But no single value or
+   pattern is lifted into one of one label (2782): that need not end. */
 
 let evaluates_to = Test_Statics_EmbeddedTypes.evaluates_to;
 
@@ -43,6 +43,18 @@ let nested = (~depth, left, inner, right) =>
   ++ inner
   ++ String.concat(List.init(depth, ~f=_ => right));
 
+/* `type L1 = (next = …Int…) in type L2 = (next = …L1…) in …`. */
+let levels = (~depth, field) =>
+  String.concat(
+    List.init(depth, ~f=i =>
+      Printf.sprintf(
+        "type L%d = (next = %s) in ",
+        i + 1,
+        field(i == 0 ? "Int" : Printf.sprintf("L%d", i)),
+      )
+    ),
+  );
+
 let tests = (
   "Statics.RecursiveLabels",
   [
@@ -70,20 +82,18 @@ let tests = (
       nest
       ++ "let b : B(Int) = (v = [(v = [])]) in case b.v | [_] => 1 | _ => 2 end",
     ),
-    evaluates_to(
-      "a value lifted into it",
-      "1",
-      nest ++ "let b : B(Int) = [[]] in case b.v | [_] => 1 | _ => 2 end",
+    one_error(
+      "no value is lifted into it",
+      nest ++ "let b : B(Int) = [] in case b.v | [] => 1 | _ => 2 end",
     ),
-    evaluates_to(
-      "a pattern lifted into it",
-      "1",
-      nest ++ "let b : B(Int) = [] in case b | [] => 1 | _ :: _ => 2 end",
+    one_error(
+      "nor into one without parameters",
+      kids ++ "let r : R = [] in r.kids",
     ),
-    evaluates_to(
-      "a pattern lifted inside a lifted pattern",
-      "1",
-      nest ++ "let b : B(Int) = [[]] in case b | [[]] => 1 | _ => 2 end",
+    with_errors(
+      2,
+      "nor a pattern",
+      nest ++ "let b : B(Int) = (v = []) in case b | [] => 1 | _ :: _ => 2 end",
     ),
     evaluates_to(
       "a pattern lifted inside a lifted pattern, without recursion",
@@ -94,31 +104,36 @@ let tests = (
       "an argument that has the type is not lifted again",
       "0",
       nest
-      ++ "let b : B(Int) = [] in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
+      ++ "let b : B(Int) = (v = []) in let f : B(Int) -> Int = fun x -> case x.v | [] => 0 | _ => 1 end in f(b)",
     ),
     /* A lift at every level, or a list. Were any to analyze what is in it
        twice at one type, these would not finish. */
     without_errors(
       "patterns lifted at many levels",
-      "type L = (next = Option(L)) in fun (l : L) -> case l | "
-      ++ nested(~depth=40, "Some(", "None", ")")
+      levels(~depth=30, before => "Option(" ++ before ++ ")")
+      ++ "fun (l : L30) -> case l | "
+      ++ nested(~depth=30, "Some(", "1", ")")
       ++ " => 1 | _ => 2 end",
     ),
     without_errors(
       "values lifted at many levels",
-      kids ++ "let r : R = " ++ nested(~depth=30, "[", "", "]") ++ " in 1",
+      levels(~depth=30, before => "[" ++ before ++ "]")
+      ++ "let r : L30 = "
+      ++ nested(~depth=30, "[", "1", "]")
+      ++ " in 1",
     ),
     without_errors(
       "values lifted at many levels, by a constructor",
-      "type L = (next = Option(L)) in let l : L = "
-      ++ nested(~depth=30, "Some(", "None", ")")
+      levels(~depth=30, before => "Option(" ++ before ++ ")")
+      ++ "let l : L30 = "
+      ++ nested(~depth=30, "Some(", "1", ")")
       ++ " in 1",
     ),
     without_errors(
       "list patterns lifted at many levels",
-      kids
-      ++ "fun (r : R) -> case r | "
-      ++ nested(~depth=30, "[", "", "]")
+      levels(~depth=30, before => "[" ++ before ++ "]")
+      ++ "fun (r : L30) -> case r | "
+      ++ nested(~depth=30, "[", "1", "]")
       ++ " => 1 | _ => 2 end",
     ),
     without_errors(
@@ -129,9 +144,9 @@ let tests = (
     ),
     without_errors(
       "cons patterns at many levels",
-      kids
-      ++ "fun (r : R) -> case r | "
-      ++ nested(~depth=30, "(", "[]", " :: _)")
+      levels(~depth=30, before => "[" ++ before ++ "]")
+      ++ "fun (r : L30) -> case r | "
+      ++ nested(~depth=29, "(", "[]", " :: _)")
       ++ " => 1 | _ => 2 end",
     ),
     /* Marked at both, as where neither is lifted. */

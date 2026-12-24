@@ -41,50 +41,46 @@ let poly_pair_tolerant = (ctx, ty) =>
   poly_pair(ctx, ty)
   |> Option.value(~default=(None, Unknown(Internal) |> temp));
 
+/* The elements arranged as the product's fields are, by what each says about
+   its label (TupleEntry.arrange), and the fields */
 let rec prod_strict
         : type a.
-            (
-              Ctx.t,
-              list(a),
-              a => option((string, a)),
-              Typ.t,
-              (string, a) => a
-            ) =>
-            (list(a), option(list(Typ.t))) =
-        (ctx: Ctx.t, es, get_label_es, ty: Typ.t, constructor) => {
+            (Ctx.t, list(a), a => TupleEntry.claim, Typ.t) =>
+            (list(a), option(list(TupleEntry.t(Typ.t)))) =
+        (ctx: Ctx.t, es, claim, ty: Typ.t) => {
   switch (term_of(head(ctx, ty))) {
-  | Parens(ty) => prod_strict(ctx, es, get_label_es, ty, constructor)
-  | Prod(tys: list(Typ.t)) =>
+  | Parens(ty) => prod_strict(ctx, es, claim, ty)
+  | Prod(tys) =>
     if (List.length(es) != List.length(tys)) {
       (es, None);
     } else {
       (
-        LabeledTuple.rearrange(
-          match_tup_label,
-          get_label_es,
-          tys,
-          es,
-          constructor,
-        ),
+        TupleEntry.arrange(~place=label_claim, ~entry=claim, tys, es),
         Some(tys),
       );
     }
   | Unknown(SynSwitch) => (
       es,
-      Some(List.init(List.length(es), ~f=_ => Unknown(SynSwitch) |> temp)),
+      Some(
+        List.init(List.length(es), ~f=_ =>
+          Grammar.Unlabeled(Unknown(SynSwitch) |> temp)
+        ),
+      ),
     )
   | _ => (es, None)
   };
 };
 
-let prod = (ctx, es, get_label_es, ty, constructor) => {
-  let (es, tys_opt) = prod_strict(ctx, es, get_label_es, ty, constructor);
+let prod = (ctx, es, claim, ty) => {
+  let (es, tys_opt) = prod_strict(ctx, es, claim, ty);
   (
     es,
     tys_opt
     |> Option.value(
          ~default=
-           List.init(List.length(es), ~f=_ => Unknown(Internal) |> temp),
+           List.init(List.length(es), ~f=_ =>
+             Grammar.Unlabeled(Unknown(Internal) |> temp)
+           ),
        ),
   );
 };
@@ -102,24 +98,19 @@ let list_tolerant = (ctx, ty) =>
 
 /* Ok: the component types at the requested arity. Error: the arity the type
    actually has, when it disagrees. */
-let rec args = (ctx, ty, arity): result(list(Typ.t), int) => {
+let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => args(ctx, ty, arity)
   | Prod(tys) when List.length(tys) == arity => Ok(tys)
   | Prod(tys) => Error(List.length(tys))
-  | _ when arity == 1 => Ok([ty])
-  | Unknown(_) => Ok(List.init(arity, ~f=_ => Unknown(Internal) |> temp))
+  | _ when arity == 1 => Ok([Grammar.Unlabeled(ty)])
+  | Unknown(_) =>
+    Ok(
+      List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
+    )
   | _ => Error(1)
   };
 };
-
-let label = (ctx, ty): option((Typ.t, Typ.t)) =>
-  switch (term_of(head(ctx, ty))) {
-  | TupLabel({ term: Label(ml), _ }, ty) => Some((Label(ml) |> temp, ty))
-  | Unknown(SynSwitch) =>
-    Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
-  | _ => None
-  };
 
 type ana_ctr_decl =
   | NotInAna
@@ -140,9 +131,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | List(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -153,6 +142,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Deferral
     | Sig(_) => ty
     };
   };

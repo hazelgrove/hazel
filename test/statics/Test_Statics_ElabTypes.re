@@ -14,9 +14,10 @@
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
    statics of its own (labels of tuples), tuple extension, names and
    constructors that are free, terms that did not parse, livelits, derivations,
-   theorems and proofs. Modules, recursive functions and labeled tuples are only
-   in the programs of the documentation, and type definitions only in front of
-   the random ones. */
+   theorems and proofs, a partial application that a labeled argument is still to
+   come for. Modules and recursive functions are only in the programs
+   of the documentation, and type definitions only in front of the random
+   ones. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -40,9 +41,16 @@ let head = (ty: Typ.t): Typ.term =>
 
 /* Whether [a] says all that [b] does, and whether they say the same. Where
    statics says so it is so; where it does not see it, the check of
-   Test_Statics_TypeEquality can, which looks at the types as far as they go. */
+   Test_Statics_TypeEquality can, which looks at the types as far as they go.
+   `(?)`, `_ = ?` and `? = ?` are `?` here. An entry of a tuple's type that is
+   one of the first two takes no label, which statics knows of `(e : A, 1)` where
+   `A` is an alias of `?`, and of `(e, 1)` at `(_ = ?, Int)`. The elaboration does
+   not: a cast to `(?)` gives a value nothing (TupleEntry.close_type_if), and a
+   tuple gets no `_` that the program does not write. What label `? = ?` has is
+   not known either, so it says no more than `?`. */
 let at_least = (a: Typ.t, b: Typ.t): bool =>
-  Typ.is_more_precise(Ctx.empty, a, b) || is_meet(Ctx.empty, a, b, a);
+  Typ.is_more_precise(Ctx.empty, a, b)
+  || is_meet(~held=false, Ctx.empty, a, b, a);
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* What the variables of a pattern are bound to, matched with a value of type
@@ -53,18 +61,12 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Asc(p, ty) => bound(p, Some(ty))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
-  | TupLabel(_, p) =>
-    let inner =
-      switch (Option.map(ty, ~f=Typ.term_of)) {
-      | Some(TupLabel(_, ty)) => Some(ty)
-      | _ => ty
-      };
-    bound(p, inner);
-  | Tuple(ps) =>
+  | Tuple(entries) =>
+    let ps = List.map(entries, ~f=TupleEntry.value);
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(tys, ~f=Option.some)
+        List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
       };
@@ -84,10 +86,9 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | Constructor(_)
-  | Label(_) => []
+  | LabelLit(_) => []
   }
 and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
@@ -127,15 +128,12 @@ let rec type_of =
       Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
-    | Tuple(es) =>
-      let+ tys = Option.all(List.map(es, ~f=go));
-      Prod(tys) |> temp;
-    | TupLabel(l, e) =>
-      let* ty = go(e);
-      switch (l.term) {
-      | Label(name) => Some(TupLabel(Label(name) |> temp, ty) |> temp)
-      | _ => None
-      };
+    | Tuple(entries) =>
+      let+ tys =
+        Option.all(
+          List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
+        );
+      Prod(TupleEntry.with_values(entries, tys)) |> temp;
     | ListLit([]) => Some(List(unknown) |> temp)
     | ListLit(es) =>
       let+ ty = one(List.map(es, ~f=go));
@@ -204,7 +202,13 @@ let rec type_of =
     /* A function of the arguments left out. Those given are held as they are. */
     | DeferredAp(fn, args) =>
       let given =
-        List.map(args, ~f=arg => Exp.is_deferral(arg) ? None : go(arg));
+        List.map(
+          args,
+          ~f=entry => {
+            let arg = TupleEntry.value(entry);
+            Exp.is_deferral(arg) ? None : go(arg);
+          },
+        );
       let* fn = go(fn);
       switch (head(fn)) {
       | Arrow(ty_in, out) =>
@@ -212,28 +216,39 @@ let rec type_of =
           switch (head(ty_in)) {
           | Prod(tys) when List.length(tys) == List.length(args) =>
             Some(tys)
-          | Unknown(_) => Some(List.map(args, ~f=_ => unknown))
+          | Unknown(_) =>
+            Some(List.map(args, ~f=_ => Grammar.Unlabeled(unknown)))
           | _ => None
           };
-        let+ tys = tys;
-        List.iter2_exn(given, tys, ~f=(ty, ty_in) =>
+        let* tys = tys;
+        List.iter2_exn(
+          given, List.map(tys, ~f=TupleEntry.value), ~f=(ty, ty_in) =>
           switch (ty) {
           | Some(ty) when !at_least(ty, ty_in) => at(e, Types([ty, ty_in]))
           | Some(_)
           | None => ()
           }
         );
+        let is_left = arg => Exp.is_deferral(TupleEntry.value(arg));
+        /* One with a label takes an argument with it or without. */
+        let takes_two_ways =
+          List.exists(args, ~f=arg =>
+            is_left(arg) && Option.is_some(TupleEntry.known_label_name(arg))
+          );
         let left =
           List.zip_exn(args, tys)
           |> List.filter_map(~f=((arg, ty)) =>
-               Exp.is_deferral(arg) ? Some(ty) : None
+               is_left(arg) ? Some(ty) : None
              );
+        /* Nor is it known what one takes that has a hole for a label. */
+        let waits = List.exists(args, ~f=TupleEntry.label_unknown);
         let ty_in =
           switch (left) {
-          | [ty] => ty
+          | _ when waits => unknown
+          | [ty] => TupleEntry.value(ty)
           | tys => Prod(tys) |> temp
           };
-        Arrow(ty_in, out) |> temp;
+        takes_two_ways ? None : Some(Arrow(ty_in, out) |> temp);
       | Unknown(_) => Some(unknown)
       | _ => None
       };
@@ -352,6 +367,7 @@ let differing =
         }
       | InfoDrv(_)
       | InfoPat(_)
+      | InfoLabel(_)
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoMod(_)
@@ -373,14 +389,17 @@ let rec ill_held = (v: Exp.t): option(string) => {
     switch (v.term, head(ty)) {
     | (_, Unknown(_))
     | (Asc(_), _) => true
-    | (Parens(v), _)
-    | (TupLabel(_, v), _) => is_of(v, ty)
-    | (_, TupLabel(_, ty)) => is_of(v, ty)
+    | (Parens(v), _) => is_of(v, ty)
     | (Atom(a), Atom(c)) => Atom.equal_cls(Atom.cls_of_t(a), c)
     | (ListLit(vs), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
     | (Tuple(vs), Prod(tys)) =>
       List.length(vs) == List.length(tys)
-      && List.for_all2_exn(vs, tys, ~f=is_of)
+      && List.for_all2_exn(vs, tys, ~f=(v, ty) =>
+           TupleEntry.(
+             may_line_up(term_claim(v), Typ.label_claim(ty))
+             && is_of(value(v), value(ty))
+           )
+         )
     | (Constructor(_, Some(Some(own))), _)
     | (
         Ap(
@@ -408,10 +427,9 @@ let rec ill_held = (v: Exp.t): option(string) => {
     | _ => ill_held(arg)
     }
   | Asc(v, _)
-  | Parens(v)
-  | TupLabel(_, v) => ill_held(v)
-  | ListLit(vs)
-  | Tuple(vs) => all(vs)
+  | Parens(v) => ill_held(v)
+  | ListLit(vs) => all(vs)
+  | Tuple(entries) => all(List.map(entries, ~f=TupleEntry.value))
   | Cons(v1, v2)
   | BinOp(_, v1, v2)
   | Ap(_, v1, v2) => all([v1, v2])
@@ -506,8 +524,22 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
               sub(~scope, t2),
             )
       )
-    | Tuple(tys) =>
-      "(" ++ String.concat(~sep=", ", List.map(tys, ~f=ty => sub(ty))) ++ ")"
+    /* Mostly with the labels of the type. A tuple of one entry is one only with
+       something written of its label. */
+    | Tuple(entries) =>
+      let label = label =>
+        switch (label) {
+        | Unwritten => ""
+        | Label_hole => pick(["?=", "x="], rs)
+        | Explicit_none
+        | Name(_) => below(4, rs) == 0 ? "" : print_label(label)
+        };
+      "("
+      ++ (
+        List.map(entries, ~f=((l, ty)) => label(l) ++ sub(ty))
+        |> String.concat(~sep=", ")
+      )
+      ++ ")";
     | Open([]) => "?"
     | Poly(Any, _) => "?"
     | Poly(Named(n), _) =>
@@ -522,12 +554,12 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
       | None => c
       | Some(ty) => sp("%s(%s)", c, sub(like(ty, rs)))
       };
-    | Hole => pick(["?", "1", "true", "N"], rs)
+    | Hole
+    | Held => pick(["?", "1", "true", "N"], rs)
     /* Unrolled, a type has none of these forms. */
     | Param(_)
     | Use(_)
     | Written(_)
-    | Record(_)
     | Get(_)
     | Bound(_)
     | Dropped(_) => "?"
@@ -591,7 +623,7 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
       | _ =>
         let (c, takes) = pick(takes, rs);
         switch (takes) {
-        | Tuple([t1, t2]) when below(2, rs) == 0 =>
+        | Tuple([(_, t1), (_, t2)]) when below(2, rs) == 0 =>
           below(2, rs) == 0
             ? by_name(
                 sp("%s(%s, _)", c, sub(like(t1, rs))),
@@ -731,7 +763,7 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         | Sum(entries) =>
           List.filter_map(entries, ~f=((c, payload)) =>
             switch (payload) {
-            | Some(Tuple([t1, t2])) => Some((c, t1, t2))
+            | Some(Tuple([(_, t1), (_, t2)])) => Some((c, t1, t2))
             | _ => None
             }
           )
@@ -784,7 +816,17 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         | Int => "0"
         | Bool => "true"
         | List(_) => "[]"
-        | Tuple([_, _]) => pick(["(0, _)", "(_, true)"], rs)
+        | Tuple([(l1, _), (l2, _)]) =>
+          let (l1, l2) = (print_label(l1), print_label(l2));
+          pick(
+            [
+              "(0, _)",
+              "(_, true)",
+              sp("(%s0, %s_)", l1, l2),
+              sp("(%s_, %strue)", l1, l2),
+            ],
+            rs,
+          );
         | Sum([(c, None), ..._]) => c
         | Sum([(c, Some(_)), ..._]) => c ++ "(_)"
         | _ => pick(["0", "true", "N"], rs)
@@ -826,8 +868,20 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
               ...scope'.vars,
             ],
           };
-          let of_ = sub(like(Tuple([t1, t2]), rs));
-          switch (below(3, rs)) {
+          let of_ = sub(like(labeled([t1, t2], rs), rs));
+          switch (below(4, rs)) {
+          | 3 =>
+            let (l1, l2) =
+              pick([("x=", "y="), ("", "y="), ("y=", "")], rs);
+            sp(
+              "(let (%s%s, %s%s) = %s in %s)",
+              l1,
+              x,
+              l2,
+              y,
+              of_,
+              sub(~scope=scope', ty),
+            );
           | 0 =>
             sp(
               "(let (%s, %s) = %s in %s)",
@@ -963,7 +1017,10 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   switch (of_two) {
   | [] => (
       "(typfun a, b -> fun (x : a, y : b) -> x)",
-      Arrow(Tuple([Param(0), Param(1)]), Param(0)),
+      Arrow(
+        Tuple([(Unwritten, Param(0)), (Unwritten, Param(1))]),
+        Param(0),
+      ),
     )
   | _ =>
     let (i, entries) = pick(of_two, rs);
@@ -1016,6 +1073,7 @@ let program = (rs): string => {
     pick(
       [
         two_with_holes,
+        two_with_labels,
         two_with_closed_holes,
         one_family,
         two_definitions(~changes=true),
@@ -1110,9 +1168,70 @@ let slides =
     )
   );
 
+/* What only the type knows of the labels is put on the tuple by a cast. */
+let label_from_the_type =
+  Alcotest.(
+    test_case("a label that the tuple does not have", `Quick, () =>
+      List.iter(
+        [
+          "let t : (z=Int, x=Int) = (1, ?=2) in t",
+          "type P(s, t) = (z=s, x=t) in let t : P(Int, Int) = (1, ?=2) in t",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
+let labels_of_the_type_only =
+  Alcotest.(
+    test_case("an entry whose type alone has a `_` or a hole", `Quick, () =>
+      List.iter(
+        [
+          "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
+          "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
+          "let t : (Int, _=?) = (1, (true : ?)) in t",
+          "type T(a, b) = + N + C((b, ?=b, a)) in let x : ? = 1 in C((_=1, x, x))",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
+/* A partial application takes `?` while the program does not say yet what label
+   its function's argument has. */
+let label_not_known_yet =
+  Alcotest.(
+    test_case("a partial application at a label not known yet", `Quick, () =>
+      List.iter(
+        [
+          "type T(a) = + C((?=a, Bool)) in let c : T(Int) = C(1, true) in C(_, true)",
+          "type T = + C((?=Int, Bool)) in C(_, true)",
+          "let f : (?=Int, Bool) -> Int = ? in f(_, true)",
+          "let f : (?=Int, Bool) -> Int = ? in f(1, _)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    label_from_the_type,
+    label_not_known_yet,
+    labels_of_the_type_only,
     slides,
     elaborations(
       ~speed_level=`Quick,

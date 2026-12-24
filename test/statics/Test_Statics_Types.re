@@ -75,22 +75,6 @@ let derive_typ_tests = [
   ),
   /* Unknown(EmptyHole) */
   test_case(
-    "EmptyHole under LabelExpected => EmptyLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Unknown(Hole(EmptyHole)) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Empty label",
-        ([], Some(Message.EmptyLabel)),
-        status,
-      );
-    },
-  ),
-  test_case(
     "EmptyHole under TypeExpected => Type(ty)",
     `Quick,
     () => {
@@ -193,22 +177,6 @@ let derive_typ_tests = [
       );
     },
   ),
-  test_case(
-    "Var non-label under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
   /* Var(name) with Constructor/VariantExpected */
   test_case(
     "Var under ConstructorExpected Unique => Variant(name, sum)",
@@ -275,96 +243,6 @@ let derive_typ_tests = [
     },
   ),
   test_case(
-    "Label under LabelExpected Unique => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Label ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (present) => Duplicate",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let dupes = ["a", "b"];
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, dupes), ty);
-      check(
-        typ_status_testable,
-        "Duplicate label",
-        ([Mark.DuplicateLabel("a", ty)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (absent) => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, ["x"]), ty);
-      check(
-        typ_status_testable,
-        "WantLabel when not expected duplicate",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (included) => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["p", "q"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Projection ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (not included) => InvalidLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let labels = ["x", "y"];
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(labels)),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Invalid projection label",
-        ([Mark.InvalidLabel("p", labels)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
     "Label under ConstructorExpected => WantConstructorFoundType",
     `Quick,
     () => {
@@ -412,42 +290,6 @@ let derive_typ_tests = [
         typ_status_testable,
         "Atom type ok",
         ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Other type under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel for non-label",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Other type under LabelProjectionExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["a"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "WantLabel for non-label (projection)",
-        ([Mark.TypWantLabel], None),
         status,
       );
     },
@@ -526,52 +368,6 @@ let derive_typ_tests = [
       );
     },
   ),
-  test_case(
-    "Parens and Projector under LabelExpected/LabelProjectionExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let fold_data: Grammar.projector_data = {
-        kind: ProjectorKind.Fold,
-        model: "",
-      };
-      let inner = Label("a") |> Typ.temp;
-      let parens_ty = Parens(inner) |> Typ.temp;
-      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
-      check(
-        typ_status_testable,
-        "Parens(Label) under LabelExpected",
-        ([Mark.TypWantLabel], None),
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), parens_ty),
-      );
-      check(
-        typ_status_testable,
-        "Parens(Label) under LabelProjectionExpected",
-        ([Mark.TypWantLabel], None),
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["a"])),
-          parens_ty,
-        ),
-      );
-      check(
-        typ_status_testable,
-        "Projector(Label) under LabelExpected",
-        ([Mark.TypWantLabel], None),
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), proj_ty),
-      );
-      check(
-        typ_status_testable,
-        "Projector(Label) under LabelProjectionExpected",
-        ([Mark.TypWantLabel], None),
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["a"])),
-          proj_ty,
-        ),
-      );
-    },
-  ),
 ];
 
 let warned = item => Some(Warnings([item]));
@@ -603,6 +399,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) => acc
     }
   );

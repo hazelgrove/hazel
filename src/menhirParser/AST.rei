@@ -82,6 +82,14 @@ type typ_provenance =
   | EmptyHole;
 let gen_typ_provenance: QCheck.Gen.t(typ_provenance);
 let arb_typ_provenance: QCheck.arbitrary(typ_provenance);
+/* A label as the parser reads it: a name, quoted or not, a `_`, a `?`, or a
+   token of another sort (the `1` of `(1="hello")`), which reads as an invalid
+   label */
+type label_token =
+  | LabelName(string)
+  | NonLabel
+  | LabelHole
+  | IllSortedLabel(string);
 [@deriving (show({ with_path: false }), sexp, eq)]
 type tpat =
   | InvalidTPat(string)
@@ -188,12 +196,17 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module(list(mod_item))
-  | ModuleExp(pat, exp, exp)
+  | ModuleExp(mpat, exp, exp)
 and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(pat, exp)
+  | ModItemModule(mpat, exp)
+and mpat =
+  | InvalidMPat(string)
+  | EmptyHoleMPat
+  | VarMPat(string)
+  | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
@@ -208,7 +221,6 @@ let gen_non_empty_array: int => QCheck.Gen.t(array(int));
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
-let gen_label: QCheck.Gen.t(string);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
 let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
 let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
@@ -222,6 +234,7 @@ let standalone_typs: typ => list(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
+let shrink_mpat: QCheck.Shrink.t(mpat);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 

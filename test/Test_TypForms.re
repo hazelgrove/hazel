@@ -13,10 +13,15 @@ let tvar = s => tp(Var(name(s)));
 let int_ = () => t(Atom(Int));
 let bool_ = () => t(Atom(Bool));
 let unknown = () => t(Unknown(Internal));
-let hole = () => t(ExplicitNonlabel);
+let deferred = () => t(Deferral);
 let arrow = (a, b) => t(Arrow(a, b));
 let label = l => t(Label(l));
-let tup_label = (l, ty) => t(TupLabel(label(l), ty));
+let label_of = (term: Language.Label.term): Language.Label.t =>
+  IdTagged.fresh(term);
+let entry_of = (label, ty): TupleEntry.t(Typ.t) =>
+  Labeled(IdTagged.IdTag.fresh(), label_of(label), ty);
+let tuple = tys => t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
+let record = (l, ty) => t(Prod([entry_of(Label(l), ty)]));
 let pair = () => t(TypTuple([int_(), bool_()]));
 let exp = (term: Exp.term): Exp.t => IdTagged.fresh(term);
 let sig_item = (term: Sig.term): Sig.t => IdTagged.fresh(term);
@@ -42,16 +47,28 @@ let forms = (): list((string, Typ.t)) => [
   ("abs", t(TypAbs(tvar("a"), var("a")))),
   ("apply", t(TypParamAp(var("F"), int_()))),
   ("apply many", t(TypParamAp(var("F"), pair()))),
-  ("deferred", t(TypParamAp(var("F"), hole()))),
+  ("deferred", t(TypParamAp(var("F"), deferred()))),
   ("group", pair()),
   ("sum", t(Sum([variant("A", None), variant("B", Some(int_()))]))),
   ("bad sum", t(Sum([ConstructorMap.BadEntry(int_())]))),
   ("void", t(Sum([]))),
-  ("tuple", t(Prod([int_(), bool_()]))),
-  ("record", t(Prod([tup_label("x", int_())]))),
-  ("nonlabel", hole()),
+  ("tuple", tuple([int_(), bool_()])),
+  ("record", record("x", int_())),
+  (
+    "record of two",
+    t(
+      Prod([entry_of(Label("x"), int_()), entry_of(Label("y"), bool_())]),
+    ),
+  ),
+  (
+    "part record",
+    t(Prod([entry_of(Label("x"), int_()), Unlabeled(int_())])),
+  ),
+  ("explicitly unlabeled", t(Prod([entry_of(ExplicitNonlabel, int_())]))),
+  ("label hole", t(Prod([entry_of(EmptyHole, int_())]))),
+  ("bad label", t(Prod([entry_of(Invalid("1"), int_())]))),
+  ("deferral", deferred()),
   ("label", label("x")),
-  ("tup label", tup_label("x", int_())),
   ("parens", t(Parens(int_()))),
   (
     "projector",
@@ -80,16 +97,11 @@ let forms = (): list((string, Typ.t)) => [
   ("proof", t(ProofOf(exp(Var("p"))))),
   (
     "projection",
-    t(ProdProjection(t(Prod([tup_label("x", int_())])), label("x"))),
+    t(ProdProjection(record("x", int_()), label_of(Label("x")))),
   ),
   (
     "extension",
-    t(
-      ProdExtension(
-        t(Prod([tup_label("x", int_())])),
-        t(Prod([tup_label("y", int_())])),
-      ),
-    ),
+    t(ProdExtension(record("x", int_()), record("y", int_()))),
   ),
   (
     "signature",
@@ -174,20 +186,29 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ("apply", t(TypParamAp(var("G"), int_()))),
   ("apply", t(TypParamAp(var("F"), bool_()))),
   ("apply many", t(TypParamAp(var("F"), t(TypTuple([int_(), int_()]))))),
-  ("deferred", t(TypParamAp(var("G"), hole()))),
+  ("deferred", t(TypParamAp(var("G"), deferred()))),
   ("group", t(TypTuple([int_(), int_()]))),
   ("group", t(TypTuple([int_(), bool_(), int_()]))),
   ("sum", t(Sum([variant("A", None), variant("B", Some(bool_()))]))),
   ("sum", t(Sum([variant("A", None), variant("B", None)]))),
   ("sum", t(Sum([variant("A", None), variant("C", Some(int_()))]))),
   ("sum", t(Sum([variant("A", None)]))),
-  ("tuple", t(Prod([int_(), int_()]))),
-  ("tuple", t(Prod([int_(), bool_(), int_()]))),
-  ("record", t(Prod([tup_label("x", bool_())]))),
-  ("record", t(Prod([tup_label("y", int_())]))),
+  ("tuple", tuple([int_(), int_()])),
+  ("tuple", tuple([int_(), bool_(), int_()])),
+  ("record", record("x", bool_())),
+  ("record", record("y", int_())),
   ("label", label("y")),
-  ("tup label", tup_label("x", bool_())),
-  ("tup label", tup_label("y", int_())),
+  (
+    "record of two",
+    t(
+      Prod([entry_of(Label("x"), int_()), entry_of(Label("y"), int_())]),
+    ),
+  ),
+  (
+    "part record",
+    t(Prod([entry_of(Label("y"), int_()), Unlabeled(int_())])),
+  ),
+  ("explicitly unlabeled", t(Prod([entry_of(ExplicitNonlabel, bool_())]))),
   ("parens", t(Parens(bool_()))),
   ("rec", t(Rec(tvar("r"), t(List(int_()))))),
   ("poly", t(Poly(tvar("a"), arrow(var("a"), int_())))),
@@ -203,16 +224,11 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ("proof", t(ProofOf(exp(Var("q"))))),
   (
     "projection",
-    t(ProdProjection(t(Prod([tup_label("x", bool_())])), label("x"))),
+    t(ProdProjection(record("x", bool_()), label_of(Label("x")))),
   ),
   (
     "extension",
-    t(
-      ProdExtension(
-        t(Prod([tup_label("x", int_())])),
-        t(Prod([tup_label("y", bool_())])),
-      ),
-    ),
+    t(ProdExtension(record("x", int_()), record("y", bool_()))),
   ),
   (
     "signature",
@@ -256,16 +272,7 @@ let classification_tests = [
       );
       check_holding(
         "is_ana_atom",
-        [
-          "int",
-          "float",
-          "string",
-          "nat",
-          "sint",
-          "tup label",
-          "parens",
-          "projector",
-        ],
+        ["int", "float", "string", "nat", "sint", "parens", "projector"],
         ty =>
         Option.is_some(Typ.is_ana_atom(ty))
       );
@@ -424,7 +431,7 @@ let law_tests = [
       ignore(Typ.get_sum_constructors(ctx(), ty): option(Typ.sum_map));
       ignore(Typ.beta(ty, int_()): option(Typ.t));
       ignore(
-        Typ.beta(t(TypParamAp(var("F"), hole())), ty): option(Typ.t),
+        Typ.beta(t(TypParamAp(var("F"), deferred())), ty): option(Typ.t),
       );
       ignore(Typ.unroll(ctx(), ty): option(Typ.t));
       ignore(Typ.unfold_once(ctx(), ty): option(Typ.t));
@@ -440,10 +447,19 @@ let law_tests = [
         ty => t(List(ty)),
         ty => t(Parens(ty)),
         ty => arrow(ty, ty),
-        ty => t(Prod([ty, int_()])),
+        /* An entry that is `?` as written may take a label, and one that is an
+           alias of it takes none. */
+        ty =>
+          t(
+            Prod([
+              TupleEntry.close_type_if(true, Unlabeled(ty)),
+              Unlabeled(int_()),
+            ]),
+          ),
         ty => t(TypTuple([ty, int_()])),
         ty => t(TypParamAp(ty, int_())),
-        ty => tup_label("x", ty),
+        ty => record("x", ty),
+        ty => t(Prod([entry_of(ExplicitNonlabel, ty)])),
         ty => t(Sum([variant("C", Some(ty))])),
         ty => t(Rec(tvar("s"), ty)),
         ty => t(Poly(tvar("s"), ty)),
@@ -453,7 +469,7 @@ let law_tests = [
          what is not a product is unknown, and a signature's type members are
          no part of the type it stands for. */
       let dropping = [
-        ty => t(ProdProjection(ty, label("x"))),
+        ty => t(ProdProjection(ty, label_of(Label("x")))),
         ty => t(ProdExtension(ty, ty)),
         ty => t(Sig([sig_item(SigType(tvar("S"), ty))])),
       ];
@@ -566,17 +582,13 @@ let constructor_tests = [
         check_args(what, "Some", ana, [int_()]);
       check_int("applied", ap("Option", [int_()]));
       check_int("parenthesized", t(Parens(ap("Option", [int_()]))));
-      check_int(
-        "non-labeled",
-        t(TupLabel(hole(), ap("Option", [int_()]))),
-      );
       check_int("arrow result", arrow(bool_(), ap("Option", [int_()])));
       check_int(
         "projected",
         t(
           ProdProjection(
-            t(Prod([tup_label("o", ap("Option", [int_()]))])),
-            label("o"),
+            record("o", ap("Option", [int_()])),
+            label_of(Label("o")),
           ),
         ),
       );
@@ -622,13 +634,16 @@ let constructor_tests = [
         );
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
         ignore(
-          args("Some", t(ProdProjection(ana, label("x")))): list(Typ.t),
-        );
-        ignore(
-          args("Some", t(ProdProjection(t(Prod([ana])), ana))):
+          args("Some", t(ProdProjection(ana, label_of(Label("x"))))):
                                                                     list(
                                                                     Typ.t,
                                                                     ),
+        );
+        ignore(
+          args(
+            "Some",
+            t(ProdProjection(tuple([ana]), label_of(EmptyHole))),
+          ): list(Typ.t),
         );
         ignore(args("Some", t(TypParamAp(ana, int_()))): list(Typ.t));
         ignore(
@@ -682,10 +697,15 @@ let shape_tests = [
       ignore((a, b): (Typ.t, Typ.t));
       ignore(MatchedTyp.poly_pair_tolerant(ctx, ty));
       ignore(MatchedTyp.list_tolerant(ctx, ty): Typ.t);
-      ignore(MatchedTyp.label(ctx, ty));
-      ignore(MatchedTyp.args(ctx, ty, 2): result(list(Typ.t), int));
+      ignore(
+        MatchedTyp.args(ctx, ty, 2):
+                                      result(
+                                        list(TupleEntry.t(Typ.t)),
+                                        int,
+                                      ),
+      );
       let (items, tys) =
-        MatchedTyp.prod(ctx, [1, 2], _ => None, ty, (_, x) => x);
+        MatchedTyp.prod(ctx, [1, 2], _ => TupleEntry.Open, ty);
       check(int, n, List.length(items), List.length(tys));
       ignore(MatchedTyp.ana_ctr_decl(ctx, "A", ty));
     })
@@ -697,7 +717,7 @@ let shape_tests = [
       check(
         list(string),
         "only a bare _",
-        ["nonlabel"],
+        ["deferral"],
         holding(TypDeferral.is_deferral),
       );
       check_holding("group", ["group"], ty =>
@@ -710,12 +730,19 @@ let shape_tests = [
           );
         check(bool, n, TypDeferral.has_deferral(ty), expands(ty));
         /* A group with one deferred slot binds one argument. */
-        check(bool, n, true, expands(t(TypTuple([ty, hole()]))));
-        check(bool, n, true, expands(t(TypTuple([hole(), ty, hole()]))));
+        check(bool, n, true, expands(t(TypTuple([ty, deferred()]))));
+        check(
+          bool,
+          n,
+          true,
+          expands(t(TypTuple([deferred(), ty, deferred()]))),
+        );
         ignore(TypDeferral.expand_ap(ty));
-        ignore(TypDeferral.expand_ap(t(TypParamAp(ty, hole()))));
+        ignore(TypDeferral.expand_ap(t(TypParamAp(ty, deferred()))));
         /* The binder is named apart from whatever the type mentions. */
-        ignore(TypDeferral.expand(~annotation=ty.annotation, ty, hole()));
+        ignore(
+          TypDeferral.expand(~annotation=ty.annotation, ty, deferred()),
+        );
       });
     },
   ),
@@ -856,14 +883,13 @@ let endings = (): list((string, Any.t)) => {
     Var("abc"),
     Invalid("?!"),
     EmptyHole,
-    ExplicitNonlabel,
     Undefined,
-    Label("abc"),
+    LabelLit("abc"),
     Constructor("Abc", None),
     Tuple([]),
     ListLit([evar("abc")]),
     Parens(evar("abc")),
-    Tuple([evar("a"), evar("b")]),
+    Tuple([Unlabeled(evar("a")), Unlabeled(evar("b"))]),
     Ap(Forward, evar("f"), evar("a")),
     Test(evar("abc")),
   ];
@@ -871,10 +897,10 @@ let endings = (): list((string, Any.t)) => {
     Var("abc"),
     Wild,
     EmptyHole,
-    Label("abc"),
+    LabelLit("abc"),
     ListLit([pat(Var("abc"))]),
     Parens(pat(Var("abc"))),
-    Tuple([pat(Var("a")), pat(Var("b"))]),
+    Tuple([Unlabeled(pat(Var("a"))), Unlabeled(pat(Var("b")))]),
     Asc(pat(Var("a")), var("abc")),
   ];
   let tpats: list(TPat.term) = [
@@ -1094,7 +1120,7 @@ let elaboration_tests = [
         exp(
           TypFun(
             tp(Var(first_candidate)),
-            exp(Asc(exp(Var("x")), t(Prod([a, b, var("c")])))),
+            exp(Asc(exp(Var("x")), tuple([a, b, var("c")]))),
             None,
           ),
         );
@@ -1126,9 +1152,9 @@ let elaboration_tests = [
       /* A name free only in a constructor's stored type is also avoided. */
       let annotated = (a, b) =>
         exp(
-          Tuple([
+          ListLit([
             exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
-            exp(Asc(exp(Var("x")), t(Prod([a, b])))),
+            exp(Asc(exp(Var("x")), tuple([a, b]))),
           ]),
         );
       let swapped =
@@ -1151,7 +1177,7 @@ let elaboration_tests = [
           exp(
             TypFun(
               tp(Tuple([tvar("d"), tvar("e")])),
-              exp(Asc(exp(Var("x")), t(Prod([var("a"), var("e")])))),
+              exp(Asc(exp(Var("x")), tuple([var("a"), var("e")]))),
               None,
             ),
           ),
@@ -1176,7 +1202,7 @@ let elaboration_tests = [
       /* When both binders capture, each gets its own fresh name. */
       let renamed =
         DHExp.ty_subst(
-          t(Prod([var("d"), var("e")])),
+          tuple([var("d"), var("e")]),
           tvar("a"),
           exp(
             TypFun(
@@ -1184,7 +1210,7 @@ let elaboration_tests = [
               exp(
                 Asc(
                   exp(Var("x")),
-                  t(Prod([var("a"), var("d"), var("e")])),
+                  tuple([var("a"), var("d"), var("e")]),
                 ),
               ),
               None,
@@ -1209,13 +1235,11 @@ let elaboration_tests = [
               exp(
                 Asc(
                   exp(Var("x")),
-                  t(
-                    Prod([
-                      t(Prod([var("d"), var("e")])),
-                      t(Var(d)),
-                      t(Var(e)),
-                    ]),
-                  ),
+                  tuple([
+                    tuple([var("d"), var("e")]),
+                    t(Var(d)),
+                    t(Var(e)),
+                  ]),
                 ),
               ),
               body,
@@ -1477,7 +1501,7 @@ let coverage_tests = [
   test_case("a type projection abbreviates", `Quick, () =>
     abbreviated_typ(
       ~exact=false,
-      t(ProdProjection(var("t"), label("abc"))),
+      t(ProdProjection(var("t"), label_of(Label("abc")))),
     )
   ),
   test_case(
@@ -1486,7 +1510,7 @@ let coverage_tests = [
       shapes,
       ~f=source => {
         let e = Test_Abbreviate.parse(source);
-        sweep_exp(exp(Dot(e, exp(Label("abc")))));
+        sweep_exp(exp(Dot(e, label_of(Label("abc")))));
         sweep_exp(
           exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
         );
@@ -1512,6 +1536,7 @@ let coverage_tests = [
           | MPat(_)
           | Rul(_)
           | Drv(_)
+          | Label(_)
           | Any(_) => sig_item(MultiHole([thing]))
           };
         let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
@@ -1528,6 +1553,7 @@ let coverage_tests = [
           | MPat(_)
           | Rul(_)
           | Drv(_)
+          | Label(_)
           | Any(_) => true
           };
         for (budget in 0 to 60) {

@@ -36,7 +36,7 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel => type_
+  | Deferral => type_
   | Var(name) =>
     switch (Ctx.lookup_tvar_typ_kind(ctx, name)) {
     | Some(kind) => kind
@@ -64,13 +64,12 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
-    | ExplicitNonlabel
+    | Deferral
     | Var(_)
     | Parens(_)
     | Projector(_)
     | List(_)
     | Arrow(_)
-    | TupLabel(_)
     | ProdExtension(_)
     | Prod(_)
     | Sum(_)
@@ -84,7 +83,6 @@ and find_kind = (~judge_operand, ~kinds, ~forms, ctx, ty) => {
     };
   | List(_)
   | Arrow(_)
-  | TupLabel(_)
   | ProdExtension(_)
   | Prod(_)
   | Sum(_)
@@ -143,9 +141,8 @@ let at_unknown_args = (~forms, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | TypTuple(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -308,9 +305,8 @@ and judge_within = (~judged, ctx, ty) => {
     let params = List.map(TPat.binders_of(tp), ~f=_ => TypKind.Type);
     (rewrap(TypAbs(tp, body)), TypKind.arrows(params, kind));
   | Arrow(t1, t2) => proper(Arrow(go(t1), go(t2)))
-  | Prod(ts) => proper(Prod(List.map(~f=go, ts)))
+  | Prod(ts) => proper(Prod(List.map(~f=TupleEntry.map_type(go), ts)))
   | List(t) => proper(List(go(t)))
-  | TupLabel(l, t) => proper(TupLabel(l, go(t)))
   | Sum(variants) =>
     proper(Sum(ConstructorMap.map(Option.map(~f=go), variants)))
   | Poly(tp, body) =>
@@ -335,7 +331,7 @@ and judge_within = (~judged, ctx, ty) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
-  | ExplicitNonlabel
+  | Deferral
   | Var(_)
   | ProofOf(_) => (ty, kind_of_judged(ctx, ty))
   };

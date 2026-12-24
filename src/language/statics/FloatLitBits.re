@@ -63,12 +63,11 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | EmptyHole
   | Deferral(_)
   | Undefined
-  | Label(_)
-  | ExplicitNonlabel
+  | LabelLit(_)
   | LivelitName(_)
   | Var(_)
   | BuiltinFun(_) => acc
-  /* DrvGrammar has no float payloads (its `NumLit` holds an int), so a
+  /* DrvGrammar has no float payloads (its `NumLit` holds an integer), so a
      quoted derivation holds no float literal. */
   | DrvQuote(_, _) => acc
   | MultiHole(l) => list(any, acc, l)
@@ -78,13 +77,12 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Parens(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit(l)
-  | Tuple(l) => list(exp, acc, l)
+  | ListLit(l) => list(exp, acc, l)
+  | Tuple(l) => list(tuple_entry(exp), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
   | TypFun(tp, e, _) => exp(tpat(acc, tp), e)
-  | TupLabel(e1, e2)
-  | Dot(e1, e2)
+  | Dot(e, l) => label(exp(acc, e), l)
   | Seq(e1, e2)
   | HintedTest(e1, e2)
   | Cons(e1, e2)
@@ -100,7 +98,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Use(t, e) => exp(typ(acc, t), e)
   | TypAp(e, t)
   | Asc(e, t) => typ(exp(acc, e), t)
-  | DeferredAp(e, l) => list(exp, exp(acc, e), l)
+  | DeferredAp(e, l) => list(tuple_entry(exp), exp(acc, e), l)
   | If(e1, e2, e3) => exp(exp(exp(acc, e1), e2), e3)
   | Filter(k, e) => exp(stepper_filter_kind(acc, k), e)
   | Closure(env, e) => exp(environment(acc, env), e)
@@ -109,6 +107,25 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | ModuleExp(mp, e1, e2) => exp(exp(mpat(acc, mp), e1), e2)
   }
 and rule = (acc, (p, e)) => exp(pat(acc, p), e)
+and tuple_entry
+    :
+        'e.
+        ((acc, 'e) => acc, acc, Grammar.tuple_entry(IdTagged.IdTag.t, 'e)) =>
+        acc
+       =
+    (f, acc, entry) =>
+  switch (entry) {
+  | Labeled(_, l, v) => f(label(acc, l), v)
+  | Unlabeled(v) => f(acc, v)
+  }
+and label = (acc, l: TermBase.label_t) =>
+  switch (l.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Label(_)
+  | ExplicitNonlabel => acc
+  | MultiHole(l) => list(any, acc, l)
+  }
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
   switch (env) {
   | Empty => acc
@@ -138,15 +155,13 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Invalid(_)
   | EmptyHole
   | Wild
-  | ExplicitNonlabel
   | Var(_)
-  | Label(_) => acc
+  | LabelLit(_) => acc
   | MultiHole(l) => list(any, acc, l)
-  | ListLit(l)
-  | Tuple(l) => list(pat, acc, l)
+  | ListLit(l) => list(pat, acc, l)
+  | Tuple(l) => list(tuple_entry(pat), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
   | Projector(_, p) => pat(acc, p)
@@ -162,18 +177,17 @@ and typ_with_terms = (acc, t: TermBase.typ_t) =>
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_) => acc
   | List(t)
   | Parens(t)
   | Projector(_, t) => typ(acc, t)
   | Arrow(t1, t2)
   | TypParamAp(t1, t2)
-  | TupLabel(t1, t2)
-  | ProdProjection(t1, t2)
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
+  | ProdProjection(t, l) => label(typ(acc, t), l)
   | Sum(m) => list(variant, acc, m)
-  | Prod(l)
+  | Prod(l) => list(tuple_entry(typ), acc, l)
   | TypTuple(l) => list(typ, acc, l)
   | TypAbs(tp, t)
   | Rec(tp, t)
@@ -238,6 +252,7 @@ and any = (acc, a: TermBase.any_t) =>
   | Mod(m) => mod_(acc, m)
   | Sig(s) => sig_(acc, s)
   | MPat(mp) => mpat(acc, mp)
+  | Label(l) => label(acc, l)
   /* As for `DrvQuote` above: no float payloads in DrvGrammar. */
   | Drv(_)
   | Any () => acc

@@ -18,6 +18,13 @@ open Util.OptUtil.Syntax;
  either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
  when constructing a new expression structure.
  */
+/* What two types say together, which has to hold however the label holes of the
+   program are filled: a cast that goes through must still go through then. So
+   types that differ in a label hole do not meet yet, and a cast between them
+   waits. The same hole on both sides is no difference. */
+let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(~labels_known=true, Ctx.empty, ty1, ty2);
+
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
@@ -25,7 +32,7 @@ open Util.OptUtil.Syntax;
    anything downstream that keeps values by identity. Only a recursive
    push (transition_multiple) can give a part back unchanged; a stepwise
    one wraps each part in a new ascription. */
-let unchanged = (ds: list(DHExp.t), ds': list(DHExp.t)): bool =>
+let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
 /* Unroll [ty] and unfold a higher-kinded recursive family applied at
@@ -46,27 +53,18 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
     Typ.is_consistent(Ctx.empty, ty_rec, ty)
   );
 
-/* Whether [d] is an entry with a label. */
-let rec has_label = (d: DHExp.t): bool =>
-  switch (DHExp.term_of(d)) {
-  | TupLabel({ term: Label(_), _ }, _) => true
-  | Asc(d, _)
-  | Closure(_, d)
-  | Parens(d) => has_label(d)
-  /* Any other form has none. */
-  | _ => false
-  };
-
 /* What a constructor's own type becomes where it is ascribed another: it is the
    same if it says all that the other does, and what the two say together if
    not. The value then has the type it was ascribed: `None` of type `Option(?)`
-   at `Option(Int -> Int)` holds functions from there on, which `==` looks at. */
+   at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
+   So the two have to meet for good, also in a part that the constructor does not
+   use: `None` has the labels of its type, as `Some` has. */
 type refinement =
   | Same
   | To(Typ.t);
 
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
-   ascribed; None if the two, unrolled, are not consistent: the question the
+   ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
    evaluator ascribes asks it of two copies of the same sum type, a full meet
    each time; the copies are fresh objects, so only their Merkle hashes
@@ -86,7 +84,7 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
   let compute = () => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
-    let+ met = Typ.meet(Ctx.empty, ty_con, ty);
+    let+ met = meet_for_good(ty_con, ty);
     Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
   };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
@@ -203,15 +201,140 @@ let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
   | _ => None
   };
 
+/* Whether [d] is a constructor or a builtin under casts to types of functions,
+   which stay on it: a value, unlike any other term under a cast. */
+let rec is_cast_callable = (d: DHExp.t): bool =>
+  (Option.is_some(cast_function(d)) || Option.is_some(cast_constructor(d)))
+  && (
+    switch (DHExp.term_of(d)) {
+    | Asc({ term: BuiltinFun(_), _ }, _) => true
+    | Asc(d, _) =>
+      Option.is_some(DHExp.constructor_type(d)) || is_cast_callable(d)
+    /* Nothing else is a cast. */
+    | _ => false
+    }
+  );
+
+/* The values that a value is made of, or None for a term that is no value yet,
+   such as a call or a hole */
+let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
+  | ListLit(ds) => Some(ds)
+  | Cons(d1, d2) => Some([d1, d2])
+  | Atom(_)
+  | Fun(_)
+  | TypFun(_)
+  | BuiltinFun(_)
+  | LabelLit(_)
+  | DrvQuote(_)
+  | ProofObject(_)
+  | DeferredAp(_) => Some([])
+  /* A meta constructor stands for any term (Equality) */
+  | Constructor(name, _) =>
+    String.is_prefix(name, ~prefix="$") ? None : Some([])
+  | Ap(_, { term: Constructor(name, _), _ }, d) =>
+    String.is_prefix(name, ~prefix="$") ? None : Some([d])
+  | Closure(_, d) => parts_of_value(d)
+  /* A function may have its own type with it, as a constructor and a partial
+     application have. Any other cast has failed. */
+  | Asc(_) => is_function(d) ? Some([]) : None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Parens(_)
+  | Projector(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  }
+and is_function = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Closure(_, d) => is_function(d)
+  | Asc(fn, _) =>
+    is_cast_callable(d)
+    || Option.is_some(cast_function(d))
+    && is_function(fn)
+  | Fun(_)
+  | BuiltinFun(_)
+  | DeferredAp(_)
+  | Constructor(_) => true
+  /* Nothing else is called as it is. */
+  | _ => false
+  };
+
+/* Whether [ty] is a recursive type, or a recursive family at its arguments. */
+let is_recursive = (ty: Typ.t): bool =>
+  Typ.weak_head_normalize(Ctx.empty, ty)
+  |> Typ.recursive_head
+  |> Option.is_some;
+
 /* Whether a cast of the constructor [d], which takes an argument or a type, to
    [ty] says nothing that it does not: it is then neither shown nor kept beside
    the one to its own type. */
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
   | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Typ.is_more_precise(Ctx.empty, own, ty)
+    Option.is_some(meet_for_good(own, ty))
+    && Typ.is_more_precise(Ctx.empty, own, ty)
   | Some(_)
   | None => false
+  };
+
+/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
+   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
+   whose type it did not know is lifted here, by the same rule
+   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
+   may yet be, the field itself, or that only has the wrong label for it. A
+   term that is no value yet may still turn out to be the tuple, so it waits. A
+   function goes into the tuple with its closure and its type. */
+let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple([entry]) =>
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.value_claim(entry),
+      )
+    && !
+         LabeledTupleStaticsHelpers.is_no_tuple(
+           Ctx.empty,
+           TupleEntry.value(field),
+         )
+  /* any other form */
+  | _ => Option.is_some(parts_of_value(d))
+  };
+
+/* Whether nothing in `d` is still to run or to be filled in, nor is a cast that
+   failed. What a function does when it is called is not looked at. */
+let rec is_finished = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
+  /* any other form */
+  | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
@@ -226,22 +349,55 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
+    /* At the type as written, as in statics: a recursive type that unrolls to
+       such a tuple would lift without end. The tuple is new, and the value
+       keeps its id as the entry's. */
+    | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
+        when
+          Option.is_some(
+            LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, t),
+          )
+          && is_value_of_field(field, e) =>
+      Some(
+        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
+        |> DHExp.fresh,
+      )
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
     | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     | (Asc(e', t'), _) =>
-      let* t' = unroll(t');
-      let+ t = Typ.meet(Ctx.empty, t_unrolled, t');
-      recur(
-        IdTagged.fast_copy(DHExp.rep_id(e), Asc(e', t) |> DHExp.fresh),
-      );
+      let* _ = unroll(t');
+      /* The inner one may be stuck on a label hole, and the outer one must not
+         undo that. The types meet as they are written, as two recursive ones
+         meet at a recursive one. */
+      let* met = meet_for_good(t, t');
+      /* Nor may it undo that no value is lifted at a recursive type (below).
+         At what the two meet at, one would be, so the inner one goes first:
+         the outer one is for the tuple it gives, or waits as long as it is
+         stuck. */
+      let is_lifted_at = ty =>
+        Option.is_some(
+          LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
+        );
+      is_recursive(t') && is_lifted_at(met)
+        ? transition(~recursive, e)
+          |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
+        : Some(
+            recur(
+              IdTagged.fast_copy(
+                DHExp.rep_id(e),
+                Asc(e', met) |> DHExp.fresh,
+              ),
+            ),
+          );
     | (_, Parens(t)) =>
-      /* An impossible case: types are normalized before they come to
-         transitions. e as it is, not a fresh copy: its id is kept, as
-         everywhere here, and an e that already has the type comes back
-         as itself. */
+      /* Of a normalized type only an entry's `(?)` has parentheses. e as it
+         is, not a fresh copy: its id is kept, as everywhere here, and an e
+         that already has the type comes back as itself. */
       transition(~recursive, Asc(e, t) |> DHExp.fresh)
-    | (Closure(ce, d), t) =>
-      transition(~recursive, Asc(d, t |> Typ.fresh) |> DHExp.fresh)
+    /* At the type as written too: unrolled, the function would be put into a
+       tuple here, inside the closure, where nothing finds the tuple. */
+    | (Closure(ce, d), _) =>
+      transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
       Some(
@@ -252,37 +408,47 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ),
         ),
       )
-    | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
-      Some(recur(Asc(inner, t) |> DHExp.fresh))
-    | (TupLabel(l, inner), TupLabel(_l2, inner_ty)) =>
-      // TODO Figure out what to do if the labels don't match
-      let inner' = recur(Asc(inner, inner_ty) |> DHExp.fresh);
-      phys_equal(inner', inner)
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(
-              DHExp.rep_id(e),
-              TupLabel(l, inner') |> DHExp.fresh,
-            ),
-          );
-    /* An entry has no label that the type has: the cast has failed, as a whole. */
-    | (Tuple(es), Prod(tys))
-        when
-          List.length(es) == List.length(tys)
-          && List.exists2_exn(es, tys, ~f=(e, ty) =>
-               Option.is_some(Typ.match_tup_label(ty)) && !has_label(e)
-             ) =>
-      None
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
+      /* Labels that do not fit leave the ascription stuck, as a size mismatch
+         does. So does a label not known yet: filling it in could make them
+         differ, and a cast that goes through must still go through once its
+         holes are filled. An entry without a label gets none here: the type
+         gives its labels only to a tuple that is written out, in statics.
+         Entries whose names are those of the type in another order are put
+         in its order. */
+      let* arranged =
+        switch (
+          TupleEntry.line_up_all(
+            List.map(es, ~f=TupleEntry.value_claim),
+            List.map(tys, ~f=Typ.label_claim),
+          )
+        ) {
+        | Fit(_) => Some(es)
+        | MayFit(_) => None
+        | Misfit =>
+          TupleEntry.in_order_of_names(
+            ~place=Typ.label_claim,
+            ~entry=TupleEntry.value_claim,
+            tys,
+            es,
+          )
+        };
       let es' =
-        List.map2_exn(es, tys, ~f=(e, ty) =>
-          recur(Asc(e, ty) |> DHExp.fresh)
+        List.map2_exn(arranged, tys, ~f=(entry, ty) =>
+          TupleEntry.map(
+            v => recur(Asc(v, TupleEntry.value(ty)) |> DHExp.fresh),
+            entry,
+          )
         );
-      unchanged(es, es')
-        ? Some(e)
-        : Some(
-            IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
-          );
+      Some(
+        unchanged(arranged, es)
+        && unchanged(
+             List.map(~f=TupleEntry.value, es),
+             List.map(~f=TupleEntry.value, es'),
+           )
+          ? e
+          : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
+      );
     | (_, Unknown(_)) => Some(e)
     | (Atom(value), Atom(typ)) =>
       switch (value, typ) {
@@ -299,6 +465,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | (SInt(_), _)
       | (Bool(_), _) => None
       }
+    | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     | (ListLit(ds), List(ty)) =>
       let ds' = List.map(~f=d => recur(Asc(d, ty) |> DHExp.fresh), ds);
       unchanged(ds, ds')
@@ -513,8 +680,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Undefined, _)
     | (Invalid(_), _)
     | (MultiHole(_), _)
-    | (Label(_), _)
-    | (ExplicitNonlabel, _)
     | (Var(_), _)
     | (Ap(_), _)
     | (DeferredAp(_), _)
@@ -524,9 +689,9 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (ListConcat(_), _) => None
     // These are handled above and must have the wrong type
     | (Atom(_), _)
+    | (LabelLit(_), _)
     | (DrvQuote(_), _)
     | (ListLit(_), _)
-    | (TupLabel(_), _)
     | (Tuple(_), _)
     | (Fun(_), _)
     | (TypFun(_), _)
@@ -546,5 +711,32 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
+  };
+};
+
+let rec input_type = (fn: DHExp.t): option(Typ.t) =>
+  switch (DHExp.term_of(fn)) {
+  | Closure(_, fn) => input_type(fn)
+  | Fun(_, _, ty, _) => ty
+  /* Nothing else has its own type with it. */
+  | _ => None
+  };
+
+/* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
+   that asks for labels: the cast puts values into tuples of one label, or it
+   fails and shows the labels asked for. d has to be finished: a cast goes into
+   the branches of an `if`, which would be cast again, and the call waits for a
+   label that is a hole. The call may also be stuck for another reason, and is
+   then left as it is, or its argument would be cast without end. */
+let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
+  let* ty = input_type(fn);
+  if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)
+      && is_finished(d)) {
+    let cast = Asc(d, ty) |> DHExp.fresh;
+    let d' = transition_multiple(cast);
+    is_finished(d') && Equality.ignoring_ascriptions.exp(d, d')
+      ? None : Some(cast);
+  } else {
+    None;
   };
 };

@@ -84,8 +84,12 @@ let make = (name, prop) =>
             | _ => false,
           );
         switch (Typ.weak_head_normalize(ctx, ana).term) {
-        | Prod([left, right, int, bool, string]) =>
-          prop(ctx, left, right, [int, bool, string])
+        | Prod(entries) =>
+          switch (List.map(entries, ~f=TupleEntry.value)) {
+          | [left, right, int, bool, string] =>
+            prop(ctx, left, right, [int, bool, string])
+          | _ => QCheck.Test.fail_report("the annotation has five types")
+          }
         /* The program annotates a tuple, so any other type is a failure. */
         | _ => QCheck.Test.fail_report("the annotation is a tuple")
         };

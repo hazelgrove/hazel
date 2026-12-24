@@ -43,6 +43,12 @@ let families = [
     value: (n, inner) => around(n, "A1(B2(", "))", inner),
   },
   {
+    name: "Labeled",
+    def: "type Lab(T) = + End(T) + More(Lab((a=T, ?=T))) in ",
+    annotation: "Lab(Int)",
+    value: (n, inner) => around(n, "More(", ")", inner),
+  },
+  {
     /* Each argument holds both of the level before, so no tuple does. */
 
     name: "Two",
@@ -190,10 +196,29 @@ let t: Typ.term => Typ.t = Typ.fresh;
 let int_ty = () => t(Atom(Int));
 let bool_ty = () => t(Atom(Bool));
 
+let tuple = tys => t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
+let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
+  Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+
 /* `((Int, Int), (Int, Int))`, of [n] objects. */
-let doubled = (n, leaf) =>
-  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
-    t(Prod([ty, ty]))
+let doubled = (~tuple=(_, ty) => tuple([ty, ty]), n, leaf) =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, level) =>
+    tuple(level, ty)
+  );
+/* The same with labels, `(a=…, ?=…)`, where [label] gives the first one of each
+   level, from the inside. */
+let doubled_labeled = (~label=_ => "a", n, leaf) =>
+  doubled(
+    ~tuple=
+      (level, ty) =>
+        t(
+          Prod([
+            labeled(Label(label(level)), ty),
+            labeled(EmptyHole, ty),
+          ]),
+        ),
+    n,
+    leaf,
   );
 
 let written = n =>
@@ -213,6 +238,33 @@ let cuts = [
       Typ.pretty_print(doubled(6, t(Var(TyVar.of_written("…"))))),
       Typ.pretty_print(doubled(10, int_ty())),
     )
+  ),
+  test_case(
+    "a labeled tuple is cut as one without labels, and keeps those it shows",
+    `Quick,
+    () => {
+      let shown =
+        Typ.pretty_print(
+          doubled_labeled(6, t(Var(TyVar.of_written("…")))),
+        );
+      check(
+        string,
+        "6 levels",
+        shown,
+        Typ.pretty_print(doubled_labeled(10, int_ty())),
+      );
+      check(
+        string,
+        "as a segment",
+        shown,
+        text(
+          TypToSegment.typ_to_segment(
+            ~settings=inline,
+            doubled_labeled(10, int_ty()),
+          ),
+        ),
+      );
+    },
   ),
   /* 100 functions of 7 parts each. */
   test_case(
@@ -332,10 +384,10 @@ let cuts = [
       };
       /* On its own, the one with the long tuple is cut at a level less. */
       let deep = () => doubled(12, int_ty());
-      let long = t(Prod(List.init(100, ~f=_ => int_ty())));
+      let long = tuple(List.init(100, ~f=_ => int_ty()));
       let (one, other) = (
-        t(Prod([bool_ty(), deep()])),
-        t(Prod([long, t(Parens(deep()))])),
+        tuple([bool_ty(), deep()]),
+        tuple([long, t(Parens(deep()))]),
       );
       check(list(string), "one name", ["Bool"], differing(other, one));
       check(
@@ -345,6 +397,32 @@ let cuts = [
         List.exists(differing(one, other), ~f=is_cut),
       );
       check(list(string), "nothing", [], differing(one, one));
+      /* One label of 12 levels, counted from the inside. */
+      let with_b = at =>
+        doubled_labeled(
+          ~label=level => level == at ? "b" : "a",
+          12,
+          int_ty(),
+        );
+      let same = with_b(-1);
+      check(
+        list(string),
+        "a label below the cut",
+        [],
+        differing(same, with_b(0)),
+      );
+      check(
+        string,
+        "so both are one text",
+        Typ.pretty_print(same),
+        Typ.pretty_print(with_b(0)),
+      );
+      check(
+        list(string),
+        "a label above it",
+        ["b"],
+        differing(same, with_b(11)),
+      );
     },
   ),
 ];
@@ -430,6 +508,8 @@ let walks = [
         [
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
           "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
+          "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",
+          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int).a) -> f(b=_, a=1)",
         ],
         ~f=src =>
         ignore(of_source(src): int)
@@ -468,16 +548,21 @@ let walks = [
     () => {
       let var = x => t(Var(TyVar.of_written(x)));
       let part =
-        t(
-          Prod(
-            List.concat(
-              List.init(20, ~f=_ =>
-                [
-                  t(List(int_ty())),
-                  t(TypParamAp(var("Option"), var("Unbound"))),
-                  t(TypParamAp(int_ty(), var("Option"))),
-                ]
-              ),
+        tuple(
+          List.concat(
+            List.init(20, ~f=_ =>
+              [
+                t(List(int_ty())),
+                t(TypParamAp(var("Option"), var("Unbound"))),
+                t(TypParamAp(int_ty(), var("Option"))),
+                t(
+                  Prod([
+                    labeled(Label("a"), var("Unbound")),
+                    labeled(Label("a"), int_ty()),
+                    labeled(EmptyHole, var("Option")),
+                  ]),
+                ),
+              ]
             ),
           ),
         );
@@ -509,7 +594,7 @@ let walks = [
       /* The shared object is gone through a second time, and there under another
          expectation than the copy is: as a part, as an argument. */
       let once = infos(t(Arrow(part, copy)));
-      let shared = infos(t(Arrow(part, t(Prod([part, part])))));
+      let shared = infos(t(Arrow(part, tuple([part, part]))));
       List.iter2_exn(
         ids(part),
         ids(copy),

@@ -39,9 +39,8 @@ let ctr_ana_typ =
     | List(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Parens(_)
     | Projector(_)
     | Rec(_)
@@ -128,9 +127,8 @@ let typ_param_ap_head_and_spine = (ty: Typ.t): (Typ.t, list(Typ.t)) => {
     | TypTuple(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -187,7 +185,6 @@ let rec unfold_to_owner =
     switch (ty.term) {
     | Parens(inner)
     | Projector(_, inner) => step(inner)
-    | TupLabel({ term: ExplicitNonlabel, _ }, inner) => step(inner)
     | Var(name) =>
       if (TyVar.equal(name, owner)) {
         ty;
@@ -211,27 +208,10 @@ let rec unfold_to_owner =
         | Prod(tys) =>
           switch (label.term) {
           | Label(l) => Typ.project_type(tys, l)
-          | Atom(_)
-          | Unknown(_)
-          | DrvQuoteTy(_)
-          | Var(_)
-          | List(_)
-          | Arrow(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | Sum(_)
-          | Prod(_)
           | ExplicitNonlabel
-          | TupLabel(_)
-          | Parens(_)
-          | Projector(_)
-          | Rec(_)
-          | Poly(_)
-          | ProofOf(_)
-          | ProdProjection(_)
-          | ProdExtension(_)
-          | Sig(_) => None
+          | EmptyHole
+          | Invalid(_)
+          | MultiHole(_) => None
           }
         | Atom(_)
         | Unknown(_)
@@ -243,9 +223,8 @@ let rec unfold_to_owner =
         | TypParamAp(_)
         | TypTuple(_)
         | Sum(_)
-        | ExplicitNonlabel
+        | Deferral
         | Label(_)
-        | TupLabel(_)
         | Parens(_)
         | Projector(_)
         | Rec(_)
@@ -287,9 +266,8 @@ let rec unfold_to_owner =
     | TypTuple(_)
     | Sum(_)
     | Prod(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
-    | TupLabel(_)
     | Poly(_)
     | ProofOf(_)
     | Sig(_) => ty
@@ -313,9 +291,8 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -350,9 +327,8 @@ let rec result_of_arrow_to_owner =
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -377,9 +353,8 @@ let is_poly = (ty: Typ.t): bool =>
   | TypTuple(_)
   | Sum(_)
   | Prod(_)
-  | ExplicitNonlabel
+  | Deferral
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)

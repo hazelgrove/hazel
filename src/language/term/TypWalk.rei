@@ -29,12 +29,14 @@
      TyDiForms.normalize_unknowns. A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), the types of a program
-     in Statics (resolved_utyp_to_info_map), and by a table of
+     and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
+     (what each pair became), the types of a program in Statics
+     (resolved_utyp_to_info_map), and by a table of
      theirs Typ.reduce_within and size_up_to.
-   - Two types side by side, by the hash of each (TypHash): Typ.meet.
-   - Typ.desugar_sig and match_synswitch go only into parts that have what they
-     change. Such parts are as written, or made by statics, and small.
+   - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
+     by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
+   - Typ.desugar_sig goes only into parts that have what it changes. Such parts
+     are as written, and small.
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still

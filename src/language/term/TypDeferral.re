@@ -16,7 +16,7 @@ module TPat = TermBase.TPat;
    `_`, which statics marks as it does any `_` outside an argument slot. */
 let is_deferral = (slot: Typ.t): bool =>
   switch (slot.term) {
-  | ExplicitNonlabel => true
+  | Deferral => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -29,7 +29,6 @@ let is_deferral = (slot: Typ.t): bool =>
   | Sum(_)
   | Prod(_)
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -48,7 +47,7 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
+  | Deferral
   | Var(_)
   | List(_)
   | Arrow(_)
@@ -57,7 +56,6 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Sum(_)
   | Prod(_)
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
@@ -72,6 +70,16 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
    elements of a multi-argument group, else [arg] itself. */
 let slots = (arg: Typ.t): list(Typ.t) =>
   Option.value(group(arg), ~default=[arg]);
+
+/* [arg] with [f] applied to each of its [slots]. */
+let map_slots = (~f: Typ.t => Typ.t, arg: Typ.t): Typ.t =>
+  switch (group(arg)) {
+  | Some(ts) => {
+      ...arg,
+      term: TypTuple(List.map(ts, ~f)),
+    }
+  | None => f(arg)
+  };
 
 let has_deferral = (arg: Typ.t): bool =>
   List.exists(slots(arg), ~f=is_deferral);
@@ -176,7 +184,7 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
-  | ExplicitNonlabel
+  | Deferral
   | Var(_)
   | List(_)
   | Arrow(_)
@@ -185,7 +193,6 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Sum(_)
   | Prod(_)
   | Label(_)
-  | TupLabel(_)
   | Parens(_)
   | Projector(_)
   | Rec(_)
