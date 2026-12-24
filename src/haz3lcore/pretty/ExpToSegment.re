@@ -3509,6 +3509,8 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* Elaboration turns `module M = e in body` into a `let` binding the
      variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
+    // This step undoes the adding of fixpoints that happens in elaboration.
+    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
     switch (module_binder(p)) {
     | Some(m) =>
       exp_to_pretty(
@@ -3521,14 +3523,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     | None =>
       // TODO: Add optional newlines
       let id = exp |> Exp.rep_id;
-      // This step undoes the adding of fixpoints that happens in elaboration.
-      let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
       let+ p = pat_to_pretty(~settings: Settings.t, p)
       and+ e1 = go(e1)
       and+ e2 = go(e2);
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-    }
+    };
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
