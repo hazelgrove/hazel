@@ -1064,7 +1064,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + A + B(String))) in x",
       [
         "Typ: Constructor A already used in this sum",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A + B(String)",
       ],
     ),
     marks_by_sort(
@@ -1072,7 +1072,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
       [
         "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
       ],
     ),
     marks_by_sort(
@@ -1964,7 +1964,7 @@ let tests = (
              "(+ A + B(Int) + C(Int))",
              "(+ A(Int) + B(Int) + C(Int))",
              [
-               "Typ: Expecting type + A + B(Int)+ C(Int) but got inconsistent type + A(Int) + B(Int)+ C(Int)",
+               "Typ: Expecting type + A + B(Int) + C(Int) but got inconsistent type + A(Int) + B(Int) + C(Int)",
              ],
            ),
            (
