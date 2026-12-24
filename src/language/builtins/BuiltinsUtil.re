@@ -121,8 +121,7 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   /* It is not elaborated, and nothing casts its argument or its result, as those
      of an Fn. A call casts an argument that has not the type of the parameter;
      what the body makes is of the declared type by itself. A cast around it
-     would say nothing of either, and make each function passed to it cast its
-     argument and its result at every call. */
+     would say nothing of either, and take steps at every call. */
   | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
   | Fn({ name, _ }) => (
       name,
