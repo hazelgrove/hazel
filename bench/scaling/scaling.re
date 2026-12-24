@@ -113,6 +113,7 @@ let known: list(exception_) = {
         "let chain",
         "function chain",
         "type chain",
+        "module chain",
         "nested lets",
         "nested parens",
       ],
@@ -132,11 +133,8 @@ let known: list(exception_) = {
     /* The same 3^depth, but still small next to the rest of an edit at these
        depths: it fits as about 2.3, and 4^depth would as about 3.1. */
     hold(2., Edit, ["nested recursive"]),
-    /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
-       fits as 2.6 to 2.7, too much for 2. */
-    hold(3., Statics, ["type chain"]),
-    hold(2., Edit, ["type chain"]),
+    /* Each T_i is looked up through the whole chain of aliases before it. */
+    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

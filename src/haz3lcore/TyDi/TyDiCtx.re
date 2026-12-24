@@ -57,8 +57,7 @@ let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
 /* Where a constructor is suggested: the strategy its suggestion carries, and
    the type statics gives a constructor there. That is judged in [scope], the
    whole ctx of the place, as statics does: the ctx the suggestions are listed
-   from has no shadowed names, which types in it can mention, and lookups in it
-   go through every builtin. */
+   from has no shadowed names, which types in it can mention. */
 type ctr_position = {
   scope: Ctx.t,
   wrap: strategy_common => strategy,

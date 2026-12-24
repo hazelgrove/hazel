@@ -2359,13 +2359,13 @@ and uexp_to_info_map =
         };
       /* The probe's analysis as if run in ONTO, the ctx of the pass it
          stands for: every ctx it recorded has its tail p_syn.ctx swapped
-         for ONTO's entries, in time proportional to the definition's size.
+         for ONTO, in time proportional to the definition's size.
          None if an info cannot be repaired that way, or holds a
          derivation. */
       let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
         open OptUtil.Syntax;
         let (def_info, def_elab, m_def) = Lazy.force(probe);
-        let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+        let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
         let* m =
           Id.Map.fold(
             m_def,
