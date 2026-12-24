@@ -274,11 +274,23 @@ After checking:
   from both parsers): the expression's info is the item's, and its parent is
   the module.
 
+`module B = A` and `let b = A` make no new module but a second name for `A`:
+`B.T` and `A.T` are one type. A binding notes on the context entry of each
+variable the module it stands for, by its path (`Ctx.var_entry`'s `stands_for`,
+set by `ModuleNames.note`): `P.I` after `module B = P.I`, also in parentheses, at
+the end of a block, in the parts of a tuple and in the pattern of a `case`. An
+annotation makes a module of its own, and so does what computes one: a call, an
+`if`, a `case`, an element of a list. `Typ.canonical_path` brings a path through
+any of the names to the module's first one. With it a type leaves the scope of a
+second name as the type of the first, and is shown by whichever of the names can
+be read (`Naming`).
+
 `ModuleExp(mpat, def, body)` is checked as `Let(pat, def, body)` and
 elaborates to that `Let`. Where a value binder's scope ends (a `let` body, a
 function's domain and codomain, a `case` arm), `Typ.leave_scope` reads a
-type path rooted at a module it binds as what the path denotes in the scope, so a
-path never outlives its root: `module M = { type T = Int } in let y : M.T =
+type path rooted at a module it binds as the path of the module that is a second
+name for, if that is still in scope, and else as what the path denotes in the
+scope, so a path never outlives its root: `module M = { type T = Int } in let y : M.T =
 1 in y` has type `Int`. `Typ.meet` reduces a path on one side when the other
 is an abstract type variable, so `m.T` with `type T = a` meets `a`. `Dot(e, x)` on a signature-typed `e` is module
 member access, decided once from `e`'s type and sharing nothing with tuple
@@ -386,6 +398,7 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 | `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
 | `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
 | `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
+| `src/language/statics/ModuleNames.re`   | Which module a name is a second name for                           |
 | `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
 | `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
 | `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |

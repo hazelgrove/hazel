@@ -101,36 +101,84 @@ let definitions_in =
   );
 };
 
-/* The names that stand for [called], which itself cannot be read here, by
-   their definitions: that name, or that name at those arguments. That two
-   types are equal does not make the name of one the name of the other.
+/* The labels that lead from the module [from] to [path], if it goes through
+   it. */
+let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
+  Typ.equal(from, path)
+    ? Some([])
+    : (
+      switch (Typ.term_of(path)) {
+      | ProdProjection(left, { term: Label(label), _ }) =>
+        labels_after(~from, left)
+        |> Option.map(~f=labels => labels @ [label])
+      /* A path's root. */
+      | _ => None
+      }
+    );
 
-   This is the place for the names of a type that has no definition, one a
-   signature hides: it is called by the path that owns it, and here by the
-   others that are known to stand for that path. */
+/* [path] through each other name of the module it starts at, or of one it goes
+   through, that can be read here: `N.T` for `M.T` where `module N = M`. */
+let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
+  switch (Typ.term_of(path)) {
+  | ProdProjection(_) =>
+    let canonical = Typ.canonical_path(ctx, path);
+    let by_name = (name: TyVar.t): option(Typ.t) => {
+      let name: Typ.t = Var(name) |> Typ.temp;
+      labels_after(~from=Typ.canonical_path(ctx, name), canonical)
+      |> Option.map(~f=Typ.project(name));
+    };
+    let own = can_read(ctx, canonical) ? [canonical] : [];
+    own
+    @ List.filter_map(
+        ctx.entries,
+        ~f=
+          fun
+          | Ctx.VarEntry({ name, stands_for: Some(_), _ })
+              when is_readable(ctx, name) =>
+            by_name(name)
+          | VarEntry(_)
+          | TVarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => None,
+      );
+  /* The name of an alias. */
+  | _ => []
+  };
+
+/* The names that stand for [called], which itself cannot be read here: the
+   same through another name of the module, and by their definitions, that name,
+   or that name at those arguments. That two types are equal does not make the
+   name of one the name of the other. */
 let other_names =
     (
       definitions: Lazy.t(list((Typ.t, Typ.t))),
       ctx: Ctx.t,
       { name, args }: IdTagged.IdTag.called,
     )
-    : list(IdTagged.IdTag.called) =>
-  List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
-    switch (written_name(def)) {
-    | Some({ name: name', args: args' }) when Typ.fast_equal(name, name') =>
-      let called = (args): IdTagged.IdTag.called => {
-        name: other,
-        args,
-      };
-      switch (args') {
-      | [] => Some(called(args))
-      | [_, ..._] =>
-        Option.some_if(List.equal(same_type(ctx), args, args'), called([]))
-      };
-    | Some(_)
-    | None => None
-    }
-  );
+    : list(IdTagged.IdTag.called) => {
+  let called = (name, args): IdTagged.IdTag.called => {
+    name,
+    args,
+  };
+  let canonical = Typ.canonical_path(ctx, name);
+  List.map(through_other_names(ctx, name), ~f=name => called(name, args))
+  @ List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
+      switch (written_name(def)) {
+      | Some({ name: name', args: args' })
+          when Typ.fast_equal(canonical, Typ.canonical_path(ctx, name')) =>
+        switch (args') {
+        | [] => Some(called(other, args))
+        | [_, ..._] =>
+          Option.some_if(
+            List.equal(same_type(ctx), args, args'),
+            called(other, []),
+          )
+        }
+      | Some(_)
+      | None => None
+      }
+    );
+};
 
 /* [arg] without the variables that cannot be read here and stand for no type,
    unless the type it is an argument of has them as well. */

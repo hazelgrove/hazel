@@ -505,6 +505,8 @@ let below = (n, rs) => QCheck.Gen.int_bound(n - 1, rs);
 type names = {
   types: list(string),
   families: list(string),
+  /* Each with the types `T`, `U` and the family `F`. */
+  modules: list(string),
 };
 let without = (x, xs) =>
   List.filter(xs, ~f=y =>
@@ -512,10 +514,18 @@ let without = (x, xs) =>
   );
 /* [x], bound anew, as whatever [names] adds; what it was is no more to be
    named by it. */
-let bind = (x, ~types=[], ~families=[], names) => {
+let bind = (x, ~types=[], ~families=[], ~modules=[], names) => {
   types: types @ without(x, names.types),
   families: families @ without(x, names.families),
+  modules: modules @ without(x, names.modules),
 };
+let bind_module = m =>
+  bind(
+    m,
+    ~types=[m ++ ".T", m ++ ".U"],
+    ~families=[m ++ ".F"],
+    ~modules=[m],
+  );
 
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
@@ -543,11 +553,12 @@ let rec gen_type = (~fuel, names, rs): string => {
 };
 
 /* A binding, and the names after it. A type's own name is not used in its
-   definition, where it would mean the type itself. [abstract]: also a variable
-   that stands for no type. */
+   definition, where it would mean the type itself. A module can be bound to
+   another's name, by `module` or by `let`. [abstract]: also a variable that
+   stands for no type. */
 let gen_binding = (~abstract, names, rs): (string, names) =>
-  switch (below(abstract ? 4 : 3, rs)) {
-  | 3 =>
+  switch (below(abstract ? 5 : 4, rs)) {
+  | 4 =>
     let x = pick(["T", "U"], rs);
     (sprintf("typfun %s -> ", x), bind(x, ~types=[x], names));
   | 0 =>
@@ -562,6 +573,13 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
     (
       sprintf("type %s(b) = %s in ", f, gen_type(~fuel=2, inside, rs)),
       bind(f, ~families=[f], names),
+    );
+  | 2 when !List.is_empty(names.modules) =>
+    let (keyword, x) =
+      pick([("module", "M"), ("module", "N"), ("let", "m")], rs);
+    (
+      sprintf("%s %s = %s in ", keyword, x, pick(names.modules, rs)),
+      bind_module(x, names),
     );
   | _ =>
     let m = pick(["M", "N"], rs);
@@ -586,7 +604,7 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
         u,
         f,
       ),
-      bind(m, ~types=[m ++ ".T", m ++ ".U"], ~families=[m ++ ".F"], names),
+      bind_module(m, names),
     );
   };
 
@@ -613,6 +631,7 @@ let gen_bindings = (~abstract=false, n, names, rs) =>
 let no_names = {
   types: [],
   families: [],
+  modules: [],
 };
 
 let gen_program = rs => {
@@ -751,13 +770,15 @@ let laws = [
 
 /* ==================== Messages ==================== */
 
-/* Values at types, more bindings over them, and then an error of each kind
-   whose message shows types. */
+/* Values at types, one from a block with names of its own, more bindings over
+   them, and then an error of each kind whose message shows types. */
 let gen_errors = (rs): string => {
   let bindings = gen_bindings(~abstract=true);
   let (before, names) = bindings(1 + below(4, rs), no_names, rs);
   let ty = names => gen_type(~fuel=2, names, rs);
+  let (inside, names_inside) = gen_bindings(below(3, rs), names, rs);
   let (a, b) = (ty(names), ty(names));
+  let v = sprintf("(%s(? : (%s)))", inside, ty(names_inside));
   let (after, names) = bindings(below(4, rs), names, rs);
   let member = names => {
     let t = ty(bind("T", names));
@@ -765,7 +786,7 @@ let gen_errors = (rs): string => {
     sprintf("{ type T = %s; type R = %s }", t, r);
   };
   before
-  ++ sprintf("let v : (%s) = ? in let f : (%s) -> (%s) = ? in ", a, a, b)
+  ++ sprintf("let v = %s in let f : (%s) -> (%s) = ? in ", v, a, b)
   ++ after
   ++ String.concat(
        ~sep=", ",

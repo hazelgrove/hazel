@@ -518,6 +518,7 @@ and uexp_to_info_map =
       : (let_binding, Map.t) => {
     let go = go(~ancestors);
     let go_pat = upat_to_info_map(~ctx, ~ancestors, ~probe_ids);
+    let written_def = def;
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
     let fn_vars =
@@ -723,7 +724,8 @@ and uexp_to_info_map =
         def,
         def_elab,
         ty_p,
-        ctx_scope: p_scope.ctx,
+        ctx_scope:
+          ModuleNames.note(m, ~ctx, ~scope=p_scope.ctx, p, written_def),
         is_rec,
       },
       m,
@@ -2908,8 +2910,8 @@ and uexp_to_info_map =
           ]),
         m,
       );
-    | Match(scrut, rules) =>
-      let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+    | Match(scrut_exp, rules) =>
+      let (scrut, scrut_elab, m) = go(~ana=syn, scrut_exp, m);
       let (ps, es) = List.unzip(rules);
       let branch_ids = List.map(~f=Exp.rep_id, es);
       let (ps', _) =
@@ -2929,7 +2931,10 @@ and uexp_to_info_map =
           m,
         );
 
-      let p_ctxs = List.map(~f=Info.pat_ctx, ps');
+      let p_ctxs =
+        List.map2_exn(ps, ps', ~f=(p, info) =>
+          ModuleNames.note(m, ~ctx, ~scope=Info.pat_ctx(info), p, scrut_exp)
+        );
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),

@@ -1348,6 +1348,7 @@ let bind_value =
       id,
       typ,
       custom_statics,
+      stands_for: None,
     }),
   ),
   name,
@@ -1751,6 +1752,7 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
         id: Id.invalid,
         typ: Unknown(Internal) |> temp,
         custom_statics: None,
+        stands_for: None,
       }),
     )
   );
@@ -4407,6 +4409,24 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
+let rec canonical_path = (ctx: Ctx.t, path: t): t => {
+  let (term, rewrap) = unwrap(path);
+  switch (term) {
+  | Parens(path)
+  | Projector(_, path) => canonical_path(ctx, path)
+  | Var(x) =>
+    Ctx.lookup_var_named(ctx, x)
+    |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
+    |> Option.value(~default=path)
+  | ProdProjection(left, label) =>
+    let canonical = canonical_path(ctx, left);
+    phys_equal(canonical, left)
+      ? path : ProdProjection(canonical, label) |> rewrap;
+  /* No other form is a path. */
+  | _ => path
+  };
+};
+
 /* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the
    contexts, which showed in the scaling check. */
@@ -4447,7 +4467,9 @@ let leave_scope =
             TypWalk.visit(visits, ty, () =>
               switch (term_of(ty)) {
               | ProdProjection(_) when escapes(ty) =>
-                go(path_definition(inner, ty))
+                let canonical = canonical_path(inner, ty);
+                escapes(canonical)
+                  ? go(path_definition(inner, ty)) : canonical;
               | ProdProjection(_)
               | Unknown(_)
               | Atom(_)

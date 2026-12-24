@@ -251,7 +251,7 @@ let design_tests =
           ++ "let x = ("
           ++ bind(b, a)
           ++ sprintf(" in %s.start) in x", b),
-          [("x", "Int")],
+          [("x", a ++ ".T")],
           ~value="0",
         ),
       ];
