@@ -138,6 +138,22 @@ let draw_table: list((string, string, string)) = [
     "button('4')",
   ),
   (
+    "a name is the binding where it stands, not a later one",
+    uses_k(
+      ~lets="let k = 1 in let j = k in let k = 10 + j in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('11')",
+  ),
+  (
+    "a pattern that binds two names goes in once",
+    uses_k(
+      ~lets="let (a, b) = (1, 2) in let k = a + b in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('3')",
+  ),
+  (
     "a let the definition doesn't use can loop",
     uses_k(
       ~lets=loop ++ " let bad = loop(1) in let k = 2 in",
@@ -255,7 +271,7 @@ let error_tests = [
         true,
         String.is_substring(
           Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
-          ~substring="Evaluation took more than",
+          ~substring="too long to run in the editor",
         ),
       );
     },
@@ -299,7 +315,10 @@ let init_tests = {
     let (_, info) = Test_LivelitProj.info_of_first_projector(program);
     /* The statics at a use, whose ctx has the livelit. */
     let typed = Test_Editing.parse_with_caret("^" ++ name ++ " ¦");
-    Printer.of_zipper(~holes="?", Triggers.insert(~ci=info.statics, ~statics_at=info.statics_at, typed));
+    Printer.of_zipper(
+      ~holes="?",
+      Triggers.insert(~ci=info.statics, ~statics_at=info.statics_at, typed),
+    );
   };
   [
     test_case(
@@ -328,15 +347,19 @@ let init_tests = {
         );
       },
     ),
-    test_case("a new use starts at init's k, from the let", `Quick, () => {
-      let text = started(outside("^^livelit(^dbl(1))"), "dbl");
-      check(
-        bool,
-        "^dbl(2) in " ++ text,
-        true,
-        String.is_substring(text, ~substring="^dbl(2)"),
-      );
-    }),
+    test_case(
+      "a new use starts at init's k, from the let",
+      `Quick,
+      () => {
+        let text = started(outside("^^livelit(^dbl(1))"), "dbl");
+        check(
+          bool,
+          "^dbl(2) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^dbl(2)"),
+        );
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,
@@ -380,26 +403,46 @@ let cache_tests = {
     | Error(err) => fail(err)
     };
   [
-    test_case("an unchanged definition is not run again", `Quick, () => {
-      let (statics_at, binder, def) = defined(outside("^^livelit(^dbl(1))"));
-      let first = value(~statics_at, ~binder, def);
-      check(
-        bool,
-        "the same value",
-        true,
-        phys_equal(first, value(~statics_at, ~binder, def)),
-      );
-    }),
-    test_case("a changed let the definition uses runs it again", `Quick, () => {
-      let (statics_at, binder, def) = defined(outside("^^livelit(^dbl(1))"));
-      check(string, "k is 2", "2", started_at(value(~statics_at, ~binder, def)));
-      /* The same livelit, by its binder's id, with k now 5. */
-      let (statics_at5, binder5, def5) =
-        defined(uses_k(~lets="let k = 5 in", "^^livelit(^dbl(1))"));
-      let statics_at = id =>
-        Id.equal(id, binder) ? statics_at5(binder5) : statics_at5(id);
-      check(string, "k is 5", "5", started_at(value(~statics_at, ~binder, def5)));
-    }),
+    test_case(
+      "an unchanged definition is not run again",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        let first = value(~statics_at, ~binder, def);
+        check(
+          bool,
+          "the same value",
+          true,
+          phys_equal(first, value(~statics_at, ~binder, def)),
+        );
+      },
+    ),
+    test_case(
+      "a changed let the definition uses runs it again",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        check(
+          string,
+          "k is 2",
+          "2",
+          started_at(value(~statics_at, ~binder, def)),
+        );
+        /* The same livelit, by its binder's id, with k now 5. */
+        let (statics_at5, binder5, def5) =
+          defined(uses_k(~lets="let k = 5 in", "^^livelit(^dbl(1))"));
+        let statics_at = id =>
+          Id.equal(id, binder) ? statics_at5(binder5) : statics_at5(id);
+        check(
+          string,
+          "k is 5",
+          "5",
+          started_at(value(~statics_at, ~binder, def5)),
+        );
+      },
+    ),
   ];
 };
 

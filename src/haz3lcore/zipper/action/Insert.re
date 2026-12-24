@@ -781,7 +781,7 @@ let go =
       ~ci: option(Language.Info.t)=None,
       /* No statics, as when parsing text: a defined livelit's use is not
          started. */
-      ~statics_at: Id.t => option(Language.Info.t)=(_ => None),
+      ~statics_at: Id.t => option(Language.Info.t)=_ => None,
       char: string,
       z: t,
       ~root,

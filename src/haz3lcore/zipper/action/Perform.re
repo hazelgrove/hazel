@@ -759,7 +759,8 @@ let rec go =
       |> Insert.go(
            char,
            ~ci=Indicated.ci_of(z, statics.info_map),
-           ~statics_at=id => Language.Statics.Map.lookup(id, statics.info_map),
+           ~statics_at=
+             id => Language.Statics.Map.lookup(id, statics.info_map),
            ~root,
          )
       |> Option.map(~f=maybe_reassoc)

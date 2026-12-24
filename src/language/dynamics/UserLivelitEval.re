@@ -30,9 +30,12 @@ open Util;
 
 module F = IdTagged.FreshGrammar;
 
-/* Enough for any livelit's own work; a dependency that loops stops here
-   and says so, rather than hanging the editor. */
-let step_limit = 1000000;
+/* This runs on the page's thread, as the editor draws, so a definition or
+   a let it uses that is slow or loops would stop typing until it ended. So
+   it stops much sooner than a program's run would (grading allows a
+   million steps), and the use's box says so. Running it in the evaluation
+   worker instead would make drawing a use wait on a reply. */
+let step_limit = 100000;
 
 let evaluate = (e: Exp.t): result(Exp.t, string) =>
   try(
@@ -42,7 +45,9 @@ let evaluate = (e: Exp.t): result(Exp.t, string) =>
     | LimitedCompleted((value, _)) => Ok(value)
     | StepLimitExceeded =>
       Error(
-        "Evaluation took more than " ++ string_of_int(step_limit) ++ " steps",
+        "The definition and the lets it uses took more than "
+        ++ string_of_int(step_limit)
+        ++ " steps, too long to run in the editor",
       )
     }
   ) {
@@ -92,7 +97,7 @@ let binding_of =
            program's run gives what it binds a value. */
         | Some(_)
         | None => Error(no_value)
-        };
+        }
       };
     enclosing(ancestors);
   /* A site without a pattern's statics, such as a name statics made. */
@@ -101,8 +106,11 @@ let binding_of =
   };
 };
 
-/* The lets def depends on, read in ctx, added to found. Each is taken
-   once, by its id, however many paths reach it. */
+/* The lets def depends on, added to found. A name is looked up in the ctx
+   def was checked in, so it finds the binding where it stands, not a later
+   one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
+   j's k is the first. Each let is taken once, by its id, however many of
+   its names are used: `let (a, b) = ...` goes in whole. */
 let rec dependencies =
         (~statics_at, ctx: Ctx.t, def: Exp.t, found: list(binding))
         : result(list(binding), string) =>
@@ -141,15 +149,16 @@ let definition =
     switch (statics_at(binder)) {
     | Some(InfoPat({ ctx, _ })) =>
       dependencies(~statics_at, ctx, def, [])
-      |> Result.map(~f=deps =>
+      |> Result.map(~f=deps
            /* Innermost first, so each let wraps those inside it. */
-           List.sort(deps, ~compare=(a: binding, b: binding) =>
-             Int.compare(b.depth, a.depth)
+           =>
+             List.sort(deps, ~compare=(a: binding, b: binding) =>
+               Int.compare(b.depth, a.depth)
+             )
+             |> List.fold(~init=def, ~f=(body, d: binding) =>
+                  F.Exp.let_(d.pat, d.def, body)
+                )
            )
-           |> List.fold(~init=def, ~f=(body, d: binding) =>
-                F.Exp.let_(d.pat, d.def, body)
-              )
-         )
     /* The binder is the `let ^name` pattern, which statics analyzes. */
     | Some(_)
     | None => Error("The livelit's definition has no statics")
