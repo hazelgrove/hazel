@@ -2375,6 +2375,9 @@ let declared_value = (item: Sig.t): option((string, Id.t)) =>
    signatures around [ty], the innermost first. */
 let members_as_vars =
     (~scopes: list(list((Grammar.member_root, TyVar.t)))=[], ty: t): t => {
+  /* What refers to nothing around it is the same in any scopes, and is made
+     once, for all the signatures that hold it. */
+  let on_its_own = TypWalk.visits();
   let rec in_scopes =
           (scopes: list(list((Grammar.member_root, TyVar.t)))): (t => t) => {
     let visits = TypWalk.visits();
@@ -2385,81 +2388,87 @@ let members_as_vars =
         map_term(
           ~f_typ=
             (continue, ty) =>
-              TypWalk.visit(
-                visits,
-                ty,
-                () => {
-                  let (term, rewrap) = unwrap(ty);
-                  switch (term) {
-                  | TypeMember({ up, root, path } as member) =>
-                    let mention =
-                      List.nth(scopes, up)
-                      |> Option.bind(
-                           ~f=
-                             List.Assoc.find(
-                               ~equal=Grammar.equal_member_root,
-                               _,
-                               root,
-                             ),
-                         )
-                      |> Option.map(~f=x => project(Var(x) |> temp, path));
-                    term_of(
-                      Option.value_or_thunk(mention, ~default=() =>
-                        member_as_written(member)
-                      ),
-                    )
-                    |> rewrap;
-                  | Sig(Closed(items)) =>
-                    let declared =
-                      List.filter_map(
-                        ClosedSig.items(items), ~f=(item: Sig.t) =>
-                        switch (item.term) {
-                        | SigType(tp, _) =>
-                          TPat.alias_head(tp)
-                          |> Option.map(~f=((x, _, _)) =>
-                               (Grammar.TypeRoot(TyVar.written(x)), x)
+              !List.is_empty(scopes) && furthest_ref(ty) < 0
+                ? TypWalk.visit(on_its_own, ty, () => in_scopes([], ty))
+                : TypWalk.visit(
+                    visits,
+                    ty,
+                    () => {
+                      let (term, rewrap) = unwrap(ty);
+                      switch (term) {
+                      | TypeMember({ up, root, path } as member) =>
+                        let mention =
+                          List.nth(scopes, up)
+                          |> Option.bind(
+                               ~f=
+                                 List.Assoc.find(
+                                   ~equal=Grammar.equal_member_root,
+                                   _,
+                                   root,
+                                 ),
                              )
-                        | SigLet(_)
-                        | SigModule(_) =>
-                          declared_value(item)
-                          |> Option.map(~f=((name, id)) =>
-                               (
-                                 Grammar.ValueRoot(name),
-                                 TyVar.at(name, Binder(id)),
-                               )
-                             )
-                        | Invalid(_)
-                        | EmptyHole
-                        | MultiHole(_) => None
-                        }
-                      );
-                    let inside = in_scopes([declared, ...scopes]);
-                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                    |> rewrap;
-                  | ProofOf(_) => ty
-                  | Sig(Open(_))
-                  | Unknown(_)
-                  | Atom(_)
-                  | DrvQuoteTy(_)
-                  | Deferral
-                  | Label(_)
-                  | Var(_)
-                  | Parens(_)
-                  | Projector(_)
-                  | List(_)
-                  | Arrow(_)
-                  | Sum(_)
-                  | Prod(_)
-                  | Rec(_)
-                  | Poly(_)
-                  | TypAbs(_)
-                  | TypParamAp(_)
-                  | TypTuple(_)
-                  | ProdProjection(_)
-                  | ProdExtension(_) => continue(ty)
-                  };
-                },
-              ),
+                          |> Option.map(~f=x =>
+                               project(Var(x) |> temp, path)
+                             );
+                        term_of(
+                          Option.value_or_thunk(mention, ~default=() =>
+                            member_as_written(member)
+                          ),
+                        )
+                        |> rewrap;
+                      | Sig(Closed(items)) =>
+                        let declared =
+                          List.filter_map(
+                            ClosedSig.items(items), ~f=(item: Sig.t) =>
+                            switch (item.term) {
+                            | SigType(tp, _) =>
+                              TPat.alias_head(tp)
+                              |> Option.map(~f=((x, _, _)) =>
+                                   (Grammar.TypeRoot(TyVar.written(x)), x)
+                                 )
+                            | SigLet(_)
+                            | SigModule(_) =>
+                              declared_value(item)
+                              |> Option.map(~f=((name, id)) =>
+                                   (
+                                     Grammar.ValueRoot(name),
+                                     TyVar.at(name, Binder(id)),
+                                   )
+                                 )
+                            | Invalid(_)
+                            | EmptyHole
+                            | MultiHole(_) => None
+                            }
+                          );
+                        let inside = in_scopes([declared, ...scopes]);
+                        Sig(
+                          Closed(ClosedSig.map(Sig.map_typ(inside), items)),
+                        )
+                        |> rewrap;
+                      | ProofOf(_) => ty
+                      | Sig(Open(_))
+                      | Unknown(_)
+                      | Atom(_)
+                      | DrvQuoteTy(_)
+                      | Deferral
+                      | Label(_)
+                      | Var(_)
+                      | Parens(_)
+                      | Projector(_)
+                      | List(_)
+                      | Arrow(_)
+                      | Sum(_)
+                      | Prod(_)
+                      | Rec(_)
+                      | Poly(_)
+                      | TypAbs(_)
+                      | TypParamAp(_)
+                      | TypTuple(_)
+                      | ProdProjection(_)
+                      | ProdExtension(_) => continue(ty)
+                      };
+                    },
+                  ),
           ty,
         );
       };

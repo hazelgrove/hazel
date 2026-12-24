@@ -94,7 +94,8 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
       );
     },
   );
-/* `this.T` from [up] signatures further in. */
+/* `{ type T = Int; let a : …; let b : … }`, what is around them from [before],
+   and `this.T` from [up] signatures further in. */
 let own_type = (~up=0, ()): Typ.t =>
   t(
     TypeMember({
@@ -103,6 +104,36 @@ let own_type = (~up=0, ()): Typ.t =>
       path: [],
     }),
   );
+let of_type = (a: Typ.t, b: Typ.t): Typ.t => {
+  let member = (x, ty) =>
+    Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), ty))));
+  let declared =
+    Sig.temp(
+      SigType(Var(TyVar.of_written("T")) |> TPat.fresh, t(Atom(Int))),
+    );
+  t(
+    Sig(
+      Closed(
+        ClosedSig.of_items([declared, member("a", a), member("b", b)]),
+      ),
+    ),
+  );
+};
+/* Each holds the two before it: reading one on its own must not make those in
+   it anew, or each is another object in each that holds it. */
+let signatures_of_two = (n: int, leaf: Typ.t): Typ.t => {
+  let bottom =
+    of_type(
+      t(Prod([Unlabeled(own_type()), Unlabeled(leaf)])),
+      own_type(),
+    );
+  let (ty, _) =
+    List.fold(
+      List.init(n, ~f=Fn.id), ~init=(bottom, bottom), ~f=((ty1, ty2), _) =>
+      (of_type(ty1, ty2), ty1)
+    );
+  ty;
+};
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -469,6 +500,10 @@ let resolved =
     /* A type that refers to a member is another one inside each signature. */
     at_once(~count=looks, ~n=10, "substitution of a reference, signatures", n =>
       ignore(Typ.subst(own_type(), binder, signature(n, var())))
+    ),
+    /* What is shown of a type has each reference as the name of the member. */
+    at_once(~count=looks, ~n=10, "names shown, signatures of two", n =>
+      ignore(Naming.called_here(bound, signatures_of_two(n, var())))
     ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
