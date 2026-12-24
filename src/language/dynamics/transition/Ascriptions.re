@@ -206,48 +206,30 @@ let rec is_cast_callable = (d: DHExp.t): bool =>
     }
   );
 
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet, such as a call or a hole, may still turn out to
-   be the tuple, so it waits. */
-let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
+/* The values that a value is made of, or None for a term that is no value yet,
+   such as a call or a hole */
+let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   switch (DHExp.term_of(d)) {
-  | Tuple([entry]) =>
-    !
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.value_claim(entry),
-      )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  | Tuple([] | [_, _, ..._])
+  | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
+  | ListLit(ds) => Some(ds)
+  | Cons(d1, d2) => Some([d1, d2])
   | Atom(_)
-  | ListLit(_)
-  | Cons(_)
   | Fun(_)
   | TypFun(_)
   | BuiltinFun(_)
   | LabelLit(_)
   | DrvQuote(_)
   | ProofObject(_)
-  | DeferredAp(_) => true
+  | DeferredAp(_) => Some([])
   /* A meta constructor stands for any term (Equality) */
-  | Constructor(name, _)
-  | Ap(_, { term: Constructor(name, _), _ }, _) =>
-    !String.is_prefix(name, ~prefix="$")
-  /* a function goes into the tuple whole, with its closure and with its own type,
-     which a constructor and a partial application have */
-  | Asc(fn, _) =>
-    is_cast_callable(d)
-    || Option.is_some(cast_function(d))
-    && is_value_of_field(field, fn)
-  | Closure(_, d) => is_value_of_field(field, d)
+  | Constructor(name, _) =>
+    String.is_prefix(name, ~prefix="$") ? None : Some([])
+  | Ap(_, { term: Constructor(name, _), _ }, d) =>
+    String.is_prefix(name, ~prefix="$") ? None : Some([d])
+  | Closure(_, d) => parts_of_value(d)
+  /* A function may have its own type with it, as a constructor and a partial
+     application have. Any other cast has failed. */
+  | Asc(_) => is_function(d) ? Some([]) : None
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -278,7 +260,21 @@ let rec is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   | Match(_)
   | TupleExtension(_)
   | Module(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_) => None
+  }
+and is_function = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Closure(_, d) => is_function(d)
+  | Asc(fn, _) =>
+    is_cast_callable(d)
+    || Option.is_some(cast_function(d))
+    && is_function(fn)
+  | Fun(_)
+  | BuiltinFun(_)
+  | DeferredAp(_)
+  | Constructor(_) => true
+  /* Nothing else is called as it is. */
+  | _ => false
   };
 
 /* Whether [ty] is a recursive type, or a recursive family at its arguments. */
@@ -298,34 +294,38 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   | None => false
   };
 
-let rec input_type = (fn: DHExp.t): option(Typ.t) =>
-  switch (DHExp.term_of(fn)) {
-  | Closure(_, fn) => input_type(fn)
-  | Fun(_, _, ty, _) => ty
-  /* Nothing else has its own type with it. */
-  | _ => None
+/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
+   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
+   whose type it did not know is lifted here, by the same rule
+   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
+   may yet be, the field itself, or that only has the wrong label for it. A
+   term that is no value yet may still turn out to be the tuple, so it waits. A
+   function goes into the tuple with its closure and its type. */
+let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple([entry]) =>
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.value_claim(entry),
+      )
+    && !
+         LabeledTupleStaticsHelpers.is_no_tuple(
+           Ctx.empty,
+           TupleEntry.value(field),
+         )
+  /* any other form */
+  | _ => Option.is_some(parts_of_value(d))
   };
 
-/* The argument `d` of a call that is stuck, cast to what `fn` takes, if that
-   has a label that d lacks: the cast puts a value into a tuple of one label, and
-   else it fails and shows the labels. Not a second cast, nor one for a tuple of
-   one entry, which only has another label. */
-let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
-  let* has =
-    switch (DHExp.term_of(d)) {
-    | Asc(_)
-    | Tuple([_]) => None
-    /* The call waits for that label. */
-    | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => None
-    | Tuple(es) => Some(List.filter_map(es, ~f=TupleEntry.known_label_name))
-    /* no tuple yet */
-    | _ => Some([])
-    };
-  let* ty = input_type(fn);
-  let* asked = LabeledTupleStaticsHelpers.labels_of_ana(Ctx.empty, ty);
-  List.for_all(asked, ~f=List.mem(has, ~equal=String.equal))
-    ? None : Some(Asc(d, ty) |> DHExp.fresh);
-};
+/* Whether nothing in `d` is still to run or to be filled in, nor is a cast that
+   failed. What a function does when it is called is not looked at. */
+let rec is_finished = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
+  /* any other form */
+  | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
+  };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let recur = (d: DHExp.t): DHExp.t =>
@@ -704,5 +704,32 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
+  };
+};
+
+let rec input_type = (fn: DHExp.t): option(Typ.t) =>
+  switch (DHExp.term_of(fn)) {
+  | Closure(_, fn) => input_type(fn)
+  | Fun(_, _, ty, _) => ty
+  /* Nothing else has its own type with it. */
+  | _ => None
+  };
+
+/* The argument `d` of a call that is stuck, cast to the type that `fn` takes, if
+   that asks for labels: the cast puts values into tuples of one label, or it
+   fails and shows the labels asked for. d has to be finished: a cast goes into
+   the branches of an `if`, which would be cast again, and the call waits for a
+   label that is a hole. The call may also be stuck for another reason, and is
+   then left as it is, or its argument would be cast without end. */
+let cast_to_labels = (~fn: DHExp.t, d: DHExp.t): option(DHExp.t) => {
+  let* ty = input_type(fn);
+  if (LabeledTupleStaticsHelpers.asks_for_labels(Ctx.empty, ty)
+      && is_finished(d)) {
+    let cast = Asc(d, ty) |> DHExp.fresh;
+    let d' = transition_multiple(cast);
+    is_finished(d') && Equality.ignoring_ascriptions.exp(d, d')
+      ? None : Some(cast);
+  } else {
+    None;
   };
 };

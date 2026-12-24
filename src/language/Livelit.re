@@ -19,6 +19,8 @@ module Slider: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) => {
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
   };
@@ -113,6 +115,8 @@ module Emotion: BuiltinLivelit = {
   let model_from_hazel: model_exp => option(model_t) = (x: model_exp) =>
     switch (x.term) {
     | Atom(Int(n)) => Some(n)
+    /* A negative number as typed: a minus sign applied to a literal. */
+    | UnOp(Int(Minus), { term: Atom(Int(n)), _ }) => Some(Bigint.neg(n))
     | _ => None
     };
 
@@ -126,16 +130,14 @@ module Emotion: BuiltinLivelit = {
      - less than 40: "sad"
      - greater than 70: "happy"
      - otherwise: "neutral" */
-  let expand: model_t => expansion_t = (x: model_t) => {
-    let n = int_of_string(Bigint.to_string(x));
-    if (n < 40) {
+  let expand: model_t => expansion_t = (x: model_t) =>
+    if (Bigint.(x < of_int(40))) {
       "sad";
-    } else if (n > 70) {
+    } else if (Bigint.(x > of_int(70))) {
       "happy";
     } else {
       "neutral";
     };
-  };
 
   let expand_to_hazel: expansion_t => expansion_exp = (x: expansion_t) =>
     DHExp.fresh(Atom(String(x)));
@@ -191,9 +193,11 @@ module Emotion: BuiltinLivelit = {
 
   let view = (model: model_t, send_action) => {
     let n = model;
-    let n_int = int_of_string(Bigint.to_string(n));
     /* Calculate mouth curvature from the model value */
-    let smile = (100.0 -. float_of_int(n_int)) /. 100.0 *. 50.0 -. 25.0;
+    /* Clamped to the slider's range: the model can be any integer, and the
+       mouth leaves the face outside of it. */
+    let level = Float.max(0.0, Float.min(100.0, Bigint.to_float(n)));
+    let smile = (100.0 -. level) /. 100.0 *. 50.0 -. 25.0;
     let pathData =
       "M60 130 Q100 " ++ sprintf("%.1f", 130.0 -. smile) ++ " 140 130";
 

@@ -819,15 +819,17 @@ let custom_statics_deferred_ap =
     | (ToLvs | OmitAllLabels, _) => (
         Arrow(partial.left, unknown) |> Typ.temp,
         switch (kind, entries) {
-        | (ToLvs, [] | [_, _, ..._])
-            when Option.is_none(entries_with_labels(entry_tys)) => [
+        | (ToLvs, [Unlabeled(_)]) => []
+        | (ToLvs, _) when Option.is_none(entries_with_labels(entry_tys)) => [
             Mark.BuiltinError(
               ToLvsMissingLabelsOnTuple(
                 snd(MatchedTyp.arrow_tolerant(ctx, fn_info.elab_syn_ty)),
               ),
             ),
           ]
-        | _ => []
+        | (ToLvs, _)
+        | (OmitAllLabels, _)
+        | (ProjectLabels | SelectLabels | OmitLabels | GroupByLabel, _) => []
         },
         m,
       )

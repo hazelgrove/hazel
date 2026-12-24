@@ -514,7 +514,8 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
-    /* If the call is stuck and its argument lacks a label, the cast shows it. */
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
     let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
       switch (f()) {
       | Indet =>
@@ -945,6 +946,10 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
+        /* Where the arguments go is not known before the label is. */
+        | DeferredAp(_, d4s)
+            when List.exists(d4s, ~f=TupleEntry.label_unknown) =>
+          Indet
         | DeferredAp(d3, d4s) =>
           let d4s = Exp.number_deferrals(d4s);
           let n_left =
