@@ -6,7 +6,9 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  | Ascribed;
+  /* The binding went through `p : ty`; the ascription changes the bound
+     value, so the type is part of the provenance. */
+  | Ascribed(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean

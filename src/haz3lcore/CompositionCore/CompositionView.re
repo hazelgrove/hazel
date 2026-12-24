@@ -20,26 +20,27 @@ open Poly;
 
 module Local = {
   module Utils = {
-    let get_individual_ids_of_let = (term: Info.t): (Id.t, Id.t, Id.t) => {
+    /* The definition a `let` or a binding item folds to; type definitions
+       are not folded. */
+    let def_id_of_binding = (term: Info.t): option(Id.t) =>
       switch (term) {
-      | InfoExp({ user_term: term, _ }) =>
-        switch (Exp.term_of(term)) {
-        | Let(pat, def, body) => (
-            Pat.rep_id(pat),
-            Exp.rep_id(def),
-            Exp.rep_id(body),
-          )
-        // We won't fold/abstract away type definitions, so no need for this helper to handle them yet
-        | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoExp({ user_term, _ }) =>
+        switch (Exp.term_of(user_term)) {
+        | Let(_, def, _) => Some(Exp.rep_id(def))
+        | _ => None
         }
-      | _ => (Id.invalid, Id.invalid, Id.invalid)
+      | InfoMod({ user_term, _ }) =>
+        Option.bind(Mod.def(user_term), ~f=Any.is_exp)
+        |> Option.map(~f=Exp.rep_id)
+      | InfoDrv(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => None
       };
-    };
-
-    let get_def_id_of_let = (term: Info.t): Id.t => {
-      let (_, def, _) = get_individual_ids_of_let(term);
-      def;
-    };
   };
 
   module ViewUtils = {
@@ -114,9 +115,8 @@ module Local = {
         (~z: Zipper.t, ~ids: list(Id.t), ~info_map: Id.Map.t(Info.t), ~root) => {
       let def_ids =
         List.filter_map(ids, ~f=(id: Id.t) =>
-          Id.Map.find(info_map, id) |> Option.map(~f=Utils.get_def_id_of_let)
-        )
-        |> List.filter(~f=(id: Id.t) => id != Id.invalid);
+          Option.bind(Id.Map.find(info_map, id), ~f=Utils.def_id_of_binding)
+        );
       collapse_terms(~z, ~ids=def_ids, ~root);
     };
   };

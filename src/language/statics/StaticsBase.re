@@ -70,47 +70,65 @@ module Map = {
     Info.any_of(ci);
   };
 
-  /* The binding-site id for the label of a projected type (e.g. `T` in
-     `M.T`), whose parent is a `ProdProjection(carrier, label)`. We normalize
-     the carrier through the cursor's ctx to recover the labeled-tuple
-     exports type, find the matching entry, and read its label's id, which
-     `ModuleHelpers.type_exports_type` sets to the original type-alias
-     declaration's tile id. */
+  /* Where the label of a projection in a type is declared: for `T` in `M.T`
+     the item of the module's signature, and for `x` in `R.x` the entry's own
+     label. The parent holds what is projected from. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
-    /* Each `_ => None` below: only a label projected out of a labeled type
-       has a declaring label to point to, so any other shape has none. */
-    let* (label_name, ctx) =
+    let* (name, ctx) =
       switch (info) {
       | InfoLabel({ user_term: { term: Label(name), _ }, ctx, _ }) =>
         Some((name, ctx))
+      /* Only the label of a projection names a declaration elsewhere. */
       | _ => None
       };
-    let* parent_ci = parent_ci_of(m, Info.id_of(info));
     let* carrier =
-      switch (parent_ci) {
-      | InfoTyp({ user_term: { term: ProdProjection(carrier, _), _ }, _ }) =>
+      switch (parent_ci_of(m, Info.id_of(info))) {
+      | Some(
+          InfoTyp({
+            user_term: { term: ProdProjection(carrier, _), _ },
+            _,
+          }),
+        ) =>
         Some(carrier)
+      /* A label beside no projection, as in `(x=Int)`, declares itself. */
       | _ => None
       };
-    let* entries =
-      switch (Typ.weak_head_normalize(ctx, carrier).term) {
-      | Prod(entries) => Some(entries)
-      | _ => None
+    let carrier = Typ.resolve_vars(ctx, carrier);
+    let* id =
+      switch (Typ.path_sig(ctx, carrier)) {
+      | Some(items) =>
+        List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
+          switch (item.term) {
+          | SigType(tp, _)
+              when
+                Option.exists(TPat.head_name_of(tp), ~f=x =>
+                  String.equal(TyVar.written(x), name)
+                ) =>
+            Some(TPat.rep_id(tp))
+          | SigModule(p)
+              when Option.exists(MPat.name(p), ~f=String.equal(name)) =>
+            MPat.name_id(p)
+          | SigType(_)
+          | SigModule(_)
+          | SigLet(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => None
+          }
+        )
+      | None =>
+        let* entries = Typ.path_prod(ctx, carrier);
+        List.find_map(entries, ~f=(entry: TupleEntry.t(Typ.t)) =>
+          switch (entry) {
+          | Labeled(_, { term: Label(l), _ } as label, _)
+              when String.equal(l, name) =>
+            Some(Label.rep_id(label))
+          | Labeled(_)
+          | Unlabeled(_) => None
+          }
+        );
       };
-    let* label =
-      List.find_map(entries, ~f=entry =>
-        switch (entry) {
-        | Labeled(_, { term: Label(name), _ } as label, _)
-            when String.equal(name, label_name) =>
-          Some(label)
-        | Labeled(_)
-        | Unlabeled(_) => None
-        }
-      );
-    switch (label.annotation.ids) {
-    | [id, ..._] when !Id.equal(id, Id.invalid) => Some(id)
-    | _ => None
-    };
+    Id.equal(id, Id.invalid) ? None : Some(id);
   };
 
   /* Map-aware binding-site lookup. For `Label`s in projection
@@ -176,33 +194,18 @@ module Map = {
       | [ancestor_id, ...rest] =>
         let* ci = lookup(ancestor_id, statics);
         switch (ci) {
-        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }) =>
-          let binds = Pat.bindings(pat);
-          /* function-def sugar: Pat.bindings drops the function name f, so
-             also match f's own binding here, else the enclosing let is never
-             found. Curried sugar `f(x)(y)` nests the Aps, so walk the spine to
-             the head. (Can't reuse FunctionSugar.detect: it depends on
-             StaticsBase.) */
-          let rec spine_head_binds = (fn: Pat.t) =>
-            switch (IdTagged.term_of(fn)) {
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => Pat.bindings(fn)
-            };
-          let fn_name_binds =
-            switch (IdTagged.term_of(pat)) {
-            | Asc(inner, _) =>
-              switch (IdTagged.term_of(inner)) {
-              | Ap(fn, _) => spine_head_binds(fn)
-              | _ => []
-              }
-            | Ap(fn, _) => spine_head_binds(fn)
-            | _ => []
-            };
-          List.exists(
-            ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
-            binds @ fn_name_binds,
-          )
+        | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
+        | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
+          /* Pat.bindings drops the function-definition sugar's name: match
+             that binding too, else the enclosing let is never found. */
+          let binds = Pat.bindings(pat) @ Pat.bindings(Pat.binder(pat));
+          List.exists(binds, ~f=(b: Binding.t) => Id.equal(b.id, binding_id))
             ? Some(IdTagged.rep_id(def)) : climb(rest);
+        | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
+          List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
+            Id.equal(b.id, binding_id)
+          )
+            ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
         | _ => climb(rest)
         };
@@ -232,6 +235,7 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
     | Some(InfoPat({ ty, _ })) => Some(ty)
+    | Some(InfoMod({ ty, _ })) => ty
     | _ => None
     };
 
@@ -615,7 +619,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
              - Unknown meets every type, so it does not get here.
              - Parens, Projector, ProdProjection and ProdExtension are normalized
                away.
-             - Sig is desugared to a product where a written type enters statics.
+             - Two signatures are kept apart whole: each is a module's type as it
+               was written.
              - TypTuple is only ever the arguments of an application.
              - A recursive type gets here only where it repeats a pair in `seen`,
                or once there are no `unrollings` left. */
@@ -1213,6 +1218,7 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?, // TODO[Matt]: combine with message
       ~inferred_label: option(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,

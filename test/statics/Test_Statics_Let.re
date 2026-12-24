@@ -201,6 +201,16 @@ let tests = (
       {|let x = [1] in 1|},
       Some(int()),
     ),
+    synthesizes(
+      "a recursive binding is bound at the type its definition has with the pattern at its own type",
+      {|let f = fun x -> f in f|},
+      Some(arrow(unknown(Internal), unknown(Internal))),
+    ),
+    fully_consistent_typecheck(
+      "a recursive binding checks against an annotation its unrolling would not",
+      {|let f = fun x -> f in let y : Int -> Int = f in y|},
+      Some(arrow(int(), int())),
+    ),
     fully_consistent_typecheck(
       "a let-bound function",
       {|let f = fun x -> x + 1 in f(2)|},
@@ -293,7 +303,17 @@ let tests = (
           let a = (a = x) in
           case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
         in foo(1)|},
-      ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
+      /* module items record their own infos (InfoMod) here */
+      [
+        "exp",
+        "label",
+        "mod",
+        "pat",
+        "pre_labeled_info",
+        "sig",
+        "tpat",
+        "typ",
+      ],
     ),
   ],
 );

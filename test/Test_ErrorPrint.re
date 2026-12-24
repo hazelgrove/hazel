@@ -316,6 +316,12 @@ let tests = [
           "Expecting type Bool but got inconsistent type T~[0-9a-f][0-9a-f][0-9a-f]$",
         )
       ),
+      test_case("a tagged path root is printed with its dot tight", `Quick, () =>
+        reports(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+          "Expecting type M.T but got inconsistent type M~[0-9a-f][0-9a-f][0-9a-f]\\.T$",
+        )
+      ),
       test_case(
         "a type in a message that expects no particular type is tagged too",
         `Quick,
@@ -545,14 +551,14 @@ let tests = [
         "a missing definition",
         "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = 1 }; let y = 1 } in M",
         [
-          "Error in term:\n  { let x = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label z",
+          "Error in term:\n  { let x = 1 }\nNature of error: Module is missing members required by its signature: z",
         ],
       ),
       module_in_signature(
         "a missing module",
         "module M : { % n : { let x : Int }; let y : Int } = { let y = 1 } in M",
         [
-          "Error in term:\n  { let y = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label n",
+          "Error in term:\n  { let y = 1 }\nNature of error: Module is missing members required by its signature: n",
         ],
       ),
       module_in_signature(
@@ -568,7 +574,10 @@ let tests = [
     "ErrorPrint label errors",
     [
       test_case("a projected label missing from the tuple", `Quick, () =>
-        check_has("(a=1, b=2).c", "Label not found")
+        check_has(
+          "(a=1, b=2).c",
+          "Label c not found; the tuple's labels are a, b",
+        )
       ),
       test_case("a label used twice in one tuple", `Quick, () =>
         check_has("(a=1, a=2)", "Duplicate label")
@@ -602,6 +611,33 @@ let tests = [
             ErrorPrint.string_of_marks(info, [IsMulti]),
           );
         },
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint.Modules",
+    [
+      /* A member that doesn't fit is reported beside the extra or missing
+         ones, which come first (2493/F17). */
+      test_case(
+        "a mismatched member is reported beside an extra one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+          "Module has members its signature does not declare: z; Expecting type { let x:Bool }",
+        )
+      ),
+      test_case(
+        "a mismatched member is reported beside a missing one", `Quick, () =>
+        check_has(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
+          "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
+        )
+      ),
+      test_case("extra members are reported beside missing ones", `Quick, () =>
+        check_has(
+          "let m : { let x : Int; let y : Int } = { let x = 1; let z = 2 } in m",
+          "Module is missing members required by its signature: y; Module has members its signature does not declare: z",
+        )
       ),
     ],
   ),

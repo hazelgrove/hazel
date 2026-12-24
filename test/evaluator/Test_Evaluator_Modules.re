@@ -115,7 +115,7 @@ let test_module_keyword_annotated =
   test_case("Module keyword with annotation", `Quick, () => {
     parse_and_evaluate_test(
       "1",
-      {|module M : (x=Int) = { let x = 1 } in M.x|},
+      {|module M : { let x : Int } = { let x = 1 } in M.x|},
     )
   });
 
@@ -160,11 +160,11 @@ let test_module_of_one_value =
       );
       parse_and_evaluate_test(
         "1",
-        {|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|},
+        {|let x : (a={ let y : Int }) = (a={ let y = 1 }) in x.a.y|},
       );
       parse_and_evaluate_test(
         "1",
-        {|let x : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in x.a.y|},
+        {|let x : (a={ let y : Int }, b=Int) = ({ let y = 1 }, 2) in x.a.y|},
       );
     },
   );

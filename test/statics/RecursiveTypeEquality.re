@@ -113,12 +113,15 @@ let graph = ty => {
         ),
       )
     | Sig(s) =>
+      /* A member read on its own has the definitions of others in it, which may
+         be applied: `y(Int)` where `type y(a) = [a]`. */
+      let normal = Typ.normalize(Ctx.empty);
       let members =
         Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
-             | Val(n, t) => ("value:" ++ n, t)
-             | TypeManifest(n, t) => ("type:" ++ n, t)
+             | Val(n, t) => ("value:" ++ n, normal(t))
+             | TypeManifest(n, t) => ("type:" ++ n, normal(t))
              }
            )
         |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b));

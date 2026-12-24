@@ -377,7 +377,7 @@ module TakeStep = {
 let take_step = TakeStep.take_step;
 
 let decompose = (d: DHExp.t, env: Environment.t(Exp.t)) => {
-  let rs = Decompose.decompose(env, d);
+  let rs = Decompose.decompose(env, ModuleTuple.of_exp(d));
   Decompose.Result.unbox(rs) |> List.rev;
 };
 

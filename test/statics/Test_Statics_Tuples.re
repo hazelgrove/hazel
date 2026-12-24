@@ -436,9 +436,13 @@ module LetPatternLabels = {
     marks(
       "A dot without a label on what is no tuple",
       "fun (r : Int) -> r.?",
-      ["Expected a tuple"],
+      ["Expected a module or tuple on the left of the dot"],
     ),
-    marks("A dot on rows that are no tuples", "[2].a", ["Expected a tuple"]),
+    marks(
+      "A dot on rows that are no tuples",
+      "[2].a",
+      ["Expected a module or tuple on the left of the dot"],
+    ),
     /* A recursive type is unrolled wherever a tuple type is taken apart. */
     no_marks(
       "A dot on a recursive record",
@@ -753,7 +757,7 @@ module OpenEntries = {
     LetPatternLabels.marks(
       "A field is missing where every label is known",
       "(_=1, b=2).a",
-      ["Label not found"],
+      ["Label a not found; the tuple's labels are b"],
     ),
     /* 2782/F77 */
     LetPatternLabels.no_marks(

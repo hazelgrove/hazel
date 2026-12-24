@@ -75,9 +75,11 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
-  | InfoLabel(info) => CursorInspector.label_info_view(info)
-  | InfoMod({ cls, _ })
-  | InfoSig({ cls, _ })
+  | InfoLabel(info) => CursorInspector.label_info_view(~globals, info)
+  | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
+    CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
+  | InfoSig({ cls, marks, member, ctx, _ }) =>
+    CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
   | InfoMPat({ cls, _ }) =>
     span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])

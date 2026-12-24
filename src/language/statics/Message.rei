@@ -21,6 +21,10 @@ type ok_common =
 type exp =
   | Default
   | AnaDeferralConsistent(Typ.t)
+  /* `m.y` where the module has no member y, or `m.T` where T is a type
+     member: the dot's payload; the error is on the label. */
+  | ModuleMemberNotFound(Mark.member_not_found)
+  | ModuleMemberIsType(Var.t)
   | Common(ok_common);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pat =
@@ -30,10 +34,14 @@ type pat =
 type underdetermined_typ =
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
-  | ProdProjectionBadArgs({
-      product: option(Typ.t),
-      label: option(Label.t),
-    });
+  /* What a projection's right is when it is not a name. */
+  | ProdProjectionBadLabel(Label.t)
+  /* `M.T` or `M.P.T` where the module has no such member: the projection's
+     payload; the error is on the label. */
+  | ModuleMemberMissing(TypExpectation.module_member, Mark.member_not_found)
+  /* A projection whose left names neither a module nor a tuple type: the
+     left's node says why, or its type is unknown. */
+  | ProdProjectionUnknownLeft(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_typ =
   | Variant(Constructor.t, Typ.t)
@@ -46,6 +54,13 @@ type ok_typ =
   | Type(Typ.t)
   /* a type function (arrow kind), where one is allowed */
   | TypeFunction(Typ.t, TypKind.t)
+  /* A module path (`M`, `M.P`) on the left of a projection, and the
+     module's signature; unknown for a value of unknown type, which may be a
+     module. */
+  | ModulePath({
+      path: Typ.t,
+      signature: Typ.t,
+    })
   | Default /* show just the class label, no extra message body */
   | TypeUnderdetermined(underdetermined_typ);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
