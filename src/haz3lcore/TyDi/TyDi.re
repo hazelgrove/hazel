@@ -52,7 +52,8 @@ let token_to_left = (z: Zipper.t): option(string) =>
   switch (z.caret, List.last(fst(z.relatives.siblings))) {
   | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 =>
     Some(Tile.token(t, 0))
-  | _ => None
+  | (Outer, Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None)
+  | (Inner(_), _) => None
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
