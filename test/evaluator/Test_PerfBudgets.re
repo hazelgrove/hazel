@@ -581,7 +581,7 @@ let searching_test = () =>
   );
 
 /* What a paste remolds is linear in its size, also where it is typed key by key
-   (2888/F57). `budget` is the tiles for each line; 320 lines only where Menhir
+   (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
    reads them, as typing takes seconds. */
 let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
   test_case(name, `Quick, () =>
@@ -589,7 +589,7 @@ let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
       within_budget(
         Printf.sprintf("%s, %d lines", name, n),
         ~what=Tiles,
-        ~budget=budget * n,
+        ~budget=budget(n),
         tiles_remolded(~before="", ~after="", [Paste(text(n))]),
       )
     )
@@ -606,29 +606,45 @@ let pasted_tests = {
     pasted(
       "a sum in a module",
       ~sizes=[20, 80, 320],
-      ~budget=12,
+      ~budget=n => 6 * n,
       modl("let a = (1 : A + B)"),
     ),
+    /* The quote ends the string, and the next opens another, which has all the
+       rest in it and is read at once. */
     pasted(
       "an escaped quote in a module",
-      ~budget=57,
+      ~budget=_ => 34,
       modl({|let s = "a\"b"|}),
     ),
     pasted(
       "a derivation in a module",
-      ~budget=36,
+      ~budget=n => 30 * n,
       modl("let d = of_alfa_exp 1 + 2 end"),
     ),
-    pasted("a derivation of definitions", ~budget=24, n =>
-      "of_alfa_exp " ++ lets(n) ++ " 1 end"
+    pasted(
+      "a derivation of definitions",
+      ~budget=n => 21 * n,
+      n => "of_alfa_exp " ++ lets(n) ++ " 1 end",
     ),
-    pasted("an abstract type in a signature", ~budget=56, n =>
-      "type S = { type t; "
-      ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
-      ++ " } in 0"
+    pasted(
+      "an abstract type in a signature",
+      ~budget=n => 47 * n,
+      n =>
+        "type S = { type t; "
+        ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
+        ++ " } in 0",
     ),
-    pasted("a parenthesis in a string over two lines", ~budget=7, n =>
-      "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s"
+    /* The editor writes the linebreak as the two characters. */
+    pasted(
+      "a parenthesis in a string of two lines",
+      ~budget=n => 5 * n,
+      n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
+    ),
+    /* A real one breaks the string, so it is as with the escaped quote. */
+    pasted(
+      "a string broken by a linebreak",
+      ~budget=_ => 56,
+      n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
     ),
   ];
 };
