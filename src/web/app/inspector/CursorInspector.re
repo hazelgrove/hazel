@@ -1602,7 +1602,9 @@ let label_info_view =
   let parts_view = parts_view(~view_type=view_type(~globals, ~ctx));
   let labels_view = labels =>
     parts_view(
-      Haz3lcore.ErrorPrint.(some_of(~sep=[], ~as_part=l => Label(l), labels)),
+      Haz3lcore.ErrorPrint.(
+        some_of(~sep=[], ~as_part=l => Label(l), labels)
+      ),
     );
   let is_member =
     List.mem(

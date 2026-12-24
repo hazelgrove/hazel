@@ -1196,9 +1196,7 @@ let test_value_member_highlight = {
         "let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1 })",
       );
       check_member("module M : { let x : Int } = { let h = 1 } in M.x");
-      check_member(
-        "module M = ({ let h = 1 } : { let x : Int }) in M.x",
-      );
+      check_member("module M = ({ let h = 1 } : { let x : Int }) in M.x");
       check_member(
         "module M = { let h = 1; let x = 2 } in module N = M in let n = N in n.x",
       );
