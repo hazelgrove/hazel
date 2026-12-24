@@ -301,10 +301,50 @@ let rec written_tests = (term: Language.Exp.t): list(Util.Id.t) => {
           | HintedTest(_) =>
             ids := [Exp.rep_id(e), ...ids^];
             continue(e);
-          /* Any other term's subterms are all program. Were a new term to
-             hold a pattern too, a test in it would be reported as never run:
-             a loud mistake, not a false pass. */
-          | _ => continue(e)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | DynamicErrorHole(_)
+          | Deferral(_)
+          | Undefined
+          | Atom(_)
+          | DrvQuote(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Fun(_)
+          | TypFun(_)
+          | Tuple(_)
+          | Label(_)
+          | ExplicitNonlabel
+          | TupLabel(_)
+          | Dot(_)
+          | LivelitName(_)
+          | Var(_)
+          | Let(_)
+          | Theorem(_)
+          | ProofObject(_)
+          | Forall(_)
+          | FixF(_)
+          | TyAlias(_)
+          | Use(_)
+          | Ap(_)
+          | TypAp(_)
+          | DeferredAp(_)
+          | If(_)
+          | Seq(_)
+          | Closure(_)
+          | Parens(_)
+          | Projector(_)
+          | Cons(_)
+          | ListConcat(_)
+          | UnOp(_)
+          | BinOp(_)
+          | BuiltinFun(_)
+          | Match(_)
+          | TupleExtension(_)
+          | Asc(_)
+          | Module(_)
+          | ModuleExp(_) => continue(e)
           },
       term,
     );
