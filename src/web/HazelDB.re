@@ -106,7 +106,7 @@ let saves_suspended = ref(false);
    Entries are scoped to this build's database (db_name, then a space,
    which a git branch name can't contain), so builds of other branches
    sharing this origin's localStorage never replay each other's state.
-   Only saves made since the last autosave are journaled; a clear drops
+   Only saves the database may not hold yet are journaled; a clear drops
    every entry instead (kv_clear).
    Each entry records a digest of the key's last committed value (its
    base), and is replayed only if the database still holds that base:
