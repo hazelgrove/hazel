@@ -68,7 +68,7 @@ let get_selection_edge_piece =
    RIGHT edge grows leftward to the first piece; at the LEFT edge (a
    selection abutting buffer end has no right neighbor to track)
    grows rightward to the last piece. */
-let restore_selection =
+let restore_selection_by_walking =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
   let { focus: focus_init, first, last, cursor_edge } = anchor_info;
   let (grow_direction, target) =
@@ -214,13 +214,266 @@ let move_to_id =
   go(z);
 };
 
+/* The same selection, taken in one step. The far endpoint is normally a
+   sibling of the caret, and growing to it moves over the siblings up to it
+   and no others. When it is not (a shard of a tile the selection cuts
+   through), the walk does it. */
+let restore_selection =
+    (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
+  let { focus, first, last, cursor_edge } = anchor_info;
+  let (pre, suf) = z.relatives.siblings;
+  let split =
+    switch (cursor_edge) {
+    | Right =>
+      List.rev(pre)
+      |> List.findi(~f=(_, p) => piece_matches(p, first))
+      |> Option.map(~f=((i, _)) => {
+           let (left, content) =
+             ListUtil.split_n(List.length(pre) - i - 1, pre);
+           (content, (left, suf));
+         })
+    | Left =>
+      suf
+      |> List.findi(~f=(_, p) => piece_matches(p, last))
+      |> Option.map(~f=((i, _)) => {
+           let (content, right) = ListUtil.split_n(i + 1, suf);
+           (content, (pre, right));
+         })
+    };
+  switch (split) {
+  | Some((content, siblings)) => {
+      ...z,
+      selection: Selection.mk(~focus, Segment.reassemble(content)),
+      relatives: {
+        ...z.relatives,
+        siblings,
+      },
+    }
+  | None => restore_selection_by_walking(z, anchor_info)
+  };
+};
+
+/* A place the caret can rest between two tokens of a segment, held so that
+   making one costs nothing: the pieces to its left (nearest first) and to its
+   right, and the tiles it is inside (innermost first), each with the child it
+   is in and the pieces around the tile. */
+type frame = {
+  tile: Tile.t,
+  child: int,
+  before_rev: Segment.t,
+  after: Segment.t,
+};
+type spot = {
+  pre_rev: Segment.t,
+  suf: Segment.t,
+  frames: list(frame),
+};
+
+let ancestor_of_frame =
+    ({ tile, child, before_rev, after }: frame): Ancestors.generation => {
+  let (before, rest) = ListUtil.split_n(child, tile.children);
+  (
+    {
+      id: tile.id,
+      form: tile.form,
+      sort: tile.sort,
+      shards: ListUtil.split_n(child + 1, tile.shards),
+      children: (before, List.tl_exn(rest)),
+    },
+    (List.rev(before_rev), after),
+  );
+};
+
+let relatives_of_spot = ({ pre_rev, suf, frames }: spot): Relatives.t => {
+  siblings: (List.rev(pre_rev), suf),
+  ancestors: List.map(~f=ancestor_of_frame, frames),
+};
+
+/* Calls [at] on each spot of [seg] in the order that moving Right a token at
+   a time reaches them: into the children of a tile, not into a projector.
+   [enter] is called at the first spot of each child. */
+let iter_spots =
+    (~enter: (frame, spot) => unit, ~at: spot => unit, seg: Segment.t): unit => {
+  let rec go = (frames, pre_rev, suf: Segment.t) => {
+    at({
+      pre_rev,
+      suf,
+      frames,
+    });
+    switch (suf) {
+    | [] => ()
+    | [p, ...after] =>
+      switch (p) {
+      | Tile(tile) =>
+        List.iteri(tile.children, ~f=(child, c) => {
+          let frame = {
+            tile,
+            child,
+            before_rev: pre_rev,
+            after,
+          };
+          let frames = [frame, ...frames];
+          enter(
+            frame,
+            {
+              pre_rev: [],
+              suf: c,
+              frames,
+            },
+          );
+          go(frames, [], c);
+        })
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => ()
+      };
+      go(frames, [p, ...pre_rev], after);
+    };
+  };
+  go([], [], seg);
+};
+
+exception Found(spot);
+
+/* Where reposition_cursor_by_walking below puts the caret, found in one pass
+   over the segment: the same layered strategy, with each of its walks read
+   off the same pass. */
+let find_spot =
+    (
+      seg: Segment.t,
+      ~predecessor_ids: Id.Map.t(unit),
+      ~ancestor_ids: list((Id.t, option(int), int)),
+      ~id_init: Id.t,
+      ~d_init: Direction.t,
+      ~caret_init: Caret.t,
+    )
+    : (spot, bool) => {
+  let is_target = p => Id.equal(Piece.id(p), id_init);
+  let previous = ref(None);
+  let looking = ref(true);
+  let predecessor = ref(None);
+  /* By ancestor id: the child wanted, and the best spot so far with the
+     child it is in. */
+  let wanted =
+    List.fold(
+      ancestor_ids,
+      ~init=Id.Map.empty,
+      ~f=(m, (id, shard, child_idx)) =>
+      Id.Map.set(m, ~key=id, ~data=(shard, child_idx))
+    );
+  let nearest = ref(Id.Map.empty);
+  let enter = ({ tile, child, _ }: frame, spot: spot) =>
+    switch (Id.Map.find(wanted, tile.id)) {
+    | Some((shard, child_idx))
+        when
+          Option.equal(Int.equal, List.hd(tile.shards), shard)
+          && child <= child_idx =>
+      switch (Id.Map.find(nearest^, tile.id)) {
+      | Some((best, _)) when best >= child => ()
+      | _ =>
+        nearest := Id.Map.set(nearest^, ~key=tile.id, ~data=(child, spot))
+      }
+    | _ => ()
+    };
+  let at = (spot: spot) => {
+    if (looking^) {
+      let (found, step_back) =
+        switch (spot.pre_rev, spot.suf) {
+        | (_, [p, ..._]) when Direction.equal(d_init, Right) => (
+            is_target(p),
+            false,
+          )
+        | ([p, ..._], _) when Direction.equal(d_init, Left) => (
+            is_target(p),
+            false,
+          )
+        | (_, [p, ..._]) when Zipper.equal_caret(caret_init, Outer) => (
+            is_target(p),
+            true,
+          )
+        | _ => (false, false)
+        };
+      if (found) {
+        /* There is no stepping back from the start of the program: the
+           search for the piece then fails. */
+        looking := false;
+        switch (step_back ? previous^ : Some(spot)) {
+        | Some(spot) => raise(Found(spot))
+        | None => ()
+        };
+      };
+      previous := Some(spot);
+    };
+    switch (spot.pre_rev) {
+    | [p, ..._] when Id.Map.mem(predecessor_ids, Piece.id(p)) =>
+      predecessor := Some(spot)
+    | _ => ()
+    };
+  };
+  switch (iter_spots(~enter, ~at, seg)) {
+  | exception (Found(spot)) => (spot, true)
+  | () =>
+    let spot =
+      switch (predecessor^) {
+      | Some(spot) => spot
+      | None =>
+        List.find_map(ancestor_ids, ~f=((id, _, _)) =>
+          Id.Map.find(nearest^, id) |> Option.map(~f=snd)
+        )
+        |> Option.value(
+             ~default={
+               pre_rev: [],
+               suf: seg,
+               frames: [],
+             },
+           )
+      };
+    (spot, false);
+  };
+};
+
+/* Put the caret back in [z], at the start of the transformed program [seg]. */
+let reposition_cursor =
+    (
+      z: t,
+      seg: Segment.t,
+      ~predecessor_ids: Id.Map.t(unit),
+      ~ancestor_ids: list((Id.t, option(int), int)),
+      ~id_init: Id.t,
+      ~d_init: Direction.t,
+      ~caret_init: Caret.t,
+    )
+    : (Zipper.t, bool) => {
+  let (spot, found_exact) =
+    find_spot(
+      seg,
+      ~predecessor_ids,
+      ~ancestor_ids,
+      ~id_init,
+      ~d_init,
+      ~caret_init,
+    );
+  (
+    {
+      ...z,
+      relatives: relatives_of_spot(spot),
+      caret: found_exact ? caret_init : Outer,
+    },
+    found_exact,
+  );
+};
+
 /* Reposition cursor after a transform, using layered fallback strategy:
    1. Try to find the exact piece the cursor was on (by ID)
    2. If deleted, find the rightmost "same-segment predecessor" that survives
    3. Fall back to ancestor-based positioning
 
-   Returns (zipper, found_exact) where found_exact is true only if case 1 succeeded. */
-let reposition_cursor =
+   Returns (zipper, found_exact) where found_exact is true only if case 1 succeeded.
+
+   This does it by walking the zipper a token at a time, which takes time
+   quadratic in the length of the program. It says what reposition_cursor
+   above must do, and Test_CaretPreserving checks that they agree. */
+let reposition_cursor_by_walking =
     (
       z: t,
       ~predecessor_ids: Id.Map.t(unit),
@@ -256,7 +509,8 @@ let reposition_cursor =
 /* Apply a segment transformation while preserving caret position.
    Saves cursor state, unzips to segment, applies the transform,
    re-zips, and repositions the cursor using layered fallback. */
-let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+let transform_with =
+    (~walk: bool, z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   /* id_init: the piece the cursor is tracked against; d_init: which
      side of it the cursor sits; cursor_edge: for a selection, which
      edge of the selection that puts the cursor at after reposition */
@@ -299,17 +553,33 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   };
 
   let (z, found_exact) =
-    reposition_cursor(
-      z,
-      ~predecessor_ids,
-      ~ancestor_ids,
-      ~id_init,
-      ~d_init,
-      ~caret_init,
-    );
+    walk
+      ? reposition_cursor_by_walking(
+          z,
+          ~predecessor_ids,
+          ~ancestor_ids,
+          ~id_init,
+          ~d_init,
+          ~caret_init,
+        )
+      : reposition_cursor(
+          z,
+          new_seg,
+          ~predecessor_ids,
+          ~ancestor_ids,
+          ~id_init,
+          ~d_init,
+          ~caret_init,
+        );
 
   switch (selection_anchor) {
-  | Some(anchor_info) when found_exact => restore_selection(z, anchor_info)
+  | Some(anchor_info) when found_exact =>
+    walk
+      ? restore_selection_by_walking(z, anchor_info)
+      : restore_selection(z, anchor_info)
   | _ => z
   };
 };
+
+let transform = transform_with(~walk=false);
+let transform_by_walking = transform_with(~walk=true);
