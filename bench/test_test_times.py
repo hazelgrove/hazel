@@ -136,7 +136,7 @@ class Compare(unittest.TestCase):
     def test_new_tests_and_slower_ones(self):
         base = numbers({"a": 10, "b": 1, "gone": 2, "small": .1}, 200)
         head = numbers({"a": 16, "b": 1.1, "new": 9, "small": .3}, 220)
-        run = tt.compare_numbers(base, head)[1]
+        run = tt.compare_numbers(base, head)[-1]
         self.assertEqual(run, {
             "label": "Running the quick tests", "baseSecs": 200, "headSecs": 220, "repeats": 1,
             "spreadPct": tt.SPREAD_PCT[tt.RUN], "newTestsSecs": 7,
@@ -147,10 +147,10 @@ class Compare(unittest.TestCase):
 
     def test_a_slower_machine_is_no_difference(self):
         base, head = numbers({"a": 10}, 200, rate=4e9), numbers({"a": 15}, 300, rate=8e9 / 3)
-        run = tt.compare_numbers(base, head)[1]
+        run = tt.compare_numbers(base, head)[-1]
         self.assertEqual((run["headSecs"], run["slower"]), (200, []))
         head["run"]["instructions"] = None
-        run = tt.compare_numbers(base, head)[1]
+        run = tt.compare_numbers(base, head)[-1]
         self.assertEqual((run["headSecs"], run["spreadPct"]), (300, tt.UNCOUNTED_SPREAD_PCT))
 
     def test_unchanged_steps_tell_the_machine_s_speed(self):
@@ -161,6 +161,13 @@ class Compare(unittest.TestCase):
         build = tt.compare_numbers(base, head)[0]
         self.assertEqual((build["baseSecs"], build["headSecs"], build["newTestsSecs"]), (29, 37, 1))
         self.assertEqual([(s["name"], s["headSecs"]) for s in build["slower"]], [("B", 17)])
+
+    def test_a_base_whose_build_nobody_timed(self):
+        base = numbers({}, 100, {"A.cmo": ["1", None]})
+        head = numbers({}, 100, {"A.cmo": ["1", None], "New.cmo": ["1", 3]})
+        parts = tt.compare_numbers(base, head)
+        self.assertEqual([p["label"] for p in parts], [tt.RUN])
+        self.assertIn("| Building the test program | 3.0 | 0.0 | | |", tt.summary(head, base, parts, [base]))
 
     def test_told_needs_twice_the_spread(self):
         p = {"baseSecs": 100, "headSecs": 106, "spreadPct": 1}
@@ -201,7 +208,7 @@ class Compare(unittest.TestCase):
 
     def test_summary(self):
         base, head = numbers({"S › a|b": 3}, 100), numbers({"S › a|b": 4}, 102)
-        text = tt.summary(head, base, [tt.compare_numbers(base, head)[1]], [base])
+        text = tt.summary(head, base, [tt.compare_numbers(base, head)[-1]], [base])
         self.assertIn("| Running the quick tests | 102.0 | 100.0 | +2.0% | +0.0 | 100.0 to 100.0 (1) |", text)
         self.assertIn(r"| S › a\|b | 4.0 | 3.0 |", text)
         self.assertIn("Not compared", tt.summary(head, None, [], []))

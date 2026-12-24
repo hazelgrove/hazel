@@ -316,8 +316,11 @@ def compare_numbers(base, head):
     total = sum(before.values())
     changed = sum(s or 0 for n, (key, s) in steps[0].items() if steps[1].get(n, [key])[0] != key)
     counted = rate(base["run"]) and rate(head["run"])
-    return [part(BUILD, before, here["modules"], total, sum(here["modules"].values()),
-                 SPREAD_PCT[BUILD] * changed / total if total else 0),
+    # Nothing to compare with if dune's cache had all of the base's steps and
+    # nobody had timed them.
+    build = [part(BUILD, before, here["modules"], total, sum(here["modules"].values()),
+                  SPREAD_PCT[BUILD] * changed / total)] if round(total, 1) else []
+    return [*build,
             part(RUN, base["run"]["tests"], here["tests"], base["run"]["secs"], here[RUN],
                  SPREAD_PCT[RUN] if counted else UNCOUNTED_SPREAD_PCT)]
 
