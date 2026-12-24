@@ -470,7 +470,7 @@ let tests = (
               {
                 exp: Language.Exp.fresh(EmptyHole),
                 status: Pass,
-                hint: "",
+                hint: None,
               },
             ],
           ),
