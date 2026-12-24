@@ -108,7 +108,7 @@ watch-test:
 
 coverage:
 	dune build @src/fmt @test/fmt --auto-promote src test --profile dev
-	$(RERUN) dune runtest --instrument-with bisect_ppx --force
+	$(RERUN) dune runtest --instrument-with bisect_ppx
 	bisect-ppx-report summary
 
 # Report definitions that nothing references, using the .ocaml-index files dune
