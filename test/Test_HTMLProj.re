@@ -171,6 +171,13 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
 
 let hole = "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')";
 
+/* What the box holds for syntax it took that is not HTML's. */
+let not_html = (name: string): string => {
+  let why =
+    "This " ++ name ++ " is not HTML's " ++ name ++ ", so it cannot be drawn";
+  "div[class=html-proj-error,title=" ++ why ++ "]('" ++ why ++ "')";
+};
+
 /* Programs, and what the projector draws for them. It draws the syntax:
    a part computed rather than written out is a marked hole. */
 let draw_table: list((string, string)) = [
@@ -179,7 +186,10 @@ let draw_table: list((string, string)) = [
     {|Div([], [Text("0"), Button([OnClick(fun h -> h)], [Text("+")])])|},
     "div('0' button('+'))",
   ),
-  ("Text(1)", hole),
+  /* Syntax with an HTML constructor's name that is not HTML's, as a
+     mistyped Text or a program's own Div(Int) is: the box says so. */
+  ("Text(1)", not_html("Text")),
+  ("Div(5)", not_html("Div")),
   ("Div([], [Text(string_of_int(1))])", "div(" ++ hole ++ ")"),
 ];
 

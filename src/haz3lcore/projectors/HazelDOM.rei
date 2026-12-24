@@ -37,6 +37,10 @@ let kids_namespace: (namespace, string) => namespace;
 /* Anything that is not a value of type HTML draws as a marked hole. */
 let render: (t, DHExp.t) => Node.t;
 
+/* What render draws, or None where it draws only the marked hole: the
+   whole value is not of type HTML. */
+let read: (t, DHExp.t) => option(Node.t);
+
 /* For the box around what a livelit or projector draws: keys typed into
    its controls stay out of the editor, except a shortcut (Ctrl or Cmd
    held) aimed anywhere but a text field. */
