@@ -434,27 +434,55 @@ let go_test = (map: map, test: test): option(failure) => {
 
 type res = list(failure);
 
-/* Whether filling holes could make two contexts the same set. A hypothesis
-   that one of them lacks needs a hole of its own there, as a hole is filled
-   with one hypothesis. */
+/* Whether each of [ps] can have one of [qs] for itself that it fits: a
+   matching in a bipartite graph, found by augmenting paths. */
+let each_has_own = (~fits, ps: list(Drv.Exp.t), qs: list(Drv.Exp.t)): bool => {
+  let qs = Array.of_list(qs);
+  let owner = Array.create(~len=Array.length(qs), None);
+  /* Gives [p] a free one, or one whose owner can move to another. */
+  let rec place = (tried, p) =>
+    Array.existsi(qs, ~f=(i, q) =>
+      !tried[i]
+      && fits(p, q)
+      && {
+        tried[i] = true;
+        let is_free =
+          switch (owner[i]) {
+          | None => true
+          | Some(p') => place(tried, p')
+          };
+        if (is_free) {
+          owner[i] = Some(p);
+        };
+        is_free;
+      }
+    );
+  List.for_all(ps, ~f=p =>
+    place(Array.create(~len=Array.length(qs), false), p)
+  );
+};
+
+/* Whether filling the holes can make two contexts equal as sets. Any number
+   of hypotheses can be filled to be the same as one without holes in the
+   other context. Each of the rest needs a partner of its own there. (If each
+   side can be matched into the other, one matching does both.)
+
+   A yes is always right. A no is right unless both contexts have hypotheses
+   with holes; then two of one context might be filled to be the same as one
+   with a hole in the other, as in [?, ?] and [?], and this says no. */
 let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
-  let has_hole = p => DrvTerm.Any.contains_hole(Exp(p));
   let fits = Drv.Exp.eq(~skip_hole=true);
-  let rec each_fits_one = (missing, open_) =>
-    switch (missing) {
-    | [] => true
-    | [p, ...missing] =>
-      List.existsi(open_, ~f=(i, p') =>
-        fits(p, p')
-        && each_fits_one(missing, List.filteri(open_, ~f=(j, _) => i != j))
-      )
-    };
+  let is_complete = p => !DrvTerm.Any.contains_hole(Exp(p));
+  let distinct =
+    List.fold(~init=[], ~f=(ctx, p) =>
+      Drv.Exp.mem_ctx(p, ctx) ? ctx : [p, ...ctx]
+    );
+  let (ctx1, ctx2) = (distinct(ctx1), distinct(ctx2));
   let fits_in = (ctx, ctx') => {
-    let (open_, missing) =
-      List.filter(ctx, ~f=p => !Drv.Exp.mem_ctx(p, ctx'))
-      |> List.partition_tf(~f=has_hole);
-    each_fits_one(missing, List.filter(ctx', ~f=has_hole))
-    && List.for_all(open_, ~f=p => List.exists(ctx', ~f=fits(p)));
+    let complete = List.filter(ctx', ~f=is_complete);
+    ctx
+    |> List.filter(~f=p => !List.exists(complete, ~f=fits(p)))
+    |> each_has_own(~fits, _, ctx');
   };
   fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
 };

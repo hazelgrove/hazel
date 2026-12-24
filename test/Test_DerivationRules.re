@@ -365,6 +365,48 @@ let test_contexts_with_holes = () => {
   is_partial(false, "one hole for two: [A, B], [?]", [a, b], [hole()]);
   is_partial(false, "nothing to fill in: [], [?]", [], [hole()]);
   is_partial(false, "no hole: [A, B], [B]", [a, b], [b]);
+  /* A repeated hypothesis is one hypothesis. */
+  is_partial(true, "[A, A, B], [?, B]", [a, a, b], [hole(), b]);
+  is_partial(false, "[A, A, B], [?]", [a, a, b], [hole()]);
+  /* Two that must differ cannot both be the same one. */
+  let conj = (p, q): Drv.Exp.t => Drv.Exp.fresh(And(p, q));
+  let c = v("C");
+  is_partial(
+    false,
+    "[A /\\ ?, B /\\ ?], [? /\\ C]",
+    [conj(a, hole()), conj(b, hole())],
+    [conj(hole(), c)],
+  );
+  is_partial(
+    true,
+    "[A /\\ ?, B /\\ ?], [? /\\ C, ?]",
+    [conj(a, hole()), conj(b, hole())],
+    [conj(hole(), c), hole()],
+  );
+  is_partial(
+    true,
+    "[A /\\ ?, ? /\\ B], [A /\\ B]",
+    [conj(a, hole()), conj(hole(), b)],
+    [conj(a, b)],
+  );
+  /* The first choice for A must make way for B. */
+  is_partial(
+    true,
+    "[A /\\ C, B /\\ C], [? /\\ C, A /\\ ?]",
+    [conj(a, c), conj(b, c)],
+    [conj(hole(), c), conj(a, hole())],
+  );
+  is_partial(
+    true,
+    "[A /\\ C, B /\\ C], [A /\\ ?, ? /\\ C]",
+    [conj(a, c), conj(b, c)],
+    [conj(a, hole()), conj(hole(), c)],
+  );
+  /* Trying all ways to fill these would take forever. */
+  let many = List.init(30, ~f=i => v("P" ++ string_of_int(i)));
+  let holes = n => List.init(n, ~f=_ => hole());
+  is_partial(false, "30 hypotheses, 29 holes", many, holes(29));
+  is_partial(true, "30 hypotheses, 30 holes", many, holes(30));
 };
 
 /* The types are checked in a context that can be any part of the step's. */
