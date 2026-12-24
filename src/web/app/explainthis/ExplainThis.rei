@@ -5,6 +5,7 @@ let mk_translation_doc:
 let mk_translation:
   (~globals: Globals.t, ~inject: ExplainThisUpdate.update => 'a, string) =>
   (list(Util.WebUtil.Node.t), ColorSteps.t);
+let expand_arrow_style: FontMetrics.t => string;
 type doc = {
   group: ExplainThisForm.group,
   form: ExplainThisForm.form,
