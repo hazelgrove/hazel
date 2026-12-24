@@ -551,11 +551,27 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a value is written where a `poly` is expected, and so has a `typfun`
+   put around it (ImplicitQuantification): it is then a polymorphic value, of
+   which [value] has none. */
+let has_implicit_typfun = (e: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    if (Option.is_some(ImplicitQuantification.split_implicit_typfun(e))) {
+      found := true;
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, e));
+  found^;
+};
+
 let holds = (p: program): bool => {
   let src = print_program(p);
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
+  QCheck.assume(!has_implicit_typfun(elab));
   let result = Test_Evaluator_Prelude.evaluate(elab);
   let keeps = given => {
     let (ctx, ty) =
