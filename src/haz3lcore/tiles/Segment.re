@@ -1376,6 +1376,21 @@ let rec frame_projector_ids = (segment: t): list(Id.t) =>
     segment,
   );
 
+/* Every projector in the segment, those within others included, by id. */
+let projectors = (segment: t): Id.Map.t(Base.projector) => {
+  let rec add = (acc, seg: t) =>
+    List.fold(seg, ~init=acc, ~f=(acc, p: Piece.t) =>
+      switch (p) {
+      | Projector(pr) => add(Id.Map.set(acc, ~key=pr.id, ~data=pr), pr.syntax)
+      | Splice(s) => add(acc, s.content)
+      | Tile(t) => List.fold(t.children, ~init=acc, ~f=add)
+      | Grout(_)
+      | Secondary(_) => acc
+      }
+    );
+  add(Id.Map.empty, segment);
+};
+
 let get_childrens: t => list(t) =
   List.concat_map(
     ~f=

@@ -55,6 +55,7 @@ let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
 let splices: t => list(Base.splice);
 let direct_splices: t => list(Base.splice);
+let projectors: t => Util.Id.Map.t(Base.projector);
 let frame_projector_ids: t => list(Util.Id.t);
 let get_childrens: t => list(t);
 let get_incomplete_ids: t => list(Util.Id.t);
