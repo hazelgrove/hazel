@@ -786,29 +786,43 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
-let test_held_doc_key_separates_modes = (): test_case(_) =>
+/* Editors.Update.calculate keys the held cache by Editors.Update.
+   is_documentation of the model it was handed; the same slide name in a
+   Scratch model and in a Documentation model must key differently. */
+let test_held_separates_scratch_and_documentation = (): test_case(_) =>
   test_case(
-    "Scratch and Documentation slides with one name get different cache keys",
+    "Scratch and Documentation slides with one name hold separate caches",
     `Quick,
     () => {
-      let key = Web.ScratchMode.Update.held_doc_key;
+      let m =
+        Web.ScratchMode.Persist.load_all(
+          "doc",
+          ~settings=CoreSettings.on,
+          ~default_names=["Intro"],
+          ~default_current=0,
+        );
+      let name = List.nth_exn(m.scratchpads, m.current).name;
+      let key = (model: Web.Editors.Model.t) =>
+        Web.ScratchMode.Update.held_doc_key(
+          ~is_documentation=Web.Editors.Update.is_documentation(model),
+          name,
+        );
+      let scratch_key = key(Scratch(m));
+      let doc_key = key(Documentation(m));
       check(
         bool,
-        "same name, different mode",
+        "different keys",
         false,
-        String.equal(
-          key(~is_documentation=false, "Intro"),
-          key(~is_documentation=true, "Intro"),
-        ),
+        String.equal(scratch_key, doc_key),
       );
+      WorkerServer.Held.clear();
+      let _ =
+        run_held(request(~key="", ~doc=scratch_key, parse(program(10))));
       check(
         bool,
-        "same mode and name is stable",
+        "Documentation does not see Scratch's held cache",
         true,
-        String.equal(
-          key(~is_documentation=false, "Intro"),
-          key(~is_documentation=false, "Intro"),
-        ),
+        nothing_held(~doc=doc_key, ""),
       );
     },
   );
@@ -829,7 +843,6 @@ let tests = [
     [
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
-      test_held_doc_key_separates_modes(),
     ],
   ),
   (
@@ -852,6 +865,7 @@ let tests = [
       test_held_dropped_on_failure(),
       test_held_bound(),
       test_held_bound_spares_document_in_use(),
+      test_held_separates_scratch_and_documentation(),
     ],
   ),
 ];
