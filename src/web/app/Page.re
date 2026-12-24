@@ -1002,10 +1002,22 @@ module View = {
   let rows_moved = (~font_metrics: FontMetrics.t): bool =>
     Lazy.is_val(rows_drawn^)
     && (
-      switch (Lazy.force(rows_drawn^)) {
-      | Some(_) as drawn =>
-        Globals.VisibleRows.changed(drawn, measure_rows(~font_metrics))
-      | None => false
+      switch (Lazy.force(rows_drawn^), JsUtil.code_viewport_geometry()) {
+      | (Some(_) as drawn, Some((scroll_top, client_height))) =>
+        Globals.VisibleRows.changed(
+          drawn,
+          Globals.VisibleRows.compute(
+            ~scroll_top,
+            ~client_height,
+            ~row_height=font_metrics.row_height,
+            (),
+          ),
+        )
+      /* No code container is mounted (e.g. crash screen), so redrawing
+         cannot update rows_drawn and would loop. */
+      | (Some(_), None)
+      | (None, Some(_))
+      | (None, None) => false
       }
     );
 

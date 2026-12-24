@@ -378,6 +378,179 @@ let cast_short_circuit = () =>
     },
   );
 
+/* Renders Page.View.main_view with a pending 100-definition scratchpad and a
+   mocked scrollable viewport, then passes the rendered nodes, dispatched
+   actions, font metrics, and refs controlling scroll_top and DOM mount state
+   to [f]. */
+let with_pending_page = f => {
+  open Js_of_ocaml;
+  let scroll_top = ref(0.);
+  let mounted = ref(true);
+  let mk_el: Js.Unsafe.any => Js.Unsafe.any =
+    Js.Unsafe.eval_string(
+      {|(props) => Object.assign(Object.create(globalThis.HTMLElement.prototype), props)|},
+    );
+  let container =
+    mk_el(
+      Js.Unsafe.obj([|
+        ("nodeType", Js.Unsafe.inject(1)),
+        ("tagName", Js.Unsafe.inject(Js.string("DIV"))),
+        ("parentNode", Js.Unsafe.inject(Js.null)),
+        ("scrollHeight", Js.Unsafe.inject(4000)),
+        ("clientHeight", Js.Unsafe.inject(600)),
+        (
+          "getBoundingClientRect",
+          Js.Unsafe.inject(
+            Js.wrap_callback(() =>
+              Js.Unsafe.obj([|
+                ("top", Js.Unsafe.inject(Js.float(40.))),
+                ("height", Js.Unsafe.inject(Js.float(600.))),
+              |])
+            ),
+          ),
+        ),
+      |]),
+    );
+  let code =
+    mk_el(
+      Js.Unsafe.obj([|
+        ("nodeType", Js.Unsafe.inject(1)),
+        ("tagName", Js.Unsafe.inject(Js.string("DIV"))),
+        ("parentNode", Js.Unsafe.inject(container)),
+        (
+          "getBoundingClientRect",
+          Js.Unsafe.inject(
+            Js.wrap_callback(() =>
+              Js.Unsafe.obj([|
+                ("top", Js.Unsafe.inject(Js.float(40. -. scroll_top^))),
+                ("height", Js.Unsafe.inject(Js.float(4000.))),
+              |])
+            ),
+          ),
+        ),
+      |]),
+    );
+  let get_computed_style =
+    Js.wrap_callback(_el =>
+      Js.Unsafe.obj([|("overflowY", Js.Unsafe.inject(Js.string("auto")))|])
+    );
+  let query_selector =
+    Js.wrap_callback(_sel => mounted^ ? Js.some(code) : Js.null);
+  let dispatched = ref([]);
+  let inject = a => {
+    dispatched := [a, ...dispatched^];
+    Virtual_dom.Vdom.Effect.Ignore;
+  };
+  let z = EditorWork.zipper_of(EditorWork.let_chain(100));
+  let font_metrics =
+    Web.FontMetrics.{
+      row_height: 20.,
+      col_width: 10.,
+    };
+  let base = Web.Page.Model.reset(~font_metrics, ());
+  let model = {
+    ...base,
+    editors:
+      Web.Editors.Model.Scratch(
+        Web.ScratchMode.Model.{
+          current: 0,
+          scratchpads: [
+            Web.ScratchMode.Scratchpad.mk_code(
+              ~name="test",
+              ~editor=
+                Web.CellEditor.Model.{
+                  editor:
+                    Web.CodeEditable.Model.mk(
+                      Editor.Editor.Model.mk(~root=Sort.Exp, z),
+                    )
+                    |> Web.CodeEditable.Update.calculate(
+                         ~settings=base.globals.settings.core,
+                         ~is_edited=true,
+                         ~stitch=x => x,
+                         ~dynamics=Dynamics.Map.empty,
+                         ~is_dynamic_term=false,
+                       ),
+                  result: {
+                    ...Web.EvalResult.Model.init,
+                    display:
+                      Web.EvalResult.Model.Evaluation(
+                        Util.Calc.Calculated(None),
+                      ),
+                    result:
+                      Util.Calc.OldValue(
+                        ProgramResult.ResultPending(Evaluating),
+                      ),
+                    pending_eval_ids:
+                      EvalWorklist.pending_ids(
+                        EditorWork.statics(z).info_map,
+                      ),
+                  },
+                },
+              (),
+            ),
+          ],
+        },
+      ),
+  };
+  FakePage.with_props(
+    FakePage.document(),
+    [("querySelector", Js.Unsafe.inject(query_selector))],
+    () =>
+    FakePage.with_props(
+      FakePage.window,
+      [
+        ("getComputedStyle", Js.Unsafe.inject(get_computed_style)),
+        ("innerHeight", Js.Unsafe.inject(900)),
+      ],
+      () => {
+        let cursor =
+          Web.Editors.Selection.get_cursor_info(
+            ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+            ~selection=model.selection,
+            model.editors,
+          );
+        let nodes =
+          Web.Page.View.main_view(
+            ~get_log_and=_ => (),
+            ~log_model=
+              Web.LogSidebar.Model.{
+                messages: [],
+                is_playing: false,
+                current_step: 0,
+                total_steps: 0,
+                show_details: false,
+              },
+            ~inject,
+            ~cursor,
+            model,
+          );
+        f(~nodes, ~dispatched, ~font_metrics, ~scroll_top, ~mounted);
+      },
+    )
+  );
+};
+
+/* Unmounting .code-container.cull-scope (e.g. when CrashHandling renders the
+   crash screen without calling Page.View.main_view) must not make rows_moved
+   report a move against the window.innerHeight fallback. */
+let rows_moved_unmounted = () =>
+  with_pending_page(
+    (~nodes as _, ~dispatched as _, ~font_metrics, ~scroll_top as _, ~mounted) => {
+    check(
+      bool,
+      "unchanged while mounted",
+      false,
+      Web.Page.View.rows_moved(~font_metrics),
+    );
+    mounted := false;
+    check(
+      bool,
+      "false when code container is unmounted",
+      false,
+      Web.Page.View.rows_moved(~font_metrics),
+    );
+  });
+
 let tests = (
   "PendingCode",
   [
@@ -386,6 +559,11 @@ let tests = (
       "cast-wrapped short-circuit expressions clear their skipped branch",
       `Quick,
       cast_short_circuit,
+    ),
+    test_case(
+      "rows_moved does not request redraw when code container is unmounted",
+      `Quick,
+      rows_moved_unmounted,
     ),
     shuffled_law(
       ~name="batches in any order leave the worklist's unfinished ids",
