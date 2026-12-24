@@ -13,7 +13,8 @@ type t = {
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
   probe_ids: Id.Map.t(unit),
-  /* Whether `targets` was computed under probe_all */
+  /* Whether `targets` was computed with Probe all in effect
+     (CoreSettings.probing_all) */
   probe_all: bool,
   /* Set while the program has been edited since these were computed (statics
      waits for a pause in typing): computes them for the text as it is now.
@@ -156,7 +157,7 @@ let init_from_term =
     completion: None,
     targets,
     probe_ids,
-    probe_all: settings.probe_all,
+    probe_all: CoreSettings.probing_all(settings),
     catch_up: None,
   };
 };
@@ -169,7 +170,8 @@ let init_from_term =
  * whole info_map. */
 let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   let probe_ids = probe_ids_of_zipper(z);
-  if (Bool.equal(settings.probe_all, s.probe_all)
+  let probe_all = CoreSettings.probing_all(settings);
+  if (Bool.equal(probe_all, s.probe_all)
       && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
     s;
   } else {
@@ -177,7 +179,7 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
       ...s,
       targets: compute_targets(~settings, ~info_map=s.info_map, ~probe_ids),
       probe_ids,
-      probe_all: settings.probe_all,
+      probe_all,
     };
   };
 };

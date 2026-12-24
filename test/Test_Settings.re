@@ -257,6 +257,37 @@ let types_off_stops_evaluation = () => {
   );
 };
 
+/* `with_targets` keeps the targets while what they were computed from is
+   unchanged: under Probe all that includes whether Evaluation is in effect. */
+let probe_all_targets_follow_evaluation = () => {
+  let zipper =
+    Haz3lcore.Parser.to_zipper("let a = 1 in a + 1", ~root=Exp)
+    |> Option.value_exn;
+  let probing = update(ProbeAll, Settings.Model.init);
+  let waiting = update(Dynamics, probing);
+  let count = (s: Haz3lcore.CachedStatics.t) =>
+    Language.Id.Map.length(s.targets);
+  let statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=probing.core,
+      ~stitch=x => x,
+      ~is_dynamic_term=false,
+      ~root=Exp,
+      zipper,
+    );
+  let refresh = (settings: Settings.Model.t) =>
+    Haz3lcore.CachedStatics.with_targets(~settings=settings.core, zipper);
+  check(bool, "setup: everything is targeted", true, count(statics) > 0);
+  let off = refresh(waiting, statics);
+  check(int, "no targets with Evaluation off", 0, count(off));
+  check(
+    int,
+    "all back with Evaluation on",
+    count(statics),
+    count(refresh(probing, off)),
+  );
+};
+
 let turning_evaluation_on_turns_types_on = () => {
   let both_off = update(Statics, evaluation_off());
   let on = update(Dynamics, both_off);
@@ -371,6 +402,11 @@ let tests = (
       "CellEditor.Update.calculate: Types off stops evaluation",
       `Quick,
       types_off_stops_evaluation,
+    ),
+    test_case(
+      "CachedStatics.with_targets: Probe all targets follow Evaluation",
+      `Quick,
+      probe_all_targets_follow_evaluation,
     ),
     test_case(
       "Update.update: turning Evaluation on turns Types on",
