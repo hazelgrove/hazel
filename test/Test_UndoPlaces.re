@@ -7,8 +7,7 @@ open Web;
 let slide_of = (m: History.Model.t): string =>
   switch (m.current.editors) {
   /* by name, as deleting one moves the others */
-  | Scratch(s) =>
-    "scratch:" ++ ScratchMode.(List.nth_exn(s.scratchpads, s.current).name)
+  | Scratch(s) => "scratch:" ++ List.nth_exn(s.scratchpads, s.current).name
   | Documentation(_)
   | Tutorial(_)
   | Exercises(_)
