@@ -154,13 +154,6 @@ let known_bugs = [
     [To("let a = 1 in\na\nlet c = 3")],
   ),
   known_bug(
-    ~root=Mod,
-    Shape(Without_in),
-    "a member stays a `let ... in` once its `in` is gone: whose the `;` is",
-    "let = 3 in let a = 0;\nlet b = 1;\nb",
-    [To("let a = 0;\nlet b = 1;\nb")],
-  ),
-  known_bug(
     Adopted_ids,
     "#2937 2: a module of one broken member",
     "module M = {\n  let x\n} in\nM",
@@ -192,6 +185,16 @@ let agrees_after = (~root: Sort.t=Exp, title, src, edits) =>
       };
     })
   );
+
+/* unfinished programs */
+let unfinished = [
+  agrees_after(
+    ~root=Mod,
+    "a member stays a `let ... in` once its `in` is gone: whose the `;` is",
+    "let = 3 in let a = 0;\nlet b = 1;\nb",
+    [To("let a = 0;\nlet b = 1;\nb")],
+  ),
+];
 
 /* what an item can depend on without writing its name */
 let dependencies = [
@@ -1195,6 +1198,7 @@ let long = Option.is_some(Stdlib.Sys.getenv_opt("QCHECK_LONG"));
 let tests = (
   "PerItemLaw",
   known_bugs
+  @ unfinished
   @ dependencies
   @ other_bugs
   @ [suggestion_undone]

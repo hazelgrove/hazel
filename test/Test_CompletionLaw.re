@@ -408,11 +408,32 @@ let orphaned_rule = ((name, above, rule, below, want)) =>
     )
   );
 
+/* a member at a Mod root that is a `let ... in`, its body deleted */
+let chain_bodies = [
+  ("let x = let a = 1 in ", "let x = let a = 1 in ?;\nlet y = 2;?"),
+  ("let a = 1 in ", "let a = 1 in ?;\nlet y = 2;?"),
+];
+let chain_body = ((above, want)) =>
+  test_case("a member's lost body: " ++ above, `Quick, () =>
+    completes(
+      ~root=Mod,
+      Broken.(
+        deleted(
+          ~root=Mod,
+          word(above) @ delim("a;") @ word("\nlet y = 2;"),
+          [1],
+        )
+      ),
+      want,
+    )
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=orphaned_rule, orphaned_rules)
+  @ List.map(~f=chain_body, chain_bodies)
   @ [
     member_two_case,
     law(~speed_level=`Quick, ~count=100),

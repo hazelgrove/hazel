@@ -2343,7 +2343,8 @@ let derive_insertions =
      });
 };
 
-/* per-item completion over Segment.top_items. a complete item comes back
+/* per-item completion, over Segment.top_items at an expression root and the
+ * members at a Mod root. a complete item comes back
  * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
  * Measured.Incr) stay local to the edit. an item whose completion runs
  * off its end may depend on what follows, so it is widened by its
@@ -2823,7 +2824,12 @@ and complete_slices =
 let complete_items = (~sort, seg: Segment.t): completion_result => {
   Swept.next_pass(item_cache);
   Swept.next_pass(remold_cache);
-  let results = complete_slices(~sort, Segment.top_items(seg));
+  /* a member ends at its `;`, never after an `in` */
+  let items =
+    Sort.equal(sort, Sort.Mod)
+      ? ItemSpans.slices(ItemSpans.top(~root=sort, seg))
+      : Segment.top_items(seg);
+  let results = complete_slices(~sort, items);
   {
     completed_seg: List.concat_map(~f=r => r.completed_seg, results),
     shard_records: List.concat_map(~f=r => r.shard_records, results),

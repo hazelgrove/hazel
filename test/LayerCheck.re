@@ -726,8 +726,7 @@ type shape =
   | Grout_in_chain
   | Unfinished_quote
   | Unclosed
-  | Unfinished_use
-  | Without_in;
+  | Unfinished_use;
 
 let show_shape =
   fun
@@ -739,8 +738,7 @@ let show_shape =
   | Grout_in_chain => "#2937 1: a member that is a `... in` chain takes the member after it when their `;` is missing"
   | Unfinished_quote => "a derivation quote without its `end`: which shards its term says were typed"
   | Unclosed => "a bracket without its closer around a member: a `;` that completion adds further down is a sequence's, not the module's"
-  | Unfinished_use => "a `use` without its `in` as a member: grout further down goes elsewhere"
-  | Without_in => "a `let ... in` as a member, all but its `in` there: the `;` after it is the member's or a sequence's";
+  | Unfinished_use => "a `use` without its `in` as a member: grout further down goes elsewhere";
 
 let shapes = (~root: Sort.t, seg: Segment.t): list(shape) => {
   let found = ref([]);
@@ -868,19 +866,6 @@ let shapes = (~root: Sort.t, seg: Segment.t): list(shape) => {
                | Projector(_) => false,
            )) {
       add(Unclosed);
-    };
-    if (members
-        && List.exists(
-             bare,
-             ~f=
-               fun
-               | Piece.Tile(t) =>
-                 is_in(Tile(t)) && binds(t) && t.shards == [0, 1]
-               | Grout(_)
-               | Secondary(_)
-               | Projector(_) => false,
-           )) {
-      add(Without_in);
     };
     if (List.exists(["type", "let", "module"], ~f=w =>
           Option.equal(String.equal, within, Some(w))
