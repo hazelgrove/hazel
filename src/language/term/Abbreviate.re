@@ -482,6 +482,21 @@ let abbreviate_number = (number: Atom.t): option(string) => {
   String.equal(shown, text) ? None : Some(shown);
 };
 
+/* A number that is kept is written as it was counted, not as it was typed. */
+let annotation_of_atom =
+    (annotation: IdTagged.IdTag.t, atom: Atom.t): IdTagged.IdTag.t =>
+  switch (atom) {
+  | Int(_)
+  | Nat(_)
+  | SInt(_)
+  | Float(_) => {
+      ...annotation,
+      lexeme: None,
+    }
+  | Bool(_)
+  | String(_) => annotation
+  };
+
 /* A type variable keeps its identity unless its name is shortened. */
 let abbreviate_tyvar = (min_len: int, x: TyVar.t): TyVar.t => {
   let written = TyVar.written(x);
@@ -540,10 +555,14 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
     };
   } else {
     let rewrap = (term: Exp.term): Exp.t => {
-      {
-        ...exp,
-        term,
-      };
+      annotation:
+        switch (term) {
+        | Atom(a) => annotation_of_atom(exp.annotation, a)
+        /* Any other spelling says what the term is (a hole, an unknown
+           operator), so it stays. */
+        | _ => exp.annotation
+        },
+      term,
     };
     let wrap_or = (term, str): Exp.term =>
       if (available^ >= String.length(str)) {
@@ -1452,10 +1471,14 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
     };
   } else {
     let rewrap = (term: Pat.term): Pat.t => {
-      {
-        ...pat,
-        term,
-      };
+      annotation:
+        switch (term) {
+        | Atom(a) => annotation_of_atom(pat.annotation, a)
+        /* Any other spelling says what the term is (a hole, an unknown
+           operator), so it stays. */
+        | _ => pat.annotation
+        },
+      term,
     };
 
     let wrap_or = (term, str): Pat.term =>
