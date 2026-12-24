@@ -813,6 +813,22 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "a recursive function applied to a type has no + in its name",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("f", "f"),
+          ("f+", "f"),
+          ("f+@<Int>", "f@<Int>"),
+          ("f+@<Int>@<+ A + B>", "f@<Int>@<+ A + B>"),
+          ("f@<+ A + B>", "f@<+ A + B>"),
+        ],
+        ~f=((name, shown)) =>
+        check(string, name, shown, ExpToSegment.without_fixpoint_mark(name))
+      )
+    ),
+    test_case(
       "EvalResult hides inserted type instantiations and typfuns when off, dims when on",
       `Quick,
       () => {
