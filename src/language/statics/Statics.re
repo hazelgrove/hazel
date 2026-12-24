@@ -2577,23 +2577,23 @@ and uexp_to_info_map =
            );
       let (elab_term, m) =
         if (!requires_fixf) {
-          /* A module has its labels, but not where alignment looks for them:
-             it is `let`s around a tuple. */
           let def_elab =
-            (
-              Option.is_some(module_items)
-                ? def_elab
-                : LabeledTupleHelpers.align_exp_if_needed(
-                    ctx,
-                    p_syn.ty,
-                    def_elab,
-                  )
+            LabeledTupleHelpers.align_exp_if_needed(
+              ctx,
+              ~actual_ty=def.elab_syn_ty,
+              p_syn.ty,
+              def_elab,
             )
             |> Exp.add_name(Pat.get_var(p));
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
-            LabeledTupleHelpers.align_exp_if_needed(ctx, p_syn.ty, def_elab)
+            LabeledTupleHelpers.align_exp_if_needed(
+              ctx,
+              ~actual_ty=def.elab_syn_ty,
+              p_syn.ty,
+              def_elab,
+            )
             |> Exp.add_name(Option.map(~f=s => s ++ "+", Pat.get_var(p)));
           /* Give the fixpoint the function's surface id (which IS in
            * info_map, so it gets a cache entry), and give the inner Fun a

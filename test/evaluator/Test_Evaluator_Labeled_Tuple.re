@@ -40,6 +40,15 @@ let tests = (
         {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
       )
     ),
+    test_case(
+      "A singleton labeled tuple bound through a variable is not wrapped again",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "42",
+        {|let m = (x=42) in let n : (x=Int) = m in n.x|},
+      )
+    ),
     test_case("Anonymous function with explicit label", `Quick, () => {
       parse_and_evaluate_test(
         "5",
