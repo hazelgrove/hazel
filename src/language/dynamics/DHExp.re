@@ -371,8 +371,12 @@ let rec ty_comparable = (d1, d2) => {
     ) =>
     /* Both sides are checked: consistency does not make the types equal, so
        `+A+B(?)` and `+A+B(Int -> Int)` are consistent while only the second
-       has a function, and the guard must not depend on operand order. */
-    Typ.is_consistent(Ctx.empty_post_elaboration, t1, t2)
+       has a function, and the guard must not depend on operand order. An
+       unknown label could be filled to disagree, so labels must be known, as
+       in the Tuple case above. */
+    Option.is_some(
+      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, t1, t2),
+    )
     && !Typ.has_fun(t1)
     && !Typ.has_fun(t2)
   | (Constructor(_), _) => false

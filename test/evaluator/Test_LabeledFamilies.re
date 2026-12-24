@@ -164,5 +164,46 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "constructor equality with a label hole stays stuck",
+      `Quick,
+      () => {
+        let program =
+          opt
+          ++ "let a : O((a=Int)) = N in "
+          ++ "let b : O((?=Int)) = N in "
+          ++ "(a : ?) == (b : ?)";
+        let exp = Test_Statics_Prelude.parse_exp(program);
+        let (info_map, elab) =
+          Language.Statics.mk(
+            Language.CoreSettings.on,
+            Language.Builtins.ctx_init(Some(Int)),
+            exp,
+          );
+        Alcotest.(
+          check(
+            list(string),
+            "no static errors",
+            [],
+            Haz3lcore.ErrorPrint.all(info_map),
+          )
+        );
+        let (res, _) =
+          Language.Evaluator.evaluate(~env=Language.Builtins.env_init, elab);
+        let is_bool_atom =
+          switch (Language.Exp.strip_wrappers(res).term) {
+          | Atom(Bool(_)) => true
+          | _ => false
+          };
+        Alcotest.(
+          check(
+            bool,
+            "equality across label hole must stay stuck",
+            false,
+            is_bool_atom,
+          )
+        );
+      },
+    ),
   ],
 );
