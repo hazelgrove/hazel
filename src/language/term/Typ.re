@@ -723,17 +723,6 @@ let subst_many = (args: list(t), binders: list(TPat.t), body: t): t => {
 let is_bound = (ctx: Ctx.t, name: TyVar.t): bool =>
   Option.is_some(Ctx.lookup_tvar(ctx, name));
 
-let unbound_to_unknown = (ctx: Ctx.t, ty: t): t =>
-  List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
-    is_bound(ctx, name)
-      ? ty
-      : subst(
-          Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
-          Var(name) |> TPat.fresh,
-          ty,
-        )
-  );
-
 let forget_tokens = (ty: t): t =>
   map_term(
     ~f_typ=
@@ -1131,25 +1120,11 @@ let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   | MultiHole(_) => (tp, [])
   };
 
-/* The one name a module can be given by a pattern, and where. */
-let rec module_name = (p: TermBase.Pat.t): option((Var.t, Id.t)) =>
-  switch (p.term) {
-  | Var(name) => Some((name, IdTagged.rep_id(p)))
-  | Asc(p, _)
-  | Parens(p)
-  | Projector(_, p) => module_name(p)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Ap(_) => None
-  };
+/* The one name a module can be given by a pattern, and where: what statics
+   binds a module's types to (ModuleHelpers.single_bound_var). */
+let module_name = (p: Pat.t): option((Var.t, Id.t)) =>
+  Pat.only_binding(p)
+  |> Option.map(~f=({ name, id }: Binding.t) => (name, id));
 let rec module_name_of_mpat = (mp: TermBase.MPat.t): option((Var.t, Id.t)) =>
   switch (mp.term) {
   | Var(name) => Some((name, IdTagged.rep_id(mp)))
@@ -1186,7 +1161,46 @@ let rec has_type_items = (ctx: Ctx.t, def: TermBase.Exp.t): bool =>
     | None => false
     }
   /* Of no other definition does statics give the name a type. */
-  | _ => false
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | LabelLit(_)
+  | LivelitName(_)
+  | Dot(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | Asc(_)
+  | TypFun(_)
+  | TyAlias(_)
+  | Let(_)
+  | ModuleExp(_) => false
   };
 
 /* ctx below a module's definition, if the module's name is a type there. It is
@@ -1213,6 +1227,12 @@ let below_module =
   | Some(_)
   | None => None
   };
+
+/* The same below `let p = def`. What `let f(m) = ...` defines is a function. */
+let below_let = (ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t): option(Ctx.t) => {
+  let (p, def) = SugaredLet.desugar(p, def);
+  below_module(ctx, module_name(p), def);
+};
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
@@ -1242,7 +1262,7 @@ let map_types_in_exp =
       let (ctx, tp, def) = f_decl(ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Let(p, def, body) =>
-      switch (below_module(ctx, module_name(p), def)) {
+      switch (below_let(ctx, p, def)) {
       | Some(below) =>
         let p =
           TermBase.Pat.map_term(
@@ -1270,7 +1290,46 @@ let map_types_in_exp =
       let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind a name to a type. */
-    | _ => continue(exp)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Dot(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | Asc(_)
+    | Var(_)
+    | Constructor(_)
+    | Parens(_)
+    | Projector(_) => continue(exp)
     };
   }
   and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
@@ -1281,14 +1340,16 @@ let map_types_in_exp =
         ~f_typ=(_, ty) => f_typ(ctx, ty),
         item,
       );
-    let below = (name, def) =>
-      below_module(ctx, name, def) |> Option.value(~default=ctx);
+    let below = Option.value(~default=ctx);
     switch (term) {
     | ModType(tp, def) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-    | ModLet(p, def) => (below(module_name(p), def), map())
-    | ModuleMod(mp, def) => (below(module_name_of_mpat(mp), def), map())
+    | ModLet(p, def) => (below(below_let(ctx, p, def)), map())
+    | ModuleMod(mp, def) => (
+        below(below_module(ctx, module_name_of_mpat(mp), def)),
+        map(),
+      )
     | ModExp(_)
     | Invalid(_)
     | EmptyHole
@@ -1415,6 +1476,112 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
     ctx,
     exp,
   );
+
+let has_prop: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | ProofOf(_)
+    /* Its items can hold one. */
+    | Sig(_) => true
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Deferral
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => false
+    }
+  );
+
+/* [ty], which is resolved, with the names that ctx does not bind unknown, those
+   in its propositions too. */
+let rec unbound_to_unknown = (ctx: Ctx.t, ty: t): t => {
+  let ty =
+    List.fold(free_vars(ty), ~init=ty, ~f=(ty, name) =>
+      is_bound(ctx, name)
+        ? ty
+        : subst(
+            Unknown(Hole(Invalid(TyVar.written(name)))) |> temp,
+            Var(name) |> TPat.fresh,
+            ty,
+          )
+    );
+  has_prop(ty) ? unbound_in_props_to_unknown(ctx, ty) : ty;
+}
+and unbound_in_props_to_unknown = (ctx: Ctx.t, ty: t): t => {
+  let under = (tp, body) =>
+    unbound_in_props_to_unknown(keep_written(ctx, tp), body);
+  map_term(
+    ~f_typ=
+      TypWalk.once((continue, ty) => {
+        let (term, rewrap) = unwrap(ty);
+        switch (term) {
+        | ProofOf(e) =>
+          let f_decl = (ctx, tp, def) => {
+            let (head, params) = head_and_params(tp);
+            let ctx =
+              keep_written(
+                ~arity=List.length(params),
+                ctx,
+                TPat.unwrap_parens(head),
+              );
+            let def_ctx =
+              List.fold(params, ~init=ctx, ~f=(ctx, p) =>
+                keep_written(ctx, p)
+              );
+            (ctx, tp, unbound_to_unknown(def_ctx, def));
+          };
+          let f_binder = (ctx, tp) => keep_written(ctx, tp);
+          ProofOf(
+            map_types_in_exp(
+              {
+                f_typ: unbound_to_unknown,
+                f_binder,
+                f_decl,
+              },
+              ctx,
+              e,
+            ),
+          )
+          |> rewrap;
+        | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
+        | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
+        | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
+        | Unknown(_)
+        | Atom(_)
+        | DrvQuoteTy(_)
+        | Var(_)
+        | List(_)
+        | Arrow(_)
+        | Sum(_)
+        | Prod(_)
+        | Deferral
+        | Label(_)
+        | Parens(_)
+        | Projector(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | ProdProjection(_)
+        | ProdExtension(_) => continue(ty)
+        /* Desugared before it gets here: its `type` items would bind names. */
+        | Sig(_) => ty
+        };
+      }),
+    ty,
+  );
+};
 
 type shown_var = {
   written: string,
@@ -2466,7 +2633,25 @@ let holds_sig =
     | Sig(_)
     | Projector(_) => true
     /* No other form is changed by itself. */
-    | _ => false
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Deferral
+    | Label(_)
+    | ProofOf(_)
+    | Parens(_)
+    | Arrow(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Prod(_)
+    | List(_)
+    | TypAbs(_)
+    | Sum(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_) => false
     }
   );
 let rec desugar_sig = (ctx: Ctx.t, ty: t): t =>

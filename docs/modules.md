@@ -289,7 +289,7 @@ Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 { let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
 ```
 
-This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
+This is a targeted transformation that only converts Sig nodes to Prod, with each type item's definition put in where a later item names it, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 
 ### ID Preservation
 

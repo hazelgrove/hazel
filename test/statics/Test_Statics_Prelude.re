@@ -205,6 +205,35 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
+/* Whether a type has a name in it, free or bound. */
+let has_names: Typ.t => bool =
+  TypWalk.somewhere((ty: Typ.t) =>
+    switch (ty.term) {
+    | Var(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Rec(_)
+    | Sig(_)
+    | ProofOf(_)
+    /* A hole can hold types. */
+    | Unknown(_) => true
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_) => false
+    }
+  );
+
 /* The types statics gives a term that name a type variable its context does
    not bind. Statics resolves every name in a type that enters it to the binding
    it means, and calls one that nothing binds unknown: a name left over is read
@@ -216,20 +245,39 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
     Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       switch (info) {
       | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
-      | _ => acc
+      | InfoPat(_)
+      | InfoExp(_)
+      | InfoTyp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
       }
     );
   let of_module = x =>
     Option.is_none(TyVar.site(x))
     && List.mem(values, TyVar.written(x), ~equal=String.equal);
-  let unresolved = (ctx, ty) => {
-    let free = Typ.free_vars(ty);
-    !List.exists(free, ~f=of_module)
-    && (
-      List.exists(free, ~f=x => Option.is_none(Ctx.lookup_tvar(ctx, x)))
-      || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-    );
-  };
+  /* One type is recorded at many terms, so it is asked about once in a ctx. */
+  let in_ctx = ObjectTable.create();
+  let unresolved = (ctx: Ctx.t, ty) =>
+    has_names(ty)
+    && ObjectTable.find_or_add(
+         ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
+         ty,
+         () => {
+           let free = Typ.free_vars(ty);
+           !List.exists(free, ~f=of_module)
+           && (
+             List.exists(free, ~f=x =>
+               Option.is_none(Ctx.lookup_tvar(ctx, x))
+             )
+             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           );
+         },
+       );
   Id.Map.fold(
     map,
     ~init=[],
@@ -277,10 +325,15 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   );
 };
 
+/* Statics gives the same map for a term it is asked about again, whose types
+   are then not gone through again. */
+let checked: ObjectTable.t(Statics.Map.t, list(string)) =
+  ObjectTable.create();
+
 let statics = term => {
   let m =
     fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
-  switch (unresolved_types(m)) {
+  switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
   | [] => m
   | unresolved =>
     Alcotest.fail(

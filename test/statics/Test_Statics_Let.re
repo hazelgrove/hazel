@@ -579,27 +579,6 @@ let tests = (
         i,
       )
     ),
-    nested_recursive_lets_are_fast(
-      "recursive functions in a module with a type", (i, inner) =>
-      Printf.sprintf(
-        "let f%d = fun x : Int -> let m : { type T = Int; let v : T; let w : T } = { type T = Int; let v = (%s); let w = 1 } in m.v + f%d(x - 1) in f%d(1)",
-        i,
-        inner,
-        i,
-        i,
-      )
-    ),
-    nested_recursive_lets_are_fast(
-      "recursive functions in a module of a module, checked at a signature",
-      (i, inner) =>
-      Printf.sprintf(
-        "let f%d = fun x : Int -> let m : { let w : Int; module N : { let v : Int } } = { module N = { let v = (%s) }; let w = 1 } in m.N.v + f%d(x - 1) in f%d(1)",
-        i,
-        inner,
-        i,
-        i,
-      )
-    ),
     /* Each in a type of the one around it. */
   ]
   @ List.map(

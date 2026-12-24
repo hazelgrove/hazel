@@ -201,18 +201,18 @@ let tests = (
       "a type declared above a program renames no type variable in it",
       `Quick,
       () =>
-      List.iter(below_any_alias, ~f=src =>
-        List.iter(
-          ["a", "b", "T", "Tree", "Unrelated"],
-          ~f=name => {
-            let exp = parse_exp(src);
+      List.iter(
+        below_any_alias,
+        ~f=src => {
+          let exp = parse_exp(src);
+          List.iter(["a", "b", "T", "Tree", "Unrelated"], ~f=name =>
             same_names(
               ~what="type " ++ name ++ " above " ++ src,
               exp,
               below_alias(name, exp),
-            );
-          },
-        )
+            )
+          );
+        },
       )
     ),
     /* Checked again, as a step does, an elaborated term has the names statics
@@ -235,6 +235,51 @@ let tests = (
         check(list(string), "elaborated", [], errors_of(elab));
       },
     ),
+    /* [statics] fails on a type that is not resolved. */
+    test_case(
+      "the type of a theorem and of a proof names the types above it",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "type T = Int in theorem p = (1 : T) == 1 in p",
+          "type T = Int in proof_object (1 : T) == 1 end",
+        ],
+        ~f=src =>
+        check(
+          list(string),
+          src,
+          [],
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show),
+        )
+      )
+    ),
+    test_case(
+      "a name that nothing binds in a proposition is not captured where its type is used",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(type y = Int in ?) : proof_of (1 : y) == 1 end",
+          "let p : proof_of (1 : y) == 1 end = proof_object (1 : y) == 1 end in type y = Int in p",
+          "typfun a -> (type y = Int in ?) : (poly b -> proof_of ((1 : y), (? : a), (? : b)) == ? end)",
+        ],
+        ~f=src =>
+        check(
+          list(string),
+          src,
+          [],
+          Test_Statics_Prelude.errors(statics(parse_exp(src)))
+          |> List.concat_map(~f=snd)
+          |> List.map(~f=Mark.show)
+          |> List.filter(~f=mark =>
+               !String.is_substring(mark, ~substring="TypFreeTypeVariable")
+             ),
+        )
+      )
+    ),
     test_case(
       "a module in a proof_of shadows an outer type of its name",
       `Quick,
@@ -248,6 +293,9 @@ let tests = (
             "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
             "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
+            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
