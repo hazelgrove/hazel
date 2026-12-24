@@ -7586,8 +7586,9 @@ let long_segment_tests = {
           )
         );
         /* Pasting case branches into an open case must expand `|` to a Rule,
-           and pasting `;`-separated items into an open module must expand
-           `let`/`type`/`module` in Mod sort. */
+           pasting `;`-separated items into an open module must expand
+           `let`/`type`/`module` in Mod sort, and brackets inside strings,
+           comments or quoted labels must not hide an unmatched closer. */
         List.iter(
           [
             ("case 1 ¦", "| 2 => 3", " end"),
@@ -7599,6 +7600,15 @@ let long_segment_tests = {
             ("{ 1 ¦", "; module M = {}", " }"),
             ("{ 1 ¦", "+ 2; let x = 3", " }"),
             ("{ 1 ¦", "1; let x = 2 in x", " }"),
+            ("[¦", "let x = \"[\"]", ""),
+            ("([¦", "\"(\")", ""),
+            ("[(¦", "\"[\"]", ""),
+            ("[(¦", "# [# ]", ""),
+            ("[(¦", "`[`]", ""),
+            ("{ [¦", "\"{\"}", ""),
+            ("[¦", "# [# ]", ""),
+            ("[¦", "\"hello", "x\""),
+            ("[¦", "# comment", "x#"),
           ],
           ~f=((context, text, after)) => {
             let z = parse_with_caret(context);
@@ -7610,8 +7620,10 @@ let long_segment_tests = {
                 paste(z, text)
               );
             let pasted =
-              Parser.to_zipper(~root=Exp, ~zipper_init=pasted, after)
-              |> Option.value_exn;
+              String.is_empty(after)
+                ? pasted
+                : Parser.to_zipper(~root=Exp, ~zipper_init=pasted, after)
+                  |> Option.value_exn;
             check(
               string,
               context ++ " + " ++ text ++ after,

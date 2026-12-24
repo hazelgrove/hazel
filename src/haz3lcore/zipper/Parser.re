@@ -312,34 +312,59 @@ let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 };
 
-/* Quick O(n) check that clipboard has balanced parens/brackets/braces.
-   Under the Menhir path unbalanced text just fails to parse and falls
-   back, so this is a cheap pre-filter (skip the parse attempt), not a
-   correctness requirement. Conservative: delimiters inside string
-   literals cause false negatives, falling back to the slow path. */
+/* Quick O(n) check that clipboard has balanced parens/brackets/braces
+   outside strings, comments and quoted labels, with no unclosed string,
+   comment or label (matching Token.re's lexical rules). Used as a pre-filter
+   for FastParse and relied on by [may_close_open_tile] so no closing bracket
+   in the clipboard can match an open bracket in the zipper. */
 let has_balanced_delimiters = (s: string): bool => {
-  let chars = Token.to_list(s);
-  let stack = ref([]);
-  let ok = ref(true);
-  List.iter(
-    ~f=
-      c =>
+  let len = String.length(s);
+  let rec go = (i, mode, stack) =>
+    if (i >= len) {
+      mode == `Code && List.is_empty(stack);
+    } else {
+      let c = s.[i];
+      switch (mode) {
+      | `String =>
         switch (c) {
-        | "(" => stack := [")", ...stack^]
-        | "[" => stack := ["]", ...stack^]
-        | "{" => stack := ["}", ...stack^]
-        | ")"
-        | "]"
-        | "}" =>
-          switch (stack^) {
-          | [top, ...rest] when String.equal(top, c) => stack := rest
-          | _ => ok := false
+        | '"' => go(i + 1, `Code, stack)
+        | '\n'
+        | '\r' => false
+        | _ => go(i + 1, `String, stack)
+        }
+      | `Label =>
+        switch (c) {
+        | '`' => go(i + 1, `Code, stack)
+        | '\n'
+        | '\r' => false
+        | _ => go(i + 1, `Label, stack)
+        }
+      | `Comment =>
+        switch (c) {
+        | '#' => go(i + 1, `Code, stack)
+        | _ => go(i + 1, `Comment, stack)
+        }
+      | `Code =>
+        switch (c) {
+        | '"' => go(i + 1, `String, stack)
+        | '`' => go(i + 1, `Label, stack)
+        | '#' => go(i + 1, `Comment, stack)
+        | '(' => go(i + 1, `Code, [')', ...stack])
+        | '[' => go(i + 1, `Code, [']', ...stack])
+        | '{' => go(i + 1, `Code, ['}', ...stack])
+        | ')'
+        | ']'
+        | '}' =>
+          switch (stack) {
+          | [top, ...rest] when Char.equal(top, c) => go(i + 1, `Code, rest)
+          | []
+          | [_, ..._] => false
           }
-        | _ => ()
-        },
-    chars,
-  );
-  ok^ && List.is_empty(stack^);
+        | _ => go(i + 1, `Code, stack)
+        }
+      };
+    };
+  go(0, `Code, []);
 };
 
 /* Could typing this text, whose brackets are balanced, interact with a tile
