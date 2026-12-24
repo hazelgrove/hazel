@@ -283,9 +283,10 @@ checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
+The comparison and rendering (`bench/perf_report.py`), the sticky comment
+(`bench/perf_comment.js`, run by the workflow's comment jobs) and the builds in
+`bench/perf-compare.sh` (`bench/test_perf_compare.py`, which compiles nothing)
+have tests, standard library only, which the workflow runs before measuring:
 
 ```sh
 python3 -m unittest discover -s bench -p 'test_*.py'
