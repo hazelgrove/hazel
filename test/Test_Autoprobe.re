@@ -14,7 +14,13 @@ let probed_str = (z: Zipper.t): string => {
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
-    let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+    let syntax =
+      CachedSyntax.mk(
+        ~show_implicit_quantifiers=true,
+        ~info_map,
+        ~dyn_map=Id.Map.empty,
+        z,
+      );
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
@@ -48,7 +54,13 @@ let param_anchor_str = (z: Zipper.t): string => {
     switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
-      let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+          z,
+        );
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
@@ -239,7 +251,13 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
@@ -329,6 +347,90 @@ let step_into_tests = [
   ),
 ];
 
+/* The syntax that each call in [program] records as the definition of what it
+   calls, for all expressions probed. */
+let called_definitions = (program: string): list(string) => {
+  let zipper =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | Some(z) => z
+    | None => fail("parse: " ++ program)
+    };
+  let syntax = CachedSyntax.init(zipper);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets =
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+      switch (info) {
+      | InfoExp(_) =>
+        Some(Sample.{ refs: Statics.Map.refs_in(info_map, id) })
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoLabel(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => None
+      }
+    );
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  let ids =
+    Id.Map.fold(
+      EvaluatorState.get_probes(state),
+      ~init=[],
+      ~f=(~key as _, ~data as samples, ids) =>
+      List.concat_map(samples, ~f=(sample: Sample.t) =>
+        List.filter_map(sample.call_stack, ~f=(frame: CallStack.frame) =>
+          frame.fn_def_id
+        )
+      )
+      @ ids
+    );
+  List.map(ids, ~f=id =>
+    switch (TermData.segment(id, syntax.term_data)) {
+    | Some(seg) => Printer.of_segment(~holes="?", seg)
+    | None => "nowhere"
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+};
+
+let called_definition = (~name, ~program, ~definitions) =>
+  test_case(name, `Quick, () =>
+    check(list(string), program, definitions, called_definitions(program))
+  );
+
+let called_definition_tests = [
+  called_definition(
+    ~name="a value that is quantified implicitly",
+    ~program="let xs : [a] = [] in xs@<Int>",
+    ~definitions=["[]"],
+  ),
+  called_definition(
+    ~name="a function that is quantified implicitly",
+    ~program="let id : a -> a = fun x -> x in id@<Int>(1)",
+    ~definitions=["fun x -> x"],
+  ),
+  called_definition(
+    ~name="a recursive function that is quantified implicitly",
+    ~program=
+      "let last : [a] -> Int = fun x -> case x | [] => 0 | h :: t => last@<a>(t) end in last@<Int>([1])",
+    ~definitions=["fun x -> case x | [] => 0 | h :: t => last@<a>(t) end"],
+  ),
+  called_definition(
+    ~name="a written typfun and what is in it",
+    ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
+    ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+  ),
+];
+
 /* "All" mode: one root multiprobe expands to a probe per source row across
  * the whole program. Unlike Test_MultiProbe, which narrows via
  * target_subterm_ids (covering only the first definition). */
@@ -342,7 +444,13 @@ let all_probed_strs = (program: string): list(string) => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>
@@ -389,6 +497,7 @@ let tests = [
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),
+  ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
   ("Autoprobe.Seq", seq_tests),
   ("Autoprobe.FunctionSugar", function_sugar_tests),

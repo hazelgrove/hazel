@@ -123,7 +123,8 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
  * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    let (abbreviated, counted) =
+      ProbeUtil.abbreviate(utility, max_column_length, e);
     switch (uncounted(abbreviated)) {
     | Some(more) when counted + more <= width => width
     | Some(_)

@@ -29,9 +29,10 @@ type lowered = {
 
 /* Collect module variable references from type annotations.
    For M.T (= ProdProjection(Var("M"), Label("T"))), free_vars returns ["M"].
+   It does not look inside a signature, so that is desugared first.
    We filter to names that are expression variables (not type aliases). */
 let collect_module_refs_in_typ = (ctx: Ctx.t, id: Id.t, typ: Typ.t): CoCtx.t => {
-  Typ.free_vars(typ)
+  Typ.free_vars(Typ.desugar_sig(ctx, typ))
   |> List.filter_map(~f=TyVar.as_written)
   |> List.filter_map(~f=name =>
        Ctx.lookup_var(ctx, name)
@@ -81,7 +82,9 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
       MPat.rep_id(mp),
       Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
-  | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
@@ -210,10 +213,30 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   Exp.fresh(Tuple(fields));
 };
 
-let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
-  switch (Typ.strip_wrappers(ana).term) {
+let extract_ana_labels = (ctx: Ctx.t, ana: Typ.t): list((Var.t, Typ.t)) =>
+  switch (Typ.strip_wrappers(MatchedTyp.head(ctx, ana)).term) {
   | Prod(fields) => fields |> List.filter_map(~f=Typ.match_tup_label)
-  | _ => []
+  /* The head of a signature is a labeled tuple; no other type has lines. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sum(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => []
   };
 
 /* The labeled tuple of a module's type exports, the last of each name
@@ -249,6 +272,34 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   | _ => Some(type_exports_type(exports))
   };
 
+/* The type the definition of the item `module mp = def` is checked against:
+   [mp]'s signature, quantified as at a let, else its line in the enclosing
+   module's signature, or unknown without either. */
+let module_ana =
+    (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
+  switch (
+    fst(ImplicitQuantification.quantify_pat(~ctx, mpat_to_pat(mp))).term
+  ) {
+  | Asc(_, signature) =>
+    ImplicitQuantification.resolve_written(ctx, signature)
+  | Var(name) =>
+    List.Assoc.find(ana_labels, name, ~equal=String.equal)
+    |> Option.value(~default=Typ.temp(Unknown(Internal)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Ap(_)
+  | Parens(_)
+  | Projector(_) => Typ.temp(Unknown(Internal))
+  };
+
 /* [ty] with [locals], a module's own types, expanded, as their names are
    unbound outside it. Applications stay: an alias of an exported type
    brings no constructors into scope through one
@@ -268,7 +319,8 @@ let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
+        (ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): list(type_export) => {
+  let ana_labels = extract_ana_labels(ctx, ana);
   items
   |> List.fold(
        ~f=
@@ -294,18 +346,24 @@ let rec collect_type_exports =
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
-               switch (Exp.strip_wrappers(def).term) {
-               | Module(inner_items) =>
-                 collect_type_exports(ctx, inner_items)
-                 |> type_exports_alias_type
-               | Var(rhs)
-               | Constructor(rhs, _) =>
-                 switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-                 | Some(Singleton(exports_ty)) => Some(exports_ty)
-                 | _ => None
-                 }
-               | _ => None
-               };
+               definition_type_exports(
+                 ctx,
+                 ~ana=module_ana(ctx, ~ana_labels, mp),
+                 def,
+               );
+             /* A later item may name the module, as a value too. */
+             let ctx =
+               List.fold(MPat.names(mp), ~init=ctx, ~f=(ctx, name) =>
+                 Ctx.extend(
+                   ctx,
+                   VarEntry({
+                     name,
+                     id: MPat.rep_id(mp),
+                     typ: Typ.temp(Unknown(Internal)),
+                     custom_statics: None,
+                   }),
+                 )
+               );
              switch (MPat.names(mp), rhs_exports_ty) {
              | ([name], Some(exports_ty)) =>
                let exports_ty = expand_locals(ctx, locals, exports_ty);
@@ -324,37 +382,121 @@ let rec collect_type_exports =
                    ...acc,
                  ],
                );
-             | _ => (ctx, locals, acc)
+             | ([_], None)
+             | ([] | [_, _, ..._], _) => (ctx, locals, acc)
              };
-           | _ => (ctx, locals, acc)
+           | ModLet(_)
+           | ModExp(_)
+           | Invalid(_)
+           | EmptyHole
+           | MultiHole(_) => (ctx, locals, acc)
            },
        ~init=(ctx, [], []),
      )
   |> (((_, _, acc)) => List.rev(acc));
+}
+/* The type aliases that a definition [def] checked against [ana] exports to
+   the name it is bound to, as one labeled tuple type: a module literal's
+   own, or those of the module that [def] names. The one rule for a let and
+   for a module's item. */
+and definition_type_exports =
+    (ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): option(Typ.t) => {
+  let exports_of = name =>
+    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
+    | Some(Singleton(exports_ty)) => Some(exports_ty)
+    | Some(Abstract | Called(_))
+    | None => None
+    };
+  switch (Exp.strip_wrappers(def).term) {
+  /* Under an implicit `typfun`, a module literal exports no type aliases,
+     just as under an explicit one. */
+  | Module(_) when ImplicitQuantification.quantifies_module(~ctx, ~ana, def) =>
+    None
+  | Module(items) =>
+    collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
+  | Var(name) => exports_of(name)
+  /* A capitalized name is a module only where a variable has it; a
+     constructor may share its name with a type. */
+  | Constructor(name, _) when Option.is_some(Ctx.lookup_var(ctx, name)) =>
+    exports_of(name)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | ModuleExp(_) => None
+  };
+};
 
 /* Ascribe the pattern of a module item with its expected type from the signature
    (`ana_labels`). For function shorthands (`f(x)`), annotate the function
    name (`(f : T)(x)`) rather than the whole pattern, because `Asc(f(x), T)`
-   would be read by `FunctionSugar.detect` as a return-type annotation. */
-let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
+   would be read by `FunctionSugar.detect` as a return-type annotation. The
+   ascription has an implicit id: it is nowhere in the program, and is no
+   annotation of the item, which quantifies its own names
+   (ImplicitQuantification.bound_here). */
+let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t => {
+  let ascribe = (p, expected_type): Pat.t =>
+    IdTagged.mk_internal(
+      [Id.derive_implicit(~salt="signature-line", Pat.rep_id(p))],
+      Asc(p, expected_type): Pat.term,
+    );
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) =>
-      Pat.fresh(Asc(pat, Typ.forget_tokens(expected_type)))
+    | Some(expected_type) => ascribe(pat, expected_type)
     | None => pat
     }
-  | Ap(_) =>
+  | Ap(_)
+  | Asc(_) when Option.is_some(FunctionSugar.detect(pat)) =>
     let rec annotate_name = (p: Pat.t): option(Pat.t) => {
       let (term, rewrap) = Pat.unwrap(p);
       switch (term) {
       | Ap(fn, arg) =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
+      /* the return type */
+      | Asc(fn, ty) =>
+        annotate_name(fn) |> Option.map(~f=fn => Asc(fn, ty) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type =>
-             Pat.fresh(Asc(p, Typ.forget_tokens(expected_type)))
-           )
+        |> Option.map(~f=ascribe(p))
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
@@ -366,8 +508,7 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
       | Tuple(_)
       | LabelLit(_)
       | Parens(_)
-      | Projector(_)
-      | Asc(_) => None
+      | Projector(_) => None
       };
     };
     annotate_name(pat) |> Option.value(~default=pat);
@@ -383,8 +524,10 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | Ap(_)
   | Asc(_) => pat
   };
+};
 
 let wrap_item =
     (~ana_labels: list((Var.t, Typ.t)), item: Mod.t, body: Exp.t): Exp.t =>
@@ -463,7 +606,7 @@ let match_signature =
   };
 
 let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
-  let ana_labels = extract_ana_labels(ana);
+  let ana_labels = extract_ana_labels(ctx, ana);
   let (value_exports, too_many, none_missing) =
     match_signature(ctx, ana, value_exports(items));
   /* The signature is of the last item of each name, the one that is exported. */
@@ -493,8 +636,8 @@ let lower = (~ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): lowered => {
 let of_other_types =
     (ctx: Ctx.t, ~ana: Typ.t, ~actual: Typ.t, exports: list(value_export))
     : list((value_export, list(Mark.t))) => {
-  let expected = extract_ana_labels(ana);
-  let actual = extract_ana_labels(actual);
+  let expected = extract_ana_labels(ctx, ana);
+  let actual = extract_ana_labels(ctx, actual);
   let type_of = (labels, { name, _ }) =>
     List.Assoc.find(labels, name, ~equal=String.equal);
   List.filter_map(exports, ~f=export =>
@@ -659,14 +802,63 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
 
-/* The elaboration of `module M : S = def in body` from that of the `let` it is
-   read as, without the ascription of the pattern. */
-let moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
+/* Strip the module pattern's signature, keeping the definition checked
+   by Let. Its expected type may include an implicit quantifier.
+   Statics expands a module binding to a `Let` whose pattern is a name, `_`
+   or either annotated (mpat_to_pat), so it elaborates to a `Let`, or to one
+   that Statics' `add` ascribed because its body's type is not the expected
+   one: in `module B = … in true` against an outer `B.T`, the body was
+   checked where `B` is the inner module. */
+let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
   | Let(p_elab, def_elab, body_elab) =>
     Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
     |> expanded_rewrap
-  | _ => strip_module_sig_pats(expanded_elab)
+  | Asc(elab, typ) => Asc(moduleexp_elab(elab), typ) |> expanded_rewrap
+  /* No module binding elaborates to these. */
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Parens(_)
+  | Projector(_)
+  | Module(_)
+  | ModuleExp(_) => expanded_elab
   };
 };

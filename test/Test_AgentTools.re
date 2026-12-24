@@ -4950,6 +4950,37 @@ let fn_sugar_tests = (
         )
       ),
     test_case(
+      "a definition may name the type variables that its annotation quantifies",
+      `Quick,
+      () => {
+        check_rendered(
+          "implicit_poly_let",
+          "let id : a -> a = fun (x : a) -> x in id@<Int>(1)",
+          apply_and_render(
+            "let id : a -> a = fun x -> x in id@<Int>(1)",
+            Update(Definition, "id", "fun (x : a) -> x"),
+          ),
+        );
+        check_rendered(
+          "implicit_poly_module",
+          "module M : a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          apply_and_render(
+            "module M : a -> Int = fun x -> 1 in M@<Int>(1)",
+            Update(Definition, "M", "fun (x : a) -> 1"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a definition that names another type variable is rejected", `Quick, () =>
+      expect_failure_mentioning(
+        "let id : a -> a = fun x -> x in id@<Int>(1)",
+        Update(Definition, "id", "fun (x : b) -> x"),
+        ["Type variable b is not bound"],
+        "implicit_poly_other_name",
+      )
+    ),
+    test_case(
       "place_probe on sugared fn path",
       `Quick,
       () => {

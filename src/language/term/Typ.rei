@@ -258,8 +258,11 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    name (Ctx.lookup_in_term). A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]); a signature's type members keep their names, which
    are its labels. A name ctx does not bind is left as written, as is one that
-   the expression of a ProofOf type binds itself. */
-let resolve_vars: (Ctx.t, t) => t;
+   the expression of a ProofOf type binds itself. [on_line] is first given each
+   `let` line of a signature, where the ctx is in scope that it is read in: a
+   type that the user wrote is resolved by
+   ImplicitQuantification.resolve_written. */
+let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
@@ -284,11 +287,10 @@ type shown_var = {
    use is read as written where it occurs, under ctx and the binders of the
    type around it, and is tagged when its written name means another
    binding there: one a later binding in ctx or a binder around it
-   shadows. A binder is not tagged. A signature's type member is taken to
-   scope over the whole signature. Of the names nothing binds that share a
+   shadows. A binder is not tagged. Of the names nothing binds that share a
    written name, all but the one written as is are tagged. The types are
-   taken as displayed (apply_written_abs), and each node then gets ids of
-   its own, in place of the temporary id, Id.invalid, as
+   taken as displayed (as_displayed), and each node then gets ids of its
+   own, in place of the temporary id, Id.invalid, as
    replace_temp gives them, and of ids an earlier node holds, as
    uniquify_ids does: the function returns the type with them, which the
    map names. */
@@ -367,15 +369,21 @@ let unroll: (Ctx.t, t) => option(t);
    function (looking through parens). */
 let beta: (t, t) => option(t);
 
-/* ty as it is displayed: each application of a written type function
-   reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module exports its
-   types with such applications (ModuleHelpers.expand_locals). This needs no
-   context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
-   family's application stay as they are. */
-let apply_written_abs: t => t;
+/* ty in the form it is displayed in: each signature as the labeled tuple type
+   it describes (desugar_sig), and then each application of a written type
+   function reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A signature's
+   member with parameters is so applied at each of its uses, and a module
+   exports its types with such applications (ModuleHelpers.expand_locals).
+   This needs no context and expands no name: `Option(Int)`, `M.T(Int)` and a
+   recursive family's application stay as they are. */
+let as_displayed: t => t;
 
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
+
+/* The binder of that Rec, across every curried argument group:
+   `(rec R -> abs t -> abs u -> ...)(Int)(Bool)` gives `R`. */
+let recursive_binder: t => option(TPat.t);
 
 /* [ty], a recursive type or a recursive family at arguments, unfolded once and
    reduced to its head, which may be recursive again: `F(T(Int), _)` at `Bool`
@@ -464,10 +472,13 @@ let weak_head_normalize:
    once (TypWalk), or look no further than it has to. */
 let normalize: (~expand: TyVar.t => bool=?, ~apply: bool=?, Ctx.t, t) => t;
 
-/* Targeted Sig desugaring: Only converts Sig nodes to Prod (labeled tuples),
-   each type member put in by its definition where a later item names it,
-   preserving Parens and everything else. Use this instead of normalize when
-   you need to desugar Sig types without stripping Parens wrappers. */
+/* The type with each signature in it as the labeled tuple type it describes:
+   `{ type T = Int; let x : T }` is `(x=Int)`. A signature's type member is in
+   scope in its own definition and in the items after it. The tuple type has
+   no place for the member, so each of those uses is replaced by the type the
+   member stands for, as an alias declared so would (recursive, or a type
+   function when it has parameters). Nothing outside signatures changes, so
+   use this instead of normalize to keep Parens wrappers. */
 let desugar_sig: (Ctx.t, t) => t;
 /* The field that a `let` item of a signature declares, and that a `module` item
    does: its name, and its type if one is written. */
@@ -492,6 +503,11 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
    safe): alpha-differing binders are not renamed, and comparisons deeper
    than the recursion cap report unequal rather than failing. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
+
+/* The type function `abs a, b -> body` that the head parameters of a type
+   declaration `type T(a, b) = body` make of its definition; [body] itself
+   without parameters. */
+let type_function: (list(TPat.t), t) => t;
 
 /* Whether a type alias bound by [tpat] is recursive, given its definition
    [def]: Recursive(`rec tpat -> def`) when [def] mentions the alias's name,

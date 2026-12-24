@@ -275,7 +275,7 @@ let tests = (
           statics: None,
           dynamics: None,
           elaborated: Some(exp),
-          utility: ProjectorInfo.utility,
+          utility: ProjectorInfo.utility_shown,
         };
         let table =
           TableProj.M.view({
@@ -352,7 +352,7 @@ let tests = (
           ~f=((column, cells)) => {
             let printed =
               List.map(cells, ~f=e =>
-                ProjectorInfo.utility
+                ProjectorInfo.utility_shown
                 |> ProbeUtil.abbreviated_seg_of(
                      _,
                      TableCore.max_column_length,
@@ -362,7 +362,7 @@ let tests = (
               );
             let widths = order =>
               TableCore.column_widths(
-                ProjectorInfo.utility,
+                ProjectorInfo.utility_shown,
                 List.map(order(cells), ~f=e => [e]),
               );
             let widest = [List.fold(printed, ~init=0, ~f=max)];

@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m : {\ntype T = Int;\nlet x : T\n} = {\ntype T = Int;\nlet x = 5\n} in m",
         ),
-      message: "A signature with a type alias T for Int used to annotate field x, so x is an Int.",
+      message: "A signature with a type alias T for Int used to annotate field x, so x must be an Int.",
     },
   ],
 };

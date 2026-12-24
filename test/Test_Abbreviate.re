@@ -18,6 +18,7 @@ let abbrev_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: false,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -1718,7 +1719,7 @@ let typ_width_tests = {
 
 /* ===== Floats, through the functions that probe samples and table cells use ===== */
 
-let utility = ProjectorInfo.utility;
+let utility = ProjectorInfo.utility_shown;
 
 let shown_at = (budget: int, f: float): string => {
   let (seg, _) =
