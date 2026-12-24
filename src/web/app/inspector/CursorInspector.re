@@ -1467,14 +1467,47 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     div_err([text("Invalid label")])
   };
 
-let view_of_info = (~globals, ci): list(Node.t) => {
+/* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
+let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) => {
+  open Util.OptUtil.Syntax;
+  let+ (ctx, ty) =
+    switch (value) {
+    | _
+        when
+          !List.is_empty(label.marks)
+          || Option.is_none(Label.name(label.user_term)) =>
+      None
+    | InfoExp(info) => Some((info.ctx, Statics.refined_by_ana(info)))
+    | InfoPat({ ctx, ty, _ }) => Some((ctx, ty))
+    | InfoTyp({ ctx, user_term, _ }) => Some((ctx, user_term))
+    | InfoDrv(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
+    };
+  div_ok(
+    [view_any(~globals, Label(label.user_term))]
+    @ colon_prefix(true)
+    @ [view_type(~globals, ~ctx, ty)],
+  );
+};
+
+let view_of_info =
+    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoLabel(info) => wrapper(label_info_view(info))
+  | InfoLabel(info) =>
+    wrapper(
+      Option.bind(entry_value, ~f=entry_view(~globals, info))
+      |> Option.value(~default=label_info_view(info)),
+    )
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
   | InfoPat({ cls, message, _ } as ip) =>
@@ -1487,7 +1520,8 @@ let view_of_info = (~globals, ci): list(Node.t) => {
   };
 };
 
-let inspector_view = (~globals: Globals.t, ci): Node.t =>
+let inspector_view =
+    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
@@ -1498,7 +1532,7 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ci),
+    view_of_info(~globals, ~entry_value, ci),
   );
 
 let projector_error_inspector =
@@ -1550,7 +1584,11 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (projector_err) {
     | Some((_, err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ => bar_view([inspector_view(~globals, ci)])
+    | Some(_)
+    | None =>
+      bar_view([
+        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
+      ])
     }
   };
 };
