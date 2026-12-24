@@ -657,7 +657,7 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
       List.iter2_exn(
         TupleEntry.arrange(
           ~place=Typ.label_claim,
-          ~entry=TupleEntry.value_claim,
+          ~entry=TupleEntry.term_claim,
           tys,
           entries,
         ),

@@ -1985,6 +1985,9 @@ let y : O.I.T = ? in y|},
             {|let (f, g) : (poly a -> a -> a, poly a -> a -> [a]) = ((let h(y : a) = y in fun x -> h(x)), fun x -> [x]) in (f@<Int>(1), g@<Bool>(true))|},
             /* whichever order the entries are in */
             {|let (l = f, m = g) : (l = poly a -> a -> a, m = poly b -> b -> b) = (m = fun (x : b) -> x, l = fun (x : a) -> x) in (f@<Int>(1), g@<Bool>(true))|},
+            {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = (let _ = ([] : [a]) in 1), fun x -> x) in fun (z : a) -> z in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let (l = g, h) : (l = poly a -> a -> a, Int) = (_ = 1, fun (x : a) -> x) in id in f@<Bool>(true)|},
             id
             ++ {|let f : a -> a = let (g, n) : (poly a -> a -> a, Int) = (fun (x : a) -> x, 1) in id in f@<Bool>(true)|},
             /* the inner annotation's, where both have the name */
