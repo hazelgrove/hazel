@@ -4572,17 +4572,28 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
   };
 };
 
-/* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
-   every scope: for a type that has none, as most do, this saves comparing the
-   contexts, which showed in the scaling check. */
-let has_projection: t => bool =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | ProdProjection(_) => true
-    /* No other form is one. */
-    | _ => false
-    }
-  );
+/* Whether a projection (`m.T`) occurs in [ty] or in a name it was written by.
+   leave_scope runs at the end of every scope: for a type that has none, as
+   most do, this saves comparing the contexts, which showed in the scaling
+   check. */
+let has_projection: t => bool = {
+  let check = ref(_ => false);
+  let pred =
+    somewhere(ty =>
+      (
+        switch (term_of(ty)) {
+        | ProdProjection(_) => true
+        /* No other form is one. */
+        | _ => false
+        }
+      )
+      || List.exists(IdTagged.called(ty), ~f=({ name, args }) =>
+           check^(name) || List.exists(args, ~f=arg => check^(arg))
+         )
+    );
+  check := pred;
+  pred;
+};
 
 let leave_scope =
     (~keep: list(TyVar.t)=[], ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
@@ -4605,7 +4616,36 @@ let leave_scope =
         && !List.mem(keep, root, ~equal=TyVar.equal)
       );
     let visits = TypWalk.visits();
-    let rec go = ty =>
+    let rec leave_called =
+            (names: list(IdTagged.IdTag.called))
+            : list(IdTagged.IdTag.called) =>
+      List.filter_map(
+        names,
+        ~f=({ name, args }: IdTagged.IdTag.called) => {
+          let name = escapes(name) ? canonical_path(inner, name) : name;
+          escapes(name)
+            ? None
+            : Some({
+                IdTagged.IdTag.name,
+                args: List.map(args, ~f=go),
+              });
+        },
+      )
+    and rewrite_called = (ty: t): t =>
+      switch (IdTagged.called(ty)) {
+      | [] => ty
+      | [_, ..._] as names =>
+        let names' = leave_called(names);
+        List.equal(
+          (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+            phys_equal(a.name, b.name)
+            && List.equal(phys_equal, a.args, b.args),
+          names,
+          names',
+        )
+          ? ty : IdTagged.with_called(names', ty);
+      }
+    and go = ty =>
       map_term(
         ~f_typ=
           (continue, ty) =>
@@ -4613,8 +4653,10 @@ let leave_scope =
               switch (term_of(ty)) {
               | ProdProjection(_) when escapes(ty) =>
                 let canonical = canonical_path(inner, ty);
-                escapes(canonical)
-                  ? go(path_definition(inner, ty)) : canonical;
+                let result =
+                  escapes(canonical)
+                    ? go(path_definition(inner, ty)) : canonical;
+                also_called(leave_called(IdTagged.called(ty)), result);
               | ProdProjection(_)
               | Unknown(_)
               | Atom(_)
@@ -4636,7 +4678,7 @@ let leave_scope =
               | ProofOf(_)
               | ProdExtension(_)
               | Sig(_)
-              | TypeMember(_) => continue(ty)
+              | TypeMember(_) => rewrite_called(continue(ty))
               }
             ),
         ty,

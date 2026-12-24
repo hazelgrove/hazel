@@ -503,6 +503,16 @@ let shown_tests = [
     let (ctx, ty) = last(src);
     Alcotest.(check(string))("result", "Int", shown(ctx, ty));
   }),
+  shows(
+    "A recursive type leaving a second-name scope keeps its canonical name",
+    "module A = { type T = + L + N(Int, T); let x : T = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
+    "A.T",
+  ),
+  shows(
+    "A parameterized recursive type leaving a second-name scope keeps its canonical name and argument",
+    "module A = { type T = Bool; type Tree(a) = + L + N(a, Tree(a)); let x : Tree(T) = L } in let it = (module B = A in case B.x | L => B.x | N(_, t) => t end) in it",
+    "A.Tree(A.T)",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
