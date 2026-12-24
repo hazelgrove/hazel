@@ -193,8 +193,10 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  /* Whether a key event is aimed at a field that edits text, which has
-     shortcuts of its own. A range, a checkbox or a button does not. */
+  /* Whether a key event is aimed at a field whose text the user edits,
+     which has shortcuts of its own, as its undo. :read-write is exactly
+     those: no range, checkbox, button, submit, file or hidden input, and
+     no contenteditable=false. */
   let in_text_field = (evt): bool =>
     Js_of_ocaml.Js.(
       to_bool(
@@ -204,7 +206,7 @@ module M: Projector = {
           [|
             Unsafe.inject(
               string(
-                "textarea, [contenteditable], input:not([type=range]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=color])",
+                "textarea:read-write, input:read-write, [contenteditable]:read-write",
               ),
             ),
           |],
