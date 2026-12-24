@@ -26,9 +26,50 @@ let check_marks = (name, expected: list(Mark.t), src) =>
 
 let no_errors = (name, src) => check_marks(name, [], src);
 
+/* An argument with 2^14 different parts, which nothing shares. */
+let discarded_argument_test =
+  test_case(
+    "a discarded argument is not gone through",
+    `Quick,
+    () => {
+      let levels = 14;
+      let large =
+        String.concat(
+          List.init(levels, ~f=i =>
+            Printf.sprintf(
+              "type T%d(a) = (T%d((a, Int)), T%d((a, Bool))) in ",
+              i + 1,
+              i,
+              i,
+            )
+          ),
+        );
+      let work = uses => {
+        let before = TypWalk.work^;
+        no_errors(uses, "type T0(a) = a in " ++ large ++ uses);
+        TypWalk.work^ - before;
+      };
+      List.iter(
+        [
+          "type Drop(a) = Int in let x : Drop(T14(Int)) = 1 in x",
+          "type Snd(a, b) = b in let x : Snd(T14(Int), Int) = 1 in x",
+          "type Snd(a, b) = b in type D = Snd(T14(Int), _) in let x : D(Int) = 1 in x",
+        ],
+        ~f=uses =>
+        check(
+          bool,
+          Printf.sprintf("%s takes %d", uses, work(uses)),
+          true,
+          work(uses) < 10_000,
+        )
+      );
+    },
+  );
+
 let tests = (
   "Statics.TypeFunctions",
   [
+    discarded_argument_test,
     /* Max's examples on #2254: a type function is not a type, so it
        cannot annotate a value, whether bare or under another type. */
     test_case("abs annotating a value is a kind error", `Quick, () =>

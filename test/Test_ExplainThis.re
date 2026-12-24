@@ -1039,6 +1039,30 @@ let parameterized_types_vdom_case =
         String.is_substring(abs_text, ~substring="type function")
         && String.is_substring(abs_text, ~substring="Type -> Type"),
       );
+      /* Not "a type", as statics has it: what the outer `abs` gives is a type
+         function. */
+      let curried_text =
+        render_info(
+          find_info(
+            "type Res = abs e -> abs o -> + Err(e) + Ok(o) in 1",
+            fun
+            | InfoTyp({
+                user_term: { term: TypAbs(_, { term: TypAbs(_), _ }), _ },
+                _,
+              }) =>
+              true
+            /* Only the outer `abs` is sought. */
+            | _ => false,
+          ),
+        );
+      Alcotest.(check(bool))(
+        "a curried abs gives a result: " ++ curried_text,
+        true,
+        String.is_substring(
+          curried_text,
+          ~substring="Apply it to a type argument to get the result",
+        ),
+      );
       let rec_text =
         render_info(
           find_info(
