@@ -352,7 +352,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
+          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
         )
       ),
       test_case(
@@ -363,6 +363,66 @@ let tests = [
           "let xs : [T] = [] in type T = Int in let ys : [T] = [1] in ((xs, ys) : Bool)",
           "Expecting type Bool but got inconsistent type (\\[\\?\\], \\[T\\])$",
         )
+      ),
+      test_case(
+        "a payload of a recursive type has the type's name",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          let expects = (expected, code) =>
+            reports(code, "Expecting type " ++ expected ++ " but got ");
+          expects(
+            "Tree(Int)",
+            tree ++ "let t : Tree(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects(
+            "Tree(Int)",
+            tree
+            ++ "type IntTree = Tree(Int) in let t : IntTree = Node(Leaf, 1, 5) in t",
+          );
+          /* The name written, where it is another alias for the family. */
+          expects(
+            "T(Int)",
+            tree ++ "type T = Tree in let t : T(Int) = Node(Leaf, 1, 5) in t",
+          );
+          expects("T", "type T = + A(T) + B in let t : T = A(5) in t");
+          /* Any shape, not only a sum's. */
+          expects(
+            "S(Bool)",
+            "type S(a) = Int -> (a, S(a)) in let s : S(Bool) = fun x -> (true, 2) in s",
+          );
+          expects(
+            "P((Int, Int))",
+            "type P(a) = + N + C(a, P((a, a))) in let p : P(Int) = C(1, 2) in p",
+          );
+        },
+      ),
+      test_case(
+        "a payload's type is not called by a name that means another type",
+        `Quick,
+        () => {
+          let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
+          /* Shadowed where the payload is used: tagged, as any such type. */
+          reports(
+            tree
+            ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
+            "Expecting type Bool but got inconsistent type Tree"
+            ++ tag
+            ++ "(Int)$",
+          );
+          /* Out of its scope: the type itself. */
+          reports(
+            "let f = "
+            ++ tree
+            ++ "fun (t : Tree(Int)) -> case t | Node(l, _, _) => l | _ => t end in (f : Int)",
+            "got inconsistent type (rec Tree -> .*)(Int) -> (rec Tree -> .*)(Int)$",
+          );
+          /* A module's name can come to mean another module. */
+          reports(
+            "module M = { type Tree(a) = + Leaf + Node(Tree(a), a) } in let t : M.Tree(Int) = Node(5, 1) in t",
+            "Expecting type (rec Tree -> .*)(Int) but got inconsistent type Int$",
+          );
+        },
       ),
     ],
   ),
@@ -391,6 +451,108 @@ let tests = [
       ),
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
+      ),
+      test_case(
+        "abs( function call suggests abs_int",
+        `Quick,
+        () => {
+          check_has("abs(0 - 3)", "abs_int");
+          check_has("type F = Int -> Int in let f : F = abs in f", "abs_int");
+          /* Bare `abs` not in call position reports the plain free-var error. */
+          let errs = errors_of("let x = abs in x");
+          check(
+            bool,
+            "no abs_int hint on non-call abs",
+            false,
+            List.exists(errs, ~f=contains("abs_int")),
+          );
+          /* Bound `abs` is not an error. */
+          check(
+            list(string),
+            "bound abs has no error",
+            [],
+            errors_of("let abs = fun x -> x in abs(3)"),
+          );
+        },
+      ),
+      test_case(
+        "shadowed parameterized alias is tagged in mismatch", `Quick, () =>
+        reports(
+          "type Box(a) = (a, a) in let mk : poly a -> a -> Box(a) = typfun a -> fun x -> (x, x) in type Box(a) = [a] in let b : Box(Int) = mk@<Int>(3) in b",
+          "Expecting type Box(Int) but got inconsistent type Box"
+          ++ tag
+          ++ "(Int)$",
+        )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint type application",
+    [
+      test_case(
+        "a value of a module's type shows with its type functions applied",
+        `Quick,
+        () =>
+        check_has(
+          "module M = { type F(a) = + N + C(a); type G = K(F(Int)) + J } in type T = M.G in (K : Bool)",
+          "got inconsistent type (+ N + C(Int)) -> T",
+        )
+      ),
+      /* Matches the cursor inspector's message, without the dropped
+         `poly` / `e@<T>` hint. */
+      test_case(
+        "applying a non-function type prints only the short diagnostic",
+        `Quick,
+        () =>
+        check(
+          list(string),
+          "errors of let x : Int(Bool) = 1 in x",
+          [
+            "Error in term:\n  Int(Bool)\nNature of error: Only type functions take type arguments",
+          ],
+          errors_of("let x : Int(Bool) = 1 in x"),
+        )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint label errors",
+    [
+      test_case("a projected label missing from the tuple", `Quick, () =>
+        check_has("(a=1, b=2).c", "Label not found")
+      ),
+      test_case("a label used twice in one tuple", `Quick, () =>
+        check_has("(a=1, a=2)", "Duplicate label")
+      ),
+      test_case("a type where a type label belongs", `Quick, () =>
+        check_has("let t : (Int -> Bool = Int) = ? in t", "Invalid label")
+      ),
+      /* MakeTerm gives a label one term at most, which owns the label's
+         tiles, so the label's own message is checked on its info */
+      test_case(
+        "several terms where a label belongs",
+        `Quick,
+        () => {
+          let l =
+            IdTagged.FreshGrammar.(
+              Label.multi_hole([Exp(Exp.var("a")), Exp(Exp.var("b"))])
+            );
+          let info =
+            Info.InfoLabel({
+              user_term: l,
+              cls: Label(Label.cls_of_term(l.term)),
+              ctx: Builtins.ctx_init(Some(Operators.default_mode)),
+              ancestors: [],
+              marks: [IsMulti],
+              dot_labels: [],
+            });
+          check(
+            string,
+            "message",
+            "Expected a single label",
+            ErrorPrint.string_of_marks(info, [IsMulti]),
+          );
+        },
       ),
     ],
   ),
