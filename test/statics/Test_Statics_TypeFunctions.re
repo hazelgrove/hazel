@@ -57,13 +57,16 @@ let discarded_argument_test =
           /* A hole gives itself, whatever it is applied to. */
           "type H = ? in let x : H(T14(Int)) = 1 in x",
         ],
-        ~f=uses =>
-        check(
-          bool,
-          Printf.sprintf("%s takes %d", uses, work(uses)),
-          true,
-          work(uses) < 10_000,
-        )
+        ~f=uses => {
+          /* Once: what is remembered of the first time makes a second cheap. */
+          let work = work(uses);
+          check(
+            bool,
+            Printf.sprintf("%s takes %d", uses, work),
+            true,
+            work < 10_000,
+          );
+        },
       );
     },
   );
