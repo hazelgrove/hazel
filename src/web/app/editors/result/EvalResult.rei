@@ -80,8 +80,12 @@ module View: {
     | MakeActive(Selection.t)
     | JumpTo(Language.Id.t);
   let error_msg: Language.ProgramResult.error => string;
-  let result_status_of: Language.ProgramResult.t('a) => string;
-  let status_classes_of: Language.ProgramResult.t('a) => list(string);
+  let result_bar:
+    (
+      ~code_view: unit => option(Virtual_dom.Vdom.Node.t),
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    list(Virtual_dom.Vdom.Node.t);
   let live_eval:
     (
       ~globals: Globals.t,
