@@ -433,13 +433,19 @@ let restore_last_known_good_keeps_environment = () => {
   };
 
   /* Snapshot captured before font measurement (default 10x10 metrics) on the
-     same editor: recovery keeps the live metrics, modifier, filter and rows. */
-  let good_same = Page.Store.load();
+     same editor: recovery keeps the live metrics, modifier and filter, but
+     the snapshot's own rows, since the live ones may be what crashed. */
+  let drawn_rows: Globals.VisibleRows.t = {
+    first: 0,
+    last: 40,
+  };
+  let good_same =
+    Page.Store.load() |> page_update(Globals(UpdateVisibleRows(drawn_rows)));
   let current = Page.Store.load() |> with_live_environment;
   let restored_same = restore(~good=good_same, ~current);
   check_live_environment(
     ~label="RestoreLastKnownGood (same editor)",
-    ~expect_rows=Some(scrolled_rows),
+    ~expect_rows=Some(drawn_rows),
     restored_same.globals,
   );
 
