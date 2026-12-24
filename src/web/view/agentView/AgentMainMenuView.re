@@ -45,21 +45,24 @@ let view =
     with_key_field(
       ~default=Effect.Ignore,
       field => {
-        let action =
-          switch (ApiKey.read_input(Js.to_string(field##.value))) {
-          /* Nothing new to save */
-          | Blank => AgentGlobals.Update.ReloadModels
-          | Key(key) => SetApiKey(Some(key))
-          | Refused(refusal) => SetKeyRefusal(Some(refusal))
-          };
-        switch (action) {
-        | SetKeyRefusal(_) =>
-          /* Whatever is typed or pasted next replaces the refused text */
-          field##select
-        | _ =>
+        let empty_field = () => {
           field##.value := Js.string("");
           field##blur;
         };
+        let action =
+          switch (ApiKey.read_input(Js.to_string(field##.value))) {
+          /* Nothing new to save */
+          | Blank =>
+            empty_field();
+            AgentGlobals.Update.ReloadModels;
+          | Key(key) =>
+            empty_field();
+            SetApiKey(Some(key));
+          | Refused(refusal) =>
+            /* Whatever is typed or pasted next replaces the refused text */
+            field##select;
+            SetKeyRefusal(Some(refusal));
+          };
         Effect.Many([inject_agent(action), Effect.Stop_propagation]);
       },
     );
