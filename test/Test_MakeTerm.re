@@ -1037,7 +1037,7 @@ let tests =
                  () => {
                    exp_check(invalid(tok), tok);
                    exp_check(
-                     module_([Mod.mod_exp(invalid(tok))]),
+                     module_([Mod.invalid(tok)]),
                      "{ " ++ tok ++ " }",
                    );
                    /* Term → text → term keeps the same invalid payload. */

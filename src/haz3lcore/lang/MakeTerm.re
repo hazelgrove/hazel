@@ -1741,8 +1741,11 @@ and mod_term: unsorted => TermBase.Mod.term = {
         holds_item && Option.is_none(item_op(tm)) ? hole(tm) : ModExp(e)
       | Op(_) => hole(tm)
       };
-    /* Any expression can be an item. Keep even an invalid expression
-       intact, as Menhir does: a leaf has no kids to recover from a hole. */
+    /* As in every other sort. A token has no children, so `hole` would make
+       it an empty hole and lose its text. */
+    | Invalid(s) => Invalid(s)
+    /* Any expression can be an item; only the holes above have a form of
+       their own in this sort. */
     | _ => ModExp(e)
     };
   };
