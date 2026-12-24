@@ -377,8 +377,7 @@ let result = (src: string): option(Exp.t) => {
 /* Every way to fill the label holes of a program, or only those of entries
    that start with one of `values`. If they are [~one_hole], they are filled
    with one label. */
-let rec fills =
-        (~one_hole=false, ~values=[""], src: string): list(string) => {
+let rec fills = (~one_hole=false, ~values=[""], src: string): list(string) => {
   let fill =
     one_hole
       ? String.substr_replace_all : String.substr_replace_first(~pos=0);
