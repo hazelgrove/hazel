@@ -1105,14 +1105,34 @@ let number_literal_spelling = () => {
        );
   let form_text = (d: ET.doc) =>
     Printer.of_segment(~holes="?", d.form.syntactic_form);
+  /* The heading is one tile of the number's own sort, which gives its color,
+     and is short enough for the sidebar. */
+  let check_heading = (label, sort: Haz3lcore.Sort.t, d: ET.doc) =>
+    switch (d.form.syntactic_form) {
+    | [Tile(t)] =>
+      Alcotest.(check(bool))(
+        label ++ " sort",
+        true,
+        Haz3lcore.Sort.equal(t.sort, sort)
+        && Haz3lcore.Sort.equal(Haz3lcore.Tile.mold(t).out, sort),
+      );
+      Alcotest.(check(bool))(
+        label ++ " length",
+        true,
+        Haz3lcore.Token.length(form_text(d)) <= 32,
+      );
+    | _ => Alcotest.fail(label ++ ": heading is not one tile")
+    };
   let check_number = (number, expected) => {
     let e_doc = exp_doc(number);
+    check_heading(number ++ " exp heading", Exp, e_doc);
     Alcotest.(check(string))(
       number ++ " exp heading",
       expected,
       form_text(e_doc),
     );
     let p_doc = pat_doc("case 1 | " ++ number ++ " => 1 | _ => 2 end");
+    check_heading(number ++ " pat heading", Pat, p_doc);
     Alcotest.(check(string))(
       number ++ " pat heading",
       expected,
@@ -1143,9 +1163,14 @@ let number_literal_spelling = () => {
   check_number("0.10", "0.10");
   check_number("100000000000000000000", "100000000000000000000");
   let long_int = "1234567890" ++ String.make(40, '0') ++ "9876543210";
-  check_number(long_int, "12345678900000000000…0000000009876543210");
+  check_number(long_int, "1234567890000000…000009876543210");
   let long_float = "0." ++ String.make(57, '0') ++ "1";
-  check_number(long_float, "0.000000000000000000…0000000000000000001");
+  check_number(long_float, "0.00000000000000…000000000000001");
+  check_number(String.make(32, '1'), String.make(32, '1'));
+  check_number(
+    String.make(33, '1'),
+    String.make(16, '1') ++ "…" ++ String.make(15, '1'),
+  );
   /* Without a lexeme (synthetic terms), canonical spelling (never scientific
      notation) is used for int, sint, nat, and float, in both exp and pat. */
   let check_synthetic_exp = (label, atom, expected) => {

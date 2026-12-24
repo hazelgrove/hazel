@@ -38,7 +38,7 @@ let bool_exps = (b: bool): group => singleton(bool_exp(b));
 
 let int_exp = (n: string): form => {
   id: IntExp,
-  syntactic_form: [exp(n)],
+  syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
   explanation: "A number literal.",
@@ -48,7 +48,7 @@ let int_exps = (i: string): group => singleton(int_exp(i));
 
 let sint_exp = (n: string): form => {
   id: SIntExp,
-  syntactic_form: [exp(n)],
+  syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
   explanation: "A system integer literal.",
@@ -58,7 +58,7 @@ let sint_exps = (i: string): group => singleton(sint_exp(i));
 
 let nat_exp = (n: string): form => {
   id: NatExp,
-  syntactic_form: [exp(n)],
+  syntactic_form: [number(Exp, n)],
   colorings: [],
   expandable_id: None,
   explanation: "A natural number literal.",
@@ -68,7 +68,7 @@ let nat_exps = (i: string): group => singleton(nat_exp(i));
 
 let float_exp = (f: string): form => {
   id: FloatExp,
-  syntactic_form: [exp(f)],
+  syntactic_form: [number(Exp, f)],
   colorings: [],
   expandable_id: None,
   explanation: "A floating-point literal.",

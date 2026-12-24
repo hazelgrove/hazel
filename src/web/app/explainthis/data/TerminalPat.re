@@ -15,7 +15,7 @@ let wild_pat: form = {
 let number_pat = (id: form_id, n: string): group =>
   singleton({
     id,
-    syntactic_form: [pat(n)],
+    syntactic_form: [number(Pat, n)],
     colorings: [],
     expandable_id: None,
     explanation:
