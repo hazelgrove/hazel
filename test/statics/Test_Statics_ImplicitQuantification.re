@@ -1907,5 +1907,17 @@ let y : O.I.T = ? in y|},
         ],
       )
     }),
+    test_case(
+      "nested module items receive their signature line from the enclosing module",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=no_errors,
+        [
+          {|module Outer : { let inner : { let id : a -> a } } = { module inner = { let id = fun x -> x } } in Outer.inner.id@<Int>(1)|},
+          {|module Outer : (Inner = { let id : a -> a }) = { module Inner = { let id = fun x -> x } } in Outer.Inner.id@<Int>(1)|},
+        ],
+      )
+    }),
   ],
 );
