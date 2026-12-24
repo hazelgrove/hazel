@@ -190,6 +190,17 @@ module Law = {
             };
             continue(tp);
           },
+        ~f_label=
+          (continue, l) => {
+            switch (l.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(l.annotation)
+            | Invalid(_)
+            | Label(_)
+            | ExplicitNonlabel => ()
+            };
+            continue(l);
+          },
         e,
       );
     tokens^;
@@ -280,7 +291,11 @@ module Law = {
   let parens = g => map(ts => ["("] @ ts @ [")"], g);
   let list_of = g => map(ts => ["["] @ ts @ ["]"], g);
   let field = g =>
-    map2((l, ts) => [l, "="] @ ts, oneof_list(["a", "_"]), g);
+    map2(
+      (l, ts) => [l, "="] @ ts,
+      oneof_list(["a", "`a`", "_", "?", "1x"]),
+      g,
+    );
   let holes = ["?", "??", "?a", "1x"];
   let odd_ops = ["!!!", "%%", "th", "el"];
 
@@ -451,8 +466,10 @@ module Law = {
           | Var(x) => rewrap(BuiltinFun(x))
           | Constructor(c, _) =>
             rewrap(Constructor(c, Some(Some(Typ.int()))))
-          | Deferral(_) => rewrap(ExplicitNonlabel)
-          | Tuple([{ term: TupLabel(_), _ } as field]) => field
+          | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...e,
+              term: Tuple([Unlabeled(v)]),
+            }
           | Fun({ term: Asc(p, t), _ }, body, None, _) =>
             rewrap(Fun(p, body, Some(t), Some("f")))
           | Fun(p, body, None, _) =>
@@ -466,7 +483,10 @@ module Law = {
           let p = continue(p);
           switch (p.term) {
           | _ when !coin() => p
-          | Tuple([{ term: TupLabel(_), _ } as field]) => field
+          | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...p,
+              term: Tuple([Unlabeled(v)]),
+            }
           | Constructor(c, _) => {
               ...p,
               term: Constructor(c, Some(Some(Typ.int()))),
@@ -488,7 +508,10 @@ module Law = {
           switch (t.term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
-          | Prod([{ term: TupLabel(_), _ } as field]) => field
+          | Prod([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) => {
+              ...t,
+              term: Prod([Unlabeled(v)]),
+            }
           | Sum(variants) => {
               ...t,
               term:
@@ -726,133 +749,139 @@ let tests = (
       )
     ),
     test_case(
-      "an explicit nonlabel equals an underscore",
-      `Quick,
-      () => {
-        let nonlabel = Language.Exp.fresh(ExplicitNonlabel);
-        printing_loses("ExplicitNonlabel ≈ Deferral", eq =>
-          eq.exp(nonlabel, Exp.deferral(OutsideAp))
-        );
-        printing_loses("pattern ExplicitNonlabel ≈ Wild", eq =>
-          eq.pat(Language.Pat.fresh(ExplicitNonlabel), Pat.wild())
-        );
-      },
-    ),
-    test_case(
-      "a bare labeled field equals its one-tuple",
-      `Quick,
-      () => {
-        printing_loses("a=1 ≈ (a=1)", eq => {
-          let field = Exp.tup_label(Exp.label("a"), Exp.int(1));
-          eq.exp(field, Exp.tuple([field]));
-        });
-        printing_loses("pattern a=x ≈ (a=x)", eq => {
-          let field = Pat.tup_label(Pat.label("a"), Pat.var("x"));
-          eq.pat(field, Pat.tuple([field]));
-        });
-        printing_loses("type a=Int ≈ (a=Int)", eq => {
-          let field = Typ.tup_label(Typ.label("a"), Typ.int());
-          eq.typ(field, Typ.prod([field]));
-        });
-        printing_loses("type _=() ≈ (_=())", eq => {
-          let field =
-            Typ.tup_label(
-              Language.Typ.fresh(ExplicitNonlabel),
-              Typ.prod([]),
-            );
-          eq.typ(field, Typ.prod([field]));
-        });
-      },
-    ),
-    test_case(
       "a `_=` mark is lost alone in a tuple and nowhere else",
       `Quick,
       () => {
-        let exp = Exp.tup_label(Exp.explicit_non_label());
-        let pat = Pat.tup_label(Pat.explicit_non_label());
-        let typ = Typ.tup_label(Typ.explicit_non_label());
+        let mark = Label.explicit_non_label;
+        let exp = e => Exp.labeled'(mark(), e);
+        let pat = p => Pat.labeled'(mark(), p);
+        let typ = t => Typ.labeled'(mark(), t);
         let one = () => Exp.int(1);
         let two = () => Exp.int(2);
         let x = () => Pat.var("x");
         let y = () => Pat.var("y");
         printing_loses("(_=1) ≈ the one-tuple of 1", eq =>
-          eq.exp(Exp.tuple([exp(one())]), Exp.tuple([one()]))
+          eq.exp(Exp.tuple_entries([exp(one())]), Exp.tuple([one()]))
         );
         printing_loses("pattern (_=x) ≈ the one-tuple of x", eq =>
-          eq.pat(Pat.tuple([pat(x())]), Pat.tuple([x()]))
+          eq.pat(Pat.tuple_entries([pat(x())]), Pat.tuple([x()]))
         );
         printing_loses("type (_=Int) ≈ the one-tuple of Int", eq =>
-          eq.typ(Typ.prod([typ(Typ.int())]), Typ.prod([Typ.int()]))
+          eq.typ(Typ.prod_entries([typ(Typ.int())]), Typ.prod([Typ.int()]))
         );
         printing_keeps("(_=1, 2) vs (1, 2)", eq =>
-          eq.exp(Exp.tuple([exp(one()), two()]), Exp.tuple([one(), two()]))
+          eq.exp(
+            Exp.tuple_entries([exp(one()), Unlabeled(two())]),
+            Exp.tuple([one(), two()]),
+          )
         );
-        printing_keeps("f(_=1, 2) vs f(1, 2)", eq => {
-          let f = args => Exp.ap(Forward, Exp.var("f"), Exp.tuple(args));
-          eq.exp(f([exp(one()), two()]), f([one(), two()]));
-        });
+        printing_keeps("f(_=1, 2) vs f(1, 2)", eq =>
+          eq.exp(
+            Exp.ap(
+              Forward,
+              Exp.var("f"),
+              Exp.tuple_entries([exp(one()), Unlabeled(two())]),
+            ),
+            Exp.ap(Forward, Exp.var("f"), Exp.tuple([one(), two()])),
+          )
+        );
         printing_keeps("(_=1) vs 1", eq =>
-          eq.exp(Exp.tuple([exp(one())]), one())
+          eq.exp(Exp.tuple_entries([exp(one())]), one())
         );
         printing_keeps("pattern (_=x, y) vs (x, y)", eq =>
-          eq.pat(Pat.tuple([pat(x()), y()]), Pat.tuple([x(), y()]))
+          eq.pat(
+            Pat.tuple_entries([pat(x()), Unlabeled(y())]),
+            Pat.tuple([x(), y()]),
+          )
         );
         printing_keeps("type (_=Int, Bool) vs (Int, Bool)", eq =>
           eq.typ(
-            Typ.prod([typ(Typ.int()), Typ.bool()]),
+            Typ.prod_entries([typ(Typ.int()), Unlabeled(Typ.bool())]),
             Typ.prod([Typ.int(), Typ.bool()]),
           )
         );
       },
     ),
     test_case(
-      "a labeled field of a larger tuple is not a one-tuple in it",
+      "a labeled entry of a larger tuple is not a one-tuple in it",
       `Quick,
       () => {
-        let field = () => Exp.tup_label(Exp.label("a"), Exp.int(1));
-        let pat_field = () => Pat.tup_label(Pat.label("a"), Pat.var("x"));
-        let typ_field = () => Typ.tup_label(Typ.label("a"), Typ.int());
-        printing_keeps("((a=1), 2) vs (a=1, 2)", eq =>
-          eq.exp(
-            Exp.tuple([Exp.tuple([field()]), Exp.int(2)]),
-            Exp.tuple([field(), Exp.int(2)]),
+        let differ = (a, b) =>
+          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
+        differ("((a=1), 2)", "(a=1, 2)");
+        differ("f((a=1), _)", "f(a=1, _)");
+        differ("fun ((a=x), y) -> 1", "fun (a=x, y) -> 1");
+        differ("1 : ((a=Int), Bool)", "1 : (a=Int, Bool)");
+        /* A list's elements are no tuple's, nor is an entry of an entry. */
+        let same = (a, b) =>
+          check(
+            bool,
+            a ++ " ≈ " ++ b,
+            true,
+            Printed.equal.exp(read(a), read(b)),
+          );
+        same("[a=1, 2]", "[(a=1), 2]");
+        same("(b=a=1, 2)", "(b=(a=1), 2)");
+      },
+    ),
+    test_case(
+      "a label keeps its name and not its backticks",
+      `Quick,
+      () => {
+        let same = (a, b) =>
+          check(
+            bool,
+            a ++ " ≈ " ++ b,
+            true,
+            Printed.equal.exp(read(a), read(b)),
+          );
+        let differ = (a, b) =>
+          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
+        same("(`a`=1, 2)", "(a=1, 2)");
+        same("x.`a`", "x.a");
+        same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
+        same("1 : (`a`=Int, Bool)", "1 : (a=Int, Bool)");
+        let labels = ["a", "b", "_", "?", "??", "1x"];
+        List.iter(
+          [
+            l => "(" ++ l ++ "=1, 2)",
+            l => "fun (" ++ l ++ "=x, y) -> 1",
+            l => "1 : (" ++ l ++ "=Int, Bool)",
+          ],
+          ~f=program =>
+          List.iteri(labels, ~f=(i, a) =>
+            List.iteri(labels, ~f=(j, b) =>
+              if (i < j) {
+                differ(program(a), program(b));
+              }
+            )
           )
         );
-        printing_keeps("((a=1), 2), parenthesized field, vs (a=1, 2)", eq =>
-          eq.exp(
-            Exp.tuple([Exp.parens(field()), Exp.int(2)]),
-            Exp.tuple([field(), Exp.int(2)]),
-          )
+      },
+    ),
+    test_case(
+      "an unknown type in parentheses is no bare one as a tuple's entry",
+      `Quick,
+      () => {
+        /* Only the bare one leaves the label of its values open. */
+        printing_keeps("(?, Int) vs ((?), Int)", eq =>
+          eq.exp(read("1 : (?, Int)"), read("1 : ((?), Int)"))
         );
-        printing_keeps("f((a=1), _) vs f(a=1, _)", eq => {
-          let f = arg =>
-            Exp.deferred_ap(Exp.var("f"), [arg, Exp.deferral(InAp)]);
-          eq.exp(f(Exp.tuple([field()])), f(field()));
-        });
-        printing_keeps("pattern ((a=x), y) vs (a=x, y)", eq =>
-          eq.pat(
-            Pat.tuple([Pat.tuple([pat_field()]), Pat.var("y")]),
-            Pat.tuple([pat_field(), Pat.var("y")]),
-          )
+        printing_loses("((?), Int) ≈ (((?)), Int)", eq =>
+          eq.exp(read("1 : ((?), Int)"), read("1 : (((?)), Int)"))
         );
-        printing_keeps("type ((a=Int), Bool) vs (a=Int, Bool)", eq =>
+        /* Alone in a tuple it has the mark `_=`, and so no open label. */
+        printing_loses("(_=?) ≈ the one-tuple of ?", eq =>
           eq.typ(
-            Typ.prod([Typ.prod([typ_field()]), Typ.bool()]),
-            Typ.prod([typ_field(), Typ.bool()]),
+            Typ.prod_entries([
+              Typ.labeled'(
+                Label.explicit_non_label(),
+                Typ.unknown(Hole(EmptyHole)),
+              ),
+            ]),
+            Typ.prod([Typ.unknown(Hole(EmptyHole))]),
           )
         );
-        /* A list's elements are no tuple's, nor is a field of a field. */
-        printing_loses("[a=1, 2] ≈ [(a=1), 2]", eq =>
-          eq.exp(
-            Exp.list_lit([field(), Exp.int(2)]),
-            Exp.list_lit([Exp.tuple([field()]), Exp.int(2)]),
-          )
-        );
-        printing_loses("(b=a=1, 2) ≈ (b=(a=1), 2)", eq => {
-          let t = e =>
-            Exp.tuple([Exp.tup_label(Exp.label("b"), e), Exp.int(2)]);
-          eq.exp(t(field()), t(Exp.tuple([field()])));
-        });
       },
     ),
     test_case(
@@ -1217,7 +1246,7 @@ let tests = (
             ("a -> a", Typ.arrow(a(), a())),
             ("(a, a)", Typ.prod([a(), a()])),
             ("+ a", bad(a())),
-            ("a=a", Typ.tup_label(Typ.label("a"), a())),
+            ("a=a", Typ.prod_entries([Typ.labeled("a", a())])),
             ("rec a -> a", Typ.rec_(TPat.var("a"), a())),
             ("poly a -> a", Typ.poly(TPat.var("a"), a())),
           ],
@@ -1334,34 +1363,18 @@ let tests = (
       },
     ),
     test_case(
-      "a module's let binder loses the same things as a pattern",
-      `Quick,
-      () => {
-        printing_loses("{ let (_=x) } ≈ { let <the one-tuple of x> }", eq =>
-          eq.exp(
-            mod_with(
-              Pat.tuple([
-                Pat.tup_label(
-                  Language.Pat.fresh(ExplicitNonlabel),
-                  Pat.var("x"),
-                ),
-              ]),
-            ),
-            mod_with(Pat.tuple([Pat.var("x")])),
-          )
-        );
-        printing_loses("{ let a=x } ≈ { let (a=x) }", eq => {
-          let field = Pat.tup_label(Pat.label("a"), Pat.var("x"));
-          eq.exp(mod_with(field), mod_with(Pat.tuple([field])));
-        });
-        printing_loses("{ let _ } ≈ { let <ExplicitNonlabel> }", eq =>
-          eq.exp(
-            mod_with(Pat.wild()),
-            mod_with(Language.Pat.fresh(ExplicitNonlabel)),
-          )
-        );
-      },
-    ),
+      "a module's let binder loses the same things as a pattern", `Quick, () => {
+      printing_loses("{ let (_=x) } ≈ { let <the one-tuple of x> }", eq =>
+        eq.exp(
+          mod_with(
+            Pat.tuple_entries([
+              Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
+            ]),
+          ),
+          mod_with(Pat.tuple([Pat.var("x")])),
+        )
+      )
+    }),
     test_case(
       "a renamed type variable equals the name it prints as",
       `Quick,
@@ -1395,7 +1408,7 @@ let tests = (
       },
     ),
     print_reads_back_test,
-    Law.test(`Quick, 150),
+    Law.test(`Quick, 40),
     Law.test(`Slow, 500),
     ...normal_form_tests,
   ],
