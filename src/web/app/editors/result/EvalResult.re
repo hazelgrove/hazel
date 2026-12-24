@@ -255,7 +255,10 @@ module Update = {
         pending_eval_ids:
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
         awaiting_pending_ids:
-          EvalWorklist.remove_streamed_ids(stream, model.awaiting_pending_ids),
+          EvalWorklist.remove_streamed_ids(
+            stream,
+            model.awaiting_pending_ids,
+          ),
       }
       |> Updated.return_quiet;
     };
