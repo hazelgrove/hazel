@@ -71,6 +71,15 @@ module Update: {
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
+  /* What the cell at this position takes. */
+  let cell_mode:
+    (
+      ~instructor_mode: bool,
+      ~scratch_mode: bool,
+      DerivationExercise.pos,
+      Model.t
+    ) =>
+    CellEditor.Update.mode;
   let update:
     (
       ~settings: Settings.t,

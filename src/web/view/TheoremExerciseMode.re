@@ -193,6 +193,11 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let prelude_mode = (~instructor_mode): CellEditor.Update.mode =>
+    instructor_mode ? Editable : ReadOnly;
+  let theorem_mode = (~instructor_mode): CellEditor.Update.mode =>
+    instructor_mode ? Editable : ProveOnly;
+
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
@@ -200,7 +205,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=settings.instructor_mode ? Editable : ReadOnly,
+          ~mode=prelude_mode(~instructor_mode=settings.instructor_mode),
           action,
           model.cells.prelude,
         );
@@ -225,7 +230,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=settings.instructor_mode ? Editable : ProveOnly,
+          ~mode=theorem_mode(~instructor_mode=settings.instructor_mode),
           action,
           model.cells.theorem,
         );
@@ -502,6 +507,10 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Prelude(a)),
+        ~mode=
+          Update.prelude_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+          ),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
         model.cells.prelude,
@@ -536,6 +545,10 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Theorem(a)),
+        ~mode=
+          Update.theorem_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+          ),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
         model.cells.theorem,

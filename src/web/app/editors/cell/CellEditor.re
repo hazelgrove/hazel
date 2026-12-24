@@ -91,6 +91,14 @@ module Update = {
       }
     };
 
+  /* The context-menu rows a cell offers: those it would take. */
+  let menu_takes = (mode, command: ContextMenu.command): bool =>
+    switch (mode) {
+    | Editable => true
+    | ReadOnly
+    | ProveOnly => CodeSelectable.Update.takes_command(command)
+    };
+
   /* A cell that is not [Editable] takes only selection actions (see
      CodeSelectable) on its main editor. What a cell does not take is quietly
      ignored. An action on the main editor runs against the cell's calculated
@@ -288,6 +296,8 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         ~selected: option(Selection.t),
         ~caption: option(Node.t)=?,
+        /* the one [Update.update] is given for this cell */
+        ~mode=Update.Editable,
         ~result_kind=?,
         ~locked=false,
         ~lines=false,
@@ -346,6 +356,7 @@ module View = {
                 take_focus: _ => Ui_effect.Ignore,
                 focus: selected == Some(MainEditor) ? Some() : None,
               }),
+        ~menu_takes=Update.menu_takes(mode),
         ~overlays=overlays(model.editor.editor),
         ~lines,
         ~cull,

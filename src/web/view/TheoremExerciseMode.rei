@@ -53,6 +53,9 @@ module Update: {
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
+  /* What the prelude and theorem cells take. */
+  let prelude_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
+  let theorem_mode: (~instructor_mode: bool) => CellEditor.Update.mode;
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (

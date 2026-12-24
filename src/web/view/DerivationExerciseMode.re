@@ -273,6 +273,12 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let cell_mode =
+      (~instructor_mode, ~scratch_mode, pos, model: Model.t)
+      : CellEditor.Update.mode =>
+    Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
+      ? Editable : ReadOnly;
+
   let update =
       (
         ~settings: Settings.t,
@@ -290,9 +296,7 @@ module Update = {
       switch (DerivationExercise.get_stitched_opt(pos, model.cells)) {
       | None => Updated.return_quiet(model)
       | Some(cell) =>
-        let mode: CellEditor.Update.mode =
-          Model.is_editable(pos, ~instructor_mode, ~scratch_mode, model)
-            ? Editable : ReadOnly;
+        let mode = cell_mode(~instructor_mode, ~scratch_mode, pos, model);
         switch (cell_action) {
         | MainEditor(_) =>
           let editor =
@@ -1020,6 +1024,13 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Editor(this_pos, a)),
+        ~mode=
+          Update.cell_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+            ~scratch_mode,
+            this_pos,
+            model,
+          ),
         ~result_kind,
         ~scroll_code?,
         ~caption=

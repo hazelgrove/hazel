@@ -26,6 +26,7 @@ module Update: {
     | Editable
     | ReadOnly
     | ProveOnly;
+  let menu_takes: (mode, ContextMenu.command) => bool;
   let update:
     (~settings: Settings.t, ~mode: mode=?, t, Model.t) => Updated.t(Model.t);
   let calculate:
@@ -61,6 +62,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~caption: Virtual_dom.Vdom.Node.t=?,
+      ~mode: Update.mode=?,
       ~result_kind:
         [
           | `Custom(Virtual_dom.Vdom.Node.t)

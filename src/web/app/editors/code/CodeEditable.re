@@ -640,6 +640,8 @@ module View = {
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
+        /* which context-menu rows this editor offers */
+        ~menu_takes: ContextMenu.command => bool=_ => true,
         ~overlays: list(Node.t)=[],
         ~lines: bool=false,
         ~cull: bool=false,
@@ -741,6 +743,7 @@ module View = {
         ~handle_key=
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
+              ~takes=menu_takes,
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
               ~zipper=model.editor.state.zipper,
@@ -786,6 +789,7 @@ module View = {
                   [],
                 ),
                 ContextMenu.view(
+                  ~takes=menu_takes,
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,

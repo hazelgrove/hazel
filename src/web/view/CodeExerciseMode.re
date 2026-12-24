@@ -325,13 +325,13 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
+    CodeExercise.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
-    let mode_of = pos =>
-      CodeExercise.is_editable(pos, ~instructor_mode)
-        ? CellEditor.Update.Editable : ReadOnly;
     switch (action) {
     | Editor(pos, MainEditor(action)) =>
       let editor =
@@ -340,7 +340,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=mode_of(pos),
+          ~mode=cell_mode(~instructor_mode, pos),
           MainEditor(action),
           CellEditor.Model.with_editor(editor, cell),
         );
@@ -359,7 +359,7 @@ module Update = {
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          ~mode=mode_of(pos),
+          ~mode=cell_mode(~instructor_mode, pos),
           action,
           cell,
         );
@@ -687,6 +687,11 @@ module View = {
               | _ => None
               },
             ~inject=a => inject(Editor(this_pos, a)),
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=globals.settings.instructor_mode,
+                this_pos,
+              ),
             ~result_kind=result_kind(),
             ~caption=
               switch (this_pos) {

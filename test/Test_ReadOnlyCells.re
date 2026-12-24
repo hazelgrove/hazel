@@ -179,9 +179,358 @@ let check_evaluation_display = (cell: CellEditor.Model.t) =>
     },
   );
 
+/* The context menu of a cell in [mode], one string per row: its label, or
+   "---" for a separator. */
+let menu =
+    (~mode: CellEditor.Update.mode, cell: CellEditor.Model.t)
+    : list(Util.Menu.item(ContextMenu.command)) =>
+  ContextMenu.get_all_items(
+    ~takes=CellEditor.Update.menu_takes(mode),
+    ~info_map=cell.editor.statics.info_map,
+    ~elaborated=cell.editor.statics.elaborated,
+    cell.editor.editor.state.zipper,
+  );
+
+let rows = (~mode, cell) =>
+  menu(~mode, cell)
+  |> List.map(~f=(item: Util.Menu.item(ContextMenu.command)) =>
+       switch (item) {
+       | Action({ label, _ }) => label
+       | Submenu({ label, _ }) => label
+       | Divider => "---"
+       }
+     );
+
+let read_only_rows = ["Goto definition", "Select term", "---", "Copy"];
+
+let check_rows = (name, expected, actual) =>
+  check(list(string), name, expected, actual);
+
+/* A derivation exercise whose goal (the conclusion of its last tree) is the
+   fixture, with the caret at the end. */
+let with_goal = (~instructor_mode) => {
+  let model =
+    DerivationExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode,
+      DerivationExercise.blank_spec(~title="test", ~module_name="test"),
+    );
+  let goal: DerivationExercise.pos =
+    Trees(List.length(model.editors.trees) - 1, Value);
+  let model = {
+    ...model,
+    editors:
+      DerivationExercise.put_main_editor(
+        ~selection=goal,
+        model.editors,
+        prelude,
+      ),
+    cells: DerivationExercise.put_stitched(goal, model.cells, prelude_cell),
+  };
+  (goal, model);
+};
+
+let goal_rows = (~instructor_mode) => {
+  let (goal, model) = with_goal(~instructor_mode);
+  rows(
+    ~mode=
+      DerivationExerciseMode.Update.cell_mode(
+        ~instructor_mode,
+        ~scratch_mode=false,
+        goal,
+        model,
+      ),
+    Option.value_exn(DerivationExercise.get_stitched_opt(goal, model.cells)),
+  );
+};
+
+/* The instructor's menu is the unrestricted one. */
+let check_whole_menu = actual => {
+  check_rows("the whole menu", rows(~mode=Editable, prelude_cell), actual);
+  List.iter(
+    ~f=
+      label =>
+        check(
+          bool,
+          label,
+          true,
+          List.mem(actual, label, ~equal=String.equal),
+        ),
+    ["Goto definition", "Select term", "Cut", "Copy", "Paste"],
+  );
+};
+
+/* A student's code exercise prelude, and its cell, after [actions]. */
+let after = (model: CodeExerciseMode.Model.t, actions) =>
+  List.fold(actions, ~init=model, ~f=(model, action) =>
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(Prelude, MainEditor(action)),
+      model,
+    ).
+      model
+  );
+
+let student_prelude_mode =
+  CodeExerciseMode.Update.cell_mode(~instructor_mode=false, Prelude);
+
+/* The caret on a name, on a hole, and a selection, in one program. */
+let caret_places: list((string, list(CodeEditable.Update.t))) = [
+  ("name", []),
+  /* a click just before the `?` */
+  (
+    "hole",
+    [
+      Perform(
+        Move(
+          Point(
+            {
+              row: 0,
+              col: 8,
+            },
+            None,
+          ),
+        ),
+      ),
+    ],
+  ),
+  ("selection", [Perform(Select(All))]),
+];
+
+let test_entries_leave_text = () => {
+  let original = editor_at_end("let a = ? in a");
+  List.iter(
+    ~f=
+      ((place, actions)) => {
+        let model = after(code_exercise(~prelude=original, ()), actions);
+        let entries =
+          List.filter_map(
+            ~f=
+              (item: Util.Menu.item(ContextMenu.command)) =>
+                switch (item) {
+                /* a grayed row cannot be run */
+                | Action({ enabled: false, _ }) => None
+                | Action({ label, action: Perform(a), _ }) =>
+                  Some((label, a))
+                | Action({ label, action: PasteFromClipboard, _ }) =>
+                  fail(label ++ " is offered")
+                | Submenu({ label, _ }) => fail(label ++ " is offered")
+                | Divider => None
+                },
+            menu(~mode=student_prelude_mode, model.cells.prelude),
+          );
+        /* the place is what it says: only a name has a definition to go to,
+           and only a selection can be copied */
+        let has = label =>
+          List.exists(entries, ~f=((l, _)) => String.equal(l, label));
+        check(bool, place ++ ": Select term", true, has("Select term"));
+        if (!String.equal(place, "selection")) {
+          check(
+            bool,
+            place ++ ": Goto definition",
+            String.equal(place, "name"),
+            has("Goto definition"),
+          );
+        };
+        check(
+          bool,
+          place ++ ": Copy",
+          String.equal(place, "selection"),
+          has("Copy"),
+        );
+        List.iter(
+          ~f=
+            ((label, action)) => {
+              let name = place ++ ", " ++ label;
+              /* An entry may refuse (Select term does, with everything
+                 selected, in any cell), which changes nothing either. */
+              let unless_refused = (run, ~otherwise) =>
+                try(run()) {
+                | Action.Failure.Exception(Cant_select) => otherwise
+                };
+              /* Through the read-only cell, as the menu dispatches it... */
+              let through_cell =
+                unless_refused(~otherwise=model, () =>
+                  after(model, [Perform(action)])
+                );
+              check_unedited(~original, through_cell.editors.prelude);
+              /* ...and by an editor that takes every action, which shows that
+                 the entry itself edits nothing. */
+              let unrestricted =
+                unless_refused(~otherwise=model.cells.prelude.editor, () =>
+                  CodeEditable.Update.update(
+                    ~settings,
+                    Perform(action),
+                    model.cells.prelude.editor,
+                  ).
+                    model
+                );
+              check(
+                string,
+                name,
+                Editor.Model.to_string(original),
+                Editor.Model.to_string(unrestricted.editor),
+              );
+            },
+          entries,
+        );
+      },
+    caret_places,
+  );
+};
+
+/* A key press on a PC. */
+let key = (~shift=false, ~ctrl=false, name): Util.Key.t => {
+  key: D(name),
+  code: name,
+  sys: PC,
+  shift: shift ? Down : Up,
+  meta: Up,
+  ctrl: ctrl ? Down : Up,
+  alt: Up,
+};
+
+let press = (model: CodeExerciseMode.Model.t, k) =>
+  after(
+    model,
+    Option.to_list(
+      CodeEditable.Selection.handle_key_event(
+        ~selection=(),
+        model.cells.prelude.editor,
+        k,
+      ),
+    ),
+  );
+
+/* The keys the open menu takes; returns the command Enter runs after [downs]
+   presses of ArrowDown. */
+let enter_after = (model: CodeExerciseMode.Model.t, downs) => {
+  let ran = ref(None);
+  let cell = model.cells.prelude;
+  let listener = (model: CodeExerciseMode.Model.t, state, name) =>
+    ignore(
+      ContextMenu.WithContext.handle_listener_key(
+        ~takes=CellEditor.Update.menu_takes(student_prelude_mode),
+        ~info_map=model.cells.prelude.editor.statics.info_map,
+        ~elaborated=model.cells.prelude.editor.statics.elaborated,
+        ~zipper=model.cells.prelude.editor.editor.state.zipper,
+        ~dispatch_menu=
+          a => {
+            ran := Some(`Menu(a));
+            Virtual_dom.Vdom.Effect.Ignore;
+          },
+        ~dispatch_action=
+          c => {
+            ran := Some(`Command(c));
+            Virtual_dom.Vdom.Effect.Ignore;
+          },
+        state,
+        name,
+      ),
+    );
+  let state =
+    List.fold(
+      List.init(downs, ~f=Fun.id),
+      ~init=cell.editor.context_menu,
+      ~f=(state, _) => {
+        listener(model, state, "ArrowDown");
+        switch (ran^) {
+        | Some(`Menu(a)) => Util.Menu.update(a, state)
+        | _ => fail("ArrowDown did not move in the menu")
+        };
+      },
+    );
+  listener(model, state, "Enter");
+  switch (ran^) {
+  | Some(`Command(ContextMenu.Perform(a))) => a
+  | _ => fail("Enter ran no entry")
+  };
+};
+
+let test_keyboard_opens_menu = () =>
+  List.iter(
+    ~f=
+      k => {
+        let closed = code_exercise();
+        let opened = press(closed, k);
+        check(
+          bool,
+          "menu open",
+          true,
+          Util.Menu.is_open(opened.cells.prelude.editor.context_menu),
+        );
+        let expected: list(Action.t) = [
+          Move(Goal(BindingSiteOfIndicatedVar)),
+          Select(Term(Current)),
+          /* Copy is grayed without a selection, so the arrows stop before it */
+          Select(Term(Current)),
+        ];
+        List.iteri(
+          ~f=
+            (downs, action) =>
+              check(
+                string,
+                "entry under the arrows",
+                Action.show(action),
+                Action.show(enter_after(opened, downs)),
+              ),
+          expected,
+        );
+        let done_ = after(opened, [Perform(enter_after(opened, 0))]);
+        check_jumped(done_.editors.prelude);
+        check(
+          bool,
+          "menu closed",
+          false,
+          Util.Menu.is_open(done_.cells.prelude.editor.context_menu),
+        );
+        let escaped = after(opened, [ContextMenu(Util.Menu.Close)]);
+        check(
+          bool,
+          "menu closed by Close",
+          false,
+          Util.Menu.is_open(escaped.cells.prelude.editor.context_menu),
+        );
+      },
+    [key(~ctrl=true, "."), key(~shift=true, "F10")],
+  );
+
 let tests = (
   "ReadOnlyCells",
   [
+    test_case("menu of a student's code exercise prelude", `Quick, () =>
+      check_rows(
+        "rows",
+        read_only_rows,
+        rows(~mode=student_prelude_mode, prelude_cell),
+      )
+    ),
+    test_case("menu of an instructor's code exercise prelude", `Quick, () =>
+      check_whole_menu(
+        rows(
+          ~mode=
+            CodeExerciseMode.Update.cell_mode(~instructor_mode=true, Prelude),
+          prelude_cell,
+        ),
+      )
+    ),
+    test_case("menu of a student's derivation goal", `Quick, () =>
+      check_rows("rows", read_only_rows, goal_rows(~instructor_mode=false))
+    ),
+    test_case("menu of an instructor's derivation goal", `Quick, () =>
+      check_whole_menu(goal_rows(~instructor_mode=true))
+    ),
+    test_case(
+      "no entry of a read-only cell's menu changes its text",
+      `Quick,
+      test_entries_leave_text,
+    ),
+    test_case(
+      "the keyboard opens and drives a read-only cell's menu",
+      `Quick,
+      test_keyboard_opens_menu,
+    ),
     test_case(
       "go-to-definition in a student's code exercise prelude", `Quick, () =>
       check_jumped(
