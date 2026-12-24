@@ -1824,9 +1824,17 @@ let sig_view =
     div_err([text("Signature error")])
   };
 
-let mpat_view = (~globals, ~ctx, cls: Cls.t, marks: list(Mark.t)) =>
+let mpat_view =
+    (~globals, ~ctx, cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
-  | None => div_ok([text(Cls.show(cls))])
+  | None =>
+    switch (user_term.term) {
+    | Var(name) => div_ok([code(name), text("names a module")])
+    | EmptyHole => div_ok([text("Fillable by any module name")])
+    | Invalid(_)
+    | MultiHole(_)
+    | Asc(_) => div_ok([text(Cls.show(cls))])
+    }
   | Some(ModuleExtraMembers(names)) =>
     div_err(
       parts_view(
@@ -1896,8 +1904,8 @@ let view_of_info = (~globals, ci): list(Node.t) => {
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
   | InfoSig({ cls, marks, member, ctx, _ }) =>
     wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
-  | InfoMPat({ cls, marks, ctx, _ }) =>
-    wrapper(mpat_view(~globals, ~ctx, cls, marks))
+  | InfoMPat({ cls, user_term, marks, ctx, _ }) =>
+    wrapper(mpat_view(~globals, ~ctx, cls, user_term, marks))
   | InfoLabel(info) => wrapper(label_info_view(~globals, info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

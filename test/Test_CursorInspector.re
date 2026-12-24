@@ -124,8 +124,8 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
           Web.CursorInspector.pat_view(~globals, cls, message, ip)
-        | InfoMPat({ cls, marks, ctx, _ }) =>
-          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, marks)
+        | InfoMPat({ cls, user_term, marks, ctx, _ }) =>
+          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, user_term, marks)
         | InfoDrv(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
@@ -570,11 +570,13 @@ let tests = (
         let shows = (program, ~is_at: Info.t => bool, expected) => {
           let shown = ref("");
           ignore(inspect(~text_out=shown, find(infos(program), ~f=is_at)));
+          /* How far the tokens of a type stand apart is not the matter here. */
+          let close = String.filter(~f=c => !Char.is_whitespace(c));
           check(
             bool,
             program ++ ": " ++ shown^,
             true,
-            String.is_substring(shown^, ~substring=expected),
+            String.is_substring(close(shown^), ~substring=close(expected)),
           );
         };
         shows(
@@ -619,6 +621,24 @@ let tests = (
               | _ => false,
             ),
           "each as let name : Type",
+        );
+        /* Its type is called as in the signature, not `T'`. */
+        let at_member = (name, info: Info.t) =>
+          switch (info) {
+          | InfoSig({ member: Some(Val(x, _)), _ }) =>
+            String.equal(x, name)
+          | _ => false
+          };
+        let in_sig = "let m : { type T = Int; let x : (T, T); module I : { let y : T } } = ? in m";
+        shows(in_sig, ~is_at=at_member("x"), "(T, T)");
+        shows(in_sig, ~is_at=at_member("I"), "{ let y:T }");
+        shows(
+          in_sig,
+          ~is_at=
+            fun
+            | InfoMPat({ user_term: { term: Var("I"), _ }, _ }) => true
+            | _ => false,
+          "names a module",
         );
         let at_type = (name, info: Info.t) =>
           switch (info) {

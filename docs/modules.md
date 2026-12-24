@@ -386,8 +386,9 @@ bound pattern's type for `let`/`module` items, the declared type for `type`
 items), the item's marks and co-contexts. Items are ancestors of their
 patterns and definitions. `Mod.pat` and `Mod.def` give an item's written
 parts for code that walks them (composition, probe targets). Sig items are
-`InfoSig`, carrying the member the item declares, closed; the inspector shows
-either sort of item as its member, `x : Int` or `T = Int`.
+`InfoSig`, carrying the member the item declares, its type naming the members
+before it as the item's own context does; the inspector shows either sort of
+item as its member, `x : Int` or `T = Int`.
 
 Statics classes the parts of a path by what they name, not by their
 syntax: a root that names no type (`M` in `M.T`, also an unbound name or a

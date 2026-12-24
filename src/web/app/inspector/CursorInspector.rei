@@ -73,6 +73,7 @@ let mpat_view:
     ~globals: Globals.t,
     ~ctx: Language.Ctx.t,
     Language.Cls.t,
+    Language.MPat.t,
     list(Language.Mark.t)
   ) =>
   Virtual_dom.Vdom.Node.t;
