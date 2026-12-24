@@ -172,6 +172,16 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
+  /* Whether a new slide called `name` would write over nothing of the slides
+     `names`. Distinct names are not enough: "_meta" is the roster's key, and
+     "A:agent" that of A's conversation. */
+  let keys_are_free =
+      (prefix: string, ~names: list(string), name: string): bool => {
+    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
+    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
+    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+  };
+
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;
@@ -589,11 +599,12 @@ let add_shared =
     | Drv(_) => false
     };
   };
-  /* These would be stored under the key of the slide list, or of another
-     slide's conversation. */
-  let reserved = candidate =>
-    String.equal(candidate, "_meta")
-    || String.is_suffix(candidate, ~suffix=":agent");
+  /* A name ending in ":agent" is never new: a slide added later, called what
+     comes before it, would keep its conversation under this one's key. */
+  let names = Model.scratchpad_names(model);
+  let free = candidate =>
+    !String.is_suffix(candidate, ~suffix=":agent")
+    && Persist.keys_are_free("scratch", ~names, candidate);
   let rec place = (n: int): Model.t => {
     let candidate =
       switch (n) {
@@ -606,8 +617,7 @@ let add_shared =
         String.equal(sp.name, candidate)
       )
     ) {
-    | _ when reserved(candidate) => place(n + 1)
-    | None => {
+    | None when free(candidate) => {
         current: List.length(model.scratchpads),
         scratchpads:
           model.scratchpads
@@ -622,6 +632,7 @@ let add_shared =
           current,
         },
       )
+    | None
     | Some(_) => place(n + 1)
     };
   };

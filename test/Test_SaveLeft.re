@@ -459,6 +459,65 @@ let share_link_keeps_the_scratchpad =
       conversation ++ " (shared)",
       List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
+    let loaded =
+      Editors.Store.load_scratch(~settings)
+      |> ScratchMode.add_shared(~settings, ~name="_meta", ~text="5");
+    check(
+      string,
+      "not the key of the slide list",
+      "_meta (shared)",
+      List.nth_exn(loaded.scratchpads, loaded.current).name,
+    );
+  });
+
+/* A share link's scratchpad would keep its conversation under the key of a
+   scratchpad called "<name>:agent", so it takes another name. */
+let share_link_keeps_the_text_at_its_conversation_key =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let name = "A";
+    let other = name ++ ":agent";
+    let scratch = Editors.Store.load_scratch(~settings);
+    let _: ScratchMode.Model.t =
+      ScratchMode.add_shared(~settings, ~name="B", ~text="1 + 2", scratch)
+      |> (
+        m => {
+          /* as renamed by hand */
+          let renamed: ScratchMode.Model.t = {
+            ...m,
+            scratchpads:
+              List.map(m.scratchpads, ~f=sp =>
+                String.equal(sp.name, "B")
+                  ? {
+                    ...sp,
+                    name: other,
+                  }
+                  : sp
+              ),
+          };
+          ScratchMode.Persist.save_current(
+            ~autosave=false,
+            "scratch",
+            renamed,
+          );
+          renamed;
+        }
+      );
+    let stored = () =>
+      HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", other));
+    let before = stored();
+    check(bool, "stored", true, Option.is_some(before));
+    let loaded =
+      Editors.Store.load_scratch(~settings)
+      |> ScratchMode.add_shared(~settings, ~name, ~text="3 + 4");
+    ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
+    check(option(string), "the text is kept", before, stored());
+    check(
+      string,
+      "another name",
+      name ++ " (shared)",
+      List.nth_exn(loaded.scratchpads, loaded.current).name,
+    );
   });
 
 let mode_menu_value = (m: History.Model.t): option(string) => {
@@ -596,6 +655,10 @@ let tests = (
     quick(
       "a share link keeps the scratchpad",
       share_link_keeps_the_scratchpad,
+    ),
+    quick(
+      "a share link keeps the text at its conversation's key",
+      share_link_keeps_the_text_at_its_conversation_key,
     ),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],
