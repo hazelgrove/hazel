@@ -38,7 +38,9 @@ let rec peel = (e: Exp.t): Exp.t =>
 let answer = (r: Exp.t): string =>
   switch (peel(r).term) {
   | Atom(Float(x)) => Printf.sprintf("%g", x)
-  | _ when String.is_substring(Exp.show(r), ~substring=BuiltinsAct.run_js_name) => "stopped"
+  | _
+      when
+        String.is_substring(Exp.show(r), ~substring=BuiltinsAct.run_js_name) => "stopped"
   | _ => Exp.show(r)
   };
 
@@ -182,7 +184,13 @@ let test_stepper_status = () => {
   let (h, a) = floats([0.]);
   let m = apply("fun a -> set(cell(a, 0), 5.)", a);
   let run =
-    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)), m));
+    Exp.fresh(
+      Ap(
+        Operators.Forward,
+        Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)),
+        m,
+      ),
+    );
   let _ =
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -199,7 +207,13 @@ let test_stepper_refresh = () => {
   let (h, a) = floats([0.]);
   let m = apply("fun a -> set(cell(a, 0), 5.)", a);
   let run =
-    Exp.fresh(Ap(Operators.Forward, Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)), m));
+    Exp.fresh(
+      Ap(
+        Operators.Forward,
+        Exp.fresh(BuiltinFun(BuiltinsAct.run_js_name)),
+        m,
+      ),
+    );
   let step =
     switch (
       EvaluatorStep.get_status(

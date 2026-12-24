@@ -140,9 +140,7 @@ let parameterized_arity = (name: string): option(int) =>
 let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
   switch (ty.term) {
   | Rec(tp, { term: Sum(variants), _ }) =>
-    switch (
-      Option.bind(TPat.tyvar_of_utpat(tp), ~f=TyVar.as_written)
-    ) {
+    switch (Option.bind(TPat.tyvar_of_utpat(tp), ~f=TyVar.as_written)) {
     | Some("$UpdateCmd") =>
       List.find_map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
         switch (v) {
@@ -3355,11 +3353,13 @@ let rec meet =
      may be the first part of a JS bind. Their meet is the UpdateCmd type,
      the one with the commands' structure. Only UpdateCmd: a view is no
      mutation context (ViewCmd stays an open question). */
-  | (Named("JS", [t]), Rec(_)) when Option.is_some(update_cmd_payload(ty2)) =>
+  | (Named("JS", [t]), Rec(_))
+      when Option.is_some(update_cmd_payload(ty2)) =>
     let* u = update_cmd_payload(ty2);
     let+ _ = meet'(t, u);
     ty2;
-  | (Rec(_), Named("JS", [t])) when Option.is_some(update_cmd_payload(ty1)) =>
+  | (Rec(_), Named("JS", [t]))
+      when Option.is_some(update_cmd_payload(ty1)) =>
     let* u = update_cmd_payload(ty1);
     let+ _ = meet'(u, t);
     ty1;

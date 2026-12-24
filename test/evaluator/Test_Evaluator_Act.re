@@ -295,31 +295,33 @@ let errors_in = (program: string): int => {
       Builtins.ctx_init(Some(Int)),
       Test_Evaluator_Prelude.parse_exp(program),
     );
-  Id.Map.fold(map, ~init=0, ~f=(~key as _, ~data as (info: Info.t), n) =>
+  Id.Map.fold(map, ~init=0, ~f=(~key as _, ~data as info: Info.t, n) =>
     List.is_empty(Info.marks_of(info)) ? n : n + 1
   );
 };
 let js_runs_only_in_a_livelit = [
-  test_case("run_act is not a builtin a program can call", `Quick, () => {
-    check(
-      bool,
-      "run_act is unbound",
-      true,
-      Option.is_none(
-        Ctx.lookup_var(Builtins.ctx_init(Some(Int)), "run_act"),
-      ),
-    );
-    check(
-      bool,
-      "a program calling run_act has an error",
-      true,
-      errors_in("run_act(pure(1))") > 0,
-    );
-  }),
   test_case(
-    "the runner's builtin is not a name a program can write",
+    "run_act is not a builtin a program can call",
     `Quick,
-    () =>
+    () => {
+      check(
+        bool,
+        "run_act is unbound",
+        true,
+        Option.is_none(
+          Ctx.lookup_var(Builtins.ctx_init(Some(Int)), "run_act"),
+        ),
+      );
+      check(
+        bool,
+        "a program calling run_act has an error",
+        true,
+        errors_in("run_act(pure(1))") > 0,
+      );
+    },
+  ),
+  test_case(
+    "the runner's builtin is not a name a program can write", `Quick, () =>
     check(
       bool,
       "%run_js does not lex as a name",
