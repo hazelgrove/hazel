@@ -134,11 +134,6 @@ let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   ...codes(names),
 ];
 
-let module_extra_members_parts = (names: list(Var.t)): list(part) => [
-  Text("Module has members its signature does not declare: "),
-  ...codes(names),
-];
-
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 let label_not_found_parts =
     (name: LabeledTuple.label, labels: list(LabeledTuple.label)): list(part) =>
@@ -239,12 +234,15 @@ let expectation_message =
     );
   };
 
+/* What helps where a module has more members than are expected. */
+let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
+  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
+let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
   | BadLabel(_) => "Invalid label"
-  | ModuleExtraMembers(names) =>
-    string_of_parts(module_extra_members_parts(names))
   | InvalidLabel(name, []) =>
     prn(
       "Unexpected label %s; no labels were expected",
@@ -271,6 +269,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
+    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     prn(
@@ -413,8 +412,6 @@ let exp_mark_to_string =
     string_of_parts(label_not_found_parts(name, labels))
   | ModuleMissingMembers(names) =>
     string_of_parts(module_missing_members_parts(names))
-  | ModuleExtraMembers(names) =>
-    string_of_parts(module_extra_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
     member_not_found_string("member", not_found)
   | ModuleMemberIsType(name) =>
@@ -563,7 +560,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
@@ -591,7 +587,6 @@ let sig_mark_string: Mark.t => string =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -638,8 +633,6 @@ let tpat_mark_string: Mark.t => string =
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
-  | ModuleExtraMembers(names) =>
-    string_of_parts(module_extra_members_parts(names))
   | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
   | TPatParamNotAtAliasHead(name) =>
     prn(
