@@ -359,8 +359,8 @@ each machine was; they count as unchanged. A module that came from dune's cache
 counts with the time of the run that compiled it.
 
 **Two limits block a merge** (the step **Test time limits** of `Fast checks`): one
-quick test over `TEST_LIMIT_S` seconds, at the speed of the faster of GitHub's
-machines, or one module over `MODULE_LIMIT_S` seconds to compile. The message
+quick test over `TEST_LIMIT_S` seconds, or one module over `MODULE_LIMIT_S` seconds
+to compile, both at the speed of the faster of GitHub's machines. The message
 names it. For a test, mark it `` `Slow `` (the nightly run has it) or lower its
 count; for a module, split a large list of tests into several values. If it has
 to stay as it is, add it to `KNOWN_TESTS` or `KNOWN_MODULES` in

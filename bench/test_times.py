@@ -39,9 +39,10 @@ KNOWN_TESTS = {
 }
 KNOWN_MODULES = {}
 KNOWN_SLACK = 1.5
-# A test's seconds are those of the faster of GitHub's machines, which runs this
-# many instructions in one. Elsewhere a test may take UNCOUNTED_SLACK times as
-# long, as the machine may be what is slow.
+# The seconds held to the limits are those of the faster of GitHub's machines,
+# which runs this many instructions of the tests in one. Where they cannot be
+# counted, UNCOUNTED_SLACK times as long is allowed, as the machine may be what is
+# slow.
 REFERENCE_RATE = 8e9
 UNCOUNTED_SLACK = 2
 # An entry is stale once what it names is gone or below this share of the limit.
@@ -232,17 +233,17 @@ def limits(args):
     own_rate = rate(data["run"])
     factor = own_rate / REFERENCE_RATE if own_rate else 1
     failed = False
-    for what, times, limit, known, slack, todo in (
-            ("test", {n: s * factor for n, s in data["run"]["tests"].items()}, TEST_LIMIT_S, KNOWN_TESTS,
-             1 if own_rate else UNCOUNTED_SLACK,
+    slack = 1 if own_rate else UNCOUNTED_SLACK
+    for what, times, limit, known, todo in (
+            ("test", data["run"]["tests"], TEST_LIMIT_S, KNOWN_TESTS,
              "Mark it `Slow (the nightly run has it) or lower its count."),
-            ("module", module_times(data["build"]["steps"]), MODULE_LIMIT_S, KNOWN_MODULES, 1,
+            ("module", module_times(data["build"]["steps"]), MODULE_LIMIT_S, KNOWN_MODULES,
              "Split a large list of tests into several values.")):
-        slow, stale = over(times, limit, known, slack)
+        slow, stale = over({n: s * factor for n, s in times.items()}, limit, known, slack)
         for name, (seconds, allowed) in slow.items():
             failed = True
             doing = "running" if what == "test" else "compiling"
-            speed = " at the speed of GitHub's faster machines" if what == "test" and own_rate else ""
+            speed = " at the speed of GitHub's faster machines" if own_rate else ""
             keep = (f"raise the seconds of its entry in KNOWN_{what.upper()}S in bench/test_times.py" if name in known
                     else f"add it to KNOWN_{what.upper()}S in bench/test_times.py with the reason")
             print(f"::error title=One {what} is too slow::{name}: {doing} it takes "

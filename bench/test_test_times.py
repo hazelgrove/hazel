@@ -116,6 +116,8 @@ class Limits(unittest.TestCase):
                                           "t/N.cmo": ["d", None]})
         self.assertEqual(code, 1)
         self.assertRegex(text, "^::error .*M: compiling it takes 31.0 s.*Split")
+        # no module is over it for being compiled on a slow machine
+        self.assertEqual(self.run_limits({}, {"t/M.cmo": ["d", 50]}, rate=tt.REFERENCE_RATE / 2)[0], 0)
 
     def test_exceptions(self):
         known = {"S › a": (12, "why")}
