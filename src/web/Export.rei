@@ -31,9 +31,9 @@ let export_all:
 let import_all:
   (
     ~import_log: string => unit,
-    string,
+    Keyless.File.t,
     ~exercise_specs: list(ExercisesMode.Model.exercise_spec),
     ~tutorial_lessons: list(TutorialText.lesson)
   ) =>
   unit;
-let import_just_log: string => string;
+let import_just_log: Keyless.File.t => string;

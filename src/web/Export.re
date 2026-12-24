@@ -81,8 +81,13 @@ let parse_all = (data: string): all =>
   };
 
 let import_all =
-    (~import_log: string => unit, data, ~exercise_specs, ~tutorial_lessons) => {
-  let all = parse_all(data);
+    (
+      ~import_log: string => unit,
+      file: Keyless.File.t,
+      ~exercise_specs,
+      ~tutorial_lessons,
+    ) => {
+  let all = parse_all(Keyless.File.to_string(file));
   Settings.Store.import(all.settings);
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
@@ -109,4 +114,5 @@ let import_all =
   import_log(all.log);
 };
 
-let import_just_log = (data: string) => parse_all(data).log;
+let import_just_log = (file: Keyless.File.t) =>
+  parse_all(Keyless.File.to_string(file)).log;

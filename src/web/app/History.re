@@ -37,10 +37,25 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo and redo replace the page without Editors.Update.update. */
+  /* Undo and redo replace the page without Editors.Update.update. Agent
+     settings are not undoable (see Page's SetAgentGlobals), so the live ones
+     are kept. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     Editors.Store.save_left(~from=from.editors, state.editors);
-    Page.Model.keep_environment(~from, state);
+    let state = Page.Model.keep_environment(~from, state);
+    let (f, g) = (from.globals.settings, state.globals.settings);
+    phys_equal(f.agent_globals, g.agent_globals)
+      ? state
+      : {
+        ...state,
+        globals: {
+          ...state.globals,
+          settings: {
+            ...g,
+            agent_globals: f.agent_globals,
+          },
+        },
+      };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]

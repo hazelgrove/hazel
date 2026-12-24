@@ -47,7 +47,7 @@ let compaction_summary_method_label = "Model-generated summary";
 
 let send_compaction_request =
     (
-      ~api_key: string,
+      ~api_key: ApiKey.t,
       ~llm_id: string,
       ~messages: list(OpenRouter.Message.Model.t),
       ~schedule_action: Action.t => unit,
