@@ -47,6 +47,17 @@ let program_names = (msg: Exp.t): list(string) =>
     Option.is_none(Environment.lookup(Builtins.env_init, x))
   );
 
+/* Why a msg, or the handler that makes one, made nothing: the names only
+   the program defines, if it uses any, as that is what to change; else
+   err. */
+let failure = (code: Exp.t, err: string): string =>
+  switch (program_names(code)) {
+  | [] => err
+  | names =>
+    "handlers can use only builtins and their own parameters for now, not "
+    ++ String.concat(~sep=", ", names)
+  };
+
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
@@ -61,15 +72,7 @@ let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
-  | Error(err) =>
-    switch (program_names(msg)) {
-    | [] => Error(err)
-    | names =>
-      Error(
-        "handlers can use only builtins and their own parameters for now, not "
-        ++ String.concat(~sep=", ", names),
-      )
-    }
+  | Error(err) => Error(failure(msg, err))
   };
 
 /* Why syntax init took can still not be drawn: it has an HTML
@@ -157,6 +160,7 @@ module M: Projector = {
     switch (html_of(info)) {
     | None => View.mk(Node.none)
     | Some(html) =>
+      let refuse = why => local(Refused("The msg wrote nothing: " ++ why));
       let inject = msg =>
         switch (commit(msg, html)) {
         | Ok(new_html) =>
@@ -171,9 +175,15 @@ module M: Projector = {
           | Some(_) => Effect.Many([local(Written), write])
           | None => write
           };
-        | Error(why) => local(Refused("The msg wrote nothing: " ++ why))
+        | Error(why) => refuse(why)
         };
-      switch (HazelDOM.read({ HazelDOM.inject: inject }, html)) {
+      /* A payload handler is applied before its msg is: one that fails
+         there says why in the box too. */
+      let dom = {
+        HazelDOM.inject: inject,
+        no_msg: (handler, err) => refuse(failure(handler, err)),
+      };
+      switch (HazelDOM.read(dom, html)) {
       | Some(drawn) =>
         View.mk(
           ~error=Option.is_some(model),

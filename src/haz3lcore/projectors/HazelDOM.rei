@@ -3,8 +3,12 @@ open Language;
 
 /* Renders a value of type HTML (BuiltinsADT.HTML) to the page. */
 
-/* Where a fired handler's msg goes. */
-type t = {inject: DHExp.t => Ui_effect.t(unit)};
+/* Where a fired handler's msg goes, and what a payload handler that
+   makes no msg (msg_of's error) does, given the handler and why. */
+type t = {
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+};
 
 /* The msg a payload event makes: the handler applied to the payload,
    evaluated; an error if evaluation raises, runs past a step limit, or

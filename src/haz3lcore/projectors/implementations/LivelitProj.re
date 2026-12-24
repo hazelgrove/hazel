@@ -230,7 +230,14 @@ module M: Projector = {
             | LivelitCtx.Vdom(node) => node
             /* An HTML value's handlers make actions. */
             | LivelitCtx.Html(html) =>
-              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+              HazelDOM.render(
+                {
+                  HazelDOM.inject: action_callback,
+                  /* on_payload has logged why. */
+                  no_msg: (_, _) => Effect.Ignore,
+                },
+                html,
+              )
             };
           Node.div(
             ~attrs=[
