@@ -170,6 +170,7 @@ let suites =
       Test_CodeColors.tests,
       Test_ExplainThis.tests,
       Test_RefractorShift.tests,
+      Test_ReadOnlyCells.tests,
     ],
   );
 

@@ -193,6 +193,7 @@ let view =
       selected: false,
       error: false,
       warning: false,
+      read_only: false,
     },
     core_settings: CoreSettings.on,
   });
@@ -2336,6 +2337,7 @@ let tests = (
                   selected: false,
                   error: false,
                   warning: false,
+                  read_only: false,
                 },
                 statics_map: Statics.Map.empty,
                 dynamics_map: Dynamics.Map.empty,

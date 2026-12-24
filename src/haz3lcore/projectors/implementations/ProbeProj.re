@@ -256,6 +256,9 @@ type probe_ctx = {
   /* the explicitly chosen renderer's model, for in-value rendering */
   /* the parent editor is the selected one (ProjectorBase.View.status) */
   editor_active: bool,
+  /* the parent editor takes nothing from the probe, which then only shows
+     its samples and copies them (ProjectorBase.View.status) */
+  read_only: bool,
   /* the parent editor's caret is on this probe's term */
   indicated: bool,
   p_info: info,
@@ -935,53 +938,60 @@ let value_view =
     | Block(_) => []
     };
 
+  /* What the sample takes from the pointer; a read-only editor's takes
+     nothing, and leaves a right click to the editor's own menu. */
+  let handlers = () => [
+    Attr.on_double_click_js_of_ocaml(_ =>
+      ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
+    ),
+    /* Suppress the native menu (Ctrl is the escape hatch to it). */
+    Attr.on_contextmenu_js_of_ocaml(evt =>
+      Key.ctrl_held(evt)
+        ? Effect.Ignore
+        : Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
+    ),
+    Attr.on_pointerdown_js_of_ocaml(evt => {
+      let button: int = Js.Unsafe.coerce(evt)##.button;
+      let alt = Js.to_bool(Js.Unsafe.coerce(evt)##.altKey);
+      let ctrl = Key.ctrl_held(evt);
+      button == 2 && ctrl
+        /* Ctrl + right-click defers to the native menu. */
+        ? Effect.Ignore
+        : button == 2 || alt
+            /* Right-click/alt-click opens the sample dropdown; stop the
+               event before the editor's own pointerdown menu. Also fires
+               the Focus + sample-capture a normal click would. */
+            ? Effect.Many([
+                ctx.parent(FocusById(ctx.id)),
+                val_pointerdown(evt),
+                alt_toggle(),
+                Effect.Stop_propagation,
+                Effect.Prevent_default,
+              ])
+            : Key.meta_held(evt)
+                /* Stop propagation: Pin can reorder the refractor list,
+                   invalidating the wrapper's render-time Focus idx. */
+                ? Effect.Many([
+                    Effect.Stop_propagation,
+                    pin_sample(ctx, sample),
+                  ])
+                : val_pointerdown(evt);
+    }),
+    Attr.on_pointerup_js_of_ocaml(val_pointerup),
+    Attr.on_mousemove_js_of_ocaml(val_mousemove),
+  ];
+
   div(
-    ~attrs=[
-      Attr.classes(
-        ["value", ...length_class]
-        @ cursor_clss(~settings=ctx.settings, ctx.dynamics.shown, sample)
-        @ (Option.is_some(sample.frame) ? ["ap"] : [])
-        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
-      ),
-      Attr.on_double_click_js_of_ocaml(_ =>
-        ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)
-      ),
-      /* Suppress the native menu (Ctrl is the escape hatch to it). */
-      Attr.on_contextmenu_js_of_ocaml(evt =>
-        Key.ctrl_held(evt)
-          ? Effect.Ignore
-          : Effect.Many([Effect.Stop_propagation, Effect.Prevent_default])
-      ),
-      Attr.on_pointerdown_js_of_ocaml(evt => {
-        let button: int = Js.Unsafe.coerce(evt)##.button;
-        let alt = Js.to_bool(Js.Unsafe.coerce(evt)##.altKey);
-        let ctrl = Key.ctrl_held(evt);
-        button == 2 && ctrl
-          /* Ctrl + right-click defers to the native menu. */
-          ? Effect.Ignore
-          : button == 2 || alt
-              /* Right-click/alt-click opens the sample dropdown; stop the
-                 event before the editor's own pointerdown menu. Also fires
-                 the Focus + sample-capture a normal click would. */
-              ? Effect.Many([
-                  ctx.parent(FocusById(ctx.id)),
-                  val_pointerdown(evt),
-                  alt_toggle(),
-                  Effect.Stop_propagation,
-                  Effect.Prevent_default,
-                ])
-              : Key.meta_held(evt)
-                  /* Stop propagation: Pin can reorder the refractor list,
-                     invalidating the wrapper's render-time Focus idx. */
-                  ? Effect.Many([
-                      Effect.Stop_propagation,
-                      pin_sample(ctx, sample),
-                    ])
-                  : val_pointerdown(evt);
-      }),
-      Attr.on_pointerup_js_of_ocaml(val_pointerup),
-      Attr.on_mousemove_js_of_ocaml(val_mousemove),
-    ],
+    ~attrs=
+      [
+        Attr.classes(
+          ["value", ...length_class]
+          @ cursor_clss(~settings=ctx.settings, ctx.dynamics.shown, sample)
+          @ (Option.is_some(sample.frame) ? ["ap"] : [])
+          @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
+        ),
+      ]
+      @ (ctx.read_only ? [] : handlers()),
     {
       /* rich content renders INSIDE the sample chip, inert
          (pointer-events: none), so the chip keeps every sample
@@ -1541,6 +1551,7 @@ let sample_view =
   let render_dropdown =
     show_env
     || Settings.sticky^
+    && !ctx.read_only
     && {
       let hide_env = hide_env(ctx.statics);
       let has_rich =
@@ -1624,7 +1635,9 @@ let empty_status_view =
     div(
       ~attrs=[
         Attr.classes(["empty-status", "hidden-by-pin"]),
-        Attr.title("Samples hidden by pin — click to unpin"),
+        Attr.title(
+          "Samples hidden by pin" ++ (ctx.read_only ? "" : " — click to unpin"),
+        ),
         Attr.on_pointerdown_js_of_ocaml(_ => ctx.parent(SampleFocus(Reset))),
       ],
       [text("⍟")] //📌◌🔒
@@ -1633,7 +1646,10 @@ let empty_status_view =
     div(
       ~attrs=[
         Attr.classes(["empty-status", "not-aligned"]),
-        Attr.title("Samples not aligned with focus — click to align"),
+        Attr.title(
+          "Samples not aligned with focus"
+          ++ (ctx.read_only ? "" : " — click to align"),
+        ),
         Attr.on_pointerdown_js_of_ocaml(align(ctx)),
         Attr.on_double_click_js_of_ocaml(_ =>
           ctx.auto_rich_ready
@@ -1791,6 +1807,16 @@ let reset = (model: probe_model): probe_model => {
   };
 };
 
+/* The keys of a probe in a read-only editor: copying its sample, leaving it,
+   and those that it leaves to the page. */
+let only_reads = (key: Key.t): bool =>
+  switch (key.key) {
+  | D("c" | "C" | "k" | "K" | "p" | "P" | "z" | "Z") =>
+    key.meta == Down || key.ctrl == Down
+  | D("Escape") => key.shift == Up
+  | _ => false
+  };
+
 let key_handler =
     (
       ctx: probe_ctx,
@@ -1809,6 +1835,7 @@ let key_handler =
     FocusEffect.schedule_editor();
   };
   switch (key.key) {
+  | _ when ctx.read_only && !only_reads(key) => Stop_propagation
   | D("E" | "e") when key.meta == Down || key.ctrl == Down =>
     /* the focused sample goes with the probe */
     blur_to_editor();
@@ -1817,7 +1844,7 @@ let key_handler =
     blur_to_editor();
     let model = sexp_of_probe_model(reset(ctx.model));
     parent(ResetModel(Sexplib.Sexp.to_string(model)));
-  | D("Escape") when drawer_mode_active =>
+  | D("Escape") when drawer_mode_active && !ctx.read_only =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("Escape") =>
     blur_to_editor();
@@ -2020,6 +2047,7 @@ let prepare_offside =
       ~sort: Sort.t,
       ~model: probe_model,
       ~editor_active: bool,
+      ~read_only: bool,
       ~indicated: bool,
     )
     : option(offside_data) =>
@@ -2054,6 +2082,7 @@ let prepare_offside =
       active_renderer_id,
       auto_rich_ready,
       editor_active,
+      read_only,
       indicated,
       p_info: info,
       model,
@@ -2094,7 +2123,8 @@ let nav_bar_wrapper_view = (data: offside_data, ~settings: settings): Node.t => 
         settings.window |> Sample.Window.show_mode,
       ]),
     ],
-    [nav_bar_view(data.ctx, ~show_arrows=has_overflow)],
+    data.ctx.read_only
+      ? [] : [nav_bar_view(data.ctx, ~show_arrows=has_overflow)],
   );
 };
 
@@ -2195,7 +2225,7 @@ let live_offside_view =
           ];
       let has_overflow = num_shown > 0 && num_shown < num_total;
       let nav_bar_part =
-        include_nav_bar
+        include_nav_bar && !ctx.read_only
           ? [nav_bar_view(ctx, ~show_arrows=has_overflow)] : [];
       let overflow_indicator = has_overflow ? [ellipsis_view(local)] : [];
       nav_bar_part @ samples_part @ overflow_indicator;
@@ -2752,6 +2782,11 @@ module M: Projector = {
       ) => {
     let settings = Settings.s^;
     let sort = status.sort;
+    let read_only = status.read_only;
+    /* A read-only editor's probes open no menus, and their folds don't
+       open: they are drawn as in a cell that isn't active. */
+    let editor_active = status.editor_active && !read_only;
+    let indicated = status.indication != None && !read_only;
     /* Inline mode: offside = .live-offside (nav-bar + samples), below = none.
      * Drawer mode: offside = nav-bar wrapper, below = .live-offside (samples).
      * The focusable .live-offside always goes wherever the samples live. */
@@ -2763,8 +2798,9 @@ module M: Projector = {
         ~settings,
         ~sort,
         ~model,
-        ~editor_active=status.editor_active,
-        ~indicated=status.indication != None,
+        ~editor_active,
+        ~read_only,
+        ~indicated,
       );
     let drawer = model.drawer_mode;
     let offside_main =
@@ -2795,7 +2831,7 @@ module M: Projector = {
      * the drawer itself; inline mode embeds small rich views in the chip. */
     let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
-        ~editor_active=status.editor_active,
+        ~editor_active,
         ~exp?,
         ~scope?,
         ~max_rows?,
@@ -2851,7 +2887,7 @@ module M: Projector = {
             ]
             /* a chip has its own handlers, which focus its sample too */
             @ (
-              live || Option.is_none(view)
+              live || read_only || Option.is_none(view)
                 ? []
                 : [
                   Attr.title("Focus this sample"),
@@ -2903,7 +2939,7 @@ module M: Projector = {
                ~overflowing=drawer_overflow,
                /* auto-rich (no explicit renderer) has nothing to close:
                   dismissal would just re-trigger */
-               ~closable=Option.is_some(model.active_renderer),
+               ~closable=!read_only && Option.is_some(model.active_renderer),
              ),
          );
     View.{
@@ -2929,11 +2965,17 @@ module M: Projector = {
                   view_seg,
                   ~settings,
                 ),
-                DrawerEdge.view(
-                  ~focus=() => parent(FocusById(info.id)),
-                  local,
-                ),
-              ],
+              ]
+              @ (
+                read_only
+                  ? []
+                  : [
+                    DrawerEdge.view(
+                      ~focus=() => parent(FocusById(info.id)),
+                      local,
+                    ),
+                  ]
+              ),
             ),
           )
         | _ => None
