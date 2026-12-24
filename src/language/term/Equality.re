@@ -205,15 +205,44 @@ let equality_keeping =
     switch (answers) {
     | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
     | Some(answers) =>
-      let id = IdTagged.rep_id(e1);
-      switch (Hashtbl.find(answers, id)) {
-      | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
-      | Some(_)
-      | None =>
-        let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
-        Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
-        answer;
+      /* Down two chains of `let`s in a loop. Where the patterns and the
+         definitions are equal, two `let`s have the answer of their bodies, so
+         those `around` wait for it. */
+      let rec go = (alphas_exp, e1: Exp.t, e2: Exp.t, around): bool => {
+        let answer_all = (pairs, answer) => {
+          List.iter(pairs, ~f=((e1, e2)) =>
+            Hashtbl.set(
+              answers,
+              ~key=IdTagged.rep_id(e1),
+              ~data=(e1, e2, answer),
+            )
+          );
+          answer;
+        };
+        switch (Hashtbl.find(answers, IdTagged.rep_id(e1))) {
+        | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) =>
+          answer_all(around, answer)
+        | Some(_)
+        | None =>
+          let pairs = [(e1, e2), ...around];
+          switch (e1.term, e2.term) {
+          | (Let(p1, def1, body1), Let(p2, def2, body2)) =>
+            switch (pat(alphas_exp, alphas_typ, p1, p2)) {
+            | Some(alphas_exp') when exp(alphas_exp, alphas_typ, def1, def2) =>
+              go(
+                Alphas.combine(alphas_exp', alphas_exp),
+                body1,
+                body2,
+                pairs,
+              )
+            | Some(_)
+            | None => answer_all(pairs, false)
+            }
+          | _ => answer_all(pairs, exp_forms(alphas_exp, alphas_typ, e1, e2))
+          };
+        };
       };
+      go(alphas_exp, e1, e2, []);
     }
   and exp_forms =
       (
@@ -1138,9 +1167,16 @@ type visit = {
 
 };
 
-/* Visits every IdTagged node of any term sort, in order. ~f_exp, if given, is
-   for the expressions. */
-let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
+/* Visits every IdTagged node of any term sort, in order. `enter` and `leave`
+   are for the expressions, before and after what is in them. */
+let visit_annotated =
+    (
+      ~enter: Exp.t => 'entered,
+      ~leave: (Exp.t, 'entered) => unit,
+      { visit }: visit,
+      any: Any.t,
+    )
+    : unit => {
   let f_any = (continue, a: Any.t) =>
     switch (a) {
     | Drv(d) =>
@@ -1164,9 +1200,23 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
     | Label(_)
     | Any () => continue(a)
     };
-  let _ =
+  let rec f_exp = (continue, e) => {
+    TermBase.walk_lets(
+      ~enter,
+      ~inside=e => ignore(continue(e)),
+      ~after_body=
+        (p, def) => {
+          go(Exp(def));
+          go(Pat(p));
+        },
+      ~leave,
+      e,
+    );
+    e;
+  }
+  and go = (any: Any.t): unit =>
     TermBase.Any.map_term(
-      ~f_exp=Option.value(f_exp, ~default=visit),
+      ~f_exp,
       ~f_pat=visit,
       ~f_typ=visit,
       ~f_tpat=visit,
@@ -1177,8 +1227,9 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
       ~f_label=visit,
       ~f_any,
       any,
-    );
-  ();
+    )
+    |> ignore;
+  go(any);
 };
 
 /* In-order trace of the display-significant annotation fields (lexemes and
@@ -1189,11 +1240,12 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
    for every sort. */
 let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
   let acc = ref([]);
+  let add = t => acc := [IdTagged.annotation_entry_of(t), ...acc^];
   let visit = (continue, t) => {
-    acc := [IdTagged.annotation_entry_of(t), ...acc^];
+    add(t);
     continue(t);
   };
-  visit_annotated({ visit: visit }, any);
+  visit_annotated(~enter=add, ~leave=(_, ()) => (), { visit: visit }, any);
   acc^;
 };
 
@@ -1216,23 +1268,28 @@ module TraceParts = {
     let trace = ref([||]);
     let entries = ref([]);
     let length = ref(0);
-    let visit = (continue, t) => {
+    let add = t => {
       entries := [IdTagged.annotation_entry_of(t), ...entries^];
       incr(length);
+    };
+    let visit = (continue, t) => {
+      add(t);
       continue(t);
     };
-    let f_exp = (continue, e: Exp.t): Exp.t => {
+    let enter = (e: Exp.t): int => {
       let start = length^;
-      let result = visit(continue, e);
+      add(e);
+      start;
+    };
+    let leave = (e: Exp.t, start: int): unit => {
       let part = {
         trace,
         start,
         length: length^ - start,
       };
       Hashtbl.set(parts, ~key=IdTagged.rep_id(e), ~data=(e, part));
-      result;
     };
-    visit_annotated(~f_exp, { visit: visit }, Exp(e));
+    visit_annotated(~enter, ~leave, { visit: visit }, Exp(e));
     trace := Array.of_list_rev(entries^);
     {
       trace,

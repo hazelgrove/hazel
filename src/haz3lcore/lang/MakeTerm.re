@@ -573,7 +573,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
-  | Exp => Exp(exp(unsorted(Exp, skel, level)))
+  | Exp => Exp(go_exp(skel, level))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
   | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
@@ -596,6 +596,26 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
       go_s(sort, skel, level);
     };
   }
+/* An expression. Down the right of its prefix forms in a loop, as a program can
+   have thousands of `let`s in a row. */
+and go_exp = (skel: Skel.t, level: level): Exp.t => {
+  let rec go = (skel: Skel.t, around: list(tiles)) => {
+    let finish = e =>
+      List.fold(around, ~init=e, ~f=(e, tiles) => exp(Pre(tiles, Exp(e))));
+    switch (skel) {
+    | Pre(_, r) =>
+      let (tiles, _, r_sort) = root_tiles(Exp, skel, level);
+      switch (r_sort) {
+      | Sort.Exp => go(r, [tiles, ...around])
+      | _ => finish(exp(Pre(tiles, go_s(r_sort, r, level))))
+      };
+    | Op(_)
+    | Post(_)
+    | Bin(_) => finish(exp(unsorted(Exp, skel, level)))
+    };
+  };
+  go(skel, []);
+}
 and drv_exp = unsorted => {
   let (term, inner_ids) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
@@ -1810,7 +1830,10 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+/* The tiles at the root, with what is in and between them, and the sorts of
+   what is to the left and to the right */
+and root_tiles =
+    (sort: Sort.t, skel: Skel.t, level: level): (tiles, Sort.t, Sort.t) => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -1903,7 +1926,10 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     let (_, r) = Option.value_exn(Piece.nibs(p_r));
     (l.sort, r.sort);
   };
-
+  (tiles, l_sort, r_sort);
+}
+and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+  let (tiles, l_sort, r_sort) = root_tiles(sort, skel, level);
   switch (skel) {
   | Op(_) => Op(tiles)
   | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
@@ -1971,7 +1997,7 @@ let go_impl =
   secondary_map := Segment.SecondaryCollection.collect(seg);
   shard_masks := masks;
   pending_lexeme := None;
-  let term = exp(unsorted(Exp, Segment.skel(seg), seg));
+  let term = go_exp(Segment.skel(seg), level_of(seg));
   consolidate_adopted();
   {
     term,

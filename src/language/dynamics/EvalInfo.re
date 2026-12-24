@@ -65,10 +65,12 @@ let probe_targets_in =
   let found = ref(Id.Map.empty);
   /* The targets found so far in the term being walked. */
   let inside = ref(MerkleSet.empty);
-  let walk = (id, continue, t) => {
+  let enter = _ => {
     let outside = inside^;
     inside := MerkleSet.empty;
-    let t = continue(t);
+    outside;
+  };
+  let leave = (id, outside) => {
     switch (Id.Map.find(targets, id)) {
     | Some(spec) =>
       inside := MerkleSet.union(MerkleSet.singleton((id, spec)), inside^)
@@ -76,11 +78,11 @@ let probe_targets_in =
     };
     let here = inside^;
     inside := MerkleSet.union(outside, here);
-    (here, t);
+    here;
   };
-  let f_exp = (continue, e: Exp.t) => {
+  let leave_exp = (e: Exp.t, outside) => {
     let id = Exp.rep_id(e);
-    let (here, e) = walk(id, continue, e);
+    let here = leave(id, outside);
     let data =
       switch (Id.Map.find(found^, id)) {
       | None => Some(here)
@@ -89,10 +91,27 @@ let probe_targets_in =
       | Some(Some(_) | None) => None
       };
     found := Id.Map.set(found^, ~key=id, ~data);
+  };
+  let f_pat = (continue, p: Pat.t) => {
+    let outside = enter(p);
+    let p = continue(p);
+    ignore(leave(Pat.rep_id(p), outside));
+    p;
+  };
+  let rec f_exp = (continue, e: Exp.t) => {
+    TermBase.walk_lets(
+      ~enter,
+      ~inside=e => ignore(continue(e)),
+      ~after_body=
+        (p, def) => {
+          ignore(Exp.map_term(~f_exp, ~f_pat, def));
+          ignore(Pat.map_term(~f_exp, ~f_pat, p));
+        },
+      ~leave=leave_exp,
+      e,
+    );
     e;
   };
-  let f_pat = (continue, p: Pat.t) =>
-    snd(walk(Pat.rep_id(p), continue, p));
   ignore(Exp.map_term(~f_exp, ~f_pat, program));
   found^;
 };

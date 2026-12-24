@@ -139,5 +139,20 @@ let free_vars: t => list(Var.t);
    last, with the names free in it as `free_vars` has them, and those that
    `also_reads` gives for the expressions in it, bound by the same binders.
    Expressions inside types are not among them. */
+/* Calls the function on every expression, each before those in it. The others
+   are for the terms of other sorts, as in map_term. */
+let iter:
+  (
+    ~f_pat:
+      (TermBase.Pat.t => TermBase.Pat.t, TermBase.Pat.t) => TermBase.Pat.t=?,
+    ~f_mod:
+      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
+    ~f_mpat:
+      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
+        =?,
+    t => unit,
+    t
+  ) =>
+  unit;
 let iter_with_free_vars:
   (~also_reads: t => list(Var.t)=?, ~f: (t, String.Set.t) => unit, t) => unit;

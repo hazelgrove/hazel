@@ -56,6 +56,8 @@ let update_reuse_map_after_effects =
     effects,
   );
 
+/* `before` has what the steps that led to `d` reuse, the last one first. They
+   wait there, not on the stack, as each `let` of a program is a step. */
 let rec reuse_pass_for =
         (
           ~same_elab: IncrEval.same_elab,
@@ -63,49 +65,65 @@ let rec reuse_pass_for =
           ~eval_info: EvalInfo.t,
           ~reuse_map: IncrEval.reuse_map,
           ~ascribed: option(Typ.t)=None,
+          ~before: list(IncrEval.t(EvaluatorState.t))=[],
           d: DHExp.t,
         )
         : IncrEval.t(EvaluatorState.t) => {
-  let reuse_pass_for = reuse_pass_for(~same_elab, ~prev, ~eval_info);
+  let finish = stream =>
+    List.fold(before, ~init=stream, ~f=(stream, req_stream) =>
+      IncrEval.add_stream(req_stream, stream)
+    );
   let id = DHExp.rep_id(d);
   switch (
     reusable_entry(~same_elab, ~prev, ~eval_info, ~reuse_map, ~ascribed, d)
   ) {
-  | Some(entry) => IncrEval.add_entry(id, entry, IncrEval.empty)
+  | Some(entry) => finish(IncrEval.add_entry(id, entry, IncrEval.empty))
   | None =>
-    let (req_stream, rule) =
-      ReusePassTransition.transition(
-        (~in_closure=?, _env, child) => {
-          ignore(in_closure);
-          (reuse_pass_for(~reuse_map, child), Indet);
-        },
-        ~mode=`Environment,
-        ~targets=eval_info.targets,
-        Builtins.env_init,
-        d,
-      );
-    switch (rule) {
-    | Step({ expr, side_effects, kind, is_value: false })
-        when stays_in_place(kind) =>
-      let reuse_map =
-        update_reuse_map_after_effects(
-          ~rhs_reused=source_id => Id.Map.mem(req_stream.entries, source_id),
-          ~reuse_map,
-          side_effects,
+    switch (d.term) {
+    /* What a `let` steps to is a closure around its body. All that its rule
+       (CompleteClosure) needs is the body, so go on with that. */
+    | Closure(_, body) =>
+      reuse_pass_for(~same_elab, ~prev, ~eval_info, ~reuse_map, ~before, body)
+    | _ =>
+      let (req_stream, rule) =
+        ReusePassTransition.transition(
+          (~in_closure=?, _env, child) => {
+            ignore(in_closure);
+            (
+              reuse_pass_for(~same_elab, ~prev, ~eval_info, ~reuse_map, child),
+              Indet,
+            );
+          },
+          ~mode=`Environment,
+          ~targets=eval_info.targets,
+          Builtins.env_init,
+          d,
         );
-      IncrEval.add_stream(
-        req_stream,
+      switch (rule) {
+      | Step({ expr, side_effects, kind, is_value: false })
+          when stays_in_place(kind) =>
+        let reuse_map =
+          update_reuse_map_after_effects(
+            ~rhs_reused=
+              source_id => Id.Map.mem(req_stream.entries, source_id),
+            ~reuse_map,
+            side_effects,
+          );
         reuse_pass_for(
+          ~same_elab,
+          ~prev,
+          ~eval_info,
           ~reuse_map,
           ~ascribed=pushed_ascription(kind, d),
+          ~before=[req_stream, ...before],
           expr,
-        ),
-      );
-    | Step(_)
-    | Constructor
-    | Value
-    | Indet => req_stream
-    };
+        );
+      | Step(_)
+      | Constructor
+      | Value
+      | Indet => finish(req_stream)
+      };
+    }
   };
 };
 

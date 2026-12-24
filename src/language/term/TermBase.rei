@@ -300,3 +300,27 @@ and StepperFilterKind: {
     t;
   let map: (Exp.t => Exp.t, t) => t;
 };
+
+/* Goes through a chain of `let`s in a loop, whatever its length. `enter` and
+   `leave` are for each expression of the chain, `inside` for what is in the
+   last body, and `after_body` for a pattern and definition, after the body. */
+let walk_lets:
+  (
+    ~enter: Exp.t => 'entered,
+    ~inside: Exp.t => unit,
+    ~after_body: (Pat.t, Exp.t) => unit,
+    ~leave: (Exp.t, 'entered) => unit,
+    Exp.t
+  ) =>
+  unit;
+
+/* As walk_lets, making a new expression. `body` is for what the body of each
+   `let` has become. */
+let map_lets:
+  (
+    ~inside: Exp.t => Exp.t,
+    ~after_body: (Pat.t, Exp.t) => (Pat.t, Exp.t),
+    ~body: Exp.t => Exp.t=?,
+    Exp.t
+  ) =>
+  Exp.t;

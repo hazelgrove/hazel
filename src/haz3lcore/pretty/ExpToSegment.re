@@ -113,7 +113,10 @@ let wrap_with_secondary =
   | PreserveExact =>
     let (before, after) = term.annotation.secondary;
     /* Always emit stored secondary, even if empty ([] @ content @ [] = content) */
-    secondary_to_segment(before) @ content @ secondary_to_segment(after);
+    let content =
+      /* [PERF] no copy of the whole body of a `let` for nothing */
+      List.is_empty(after) ? content : content @ secondary_to_segment(after);
+    secondary_to_segment(before) @ content;
   | AutoFormat => content
   };
 
@@ -723,13 +726,17 @@ let rec parenthesize =
       |> List.map(~f=paren_at(Precedence.comma)),
     )
     |> rewrap
-  | Let(p, e1, e2) =>
-    Let(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(e1) |> paren_at(Precedence.min),
-      parenthesize(e2) |> paren_assoc_at(Precedence.let_),
+  | Let(_) =>
+    TermBase.map_lets(
+      ~inside=parenthesize(~already_paren=false),
+      ~after_body=
+        (p, def) => {
+          let def = parenthesize(def) |> paren_at(Precedence.min);
+          (parenthesize_pat(p) |> paren_pat_at(Precedence.min), def);
+        },
+      ~body=paren_assoc_at(Precedence.let_),
+      exp,
     )
-    |> rewrap
   | Theorem(p, thm, e) =>
     Theorem(
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
@@ -2545,16 +2552,24 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  | Let(p, e1, e2) =>
+  | Let(_) =>
     // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    // This step undoes the adding of fixpoints that happens in elaboration.
-    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = go(e2);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    let let_to_pretty = (e2: pretty, (exp, p, e1)): pretty => {
+      let id = exp |> Exp.rep_id;
+      // This step undoes the adding of fixpoints that happens in elaboration.
+      let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
+      let+ e1 = go(e1);
+      let+ p = pat_to_pretty(~settings: Settings.t, p);
+      let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+      wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+    };
+    /* In a loop, as a program can have thousands of `let`s in a row */
+    let rec go_bodies = (exp: Exp.t, around) =>
+      switch (exp.term) {
+      | Let(p, e1, e2) => go_bodies(e2, [(exp, p, e1), ...around])
+      | _ => List.fold(around, ~init=go(exp), ~f=let_to_pretty)
+      };
+    go_bodies(exp, []);
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -3769,9 +3784,23 @@ let collect_shard_masks =
     record(t.annotation);
     continue(t);
   };
-  let _ =
+  let rec f_exp = (continue, e: Exp.t) => {
+    TermBase.walk_lets(
+      ~enter=e => record(e.annotation),
+      ~inside=e => ignore(continue(e)),
+      ~after_body=
+        (p, def) => {
+          go(Exp(def));
+          go(Pat(p));
+        },
+      ~leave=(_, ()) => (),
+      e,
+    );
+    e;
+  }
+  and go = (any: Any.t): unit =>
     Any.map_term(
-      ~f_exp=f,
+      ~f_exp,
       ~f_pat=f,
       ~f_typ=f,
       ~f_tpat=f,
@@ -3781,7 +3810,9 @@ let collect_shard_masks =
       ~f_mpat=f,
       ~f_label=f,
       any,
-    );
+    )
+    |> ignore;
+  go(any);
   acc^;
 };
 

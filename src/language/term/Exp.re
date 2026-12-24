@@ -939,9 +939,53 @@ let tpat_binder = (exp: t): option(TPat.t) =>
    Typ.written_apart_by). */
 let written_apart =
   Typ.written_apart_by(
-    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
+    ~exp_binder=tpat_binder,
+    (~f_exp, ~f_typ, ~f_tpat, exp) => {
+      /* f_exp has nothing to do at a `let`, which binds no type variable. */
+      let rec past_lets = (continue, exp) =>
+        TermBase.map_lets(
+          ~inside=f_exp(continue),
+          ~after_body=
+            (p, def) => {
+              let def = go(def);
+              (Pat.map_term(~f_exp=past_lets, ~f_typ, ~f_tpat, p), def);
+            },
+          exp,
+        )
+      and go = exp => map_term(~f_exp=past_lets, ~f_typ, ~f_tpat, exp);
+      go(exp);
+    },
   );
+
+/* Calls `f` on every expression of `e`, `e` included, each before those in
+   it. */
+let iter =
+    (
+      ~f_pat=TermBase.continue,
+      ~f_mod=TermBase.continue,
+      ~f_mpat=TermBase.continue,
+      f: t => unit,
+      e: t,
+    )
+    : unit => {
+  let go = (f_exp, e) =>
+    ignore(map_term(~f_exp, ~f_pat, ~f_mod, ~f_mpat, e));
+  let rec f_exp = (continue, e) => {
+    TermBase.walk_lets(
+      ~enter=f,
+      ~inside=e => ignore(continue(e)),
+      ~after_body=
+        (p, def) => {
+          go(f_exp, def);
+          ignore(Pat.map_term(~f_exp, ~f_pat, ~f_mod, ~f_mpat, p));
+        },
+      ~leave=(_, ()) => (),
+      e,
+    );
+    e;
+  };
+  go(f_exp, e);
+};
 
 /* Calls `f` on every expression of `e`, `e` included, with the names free in
  * it, children first, in one walk.
@@ -973,8 +1017,30 @@ let iter_with_free_vars =
   /* The names found so far in the expression being walked. */
   let free = ref(String.Set.empty);
   let rec f_exp = (f, cont, e: t): t => {
-    let outer = free^;
-    free := String.Set.empty;
+    let enter = _ => {
+      let outer = free^;
+      free := String.Set.empty;
+      outer;
+    };
+    let leave = (e, outer) => {
+      free := List.fold(also_reads(e), ~init=free^, ~f=Set.add);
+      f(e, free^);
+      free := Set.union(outer, free^);
+    };
+    let after_body = (p, def) => {
+      bind(f, p);
+      go(f, def);
+    };
+    TermBase.walk_lets(
+      ~enter,
+      ~inside=inside(f, cont),
+      ~after_body,
+      ~leave,
+      e,
+    );
+    e;
+  }
+  and inside = (f, cont, e: t): unit =>
     switch (e |> term_of) {
     | Var(x) => free := String.Set.singleton(x)
     | DrvQuote(drv, _) =>
@@ -983,7 +1049,6 @@ let iter_with_free_vars =
       under(f, p, body);
       Option.iter(~f=go_typ(f), t);
     | FixF(p, body, _) => under(f, p, body)
-    | Let(p, def, body)
     | Theorem(p, def, body) =>
       under(f, p, body);
       go(f, def);
@@ -1028,22 +1093,22 @@ let iter_with_free_vars =
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
-    | ModuleExp(_) => ignore(cont(e))
-    };
-    free := List.fold(also_reads(e), ~init=free^, ~f=Set.add);
-    f(e, free^);
-    free := Set.union(outer, free^);
-    e;
-  }
+    | ModuleExp(_)
+    | Let(_) => ignore(cont(e)) /* walk_lets leaves no `let` */
+    }
   and go = (f, e) => ignore(map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), e))
   /* `body` in the scope of `p`: the names it adds, less those `p` binds */
   and under = (f, p, body) => {
     let outer = free^;
     free := String.Set.empty;
     go(f, body);
+    bind(f, p);
+    free := Set.union(outer, free^);
+  }
+  /* From the names of a body to those of the binder with it */
+  and bind = (f, p) => {
     free := List.fold(Pat.bound_vars(p), ~init=free^, ~f=Set.remove);
     ignore(Pat.map_term(~f_exp=f_exp(f), ~f_typ=f_typ(f), p));
-    free := Set.union(outer, free^);
   }
   and go_typ = (f, t) => ignore(f_typ(f, Fn.id, t))
   /* An expression in a type (ProofOf) has free names, but it is part of the

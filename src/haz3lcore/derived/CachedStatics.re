@@ -46,23 +46,17 @@ let should_probe = (info: Info.t): bool =>
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
   let found = ref(Id.Map.empty);
-  let visit = (continue, t: IdTagged.t(_)) => {
+  let add = (t: IdTagged.t(_)) =>
     List.iter(IdTagged.ids(t), ~f=id =>
       if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
         found := Id.Map.set(found^, ~key=id, ~data=());
       }
     );
+  let visit = (continue, t: IdTagged.t(_)) => {
+    add(t);
     continue(t);
   };
-  ignore(
-    Exp.map_term(
-      ~f_exp=visit,
-      ~f_pat=visit,
-      ~f_mod=visit,
-      ~f_mpat=visit,
-      term,
-    ),
-  );
+  Exp.iter(~f_pat=visit, ~f_mod=visit, ~f_mpat=visit, add, term);
   found^;
 };
 

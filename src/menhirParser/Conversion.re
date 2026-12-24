@@ -335,8 +335,22 @@ module rec Exp: {
     | ExplicitNonlabel => deferral(OutsideAp)
     | TupLabel(_) as tl => tuple_entries([entry_of_menhir_ast(tl)])
     | Dot(e1, e2) => dot(of_menhir_ast(e1), label_of_menhir_ast(e2))
-    | Let(p, e1, e2) =>
-      let_(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
+    | Let(_) =>
+      /* In a loop, as a program can have thousands of `let`s in a row */
+      let rec go = (exp: AST.exp, around) =>
+        switch (exp) {
+        | Let(p, def, body) => go(body, [(p, def), ...around])
+        | _ =>
+          List.fold(
+            around,
+            ~init=of_menhir_ast(exp),
+            ~f=(body, (p, def)) => {
+              let def = of_menhir_ast(def);
+              let_(Pat.of_menhir_ast(p), def, body);
+            },
+          )
+        };
+      go(exp, []);
     | Theorem(p, e1, e2) =>
       theorem(Pat.of_menhir_ast(p), of_menhir_ast(e1), of_menhir_ast(e2))
     | ProofObject(t) => proof_object(Exp.of_menhir_ast(t))

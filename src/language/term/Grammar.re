@@ -183,11 +183,34 @@ and filter('a) = {
   act: FilterAction.t,
 };
 
+/* Down a chain of `let`s, from body to body, in a loop: a program can have
+   thousands of them in a row. */
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         (f, e): exp_t(b) => {
+  let rec go = (e: exp_t(a), around): exp_t(b) =>
+    switch (e.term) {
+    | Let(p, def, body) =>
+      go(body, [(f(e.annotation), p, def), ...around])
+    | _ =>
+      List.fold(
+        around,
+        ~init=map_exp_node_annotation(f, e),
+        ~f=(body, (annotation, p, def)) => {
+          let def = map_exp_annotation(f, def);
+          {
+            term: Let(map_pat_annotation(f, p), def, body),
+            annotation,
+          };
+        },
+      )
+    };
+  go(e, []);
+}
+and map_exp_node_annotation: 'a 'b. ('a => 'b, exp_t('a)) => exp_t('b) =
+    (f, e) => {
   let (term, annotation) = (e.term, e.annotation);
-  let new_annotation: b = f(annotation);
-  let term: exp_term(b) =
+  let new_annotation = f(annotation);
+  let term: exp_term(_) =
     switch (term) {
     | Invalid(s) => Invalid(s)
     | EmptyHole => EmptyHole

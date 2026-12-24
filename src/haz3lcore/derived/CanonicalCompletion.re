@@ -1346,19 +1346,26 @@ let rule_chain_spans =
           }
         : None;
     };
-  let rec go = (sk: Skel.t): list((int, int, Id.t)) => {
-    let kids_of_root = r => Aba.get_bs(r) |> List.concat_map(~f=go);
+  /* `before` has the spans to the left of `sk`, the last one first: a skeleton
+     goes down to the right by a level for each of a chain of `let`s. */
+  let rec go = (~before=[], sk: Skel.t): list((int, int, Id.t)) => {
+    let kids_of_root = r => Aba.get_bs(r) |> List.concat_map(~f=k => go(k));
+    let finish = spans => List.rev_append(before, spans);
     let here = r =>
       root_rule_id(r)
       |> Option.map(~f=id => [(skel_leftmost(sk), skel_rightmost(sk), id)]);
-    switch (sk) {
-    | Op(r) => here(r) |> Option.value(~default=kids_of_root(r))
-    | Pre(r, k) =>
-      here(r) |> Option.value(~default=kids_of_root(r) @ go(k))
-    | Post(k, r) =>
-      here(r) |> Option.value(~default=go(k) @ kids_of_root(r))
-    | Bin(l, r, rr) =>
-      here(r) |> Option.value(~default=go(l) @ kids_of_root(r) @ go(rr))
+    switch (here(Skel.root(sk)), sk) {
+    | (Some(span), _) => finish(span)
+    | (None, Op(r)) => finish(kids_of_root(r))
+    | (None, Pre(r, k)) =>
+      go(~before=List.rev_append(kids_of_root(r), before), k)
+    | (None, Post(k, r)) => finish(go(k) @ kids_of_root(r))
+    | (None, Bin(l, r, rr)) =>
+      go(
+        ~before=
+          List.rev_append(kids_of_root(r), List.rev_append(go(l), before)),
+        rr,
+      )
     };
   };
   go(sk);

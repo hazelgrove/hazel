@@ -142,7 +142,7 @@ let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
+  let add = (e: Exp.t): unit => {
     let sub_id = Exp.rep_id(e);
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
@@ -150,9 +150,8 @@ let copy_descendant_entries =
       | None => ()
       };
     };
-    continue(e);
   };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
+  Exp.iter(add, root);
   acc^;
 };
 
@@ -162,14 +161,7 @@ let copy_descendant_entries =
  * (to paint a reuse prediction). */
 let visible_ids = (incr: t('state)): list(Id.t) => {
   let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
-    ();
-  };
+  let collect_subtree = Exp.iter(e => acc := [Exp.rep_id(e), ...acc^]);
   Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
   acc^;
 };
