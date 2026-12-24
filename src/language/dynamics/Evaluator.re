@@ -100,6 +100,7 @@ let rec evaluate =
           // Call Stack
           ~in_closure=?,
           ~call_stack: CallStack.t,
+          ~pinned_tail: list(Id.t),
           ~delegations: delegations,
           // Inputs
           ~reuse_map: IncrEval.reuse_map,
@@ -182,6 +183,7 @@ let rec evaluate =
           ~reuse_map,
           ~in_closure?,
           ~call_stack,
+          ~pinned_tail,
           ~delegations,
           ~parent_state=state,
           ~current_top_id,
@@ -218,8 +220,16 @@ let rec evaluate =
         exp,
       );
 
-    let (call_stack, new_state) =
-      EvaluatorState.update(eval_info, state^, call_stack, env, exp, effects);
+    let (call_stack, pinned_tail, new_state) =
+      EvaluatorState.update(
+        eval_info,
+        state^,
+        call_stack,
+        pinned_tail,
+        env,
+        exp,
+        effects,
+      );
 
     state := new_state;
     update_outbox_current(state^);
@@ -237,7 +247,14 @@ let rec evaluate =
         );
       };
 
-    Trampoline.return((is_finished, call_stack, body_reuse_map, kind, next));
+    Trampoline.return((
+      is_finished,
+      call_stack,
+      pinned_tail,
+      body_reuse_map,
+      kind,
+      next,
+    ));
   };
 
   // Do the above but until the expression is final
@@ -252,7 +269,14 @@ let rec evaluate =
         exp: DHExp.t,
       ) => {
     let outer_stack = call_stack;
-    let.trampoline (is_finished, call_stack, body_reuse_map, kind, next) =
+    let.trampoline (
+      is_finished,
+      call_stack,
+      pinned_tail,
+      body_reuse_map,
+      kind,
+      next,
+    ) =
       eval_1_effects(
         ~reuse_map,
         ~in_closure?,
@@ -296,6 +320,7 @@ let rec evaluate =
             ~reuse_map=body_reuse_map,
             ~in_closure?,
             ~call_stack,
+            ~pinned_tail,
             ~delegations,
             ~parent_state=state,
             ~current_top_id,
@@ -602,6 +627,8 @@ let prepare_evaluation =
       ~track_reuse,
       ~eval_info,
       ~call_stack=CallStack.empty,
+      ~pinned_tail=
+        Option.value_map(eval_info.pinned, ~default=[], ~f=List.rev),
       ~delegations=no_delegations,
       ~reuse_map,
       ~reused_ids,

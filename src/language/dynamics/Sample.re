@@ -204,14 +204,17 @@ module Map = {
    * minting path and the batch fold — both go through
    * ObsTrace.fold_step. */
   let dominated = (sample: sample, map: t): bool =>
-    Option.exists(Id.Map.find(map, sample.syntax_id), ~f=existing =>
-      List.exists(
-        ~f=
-          (s: sample) =>
-            !List.is_empty(sample.call_stack) && List.is_empty(s.call_stack),
-        existing,
-      )
-    );
+    equal_origin(sample.origin, Probe)
+    && Option.exists(Id.Map.find(map, sample.syntax_id), ~f=existing =>
+         List.exists(
+           ~f=
+             (s: sample) =>
+               equal_origin(s.origin, Probe)
+               && !List.is_empty(sample.call_stack)
+               && List.is_empty(s.call_stack),
+           existing,
+         )
+       );
 };
 
 /* Display mode for probe samples */

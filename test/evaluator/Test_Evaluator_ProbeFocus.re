@@ -3140,6 +3140,176 @@ classify(5)|},
       },
     ),
     test_case(
+      "Under probe_all, a streamed result without the pin does not end it",
+      `Quick,
+      () => {
+        /* rows: 0 h, 1 g, 2 t, 3 s */
+        let code = "let h = fun s -> string_length(s) in\nlet g(y) = y + 1 in\nlet t = map([\"a\", \"bb\"], h) in\nlet s = g(1) in\n(t, s)";
+        let t = Live.load(~probe_all=true, code);
+        let h_call = enclosing_call(Live.sample(0, 0, t));
+        /* edit h to builtin string_length: the call inside map has no user AST
+           nodes, so only Pin records it; stream so t enters incr_eval without Pin */
+        let edited =
+          Live.retype(~row=0, ~from=8, ~until=33, "string_length", t);
+        let streamed = Live.stream(~steps=500, edited);
+        let pinned =
+          Live.act(Project(SampleFocus(TogglePin(h_call))), streamed);
+        let after2 = Live.finish(pinned);
+        At_caret.has_pin("run 3 queued", Some(h_call), after2);
+        let after3 = Live.finish(after2);
+        At_caret.has_pin(
+          "builtin call inside map stays pinned",
+          Some(h_call),
+          after3,
+        );
+        /* also verify Sample.Map.dominated never drops a nested Pin sample */
+        let top_frame: CallStack.frame = {
+          id: Id.mk(),
+          name: Some("f"),
+          fn_def_id: None,
+        };
+        let inner_frame: CallStack.frame = {
+          id: Id.mk(),
+          name: Some("h"),
+          fn_def_id: None,
+        };
+        let top_pin = Sample.mk_pinned(~step=1, ~frame=top_frame, []);
+        let nested_pin =
+          Sample.mk_pinned(~step=2, ~frame=inner_frame, [top_frame]);
+        let probes =
+          Sample.Map.extend(top_pin.syntax_id, top_pin, Sample.Map.empty);
+        check(
+          bool,
+          "nested Pin is not dominated by top-level Pin at Id.invalid",
+          false,
+          Sample.Map.dominated(nested_pin, probes),
+        );
+      },
+    ),
+    test_case(
+      "Replacing an inner call site of a nested or map pin ends the pin",
+      `Quick,
+      () => {
+        /* 1. Nested call inside a separate helper: probe on row 5 is on `1 + h(x)` */
+        let code = "let h(z) =\nlet c = z + 1 in\nc * 2\nin\nlet f(x) =\nlet a = 1 + h(x) in\na * 3\nin\nlet g(y) =\nlet b = y + 10 in\nb * 4\nin\nlet r = f(5) in\nlet s = g(1) in\nr + s";
+        let t = At_caret.in_f(~row=1, code);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let in_f =
+          t |> At_caret.pin(call) |> At_caret.move(5, 5) |> At_caret.finish;
+        At_caret.has_pin("in f", Some(call), in_f);
+        let retyped =
+          in_f
+          |> At_caret.retype(~row=5, ~from=12, ~until=16, "h(x)")
+          |> At_caret.finish;
+        At_caret.has_pin("h(x) typed anew ends pin", None, retyped);
+        /* 2. Inner call inside an inline lambda passed to map */
+        let code_map = "let double(x) =\nx * 2\nin\nlet r = map([1, 2], fun n ->\n1 + double(n)\n) in\nr";
+        let t = At_caret.in_f(~row=1, code_map);
+        let call = enclosing_call(Live.sample(1, 0, t));
+        let in_r =
+          t |> At_caret.pin(call) |> At_caret.move(4, 5) |> At_caret.finish;
+        At_caret.has_pin("in map lambda", Some(call), in_r);
+        let retyped =
+          in_r
+          |> At_caret.retype(~row=4, ~from=4, ~until=13, "double(n)")
+          |> At_caret.finish;
+        At_caret.has_pin("double(n) typed anew ends pin", None, retyped);
+      },
+    ),
+    test_case(
+      "Shown.of_run scales linearly with the depth of a pinned recursion",
+      `Quick,
+      () => {
+        let time_shown = n => {
+          let code =
+            Printf.sprintf(
+              "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(%d) in\nlet s = g(1) in\nr + s",
+              n,
+            );
+          let t = At_caret.in_f(~row=1, code);
+          let samples =
+            samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
+          let deep = enclosing_call(List.nth_exn(samples, n / 2));
+          let in_g =
+            t |> At_caret.pin(deep) |> At_caret.move(4, 5) |> At_caret.finish;
+          At_caret.has_pin("pinned in g", Some(deep), in_g);
+          let ed = Live.editor(in_g);
+          let f1 = ed.z.refractors.sample_focus;
+          let f2 = {
+            ...f1,
+            index: max(0, f1.index - 1),
+          };
+          let f3 = {
+            ...f1,
+            index: max(0, f1.index - 2),
+          };
+          let t0 = Stdlib.Sys.time();
+          for (_ in 1 to 100) {
+            ignore(Shown.of_run(f1, ed.dynamics));
+            ignore(Shown.of_run(f2, ed.dynamics));
+            ignore(Shown.of_run(f3, ed.dynamics));
+          };
+          Stdlib.Sys.time() -. t0;
+        };
+        let t200 = time_shown(200);
+        let t1600 = time_shown(1600);
+        check(
+          bool,
+          Printf.sprintf(
+            "Shown.of_run at depth 800 (%.4fs) vs depth 100 (%.4fs) is sub-quadratic",
+            t1600,
+            t200,
+          ),
+          true,
+          Float.(t1600 < 20.0 *. max(t200, 0.005)),
+        );
+      },
+    ),
+    test_case(
+      "Pin checking does not grow quadratically with recursion depth",
+      `Quick,
+      () => {
+        let code = "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(2000) in\nlet s = g(1) in\nr + s";
+        let t = At_caret.in_f(~row=1, code);
+        let samples =
+          samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
+        let deep = enclosing_call(List.nth_exn(samples, 1000));
+        let in_g = t |> At_caret.pin(deep) |> At_caret.move(4, 5);
+        let req = last_request(~queued=in_g.queued);
+        let no_pin_info = {
+          ...req.eval_info_map,
+          pinned: None,
+        };
+        let time_eval = eval_info => {
+          let t0 = Stdlib.Sys.time();
+          for (_ in 1 to 5) {
+            ignore(
+              Evaluator.evaluate(
+                ~eval_info,
+                ~env=Builtins.env_init,
+                req.expr,
+              ),
+            );
+          };
+          Stdlib.Sys.time() -. t0;
+        };
+        let t_nopin = time_eval(no_pin_info);
+        let t_pinned = time_eval(req.eval_info_map);
+        let in_g = At_caret.finish(in_g);
+        At_caret.has_pin("deep recursion pinned in g", Some(deep), in_g);
+        check(
+          bool,
+          Printf.sprintf(
+            "pinned eval (%.4fs) has minimal overhead over unpinned (%.4fs)",
+            t_pinned,
+            t_nopin,
+          ),
+          true,
+          Float.(t_pinned < 1.3 *. max(t_nopin, 0.01)),
+        );
+      },
+    ),
+    test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
       `Quick,
       () => {

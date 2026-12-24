@@ -41,8 +41,9 @@ let update:
     EvalInfo.t,
     t,
     CallStack.t,
+    list(Util.Id.t),
     Environment.t(Exp.t),
     DHExp.t,
     list(effect)
   ) =>
-  (CallStack.t, t);
+  (CallStack.t, list(Util.Id.t), t);

@@ -251,8 +251,7 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
      pinned call's (they clicked another sample of its line, which shows them
      all). Where you are is the focus bar's position, but never above the first
      such call: the lines of those are hidden. */
-  let is_told_of = c =>
-    c.uid < run.n_sampled || List.exists(pinned_path, ~f=p => p.uid == c.uid);
+  let is_told_of = c => c.uid < run.n_sampled || leads_to_pin[c.uid];
   let calls_that_ran = List.take_while(calls_on(run, calls), ~f=is_told_of);
   let n_outside =
     switch (pinned) {
