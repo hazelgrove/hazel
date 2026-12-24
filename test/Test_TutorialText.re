@@ -115,6 +115,42 @@ let reset_restores_the_lesson = () => {
   );
 };
 
+let instructor_tests_survive = () => {
+  HazelDB.kv_clear();
+  let settings = Language.CoreSettings.on;
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  let tests = "test 1 == 1 end";
+  let load = (~instructor_mode) =>
+    TutorialsMode.Model.unpersist(
+      ~settings,
+      ~instructor_mode,
+      TutorialsMode.Store.load(),
+    )
+    |> TutorialsMode.Model.get_current;
+  let save = TutorialsMode.Store.save_exercise(~instructor_mode=true);
+  TutorialMode.Model.unpersist(
+    ~settings,
+    ~instructor_mode=true,
+    [(Tutorial.HiddenTests, Haz3lcore.PersistentZipper.of_text(tests))],
+    Lazy.force(lesson.spec),
+  )
+  |> save;
+  TutorialsMode.StoreTutorialKey.save(lesson.id);
+  /* Entered with instructor mode off; saved before and after turning it on. */
+  let student = load(~instructor_mode=false);
+  TutorialsMode.Store.save_exercise(~instructor_mode=false, student);
+  save(student);
+  check(
+    string,
+    "the saved hidden tests",
+    tests,
+    Haz3lcore.MarkerParse.to_text(
+      load(~instructor_mode=true).editors.hidden_tests.tests.state.zipper,
+    ),
+  );
+  HazelDB.kv_clear();
+};
+
 /* The tests of solutions choose their lessons by this. */
 let solution_tests =
   [
@@ -241,6 +277,11 @@ let tests = [
         "reset restores the lesson, not the saved work",
         `Quick,
         reset_restores_the_lesson,
+      ),
+      test_case(
+        "instructor mode never overwrites hidden tests it did not load",
+        `Quick,
+        instructor_tests_survive,
       ),
     ],
   ),

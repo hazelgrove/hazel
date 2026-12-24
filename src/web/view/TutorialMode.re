@@ -16,6 +16,9 @@ module Model = {
          2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: Tutorial.p(Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
+    /* Saved hidden tests that were not loaded, instructor mode being off.
+       `persist` writes them back as they were. */
+    unloaded_tests: Tutorial.persistent_tutorial_mode,
   };
   let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
     let editors =
@@ -34,19 +37,25 @@ module Model = {
       spec,
       editors,
       cells,
+      unloaded_tests: [],
     };
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
 
   let persist = (exercise: t, ~instructor_mode: bool) => {
-    Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, _)) =>
-         Tutorial.is_editable(pos, ~instructor_mode)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
+    let edited =
+      Tutorial.positioned_editors(exercise.editors)
+      |> List.filter(~f=((pos, _)) =>
+           Tutorial.is_editable(pos, ~instructor_mode)
+         )
+      |> List.map(~f=((pos, editor: Editor.t)) =>
+           (pos, editor.state.zipper |> PersistentZipper.persist)
+         );
+    List.filter(edited, ~f=((pos, _)) =>
+      !List.Assoc.mem(exercise.unloaded_tests, pos, ~equal=Poly.equal)
+    )
+    @ exercise.unloaded_tests;
   };
 
   let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
@@ -58,6 +67,10 @@ module Model = {
     {
       ...exercise,
       spec,
+      unloaded_tests:
+        List.filter(positioned_zippers, ~f=((pos, _)) =>
+          !Tutorial.is_editable(pos, ~instructor_mode)
+        ),
     };
   };
 
@@ -207,6 +220,8 @@ module Update = {
       {
         ...model,
         editors: new_editors,
+        /* A reset that shows the hidden tests resets them too. */
+        unloaded_tests: instructor_mode ? [] : model.unloaded_tests,
       }
       |> Updated.return;
     | Change_report_view =>
@@ -329,6 +344,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
+      unloaded_tests: model.unloaded_tests,
     };
   };
 };
