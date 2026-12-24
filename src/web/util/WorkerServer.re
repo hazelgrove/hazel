@@ -256,6 +256,10 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  /* The evaluation done since the last stream update was sent, and what
+   * sending that took (stream_is_due). */
+  unsent: Core.Time_ns.Span.t,
+  last_send: Core.Time_ns.Span.t,
 };
 
 type runtime =
@@ -296,20 +300,34 @@ let initial_model = {
  * 3. Eval slices — `Stream` updates, then `Result`.
  * A newer request replaces `latest_request`; the next slice abandons stale work. */
 
-/* Incremental reuse pays for itself only past a certain program size:
-   the reuse pre-pass is a full evaluation-shaped walk and every
-   evaluated node runs a reuse check, which for a demo-sized program
-   (a few hundred statics entries) cost 2-3x the evaluation itself.
-   Below the threshold, evaluate from scratch. (Measured 2026-09-08 on
-   the graph livelit slide: 2.0s -> see the commit message.) */
-let incremental_min_statics = 2500;
+/* The last evaluation is reused if it took at least 10,000 steps, and at least
+   20 for each expression of the program.
 
-let incremental_min_prev_steps = 100_000;
+   Reuse saves steps, at most those of the last evaluation. What it costs
+   grows with the program instead: the cache crosses to the worker, the reuse
+   pass walks the program, and the plan is sent back. The two cross near 20
+   steps an expression, for programs of 100 to 1,000 lines. The 10,000 are for
+   short programs: a cache with a function in it also holds the environment of
+   the builtins, which costs as much as some thousands of steps.
+   (Measured 2026-12-24, in the pull request that made this the rule.) */
+let incremental_min_steps = 10_000;
+let incremental_min_steps_per_expression = 20;
 
-let wants_incremental = (req_value: Request.value): bool =>
-  Util.Id.Map.length(req_value.eval_info_map.statics)
-  >= incremental_min_statics
-  || req_value.prev.steps >= incremental_min_prev_steps;
+let wants_incremental = ({ prev, eval_info_map, _ }: Request.value): bool =>
+  !Language.IncrEval.is_empty(prev)
+  && prev.steps >= incremental_min_steps
+  && prev.steps >= incremental_min_steps_per_expression
+  * Util.Id.Map.length(eval_info_map.statics);
+
+/* For the client, before it sends a request: a cache that will not be used is
+   not worth its encoding, which can take longer than the evaluation. */
+let without_unused_cache = (req_value: Request.value): Request.value =>
+  wants_incremental(req_value)
+    ? req_value
+    : {
+      ...req_value,
+      prev: Language.IncrEval.empty,
+    };
 
 /* the reuse plan computed for a batch item, and what was compared for it,
    handed to its evaluation so the pre-pass runs once per request (keyed by
@@ -447,6 +465,15 @@ let flush_stream_update = (model, request_id, key, evaluation) => {
   post_stream_update(model, request_id, key, update);
 };
 
+/* An update holds the environment of every closure in it, so one after each
+ * slice could take many times as long as the evaluation: ten times, for a
+ * program of 500 functions. So the next one waits until as much time has gone
+ * into evaluation as the last one took to send. Until then the entries stay in
+ * the outbox. */
+let stream_is_due =
+    (~unsent: Core.Time_ns.Span.t, ~last_send: Core.Time_ns.Span.t): bool =>
+  Core.Time_ns.Span.(unsent >= last_send);
+
 /* ACK must be cheap: the client treats missing ACK as a dead worker and will
  * terminate/respawn. ReusePass belongs in `ReusePlan`, not here. */
 let post_ack = (request: Request.t) =>
@@ -497,6 +524,8 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
             remaining,
             completed,
             evaluation,
+            unsent: Core.Time_ns.Span.zero,
+            last_send: Core.Time_ns.Span.zero,
           }),
       };
       model;
@@ -543,6 +572,7 @@ and run_scheduled_slice = model => {
   | Running(running) when !is_latest(model, running.request_id) =>
     plan_latest_batch(model)
   | Running(running) =>
+    let total_before = eval_total^;
     switch (
       timed_eval(() =>
         Language.Evaluator.run_yielding_slice(
@@ -554,15 +584,35 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
-      );
+      /* The result has all that the last update would. It follows at once,
+       * unless other items of the batch come first. */
+      if (!List.is_empty(running.remaining)) {
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          running.evaluation,
+        );
+      };
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
-      flush_stream_update(model, running.request_id, running.key, evaluation);
+      let unsent =
+        Core.Time_ns.Span.(running.unsent + eval_total^ - total_before);
+      let (unsent, last_send) =
+        if (stream_is_due(~unsent, ~last_send=running.last_send)) {
+          let (last_send, ()) =
+            TimeUtil.timed(() =>
+              flush_stream_update(
+                model,
+                running.request_id,
+                running.key,
+                evaluation,
+              )
+            );
+          (Core.Time_ns.Span.zero, last_send);
+        } else {
+          (unsent, running.last_send);
+        };
       if (Language.Evaluator.yielding_step_count(evaluation)
           >= total_step_limit) {
         finish_current_item(
@@ -571,17 +621,18 @@ and run_scheduled_slice = model => {
           Error(Language.ProgramResult.Timeout),
         );
       } else {
-        let model = {
+        {
           ...model,
           runtime:
             Running({
               ...running,
               evaluation,
+              unsent,
+              last_send,
             }),
         };
-        model;
       };
-    }
+    };
   };
 };
 

@@ -315,6 +315,10 @@ let request =
   | [] => ()
   | _ =>
     clear_timeouts();
+    let batch =
+      List.map(batch, ~f=((key, value)) =>
+        (key, without_unused_cache(value))
+      );
     let (batch, callbacks) =
       supersede(
         latest_request^,

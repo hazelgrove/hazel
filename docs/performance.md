@@ -141,7 +141,7 @@ with the same streaming bookkeeping as the eval worker.
   includes `ReusePass.reuse_pass`, which the harness also times separately.
   The evaluator receives that plan through `~reuse_stream`, as in
   `WorkerServer`. The benchmark exercises both paths regardless of the
-  worker's size threshold (`WorkerServer.wants_incremental`).
+  worker's rule for when to reuse (`WorkerServer.wants_incremental`).
 
 After both timers stop, the harness compares the final expressions with
 `Equality.semantic.exp` (counting a `nan` on both sides at the same place

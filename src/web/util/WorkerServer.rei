@@ -94,6 +94,8 @@ type running = {
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
+  unsent: Core.Time_ns.Span.t,
+  last_send: Core.Time_ns.Span.t,
 };
 type runtime =
   | Idle
@@ -105,8 +107,16 @@ type model = {
   runtime,
   slice_already_scheduled: bool,
 };
-let incremental_min_statics: int;
-let incremental_min_prev_steps: int;
+let incremental_min_steps: int;
+let incremental_min_steps_per_expression: int;
+/* Whether the worker reuses the last evaluation for this request. */
+let wants_incremental: Request.value => bool;
+/* The request without its cache, if the worker would not use that. */
+let without_unused_cache: Request.value => Request.value;
+/* Whether to send the entries that evaluation has completed since the last
+   stream update, given the time spent on it and on sending that one. */
+let stream_is_due:
+  (~unsent: Core.Time_ns.Span.t, ~last_send: Core.Time_ns.Span.t) => bool;
 let predict_reuse_for_request:
   ((key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));

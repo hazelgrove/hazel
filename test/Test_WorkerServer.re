@@ -392,10 +392,10 @@ let test_cancel_drops_in_flight = () =>
     },
   );
 
-/* The cost gate: a request takes the incremental path when its program is
- * large or its previous evaluation was expensive. Uses id-preserving edits —
- * re-parsing would mint fresh ids and nothing could be reused regardless of
- * the gate. */
+/* The cost gate: a request takes the incremental path when its previous
+ * evaluation took many steps for the size of its program. Uses id-preserving
+ * edits — re-parsing would mint fresh ids and nothing could be reused
+ * regardless of the gate. */
 let request =
     (~prev=IncrEval.empty, exp: Exp.t)
     : (WorkerServer.key, WorkerServer.Request.value) => {
@@ -484,14 +484,6 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
     `Quick,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-      let (_, req1) = request(exp1);
-      check(
-        bool,
-        "small enough that the size gate alone would skip incremental",
-        true,
-        Id.Map.length(req1.eval_info_map.statics)
-        < WorkerServer.incremental_min_statics,
-      );
       let (plan1, incr1) = run(exp1);
       check(
         bool,
@@ -501,15 +493,6 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       );
       /* the cold run went from scratch (no prev) and still recorded entries */
       let cold_steps = incr1.steps;
-      check(
-        bool,
-        Printf.sprintf(
-          "cold run is over the cost threshold (%d steps)",
-          cold_steps,
-        ),
-        true,
-        cold_steps >= WorkerServer.incremental_min_prev_steps,
-      );
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
@@ -570,6 +553,88 @@ let test_cheap_small_program_skips_prepass = (): test_case(_) =>
     },
   );
 
+/* The rule alone, on requests that differ only in the two numbers it reads. */
+let test_reuse_rule = (): test_case(_) =>
+  test_case(
+    "reuses after enough steps, in all and for each expression",
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp("let x = 1 in x + 1");
+      let (_, incr) = run(exp);
+      let (_, value) = request(~prev=incr, exp);
+      let (_, entry) = Id.Map.min_elt_exn(value.eval_info_map.statics);
+      let sized = (size): Id.Map.t(EvalInfo.entry) =>
+        List.init(size, ~f=_ => (Id.mk(), entry)) |> Id.Map.of_list;
+      let value = (~entries=incr.entries, ~size, ~steps, ()) => {
+        ...value,
+        eval_info_map: {
+          ...value.eval_info_map,
+          statics: sized(size),
+        },
+        prev: {
+          entries,
+          steps,
+        },
+      };
+      let expect = (msg, expected, value) => {
+        check(bool, msg, expected, WorkerServer.wants_incremental(value));
+        let sent = WorkerServer.without_unused_cache(value);
+        check(
+          bool,
+          msg ++ ": the cache is sent only if it is used",
+          expected,
+          !IncrEval.is_empty(sent.prev),
+        );
+        check(
+          bool,
+          msg ++ ": the worker decides as the client did",
+          expected,
+          WorkerServer.wants_incremental(sent),
+        );
+      };
+      let least = WorkerServer.incremental_min_steps;
+      let each = WorkerServer.incremental_min_steps_per_expression;
+      let size = 2 * least / each;
+      expect(
+        "short, few steps",
+        false,
+        value(~size=5, ~steps=least - 1, ()),
+      );
+      expect("short, many steps", true, value(~size=5, ~steps=least, ()));
+      expect(
+        "long, few steps for its size",
+        false,
+        value(~size, ~steps=each * size - 1, ()),
+      );
+      expect(
+        "long, many steps for its size",
+        true,
+        value(~size, ~steps=each * size, ()),
+      );
+      expect(
+        "nothing to reuse",
+        false,
+        value(~entries=Id.Map.empty, ~size, ~steps=each * size, ()),
+      );
+    },
+  );
+
+let test_stream_is_due = (): test_case(_) =>
+  test_case(
+    "a stream update waits for as much evaluation as the last took to send",
+    `Quick,
+    () => {
+      let due = (unsent, last_send) =>
+        WorkerServer.stream_is_due(
+          ~unsent=Time_ns.Span.of_ms(unsent),
+          ~last_send=Time_ns.Span.of_ms(last_send),
+        );
+      check(bool, "the first is sent after one slice", true, due(15., 0.));
+      check(bool, "too soon", false, due(15., 80.));
+      check(bool, "enough evaluated", true, due(80., 80.));
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -584,6 +649,8 @@ let tests = [
   (
     "WorkerServer cost gate",
     [
+      test_reuse_rule(),
+      test_stream_is_due(),
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
     ],
