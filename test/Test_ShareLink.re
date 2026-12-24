@@ -277,6 +277,78 @@ let attr_of = (name: string, node: H.t): option(string) =>
   | Widget => None
   };
 
+/* Run [f] with the page at [href]; [f] gets a function that reads the address,
+   which history.replaceState changes. */
+let at_address = (href: string, f: (unit => string) => unit): unit => {
+  let location: Js.Unsafe.any = Js.Unsafe.get(FakePage.window, "location");
+  let replace_state = (_, _, url: Js.t(Js.js_string)) =>
+    Js.Unsafe.set(location, "href", url);
+  FakePage.with_props(
+    location, [("href", Js.Unsafe.inject(Js.string(href)))], () =>
+    FakePage.with_props(
+      FakePage.window,
+      [
+        (
+          "history",
+          Js.Unsafe.obj([|
+            (
+              "replaceState",
+              Js.Unsafe.inject(Js.wrap_callback(replace_state)),
+            ),
+          |]),
+        ),
+      ],
+      () =>
+      f(() => Js.to_string(Js.Unsafe.get(location, "href")))
+    )
+  );
+};
+
+let address = [
+  case("a link's address opens as what was shared", () => {
+    let shared: ShareLink.t = {
+      name: "Scratchpad 1 (2)",
+      text: "\"50% & more\" ++ \"é\"\n",
+    };
+    at_address("http://localhost/dev/?old=1#debug", _ => {
+      let url = ShareLink.url(shared);
+      at_address(url, _ =>
+        check(option(link), url, Some(shared), ShareLink.current())
+      );
+      check(
+        bool,
+        "without the page's own fragment",
+        false,
+        String.is_substring(url, ~substring="debug"),
+      );
+    });
+  }),
+  case("only the link is taken out of the address", () =>
+    List.iter(
+      [
+        "http://localhost/dev/?name=Demo&share=1&x=2#y",
+        /* one that does not decode */
+        "http://localhost/dev/?name=Demo&share=%25&x=2#y",
+      ],
+      ~f=href =>
+      at_address(
+        href,
+        address => {
+          check(bool, "there is a link", true, ShareLink.in_address());
+          ShareLink.clear_address();
+          check(bool, "it is gone", false, ShareLink.in_address());
+          check(
+            string,
+            "the rest stays",
+            "http://localhost/dev/?x=2#y",
+            address(),
+          );
+        },
+      )
+    )
+  ),
+];
+
 /* Fake #link-toast element and controllable timers on window/document. */
 let make_toast_harness: Js.Unsafe.any =
   Js.Unsafe.eval_string(
@@ -600,4 +672,7 @@ let toast_tests = [
   }),
 ];
 
-let tests = ("ShareLink", opening @ renaming @ reading @ toast_tests);
+let tests = (
+  "ShareLink",
+  opening @ renaming @ reading @ address @ toast_tests,
+);
