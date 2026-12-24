@@ -1073,6 +1073,27 @@ let test_sig_recursive_sig_member =
     {|let m : { type T = { let x : T }; let a : T } = { let a = { let x = 42 } } in m.a.x|},
   );
 
+let test_sig_shadowed_module_item_not_checked =
+  reports_errors(
+    0,
+    "A module shadowed by a later one of its name is not checked against the signature",
+    {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
+  );
+
+let test_sig_shadowed_let_item_not_checked =
+  reports_errors(
+    0,
+    "A value shadowed by a later one of its name is not checked against the signature",
+    {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
+  );
+
+let test_sig_last_item_checked =
+  reports_errors(
+    1,
+    "The last item of a name is checked against the signature",
+    {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1391,6 +1412,9 @@ let tests = (
     test_sig_module_as_let,
     test_sig_module_names_types_above,
     test_sig_module_unknown,
+    test_sig_shadowed_module_item_not_checked,
+    test_sig_shadowed_let_item_not_checked,
+    test_sig_last_item_checked,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
     test_sig_unbound_not_captured_by_later_member,

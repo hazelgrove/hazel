@@ -409,13 +409,21 @@ let wrap_item =
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
+  /* The signature is of the last item of each name, the one that is exported. */
+  let (expanded, _) =
+    List.fold_right(
+      items,
+      ~init=(labeled_tuple_exp(value_exports), ana_labels),
+      ~f=(item, (body, ana_labels)) =>
+      (
+        wrap_item(~ana_labels, item, body),
+        List.filter(ana_labels, ~f=((name, _)) =>
+          !List.mem(item_bound_names(item), name, ~equal=String.equal)
+        ),
+      )
+    );
   {
-    expanded:
-      List.fold_right(
-        ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
-        items,
-      ),
+    expanded,
     value_exports,
   };
 };

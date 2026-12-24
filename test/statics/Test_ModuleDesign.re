@@ -401,6 +401,61 @@ let at_signatures = [
     ],
   },
   {
+    signature: "{ module n : { let x : Int; let y : Bool }; let z : Int }",
+    shown: "(n=(x=Int, y=Bool), z=Int)",
+    takes: ".n.x",
+    modules: [
+      (
+        None,
+        "right",
+        "{ module n = { let x = 1; let y = true }; let z = 2 }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "a member of the wrong type",
+        "{ module n = { let x = true; let y = true }; let z = 2 }",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
+        "a missing member",
+        "{ module n = { let x = 1 }; let z = 2 }",
+        Errors([
+          "{ let x = 1 }: Expecting a tuple of 2 elements but got 1 element; missing label y",
+        ]),
+      ),
+      (
+        None,
+        "a value for a module",
+        "{ module n = 1; let z = 2 }",
+        Errors([
+          "1: Expecting type (x=Int, y=Bool) but got inconsistent type Int",
+        ]),
+      ),
+      (
+        None,
+        "a value of its name",
+        "{ let n = { let x = 1; let y = true }; let z = 2 }",
+        Runs("1"),
+      ),
+      (
+        None,
+        "a type of its name",
+        "{ type n = Int; let z = 2 }",
+        Errors([
+          "{ type n = Int; let z = 2 }: Expecting a tuple of 2 elements but got 1 element; missing label n",
+        ]),
+      ),
+      (
+        None,
+        "another module of its name before it",
+        "{ module n = { let x = true }; module n = { let x = 1; let y = true }; let z = 2 }",
+        Runs("1"),
+      ),
+    ],
+  },
+  {
     signature: "{ type T = Int; let x : T; let y : T -> Bool }",
     shown: "(x=Int, y=Int -> Bool)",
     takes: ".x",
@@ -576,7 +631,8 @@ let module_for_a_value =
 type member =
   | Value(string, ty, fault)
   | Type(string, ty, fault)
-  | Module(string, list(member), fault)
+  /* After `let` or `module`. */
+  | Module(string, string, list(member), fault)
 and ty =
   | Int
   | Bool
@@ -605,8 +661,8 @@ let rec signature_text = (members: list(member)): string =>
            fun
            | Value(x, ty, _) => "let " ++ x ++ " : " ++ ty_text(ty)
            | Type(name, ty, _) => "type " ++ name ++ " = " ++ ty_text(ty)
-           | Module(x, members, _) =>
-             "let " ++ x ++ " : " ++ signature_text(members),
+           | Module(keyword, x, members, _) =>
+             keyword ++ " " ++ x ++ " : " ++ signature_text(members),
        ),
      )
   ++ " }";
@@ -624,18 +680,24 @@ let rec module_text = (types, members: list(member)): string => {
     List.fold_map(members, ~init=types, ~f=(types, member) =>
       switch (member) {
       | Value(_, _, Missing)
-      | Module(_, _, Missing) => (types, None)
+      | Module(_, _, _, Missing) => (types, None)
       | Value(x, _, Wrong_kind)
-      | Module(x, _, Wrong_kind) => (types, Some("type " ++ x ++ " = Int"))
+      | Module(_, x, _, Wrong_kind) => (
+          types,
+          Some("type " ++ x ++ " = Int"),
+        )
       | Value(x, ty, Right) => (
           types,
           Some("let " ++ x ++ " = " ++ value(types, ty)),
         )
       | Value(x, _, Wrong_type)
-      | Module(x, _, Wrong_type) => (types, Some("let " ++ x ++ " = \"\""))
-      | Module(x, members, Right) => (
+      | Module(_, x, _, Wrong_type) => (
           types,
-          Some("let " ++ x ++ " = " ++ module_text(types, members)),
+          Some("let " ++ x ++ " = \"\""),
+        )
+      | Module(keyword, x, members, Right) => (
+          types,
+          Some(keyword ++ " " ++ x ++ " = " ++ module_text(types, members)),
         )
       | Type(name, ty, fault) =>
         /* What the signature's type is, read where it is declared. */
@@ -701,8 +763,10 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             ),
             (
               depth == 0 ? 0 : 1,
-              map(
-                members => (Module(x, members, fault), types),
+              map2(
+                (keyword, members) =>
+                  (Module(keyword, x, members, fault), types),
+                oneof_list(["let", "module"]),
                 int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=0),
               ),
             ),
