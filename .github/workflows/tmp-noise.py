@@ -21,4 +21,15 @@ for r in runs:
     for n, v in r["run"]["tests"].items(): s[n.split(" › ")[0]] = s.get(n.split(" › ")[0], 0) + v
     suites.append(s)
 out["suites"] = table(suites, 30)
+out["instructions"] = [r["run"]["instructions"] for r in runs]
+out["rate"] = [round((tt.rate(r["run"]) or 0) / 1e9, 3) for r in runs]
+import itertools
+def worst(b, h):
+    """As if everything of ours had changed, and only the libraries not."""
+    h = json.loads(json.dumps(h))
+    for n, v in h["build"]["steps"].items():
+        if not n.startswith(".js/"): v[0] = "changed"
+    p = tt.compare_numbers(b, h)
+    return [round(tt.change_pct(p[0]), 2), round(tt.change_pct(p[1]), 2), len(p[0]["slower"]), len(p[1]["slower"])]
+out["pairs"] = [worst(a, b) for a, b in itertools.permutations(runs, 2)]
 print(json.dumps(out, ensure_ascii=False)[:60000])

@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Tests for bench/test_times.py: reading the times and deciding. Standard
+library only, run like bench/test_perf_report.py."""
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_times as tt  # noqa: E402
+
+
+def finish(args, seconds, targets=None, code=0):
+    return json.dumps({"cat": "process", "name": "finish", "args": {
+        "process_args": args, "exit": code, **({"target_files": targets} if targets else {}),
+        "rusage": {"user_cpu_time": int(seconds * 8e8), "system_cpu_time": int(seconds * 2e8)}}})
+
+
+def numbers(tests, run_secs, steps=None, rate=tt.REFERENCE_RATE):
+    return {"version": 1, "head": "h", "kind": "k", "shards": 4,
+            "build": {"secs": 1.0, "steps": steps or {}},
+            "run": {"secs": run_secs, "passed": True, "tests": tests,
+                    "instructions": rate and run_secs * rate}, "scripts": {"secs": 1.0}}
+
+
+class ReadTimes(unittest.TestCase):
+    def test_trace(self):
+        root = os.path.abspath("_build/default")
+        events = [
+            "", json.dumps({"cat": "log", "name": "info"}),
+            finish(["-config"], 9),
+            # relative or absolute; a step is named by its .cmo
+            finish(["-c"], 2, ["_build/default/test/A.cmi", "_build/default/test/A.cmo"]),
+            finish(["compile"], 3, [f"{root}/test/A.cmo.js"]),
+            finish(["-modules", "a.ml"], 9, ["_build/.actions/default/x"]),
+            finish(["--test", "test_run_node.js"], 4, ["_build/.actions/default/z"]),
+            finish(["./run_node.sh", "-q"], 200, ["_build/.actions/default/y"])]
+        steps, run, passed, scripts = tt.read_trace(events, root)
+        self.assertEqual({n: round(s, 3) for n, s in steps.items()},
+                         {"test/A.cmo": 2, "test/A.cmo.js": 3})
+        self.assertAlmostEqual(run, 200)
+        self.assertTrue(passed)
+        self.assertAlmostEqual(scripts, 4)
+
+    def test_a_run_that_failed_or_was_not_reached(self):
+        self.assertEqual(tt.read_trace([finish(["./run_node.sh", "-q"], 9, code=1)], "/r")[1:3],
+                         (9, False))
+        self.assertEqual(tt.read_trace([], "/r")[1:3], (None, False))
+
+    def test_cached_steps_keep_the_time_of_the_run_that_did_them(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("Ran.cmo", "Known.cmo", "Unknown.cmo", "notes.txt"):
+                with open(os.path.join(root, name), "w") as f:
+                    f.write(name)
+            key = tt.digest(os.path.join(root, "Known.cmo"))
+            steps = tt.with_cached({"Ran.cmo": 1.5}, root,
+                                   {f"Known.cmo {key}": 7, "Unknown.cmo other": 9})
+        self.assertEqual({n: s for n, (_, s) in steps.items()},
+                         {"Ran.cmo": 1.5, "Known.cmo": 7, "Unknown.cmo": None})
+
+    def test_tests_of_the_latest_run(self):
+        with tempfile.TemporaryDirectory() as build:
+            for when, run, seconds in ((1, "old", 9), (2, "new", 1)):
+                folder = f"{build}/haz3ltest-shards/{run}"
+                os.makedirs(folder)
+                for shard in "01":
+                    open(f"{folder}/{shard}.log", "w").close()
+                    with open(f"{folder}/{shard}.times", "w", encoding="utf-8") as f:
+                        f.write(f"S\tt{shard}\t{seconds}\nS\ttwice\t0.5\n")
+                    os.utime(f.name, (when, when))
+                    with open(f"{folder}/{shard}.perf", "w") as f:
+                        f.write("# started on\n\n700,,instructions:u,9,100.00,,\n")
+            self.assertEqual(tt.read_tests(build),
+                             ({"S › t0": 1, "S › t1": 1, "S › twice": 1}, 2, 1400))
+            with open(f"{build}/haz3ltest-shards/new/1.perf", "w") as f:
+                f.write("<not supported>,,instructions:u,0,100.00,,\n")
+            self.assertIsNone(tt.read_tests(build)[2])
+
+    def test_module_names(self):
+        for step in ("test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js",
+                     "test/Test_Editing.re.pp.ml"):
+            self.assertEqual(tt.module_of(step), "Test_Editing")
+        self.assertEqual(tt.module_of("test/haz3ltest.bc.js"), "haz3ltest.bc.js")
+
+
+class Limits(unittest.TestCase):
+    def run_limits(self, tests, steps=None, known=None, rate=tt.REFERENCE_RATE):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump(numbers(tests, 100, steps, rate), f)
+            f.flush()
+            out = io.StringIO()
+            with mock.patch.object(tt, "KNOWN_TESTS", known or {}), \
+                    mock.patch.object(tt, "KNOWN_MODULES", {}), contextlib.redirect_stdout(out):
+                return tt.limits(argparse.Namespace(numbers=f.name)), out.getvalue()
+
+    def test_limits(self):
+        self.assertEqual(self.run_limits({"S › a": 9.9})[0], 0)
+        code, text = self.run_limits({"S › a": 10.1})
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "^::error .*S › a: running it takes 10.1 s.*`Slow")
+        # a machine half as fast, and one whose speed is not known
+        for slow in (tt.REFERENCE_RATE / 2, None):
+            self.assertEqual(self.run_limits({"S › a": 19}, rate=slow)[0], 0)
+            self.assertEqual(self.run_limits({"S › a": 21}, rate=slow)[0], 1)
+        # a module's steps count together
+        code, text = self.run_limits({}, {"t/M.cmo": ["d", 11], "t/M.cmo.js": ["d", 20],
+                                          "t/N.cmo": ["d", None]})
+        self.assertEqual(code, 1)
+        self.assertRegex(text, "^::error .*M: compiling it takes 31.0 s.*Split")
+
+    def test_exceptions(self):
+        known = {"S › a": (12, "why")}
+        self.assertEqual(self.run_limits({"S › a": 17}, known=known), (
+            0, "No test is over 10 s, no module over 30 s.\n"))
+        self.assertEqual(self.run_limits({"S › a": 19}, known=known)[0], 1)
+        for tests in ({"S › a": 2}, {"S › b": 2}):
+            code, text = self.run_limits(tests, known=known)
+            self.assertEqual(code, 0)
+            self.assertRegex(text, "^::warning .*S › a no longer needs")
+
+
+class Compare(unittest.TestCase):
+    def test_new_tests_and_slower_ones(self):
+        base = numbers({"a": 10, "b": 1, "gone": 2, "small": .1}, 200)
+        head = numbers({"a": 15, "b": 1.1, "new": 9, "small": .3}, 220)
+        run = tt.compare_numbers(base, head)[1]
+        self.assertEqual(run, {
+            "label": "Running the quick tests", "baseSecs": 200, "headSecs": 220, "repeats": 1,
+            "spreadPct": tt.SPREAD_PCT[tt.RUN], "newTestsSecs": 7,
+            "slower": [{"name": "a", "baseSecs": 10, "headSecs": 15}]})
+        self.assertTrue(tt.told(run))
+        self.assertIn("10.0% more than on dev (200.0 s), +7.0 s from what is new or gone",
+                      tt.sentence([run]))
+
+    def test_a_slower_machine_is_no_difference(self):
+        base, head = numbers({"a": 10}, 200, rate=4e9), numbers({"a": 15}, 300, rate=8e9 / 3)
+        run = tt.compare_numbers(base, head)[1]
+        self.assertEqual((run["headSecs"], run["slower"]), (200, []))
+        head["run"]["instructions"] = None
+        run = tt.compare_numbers(base, head)[1]
+        self.assertEqual((run["headSecs"], run["spreadPct"]), (300, tt.UNCOUNTED_SPREAD_PCT))
+
+    def test_unchanged_steps_tell_the_machine_s_speed(self):
+        base = numbers({}, 1, {"A.cmo": ["1", 10], "B.cmo": ["1", 10], "C.cmo": ["1", 5],
+                               "D.cmo": ["1", None]})
+        head = numbers({}, 1, {"A.cmo": ["1", 20], "B.cmo": ["2", 28], "C.cmo": ["2", None],
+                               "D.cmo": ["1", 8], "New.cmo": ["1", 2]})
+        build = tt.compare_numbers(base, head)[0]
+        self.assertEqual((build["baseSecs"], build["headSecs"], build["newTestsSecs"]), (29, 34, 1))
+        self.assertEqual([(s["name"], s["headSecs"]) for s in build["slower"]], [("B", 14)])
+
+    def test_told_needs_twice_the_spread(self):
+        p = {"baseSecs": 100, "headSecs": 106, "spreadPct": 1}
+        self.assertTrue(tt.told(p))
+        self.assertFalse(tt.told({**p, "headSecs": 105}))
+        self.assertFalse(tt.told({**p, "spreadPct": 4}))
+
+    def test_dev_commits_follow_first_parents(self):
+        commits = [("m", ["d2", "side"]), ("side", ["d1"]), ("d2", ["d1"]), ("d1", [])]
+        listed = [{"sha": c, "parents": [{"sha": p} for p in ps]} for c, ps in commits]
+        for head, found in (("pr", ["m", "d2", "d1"]), ("m", ["d2", "d1"])):
+            with mock.patch.object(tt, "gh", lambda path, *_: (
+                    {"merge_base_commit": {"sha": "m"}} if "/compare/" in path else listed)):
+                self.assertEqual(list(tt.dev_commits("r", "dev", head)), found)
+
+    def test_stored_numbers_of_the_nearest_commit_that_fits(self):
+        def artifact(sha, repo=1):
+            return {"expired": False, "name": sha, "workflow_run": {
+                "id": 1, "head_sha": sha, "repository_id": 1, "head_repository_id": repo}}
+        by_sha = {"fork": [artifact("fork", repo=2)], "none": [], "failed": [artifact("failed")],
+                  "good": [artifact("good")], "older": [artifact("older")]}
+        data = {"failed": {**numbers({}, 4), "run": {"passed": False}}, "good": numbers({}, 5), "older": numbers({}, 6)}
+        with mock.patch.object(tt, "gh", lambda path, *_: {
+                "artifacts": by_sha[path.rsplit("-", 1)[1]]}), \
+                mock.patch.object(tt, "download", lambda _, a: data[a["name"]]):
+            found = tt.stored("r", by_sha, numbers({}, 5))
+        self.assertEqual([d["run"]["secs"] for d in found], [5, 6])
+
+    def test_summary(self):
+        base, head = numbers({"S › a|b": 3}, 100), numbers({"S › a|b": 4}, 102)
+        text = tt.summary(head, base, [tt.compare_numbers(base, head)[1]], [base])
+        self.assertIn("| Running the quick tests | 102.0 | 100.0 | +2.0% | +0.0 | 100.0 to 100.0 (1) |", text)
+        self.assertIn(r"| S › a\|b | 4.0 | 3.0 |", text)
+        self.assertIn("Not compared", tt.summary(head, None, [], []))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -158,8 +158,12 @@ trap 'exit 143' TERM
 echo "Running the tests in $SHARDS processes (HAZEL_TEST_SHARDS=1 for one)"
 echo "Logs: $SHARD_DIR"
 for ((i = 0; i < SHARDS; i++)); do
+  # CI sets this where perf works, for bench/test_times.py.
+  count=()
+  [ "$HAZEL_TEST_COUNT_INSTRUCTIONS" != 1 ] ||
+    count=(perf stat -x, -e instructions:u -o "$SHARD_DIR/$i.perf" --)
   HAZEL_TEST_SHARD="$i/$SHARDS" HAZEL_JUNIT_PATH="$SHARD_DIR/$i.xml" \
-    "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
+    "${count[@]}" "${TEST_CMD[@]}" "$@" >"$SHARD_DIR/$i.log" 2>&1 &
   pids[i]=$!
 done
 

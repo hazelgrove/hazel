@@ -18,16 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-hazel-toolchain
+      - run: |
+          tools="linux-tools-$(uname -r)"
+          sudo apt-get install -yq "$tools" || { sudo apt-get update -q && sudo apt-get install -yq "$tools"; }
+          sudo sysctl kernel.perf_event_paranoid=1
+          perf stat -e instructions:u true
+          echo "HAZEL_TEST_COUNT_INSTRUCTIONS=1" >> "$GITHUB_ENV"
       - run: make ci-test-quick
       - run: python3 bench/test_times.py measure --head ${{ github.sha }} --out noise-${{ matrix.n }}.json
-      - name: Does perf count instructions
-        if: ${{ always() && matrix.n <= 2 }}
-        run: |
-          (sudo apt-get update -q && sudo apt-get install -yq linux-tools-common linux-tools-$(uname -r)) > apt.log 2>&1 || tail -3 apt.log
-          sudo sysctl kernel.perf_event_paranoid=-1 || true
-          perf stat -e instructions:u,task-clock true > perf.txt 2>&1 || true
-          cat perf.txt
-          echo "::notice title=perf::$(tr '\n' ' ' < perf.txt | cut -c1-900) cpu: $(lscpu | grep 'Model name' | tr -s ' ')"
       - uses: actions/upload-artifact@v4
         with:
           name: noise-${{ matrix.n }}
