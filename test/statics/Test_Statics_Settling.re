@@ -338,7 +338,7 @@ let other_marks_on_a_typ =
           BadTrivAp(ty),
           DotOperatorRequiresTuple,
           TupleExtensionRequiresTuples,
-          LabelNotFound("a", []),
+          LabelNotFound(Tuple, "a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
           BadTheorem(ty),
