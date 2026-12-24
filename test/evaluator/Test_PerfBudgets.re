@@ -266,6 +266,7 @@ let mutual_test = () => {
       "(e, o) : (Int -> Bool, Int -> Bool)",
       "(e : Int -> Bool, o : Int -> Bool)",
       "((e : Int -> Bool), o)",
+      "^^fold((e : Int -> Bool, o : Int -> Bool))",
     ],
     ~f=binder => {
       let (_, annotated) = work(~binder, ());

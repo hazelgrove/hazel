@@ -405,6 +405,8 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           "let ((e : Int -> ?), o : ? -> Int) = " ++ both,
           "(Int -> ?, ? -> Int)",
         );
+        /* a projector on the binder changes nothing */
+        fixpoint_as_written("let ^^fold((f : Int -> ?)) = " ++ f, "Int -> ?");
       },
     ),
     /* A fixpoint types itself from its binder, so each unrolling must keep
