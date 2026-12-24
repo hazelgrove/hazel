@@ -274,7 +274,7 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 - **Implicit `typfun`.** A term checked against `poly a -> t` that is not
   itself a `typfun` is checked against `t`, and elaborates to
   `typfun a -> …`. This applies to every form whose own type is never a
-  `poly` (`introduces`): literals of every kind, functions and partial
+  `poly` (`place`): literals of every kind, functions and partial
   applications, operations, constructors and their applications; and to the
   empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would. `let`,
   `if`, `case` and parentheses pass the expected type to their parts, and a
