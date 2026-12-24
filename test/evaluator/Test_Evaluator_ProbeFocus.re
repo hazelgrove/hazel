@@ -2978,8 +2978,7 @@ classify(5)|},
           |> move(1, 5)
           |> finish;
         let call = enclosing_call(Live.sample(1, 0, in_f));
-        let pinned =
-          act(Project(SampleFocus(TogglePin(call))), in_f) |> finish;
+        let pinned = act(Project(SampleFocus(TogglePin(call))), in_f);
         let show = t =>
           Live.focus(t).pinned
           |> Option.value_map(~default="none", ~f=l =>
