@@ -171,7 +171,8 @@ in the merge queue. Pushes to working branches (`finish/**`, `**.partial-*`,
 `mm/suggested/**`, `tyvars*`, `cut/**`, `small-merge-*`) start neither CI nor a
 preview, so do not open a PR from a branch of this repository with such a name:
 it would never get its required checks. `ci.yml` calls
-`.github/workflows/checks.yml`, which defines four checks that run in parallel:
+`.github/workflows/checks.yml` and `coverage.yml`, which define four checks that
+run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
@@ -182,8 +183,9 @@ it would never get its required checks. `ci.yml` calls
 - **Coverage** — the quick tests again, instrumented, for the Codecov upload and
   the coverage artifact (see the
   [test README](test/README.md#continuous-integration)). Not required. On pushes
-  to `dev` and to branches with an open PR into `dev`; a PR opened after its last
-  push gets it on the next one.
+  to `dev` and to branches with an open PR into `dev`, and when a PR into `dev`
+  is opened, reopened or retargeted to it (`coverage-pr.yml`), unless its head
+  commit has a Coverage run already; not for fork PRs.
 - **Full tests** — the whole suite. Only in the merge queue (and on `dev` if the
   queue didn't already pass the commit), to spare the runner limit, or on demand
   via `.github/workflows/pre-land-full-tests.yml`; it takes about 20 minutes, so

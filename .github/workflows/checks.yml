@@ -1,10 +1,9 @@
 # The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
-# choose which to run. Four independent jobs: they start together and each
+# choose which to run. Three independent jobs: they start together and each
 # re-runs alone. Static and Fast are separate jobs because they build different
-# dune profiles and share no output, and Coverage because its instrumented build
-# is slower and shares none with a plain one. Which checks are required is set in
-# the `dev` ruleset, not here.
+# dune profiles and share no output. Which checks are required is set in the
+# `dev` ruleset, not here. Coverage is coverage.yml's.
 name: Checks
 
 on:
@@ -22,16 +21,10 @@ on:
         description: Run Full tests (the whole suite, QCheck properties included).
         type: boolean
         default: true
-      run-coverage:
-        description: >
-          Run Coverage (the quick tests, instrumented), which sends to Codecov
-          and keeps coverage-quick.json. Only ci.yml asks for it.
-        type: boolean
-        default: false
       upload-coverage:
         description: >
           Measure Full tests' coverage (which adds the Slow-tagged QCheck paths
-          to Coverage's), send it to Codecov and keep it as a run artifact. Off
+          to coverage.yml's), send it to Codecov and keep it as a run artifact. Off
           for forks and pre-land runs, which get no token.
         type: boolean
         default: true
@@ -149,49 +142,6 @@ jobs:
         run: make ci-test-perf
         timeout-minutes: 10
 
-  # Not required: coverage is informational (codecov.yml). Full tests measures
-  # its own.
-  Coverage:
-    name: Coverage
-    if: ${{ inputs.run-coverage }}
-    runs-on: ubuntu-24.04-arm
-    # Without this, GitHub's 360-min default applies.
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout the hazel repo
-        uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-hazel-toolchain
-
-      - name: Run quick tests with coverage
-        run: make ci-coverage
-        timeout-minutes: 20
-
-      # A Codecov outage must not fail the run.
-      - name: Send coverage report to Codecov
-        continue-on-error: true
-        run: bisect-ppx-report send-to Codecov --verbose
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-      # The same counts with the commit, kept with the run for tools that ask
-      # which lines no test ran (test/README.md).
-      - name: Write coverage report
-        continue-on-error: true
-        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
-
-      - name: Keep coverage report
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-quick
-          path: coverage-quick.json
-          retention-days: 30
-          # A re-run of the job replaces its artifact instead of failing.
-          overwrite: true
-
   Full:
     name: Full tests
     if: ${{ inputs.run-full }}
@@ -226,7 +176,7 @@ jobs:
           fi
         timeout-minutes: 60
 
-      # Informational, as in Coverage: a Codecov outage must not fail the run.
+      # Informational, as in coverage.yml: a Codecov outage must not fail the run.
       # Merges with Coverage's upload for the same commit.
       - name: Send coverage report to Codecov
         if: ${{ inputs.upload-coverage }}

@@ -1,5 +1,5 @@
-// Decides which of checks.yml's jobs ci.yml's `Plan checks` job runs on a
-// commit. Each check runs once per commit: one whose latest verdict on this
+// Decides which of checks.yml's jobs and coverage.yml's ci.yml's `Plan checks`
+// job runs on a commit, and whether coverage-pr.yml runs Coverage. Each check runs once per commit: one whose latest verdict on this
 // commit is a pass is reused (reported as skipped) rather than run again.
 //
 // The rules, each covered by plan-checks.test.js:
@@ -21,15 +21,25 @@
 // `Full tests` is wanted only when `wantFull` is set (the merge queue and dev),
 // and `Coverage` only when `wantCoverage` is: a push to dev, or to a branch with
 // an open pull request into dev (assumed if that cannot be looked up).
-// Outputs are the strings 'true'/'false' for checks.yml's run-* inputs.
+//
+// A pull request can be opened after its last push, which then ran without
+// Coverage. So coverage-pr.yml asks here when one is opened or reopened, or its
+// base becomes dev; no other check runs then. Coverage runs unless the commit
+// has a Coverage run already, waiting first for the push's CI runs to create
+// theirs or skip it. Not for forks, whose checks are fork-ci.yml's.
+//
+// Outputs are the strings 'true'/'false': checks.yml's run-* inputs, and whether
+// to call coverage.yml.
 
 'use strict';
+
+const COVERAGE = 'checks / Coverage';
 
 const CHECKS = [
   { output: 'run-static', name: 'checks / Static checks' },
   { output: 'run-fast', name: 'checks / Fast checks' },
   { output: 'run-full', name: 'checks / Full tests' },
-  { output: 'run-coverage', name: 'checks / Coverage' },
+  { output: 'run-coverage', name: COVERAGE },
 ];
 
 const completedAt = (run) => {
@@ -113,11 +123,105 @@ async function wantsCoverage({ github, context, core }) {
   }
 }
 
+// How long to wait for a push's CI runs: well over what their plan job takes.
+const POLL_MS = 15000;
+const POLLS = 40;
+
+// Wait until every unfinished push run of ci.yml on `sha` has either created its
+// Coverage job or skipped it. A skipped call of coverage.yml is listed under the
+// caller's name alone, `checks`.
+async function awaitPushRuns({ github, context, core, sha, sleep }) {
+  for (let poll = 0; poll < POLLS; poll++) {
+    const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+      ...context.repo,
+      workflow_id: 'ci.yml',
+      head_sha: sha,
+      event: 'push',
+      per_page: 100,
+    });
+    let undecided = false;
+    for (const { id, status } of runs) {
+      if (status === 'completed') continue;
+      const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        ...context.repo,
+        run_id: id,
+        per_page: 100,
+      });
+      const decided = jobs.some(
+        (j) => j.name === COVERAGE || (j.name === 'checks' && j.conclusion === 'skipped')
+      );
+      if (!decided) undecided = true;
+    }
+    if (!undecided) return;
+    await sleep(POLL_MS);
+  }
+  core.warning(`A push run on ${sha} has not decided on Coverage; not waiting any longer.`);
+}
+
+// Should the pull request event at hand run Coverage?
+async function prWantsCoverage({ github, context, core, attempt, sleep }) {
+  const { action, changes, pull_request: pr } = context.payload;
+  const cameIntoDev =
+    action === 'opened' || action === 'reopened' || (action === 'edited' && Boolean(changes?.base));
+  const { owner, repo } = context.repo;
+  if (!cameIntoDev || pr.base.ref !== 'dev' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
+    return false;
+  }
+  const sha = pr.head.sha;
+  // A branch from before coverage.yml cannot run it, and its pushes measure
+  // coverage in Fast checks.
+  try {
+    await github.rest.repos.getContent({
+      ...context.repo,
+      path: '.github/workflows/coverage.yml',
+      ref: sha,
+    });
+  } catch (err) {
+    if (err.status === 404) {
+      core.info(`${sha} has no coverage.yml: not running Coverage.`);
+      return false;
+    }
+    core.warning(`Could not look for coverage.yml at ${sha} (${err.status || '?'} ${err.message}).`);
+  }
+  if (attempt > 1) return true;
+  try {
+    await awaitPushRuns({ github, context, core, sha, sleep });
+    const checkRuns = await github.paginate(github.rest.checks.listForRef, {
+      ...context.repo,
+      ref: sha,
+      filter: 'all',
+      per_page: 100,
+    });
+    // Running, passed or failed; a skipped or cancelled one left no report.
+    const existing = checkRuns.find(
+      (r) =>
+        r.app?.slug === 'github-actions' &&
+        r.name === COVERAGE &&
+        !['skipped', 'cancelled'].includes(r.conclusion)
+    );
+    if (existing) core.info(`${COVERAGE}: run ${existing.id} covers ${sha}, skipped`);
+    return !existing;
+  } catch (err) {
+    core.warning(
+      `Could not look for a Coverage run of ${sha} (${err.status || '?'} ${err.message}); running Coverage.`
+    );
+    return true;
+  }
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Entry point for actions/github-script:
 //   await require('./.github/scripts/plan-checks.js').run({ github, context, core })
-async function run({ github, context, core, env = process.env }) {
-  const wantFull = env.WANT_FULL === 'true';
+async function run({ github, context, core, env = process.env, sleep = delay }) {
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
+  if (context.eventName === 'pull_request') {
+    const wanted = await prWantsCoverage({ github, context, core, attempt, sleep });
+    const outputs = { 'run-coverage': String(wanted) };
+    core.setOutput('run-coverage', outputs['run-coverage']);
+    return outputs;
+  }
+  const wantFull = env.WANT_FULL === 'true';
   const wantCoverage = await wantsCoverage({ github, context, core });
   let checkRuns = null;
   if (attempt <= 1) {

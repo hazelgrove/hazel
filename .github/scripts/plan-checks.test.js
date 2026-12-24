@@ -320,3 +320,122 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
     }
   });
 }
+
+// run() on a pull_request event, which coverage-pr.yml asks about. `pushRuns` is
+// the answer to each successive listing of ci.yml's runs: [status, jobs] pairs.
+async function onPullRequest({
+  action = 'opened',
+  changes,
+  base = 'dev',
+  head = 'o/r',
+  attempt = '1',
+  pushRuns = [[]],
+  checkRuns = [],
+  contentError,
+  listError,
+} = {}) {
+  const f = fakes({});
+  let poll = -1;
+  let sleeps = 0;
+  let current = [];
+  f.github.rest.repos = {
+    getContent: async () => {
+      if (contentError) throw contentError;
+    },
+  };
+  f.github.rest.actions = {
+    listWorkflowRuns: Symbol('listWorkflowRuns'),
+    listJobsForWorkflowRun: Symbol('listJobsForWorkflowRun'),
+  };
+  f.github.paginate = async (fn, params) => {
+    f.calls.push({ fn, params });
+    if (listError) throw listError;
+    if (fn === f.github.rest.checks.listForRef) return checkRuns;
+    if (fn === f.github.rest.actions.listJobsForWorkflowRun) return current[params.run_id][1];
+    poll = Math.min(poll + 1, pushRuns.length - 1);
+    current = pushRuns[poll];
+    return current.map(([status], id) => ({ id, status }));
+  };
+  const context = {
+    ...f.context,
+    eventName: 'pull_request',
+    payload: {
+      action,
+      changes,
+      pull_request: { base: { ref: base }, head: { sha: 'head1', repo: { full_name: head } } },
+    },
+  };
+  const env = { GITHUB_RUN_ATTEMPT: attempt };
+  await run({ ...f, context, env, sleep: async () => sleeps++ });
+  assert.deepEqual(Object.keys(f.outputs), ['run-coverage']);
+  return { ...f, sleeps, wanted: f.outputs['run-coverage'] };
+}
+
+const job = (name, status = 'completed', conclusion = null) => ({ name, status, conclusion });
+const planning = ['in_progress', [job('Plan checks', 'in_progress')]];
+const skipping = ['in_progress', [job('checks', 'completed', 'skipped')]];
+const covering = ['in_progress', [job(COVERAGE, 'queued')]];
+
+for (const { name, input, want } of [
+  { name: 'opened', input: {}, want: 'true' },
+  { name: 'reopened', input: { action: 'reopened' }, want: 'true' },
+  { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'true' },
+  { name: 'title or text edited', input: { action: 'edited', changes: { title: {} } }, want: 'false' },
+  { name: 'base other than dev', input: { base: 'feature' }, want: 'false' },
+  { name: 'fork', input: { head: 'someone/r' }, want: 'false' },
+  { name: 'head without coverage.yml', input: { contentError: Object.assign(new Error('nf'), { status: 404 }) }, want: 'false' },
+  { name: 'coverage.yml lookup fails', input: { contentError: new Error('no') }, want: 'true' },
+  { name: 'Coverage passed', input: { checkRuns: [cr(COVERAGE, 'success', 1)] }, want: 'false' },
+  { name: 'Coverage failed', input: { checkRuns: [cr(COVERAGE, 'failure', 1)] }, want: 'false' },
+  { name: 'Coverage running', input: { checkRuns: [cr(COVERAGE, null, 0)] }, want: 'false' },
+  {
+    name: 'Coverage only skipped or cancelled',
+    input: { checkRuns: [cr(COVERAGE, 'skipped', 1), cr(COVERAGE, 'cancelled', 2)] },
+    want: 'true',
+  },
+  { name: 'only the required checks ran', input: { checkRuns: [cr(FAST, 'success', 1), cr('checks', 'skipped', 1)] }, want: 'true' },
+  { name: 'runs cannot be listed', input: { listError: new Error('no') }, want: 'true' },
+  { name: 're-run', input: { attempt: '2', checkRuns: [cr(COVERAGE, 'success', 1)] }, want: 'true' },
+]) {
+  test(`run(): pull request, ${name}: ${want}`, async () => {
+    assert.equal((await onPullRequest(input)).wanted, want);
+  });
+}
+
+test('run(): pull request, an event it ignores asks GitHub nothing', async () => {
+  const f = await onPullRequest({ action: 'edited', changes: { body: {} } });
+  assert.equal(f.calls.length, 0);
+});
+
+test('run(): pull request waits for the push run to skip Coverage', async () => {
+  const f = await onPullRequest({ pushRuns: [[planning], [planning], [skipping]] });
+  assert.equal(f.sleeps, 2);
+  assert.equal(f.wanted, 'true');
+  assert.deepEqual(f.calls[0].params, {
+    owner: 'o',
+    repo: 'r',
+    workflow_id: 'ci.yml',
+    head_sha: 'head1',
+    event: 'push',
+    per_page: 100,
+  });
+});
+
+test("run(): pull request waits for the push run's Coverage job and leaves it to it", async () => {
+  const f = await onPullRequest({ pushRuns: [[planning], [covering]], checkRuns: [cr(COVERAGE, null, 0)] });
+  assert.equal(f.sleeps, 1);
+  assert.equal(f.wanted, 'false');
+});
+
+test('run(): pull request does not wait for a finished push run', async () => {
+  const f = await onPullRequest({ pushRuns: [[['completed', []]]] });
+  assert.equal(f.sleeps, 0);
+  assert.equal(f.wanted, 'true');
+});
+
+test('run(): pull request stops waiting in the end', async () => {
+  const f = await onPullRequest({ pushRuns: [[planning]] });
+  assert.equal(f.warnings.length, 1);
+  assert.equal(f.wanted, 'true');
+});
+
