@@ -446,7 +446,7 @@ let rec sides = (piece: Any.t): sides =>
     | Sum(_) when has_leading_plus(t) => prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
     | Rec(_)
-    | Poly(_) => prefix(Precedence.let_)
+    | Poly(_) => prefix(Precedence.fun_)
     | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
     | Var(_)
     | Atom(_)
@@ -519,10 +519,13 @@ let external_precedence = (piece: Any.t): Precedence.t => {
   let { left, right } = sides(piece);
   Option.value(looser(left, right), ~default=Precedence.max);
 };
-/* As an operand every sum takes parens: Menhir reads none bare. */
+/* As an operand every sum takes parens: Menhir reads none bare. So does a
+   binder in a tuple, for whoever reads it: `((poly t -> t), Int)`. */
 let external_precedence_typ = (typ: Typ.t): Precedence.t =>
   switch (typ.term) {
   | Sum([_, ..._]) => Precedence.min
+  | Rec(_)
+  | Poly(_) => Precedence.let_
   /* the table has the others */
   | _ => external_precedence(Typ(typ))
   };

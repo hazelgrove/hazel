@@ -251,6 +251,9 @@ let tests = (
           ("x a if y then 1 else 2", "x  a  if y then 1 else 2"),
           ("x a 1 + 2", "x  a  1 + 2"),
           ("(fun y -> 1) a", "(fun y -> 1)  a"),
+          /* No parentheses: an entry of a tuple type that is a hole may still
+             have a label, and one in parentheses has none */
+          ("1 : (Int poly t -> ?, a)", "1:(Int  poly t -> ?, a)"),
           ("1 @@@ fun y -> 1", "1 @@@ fun y -> 1"),
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
