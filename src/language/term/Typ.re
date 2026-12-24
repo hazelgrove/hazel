@@ -5990,6 +5990,43 @@ let rec diff =
     } else {
       ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
     };
+  /* Whether [ty] can stand for a type made of parts: a compound type, an
+     abstract type variable, an unknown, or an alias that expands to one. */
+  let rec may_have_parts = (~seen=expanded_aliases, ty: t): bool => {
+    let ty = past_parens(ty);
+    switch (term_of(ty)) {
+    | Unknown(_) => true
+    | Var(name) =>
+      if (List.mem(seen, name, ~equal=TyVar.equal)) {
+        true;
+      } else {
+        switch (ctx |> Option.bind(~f=Ctx.lookup_alias(_, name))) {
+        | Some({ term: Unknown(Hole(Invalid(_))), _ })
+        | None => true
+        | Some(expanded) => may_have_parts(~seen=[name, ...seen], expanded)
+        };
+      }
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | ProofOf(_)
+    | Sig(_) => false
+    | List(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Rec(_)
+    | Poly(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Parens(_)
+    | Projector(_)
+    | Prod(_)
+    | Sum(_) => !List.is_empty(parts(ty))
+    };
+  };
   switch (term_of(ty), term_of(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
@@ -6018,13 +6055,13 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
-  /* What is cut is made of parts. So is what a name stands for, or what is in
-     that, which is not cut where the name is shown (cut_to_compare). Whether the
-     two differ is then not known. */
-  | (Var(cut), Var(_)) when TyVar.equal(cut, cut_mark) => []
-  | (Var(cut), _)
-      when TyVar.equal(cut, cut_mark) && !List.is_empty(parts(ty')) =>
-    []
+  /* What is cut is made of parts. Whether it differs from a compound type, an
+     abstract type variable, or an alias for one is not known; an atom or other
+     partless type definitely differs. */
+  | (Var(cut), _) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty') ? [] : get_ids()
+  | (_, Var(cut)) when TyVar.equal(cut, cut_mark) =>
+    may_have_parts(ty) ? [] : get_ids()
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

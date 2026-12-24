@@ -579,6 +579,77 @@ let cuts = [
         [],
         differing(~ctx, named, written),
       );
+      /* The same even when `…` is bound as an abstract type variable in ctx. */
+      let ctx_cut =
+        Ctx.extend_tvar(
+          ctx,
+          {
+            name: Typ.cut_mark,
+            in_term: Typ.cut_mark,
+            id: Id.mk(),
+            kind: Abstract,
+            typ_kind: TypKind.Type,
+          },
+        );
+      check(
+        list(string),
+        "the deep type itself with abstract cut_mark in ctx",
+        [],
+        differing(~ctx=ctx_cut, named, written),
+      );
+      /* An alias for an atom has no parts and differs from a cut compound type. */
+      let ctx_atom =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("I"),
+          Id.mk(),
+          int_ty(),
+        );
+      let atom_named = beside_deep(t(Var(TyVar.of_written("I"))));
+      let deep_other = tuple([doubled(8, int_ty()), deep()]);
+      check(
+        bool,
+        "alias for atom differs from cut compound type",
+        true,
+        List.exists(
+          differing(~ctx=ctx_atom, deep_other, atom_named),
+          ~f=String.equal("I"),
+        ),
+      );
+      check(
+        bool,
+        "cut compound type differs from alias for atom",
+        true,
+        List.exists(
+          differing(~ctx=ctx_atom, atom_named, deep_other),
+          ~f=is_cut,
+        ),
+      );
+      /* An abstract type variable could stand for a compound type, in either order. */
+      let ctx_abs =
+        Ctx.extend_tvar(
+          Ctx.empty,
+          {
+            name: TyVar.of_written("A"),
+            in_term: TyVar.of_written("A"),
+            id: Id.mk(),
+            kind: Abstract,
+            typ_kind: TypKind.Type,
+          },
+        );
+      let abs_named = beside_deep(t(Var(TyVar.of_written("A"))));
+      check(
+        list(string),
+        "abstract var against cut",
+        [],
+        differing(~ctx=ctx_abs, deep_other, abs_named),
+      );
+      check(
+        list(string),
+        "cut against abstract var",
+        [],
+        differing(~ctx=ctx_abs, abs_named, deep_other),
+      );
     },
   ),
 ];
