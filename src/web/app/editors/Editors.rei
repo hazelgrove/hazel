@@ -15,6 +15,9 @@ module Model: {
   /* `model`, from the undo history, with the assistant of each slide as it is
      now; `from` is what the page shows. */
   let with_present_chats: (~from: t, ~full_import: bool, t) => t;
+  /* `model`, from the undo history, with the header editors of its exercises
+     open or closed as they are now; `from` is what the page shows. */
+  let with_present_editing: (~from: t, t) => t;
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;

@@ -67,6 +67,25 @@ module Model = {
     | Config(_) => model
     };
 
+  let with_present_editing = (~from: t, model: t): t =>
+    switch (model) {
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Config(_) => model
+    };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"

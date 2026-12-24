@@ -275,7 +275,7 @@ let import_json =
   data |> Export.yojson_of_all |> Yojson.Safe.to_string;
 };
 
-let title_case = (label, spec, rename) =>
+let title_case = (label, spec, rename, toggle_editing) =>
   test_case(
     label,
     `Quick,
@@ -287,6 +287,19 @@ let title_case = (label, spec, rename) =>
           | Code(ex) => ex.editors.title
           | Derivation(ex) => ex.editors.title
           | Theorem(ex) => ex.title
+          }
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => fail("expected exercise mode")
+        };
+      let editing = (m: History.Model.t) =>
+        switch (m.current.editors) {
+        | Exercises(exercises) =>
+          switch (ExercisesMode.Model.get_current(exercises)) {
+          | Code(ex) => ex.editing_flags.editing_title
+          | Derivation(ex) => ex.editing_flags.editing_title
+          | Theorem(ex) => ex.editing_flags.editing_title
           }
         | Scratch(_)
         | Documentation(_)
@@ -329,6 +342,18 @@ let title_case = (label, spec, rename) =>
       check(int, "same title: redo kept", 1, redo_len(unchanged));
       let replacement = apply(restored, rename("Other title"));
       check(int, "new rename clears redo", 0, redo_len(replacement));
+      /* as the confirm button does: rename, then close the editor */
+      let confirmed =
+        List.fold(
+          [toggle_editing, rename("New title"), toggle_editing],
+          ~init=m,
+          ~f=apply,
+        );
+      let undone = apply(confirmed, undo);
+      check(bool, "undo leaves the editor closed", false, editing(undone));
+      check(bool, "so does redo", false, editing(apply(undone, redo)));
+      let open_ = apply(apply(confirmed, toggle_editing), undo);
+      check(bool, "an open editor stays open", true, editing(open_));
     },
   );
 
@@ -694,12 +719,14 @@ let tests = (
       Ex_OddlyRecursive.exercise,
       title =>
         Editors(Exercises(Exercise(Instructor(UpdateTitle(title))))),
+      Editors(Exercises(Exercise(Instructor(EditingTitle)))),
     ),
     title_case(
       "instructor derivation exercise renames are undoable",
       Ex_EvaluationDerivation.exercise,
       title =>
         Editors(Exercises(Derivation(Instructor(UpdateTitle(title))))),
+      Editors(Exercises(Derivation(Instructor(EditingTitle)))),
     ),
     title_case(
       "instructor theorem exercise renames are undoable",
@@ -715,6 +742,7 @@ let tests = (
         Editors(
           Exercises(TheoremExercise(Instructor(UpdateTitle(title)))),
         ),
+      Editors(Exercises(TheoremExercise(Instructor(EditingTitle)))),
     ),
     test_case(
       "ExplainThis hover leaves undo and redo untouched",

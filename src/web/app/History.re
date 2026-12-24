@@ -53,7 +53,7 @@ module Update = {
      on a slide or mode switch.
 
      The assistant's state is always the present one: an entry holds none (see
-     `entry_state`).
+     `entry_state`). So is which title, module name and prompt editors are open.
 
      Undoing an ordinary edit also keeps the live panel choices and
      explanation choices: changing them takes no undo step, so the snapshot's
@@ -77,7 +77,8 @@ module Update = {
         ~from=from.editors,
         ~full_import,
         state.editors,
-      );
+      )
+      |> Editors.Model.with_present_editing(~from=from.editors);
     let explain_this = full_import ? state.explain_this : from.explain_this;
     phys_equal(settings, g.settings)
     && phys_equal(explain_this, state.explain_this)
