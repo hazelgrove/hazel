@@ -19,17 +19,24 @@
          asynchronously — either way the spinner would paint light first.
          ConfigurationMode writes this cache and re-validates it on startup;
          see apply_theme_at_startup. Newline-delimited: key, then name/value
-         pairs, names stored bare. -->
+         pairs, names stored bare. The key starts with the stamp of the color
+         table it was computed beside; a cache from beside another is not
+         painted. style.css above has loaded by the time this runs. -->
     <script>
       try {
         var hazelTheme = localStorage.getItem("HAZEL_THEME");
         if (hazelTheme) {
           var hazelDecls = hazelTheme.split("\n");
-          for (var i = 1; i + 1 < hazelDecls.length; i += 2) {
-            document.documentElement.style.setProperty(
-              "--" + hazelDecls[i],
-              hazelDecls[i + 1]
-            );
+          var hazelTable = getComputedStyle(document.documentElement)
+            .getPropertyValue("--hazel-theme-table")
+            .trim();
+          if (hazelDecls[0].split(":")[0] === hazelTable) {
+            for (var i = 1; i + 1 < hazelDecls.length; i += 2) {
+              document.documentElement.style.setProperty(
+                "--" + hazelDecls[i],
+                hazelDecls[i + 1]
+              );
+            }
           }
         }
       } catch (e) {}

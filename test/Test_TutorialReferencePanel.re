@@ -2,7 +2,7 @@ open Alcotest;
 open Web;
 
 let lesson = title =>
-  List.find_exn(TutorialSettings.lessons, ~f=(s: Tutorial.spec) =>
+  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
     String.equal(s.title, title)
   );
 
