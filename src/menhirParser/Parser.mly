@@ -397,11 +397,17 @@ typ:
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; t = typ; CLOSE_PAREN { TypParamAp(TypVar(c), t) } %prec SUM_TYP
     (* `T(_)`: the single argument slot deferred. *)
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(TypVar(c), ExplicitNonlabelType) }
+    | c = CONSTRUCTOR_IDENT; OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN {
+        TypParamAp(TypVar(c), TupleType([TupLabelType(typ_label(l), t)]))
+      } %prec SUM_TYP
     | c = CONSTRUCTOR_IDENT; OPEN_PAREN; hd = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(TypVar(c), TypTuple(hd :: ts))
       } %prec SUM_TYP
     | t1 = typ; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
     | t1 = typ; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
+    | t1 = typ; OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN {
+        TypParamAp(t1, TupleType([TupLabelType(typ_label(l), t)]))
+      }
     | t1 = typ; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(t1, TypTuple(t2 :: ts))
       }
@@ -563,9 +569,13 @@ ascTyp:
     | t = tupleType { t }
     | OPEN_SQUARE_BRACKET; t = typ; CLOSE_SQUARE_BRACKET { ArrayType(t) }
     | OPEN_PAREN; t = typ; CLOSE_PAREN { ParenTyp(t) }
+    | OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN { ParenTyp(TupleType([TupLabelType(typ_label(l), t)])) }
     (* Type application, as in `typ`: fun x : Option(Int) -> … *)
     | t1 = ascTyp; OPEN_PAREN; t2 = typ; CLOSE_PAREN { TypParamAp(t1, t2) }
     | t1 = ascTyp; OPEN_PAREN; WILD; CLOSE_PAREN { TypParamAp(t1, ExplicitNonlabelType) }
+    | t1 = ascTyp; OPEN_PAREN; l = label; SINGLE_EQUAL; t = typ; CLOSE_PAREN {
+        TypParamAp(t1, TupleType([TupLabelType(typ_label(l), t)]))
+      }
     | t1 = ascTyp; OPEN_PAREN; t2 = tupTypeEntry; COMMA; ts = separated_list(COMMA, tupTypeEntry); CLOSE_PAREN {
         TypParamAp(t1, TypTuple(t2 :: ts))
       }
