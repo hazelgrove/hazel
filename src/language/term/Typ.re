@@ -604,6 +604,35 @@ let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   | [_, ..._] => IdTagged.with_called(names @ IdTagged.called(ty), ty)
   };
 
+let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
+  switch (IdTagged.called(ty), term_of(ty)) {
+  | ([], TypParamAp(fn, arg)) =>
+    List.map(names_of(fn), ~f=({ args, _ } as called) =>
+      {
+        ...called,
+        args: args @ [arg],
+      }
+    )
+  /* No other form is made of what a name stands for in part. */
+  | (names, _) => names
+  };
+
+/* [ty] with [f] of the arguments of the names it was written by. */
+let map_names = (~f: t => t, ty: t): t =>
+  switch (IdTagged.called(ty)) {
+  | [] => ty
+  | [_, ..._] as names =>
+    IdTagged.with_called(
+      List.map(names, ~f=({ args, _ } as called) =>
+        {
+          ...called,
+          args: List.map(args, ~f),
+        }
+      ),
+      ty,
+    )
+  };
+
 /* Whether [ty] or a part of it was written by a name. */
 let has_names: t => bool =
   somewhere(ty => !List.is_empty(IdTagged.called(ty)));
@@ -755,7 +784,7 @@ let rec avoid_capture
 };
 
 let has_member_ref: t => bool =
-  somewhere(ty =>
+  somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
     | TypeMember(_) => true
     /* Only that leaf refers to a member. */
@@ -768,18 +797,21 @@ let has_member_ref: t => bool =
    gone through once for each, however many hold it. */
 let visits_by_depth = (): (int => TypWalk.visits(t)) => {
   let table = Hashtbl.create((module Int));
-  up => Hashtbl.find_or_add(table, up, ~default=TypWalk.visits);
+  up =>
+    Hashtbl.find_or_add(table, up, ~default=() =>
+      TypWalk.visits(~from_the_first=true, ())
+    );
 };
 
 /* [ty], the type of an item of a signature, with [f] of each reference in it to
    a member of that signature, or, by [out] more, of one further out, in its
    place: of its `TypeMember` leaves, those that lead out of all the signatures
    inside [ty]. */
-let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t, ty: t): t => {
+let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t): (t => t) => {
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
-    ty =>
+    let rec go = ty =>
       if (!has_member_ref(ty)) {
         ty;
       } else {
@@ -790,6 +822,7 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t, ty: t): t => {
                 visits,
                 ty,
                 () => {
+                  let ty = map_names(~f=go, ty);
                   let (term, rewrap) = unwrap(ty);
                   switch (term) {
                   | TypeMember(member) =>
@@ -825,8 +858,9 @@ let map_refs_out = (~f: (~out: int, Grammar.member_ref, t) => t, ty: t): t => {
           ty,
         );
       };
+    go;
   };
-  at_depth(~up=0, ty);
+  at_depth(~up=0);
 };
 
 /* Of the references to members of that signature, and no further. */
@@ -871,17 +905,12 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         | [] => within(ty)
         | [_, ..._]
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-        | [_, ..._] as names =>
-          let names =
-            List.map(names, ~f=({ args, _ } as called) =>
-              {
-                ...called,
-                args: List.map(args, ~f=go),
-              }
-            );
+        | [_, ..._] =>
+          let ty = map_names(~f=go, ty);
           switch (term_of(ty)) {
-          | Var(y) when TyVar.equal(str, y) => also_called(names, s)
-          | _ => IdTagged.with_called(names, within(ty))
+          | Var(y) when TyVar.equal(str, y) =>
+            also_called(IdTagged.called(ty), s)
+          | _ => within(ty)
           };
         }
       )
@@ -1015,7 +1044,7 @@ let member_as_written =
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
 let to_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root)), ty: t): t => {
+    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) => {
   /* The variable a path is projected from, and its labels. */
   let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
     switch (term_of(ty)) {
@@ -1041,65 +1070,78 @@ let to_member_refs =
          )
     );
   };
-  if (List.is_empty(siblings)) {
-    ty;
-  } else {
-    let visits_at = visits_by_depth();
-    let rec at_depth = (~up: int): (t => t) => {
-      let visits = visits_at(up);
-      let rec go = (ty: t): t =>
-        map_term(
-          ~f_typ=
-            (continue, ty) =>
-              TypWalk.visit(
-                visits,
-                ty,
-                () => {
-                  let (term, rewrap) = unwrap(ty);
-                  switch (term) {
-                  | Var(_)
-                  | ProdProjection(_) =>
-                    switch (reference(~up, ty)) {
-                    | Some(ty) => ty
-                    | None => continue(ty)
-                    }
-                  | Sig(Closed(items)) =>
-                    let inside = at_depth(~up=up + 1);
-                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
-                    |> rewrap;
-                  /* A constructor is no type variable, though map_term walks it as
-                     one. */
-                  | Sum(sm) =>
-                    Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-                  | ProofOf(_) => ty
-                  | Sig(Open(_))
-                  | TypeMember(_)
-                  | Unknown(_)
-                  | Atom(_)
-                  | DrvQuoteTy(_)
-                  | Deferral
-                  | Label(_)
-                  | Parens(_)
-                  | List(_)
-                  | Projector(_)
-                  | Arrow(_)
-                  | Prod(_)
-                  | Rec(_)
-                  | Poly(_)
-                  | TypAbs(_)
-                  | TypParamAp(_)
-                  | TypTuple(_)
-                  | ProdExtension(_) => continue(ty)
-                  };
-                },
-              ),
-          ty,
-        );
-      go;
-    };
-    at_depth(~up=0, ty);
+  let mentions_one = ty =>
+    List.exists(mentioned_vars(ty), ~f=x =>
+      List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
+    );
+  let visits_at = visits_by_depth();
+  let rec at_depth = (~up: int): (t => t) => {
+    let visits = visits_at(up);
+    let rec go = (ty: t): t =>
+      map_term(
+        ~f_typ=
+          (continue, ty) =>
+            TypWalk.visit(
+              visits,
+              ty,
+              () => {
+                let ty = map_names(~f=go, ty);
+                let (term, rewrap) = unwrap(ty);
+                switch (term) {
+                | Var(_)
+                | ProdProjection(_) =>
+                  switch (reference(~up, ty)) {
+                  | Some(ty) => ty
+                  | None => continue(ty)
+                  }
+                | Sig(Closed(items)) =>
+                  let inside = at_depth(~up=up + 1);
+                  Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                  |> rewrap;
+                /* A constructor is no type variable, though map_term walks it as
+                   one. */
+                | Sum(sm) =>
+                  Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
+                | ProofOf(_) => ty
+                | Sig(Open(_))
+                | TypeMember(_)
+                | Unknown(_)
+                | Atom(_)
+                | DrvQuoteTy(_)
+                | Deferral
+                | Label(_)
+                | Parens(_)
+                | List(_)
+                | Projector(_)
+                | Arrow(_)
+                | Prod(_)
+                | Rec(_)
+                | Poly(_)
+                | TypAbs(_)
+                | TypParamAp(_)
+                | TypTuple(_)
+                | ProdExtension(_) => continue(ty)
+                };
+              },
+            ),
+        ty,
+      );
+    go;
   };
+  ty => mentions_one(ty) ? at_depth(~up=0, ty) : ty;
 };
+
+let of_member_refs =
+    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) =>
+  map_member_refs(~f=({ root, path, _ }, ty) => {
+    let (_, rewrap) = unwrap(ty);
+    List.find(siblings, ~f=((_, root')) =>
+      Grammar.equal_member_root(root, root')
+    )
+    |> Option.value_map(~default=ty, ~f=((x, _)) =>
+         term_of(project(Var(x) |> temp, path)) |> rewrap
+       );
+  });
 
 /* What a type may have to do with a path that starts at a value or a type of
    it, as far as it is written: whether it has members, or it cannot be known
@@ -3144,12 +3186,23 @@ let rec headed_by_abs = (ty: t): bool =>
   | TypeMember(_) => false
   };
 
+let has_written_application: t => bool =
+  somewhere(ty =>
+    switch (term_of(ty)) {
+    | TypParamAp(fn, _) => headed_by_abs(fn)
+    /* No other form is an application. */
+    | _ => false
+    }
+  );
+
 /* Callee and arguments are reduced first and the result is not reduced
    again. That leaves no application of a written `abs` in a well-kinded
    type, as parameters have kind Type, so substituting for one applies
    nothing new; and it ends on an ill-kinded one, such as `abs x -> x(x)`
    applied to itself. */
 let rec apply_written_abs = (ty: t): t =>
+  has_written_application(ty) ? apply_written_abs_in(ty) : ty
+and apply_written_abs_in = (ty: t): t =>
   map_term(
     ~f_typ=
       TypWalk.once((continue, ty) => {
@@ -3164,7 +3217,10 @@ let rec apply_written_abs = (ty: t): t =>
             let fn = apply_written_abs(fn);
             let arg = apply_written_abs(arg);
             beta(fn, arg)
-            |> Option.value(~default=TypParamAp(fn, arg) |> rewrap);
+            |> Option.value_map(
+                 ~default=TypParamAp(fn, arg) |> rewrap,
+                 ~f=also_called(names_of(ty)),
+               );
           }
         /* An entry that takes no label shows none taken once reduced (map_entry,
            but with each part done once). */

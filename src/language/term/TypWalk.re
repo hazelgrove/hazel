@@ -58,13 +58,21 @@ let map_parts = (f: t => t, ty: t): t => {
   changed^ ? term |> rewrap : ty;
 };
 
-/* Whether [holds] of [ty] or of a type in it, found once for each type object. */
-let somewhere = (holds: t => bool): (t => bool) => {
+/* The arguments of the names that [ty] was written by. */
+let args_of_names = (ty: t): list(t) =>
+  List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
+
+/* Whether [holds] of [ty] or of a type in it, found once for each type object;
+   with [in_names], or in the arguments of the names a type was written by. */
+let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
   /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
   let rec go = ty =>
     ObjectTable.find_or_add(table, ty, () =>
-      holds(ty) || List.exists(parts(ty), ~f=go)
+      holds(ty)
+      || List.exists(parts(ty), ~f=go)
+      || in_names
+      && List.exists(args_of_names(ty), ~f=go)
     );
   go;
 };
@@ -86,9 +94,9 @@ let vars_free_in =
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
     switch (IdTagged.called(ty)) {
-    | [_, ..._] as names when in_names =>
+    | [_, ..._] when in_names =>
       ObjectTable.find_or_add(named, ty, () =>
-        List.concat_map(names, ~f=({ args, _ }) => args)
+        args_of_names(ty)
         |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
              union(xs, free(arg))
            )
@@ -173,8 +181,14 @@ type visits('a) = {
   around: option(visits('a)),
   found: ObjectTable.t(t, 'a),
 };
-let visits = (): visits('a) => {
-  steps: ref(0),
+let visits = (~from_the_first=false, ()): visits('a) => {
+  steps: ref(from_the_first ? steps_to_keep : 0),
+  names: [],
+  around: None,
+  found: ObjectTable.create(),
+};
+let beside = (visits: visits('a)): visits('a) => {
+  steps: visits.steps,
   names: [],
   around: None,
   found: ObjectTable.create(),

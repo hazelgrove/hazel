@@ -63,9 +63,10 @@ let parts: t => list(t);
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 
-/* Whether [holds] of [ty] or of a type in it. Kept for good: apply it to
-   [holds] once, and not at each use. */
-let somewhere: (t => bool, t) => bool;
+/* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
+   arguments of the names that these were written by (IdTagged.called). Kept for
+   good: apply it to [holds] once, and not at each use. */
+let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* The free variables of [ty], each once: type variables, and the values that root
    its paths (`m` in `m.T`). A binding is named by its site, so one name never
@@ -86,9 +87,13 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    VALID on that way, in the scope of the names in the object. A name can mean
    one thing outside a binder and another under it: an alias, and the variable
    its own definition binds. So what is found under a binder is kept apart for
-   the types its names are in ([under]). For a pair, both types count. */
+   the types its names are in ([under]). For a pair, both types count.
+
+   [from_the_first]: for a map that is made anew for each part of a type, such
+   as each signature in it. Each would take an object in two places apart, and
+   the parts of the two again. */
 type visits('a);
-let visits: unit => visits('a);
+let visits: (~from_the_first: bool=?, unit) => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */
@@ -98,6 +103,9 @@ let visit: (visits('a), t, unit => 'a) => 'a;
    Most types are beside few others. */
 let visit_pair: (visits(list((t, 'a))), t, t, unit => 'a) => 'a;
 
+/* Tables of their own, on the same way: for one with many scopes, each of them
+   small. */
+let beside: visits('a) => visits('a);
 /* For the scope of a binder of these names. What was found of a type without
    them holds inside as outside, and is found once for both. */
 let under: (list(TyVar.t), visits('a)) => visits('a);

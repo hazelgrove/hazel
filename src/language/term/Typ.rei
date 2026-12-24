@@ -259,6 +259,10 @@ let unbound_to_unknown: (Ctx.t, t) => t;
 /* Whether ctx binds the name, as a type or as a value. */
 let is_bound: (Ctx.t, TyVar.t) => bool;
 
+/* What a type was written by before it was written out (IdTagged.called): an
+   application of a type with names is that of each name. */
+let names_of: t => list(IdTagged.IdTag.called);
+
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
@@ -303,6 +307,10 @@ let bind_tpat_abstract:
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */
 let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
+/* [x], or if ctx binds that already, as inside a copy of the same binder, a
+   fresh variable that is written the same. */
+let unshadowed: (Ctx.t, TyVar.t) => TyVar.t;
+
 /* Bind a value written as [name], named by its site, [id], as a type
    variable is, so a type's path root (`m` in `m.T`) names one binding
    wherever it is read. An expression still finds it by its written name.
@@ -315,6 +323,16 @@ let bind_var:
     ~typ: t,
     ~custom_statics: option(Ctx.custom_statics)=?,
     unit
+  ) =>
+  (Ctx.t, TyVar.t);
+/* The same by a name that is already made. */
+let bind_value:
+  (
+    Ctx.t,
+    ~name: TyVar.t,
+    ~id: Id.t,
+    ~typ: t,
+    ~custom_statics: option(Ctx.custom_statics)
   ) =>
   (Ctx.t, TyVar.t);
 
@@ -368,10 +386,6 @@ type shown_var = {
 /* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
 let project: (t, list(string)) => t;
 
-/* [ty], the type of an item of a signature, as it is read inside [by] more
-   signatures: its references to members lead as much further out. */
-let further_in: (~by: int, t) => t;
-
 /* The value that an item of a signature declares, and the id of the pattern that
    names it: its place, which paths in the items after it start at. */
 let declared_value: Sig.t => option((string, Id.t));
@@ -388,7 +402,6 @@ let bind_shown: (Ctx.t, TPat.t) => Ctx.t;
    and that below it. */
 let bind_shown_alias:
   (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
-
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it: [f_binder] gives ctx in the scope
@@ -500,7 +513,7 @@ let beta: (t, t) => option(t);
    such applications where a family is spelled out
    (ModuleHelpers.exported_type). This needs no
    context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
-   family's application stay as they are. */
+   family's application stay as they are. Where there is none, it is ty. */
 let apply_written_abs: t => t;
 
 /* The Rec at the head of zero or more type applications. */
@@ -601,6 +614,10 @@ let resolved_items:
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
 let to_member_refs:
+  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
+/* The inverse: [ty] with each reference to a member of [siblings] as the
+   mention of the name it is bound as. */
+let of_member_refs:
   (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */

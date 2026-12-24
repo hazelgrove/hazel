@@ -66,6 +66,34 @@ let signature = (n: int, leaf: Typ.t): Typ.t =>
       t(Sig(Closed(ClosedSig.of_items([member("a"), member("b")]))));
     },
   );
+/* The same, where the members are of a type the signature declares. */
+let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(
+    List.init(n, ~f=Fn.id),
+    ~init=leaf,
+    ~f=(ty, _) => {
+      let own =
+        t(
+          TypeMember({
+            up: 0,
+            root: TypeRoot("T"),
+            path: [],
+          }),
+        );
+      let both = t(Prod([Unlabeled(own), Unlabeled(ty)]));
+      let member = x =>
+        Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
+      let declared =
+        Sig.temp(
+          SigType(Var(TyVar.of_written("T")) |> TPat.fresh, t(Atom(Int))),
+        );
+      t(
+        Sig(
+          Closed(ClosedSig.of_items([declared, member("a"), member("b")])),
+        ),
+      );
+    },
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -238,6 +266,7 @@ let of_one: list((string, Typ.t => unit)) = [
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
+  ("names shown", ty => ignore(Naming.called_here(bound, ty))),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
@@ -425,6 +454,9 @@ let resolved =
     )
   )
   @ [
+    at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
+      ignore(Naming.called_here(bound, signature_of_type(n, var())))
+    ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
         Typ.to_member_refs(
