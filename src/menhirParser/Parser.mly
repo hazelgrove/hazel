@@ -34,16 +34,11 @@ let sumterm_of_typ (t : typ) : sumterm =
   | TypVar name -> Variant (name, None)
   | t -> BadEntry t
 
-(* A sum with a leading plus, from what follows the plus: one entry, or a sum
-   without the plus, which this then is. A parenthesized sum is a ParenTyp, so
-   it stays one entry. *)
-let led_by_plus t =
-  match sumterm_of_typ t with
-  | BadEntry (SumTyp _ as sum) -> sum
-  (* The empty sum by name, which the editor takes for the whole. *)
-  | BadEntry VoidType -> give_up ()
-  (* Only a bare inner sum has entries to give; anything else is one entry. *)
-  | entry -> SumTyp [entry]
+(* A sum with a leading plus, from what follows the plus: a sum without one,
+   which this then is, or one entry. That is a bad one if it is a sum with its
+   own plus (`+ + A`), as in MakeTerm. *)
+let led_by_plus (t, is_sum_without_plus) =
+  if is_sum_without_plus then t else SumTyp [sumterm_of_typ t]
 
 (* Whether a type contains an unparenthesized form looser than `:` in the
    editor (leading `+`, bare `+` sums, `poly`, `rec`, or `⧖`) at its edge
@@ -629,9 +624,13 @@ typ:
     | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ t1 t2 }
 
 /* ProdExtension (`...`) looser than arrow/projection/sum. */
-typ_no_hole:
-    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
-    | t = typ_inner { t } %prec TYP_END
+%inline typ_no_hole:
+    | t = typ_no_hole_or_sum { fst t }
+
+(* With whether it is a sum without a leading plus, for led_by_plus. *)
+typ_no_hole_or_sum:
+    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { (ProdExtension(left_typ t1, t2), false) }
+    | t = typ_inner_or_sum { t } %prec TYP_END
 
 (* A type with no infix operator, sum or binder at its top. *)
 %inline typ_operand:
@@ -677,15 +676,18 @@ noLeadSumRest:
     | t = binderTyp(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
 
-typ_inner:
-    | t = typ_core(typ_inner, typ) { t }
+%inline typ_inner:
+    | t = typ_inner_or_sum { fst t }
+
+typ_inner_or_sum:
+    | t = typ_core(typ_inner, typ) { (t, false) }
     (* A leading plus. What follows is one entry, or a sum without it, whose
        entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
-    | PLUS; v = appliedVariant { SumTyp([v]) }
-    | PLUS; t = typ_no_hole { led_by_plus t }
+    | PLUS; v = appliedVariant { (SumTyp([v]), false) }
+    | PLUS; t = typ_no_hole_or_sum { (led_by_plus t, false) }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. LR tells the head
        from a plain typ on the PLUS lookahead. *)
-    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest }
+    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { (sum_of h rest, true) }
 
 (* An expression ascription's type: typ without a top-level sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is

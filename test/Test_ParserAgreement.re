@@ -521,6 +521,21 @@ let agree = [
     ],
   ),
   (
+    "a plus before a sum that has its own, and before Void",
+    [
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = + + + A in 1",
+      "type t = + + A(Int) in 1",
+      "type t = + + A -> B in 1",
+      "type t = + A + B -> C in 1",
+      "type t = + (+ A) in 1",
+      "type t = + Void in 1",
+      "1 : [+ + A]",
+      "1 : [+ + A + B]",
+    ],
+  ),
+  (
     "tokens that need no gap",
     ["f(-1)", "x-1", "a::b", "f@<A>(x)", "[1,2]", "!x&&y", "a.b.c", "x: A"],
   ),
