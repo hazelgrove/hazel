@@ -1063,6 +1063,16 @@ let tests = (
             }
           )
           |> Info.id_of;
+        let projection_id =
+          find(all_infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+              true
+            /* Only the info of the projection M.L is sought. */
+            | _ => false
+            }
+          )
+          |> Info.id_of;
         let m_binding_id =
           find(all_infos, ~f=info =>
             switch (info) {
@@ -1094,10 +1104,28 @@ let tests = (
           );
         /* Jump from L in M.L(Int) to type L(a) = ... */
         let z_on_l =
-          switch (Move.jump_to_id_indicated(z0, l_use_id)) {
+          switch (Move.jump_to_tile(z0, l_use_id)) {
           | Some(z) => z
           | None => fail("could not move caret to L in M.L(Int)")
           };
+        check(
+          list(testable(Id.pp, Id.equal)),
+          "At L, its binding and its uses are highlighted, not the projection",
+          List.sort([l_binding_id, l_use_id], ~compare=Id.compare),
+          Indicated.ci_of(z_on_l, info_map)
+          |> Option.value_map(
+               ~default=[],
+               ~f=Statics.Map.var_highlight_ids(info_map),
+             )
+          |> List.filter(~f=id =>
+               List.mem(
+                 [l_binding_id, l_use_id, projection_id],
+                 id,
+                 ~equal=Id.equal,
+               )
+             )
+          |> List.sort(~compare=Id.compare),
+        );
         let l_menu_text =
           Web.ContextMenu.view(
             ~inject=_ => Ui_effect.Ignore,
@@ -1132,7 +1160,7 @@ let tests = (
         );
         /* Jump from M in M.L(Int) to module M = ... */
         let z_on_m =
-          switch (Move.jump_to_id_indicated(z0, m_use_id)) {
+          switch (Move.jump_to_tile(z0, m_use_id)) {
           | Some(z) => z
           | None => fail("could not move caret to M in M.L(Int)")
           };
