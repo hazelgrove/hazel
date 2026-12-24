@@ -3,25 +3,24 @@ open FTemp;
 open Typ;
 open Util;
 
-/* Issue 1547: checks that the program reports CtrPatMissingArg("B"). */
-let ctr_pat_missing_arg = (name, code) =>
+/* Issue 1547: checks that the program reports exactly one
+   CtrPatMissingArg("B") and exactly `extra` other marks, across all sorts. */
+let ctr_pat_missing_arg = (~extra=0, name, code) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
       let marks =
         errors(statics(parse_exp(code))) |> List.concat_map(~f=snd);
+      let (missing, others) =
+        List.partition_tf(
+          marks,
+          ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
+        );
       Alcotest.(
-        check(
-          bool,
-          "CtrPatMissingArg(B) reported",
-          true,
-          List.exists(
-            ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
-            marks,
-          ),
-        )
+        check(int, "CtrPatMissingArg(B) reports", 1, List.length(missing))
       );
+      Alcotest.(check(int, "other marks", extra, List.length(others)));
     },
   );
 
@@ -91,21 +90,21 @@ end
       // #err: invalid type name#
       {|
     type (?, ?) = ? in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "not a sum",
       // #err: invalid type name#
       {|
     type NotASum = NotInSum(Bool) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "shadows base type",
       // #err: shadows base type#
       {|
     type Bool = ? in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "unbound type var",
@@ -114,7 +113,7 @@ end
     type BadCons =
       + Um(Unbound)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "base type instead of constructor",
@@ -123,7 +122,7 @@ end
     type BadCons =
       + Bool
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "base type instead of constructor in ap",
@@ -132,7 +131,7 @@ end
     type BadCons =
       + Int(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "parenthesis instead of constructor",
@@ -141,7 +140,7 @@ end
     type BadCons =
       + (?)(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "ap instead of constructor",
@@ -150,7 +149,7 @@ end
     type BadCons =
       + A(Bool)(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "unbound type var in compound alias",
@@ -158,8 +157,7 @@ end
       {|
     type CompoundAlias = (Int, Anonymous + Sum) in
     let _ = (1, Sum) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types",
@@ -175,8 +173,7 @@ end
       {|
     type Yorp = Int -> (Inside + Ouside) in
     let _ = fun _ -> Inside in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types in function",
@@ -192,8 +189,7 @@ end
       {|
     type Gargs = [BigGuy + Small] in
     let _ = BigGuy in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types in sum",
@@ -216,7 +212,7 @@ end
       // #err: not bound#
       {|
     let a:Bad = 0 in a == 0
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic shadowing",
@@ -246,14 +242,14 @@ end
       // #err: incons with arrow#
       {|
     let _ = 2(1) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "undefined constructor",
       // #err: cons undefined#
       {|
     let _ = Undefined(1) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "type incons with string",
@@ -266,15 +262,14 @@ end
       + C(Bool->Bool)
     in
     let _ = B("lol") in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "constructor missing argument",
       // #err: type incons#
       {|
     let _ : +Yo(Bool) = Yo in ?
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "pattern constructor tests: happy",
@@ -298,34 +293,36 @@ end
     /* Issue 1547: a constructor that takes an argument cannot be used
        as a pattern without one, whatever the scrutinee's type. */
     ctr_pat_missing_arg(
+      ~extra=1, // the pattern's type T is not the scrutinee's Int -> T
       "constructor pattern missing argument: arrow scrutinee",
       {|
     type T = +A + B(Int) in
     let x : Int -> T = ? in
-    case x | B => 1 | _ => 2 end
+    case x | B => 1 | A => 2 end
     |},
     ),
     ctr_pat_missing_arg(
       "constructor pattern missing argument: unknown scrutinee",
       {|
     type T = +A + B(Int) in
-    case ? | B => 1 | _ => 2 end
+    case ? | B => 1 | A => 2 end
     |},
     ),
     ctr_pat_missing_arg(
       "constructor pattern missing argument: sum scrutinee",
       {|
     type T = +A + B(Int) in
-    case (A : T) | B => 1 | _ => 2 end
+    case (A : T) | B => 1 | A => 2 end
     |},
     ),
     /* An ascription is not an application head, so `(B : Int -> T)` as a
        bare pattern is still missing its argument. */
     ctr_pat_missing_arg(
+      ~extra=1, // the head's Int -> T is not the scrutinee's T
       "constructor pattern missing argument: ascribed head",
       {|
     type T = +A + B(Int) in
-    case (A : T) | (B : Int -> T) => 1 | _ => 2 end
+    case (A : T) | (B : Int -> T) => 1 | A => 2 end
     |},
     ),
     fully_consistent_typecheck(
@@ -344,14 +341,14 @@ end
       // #err: incons with arrow#
       {|
     let 2(1) = 3 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: undefined",
       // #err: cons undefined#
       {|
     let NotDefined(1) = 3 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -359,8 +356,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo = Dawg in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -368,8 +364,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(true) = Dawg(true) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -377,8 +372,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo: YoDawg = Yo(1) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -386,8 +380,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(1): +Yo = Yo in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -395,64 +388,63 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(1): +Yo(Bool) = Yo(true) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "constructor with unneeded argument",
       // #err: type incons#
       {|
     let _ : +Yo = Yo("lol") in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns",
       // #err: type incons#
       {|
     case (1,2,3) | (x, y, x) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with nested tuples",
       // #err: type incons#
       {|
     case (1,(2,3),4) | (x, (x,y), z) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with labels",
       // #err: type incons#
       {|
     case (1,(2,3),4) | (x=1, (x,y), z) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with let expressions",
       // #err: type incons#
       {|
     let (x,x) = 1,2 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in functions",
       // #err: type incons#
       {|
     fun x,x -> = 1 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in labeled tuples",
       // #err: type incons#
       {|
     let (x=a, x=(b, c)) = ? in
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in labeled tuples #2",
       // #err: type incons#
       {|
     let (x, x=(x, y)) = ? in
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "duplicate variable tests: happy",
@@ -543,7 +535,6 @@ end
       {|
     type badTypeName = ? in ?
     |},
-      // |> parse_exp,
     ),
     // Issue #1609
     skip_known_bug(
@@ -555,7 +546,6 @@ end
       + notvalid
     in ?
     |},
-      // |> parse_exp,
     ),
   ],
 );
