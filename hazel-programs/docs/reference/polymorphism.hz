@@ -194,8 +194,10 @@ test Fns.id@<Int>(1) == 1 end;
 test Fns.pair@<Int, Bool>(1)(true) == (1, true) end;
 
 # 25. Not quantified, so an error: a type variable in the middle of an #
-# expression, as in [fun (x : a) -> x], a capitalized name, and the #
-# name of a built-in type in the wrong case, such as int #
+# expression, as in [fun (x : a) -> x], in a type, as in type T = a -> a, #
+# or in the annotation of several names, as in let (f, g) : (a -> a, a) #
+# (write poly there), a capitalized name, and the name of a built-in type #
+# in the wrong case, such as int #
 
 
 # I. NAMING AND SCOPING #

@@ -8,8 +8,16 @@
    parentheses, definitions with an annotation, a header or an alias of a
    `poly`, definitions nested in others whose variables they may use, `let`s,
    `type`s, `if`s, `case`s and ascriptions around an annotated definition's
-   function that use its variables too, and modules whose signature's lines quantify, given through an alias or not. Not
-   generated: recursive types and recursive functions, which
+   function that use its variables too, functions that are defined together and
+   name each other, a second name for a function that is a `poly` already, and
+   modules whose signature's lines quantify, given through an alias or not.
+
+   A name is bound more than once: a written `poly` or `typfun` and a `type`
+   take the name of a variable that is in scope, or of the annotation around.
+   The generator tells its variables apart by more than the name (`typ`), and
+   writes one only where its name means it (`writable`).
+
+   Not generated: recursive types and calls that recur, which
    Statics.ImplicitQuantification covers by example. */
 open Alcotest;
 open Language;
@@ -39,17 +47,21 @@ let sep_by = (sep: string, parts: list(src)): src =>
 type typ =
   | Int
   | Bool
+  /* Its name and, after a `#`, what tells it from others of the name. */
   | Var(string)
   | List(typ)
   | Option(typ)
   | Pair(typ, typ)
   | Arrow(typ, typ);
 
+let name_of = (a: string): string =>
+  Option.value_map(String.lsplit2(a, ~on='#'), ~default=a, ~f=fst);
+
 let rec print = (t: typ): string =>
   switch (t) {
   | Int => "Int"
   | Bool => "Bool"
-  | Var(a) => a
+  | Var(a) => name_of(a)
   | List(t) => "[" ++ print(t) ++ "]"
   | Option(t) => "Option(" ++ print(t) ++ ")"
   | Pair(t1, t2) => "(" ++ print(t1) ++ ", " ++ print(t2) ++ ")"
@@ -92,23 +104,49 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
 type env = {
   /* the variables in scope with a type that is not a `poly` */
   values: list((string, typ)),
-  /* the type variables bound here */
+  /* the type variables that a written name can mean here, and the types that
+     are declared under the name of one: the innermost first */
   bound: list(string),
-  /* the type variables of values here that no written name finds: those of a
-     `poly` in an alias or in a signature's line */
-  hidden: list(string),
 };
 
 let empty_env = {
   values: [],
   bound: [],
-  hidden: [],
 };
+
+/* Whether its name means [a] here. It does not mean the variable of a `poly` in
+   an alias or in a signature's line, nor one that another of its name hides. */
+let writable = (env, a: string): bool =>
+  switch (
+    List.find(env.bound, ~f=b => String.equal(name_of(a), name_of(b)))
+  ) {
+  | Some(b) => String.equal(a, b)
+  | None => false
+  };
 
 let fresh = (counter, prefix: string): string => {
   incr(counter);
   prefix ++ string_of_int(counter^);
 };
+
+let new_var = (counter, name: string): string => fresh(counter, name ++ "#");
+
+/* What the full program calls a binder that nothing in it can mean, and what is
+   said of types without that and without the numbers of renamed variables. */
+let unmistakable = (counter, a: string): string =>
+  fresh(counter, name_of(a) ++ "_h");
+let shown = (text: string): string =>
+  Str.global_replace(Str.regexp("_h[0-9]+\\|~[0-9]+"), "", text);
+
+let typfun_of = (names: list(string)): src => {
+  implicit: "",
+  explicit: "typfun " ++ String.concat(names, ~sep=", ") ++ " -> ",
+};
+
+let poly_of = (quantified: list(string)): string =>
+  "poly "
+  ++ String.concat(List.map(quantified, ~f=name_of), ~sep=", ")
+  ++ " -> ";
 
 /* A type over the type variables [names], without functions if
    [first_order], so that its values can be compared. */
@@ -134,8 +172,10 @@ let rec gen_typ = (~first_order, names, fuel, rs): typ => {
     );
 };
 
-/* More than nested definitions can use up. */
+/* More than nested definitions can use up. A binder that is written can take
+   one of the first again. */
 let type_names = List.init(26, ~f=i => "t" ++ string_of_int(i));
+let repeated_names = List.take(type_names, 3);
 
 /* How a definition leaves its quantifier out. */
 type form =
@@ -147,6 +187,8 @@ type form =
   | Sugar
   /* `let f = fun (x : t1) -> fun (y : t2) -> (e : t)` */
   | Literal
+  /* `let f : poly a -> poly b -> t = typfun c -> e`: only the inner `typfun` */
+  | Half
   /* `type P = poly a -> t in let f : P = e`: only the `typfun` */
   | Aliased
   /* `let f = e`, where a signature's line says `let f : t` */
@@ -209,14 +251,9 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       cat([same("("), e1, same(", "), gen(t2, rs), same(")")]);
     | Arrow(t1, t2) =>
       let x = fresh(counter, "x");
-      let writable =
-        !
-          List.exists(
-            vars(t1),
-            ~f=List.mem(env.hidden, ~equal=String.equal),
-          );
       let binder =
-        writable && Gen.bool(rs) ? "(" ++ x ++ " : " ++ print(t1) ++ ")" : x;
+        List.for_all(vars(t1), ~f=writable(env)) && Gen.bool(rs)
+          ? "(" ++ x ++ " : " ++ print(t1) ++ ")" : x;
       let env = {
         ...env,
         values: [(x, t1), ...env.values],
@@ -280,57 +317,299 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
 /* A definition, up to its `in`, a use of what it defines, and the type of
    the use. */
 and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
-  let new_names =
-    List.take(
-      List.filter(type_names, ~f=a =>
-        !List.mem(env.bound @ env.hidden, a, ~equal=String.equal)
-      ),
-      1 + Gen.int_bound(1, rs),
-    );
-  /* an enclosing definition's variables, where a value of them is in scope */
-  let outer =
-    List.filter(env.bound, ~f=a =>
-      List.exists(env.values, ~f=((_, t)) => Poly.equal(t, Var(a)))
-    );
-  let (params, result) = gen_signature(new_names, outer, fuel, rs);
-  let t = arrows(params, result);
-  let quantified =
-    List.filter(vars(t), ~f=a =>
-      !List.mem(env.bound, a, ~equal=String.equal)
-    );
-  let f = fresh(counter, "f");
   let form =
-    Gen.oneof_list([Annotated, PolyAnnotated, Sugar, Literal, Aliased], rs);
-  let definition =
-    gen_binding(
-      ~ill,
-      counter,
-      env,
-      fuel,
-      form,
-      f,
-      ~quantified,
-      (params, result),
+    Gen.oneof_list(
+      [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
       rs,
     );
+  let new_names = gen_new_names(counter, env, form, rs);
+  let signature = gen_signature(new_names, usable(env, new_names), fuel, rs);
+  let (params, result) = signature;
+  let quantified = quantified_in(new_names, signature);
+  let form =
+    switch (form, quantified) {
+    /* It would leave nothing out. */
+    | (Half, [_]) => PolyAnnotated
+    | _ => form
+    };
+  let f = fresh(counter, "f");
+  let definition =
+    switch (form) {
+    | PolyAnnotated when Gen.bool(rs) =>
+      gen_together(~ill, counter, env, fuel, (f, quantified, signature), rs)
+    | _ =>
+      cat([
+        gen_binding(
+          ~ill,
+          counter,
+          env,
+          fuel,
+          form,
+          f,
+          ~quantified,
+          signature,
+          rs,
+        ),
+        same(" in "),
+      ])
+    };
+  let is_half = Poly.equal(form, Half);
+  let (copy, f) =
+    !is_half && Gen.int_bound(2, rs) == 0
+      ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
+      : (same(""), f);
   let args = gen_typ_args(quantified, fuel, rs);
+  let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
   (
-    cat([definition, same(" in ")]),
-    cat([
-      same(f ++ "@<" ++ print_typ_args(args) ++ ">"),
-      gen_args(~ill, counter, env, fuel, args, params, rs),
-    ]),
+    cat([definition, copy]),
+    cat(
+      [
+        same(f),
+        ...List.map(groups, ~f=args =>
+             same("@<" ++ print_typ_args(args) ++ ">")
+           ),
+      ]
+      @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
+    ),
     instantiate(args, result),
   );
 }
 
-/* [inner], which makes a term of type [t], in up to two forms that use a
-   variable of the definition's annotation beside the part that has the type of
-   the whole. */
-and gen_around = (counter, env, names, t, inner: env => Gen.t(src), rs): src => {
+/* Those of [names] in a definition's type, in order of occurrence. */
+and quantified_in = (names, (params, result)): list(string) =>
+  List.filter(
+    vars(arrows(params, result)),
+    ~f=List.mem(names, ~equal=String.equal),
+  )
+
+/* Up to two variables for a definition of this form. A name that is in scope
+   can be bound again where the binder is written, and is not quantified where
+   it is left out. */
+and gen_new_names = (counter, env, form, rs): list(string) => {
+  let is_written =
+    switch (form) {
+    | PolyAnnotated
+    | Half
+    | Aliased => true
+    | Annotated
+    | Sugar
+    | Literal
+    | Line => false
+    };
+  let unbound =
+    List.filter(type_names, ~f=a =>
+      !List.exists(env.bound, ~f=b => String.equal(a, name_of(b)))
+    );
+  let names =
+    is_written && Gen.bool(rs)
+      ? Gen.shuffle_list(repeated_names, rs) : unbound;
+  List.take(names, 1 + Gen.int_bound(1, rs))
+  |> List.map(~f=new_var(counter));
+}
+
+/* An enclosing definition's variables that can be written beside [new_names],
+   where a value of them is in scope. */
+and usable = (env, new_names): list(string) =>
+  List.filter(env.bound, ~f=a =>
+    writable(
+      {
+        ...env,
+        bound: new_names @ env.bound,
+      },
+      a,
+    )
+    && List.exists(env.values, ~f=((_, t)) => Poly.equal(t, Var(a)))
+  )
+
+/* A function literal, whose body is put into [around]. */
+and gen_function =
+    (~around=Fn.id, ~ill, counter, env, fuel, (params, result), rs): src => {
+  let xs = List.map(params, ~f=t => (fresh(counter, "x"), t));
+  let binder = ((x, t)) =>
+    List.for_all(vars(t), ~f=writable(env)) && Gen.bool(rs)
+      ? "(" ++ x ++ " : " ++ print(t) ++ ")" : x;
+  cat([
+    same(
+      String.concat(List.map(xs, ~f=x => "fun " ++ binder(x) ++ " -> ")),
+    ),
+    around(
+      gen_exp(
+        ~ill,
+        counter,
+        {
+          ...env,
+          values: List.rev(xs) @ env.values,
+        },
+        fuel,
+        result,
+        rs,
+      ),
+    ),
+  ]);
+}
+
+/* Functions defined together, up to the `in`: the given one, and another. Each
+   names the other, and does not call it, as that might not end. */
+and gen_together =
+    (~ill, counter, env, fuel, (f, quantified, signature), rs): src => {
+  let new_names = gen_new_names(counter, env, PolyAnnotated, rs);
+  let signature' =
+    gen_signature(new_names, usable(env, new_names), fuel, rs);
+  let quantified' = quantified_in(new_names, signature');
+  let g = fresh(counter, "f");
+  let typ = (quantified, (params, result)) =>
+    poly_of(quantified) ++ print(arrows(params, result));
+  let one = (quantified, signature, (other, others), rs) => {
+    let args =
+      List.map(others, ~f=_ => name_of(Gen.oneof_list(quantified, rs)));
+    let u = fresh(counter, "u");
+    let use =
+      "(let "
+      ++ u
+      ++ " = fun (_ : Int) -> "
+      ++ other
+      ++ "@<"
+      ++ String.concat(args, ~sep=", ")
+      ++ "> in ";
+    cat([
+      typfun_of(List.map(quantified, ~f=name_of)),
+      gen_function(
+        ~around=body => cat([same(use), body, same(")")]),
+        ~ill,
+        counter,
+        {
+          ...env,
+          bound: quantified @ env.bound,
+        },
+        fuel,
+        signature,
+        rs,
+      ),
+    ]);
+  };
+  let (t, t') = (typ(quantified, signature), typ(quantified', signature'));
+  let e = one(quantified, signature, (g, quantified'), rs);
+  let e' = one(quantified', signature', (f, quantified), rs);
+  let labeled = Printf.sprintf("let (l=%s, m=%s) : (l=%s, m=%s) = (");
+  let (pattern, entries) =
+    switch (Gen.int_bound(3, rs)) {
+    | 0 => (
+        Printf.sprintf("let (%s, %s) : (%s, %s) = (", f, g, t, t'),
+        [e, e'],
+      )
+    | 1 => (
+        Printf.sprintf("let (%s : %s, %s : %s) = (", f, t, g, t'),
+        [e, e'],
+      )
+    | 2 => (
+        labeled(f, g, t, t'),
+        [cat([same("l="), e]), cat([same("m="), e'])],
+      )
+    /* 3: in another order than their type */
+    | _ => (
+        labeled(f, g, t, t'),
+        [cat([same("m="), e']), cat([same("l="), e])],
+      )
+    };
+  cat([same(pattern), sep_by(", ", entries), same(") in ")]);
+}
+
+/* A second name for [f], up to the `in`, and the name. As [f] is a `poly`
+   already, there is no `typfun` around it, whatever is beside it binds the names
+   of the annotation: one there would not fit. */
+and gen_copy =
+    (~ill, counter, env, fuel, (f, quantified, (params, result)), rs)
+    : (src, string) => {
+  let g = fresh(counter, "f");
+  let is_written = Gen.bool(rs);
+  let outer =
+    List.filter(vars(arrows(params, result)), ~f=a =>
+      !List.mem(quantified, a, ~equal=String.equal)
+    );
+  if (!List.for_all(outer, ~f=writable(env))) {
+    (same(""), f);
+  } else {
+    let taken = is_written ? outer : env.bound;
+    let own =
+      List.filter(type_names, ~f=a =>
+        !List.exists(taken, ~f=b => String.equal(a, name_of(b)))
+      )
+      |> List.take(_, List.length(quantified))
+      |> List.map(~f=new_var(counter));
+    let to_own =
+      instantiate(List.zip_exn(quantified, List.map(own, ~f=a => Var(a))));
+    let (params, result) as signature = (
+      List.map(params, ~f=to_own),
+      to_own(result),
+    );
+    let t = arrows(params, result);
+    /* A `type` between the annotation and the function can hide a name. */
+    let another = (env', rs) => {
+      let declared =
+        List.take(
+          env'.bound,
+          List.length(env'.bound) - List.length(env.bound),
+        );
+      let (hidden, seen) =
+        List.partition_tf(own, ~f=a =>
+          List.exists(declared, ~f=b =>
+            String.equal(name_of(a), name_of(b))
+          )
+        );
+      let binder = a =>
+        List.mem(hidden, a, ~equal=String.equal)
+          ? unmistakable(counter, a) : name_of(a);
+      cat([
+        same("(if true then " ++ f ++ " else "),
+        typfun_of(List.map(own, ~f=binder)),
+        gen_function(
+          ~ill,
+          counter,
+          {
+            ...env',
+            bound: seen @ env'.bound,
+          },
+          fuel,
+          signature,
+          rs,
+        ),
+        same(")"),
+      ]);
+    };
+    let poly = poly_of(own);
+    (
+      cat([
+        same("let " ++ g ++ " : "),
+        is_written
+          ? same(poly)
+          : {
+            implicit: "",
+            explicit: poly,
+          },
+        same(print(t) ++ " = "),
+        gen_around(
+          counter,
+          env,
+          ~used=[],
+          List.map(own, ~f=name_of),
+          t,
+          (env, rs) => Gen.bool(rs) ? same(f) : another(env, rs),
+          rs,
+        ),
+        same(" in "),
+      ]),
+      g,
+    );
+  };
+}
+
+/* [inner], which makes a term of type [t], in up to two forms that have beside
+   it a use of a variable of the definition's annotation, one of [used], or
+   another binder of one of its [names]. */
+and gen_around =
+    (counter, env, ~used, names, t, inner: env => Gen.t(src), rs): src => {
   let rec go = (n, env, rs) => {
-    let a = Gen.oneof_list(names, rs);
-    let rest = (~values=[], rs) =>
+    let rest = (~env=env, ~values=[], rs) =>
       go(
         n - 1,
         {
@@ -339,21 +618,34 @@ and gen_around = (counter, env, names, t, inner: env => Gen.t(src), rs): src => 
         },
         rs,
       );
-    let around = (before, ~values=[], after) =>
-      cat([same(before), rest(~values, rs), same(after)]);
-    switch (n <= 0 ? 6 : Gen.int_bound(6, rs)) {
+    let around = (before, ~env=env, ~values=[], after) =>
+      cat([same(before), rest(~env, ~values, rs), same(after)]);
+    let uses =
+      List.filter(used, ~f=writable(env))
+      |> List.concat_map(~f=v => List.init(6, ~f=i => (i, name_of(v), v)));
+    let binds =
+      List.concat_map(names, ~f=a => List.init(5, ~f=i => (6 + i, a, a)));
+    let (form, a, v) =
+      n <= 0
+        ? (11, "", "")
+        : Gen.oneof_list(
+            [(11, "", "")]
+            @ (List.is_empty(uses) || Gen.bool(rs) ? binds : uses),
+            rs,
+          );
+    switch (form) {
     | 0 =>
       let g = fresh(counter, "g");
       around(
         "(let " ++ g ++ "(y : " ++ a ++ ") = y in ",
-        ~values=[(g, Arrow(Var(a), Var(a)))],
+        ~values=[(g, Arrow(Var(v), Var(v)))],
         ")",
       );
     | 1 =>
       let z = fresh(counter, "z");
       around(
         "(let " ++ z ++ " : [" ++ a ++ "] = [] in ",
-        ~values=[(z, List(Var(a)))],
+        ~values=[(z, List(Var(v)))],
         ")",
       );
     | 2 =>
@@ -368,7 +660,7 @@ and gen_around = (counter, env, names, t, inner: env => Gen.t(src), rs): src => 
         ++ " : Option("
         ++ alias
         ++ ") = None in ",
-        ~values=[(z, Option(Var(a)))],
+        ~values=[(z, Option(Var(v)))],
         ")",
       );
     | 3 =>
@@ -381,8 +673,60 @@ and gen_around = (counter, env, names, t, inner: env => Gen.t(src), rs): src => 
         same(")"),
       ]);
     | 4 => around("(case ([] : [" ++ a ++ "]) | _ => ", " end)")
-    | 5 => around("((", ") : " ++ print(t) ++ ")")
-    /* 6 */
+    | 5 =>
+      List.for_all(vars(t), ~f=writable(env))
+        ? around("((", ") : " ++ print(t) ++ ")") : rest(rs)
+    /* The name is another's: a type's, */
+    | 6 =>
+      let z = fresh(counter, "z");
+      around(
+        "(type " ++ a ++ " = Int in let " ++ z ++ " : " ++ a ++ " = 1 in ",
+        ~env={
+          ...env,
+          bound: [new_var(counter, a), ...env.bound],
+        },
+        ~values=[(z, Int)],
+        ")",
+      );
+    | 7 =>
+      around(
+        "(let "
+        ++ fresh(counter, "m")
+        ++ " = { type "
+        ++ a
+        ++ " = Int; let v : "
+        ++ a
+        ++ " = 1 } in ",
+        ")",
+      )
+    /* or that of a `poly`, whose `typfun` is left out. */
+    | 8
+    | 9
+    | 10 =>
+      let poly = poly_of([a]) ++ a ++ " -> " ++ a;
+      let identity =
+        cat([typfun_of([a]), same("fun (y : " ++ a ++ ") -> y")]);
+      let (before, after) =
+        switch (form) {
+        | 8 => ("(let " ++ fresh(counter, "g") ++ " : " ++ poly ++ " = ", "")
+        | 9 => (
+            "(module " ++ fresh(counter, "G") ++ " : " ++ poly ++ " = ",
+            "",
+          )
+        /* 10 */
+        | _ => (
+            "(let " ++ fresh(counter, "g") ++ " = ((",
+            ") : (" ++ poly ++ "))",
+          )
+        };
+      cat([
+        same(before),
+        identity,
+        same(after ++ " in "),
+        rest(rs),
+        same(")"),
+      ]);
+    /* 11 */
     | _ => inner(env, rs)
     };
   };
@@ -396,14 +740,12 @@ and gen_binding =
     (~ill, counter, env, fuel, form, f, ~quantified, (params, result), rs)
     : src => {
   let t = arrows(params, result);
-  let binders = String.concat(quantified, ~sep=", ");
-  let typfun = {
-    implicit: "",
-    explicit: "typfun " ++ binders ++ " -> ",
-  };
+  let typfun = typfun_of(List.map(quantified, ~f=name_of));
+  let hidden_typfun = () =>
+    typfun_of(List.map(quantified, ~f=unmistakable(counter)));
   let poly = {
     implicit: "",
-    explicit: "poly " ++ binders ++ " -> ",
+    explicit: poly_of(quantified),
   };
   let env' = {
     ...env,
@@ -425,26 +767,17 @@ and gen_binding =
   let param = ((x, t)) => "(" ++ x ++ " : " ++ print(t) ++ ")";
   let funs = name =>
     String.concat(List.map(xs, ~f=p => "fun " ++ name(p) ++ " -> "));
-  let hidden_body = rs =>
-    gen_exp(
-      ~ill,
-      counter,
-      {
-        ...env,
-        hidden: quantified @ env.hidden,
-      },
-      fuel,
-      t,
-      rs,
-    );
+  /* No name in it means one of [quantified]. */
+  let hidden_body = rs => gen_exp(~ill, counter, env, fuel, t, rs);
   switch (form) {
-  | Line => cat([same("let " ++ f ++ " = "), typfun, hidden_body(rs)])
+  | Line =>
+    cat([same("let " ++ f ++ " = "), hidden_typfun(), hidden_body(rs)])
   | Aliased =>
     let p = fresh(counter, "P");
     cat([
       same("type " ++ p ++ " = " ++ poly.explicit ++ print(t) ++ " in "),
       same("let " ++ f ++ " : " ++ p ++ " = "),
-      typfun,
+      hidden_typfun(),
       hidden_body(rs),
     ]);
   | Annotated =>
@@ -457,7 +790,8 @@ and gen_binding =
       gen_around(
         counter,
         env',
-        quantified,
+        ~used=quantified,
+        List.map(quantified, ~f=name_of),
         t,
         env => gen_exp(~ill, counter, env, fuel, t),
         rs,
@@ -470,12 +804,62 @@ and gen_binding =
       gen_around(
         counter,
         env',
-        quantified,
+        ~used=quantified,
+        List.map(quantified, ~f=name_of),
         t,
-        (env, rs) => cat([same(funs(fst)), body(~env, rs)]),
+        (env, rs) =>
+          gen_function(~ill, counter, env, fuel, (params, result), rs),
         rs,
       ),
     ])
+  | Half =>
+    /* The annotation's names, one `poly` for each, and what the `typfun` that is
+       written calls the first. */
+    let (first, others) = (
+      List.hd_exn(quantified),
+      List.tl_exn(quantified),
+    );
+    let own =
+      new_var(
+        counter,
+        Gen.oneof_list(
+          List.map(quantified, ~f=name_of) @ repeated_names,
+          rs,
+        ),
+      );
+    let to_own = instantiate([(first, Var(own))]);
+    let (params, result) = (List.map(params, ~f=to_own), to_own(result));
+    let (hidden, seen) =
+      List.partition_tf(others, ~f=a =>
+        String.equal(name_of(a), name_of(own))
+      );
+    let binder = a =>
+      List.mem(hidden, a, ~equal=String.equal)
+        ? unmistakable(counter, a) : name_of(a);
+    let env' = {
+      ...env,
+      bound: seen @ [own, ...env.bound],
+    };
+    cat(
+      [
+        same("let " ++ f ++ " : "),
+        same(String.concat(List.map(quantified, ~f=a => poly_of([a])))),
+        same(print(t) ++ " = typfun " ++ name_of(own) ++ " -> "),
+        ...List.map(others, ~f=a => typfun_of([binder(a)])),
+      ]
+      @ [
+        gen_around(
+          counter,
+          env',
+          ~used=seen,
+          List.map(others, ~f=name_of),
+          arrows(params, result),
+          (env, rs) =>
+            gen_function(~ill, counter, env, fuel, (params, result), rs),
+          rs,
+        ),
+      ],
+    );
   | Sugar =>
     let written = {
       implicit:
@@ -548,6 +932,7 @@ let gen_module = (~ill, counter, fuel, rs): (src, list(src)) => {
       | Line => quantified
       | Annotated
       | PolyAnnotated
+      | Half
       | Sugar
       | Literal
       | Aliased => List.map(quantified, ~f=_ => fresh(counter, "w"))
@@ -640,7 +1025,7 @@ let types_of_names = (e: Exp.t): list(string) =>
         syn_ty,
         _,
       }) => [
-        x ++ " : " ++ Typ.pretty_print(syn_ty),
+        x ++ " : " ++ shown(Typ.pretty_print(syn_ty)),
         ...acc,
       ]
     /* the other infos are not of a name in an expression */
@@ -717,9 +1102,9 @@ let ctx = Builtins.ctx_init(Some(Int));
 
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
-let wrap = (~in_scope, ~ana, e: Exp.t): option(Exp.t) =>
+let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(~ctx, ~ana, ~own=[], ~in_scope, ~chain=empty_chain, e)
+    wrap_exp(~ctx, ~ana, ~own=[], ~scope, ~chain=empty_chain, e)
   )
   |> Option.map(~f=fst);
 
@@ -777,7 +1162,10 @@ let tests = (
           && (
             switch (
               wrap(
-                ~in_scope=ImplicitQuantification.pat_binders(quantified),
+                ~scope=
+                  ImplicitQuantification.(
+                    annotate(ctx, written_type(quantified), empty_scope)
+                  ),
                 ~ana,
                 def,
               )

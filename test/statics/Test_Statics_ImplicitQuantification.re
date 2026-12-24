@@ -203,14 +203,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
 
 let wrapped = (~ctx=Builtins.ctx_init(Some(Int)), ~ana, e): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=[],
-      ~in_scope=Id.Set.empty,
-      ~chain=empty_chain,
-      e,
-    )
+    wrap_exp(~ctx, ~ana, ~own=[], ~scope=empty_scope, ~chain=empty_chain, e)
   )
   |> Option.map(~f=fst);
 
@@ -1559,7 +1552,7 @@ y@<Int>|},
                   ~ctx,
                   ~ana,
                   ~own=[],
-                  ~in_scope=pat_binders(p),
+                  ~scope=annotate(ctx, written_type(p), empty_scope),
                   ~chain=empty_chain,
                   def,
                 )
@@ -1583,8 +1576,6 @@ y@<Int>|},
             "module M = { let g = fun (y : a) -> y } in M.g",
             "type T = a in fun (x : T) -> x",
             "type T(b) = (a, b) in fun x -> x",
-            /* names the variable itself */
-            "type a = Int in fun x -> x",
             "if (fun (y : a) -> true)(?) then g else h",
             "case ([] : [a]) | _ => g end",
             "case ? | (_ : a) => g end",
@@ -1606,6 +1597,9 @@ y@<Int>|},
             "1; fun (x : a) -> x",
             "g : (poly a -> a -> a)",
             /* The name is another's. */
+            "type a = Int in fun x -> x",
+            "let h : poly a -> a -> a = fun (y : a) -> y in g",
+            "let m = { type a = Int; let x : a = 1 } in g",
             "let h = typfun a -> fun (y : a) -> y in g",
             "let h : poly a -> a -> a = g in g",
             "let h = (type a = Int in (1 : a)) in g",
@@ -1862,5 +1856,141 @@ let y : O.I.T = ? in y|},
         ],
       )
     }),
+    test_case(
+      "an implicit typfun does not shadow a written typfun binder of the same name",
+      `Quick,
+      () => {
+        /* `typfun b` binds the first parameter; the inner implicit `typfun`
+           for `poly b` must not shadow it. */
+        no_errors(
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> fun (x : b) -> fun y -> x in f@<Int>@<Bool>(1)(true)|},
+        );
+        has_error(
+          {|let f : poly a -> poly b -> a -> b -> b = typfun b -> fun x -> fun (y : b) -> y in f@<Int>@<Bool>(1)(true)|},
+        );
+        no_errors(
+          {|let f : poly a -> poly b -> (a, b) -> (a, b) = typfun b -> fun (x : b, y) -> (x, y) in f@<Int>@<Bool>(1, true)|},
+        );
+        /* A nested annotation inside `typfun b` still brings its own `b` in scope. */
+        no_errors(
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> let g : poly b -> b -> b = fun (z : b) -> z in fun (x : b) -> fun y -> g@<b>(x) in f@<Int>@<Bool>(1)(true)|},
+        );
+      },
+    ),
+    test_case(
+      "shadowed poly binders and local module types do not trigger outer typfun placement",
+      `Quick,
+      () => {
+        let id = "let id : b -> b = fun x -> x in ";
+        List.iter(
+          ~f=no_errors,
+          [
+            {|let f : a -> a = let g : poly a -> a -> a = fun (x : a) -> x in g in f@<Int>(1)|},
+            {|let f : a -> a = (fun (x : a) -> x) : (poly a -> a -> a) in f@<Int>(1)|},
+            {|let f : a -> a = module M : poly a -> a -> a = fun (x : a) -> x in M in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let m = { type a = Int; let x : a = 1 } in id in f@<Bool>(true)|},
+          ],
+        );
+      },
+    ),
+    test_case(
+      "poly binders in tuple and labeled tuple let patterns are in scope in the definition",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=no_errors,
+        [
+          {|let (f, g) : (poly a -> [a] -> Int, poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> [a] -> Int, g : poly a -> [a] -> Int) = (fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f = f, g = g) : (f = poly a -> [a] -> Int, g = poly a -> [a] -> Int) = (f = fun xs -> case xs | [] => 0 | _ :: tl => 1 + g@<a>(tl) end, g = fun xs -> case xs | [] => 0 | _ :: tl => 1 + f@<a>(tl) end) in f@<Int>([1, 2])|},
+          {|let (f : poly a -> a -> a, g : poly b -> b -> b) = (fun (x : a) -> x, fun (y : b) -> y) in (f@<Int>(1), g@<Bool>(true))|},
+        ],
+      )
+    }),
+    test_case(
+      "nested module items receive their signature line from the enclosing module",
+      `Quick,
+      () => {
+      List.iter(
+        ~f=no_errors,
+        [
+          {|module Outer : { let inner : { let id : a -> a } } = { module inner = { let id = fun x -> x } } in Outer.inner.id@<Int>(1)|},
+          {|module Outer : (Inner = { let id : a -> a }) = { module Inner = { let id = fun x -> x } } in Outer.Inner.id@<Int>(1)|},
+        ],
+      )
+    }),
+    test_case(
+      "implicit typfun mismatch mark is kept alongside inner marks",
+      `Quick,
+      () => {
+        let ms =
+          marks(
+            {|module M : { let f : a -> b -> a } = { let f(1 : Int)(x : c) = x } in M|},
+          );
+        check(
+          bool,
+          "has inexhaustive match mark",
+          true,
+          List.exists(
+            ms,
+            ~f=
+              fun
+              | Mark.InexhaustiveMatch(_) => true
+              /* predicate for this mark only */
+              | _ => false,
+          ),
+        );
+        check(
+          bool,
+          "has expectation mismatch mark",
+          true,
+          List.exists(
+            ms,
+            ~f=
+              fun
+              | Mark.ExpectationMismatch(_) => true
+              /* predicate for this mark only */
+              | _ => false,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a written name means the innermost binder around it, whatever binds it",
+      `Quick,
+      () => {
+        let id = "let id : b -> b = fun x -> x in ";
+        List.iter(
+          ~f=no_errors,
+          [
+            /* a `type` hides the name of the inner `poly` */
+            {|let f : poly a -> poly b -> a -> b -> b = typfun a -> type b = Int in fun x -> fun y -> (let n : b = 1 in y) in f@<Int>@<Bool>(1)(true)|},
+            /* and is no use of the outer one's */
+            id ++ {|let f : a -> a = type a = Int in id in f@<Bool>(true)|},
+            id
+            ++ {|let f : a -> a = module M = { type a = Int; let x : a = 1 } in id in f@<Bool>(true)|},
+            /* Each of the functions defined together has an `a` of its own, and
+               something beside its own `fun` can use it. */
+            {|let (f, g) : (poly a -> a -> a, poly a -> a -> [a]) = ((let h(y : a) = y in fun x -> h(x)), fun x -> [x]) in (f@<Int>(1), g@<Bool>(true))|},
+            /* whichever order the entries are in */
+            {|let (l = f, m = g) : (l = poly a -> a -> a, m = poly b -> b -> b) = (m = fun (x : b) -> x, l = fun (x : a) -> x) in (f@<Int>(1), g@<Bool>(true))|},
+            id
+            ++ {|let f : a -> a = let (g, n) : (poly a -> a -> a, Int) = (fun (x : a) -> x, 1) in id in f@<Bool>(true)|},
+            /* the inner annotation's, where both have the name */
+            {|let f : poly a -> a -> a = fun x -> let g : poly a -> a -> a = fun (y : a) -> y in g@<Bool>(true); x in f@<Int>(1)|},
+          ],
+        );
+        List.iter(
+          ~f=has_error,
+          [
+            {|let f : poly a -> poly b -> a -> b -> b = typfun a -> type b = Int in fun x -> fun (y : b) -> y in f@<Int>@<Bool>(1)(true)|},
+            {|let (f, g) : (poly a -> a -> a, poly b -> b -> b) = (fun (x : b) -> x, fun (y : a) -> y) in 1|},
+            /* A function that this one takes is no part of its definition. */
+            {|let f : (poly a -> a -> a) -> Int = fun h -> f(fun (x : a) -> x) in 1|},
+          ],
+        );
+      },
+    ),
   ],
 );

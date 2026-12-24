@@ -19,8 +19,9 @@
       checked against `poly a -> t`, is checked as `typfun a -> e`. A variable
       or application synthesizes its own type, which can be a `poly`. An
       unknown expected type inserts nothing.
-      A `poly` that is written in the annotation of a definition brings its
-      names into the scope of the whole definition. `let`, `type`, `if`, `case`
+      A `poly` that is written in an annotation has its names in scope in the
+      whole part of the definition that it is the type of, functions defined
+      together included; what binds a name again hides it ([scope]). `let`, `type`, `if`, `case`
       and parentheses pass the `poly` on to the part that their type is that
       of, so that `if b then id else fun x -> x` has a `typfun` in the last
       part only. But where a name is used in another part, the `typfun` goes
@@ -63,10 +64,20 @@ let quantify_pat:
    a signature quantifies its own names. */
 let resolve_written: (Ctx.t, Typ.t) => Typ.t;
 
-/* The type binders written in an annotation, by id, and those in the one that
-   a pattern gives the value it names. */
-let annotation_binders: Typ.t => Id.Set.t;
-let pat_binders: Pat.t => Id.Set.t;
+/* Which binder a written name means at a place, where the binder may be that of
+   a `poly` in an annotation: the innermost one of the name, by what is in scope
+   there and not by the name alone. Such a binder is in scope in the part of the
+   definition whose type the `poly` is, up to where a written `typfun` or `type`
+   binds the name again; ctx says where that is, so nothing is to be done at
+   one. */
+type scope;
+let empty_scope: scope;
+
+/* The scope in what is annotated with a type that stands in ctx. */
+let annotate: (Ctx.t, Typ.t, scope) => scope;
+
+/* The type that a pattern is annotated with, all of it or its parts. */
+let written_type: Pat.t => Typ.t;
 
 /* The implicit `typfun`s already around an expression, which bound how often
    a recursive `poly` type is unfolded for it. */
@@ -75,14 +86,13 @@ let empty_chain: chain;
 
 /* [e], checked against [ana], in the implicit `typfun` it gets by either
    rule, and the chain for its body. [own]: what the binding that [e] defines
-   quantifies it over. [in_scope]: the binders that are written in the
-   annotations of the definitions [e] is in. */
+   quantifies it over. [scope]: that of the annotations [e] is in. */
 let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
     ~own: list(TyVar.t),
-    ~in_scope: Id.Set.t,
+    ~scope: scope,
     ~chain: chain,
     Exp.t
   ) =>

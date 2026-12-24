@@ -438,5 +438,61 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         ),
       )
     ),
+    /* KNOWN, and wrong: what the present modules do. They are to get a type of
+       their own; a program that changes then moves to the tests above, with
+       the value or the error that is right. */
+    test_case(
+      "KNOWN: a module's items and a `module` drop the cast of their annotation",
+      `Quick,
+      () => {
+        /* As the same definitions at a `let`, which keep it, each should be
+           `1` or `true` cast to the annotation. */
+        have_values([
+          ("1", "module M : a -> a = (1 : ?) in M"),
+          ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
+          ("true", "module M = { let x : Int = (true : ?) } in M.x"),
+          (
+            "true",
+            "module M = { let y = let x : Int = (true : ?) in x } in M.y",
+          ),
+        ]);
+        have_values([
+          ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
+          ("(true : Int)", "let x : Int = (true : ?) in x"),
+        ]);
+      },
+    ),
+    test_case(
+      "KNOWN: a module literal with another label is put into a tuple of the label",
+      `Quick,
+      () => {
+        /* It should be an error, as for the tuple. */
+        have_values([
+          (
+            "1",
+            "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
+          ),
+          (
+            "1",
+            "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
+          ),
+        ]);
+        check(
+          bool,
+          "the tuple has an error",
+          false,
+          Haz3lcore.ErrorPrint.all(
+            fst(
+              StandaloneProgram.statics_and_elab(
+                parse_exp(
+                  "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
+                ),
+              ),
+            ),
+          )
+          |> List.is_empty,
+        );
+      },
+    ),
   ],
 );

@@ -9,11 +9,11 @@ let uexp_to_info_map:
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
     /* For ImplicitQuantification.wrap_exp: what the `let` that the term
-       defines quantifies it over, the binders written in the annotations of
-       the definitions it is in, and the implicit `typfun`s already around
+       defines quantifies it over, what names mean by the annotations it is
+       in, and the implicit `typfun`s already around
        it. */
     ~own_tvars: list(TyVar.t)=?,
-    ~binders_in_scope: Id.Set.t=?,
+    ~scope: ImplicitQuantification.scope=?,
     ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t

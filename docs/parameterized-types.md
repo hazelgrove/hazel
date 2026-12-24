@@ -274,26 +274,34 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
 - **Implicit `typfun`.** A term checked against `poly a -> t` that is not
   itself a `typfun` is checked against `t`, and elaborates to
   `typfun a -> …`. This applies to every form whose own type is never a
-  `poly` (`introduces`): literals of every kind, functions and partial
+  `poly` (`place`): literals of every kind, functions and partial
   applications, operations, constructors and their applications; and to the
   empty hole, so `let x : a = ?` elaborates as `typfun a -> ?` would. `let`,
   `if`, `case` and parentheses pass the expected type to their parts, and a
   variable or application synthesizes its own type, which may be a `poly`. An expected
   `?` inserts nothing. Completion offers what statics accepts there: where
   `poly a -> Option(a)` is expected, `Some` and `None`.
-- **What the definition may name.** The variables of a `poly` in the
-  annotation, implicit or written, are in scope in the whole definition. So the
-  `typfun` goes no further in than the first form that uses one beside the part
-  that the expected type is passed on to (`place`): in
-  `if b then id else fun x -> x` it is around the `fun`, and in
-  `type T = a in fun (x : T) -> x` around the whole. Those of
-  one that is reached in another way are not, as they are not to be seen
-  there: with `type P = poly a -> a -> a`, `let f : P = fun x -> x` is fine,
-  and in `let f : P = fun (x : a) -> x` the `a` is unbound. The same holds
-  for the argument of a function with a `poly` parameter, and for an item of
-  a module, whose line is in the signature. An item that writes `a` in its
-  header has an `a` of its own. The inserted `typfun` then calls its binder by
-  a renaming (`in_term`), which no written name refers to.
+- **What a written name means.** The innermost binder of that name around it.
+  A `poly` in an annotation, implicit or written, is such a binder in the whole
+  part of the definition that has its type, so also in each of the functions of
+  `let (f, g) : (poly a -> …, poly a -> …) = (…, …)`. A written `typfun` or
+  `type` further in hides it: in
+  `let f : poly a -> poly b -> a -> b -> a = typfun b -> fun (x : b) -> …` the
+  `b` is the `typfun`'s, and stands for `a`. Which it is, is decided by what is
+  in scope at the place and not by comparing names (`scope`, `mentions`).
+- **Where the `typfun` goes.** No further in than the first form that uses one
+  of its variables beside the part that the expected type is passed on to
+  (`place`): in `if b then id else fun x -> x` it is around the `fun`, and in
+  `type T = a in fun (x : T) -> x` around the whole. Another binder of the same
+  name is no use: in `let f : a -> a = type a = Int in id` there is none.
+- **What cannot be named.** The variables of a `poly` that is reached in another
+  way, as they are not to be seen where the definition is: with
+  `type P = poly a -> a -> a`, `let f : P = fun x -> x` is fine, and in
+  `let f : P = fun (x : a) -> x` the `a` is unbound. The same holds for the
+  argument of a function with a `poly` parameter, that function itself included,
+  and for an item of a module, whose line is in the signature. An item that
+  writes `a` in its header has an `a` of its own. The inserted `typfun` then
+  calls its binder by a renaming (`in_term`), which no written name refers to.
 - **Items and lines.** An item that quantifies names of its own is matched
   with its line as a written `typfun` is: with the line
   `let k : a -> b -> a`, both `let k = fun x -> fun y -> x` and
@@ -301,6 +309,9 @@ let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
   it takes one type argument and not two.
 - **Recursion.** In an annotated definition the name has its `poly` type:
   `len@<a>(xs)` in `let len : [a] -> Int = …`.
+  As without a `poly`, only a function literal is recursive, or a tuple of them:
+  `let k = 1 in fun xs -> …` is not. With its `typfun` written in front it is
+  one, as a `typfun` is a function literal too.
 - **Type exports.** A module literal under an implicit `typfun` exports no
   type aliases, as under a written one, since they may mention its binders:
   after `module M : poly a -> { let x : [a] } = { type T = a; let x = [] }`,

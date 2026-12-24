@@ -315,10 +315,10 @@ and uexp_to_info_map =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       /* What the let that [uexp] is the definition of quantifies it over, and
-         the type binders written in the annotations of the definitions that
+         what names mean by the annotations that
          [uexp] is in (ImplicitQuantification.wrap_exp) */
       ~own_tvars=[],
-      ~binders_in_scope=Id.Set.empty,
+      ~scope=ImplicitQuantification.empty_scope,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -330,14 +330,14 @@ and uexp_to_info_map =
       ~only_type,
       ~ancestors,
       ~probe_ids,
-      ~binders_in_scope,
+      ~scope,
     );
   switch (
     ImplicitQuantification.wrap_exp(
       ~ctx,
       ~ana,
       ~own=own_tvars,
-      ~in_scope=binders_in_scope,
+      ~scope,
       ~chain,
       uexp,
     )
@@ -369,7 +369,7 @@ and uexp_to_info_map =
         ana: info.ana,
         syn_ty: info.syn_ty,
         elab_syn_ty: info.elab_syn_ty,
-        marks: List.is_empty(inner.marks) ? info.marks : inner.marks,
+        marks: inner.marks @ info.marks,
         message: info.message,
       };
       let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
@@ -394,7 +394,7 @@ and uexp_to_info_map_core =
       ~only_type: bool,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
-      ~binders_in_scope=Id.Set.empty,
+      ~scope=ImplicitQuantification.empty_scope,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -514,7 +514,7 @@ and uexp_to_info_map_core =
         ~only_type=only_type,
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
-        ~binders_in_scope=binders_in_scope,
+        ~scope=scope,
         ~chain=ImplicitQuantification.empty_chain,
         uexp: Exp.t,
         m: Map.t,
@@ -529,7 +529,7 @@ and uexp_to_info_map_core =
       ~ancestors,
       ~probe_ids,
       ~own_tvars,
-      ~binders_in_scope,
+      ~scope,
       ~chain,
       uexp,
       m,
@@ -764,13 +764,8 @@ and uexp_to_info_map_core =
           t2,
           m,
         );
-      let binders_in_scope =
-        Id.Set.union(
-          binders_in_scope,
-          ImplicitQuantification.annotation_binders(t2),
-        );
-      let (e, e_elab, m) =
-        go(~ana=t_ty, ~ctx=t.ctx, ~binders_in_scope, e, m);
+      let scope = ImplicitQuantification.annotate(ctx, t2, scope);
+      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, ~scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
@@ -2441,11 +2436,8 @@ and uexp_to_info_map_core =
       let go_def =
         go(
           ~own_tvars,
-          ~binders_in_scope=
-            Id.Set.union(
-              binders_in_scope,
-              ImplicitQuantification.pat_binders(p),
-            ),
+          ~scope=
+            ImplicitQuantification.(annotate(ctx, written_type(p), scope)),
         );
       let def_written = def;
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
@@ -3308,7 +3300,7 @@ and uexp_to_info_map_core =
           ~only_type,
           ~ancestors=ancestors_inclusive,
           ~probe_ids,
-          ~binders_in_scope,
+          ~scope,
           expanded,
           m,
         );
