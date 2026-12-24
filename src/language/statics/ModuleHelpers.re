@@ -507,8 +507,16 @@ let at_written_signature =
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
       let expected = Sig.members(ana_items);
+      let ty_items = Typ.resolved_items(ty_sig);
+      let listed = without_extra_members(~ana_items, ty_items);
+      /* A hole item in [ty_sig] may be the members [ana] declares that
+         [ty_sig] lacks; without a hole in [ana], the cast drops both the
+         extra members and the hole, so it assumes the missing ones too. */
+      let assumed =
+        !Sig.has_hole_item(ana_items) && Sig.has_hole_item(ty_items)
+          ? listed @ missing_items(~ana_items, listed) : listed;
       let items =
-        without_extra_members(~ana_items, Typ.resolved_items(ty_sig))
+        assumed
         |> List.map(~f=item =>
              switch (Sig.member_of_item(item)) {
              | Some(Val(x, ty)) =>
