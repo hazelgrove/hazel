@@ -18,7 +18,15 @@ let vertical_count = (~hx=0.192, ~min_col, shard_rows) =>
        |> List.exists(~f=cmd =>
             switch (cmd) {
             | SvgUtil.Path.V(_) => true
-            | _ => false
+            | Z
+            | M(_)
+            | M_(_)
+            | L(_)
+            | L_(_)
+            | H(_)
+            | H_(_)
+            | V_(_)
+            | A_(_) => false
             }
           )
      )
@@ -26,20 +34,19 @@ let vertical_count = (~hx=0.192, ~min_col, shard_rows) =>
 
 /* Issue 1889: shards on consecutive rows that both sit at min_col touch,
  * so there is nothing for a C-connector to connect. */
-let test_touching_rows = () =>
+let test_touching_rows = () => {
+  let shard_rows = [
+    [shard_at(~row=0, ~col=0)],
+    [shard_at(~row=1, ~col=0)],
+    [shard_at(~row=2, ~col=0)],
+  ];
   check(
     int,
     "no connector between touching shards at min_col",
     0,
-    vertical_count(
-      ~min_col=0,
-      [
-        [shard_at(~row=0, ~col=0)],
-        [shard_at(~row=1, ~col=0)],
-        [shard_at(~row=2, ~col=0)],
-      ],
-    ),
+    List.length(Web.Arms.inner_lines(~hx=0.192, ~min_col=0, ~shard_rows)),
   );
+};
 
 /* A case rule body indented under the arm: the connector still spans the
  * gap between the rows. */
@@ -65,16 +72,28 @@ let test_gap_rows = () =>
     ),
   );
 
-/* Only one side touching min_col: the indentation still leaves a gap. */
+/* Only one side touching min_col: when the upper shard is indented and the
+ * lower sits at min_col on the next row, a horizontal connector suffices
+ * (no vertical drop or chamfer hooks); when the lower shard is indented, a
+ * C-connector with a vertical stroke spans the row. */
 let test_half_touching = () => {
+  let upper_indented = [
+    [shard_at(~row=0, ~col=2)],
+    [shard_at(~row=1, ~col=0)],
+  ];
   check(
     int,
-    "connector drawn when first is indented and last at min_col",
+    "one connector drawn when first is indented and last at min_col",
     1,
-    vertical_count(
-      ~min_col=0,
-      [[shard_at(~row=0, ~col=2)], [shard_at(~row=1, ~col=0)]],
+    List.length(
+      Web.Arms.inner_lines(~hx=0.192, ~min_col=0, ~shard_rows=upper_indented),
     ),
+  );
+  check(
+    int,
+    "no vertical stroke when first is indented and last at min_col",
+    0,
+    vertical_count(~min_col=0, upper_indented),
   );
   check(
     int,
