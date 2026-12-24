@@ -2468,29 +2468,35 @@ let rec weak_head_normalize =
           /* The normal forms found so far, in ctx, for those that taking an
              entry needs. */
           ~forms: option(normal_forms)=?,
+          /* Memoizes ProdExtension nodes within one call (for recursive_names
+             false / true) so shared extension DAGs and alias chains do not
+             re-evaluate both operands exponentially. */
+          ~seen: option((ObjectTable.t(t, t), ObjectTable.t(t, t)))=?,
           ctx: Ctx.t,
           ty: t,
         )
         : t => {
-  let go = ty =>
+  let go = (~seen=seen, ty) =>
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names,
       ~on_variable,
       ~forms?,
+      ~seen?,
       ctx,
       ty,
     );
   /* What entries are taken from, by its name if it is recursive, which then
      stands for it in them. */
-  let operand = ty =>
+  let operand = (~seen=seen, ty) =>
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
       ~recursive_names=true,
       ~on_variable,
       ~forms?,
+      ~seen?,
       ctx,
       ty,
     );
@@ -2507,7 +2513,14 @@ let rec weak_head_normalize =
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
   | Var(_) when recursive_names =>
-    let head = weak_head_normalize(~on_variable, ~forms?, ctx, ty);
+    let head =
+      weak_head_normalize(
+        ~on_variable,
+        ~forms?,
+        ~seen=?apply ? seen : None,
+        ctx,
+        ty,
+      );
     switch (recursive_spine(head)) {
     | Some({ args: [], _ }) => ty
     | None when apply => head
@@ -2594,30 +2607,49 @@ let rec weak_head_normalize =
       Prod(cleaned_ts) |> rewrap;
     };
   | ProdExtension(t1, t2) =>
-    let (_, rewrap) = unwrap(ty);
+    let tables =
+      switch (seen) {
+      | Some(tables) => tables
+      | None => (ObjectTable.create(), ObjectTable.create())
+      };
+    let table = recursive_names ? snd(tables) : fst(tables);
+    ObjectTable.find_or_add(
+      table,
+      ty,
+      () => {
+        let (_, rewrap) = unwrap(ty);
 
-    let (t1, t2) = (operand(t1), operand(t2));
-    let product =
-      pick_entries(~on_variable, ~forms?, ctx, ~pick=tys =>
-        Some(Prod(tys) |> temp)
-      );
-    switch (term_of(t1), term_of(t2)) {
-    | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
-    | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_)) when !apply => ty
-    | _ =>
-      switch (
-        Option.map(product(t1), ~f=term_of),
-        Option.map(product(t2), ~f=term_of),
-      ) {
-      | (Some(Prod(tys1)), Some(Prod(tys2))) =>
-        product_extension(tys1, tys2)
-        |> Option.value_map(~default=Unknown(Internal): term, ~f=term_of)
-        |> rewrap
-      /* Only products extend each other. It would be better to do this via a
-         more direct error recovery mechanism in statics. */
-      | _ => Unknown(Internal) |> rewrap
-      }
-    };
+        let (t1, t2) = (
+          operand(~seen=Some(tables), t1),
+          operand(~seen=Some(tables), t2),
+        );
+        let product =
+          pick_entries(~on_variable, ~forms?, ctx, ~pick=tys =>
+            Some(Prod(tys) |> temp)
+          );
+        switch (term_of(t1), term_of(t2)) {
+        | (TypParamAp(_) | ProdProjection(_) | ProdExtension(_), _)
+        | (_, TypParamAp(_) | ProdProjection(_) | ProdExtension(_))
+            when !apply => ty
+        | _ =>
+          switch (
+            Option.map(product(t1), ~f=term_of),
+            Option.map(product(t2), ~f=term_of),
+          ) {
+          | (Some(Prod(tys1)), Some(Prod(tys2))) =>
+            product_extension(tys1, tys2)
+            |> Option.value_map(
+                 ~default=Unknown(Internal): term,
+                 ~f=term_of,
+               )
+            |> rewrap
+          /* Only products extend each other. It would be better to do this via a
+             more direct error recovery mechanism in statics. */
+          | _ => Unknown(Internal) |> rewrap
+          }
+        };
+      },
+    );
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)

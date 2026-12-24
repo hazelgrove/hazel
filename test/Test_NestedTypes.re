@@ -866,6 +866,43 @@ let walks = [
       );
     },
   ),
+  /* ProdExtension checks both operands under ProductExpected, and
+     Typ.weak_head_normalize reduces both operands; a shared ProdExtension DAG
+     and an alias chain of ProdExtensions must both stay polynomial. */
+  test_case(
+    "Statics walks a shared ProdExtension DAG and alias chain once per object",
+    `Quick,
+    () => {
+      let ty =
+        doubled(~tuple=(_, x) => t(ProdExtension(x, x)), 25, int_ty());
+      let (_, m) =
+        Statics.utyp_to_info_map(
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          ty,
+          Id.Map.empty,
+        );
+      check(
+        bool,
+        "recorded root info",
+        true,
+        Option.is_some(Id.Map.find(m, Typ.rep_id(ty))),
+      );
+      let defs =
+        List.init(25, ~f=i =>
+          Printf.sprintf("type E%d = E%d ... E%d in", i + 1, i, i)
+        )
+        |> String.concat(~sep="\n");
+      let src = "type E0 = (a=Int) in\n" ++ defs ++ "\nlet x : E25 = ? in x";
+      let (info_map, _) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          parse(src),
+        );
+      check(list(string), "no errors on E25", [], ErrorPrint.all(info_map));
+    },
+  ),
 ];
 
 /* What is copied can go into a program, where a `…` for a type is a type variable

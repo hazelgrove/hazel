@@ -9,9 +9,9 @@
 open Util;
 
 /* The infos of the types gone through in one written type: of each object, by
-   whether a type is expected (or one of any kind). See
-   resolved_utyp_to_info_map. */
-type typ_infos = TypWalk.visits(list((bool, Info.typ)));
+   its context-free expectation (TypeExpected, AnyKindExpected, or
+   ProductExpected). See resolved_utyp_to_info_map. */
+type typ_infos = TypWalk.visits(list((TypExpectation.t, Info.typ)));
 include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
@@ -4445,15 +4445,15 @@ and resolved_utyp_to_info_map =
     );
   switch (expects) {
   | TypeExpected
-  | AnyKindExpected when TypWalk.is_long(seen) =>
+  | AnyKindExpected
+  | ProductExpected when TypWalk.is_long(seen) =>
     let table = TypWalk.table_for([utyp], seen);
-    let place = TypExpectation.equal(expects, TypeExpected);
     let found = Option.value(ObjectTable.find(table, utyp), ~default=[]);
-    switch (List.Assoc.find(found, place, ~equal=Bool.equal)) {
+    switch (List.Assoc.find(found, expects, ~equal=TypExpectation.equal)) {
     | Some(info) => (info, m)
     | None =>
       let (info, m) = find(m);
-      ObjectTable.set(table, utyp, [(place, info), ...found]);
+      ObjectTable.set(table, utyp, [(expects, info), ...found]);
       (info, m);
     };
   | TypeExpected
