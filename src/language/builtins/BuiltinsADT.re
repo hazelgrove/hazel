@@ -289,7 +289,11 @@ module Event = {
 /* What a livelit draws, as a value. HazelDOM (haz3lcore) renders these
    constructors, and only these, to the page: the sum is the list of
    allowed elements and attributes. Event handlers are values too, and
-   what they produce is the msg the renderer dispatches. */
+   what they produce is the msg the renderer dispatches.
+
+   The constructors of HTML and Attr are global, like JSON's, until
+   Modules II, when they move into Html and Attr modules, as on
+   livelits-mvp-core2. */
 module HTML = {
   /* Elements with attributes and children: (List(Attr), List(HTML)) */
   let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
