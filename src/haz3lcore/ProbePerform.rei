@@ -13,6 +13,8 @@ let rm_multi:
   ) =>
   Zipper.t;
 let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
+let move_probes_to_values:
+  (~info_map: Language.Statics.Map.t, Zipper.t) => Zipper.t;
 let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let add_manual:
   (~syntax: CachedSyntax.t, Language.Id.t, Language.Statics.Map.t, Zipper.t) =>
@@ -25,6 +27,8 @@ let toggle_manual:
     Zipper.t
   ) =>
   Zipper.t;
+/* Exempt terms from auto-probing. */
+let add_suppression: (list(Language.Id.t), Zipper.t) => Zipper.t;
 let add_ids_from_multi_term:
   (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
   Zipper.t;

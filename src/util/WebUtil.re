@@ -52,10 +52,17 @@ module TextArea = {
   };
 
   let get = (id: string): Js.t(Dom_html.textAreaElement) =>
-    id
-    |> get_elem_by_id
-    |> Dom_html.CoerceTo.textarea
-    |> Js.Opt.get(_, _ => failwith("TextArea.get"));
+    (
+      switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+      | Some(el) when String.equal(Js.to_string(el##.id), id) => Some(el)
+      | Some(_)
+      | None => get_elem_in_selected_cell(id)
+      }
+    )
+    |> Option.bind(~f=el =>
+         Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
+       )
+    |> Option.value_or_thunk(~default=() => failwith("TextArea.get"));
 
   let content = (textarea: t): string => Js.to_string(textarea##.value);
 

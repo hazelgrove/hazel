@@ -75,22 +75,6 @@ let derive_typ_tests = [
   ),
   /* Unknown(EmptyHole) */
   test_case(
-    "EmptyHole under LabelExpected => EmptyLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Unknown(Hole(EmptyHole)) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Empty label",
-        ([], Some(Message.EmptyLabel)),
-        status,
-      );
-    },
-  ),
-  test_case(
     "EmptyHole under TypeExpected => Type(ty)",
     `Quick,
     () => {
@@ -191,22 +175,6 @@ let derive_typ_tests = [
       );
     },
   ),
-  test_case(
-    "Var non-label under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Var(TyVar.of_written("A")) |> Typ.temp; /* not an alias in this ctx */
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
   /* Var(name) with Constructor/VariantExpected */
   test_case(
     "Var under ConstructorExpected Unique => Variant(name, sum)",
@@ -273,96 +241,6 @@ let derive_typ_tests = [
     },
   ),
   test_case(
-    "Label under LabelExpected Unique => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "Label ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (present) => Duplicate",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let dupes = ["a", "b"];
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, dupes), ty);
-      check(
-        typ_status_testable,
-        "Duplicate label",
-        ([Mark.DuplicateLabel("a", ty)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelExpected Duplicate (absent) => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("a") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Duplicate, ["x"]), ty);
-      check(
-        typ_status_testable,
-        "WantLabel when not expected duplicate",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (included) => Type(ty)",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["p", "q"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Projection ok",
-        ([], Some(Message.Type(ty))),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Label under LabelProjectionExpected (not included) => InvalidLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Label("p") |> Typ.temp;
-      let labels = ["x", "y"];
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(labels)),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "Invalid projection label",
-        ([Mark.InvalidLabel("p", labels)], None),
-        status,
-      );
-    },
-  ),
-  test_case(
     "Label under ConstructorExpected => WantConstructorFoundType",
     `Quick,
     () => {
@@ -415,42 +293,6 @@ let derive_typ_tests = [
     },
   ),
   test_case(
-    "Other type under LabelExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(ctx, LabelExpected(Unique, []), ty);
-      check(
-        typ_status_testable,
-        "WantLabel for non-label",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
-    "Other type under LabelProjectionExpected => WantLabel",
-    `Quick,
-    () => {
-      let ctx = Builtins.ctx_init(Some(Int));
-      let ty = Atom(Int) |> Typ.temp;
-      let status =
-        DeriveTypStatus.derive(
-          ctx,
-          LabelProjectionExpected(Some(["a"])),
-          ty,
-        );
-      check(
-        typ_status_testable,
-        "WantLabel for non-label (projection)",
-        ([Mark.TypWantLabel], None),
-        status,
-      );
-    },
-  ),
-  test_case(
     "Other type under ConstructorExpected => WantConstructorFoundType",
     `Quick,
     () => {
@@ -477,6 +319,7 @@ let mismatch = (ana, syn) =>
       ExpectationMismatch({
         ana,
         syn,
+        written_size: None,
       }),
     ]),
   );
@@ -498,6 +341,7 @@ let uses_of = (map: Statics.Map.t, var: string): list(Info.exp) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) => acc
     }
   );
@@ -952,6 +796,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -997,6 +842,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -1062,23 +908,19 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "A recursive occurrence under a differently named binder is not a hole",
-      parse_exp("fun (f : rec a -> (a, Int)) -> (f : rec b -> (Bool, Int))"),
+      "fun (f : rec a -> (a, Int)) -> (f : rec b -> (Bool, Int))",
     ),
     inconsistent_typecheck(
       "A name free beside a hole binder is not the other type's bound variable",
-      parse_exp(
-        "type x = Int in fun (f : rec x -> (x, Int)) -> (f : rec ? -> (x, Int))",
-      ),
+      "type x = Int in fun (f : rec x -> (x, Int)) -> (f : rec ? -> (x, Int))",
     ),
     inconsistent_typecheck(
       "Renaming one recursive type's binder to the other's captures no free name",
-      parse_exp(
-        "type b = Int in fun (f : rec b -> (b, b)) -> (f : rec a -> (a, b))",
-      ),
+      "type b = Int in fun (f : rec b -> (b, b)) -> (f : rec a -> (a, b))",
     ),
     inconsistent_typecheck(
       "Renaming one polymorphic type's binder to the other's captures no free name",
-      parse_exp("type b = Int in fun (f : poly b -> b) -> (f : poly a -> b)"),
+      "type b = Int in fun (f : poly b -> b) -> (f : poly a -> b)",
     ),
     fully_consistent_typecheck(
       "A type application checks against an arrow type",
@@ -1297,7 +1139,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "An argument is checked against the parameter type of a recursive arrow alias",
-      parse_exp("type T = Int -> T in fun (f : T) -> f(true)"),
+      "type T = Int -> T in fun (f : T) -> f(true)",
     ),
     fully_consistent_typecheck(
       "A constructor argument checks against a recursive alias through its unrolling",
