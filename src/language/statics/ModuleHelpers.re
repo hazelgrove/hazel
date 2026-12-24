@@ -254,14 +254,18 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   };
 
 /* The type the definition of the item `module mp = def` is checked against:
-   [mp]'s signature, quantified as at a let, or unknown without one. */
-let module_ana = (ctx: Ctx.t, mp: MPat.t): Typ.t =>
+   [mp]'s signature, quantified as at a let, else its line in the enclosing
+   module's signature, or unknown without either. */
+let module_ana =
+    (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
   switch (
     fst(ImplicitQuantification.quantify_pat(~ctx, mpat_to_pat(mp))).term
   ) {
   | Asc(_, signature) =>
     ImplicitQuantification.resolve_written(ctx, signature)
-  | Var(_)
+  | Var(name) =>
+    List.Assoc.find(ana_labels, name, ~equal=String.equal)
+    |> Option.value(~default=Typ.temp(Unknown(Internal)))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -296,7 +300,8 @@ let expand_locals = (ctx: Ctx.t, locals: list(TyVar.t), ty: Typ.t): Typ.t =>
    are exported under their written names, with the module's own earlier
    items expanded. */
 let rec collect_type_exports =
-        (ctx: Ctx.t, items: list(Mod.t)): list(type_export) =>
+        (ctx: Ctx.t, ~ana: Typ.t, items: list(Mod.t)): list(type_export) => {
+  let ana_labels = extract_ana_labels(ctx, ana);
   items
   |> List.fold(
        ~f=
@@ -322,7 +327,11 @@ let rec collect_type_exports =
              }
            | ModuleMod(mp, def) =>
              let rhs_exports_ty =
-               definition_type_exports(ctx, ~ana=module_ana(ctx, mp), def);
+               definition_type_exports(
+                 ctx,
+                 ~ana=module_ana(ctx, ~ana_labels, mp),
+                 def,
+               );
              /* A later item may name the module, as a value too. */
              let ctx =
                List.fold(MPat.names(mp), ~init=ctx, ~f=(ctx, name) =>
@@ -365,7 +374,8 @@ let rec collect_type_exports =
            },
        ~init=(ctx, [], []),
      )
-  |> (((_, _, acc)) => List.rev(acc))
+  |> (((_, _, acc)) => List.rev(acc));
+}
 /* The type aliases that a definition [def] checked against [ana] exports to
    the name it is bound to, as one labeled tuple type: a module literal's
    own, or those of the module that [def] names. The one rule for a let and
@@ -384,7 +394,7 @@ and definition_type_exports =
   | Module(_) when ImplicitQuantification.quantifies_module(~ctx, ~ana, def) =>
     None
   | Module(items) =>
-    collect_type_exports(ctx, items) |> type_exports_alias_type
+    collect_type_exports(ctx, ~ana, items) |> type_exports_alias_type
   | Var(name) => exports_of(name)
   /* A capitalized name is a module only where a variable has it; a
      constructor may share its name with a type. */
