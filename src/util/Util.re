@@ -40,6 +40,7 @@ module StructureShareSexp = StructureShareSexp;
 module VarMap = VarMap;
 module ProjectorShape = ProjectorShape;
 module API = API;
+module ApiKey = ApiKey;
 module OpenRouter = OpenRouter;
 module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;

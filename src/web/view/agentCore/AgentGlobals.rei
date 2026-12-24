@@ -11,7 +11,8 @@ module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     active_screen: screen,
-    api_key: option(string),
+    api_key: Util.ApiKey.slot,
+    key_refusal: option(Util.ApiKey.refusal),
     active_llm: option(Util.OpenRouter.AvailableLLMs.Model.llm_info),
     available_llms: Util.OpenRouter.AvailableLLMs.Model.t,
     model_filter: string,
@@ -32,7 +33,10 @@ let active_supports_reasoning: Model.t => bool;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action =
-    | SetApiKey(string)
+    | SetApiKey(Util.ApiKey.slot)
+    | RemoveApiKey
+    | SetKeyRefusal(option(Util.ApiKey.refusal))
+    | ReloadModels
     | SetActiveLlm(Util.OpenRouter.AvailableLLMs.Model.llm_info)
     | SetAvailableLLMs(Util.OpenRouter.AvailableLLMs.Model.t)
     | SetModelFilter(string)

@@ -252,7 +252,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Agent settings are not program edits: they stay out of the undo
+         history (History.keep_environment also carries them across undo and
+         redo) and the log. Still an edit, so that the autosave saves them. */
+      |> Updated.return(~scroll=Never, ~historic=false, ~logged=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -291,7 +294,11 @@ module Update = {
       };
     | InitImportAll(file) =>
       JsUtil.read_file(file, data =>
-        schedule_action(Globals(FinishImportAll(data)))
+        schedule_action(
+          Globals(
+            FinishImportAll(Option.map(data, ~f=Keyless.File.of_string)),
+          ),
+        )
       );
       model |> return_quiet;
     | SetMetaDown(meta_down) =>

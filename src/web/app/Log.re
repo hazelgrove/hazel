@@ -56,8 +56,7 @@ let get_and = (f: string => unit): unit =>
   DB.get_all(entries => f("(" ++ String.concat(~sep=" ", entries) ++ ")"));
 
 // Sync the cached count with the database
-let sync_count = (): unit =>
-  DB.get_all(entries => LogCount.set(List.length(entries)));
+let sync_count = (): unit => HazelDB.log_count(LogCount.set);
 
 let import = (data: string): unit =>
   /* Should be fine to fire saves concurrently? */
@@ -105,7 +104,7 @@ let to_actions = () => {
 // If the user switched browsers or devices, they may have imported a save state from another device, this includes the log from the previous device in a complete stitched log.
 let flatten_imports =
     (
-      ~of_data: string => list((float, Page.Update.t)),
+      ~of_data: Keyless.File.t => list((float, Page.Update.t)),
       log: list((float, Page.Update.t)),
     )
     : list((float, Page.Update.t)) => {

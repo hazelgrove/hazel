@@ -47,7 +47,7 @@ module Action = {
   [@deriving (show({ with_path: false }), yojson, sexp)]
   type log =
     | InitImport([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImport(option(string))
+    | FinishImport(option(Keyless.File.t))
     | NextLog
     | SkipLog
     | ToggleReplay
@@ -65,7 +65,7 @@ module Action = {
        JumpToTile. */
     | JumpToTileInActiveEditor(Haz3lcore.Id.t)
     | InitImportAll([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
-    | FinishImportAll(option(string))
+    | FinishImportAll(option(Keyless.File.t))
     | ExportForInit
     | ActiveEditor(Haz3lcore.Action.t)
     | Undo // These two currently happen at the editor level, and are just
@@ -141,7 +141,18 @@ module Model = {
 
   let load = () => {
     let settings = Settings.Store.load();
-    init(~settings, ());
+    let agent_globals = {
+      ...settings.agent_globals,
+      api_key: ApiKeyStore.load(),
+      key_refusal: None,
+    };
+    init(
+      ~settings={
+        ...settings,
+        agent_globals,
+      },
+      (),
+    );
   };
 
   let save = model => {

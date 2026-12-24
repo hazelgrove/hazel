@@ -47,14 +47,21 @@ module Update = {
       switch (a) {
       | InitImport(f) =>
         JsUtil.read_file(f, data =>
-          schedule_action(Globals(Log(FinishImport(data))))
+          schedule_action(
+            Globals(
+              Log(
+                FinishImport(Option.map(data, ~f=Keyless.File.of_string)),
+              ),
+            ),
+          )
         );
         model |> Updated.return_quiet;
       | FinishImport(None) =>
         LogSidebar.log_error("Log import failed");
         model |> Updated.return_quiet;
       | FinishImport(Some(data)) =>
-        let of_data = (data: string): list((float, History.Update.t)) =>
+        let of_data =
+            (data: Keyless.File.t): list((float, History.Update.t)) =>
           Export.import_just_log(data)
           |> Sexplib.Sexp.of_string
           |> Log.Entry.s_of_sexp_opt

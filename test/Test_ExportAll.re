@@ -13,7 +13,10 @@ let export = () =>
 let import = (all: Export.all) =>
   Export.import_all(
     ~import_log=_ => (),
-    all |> Export.yojson_of_all |> Yojson.Safe.to_string,
+    all
+    |> Export.yojson_of_all
+    |> Yojson.Safe.to_string
+    |> Keyless.File.of_string,
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_specs=TutorialSettings.lessons,
   );
@@ -195,7 +198,7 @@ let pre_configuration_import_keeps_configuration = () => {
   CM.StoreConfig.save(edited);
   Export.import_all(
     ~import_log=_ => (),
-    old_export,
+    Keyless.File.of_string(old_export),
     ~exercise_specs=ExerciseSettings.exercises,
     ~tutorial_specs=TutorialSettings.lessons,
   );

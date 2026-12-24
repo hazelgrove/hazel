@@ -202,7 +202,10 @@ module Persist = {
      falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
   let load_slide_kind =
       (prefix: string, name: string): option(Scratchpad.kind_persistent) =>
-    switch (HazelDB.kv_get(slide_key(prefix, name))) {
+    /* Earlier versions kept the chats, which may show an API key, in here */
+    switch (
+      Option.bind(HazelDB.kv_get(slide_key(prefix, name)), ~f=Keyless.clean)
+    ) {
     | None => None
     | Some(data) =>
       let sexp = Sexplib.Sexp.of_string(data);
@@ -231,7 +234,9 @@ module Persist = {
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
-    switch (HazelDB.kv_get(agent_key(prefix, name))) {
+    switch (
+      Option.bind(HazelDB.kv_get(agent_key(prefix, name)), ~f=Keyless.clean)
+    ) {
     | Some(data) =>
       try(Some(data |> Sexplib.Sexp.of_string |> Agent.Persistent.t_of_sexp)) {
       | _ => None

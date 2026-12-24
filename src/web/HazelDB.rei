@@ -320,9 +320,14 @@ module IDBStore: {
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
 let kv_save: (string, string) => unit;
+/* As saved. What reads an entry in which an earlier version may have saved an
+   API key cleans it: see Keyless. */
 let kv_get: string => option(string);
+let kv_remove: string => unit;
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
-let kv_load_all: (list((string, string)) => unit) => unit;
+/* Has no result: nothing needs all that is saved, which includes the API key
+   (ApiKeyStore). */
+let kv_load_all: (unit => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal */
 let kv_journal: (unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
@@ -349,6 +354,8 @@ let kv_cleared: unit => unit;
 /* Moves a previous page's journal into the cache and the database. */
 let recover_journal: unit => unit;
 let log_add: (string, string) => unit;
+/* Without the API keys that earlier versions logged: see Keyless. */
 let log_get_all: (list(string) => unit) => unit;
+let log_count: (int => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
 let clear_all: (~callback: unit => unit=?, unit) => unit;

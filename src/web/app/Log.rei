@@ -21,7 +21,7 @@ let update: (Page.Update.t, Updated.t('a)) => unit;
 let to_actions: unit => list(Page.Update.t);
 let flatten_imports:
   (
-    ~of_data: string => list((float, Page.Update.t)),
+    ~of_data: Keyless.File.t => list((float, Page.Update.t)),
     list((float, Page.Update.t))
   ) =>
   list((float, Page.Update.t));

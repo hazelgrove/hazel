@@ -186,6 +186,17 @@ let kv_committed = (key: string, value: string): unit => {
   };
 };
 
+/* A removal of `key` committed: rebase its journal entry, if any, onto
+   there being no value. */
+let kv_removed = (key: string): unit => {
+  pend(key, -1);
+  committed := Util.Maps.StringMap.remove(committed^, key);
+  Option.iter(
+    ~f=journal_set(key),
+    Util.Maps.StringMap.find(journaled^, key),
+  );
+};
+
 /* A clear committed: entries journaled since it began were based on the
    values it removed, so rebase them onto the empty store. */
 let kv_cleared = (): unit => {
@@ -227,6 +238,18 @@ let kv_save = (key: string, value: string): unit =>
         () => kv_committed(key, value),
       );
       IDBStore.put(~key, ~callback=_ => (), st, value);
+    });
+  };
+
+let kv_remove = (key: string): unit =>
+  if (! saves_suspended^) {
+    cache := Util.Maps.StringMap.remove(cache^, key);
+    journal_drop(key);
+    pend(key, 1);
+    with_db(db => {
+      let st = kv_store(db);
+      on_settle(st, ~aborted=() => pend(key, -1), () => kv_removed(key));
+      IDBStore.delete(st, IDBStore.K(key));
     });
   };
 
@@ -291,9 +314,9 @@ let kv_clear = (~callback=() => (), ()): unit => {
   });
 };
 
-/* Load all KV entries at once via cursor fold. Populates the cache
-   and returns the pairs to the callback. Called once at startup. */
-let kv_load_all = (callback: list((string, string)) => unit): unit =>
+/* Load all KV entries at once via cursor fold and populate the cache. Called
+   once at startup. */
+let kv_load_all = (callback: unit => unit): unit =>
   with_db(db => {
     let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
     IDBStore.fold(
@@ -305,8 +328,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
         cache := Util.Maps.StringMap.of_list(pairs);
         committed := cache^;
         recover_journal();
-        /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.to_alist(cache^));
+        callback();
       },
     );
   });
@@ -318,7 +340,18 @@ let log_add = (key: string, value: string): unit =>
 
 let log_get_all = (f: list(string) => unit): unit => {
   let error = _ => print_endline("ERROR: HazelDB.log_get_all");
-  with_db(db => IDBStore.get_all(~error, log_store(db), f));
+  with_db(db =>
+    IDBStore.get_all(~error, log_store(db), entries =>
+      f(List.filter_map(entries, ~f=Keyless.clean))
+    )
+  );
+};
+
+/* Reads no entry: an imported file is logged whole, so entries can be
+   megabytes. */
+let log_count = (f: int => unit): unit => {
+  let error = _ => print_endline("ERROR: HazelDB.log_count");
+  with_db(db => IDBStore.count(~error, log_store(db), f));
 };
 
 let log_clear = (~callback=() => (), ()): unit => {
