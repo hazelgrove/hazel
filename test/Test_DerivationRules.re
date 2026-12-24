@@ -76,6 +76,14 @@ let test_binder_annotations = () => {
   wrong(S_LetPair, let_pair("Bool") ++ " => Num", prems);
   correct(S_LetPair, let_pair("Num") ++ " => Num", prems);
 
+  let prems = [
+    "[] |- (1, True) => Num * Bool",
+    "matched_prod Num * Bool with Num * Bool",
+    "[(x : Num), (y : Bool)] |- x => Num",
+  ];
+  wrong(S_LetPair_GT, let_pair("Bool") ++ " => Num", prems);
+  correct(S_LetPair_GT, let_pair("Num") ++ " => Num", prems);
+
   let prems = ["[] |- 1 : Num", "[x : Num] |- x : Num"];
   wrong(T_Let, "[] |- (let (x : Bool) = 1 in x) : Num", prems);
   correct(T_Let, "[] |- (let (x : Num) = 1 in x) : Num", prems);
@@ -228,6 +236,42 @@ let test_contexts = () => {
   );
   wrong(Implies_I, "[A] |- B ==> A", ["[B] |- A"]);
   wrong(Implies_I, "[A] |- B ==> A", ["[A, B, C] |- A"]);
+};
+
+/* A context with a hole is partly correct if some way to fill the hole makes
+   it the right one, wherever the hole is. */
+let test_contexts_with_holes = () => {
+  let v = (x): Drv.Exp.t => Drv.Exp.fresh(Var(x));
+  let hole = (): Drv.Exp.t => Drv.Exp.fresh(Hole(EmptyHole));
+  let (a, b) = (v("A"), v("B"));
+  let is_partial = (expected, msg, conclusion, premise) => {
+    let entails = (ctx, p) =>
+      Drv.Exp.fresh(Entail(Drv.Exp.fresh(Ctx(ctx)), p));
+    let res =
+      RuleVerify.verify(
+        RuleSpec.of_spec(And_I),
+        (
+          entails(conclusion, Drv.Exp.fresh(And(a, b))),
+          [entails(premise, a), entails(conclusion, b)],
+        ),
+      );
+    check(bool, msg ++ ": not correct", false, List.is_empty(res));
+    check(
+      bool,
+      msg ++ ": partly correct",
+      expected,
+      RuleVerify.all_partial_correct(res) |> Option.is_some,
+    );
+  };
+  is_partial(true, "[A, B], [?, B]", [a, b], [hole(), b]);
+  is_partial(true, "[A, B], [B, ?]", [a, b], [b, hole()]);
+  is_partial(true, "[B, ?], [A, B]", [b, hole()], [a, b]);
+  is_partial(true, "[A, B], [?, ?]", [a, b], [hole(), hole()]);
+  is_partial(true, "a repeated hypothesis: [A], [A, ?]", [a], [a, hole()]);
+  is_partial(false, "[A, B], [C, ?]", [a, b], [v("C"), hole()]);
+  is_partial(false, "one hole for two: [A, B], [?]", [a, b], [hole()]);
+  is_partial(false, "nothing to fill in: [], [?]", [], [hole()]);
+  is_partial(false, "no hole: [A, B], [B]", [a, b], [b]);
 };
 
 /* The types are checked in a context that can be any part of the step's. */
@@ -1055,6 +1099,11 @@ let tests = (
     test_case("unrolling an open type", `Quick, test_roll_open_type),
     test_case("names of bound variables", `Quick, test_bound_names),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
+    test_case(
+      "contexts with holes are partly correct",
+      `Quick,
+      test_contexts_with_holes,
+    ),
     test_case(
       "types are checked in a part of the context",
       `Quick,

@@ -434,6 +434,40 @@ let go_test = (map: map, test: test): option(failure) => {
 
 type res = list(failure);
 
+/* Whether filling holes could make two contexts the same set. A hypothesis
+   that one of them lacks needs a hole of its own there, as a hole is filled
+   with one hypothesis. */
+let fillable_ctx = (ctx1: list(Drv.Exp.t), ctx2: list(Drv.Exp.t)): bool => {
+  let has_hole = p => DrvTerm.Any.contains_hole(Exp(p));
+  let fits = Drv.Exp.eq(~skip_hole=true);
+  let rec each_fits_one = (missing, open_) =>
+    switch (missing) {
+    | [] => true
+    | [p, ...missing] =>
+      List.existsi(open_, ~f=(i, p') =>
+        fits(p, p')
+        && each_fits_one(missing, List.filteri(open_, ~f=(j, _) => i != j))
+      )
+    };
+  let fits_in = (ctx, ctx') => {
+    let (open_, missing) =
+      List.filter(ctx, ~f=p => !Drv.Exp.mem_ctx(p, ctx'))
+      |> List.partition_tf(~f=has_hole);
+    each_fits_one(missing, List.filter(ctx', ~f=has_hole))
+    && List.for_all(open_, ~f=p => List.exists(ctx', ~f=fits(p)));
+  };
+  fits_in(ctx1, ctx2) && fits_in(ctx2, ctx1);
+};
+
+/* [agree], but for holes. */
+let could_agree = (syntax: Drv.Any.t, syntax': Drv.Any.t): bool =>
+  switch (syntax, syntax') {
+  | (Exp({ term: Ctx(ctx), _ }), Exp({ term: Ctx(ctx'), _ })) =>
+    fillable_ctx(ctx, ctx')
+  | (Exp(_) | Pat(_) | Typ(_) | TPat(_), _) =>
+    Drv.Any.eq(syntax, syntax', ~skip_hole=true)
+  };
+
 /* If this failure corresponds to a "partially correct" outcome — i.e. the
    user's syntax contains a hole in the position we were trying to match —
    return the [specced] that locates the hole. Otherwise return [None]. */
@@ -443,7 +477,7 @@ let partial_correct_specced: failure => option(specced) =
   | FailUnbox((_, syntax) as specced, _) =>
     DrvTerm.Any.is_hole(syntax) ? Some(specced) : None
   | NotEqual((_, syntax1) as specced1, (_, syntax2) as specced2) =>
-    DrvTermBase.Any.eq(syntax1, syntax2, ~skip_hole=true)
+    could_agree(syntax1, syntax2)
       ? DrvTerm.Any.contains_hole(syntax1)
           ? Some(specced1) : Some(specced2)
       : None
