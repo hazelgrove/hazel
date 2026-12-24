@@ -2,13 +2,16 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
-  | TextAreaFocus(string, int, int, string);
+  | TextAreaFocus(string, int, int, string)
+  /* the DOM id of a probe, or of the probe around the focused fold */
+  | ProbeFocus(string);
 type target =
   | Editor
   | Cell
   | Probe(Util.Id.t)
   | TextArea(string, int, int, string)
   | EditorIfMissing(Util.Id.t)
+  | Found(unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)))
   | Stay(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 /* Focus this projector's element after the next render, in the cell that is
    selected then. */
@@ -24,6 +27,9 @@ let schedule_cell: unit => unit;
 let schedule_textarea: (Util.Id.t, int) => unit;
 /* Undo can remove a focused projector; return keyboard control to its editor. */
 let schedule_editor_if_missing: Uuidm.t => unit;
+/* For an element without an id of its own: the function runs on the new DOM. */
+let schedule_found:
+  (unit => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element))) => unit;
 let capture: unit => option(snapshot);
 let scheduled: ref(option(target));
 let restore: option(snapshot) => unit;

@@ -19,6 +19,7 @@ type syntax = Base.piece;
 /* Global actions available to handlers in all projectors */
 type external_action =
   | SampleFocus(Action.sample_focus)
+  | ResetModel(string) /* Set this projector's serialized model, and reset the sample focus */
   | Probe(Action.probe) /* Probe actions like StepInto */
   | Remove /* Remove projector entirely */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
@@ -35,6 +36,9 @@ type utility = {
   seg_to_term: Base.segment => option(Any.t),
   /* Convert a term to a segment */
   term_to_seg: (~inline: bool, Any.t) => Base.segment,
+  /* The expression whose forms term_to_seg prints one for one: see
+     ExpToSegment.printed_term */
+  printed_term: Exp.t => Exp.t,
   /* Convert a type to a segment, reporting the ids of the tokens that
    * [against] does not account for -- for a projector that colours the parts
    * of a type some other type did not supply. The two come together because
@@ -126,6 +130,10 @@ module View = {
     overlay: option(Node.t),
     offside: option(Node.t),
     below: option(Node.t),
+    /* The rows the below view may use (its Tab(n) placeholder's n); the
+     * framework caps the below view's height to them, so taller content
+     * scrolls instead of overlapping the code underneath. */
+    below_rows: option(int),
     /* If true, the projector div gets the "error" class,
      * triggering the dashed red SVG border from proj-base.css */
     error: bool,
@@ -175,11 +183,20 @@ module View = {
     core_settings: Language.CoreSettings.t,
   };
 
-  let mk = (~overlay=None, ~offside=None, ~below=None, ~error=false, inline) => {
+  let mk =
+      (
+        ~overlay=None,
+        ~offside=None,
+        ~below=None,
+        ~below_rows=None,
+        ~error=false,
+        inline,
+      ) => {
     inline,
     overlay,
     offside,
     below,
+    below_rows,
     error,
   };
 };

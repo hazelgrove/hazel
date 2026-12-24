@@ -108,7 +108,14 @@ type settings = {
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
+  /* Closures and fixpoints are equal if their code is, whatever they close
+     over: for a comparison of how terms look, since no environment prints */
+  ignore_environments: bool,
   ignore_filters: bool,
+  /* Terms of a different look are not equal: one with another lexeme, say
+     (IdTagged.same_annotation_entry). Only for a comparison that ignores no
+     wrapper: `with_annotations` serves the others, by copying both terms. */
+  compare_annotations: bool,
   ignore_unknown_provenance: bool, // Treats all holes as equal, including multiholes, emptyholes, invalid and synswitch
   use_expr_wildcards: option((Environment.t(Exp.t), Exp.t) => bool), // In order to turn this setting on, you must provide a function that decides whether something is a value (i.e. whether it matches $v)
   ignore_fixpoints: bool, // Hideously unsound, used to hide function steps in the stepper
@@ -119,6 +126,14 @@ type settings = {
   env1: option(Environment.t(Exp.t)), // The environment to look up variables on the left in
   env2: option(Environment.t(Exp.t)) // The environment to look up variables on the right in
 };
+
+let has_leading_plus = (t: Typ.t): bool =>
+  switch (t.term) {
+  | Sum(variants) =>
+    ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+  /* airtight: a leading plus is a sum type's */
+  | _ => false
+  };
 
 /* A comparison made, and its answer, under the first expression's id. The id
    only finds it: it answers for those two expressions themselves (phys_equal)
@@ -153,6 +168,8 @@ let is_context_free =
         ignore_filters: _,
         ignore_unknown_provenance: _,
         ignore_fixpoints: _,
+        ignore_environments: _,
+        compare_annotations: _,
       }: settings,
     )
     : bool =>
@@ -181,7 +198,9 @@ let equality_keeping =
         ignore_function_names,
         ignore_explicit_unlabelling,
         closures_by_id,
+        ignore_environments,
         ignore_filters,
+        compare_annotations,
         ignore_unknown_provenance,
         use_expr_wildcards,
         ignore_fixpoints,
@@ -199,6 +218,9 @@ let equality_keeping =
   } else {
     ();
   };
+
+  let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
+    compare_annotations && !IdTagged.same_annotation_entry(x, y);
 
   let rec exp =
           (
@@ -236,6 +258,7 @@ let equality_keeping =
     let any' = any(alphas_exp, alphas_typ);
     let mod' = mod_(alphas_exp, alphas_typ);
     switch (e1 |> Annotated.term_of, e2 |> Annotated.term_of) {
+    | _ when differs(e1, e2) => false
     // Wrappers when ignored: unwrap. These cases must come first.
     | (DynamicErrorHole(x, _), _) when ignore_dynamic_errors => exp'(x, e2)
     | (_, DynamicErrorHole(x, _)) when ignore_dynamic_errors => exp'(e1, x)
@@ -339,15 +362,18 @@ let equality_keeping =
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
         && (
-          closures_by_id
-            ? Option.equal(Environment.id_equal, c1, c2)
-            : Option.equal(
-                failwith(
-                  "full closure equality has not been implemented yet",
-                ),
-                c1,
-                c2,
-              )
+          ignore_environments
+          || (
+            closures_by_id
+              ? Option.equal(Environment.id_equal, c1, c2)
+              : Option.equal(
+                  failwith(
+                    "full closure equality has not been implemented yet",
+                  ),
+                  c1,
+                  c2,
+                )
+          )
         )
       | None => false
       }
@@ -412,6 +438,8 @@ let equality_keeping =
     | (Forall(_, _), _) => false
 
     // Forms with environments. (Note fix also has an environment and is handled above.)
+    | (Closure(_, e1), Closure(_, e2)) when ignore_environments =>
+      exp'(e1, e2)
     | (Closure(env1, e1), Closure(env2, e2)) when closures_by_id =>
       Environment.id_equal(env1, env2) && exp'(e1, e2)
     | (Closure(_, _), Closure(_, _)) =>
@@ -568,6 +596,7 @@ let equality_keeping =
     let mpat' = (mp1, mp2) =>
       Option.is_some(mpat(alphas_exp, alphas_typ, mp1, mp2));
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    | _ when differs(m1, m2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -614,6 +643,7 @@ let equality_keeping =
     let typ' = typ(alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
+    | _ when differs(p1, p2) => None
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => pat'(x, p2)
     | (_, Parens(x)) when ignore_parens => pat'(p1, x)
@@ -731,6 +761,7 @@ let equality_keeping =
     let typ' = typ(alphas_exp, alphas_typ);
     let tpat' = tpat;
     switch (t1 |> Annotated.term_of, t2 |> Annotated.term_of) {
+    | _ when differs(t1, t2) => false
     // Wrappers when ignored: unwrap.
     | (Parens(x), _) when ignore_parens => typ'(x, t2)
     | (_, Parens(x)) when ignore_parens => typ'(t1, x)
@@ -804,10 +835,17 @@ let equality_keeping =
       typ'(t11, t21) && typ'(t12, t22)
     | (Arrow(_, _), _) => false
     | (Sum(variants1), Sum(variants2)) =>
-      /* Does not normalize the types. */
-      sums_as_maps
-        ? ConstructorMap.equal(typ', variants1, variants2)
-        : ConstructorMap.equal_ordered(typ', variants1, variants2)
+      /* Does not normalize the types. A leading plus is no part of what the
+         type means, but it shows. */
+      (
+        !compare_annotations
+        || Bool.equal(has_leading_plus(t1), has_leading_plus(t2))
+      )
+      && (
+        sums_as_maps
+          ? ConstructorMap.equal(typ', variants1, variants2)
+          : ConstructorMap.equal_ordered(typ', variants1, variants2)
+      )
     | (Sum(_), _) => false
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
@@ -837,6 +875,7 @@ let equality_keeping =
     let tpat' = (tp1, tp2) => Option.is_some(tpat(tp1, tp2));
     let any' = any(alphas_exp, alphas_typ);
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
+    | _ when differs(s1, s2) => false
     | (EmptyHole, EmptyHole) => true
     | (EmptyHole, _) => false
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
@@ -864,6 +903,7 @@ let equality_keeping =
       : option(Alphas.t(string)) => {
     let any' = any(alphas_exp, alphas_typ);
     switch (mp1 |> Annotated.term_of, mp2 |> Annotated.term_of) {
+    | _ when differs(mp1, mp2) => None
     | (EmptyHole, EmptyHole) => Some(Alphas.empty)
     | (EmptyHole, _) => None
     | (Invalid(s1), Invalid(s2)) =>
@@ -935,6 +975,7 @@ let equality_keeping =
       )
       : bool => {
     switch (l1 |> Annotated.term_of, l2 |> Annotated.term_of) {
+    | _ when differs(l1, l2) => false
     | (
         EmptyHole | Invalid(_) | MultiHole(_),
         EmptyHole | Invalid(_) | MultiHole(_),
@@ -957,6 +998,7 @@ let equality_keeping =
   }
   and tpat = (tp1: TPat.t, tp2: TPat.t): option(Alphas.t(TyVar.t)) => {
     switch (tp1 |> Annotated.term_of, tp2 |> Annotated.term_of) {
+    | _ when differs(tp1, tp2) => None
     // Variables: special case depending on alpha equivalence.
     | (Var(x), Var(y)) when type_alpha => Some(Alphas.singleton(x, y))
     | (Var(x), Var(y)) when TyVar.equal(x, y) =>
@@ -994,6 +1036,7 @@ let equality_keeping =
     let pat' = pat(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     switch (r1 |> Annotated.term_of, r2 |> Annotated.term_of) {
+    | _ when differs(r1, r2) => false
     | (Rules(e1, rls1), Rules(e2, rls2))
         when List.length(rls1) == List.length(rls2) =>
       exp'(e1, e2)
@@ -1013,10 +1056,8 @@ let equality_keeping =
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (Invalid(_), _) => false
     | (MultiHole(xs1), MultiHole(xs2))
-        when
-          List.length(xs1) == List.length(xs2)
-          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
-      true
+        when List.length(xs1) == List.length(xs2) =>
+      List.equal(any(alphas_exp, alphas_typ), xs1, xs2)
     | (MultiHole(_), _) => false
     };
   }
@@ -1106,7 +1147,9 @@ let syntactic_settings = {
   ignore_function_names: false,
   ignore_explicit_unlabelling: false,
   closures_by_id: true,
+  ignore_environments: false,
   ignore_filters: false,
+  compare_annotations: false,
   ignore_unknown_provenance: false,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -1130,7 +1173,9 @@ let semantic_settings = {
   ignore_function_names: true,
   ignore_explicit_unlabelling: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
+  ignore_environments: false,
   ignore_filters: true,
+  compare_annotations: false,
   ignore_unknown_provenance: true,
   use_expr_wildcards: None,
   ignore_fixpoints: false,
@@ -1155,8 +1200,10 @@ type visit = {
 };
 
 /* Visits every IdTagged node of any term sort, in order. ~f_exp, if given, is
-   for the expressions. */
-let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
+   for the expressions, and ~f_typ for the types. */
+let visit_annotated =
+    (~f_exp=?, ~f_typ=?, { visit }: visit, any: Any.t): unit => {
+  let f_typ = Option.value(f_typ, ~default=visit);
   let f_any = (continue, a: Any.t) =>
     switch (a) {
     | Drv(d) =>
@@ -1184,7 +1231,7 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
     TermBase.Any.map_term(
       ~f_exp=Option.value(f_exp, ~default=visit),
       ~f_pat=visit,
-      ~f_typ=visit,
+      ~f_typ,
       ~f_tpat=visit,
       ~f_rul=visit,
       ~f_mod=visit,
@@ -1197,8 +1244,11 @@ let visit_annotated = (~f_exp=?, { visit }: visit, any: Any.t): unit => {
   ();
 };
 
-/* In-order trace of the display-significant annotation fields (lexemes and
-   shard-provenance masks) across every IdTagged node of any term sort.
+let typ_annotation_entry = (t: Typ.t): IdTagged.annotation_entry =>
+  IdTagged.annotation_entry_of(~leading_plus=has_leading_plus(t), t);
+
+/* In-order trace of what printing reads of annotations
+   (IdTagged.annotation_entry) across every IdTagged node of any term sort.
    Paired with structural equality (which guarantees aligned structure),
    comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
    tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
@@ -1209,7 +1259,11 @@ let annotation_trace = (any: Any.t): list(IdTagged.annotation_entry) => {
     acc := [IdTagged.annotation_entry_of(t), ...acc^];
     continue(t);
   };
-  visit_annotated({ visit: visit }, any);
+  let f_typ = (continue, t: Typ.t) => {
+    acc := [typ_annotation_entry(t), ...acc^];
+    continue(t);
+  };
+  visit_annotated(~f_typ, { visit: visit }, any);
   acc^;
 };
 
@@ -1237,6 +1291,11 @@ module TraceParts = {
       incr(length);
       continue(t);
     };
+    let f_typ = (continue, t: Typ.t) => {
+      entries := [typ_annotation_entry(t), ...entries^];
+      incr(length);
+      continue(t);
+    };
     let f_exp = (continue, e: Exp.t): Exp.t => {
       let start = length^;
       let result = visit(continue, e);
@@ -1248,7 +1307,7 @@ module TraceParts = {
       Hashtbl.set(parts, ~key=IdTagged.rep_id(e), ~data=(e, part));
       result;
     };
-    visit_annotated(~f_exp, { visit: visit }, Exp(e));
+    visit_annotated(~f_exp, ~f_typ, { visit: visit }, Exp(e));
     trace := Array.of_list_rev(entries^);
     {
       trace,
@@ -1360,5 +1419,9 @@ let exp_with_annotations_remembering =
     && TraceParts.(equal(known, of_exp(left, a), of_exp(right, b)));
 };
 
-let syntactic_with_annotations = with_annotations(syntactic);
+let syntactic_with_annotations =
+  equality({
+    ...syntactic_settings,
+    compare_annotations: true,
+  });
 let semantic_with_annotations = with_annotations(semantic);
