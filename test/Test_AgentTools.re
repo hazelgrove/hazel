@@ -1562,6 +1562,30 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
+      "node at the caret does not depend on the spaces at an operator",
+      `Quick,
+      () => {
+        let node_at = (code: string): string => {
+          let z = Test_Editing.parse_zipper(code);
+          let info_map = mk_statics(z);
+          switch (HighLevelNodeMap.build(z, info_map)) {
+          | Some(node_map) =>
+            HighLevelNodeMap.node_of_cursor(node_map, z, info_map).name
+          | None => Alcotest.fail("Failed to build HighLevelNodeMap")
+          };
+        };
+        List.iter(
+          [
+            "let a = (let b = 1 in b) + ¦2 in a",
+            "let a = (let b = 1 in b)+¦2 in a",
+            "let a = (let b = 1 in b)+2¦ in a",
+          ],
+          ~f=code =>
+          check(string, code, "a", node_at(code))
+        );
+      },
+    ),
+    test_case(
       "path_to_id_opt returns None for missing path",
       `Quick,
       () => {
