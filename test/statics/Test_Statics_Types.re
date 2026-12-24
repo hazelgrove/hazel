@@ -577,6 +577,7 @@ let mismatch = (ana, syn) =>
       ExpectationMismatch({
         ana,
         syn,
+        written_size: None,
       }),
     ]),
   );
@@ -1052,6 +1053,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(
@@ -1097,6 +1099,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
               ExpectationMismatch({
                 ana: rec_type,
                 syn: FTemp.Typ.prod([]),
+                written_size: Some(0),
               }),
             ]);
           annotated_tree_test(

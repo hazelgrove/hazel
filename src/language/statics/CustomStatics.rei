@@ -10,14 +10,14 @@
 
 let custom_statics_deferred_ap:
   (
-    ~annotation: IdTagged.IdTag.t,
     ~ctx: Ctx.t,
     ~ancestors: list(Id.t),
     ~fn_info: Info.exp,
     Ctx.custom_statics,
     (module StaticsBase.ExpressionStatics),
     StaticsBase.Map.t,
-    list(Exp.t)
+    list(Exp.t),
+    ~elab_term: Exp.t
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
 

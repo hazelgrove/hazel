@@ -430,8 +430,12 @@ and pat =
   | WildPat
   | AtomPat([@gen gen_ppx_atom] Language.Atom.t)
   | VarPat([@gen Var.gen] string)
-  /* Constructor type payloads are not printed. */
-  | ConstructorPat([@gen Constructor.gen] string, option(option(typ)))
+  /* No type, as in a program a user types: statics looks the name up only if
+     there is none. */
+  | ConstructorPat(
+      [@gen Constructor.gen] string,
+      [@gen QCheck.Gen.pure(None)] option(option(typ)),
+    )
   | TuplePat(
       [@gen
         gen_tuple_fields(
@@ -465,8 +469,12 @@ and exp =
   | Atom([@gen gen_ppx_atom] Language.Atom.t)
   | Var([@gen Var.gen] string)
   | LivelitName([@gen gen_ppx_livelit_ident] string) /* lexeme with the leading caret */
-  /* Constructor type payloads are not printed. */
-  | Constructor([@gen Constructor.gen] string, option(option(typ)))
+  /* No type, as for `ConstructorPat`. A variable of the same name, such as a
+     module, is found only this way. */
+  | Constructor(
+      [@gen Constructor.gen] string,
+      [@gen QCheck.Gen.pure(None)] option(option(typ)),
+    )
   | ListExp([@gen gen_ppx_list(gen_exp_sized(n / 2))] list(exp))
   | TupleExp(
       [@gen
@@ -484,8 +492,9 @@ and exp =
   | Theorem(pat, exp, exp)
   /* Not generated, for the same reason as `ProofOfType`. */
   | [@weight 0] ProofObject([@gen not_generated] exp)
-  /* Named funs print as plain `fun`. */
-  | Fun(pat, exp, [@gen QCheck.Gen.option(Var.gen)] option(string))
+  /* No name, as in a program a user types: `fun` has no syntax for one, and
+     elaboration names a function after its `let` binder. */
+  | Fun(pat, exp, [@gen QCheck.Gen.pure(None)] option(string))
   | ForallExp(pat, exp)
   | CaseExp(
       exp,
@@ -536,30 +545,23 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module([@gen gen_ppx_list(gen_mod_item_sized(n / 2))] list(mod_item))
-  /* Menhir binders are IDENT/CTR (as VarPat), wild, or hole — keep to vars. */
-  | ModuleExp(
-      [@gen
-        QCheck.Gen.(
-          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
-        )
-      ] pat,
-      exp,
-      exp,
-    )
+  | ModuleExp(mpat, exp, exp)
 
 and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  /* Menhir only accepts `module name [=|: typ =] …` with IDENT/CTR binders. */
-  | ModItemModule(
-      [@gen
-        QCheck.Gen.(
-          map(name => VarPat(name), oneof([Var.gen, Constructor.gen]))
-        )
-      ] pat,
-      exp,
-    )
+  | ModItemModule(mpat, exp)
+
+/* A module binder, MakeTerm's MPat sort. */
+and mpat =
+  /* NB: the parser reads only `_` as an InvalidMPat, so one drawn from
+     gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until A1 adds the
+     INVALID token. */
+  | InvalidMPat([@gen gen_invalid_token] string)
+  | EmptyHoleMPat
+  | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
+  | AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
@@ -674,10 +676,9 @@ let gen_label: QCheck.Gen.t(string) = gen_ident(~minimal_idents=false);
  *
  * This function is currently used for property tests between MakeTerm and the Menhir parser,
  * so it's not currently set up to generate every possible expression.
- * It does not generate concave grout (BinHole and friends): ExpToSegment
- * parenthesizes a MultiHole's operands without regard to the hole's
- * precedence, so `(if a then b else c) ⧖ d` prints without its parens
- * and reparses with the hole in the else branch.
+ * It does not generate concave grout (BinHole and friends): most of the
+ * properties using it print concave grout as whitespace (Printer's
+ * default ~concave_holes), which does not reparse as an operator hole.
  */
 let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
   open QCheck.Gen;
@@ -1522,18 +1523,18 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             let* shrunk = shrink_exp(e3);
             return(If(e1, e2, shrunk));
           }
-        | ModuleExp(p, e1, e2) =>
+        | ModuleExp(mp, e1, e2) =>
           of_list([e1, e2])
           <+> {
             let* shrunk = shrink_exp(e1);
-            return(ModuleExp(p, shrunk, e2));
+            return(ModuleExp(mp, shrunk, e2));
           }
           <+> {
             let* shrunk = shrink_exp(e2);
-            return(ModuleExp(p, e1, shrunk));
+            return(ModuleExp(mp, e1, shrunk));
           }
           <+> {
-            let* shrunk = shrink_pat(p);
+            let* shrunk = shrink_mpat(mp);
             return(ModuleExp(shrunk, e1, e2));
           }
         | IndicationExp(e) =>
@@ -1575,9 +1576,10 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
         | ModItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
         | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
-        /* The binder can only be a name. */
-        | ModItemModule(p, e) =>
-          shrink_exp(e) >|= ((e: exp) => ModItemModule(p, e))
+        | ModItemModule(mp, e) =>
+          shrink_exp(e)
+          >|= ((e: exp) => ModItemModule(mp, e))
+          <+> (shrink_mpat(mp) >|= ((mp: mpat) => ModItemModule(mp, e)))
         }
       )
   )
@@ -1693,6 +1695,27 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | WildPat
         | BinHolePat(_) /* not generated; see gen_exp_sized */
         | EmptyHolePat => Iter.empty
+        }
+      )
+  )
+and shrink_mpat: QCheck.Shrink.t(mpat) =
+  QCheck.(
+    (mp: mpat) =>
+      Iter.(
+        switch (mp) {
+        | VarMPat(x) => shrink_ident(x) >|= ((x: string) => VarMPat(x))
+        | AscMPat(mp, t) =>
+          return(mp)
+          <+> {
+            let* shrunk = shrink_mpat(mp);
+            return(AscMPat(shrunk, t));
+          }
+          <+> {
+            let* shrunk = shrink_typ(t);
+            return(AscMPat(mp, shrunk));
+          }
+        | InvalidMPat(_)
+        | EmptyHoleMPat => Iter.empty
         }
       )
   )

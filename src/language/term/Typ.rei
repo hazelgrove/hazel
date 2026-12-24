@@ -149,6 +149,15 @@ let bind_tvar:
    renamed again, since its scope already names it [name]. */
 let bind_named: (Ctx.t, ~name: TyVar.t, TPat.t, Ctx.kind) => Ctx.t;
 
+/* ctx with [tp] bound as an abstract type variable, as it is. Only for a
+   binder already named apart from ctx, such as shared_binder's. */
+let bind_apart: (Ctx.t, TPat.t) => Ctx.t;
+
+/* One binder to compare the bodies of two binding forms under where ctx is
+   in scope, each form given as its binder and body, with both bodies renamed
+   to it. The second form's binder is kept where it can be. */
+let shared_binder: (Ctx.t, TPat.t, t, TPat.t, t) => (TPat.t, t, t);
+
 /* ty, written where ctx is in scope, with each type variable named as the
    binding it refers to. A binder inside ty whose name is bound is renamed
    by `unshadow`, as statics binds it; a signature's type members keep
@@ -305,11 +314,12 @@ let recursive_def: (TPat.t, t) => alias_def;
 
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
-   noise — but leaves every alias compact. This is the right form for the
-   types statics records (elab_syn_ty): they only need to be resolvable in
-   ctx, and expanding them is what made large-sum programs quadratically
-   slow downstream. It is the wrong form for a type inside an elaborated
-   term, which evaluation reads without a ctx: use [normalize]. */
+   noise — but leaves every alias compact. This is the right form for
+   types RECORDED by statics (elab_syn_ty): they only need to be
+   resolvable in ctx, and expanding them is what made large-sum programs
+   quadratically slow downstream. A type embedded in an elaborated term
+   (an ascription, a constructor's type) must be fully normalized instead:
+   the evaluator has no ctx to resolve an alias in. */
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an

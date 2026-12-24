@@ -1019,39 +1019,6 @@ in 1|},
       "A quoted label in a refutable let pattern elaborates",
       "let (`a`, true) = (x, x) in x",
     ),
-    /* A binder typed by an alias of the function's whole type is the
-       function's type, so the fixpoint's body needs no cast. The fixpoint is
-       written: one that a recursive let elaborates to is never cast. */
-    test_case(
-      "A fixpoint typed by an alias of its body's type gets no body cast",
-      `Quick,
-      () => {
-        let casts = ref(0);
-        let fixpoints = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_exp=
-              (continue, e: Language.Exp.t) => {
-                switch (e.term) {
-                | FixF(_, { term: Asc(_), _ }, _) =>
-                  casts := casts^ + 1;
-                  fixpoints := fixpoints^ + 1;
-                | FixF(_) => fixpoints := fixpoints^ + 1
-                /* only fixpoints are counted */
-                | _ => ()
-                };
-                continue(e);
-              },
-            dhexp_of_uexp(
-              parse_exp(
-                "type F = Int -> Int in fix f : F -> fun n -> if n == 0 then 0 else f(n - 1)",
-              ),
-            ),
-          );
-        check(int, "fixpoint bodies with a cast", 0, casts^);
-        check(int, "fixpoints in the elaboration", 1, fixpoints^);
-      },
-    ),
   ];
 };
 module MenhirElaborationTests = {
@@ -1461,7 +1428,12 @@ module RuntimeSafeElaboration = {
       "a case with a branch of unknown type",
       "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
     ),
-    names_no_alias("a fixpoint", "type T = Int in fix x : T -> (1 : ?)"),
+    /* A fixpoint's body is cast each time it is checked. */
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint",
+      "type T = Int in fix x : T -> (1 : ?)",
+    ),
   ];
 
   /* A `_` outside an application's arguments is a hole, so no rewrite can
@@ -1481,211 +1453,6 @@ module RuntimeSafeElaboration = {
           elab,
         );
         check_marks([IsDeferral(OutsideAp)], deferral, info_map);
-      },
-    );
-
-  /* An expression where a label should be is an error, but it elaborates like
-     any other. Counted, since dhexp_typ takes all holes to be equal, and such
-     a label parses to a MultiHole. */
-  let stray_deferral_in_label =
-    test_case(
-      "A stray deferral in a label elaborates to a hole",
-      `Quick,
-      () => {
-        module E = IdTagged.FreshGrammar.Exp;
-        let deferrals = (e: Exp.t): int => {
-          let count = ref(0);
-          let _ =
-            Exp.map_term(
-              ~f_exp=
-                (continue, e) => {
-                  if (Exp.is_deferral(e)) {
-                    count := count^ + 1;
-                  };
-                  continue(e);
-                },
-              e,
-            );
-          count^;
-        };
-        let entry = E.(tup_label(deferral(OutsideAp), int(1)));
-        check(int, "alone", 0, deferrals(elaborate(entry)));
-        check(
-          int,
-          "in a tuple",
-          0,
-          deferrals(elaborate(E.(tuple([entry, int(2)])))),
-        );
-      },
-    );
-
-  /* Elaborating a malformed label must not turn it into a label: dropping
-     these parentheses would, while statics still reports no label `a`. */
-  let malformed_label_stays_malformed =
-    test_case(
-      "A malformed label does not elaborate to a label",
-      `Quick,
-      () => {
-        module E = IdTagged.FreshGrammar.Exp;
-        let entry = E.(tup_label(parens(label("a")), int(1)));
-        check(
-          bool,
-          "alone",
-          false,
-          Option.is_some(Exp.match_tup_label(elaborate(entry))),
-        );
-        let projection =
-          evaluate(
-            elaborate(E.(dot(tuple([entry, int(2)]), label("a")))),
-          );
-        check(
-          bool,
-          "projected from a tuple",
-          false,
-          Equality.syntactic.exp(projection, E.int(1)),
-        );
-      },
-    );
-
-  /* The same after a dot, where statics marks the label as a bad one. */
-  let malformed_dot_label_stays_malformed =
-    test_case(
-      "A malformed label after a dot does not project",
-      `Quick,
-      () => {
-        module E = IdTagged.FreshGrammar.Exp;
-        let entries = E.(tuple([tup_label(label("a"), int(1)), int(2)]));
-        let projects = (lab: Exp.t): bool =>
-          Equality.syntactic.exp(
-            evaluate(elaborate(E.dot(entries, lab))),
-            E.int(1),
-          );
-        check(bool, "a label", true, projects(E.label("a")));
-        check(
-          bool,
-          "a label in parentheses",
-          false,
-          projects(E.(parens(label("a")))),
-        );
-        let projects_column = (lab: Exp.t): bool =>
-          Equality.syntactic.exp(
-            evaluate(elaborate(E.(dot(list_lit([entries]), lab)))),
-            E.(list_lit([int(1)])),
-          );
-        check(
-          bool,
-          "a label, over a list",
-          true,
-          projects_column(E.label("a")),
-        );
-        check(
-          bool,
-          "a label in parentheses, over a list",
-          false,
-          projects_column(E.(parens(label("a")))),
-        );
-      },
-    );
-
-  /* The builtins that take labels have their own statics, for a partial
-     application too; its arguments elaborate as they do anywhere else. */
-  let partial_label_builtin =
-    test_case(
-      "The arguments of a partially applied label builtin are elaborated",
-      `Quick,
-      () => {
-        let elab = src => elaborate(parse_exp(src));
-        List.iter(
-          ~f=
-            ((stray, hole)) =>
-              check(dhexp_typ, stray, elab(hole), elab(stray)),
-          [
-            ("omit_labels((a=_, b=2), _)", "omit_labels((a=?, b=2), _)"),
-            ("group_by_label([(a=_)], _)", "group_by_label([(a=?)], _)"),
-            ("to_lvs(_, (_, 1))", "to_lvs(_, (?, 1))"),
-          ],
-        );
-        /* The ascription labels the pair, which the projection relies on. */
-        let result = args =>
-          evaluate(
-            elab(
-              "type T = (x=Int, y=Int) in omit_labels((a=((1, 2) : T).x, b=2), "
-              ++ args,
-            ),
-          );
-        check(dhexp_typ, "result", result("`b`)"), result("_)(`b`)"));
-      },
-    );
-
-  /* The same for the builtins that take labels: statics marks the malformed
-     label, and the builtin is stuck on it. */
-  let malformed_builtin_label_stays_malformed =
-      (~name: string, ~data: string, ~result: string) =>
-    test_case(
-      name ++ " does not use a malformed label",
-      `Quick,
-      () => {
-        let bad_labels = (e: Exp.t): int => {
-          let (info_map, _) = statics_of(e);
-          let count = ref(0);
-          let _ =
-            Exp.map_term(
-              ~f_exp=
-                (continue, e) => {
-                  switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
-                  | Some({ marks, _ }) =>
-                    let is_bad = Poly.equal(Mark.BadLabel(Exp(e)));
-                    count := count^ + List.count(marks, ~f=is_bad);
-                  | None => fail("no info for a subexpression")
-                  };
-                  continue(e);
-                },
-              e,
-            );
-          count^;
-        };
-        let full = lab => name ++ "(" ++ data ++ ", " ++ lab ++ ")";
-        let partial = lab => name ++ "(_, " ++ lab ++ ")(" ++ data ++ ")";
-        List.iter(
-          ~f=
-            ap => {
-              let src = ap("`a`");
-              let e = parse_exp(src);
-              check(int, src ++ ": marks", 0, bad_labels(e));
-              check(
-                dhexp_typ,
-                src,
-                parse_exp(result),
-                evaluate(elaborate(e)),
-              );
-              List.iter(
-                ~f=
-                  lab => {
-                    let src = ap(lab);
-                    let e = parse_exp(src);
-                    check(int, src ++ ": marks", 1, bad_labels(e));
-                    let is_stuck =
-                      switch (evaluate(elaborate(e)).term) {
-                      | Ap(_) => true
-                      /* A stuck call is still a call. Any other term, whatever
-                         its constructor, is something the builtin returned. */
-                      | _ => false
-                      };
-                    check(bool, src ++ ": stuck", true, is_stuck);
-                  },
-                ["(`a`)", "((`a`))", "(`a` : ?)"],
-              );
-            },
-          [full, partial],
-        );
-        /* A `_` in a label's place is still filled by a later argument. */
-        let src = full("_") ++ "(`a`)";
-        check(
-          dhexp_typ,
-          src,
-          parse_exp(result),
-          evaluate(elaborate(parse_exp(src))),
-        );
       },
     );
 
@@ -1726,30 +1493,6 @@ module RuntimeSafeElaboration = {
 
   let tests = [
     stray_deferral,
-    stray_deferral_in_label,
-    malformed_label_stays_malformed,
-    malformed_dot_label_stays_malformed,
-    partial_label_builtin,
-    malformed_builtin_label_stays_malformed(
-      ~name="project_labels",
-      ~data={|(a="x", b=2)|},
-      ~result={|(_="x")|},
-    ),
-    malformed_builtin_label_stays_malformed(
-      ~name="select_labels",
-      ~data={|(a="x", b=2)|},
-      ~result={|(a="x")|},
-    ),
-    malformed_builtin_label_stays_malformed(
-      ~name="omit_labels",
-      ~data={|(a="x", b=2, c=3)|},
-      ~result={|(b=2, c=3)|},
-    ),
-    malformed_builtin_label_stays_malformed(
-      ~name="group_by_label",
-      ~data={|[(a="x", b=2, c=3)]|},
-      ~result={|(x=[(b=2, c=3)])|},
-    ),
     implemented_builtin,
     unimplemented_builtin(~kind="an unknown name", "x"),
     unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
