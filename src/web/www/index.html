@@ -255,7 +255,12 @@
             document.removeEventListener("focusin", keepFocus, true);
             overlay.parentNode.removeChild(overlay);
             style.parentNode.removeChild(style);
-            /* With the modal gone the loading spinner shows; boot. */
+            /* With the modal gone the loading spinner shows; boot. If hazel.js
+               has not queued boot yet, end "browser warning" here so the wait
+               stops on click; otherwise boot() starts the next phase at once. */
+            if (window.hazelLoadPhase && waiters.length === 0) {
+              window.hazelLoadPhase("starting scripts");
+            }
             release();
           });
 
@@ -272,6 +277,8 @@
           document.body.appendChild(overlay);
           document.addEventListener("focusin", keepFocus, true);
           button.focus();
+          /* End "starting scripts" while the user reads the warning. */
+          if (window.hazelLoadPhase) window.hazelLoadPhase("browser warning");
         }
       })();
     </script>
@@ -298,7 +305,8 @@
     </div>
     <!-- The load's phases and their times, under the nut. Each phase runs from
          one mark to the next: this script starts the first at navigation, and
-         Main.re marks the rest through hazelLoadPhase (see LoadTimeline.re).
+         the browser check (when shown) and Main.re mark the rest through
+         hazelLoadPhase (see LoadTimeline.re).
          Most of the load is long synchronous work on the main thread, so the
          list repaints only where the page already yields (while the scripts
          download and IndexedDB is read); the rest is filled in as it happens
