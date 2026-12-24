@@ -1606,7 +1606,37 @@ and uexp_to_info_map =
       );
     | HintedTest(e, hint) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
-      let (hint, hint_elab, m) = go(~ana=Atom(String) |> Typ.temp, hint, m);
+      /* No expected type: a hint of another type is told the same as any
+         other that is not a literal, not first that its type is wrong. A
+         hole cannot be wrong, and still says what to write. */
+      let is_hole = Poly.equal(Exp.strip_wrappers(hint).term, EmptyHole);
+      let hint_ana = is_hole ? Atom(String) |> Typ.temp : syn;
+      let (hint, hint_elab, m) = go(~ana=hint_ana, hint, m);
+      /* The hint is never evaluated, so it has to be written out. One that
+         is not elaborates to a hole: evaluation gets a string or nothing. */
+      let core = Exp.strip_wrappers(hint.user_term);
+      let (hint_elab, m) =
+        switch (Unboxing.unbox(Atom(String), core)) {
+        | Matches(_) => (hint_elab, m)
+        | DoesNotMatch
+        | IndetMatch =>
+          /* One error is enough, and a hole is not one. */
+          let needs_mark =
+            !is_hole
+            && Map.lookup_exp(Exp.rep_id(core), m)
+            |> Option.for_all(~f=(info: Info.exp) =>
+                 List.is_empty(info.marks)
+               );
+          (
+            {
+              ...hint_elab,
+              term: EmptyHole,
+            },
+            needs_mark
+              ? append_mark_exp(m, hint.user_term, [ExpectedStringLiteral])
+              : m,
+          );
+        };
       add(
         ~elab_term=HintedTest(e_elab, hint_elab) |> rewrap,
         ~elab_syn_ty=Prod([]) |> Typ.temp,

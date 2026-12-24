@@ -719,7 +719,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: "No hint available.",
+            hint: None,
           }),
         ],
         kind: UpdateTest,
@@ -734,10 +734,11 @@ module Transition = (EV: EV_MODE) => {
         | IndetMatch => Indet
         | Matches(b) => b ? Pass : Fail
         };
-      let h: string =
-        switch (h.term) {
-        | Atom(String(s)) => s
-        | _ => "No hint available."
+      let hint =
+        switch (Unboxing.unbox(Atom(String), Exp.strip_wrappers(h))) {
+        | Matches(s) => Some(s)
+        | DoesNotMatch
+        | IndetMatch => None
         };
       Step({
         expr: generated(Tuple([])),
@@ -745,7 +746,7 @@ module Transition = (EV: EV_MODE) => {
           RecordTest({
             exp: d,
             status: result,
-            hint: h,
+            hint,
           }),
         ],
         kind: UpdateTest,
