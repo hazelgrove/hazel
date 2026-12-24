@@ -48,6 +48,10 @@ module Update: {
       Model.t
     ) =>
     Action.Result.t(Model.t);
+  /* ~statics_fresh: whether `statics` were computed for the current text, so
+   * that a completion waiting for them can be offered. Pass it when the
+   * caller tracks statics deferral; without it, statics count as fresh when
+   * their info map is not the one last used here. */
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
