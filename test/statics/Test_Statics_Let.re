@@ -151,6 +151,7 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
         | InfoMod(_) => [(info, "mod")]
         | InfoSig(_) => [(info, "sig")]
         | InfoMPat(_) => [(info, "mpat")]
+        | InfoLabel(_) => [(info, "label")]
         | Secondary(_) => [(info, "secondary")]
         | InfoDrv(_) => []
         };
@@ -292,7 +293,7 @@ let tests = (
           let a = (a = x) in
           case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
         in foo(1)|},
-      ["exp", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
+      ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
   ],
 );
