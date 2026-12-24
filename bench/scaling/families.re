@@ -57,6 +57,26 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
+/* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
+   let f : Int -> T = fun x -> C0(L(x)) in
+   let xs : [T] = [f(1000), f(1001), ...] in xs
+   n constructors and 4n expressions expected to be a T, each of a type that is
+   known. What statics asks about an expected type at each expression must not
+   go through all of it: work would grow as n^2. No tuple in T, so that asking
+   whether it has labels goes all the way (#2782). Calls rather than
+   constructors, whose own statics goes through T at each of them, and four
+   for each, so that they outweigh the definition of T, which also grows a
+   little faster than n: so its largest size is 16. */
+let sum_type_values = (n: int): string =>
+  "type A = Int in\ntype B = + L(A) + R(A) in\ntype T ="
+  ++ repeat(n, i => Printf.sprintf(" + C%d(B)", i))
+  ++ " in\nlet f : Int -> T = fun x -> C0(L(x)) in\nlet xs : [T] = ["
+  ++ String.concat(
+       ", ",
+       List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
+     )
+  ++ "] in\nxs";
+
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -217,6 +237,12 @@ let all: list(t) = [
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+  },
+  {
+    name: "values of a sum type",
+    text: sum_type_values,
+    edit_after: n => lit(2 * n),
+    largest: 16,
   },
   {
     name: "function chain",

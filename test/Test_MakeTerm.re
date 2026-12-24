@@ -415,6 +415,16 @@ let tests =
           {|{ let x = 1 }|},
         )
       ),
+      /* The right side of a `.` is a label, not an expression. */
+      test_case("Module with a projection as its last member", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_exp(dot(var("x"), Label.label("a"))),
+          ]),
+          {|{ let x = 1; x.a }|},
+        )
+      ),
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
           module_([

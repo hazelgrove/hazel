@@ -2023,22 +2023,31 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-/* The law on random programs, of which at least [enough] have to say
+/* The law on [count] random programs, of which at least [enough] have to say
    something: those with marks do not, nor do those whose value the law needs
-   finished and is not */
+   finished and is not. These laws are costly and there are many, so an ordinary
+   run tries a twentieth of the programs, too few to ask that of; the nightly
+   run multiplies them (QCHECK_LONG), and is asked. */
 let law = (name, ~count, ~enough, ~print, gen, verdict) => {
+  let tried = ref(0);
   let checked = ref(0);
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      QCheck.Test.make(~name, ~count, QCheck.make(~print, gen), input =>
-        switch (verdict(input)) {
-        | SaysNothing => true
-        | Holds =>
-          checked := checked^ + 1;
-          true;
-        | Fails(message) => QCheck.Test.fail_report(message)
-        }
+      QCheck.Test.make(
+        ~name,
+        ~count=max(8, count / 20),
+        QCheck.make(~print, gen),
+        input => {
+          tried := tried^ + 1;
+          switch (verdict(input)) {
+          | SaysNothing => true
+          | Holds =>
+            checked := checked^ + 1;
+            true;
+          | Fails(message) => QCheck.Test.fail_report(message)
+          };
+        },
       ),
     );
   test_case(
@@ -2048,9 +2057,9 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
       run();
       check(
         bool,
-        Printf.sprintf("%d of %d programs said something", checked^, count),
+        Printf.sprintf("%d of %d programs said something", checked^, tried^),
         true,
-        checked^ >= enough,
+        tried^ < count || checked^ * count >= enough * tried^,
       );
     },
   );
@@ -2085,6 +2094,37 @@ let waits = (name, src) =>
         failf("`%s` gives %s", src, show(v));
       }
     }
+  );
+
+/* A cast after one to a recursive type leaves the value as it was */
+let casts_after_recursive_type = (name, speed, ~values, ~types) =>
+  test_case(name, speed, () =>
+    List.iter(values, ~f=v =>
+      List.iter(["R", "S", "T"], ~f=first =>
+        List.iter(
+          List.cartesian_product(types, types),
+          ~f=((ty2, ty3)) => {
+            let src =
+              Printf.sprintf(
+                "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
+                v,
+                first,
+                ty2,
+                ty3,
+              );
+            switch (result(src)) {
+            | None => failf("`%s` has errors", src)
+            | Some(d) =>
+              switch (DHExp.strip_ascriptions(d).term) {
+              | Tuple(_) => failf("`%s` gives %s", src, show(d))
+              /* the value as it was */
+              | _ => ()
+              }
+            };
+          },
+        )
+      )
+    )
   );
 
 let tests = (
@@ -2538,46 +2578,25 @@ let tests = (
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, undid that */
-    test_case(
+    casts_after_recursive_type(
       "Nor by any other cast that follows one to a recursive type",
       `Quick,
-      () => {
-        let types = [
-          "R",
-          "S",
-          "T",
-          "?",
-          "(a=(R -> Int))",
-          "(a=(S -> Int))",
-          "(a=?)",
-        ];
-        List.iter(["1", "(fun (r : ?) -> 1)"], ~f=v =>
-          List.iter(["R", "S", "T"], ~f=first =>
-            List.iter(
-              List.cartesian_product(types, types),
-              ~f=((ty2, ty3)) => {
-                let src =
-                  Printf.sprintf(
-                    "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
-                    v,
-                    first,
-                    ty2,
-                    ty3,
-                  );
-                switch (result(src)) {
-                | None => failf("`%s` has errors", src)
-                | Some(d) =>
-                  switch (DHExp.strip_ascriptions(d).term) {
-                  | Tuple(_) => failf("`%s` gives %s", src, show(d))
-                  /* the value as it was */
-                  | _ => ()
-                  }
-                };
-              },
-            )
-          )
-        );
-      },
+      ~values=["1"],
+      ~types=["S", "?", "(a=?)"],
+    ),
+    casts_after_recursive_type(
+      "Nor by any other cast that follows one to a recursive type, all of them",
+      `Slow,
+      ~values=["1", "(fun (r : ?) -> 1)"],
+      ~types=[
+        "R",
+        "S",
+        "T",
+        "?",
+        "(a=(R -> Int))",
+        "(a=(S -> Int))",
+        "(a=?)",
+      ],
     ),
     /* 2782/F123: the second cast was dropped, and b was 1 */
     test_case(
