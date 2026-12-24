@@ -3042,6 +3042,8 @@ and uexp_to_info_map =
     let (e, _, m) = go(~ana=syn, uexp, m);
 
     switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
+    | _ when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
+      autolabel_singleton_tuple(uexp, ana_ty, l1, m)
     | Entries([entry])
         when
           Typ.may_line_up(ana_entry, entry)
@@ -4004,6 +4006,9 @@ and upat_to_info_map =
         let (e, _, m) = go(~ana=syn, ~ctx, upat, m);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
+        | _ when LabeledTupleStaticsHelpers.is_constructed_pat(upat) =>
+          let (info, elab, _, m) = elaborate_singleton_tuple(ana_ty, l1, m);
+          (info, elab, m);
         | Entries([entry])
             when
               Typ.may_line_up(ana_entry, entry)
