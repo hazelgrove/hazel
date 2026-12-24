@@ -546,8 +546,9 @@ module Names =
     let compare = TyVar.compare;
   });
 
-/* The names in each part of a definition, which depend on it alone: it is asked
-   for them again for each definition that it is nested in. */
+/* The names in an expression, which depend on it alone: it is asked for them
+   again for each definition that it is nested in, and for each curried `poly`
+   around it. */
 let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
 
 /* The type names in [body] that neither [tp] nor anything in it binds. */
@@ -570,12 +571,27 @@ and names_in_line = (line: Any.t, ty: Typ.t, def: Exp.t): Names.t =>
     annotated_parts(ty, def),
     ~init=names_in(line),
     ~f=(names, (part, variables)) =>
-    ObjectTable.find_or_add(names_in_parts, part, () => names_in(Exp(part)))
+    names_in(Exp(part))
     |> Names.diff(_, Names.of_list(List.map(variables, ~f=fst)))
     |> Names.union(names)
   )
 /* The type names in [part] that nothing in it binds, by rule 3. */
-and names_in = (part: Any.t): Names.t => {
+and names_in = (part: Any.t): Names.t =>
+  switch (part) {
+  | Exp(e) =>
+    ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
+  | Pat(_)
+  | TPat(_)
+  | Typ(_)
+  | Rul(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Drv(_)
+  | Any(_) => compute_names_in(part)
+  }
+and compute_names_in = (part: Any.t): Names.t => {
   let found = ref(Names.empty);
   let add = names => found := Names.union(found^, names);
   let f_exp = (continue, e: Exp.t) => {
@@ -973,8 +989,12 @@ let wrap_exp =
                 |> List.filter(~f=means_here(ctx, scope))
               : [];
           !List.is_empty(names)
-          && List.exists(others, ~f=other =>
-               List.exists(names, ~f=Names.mem(_, names_in(other)))
+          && List.exists(
+               others,
+               ~f=other => {
+                 let used = names_in(other);
+                 List.exists(names, ~f=Names.mem(_, used));
+               },
              );
         };
       here
