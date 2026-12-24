@@ -1089,6 +1089,32 @@ let test_sig_module_unknown =
     {|module M : { module N } = { module N = { let x = 1 } } in M.N.x + 1|},
   );
 
+let test_sig_shadowed_module_item_not_annotated =
+  Alcotest.test_case(
+    "A shadowed item in a module is not checked against the signature",
+    `Quick,
+    () => {
+      let count = src =>
+        src |> parse_exp |> statics |> errors |> List.length;
+      Alcotest.check(
+        Alcotest.int,
+        "shadowed module item",
+        0,
+        count(
+          {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
+        ),
+      );
+      Alcotest.check(
+        Alcotest.int,
+        "shadowed let item",
+        0,
+        count(
+          {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
+        ),
+      );
+    },
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1420,6 +1446,7 @@ let tests = (
     test_sig_module_as_let,
     test_sig_module_names_types_above,
     test_sig_module_unknown,
+    test_sig_shadowed_module_item_not_annotated,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
     test_nested_module_type_keeps_enclosing_item,

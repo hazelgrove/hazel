@@ -393,13 +393,24 @@ let wrap_item =
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
+  let (_, expanded) =
+    List.fold_right(
+      ~f=
+        (item, (later_names, body)) => {
+          let unshadowed_labels =
+            List.filter(ana_labels, ~f=((name, _)) =>
+              !List.mem(later_names, name, ~equal=String.equal)
+            );
+          (
+            item_bound_names(item) @ later_names,
+            wrap_item(~ana_labels=unshadowed_labels, item, body),
+          );
+        },
+      ~init=([], labeled_tuple_exp(value_exports)),
+      items,
+    );
   {
-    expanded:
-      List.fold_right(
-        ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
-        items,
-      ),
+    expanded,
     value_exports,
   };
 };
