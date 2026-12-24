@@ -90,8 +90,6 @@ let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
   /* The segmented parser: linear, where the char-by-char one is
-     quadratic (4 KB of prose took 15 s), and the same result on code. On
-     prose, holes can sit differently at piece boundaries (see
-     Test_ParseSegmented's fresh_prose). */
+     quadratic (4 KB of prose took 15 s), with the same result. */
   Parser.to_zipper_segmented(~root, text)
   |> Option.map(~f=strip_implicit_holes(~implicit_hole));

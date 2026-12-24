@@ -4,9 +4,7 @@
    segmented parser is linear where to_zipper is quadratic (4 KB of prose
    took 15 s). Checked on every program in hazel-programs when it was
    written (128 programs and sections, all the same); these are the ones
-   with projectors, which an earlier version dropped, and a plain one. On
-   text that is not code the two can differ in where holes sit: see
-   fresh_prose. */
+   with projectors, which an earlier version dropped, and a plain one. */
 open Alcotest;
 
 let read = file => {
@@ -81,27 +79,9 @@ convert the quizzes to a percentage, then compute the grade out of 100.
 Feel free to define any helper functions you may find useful. The task
 reference to the right provides functions we think may be helpful.";
 
-/* Text that is not code, where holes are inferred between juxtaposed
-   forms: the words come back in order, but where one segment ends and the
-   next begins, the final regrout can put a hole on the other side of a
-   space, or add one (81 holes against to_zipper's 79 here). Code does not
-   hit this: its segments end after complete forms that need no hole
-   between them. to_zipper is not stable on such text either -- reparsing
-   its own output of this prose grows it from 732 to 1044 characters. */
-let fresh_prose = () => {
-  let strip = s =>
-    Str.global_replace(Str.regexp_string(hole), "", s)
-    |> Str.global_replace(Str.regexp("[ \n]+"), " ");
-  let by_char = printed(Haz3lcore.Parser.to_zipper(~root=Exp, prose_text));
-  let segmented =
-    printed(Haz3lcore.Parser.to_zipper_segmented(~root=Exp, prose_text));
-  check(
-    option(string),
-    "the same text but for where holes sit",
-    Option.map(~f=strip, by_char),
-    Option.map(~f=strip, segmented),
-  );
-};
+/* Text that is not code, with holes between juxtaposed forms, which is cut
+   in places that code is not: the same holes in the same places. */
+let fresh_prose = () => same_as_to_zipper_with_holes(prose_text);
 
 /* As terms too, not only as printed text: a
    binary and a unary minus print the same `-`. Ids, parentheses and
@@ -204,9 +184,9 @@ let fallback_case = text =>
     },
   );
 
-/* Every split position: the segmented parser splits at a top-level space,
-   so 0 to 99 spaces of padding in front move every top-level space of a
-   program through a split. Each program is parsed once by to_zipper (it is
+/* The segmented parser cuts at the first place it can 100 characters or more
+   after the last cut, so 0 to 99 spaces of padding in front move the cuts
+   through a program. Each program is parsed once by to_zipper (it is
    quadratic, so programs under sweep_cap bytes) and its 100 padded copies
    by the segmented parser, compared with the holes kept (the padding, a
    leading run of spaces, aside): a piece molded without its left neighbour
