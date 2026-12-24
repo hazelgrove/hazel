@@ -207,11 +207,13 @@ module StoreConfig =
    on the next load. The theme therefore has to be established here, at
    startup, with no reference to which mode is active.
 
-   Cached because the slide is a ~500-line Hazel program: parse, statics and
-   evaluate cost ~170ms, and in the app the colors normally arrive with the
-   Web Worker's evaluation result, well after the first frame. On a cache miss
-   the slide is evaluated synchronously instead of being left unthemed — once,
-   and only when the slide or the contract has changed.
+   The committed slide is not evaluated at all: its theme is a committed
+   table (ColorConfiguration.theme_of_slide). A changed one is cached, because
+   the slide is a ~500-line Hazel program whose parse, statics and evaluation
+   take hundreds of milliseconds, and in the app the colors normally arrive
+   with the Web Worker's evaluation result, well after the first frame. On a
+   cache miss it is evaluated synchronously instead of being left unthemed —
+   once, and only when the slide or the contract has changed.
 
    The cache lives in localStorage, not the IndexedDB store, because an inline
    <head> script reads it to theme the loading screen before the first paint;
@@ -301,11 +303,17 @@ let read_theme_cache = (): option((string, list((string, string)))) =>
 let apply_theme_at_startup = (): unit => {
   let persistent = StoreConfig.load();
   let key = theme_key(persistent);
+  let source = colors_source(persistent);
   let vars =
     switch (read_theme_cache()) {
+    /* Not for the committed slide: its table is as quick to read, and the key
+       cannot tell that a new build computes other colors from the same text. */
     | Some((cached_key, vars))
-        when String.equal(cached_key, key) && !List.is_empty(vars) => vars
-    | _ => ColorConfiguration.vars_of_source(colors_source(persistent))
+        when
+          !ColorConfiguration.is_committed(source)
+          && String.equal(cached_key, key)
+          && !List.is_empty(vars) => vars
+    | _ => ColorConfiguration.theme_of_slide(source)
     };
   /* Nothing on failure -- deliberately. A slide that does not satisfy the
      contract leaves the last theme the inline <head> script painted, and

@@ -39,7 +39,9 @@ Two things run before that pipeline can:
 - **`style/theme-generated.css`** holds a default for every one of those
   properties. It is generated from the slide's light scheme, so a default is
   byte-for-byte what the theme will set and nothing shifts when the theme
-  lands. It covers the first frame, and a slide that fails to evaluate.
+  lands. It covers the first frame, and a slide that fails to evaluate. It is
+  also embedded in the app as the committed slide's theme: the pipeline above
+  runs at startup only for a slide the user has changed.
 - **An inline script in `index.html`** replays the cached theme from
   `localStorage` before first paint, so the loading screen is already themed.
 
@@ -235,7 +237,7 @@ property × every scheme — that no color has changed value.
 
 ## Gotchas
 
-- The slide is committed Hazel text, parsed on load. It must take the fast
+- The slide is committed Hazel text, parsed when it is evaluated. It must take the fast
   parse path; the symptom of losing it is not an error but a test suite that
   runs for minutes. Float literals longer than about six significant digits do
   not survive the print/parse round trip and will cost you that.

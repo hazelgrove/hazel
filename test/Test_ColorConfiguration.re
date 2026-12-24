@@ -592,6 +592,17 @@ let theme_css_is_current = () => {
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {
+    /* The app does not evaluate the committed slide, but reads this table. */
+    check(
+      list(pair(string, string)),
+      "the app's table of the committed slide is what the slide evaluates to "
+      ++ "(run `make update-css-defaults`)",
+      List.sort(
+        ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+        scheme_vars(List.hd_exn(schemes)),
+      ),
+      Lazy.force(CC.committed_vars),
+    );
     let split = t => String.split(t, ~on='\n');
     let (e, a) = (split(wanted), split(In_channel.read_all(path)));
     check(
@@ -617,9 +628,10 @@ let tests = [
          path is lost they all take the quadratic one and the suite runs for
          minutes before anything says why.
 
-         Analyzing the slide is slow, so every case that analyzes it is
-         Slow; the quick set keeps the ones that only parse it or read the
-         table. */
+         Analyzing the slide is slow, so the cases that analyze it are Slow;
+         the quick set keeps the ones that only parse it or read the table.
+         The exception is the generated stylesheet: the app takes the
+         committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
         `Quick,
@@ -643,7 +655,7 @@ let tests = [
       test_case("colors match golden", `Slow, colors_match_golden),
       test_case(
         "generated stylesheet is current",
-        `Slow,
+        `Quick,
         theme_css_is_current,
       ),
       test_case(
