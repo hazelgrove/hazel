@@ -315,12 +315,12 @@
   color: var(--token-mpat);
 }
 
-#cursor-inspector .status.error .code {
+#cursor-inspector .status.error .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-error-text);
 }
-#cursor-inspector .status.warning .code {
+#cursor-inspector .status.warning .code:not(.code-name) {
   padding: 0 0.3em 0 0.3em;
   border-radius: 0.2em;
   border-bottom: 1px solid var(--ci-status-warning-text);
