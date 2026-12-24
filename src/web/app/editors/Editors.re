@@ -300,7 +300,7 @@ module Store = {
 
   /* Everything stored but the chats. */
   let stored_work = (): list((string, string)) =>
-    Util.Maps.StringMap.to_alist(HazelDB.cache^)
+    HazelDB.kv_entries()
     |> List.filter(~f=((key, _)) => !ScratchMode.Persist.is_agent_key(key));
 
   let put_back = (work: list((string, string))): unit =>
