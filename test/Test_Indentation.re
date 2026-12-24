@@ -2008,6 +2008,41 @@ let pending_delimiter_tests = [
       check(string, "reopened after Cut", "(\n  1\n  ¦", printer(z));
     },
   ),
+  test_case(
+    "F19: Backspace merging a leading delimiter across whitespace restores block indent",
+    `Quick,
+    () => {
+      let z1 = perform(parse_with_caret("let x =\n  1\nin ¦x"), [bsp]);
+      check(
+        string,
+        "space deletion merges `in` and `x` at block indent",
+        "let x =\n  1~\n  in¦x",
+        printer(z1),
+      );
+      let z2 = perform(parse_with_caret("let x =\n  1\nin\n¦x"), [bsp]);
+      check(
+        string,
+        "linebreak deletion merges `in` and `x` at block indent",
+        "let x =\n  1~\n  in¦x",
+        printer(z2),
+      );
+      let z3 =
+        perform(
+          ~settings={
+            ...default_settings,
+            Language.CoreSettings.indentation_ux: true,
+          },
+          parse_with_caret("let a =\n  let x =\n    1\n  in\n  ¦x"),
+          [bsp],
+        );
+      check(
+        string,
+        "indentation_ux line join merges `in` and `x` at block indent",
+        "let a =\n  let x =\n    1~\n    in¦x",
+        printer(z3),
+      );
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
