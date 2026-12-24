@@ -996,7 +996,8 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) =
             remold_mpat_uni([Tile(t), ...acc], shape, tl, [Sig]);
           remold_sig(acc, shape, rest);
-        | _ => remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Label, _ }) =>
+          remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
     }
