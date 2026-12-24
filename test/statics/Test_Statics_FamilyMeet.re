@@ -4,7 +4,7 @@ open Language;
 /* When statics compares two applied recursive families. */
 
 let errors = (program: string): list(string) =>
-  Test_Evaluator_Prelude.parse_exp(program)
+  AtOnce.exp(program)
   |> StandaloneProgram.statics_and_elab
   |> fst
   |> Haz3lcore.ErrorPrint.all;

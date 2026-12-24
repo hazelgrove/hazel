@@ -67,34 +67,31 @@ let source = ({ aliases, left, right }) =>
   );
 
 let make = (name, prop) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name,
-      ~count=500,
-      ~max_gen=10_000,
-      QCheck.make(chain, ~print=source),
-      c => {
-        let { ctx, ana, _ }: Info.exp =
-          info_where(
-            statics(parse_menhir_exp(source(c))),
-            fun
-            | EmptyHole => true
-            /* Only the hole is sought. */
-            | _ => false,
-          );
-        switch (Typ.weak_head_normalize(ctx, ana).term) {
-        | Prod(entries) =>
-          switch (List.map(entries, ~f=TupleEntry.value)) {
-          | [left, right, int, bool, string] =>
-            prop(ctx, left, right, [int, bool, string])
-          | _ => QCheck.Test.fail_report("the annotation has five types")
-          }
-        /* The program annotates a tuple, so any other type is a failure. */
-        | _ => QCheck.Test.fail_report("the annotation is a tuple")
-        };
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=500,
+    name,
+    QCheck.make(chain, ~print=source),
+    c => {
+      let { ctx, ana, _ }: Info.exp =
+        info_where(
+          statics(parse_menhir_exp(source(c))),
+          fun
+          | EmptyHole => true
+          /* Only the hole is sought. */
+          | _ => false,
+        );
+      switch (Typ.weak_head_normalize(ctx, ana).term) {
+      | Prod(entries) =>
+        switch (List.map(entries, ~f=TupleEntry.value)) {
+        | [left, right, int, bool, string] =>
+          prop(ctx, left, right, [int, bool, string])
+        | _ => QCheck.Test.fail_report("the annotation has five types")
+        }
+      /* The program annotates a tuple, so any other type is a failure. */
+      | _ => QCheck.Test.fail_report("the annotation is a tuple")
+      };
+    },
   );
 
 /* How a type is seen through recursion (Typ.unfold_recursive), over chains of
@@ -175,35 +172,33 @@ let annotation = (src: string): (Ctx.t, Typ.t) => {
 };
 
 let exposed =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type seen through recursion is not recursive, and is reduced",
-      ~count=500,
-      QCheck.make(seen_through, ~print=Fn.id),
-      src => {
-        let (ctx, ty) = annotation(src);
-        /* It ends, which it would not if a projection were unfolded within
-           the type it projects from. */
-        ignore(Typ.normalize(ctx, ty): Typ.t);
-        switch (Typ.unfold_recursive(ctx, ty)) {
-        | None => Option.is_some(Typ.non_contractive(ctx, ty))
-        | Some(shape) =>
-          Option.is_none(Typ.recursive_head(shape))
-          && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
-          && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
-          && (
-            switch (Typ.term_of(shape)) {
-            | TypParamAp(_)
-            | ProdProjection(_)
-            | ProdExtension(_) => false
-            /* Any form that does not reduce is a shape. */
-            | _ => true
-            }
-          )
-        };
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=500,
+    "a type seen through recursion is not recursive, and is reduced",
+    QCheck.make(seen_through, ~print=Fn.id),
+    src => {
+      let (ctx, ty) = annotation(src);
+      /* It ends, which it would not if a projection were unfolded within
+         the type it projects from. */
+      ignore(Typ.normalize(ctx, ty): Typ.t);
+      switch (Typ.unfold_recursive(ctx, ty)) {
+      | None => Option.is_some(Typ.non_contractive(ctx, ty))
+      | Some(shape) =>
+        Option.is_none(Typ.recursive_head(shape))
+        && Typ.equal(shape, Typ.weak_head_normalize(ctx, shape))
+        && Typ.fast_equal(shape, MatchedTyp.head(ctx, ty))
+        && (
+          switch (Typ.term_of(shape)) {
+          | TypParamAp(_)
+          | ProdProjection(_)
+          | ProdExtension(_) => false
+          /* Any form that does not reduce is a shape. */
+          | _ => true
+          }
+        )
+      };
+    },
   );
 
 /* Families that each lead to the one before them, of which none is a loop. */
@@ -279,37 +274,40 @@ let tests = (
         )
       )
     ),
-    /* So `x : T` cannot carry a value from one base type to another. */
-    make(
-      "a type without holes is consistent with at most one base type",
-      (ctx, left, _, bases) =>
-      List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
-    ),
-    exposed,
-    make(
-      "a loop has no unrolling, and any other type has one", (ctx, left, _, _) =>
-      Bool.equal(
-        Option.is_some(Typ.non_contractive(ctx, left)),
-        Option.is_none(Typ.unfold_recursive(ctx, left)),
-      )
-    ),
-    make("consistency is symmetric", (ctx, left, right, _) =>
-      Bool.equal(
-        Typ.is_consistent(ctx, left, right),
-        Typ.is_consistent(ctx, right, left),
-      )
-    ),
-    make("consistency agrees with normal forms", (ctx, left, right, bases) =>
-      List.for_all([right, ...bases], ~f=other =>
+  ]
+  @ List.concat([
+      /* So `x : T` cannot carry a value from one base type to another. */
+      make(
+        "a type without holes is consistent with at most one base type",
+        (ctx, left, _, bases) =>
+        List.count(bases, ~f=Typ.is_consistent(ctx, left)) <= 1
+      ),
+      exposed,
+      make(
+        "a loop has no unrolling, and any other type has one",
+        (ctx, left, _, _) =>
         Bool.equal(
-          Typ.is_consistent(ctx, left, other),
-          Typ.is_consistent(
-            ctx,
-            Typ.normalize(ctx, left),
-            Typ.normalize(ctx, other),
-          ),
+          Option.is_some(Typ.non_contractive(ctx, left)),
+          Option.is_none(Typ.unfold_recursive(ctx, left)),
         )
-      )
-    ),
-  ],
+      ),
+      make("consistency is symmetric", (ctx, left, right, _) =>
+        Bool.equal(
+          Typ.is_consistent(ctx, left, right),
+          Typ.is_consistent(ctx, right, left),
+        )
+      ),
+      make("consistency agrees with normal forms", (ctx, left, right, bases) =>
+        List.for_all([right, ...bases], ~f=other =>
+          Bool.equal(
+            Typ.is_consistent(ctx, left, other),
+            Typ.is_consistent(
+              ctx,
+              Typ.normalize(ctx, left),
+              Typ.normalize(ctx, other),
+            ),
+          )
+        )
+      ),
+    ]),
 );
