@@ -839,6 +839,263 @@ let binding_tests = [
         None,
         Info.get_binding_site(mk(Label.temp(EmptyHole))),
       );
+      List.iter(
+        [
+          Label.temp(Invalid("$")),
+          Label.temp(MultiHole([])),
+          Label.temp(ExplicitNonlabel),
+        ],
+        ~f=l =>
+        check(
+          option(id),
+          Label.show(l),
+          None,
+          Info.get_binding_site(mk(l)),
+        )
+      );
+    },
+  ),
+  test_case(
+    "get_binding_site: constructor with invalid id falls back to var binding",
+    `Quick,
+    () => {
+      let var_id = Id.mk();
+      let ty = Typ.temp(Unknown(Internal));
+      let ctx =
+        Ctx.empty
+        |> Ctx.extend(
+             _,
+             VarEntry({
+               name: "M",
+               id: var_id,
+               typ: ty,
+               custom_statics: None,
+             }),
+           )
+        |> Ctx.extend(
+             _,
+             ConstructorEntry({
+               name: "M",
+               id: Id.invalid,
+               typ: ty,
+               custom_statics: None,
+             }),
+           );
+      let base =
+        switch (exp_where(infos("1"), is_atom)) {
+        | InfoExp(e) => e
+        | _ => fail("expected InfoExp")
+        };
+      let info =
+        Info.InfoExp({
+          ...base,
+          ctx,
+          user_term: Exp.temp(Constructor("M", None)),
+        });
+      check(
+        option(id),
+        "falls back to var entry",
+        Some(var_id),
+        Info.get_binding_site(info),
+      );
+    },
+  ),
+  test_case(
+    "get_binding_site: every non-binding Exp, Typ, Pat, and Info sort returns None",
+    `Quick,
+    () => {
+      let base_exp =
+        switch (exp_where(infos("1"), is_atom)) {
+        | InfoExp(e) => e
+        | _ => fail("expected InfoExp")
+        };
+      let base_typ = typ_info(infos("let x : Int = 1 in x"), is_typ_atom);
+      let base_pat =
+        switch (pat_where(infos("let x = 1 in x"), is_pat_var("x"))) {
+        | InfoPat(p) => p
+        | _ => fail("expected InfoPat")
+        };
+      let e = Exp.temp(EmptyHole);
+      let p = Pat.fresh(EmptyHole);
+      let t = Typ.temp(Unknown(Internal));
+      let tp = TPat.temp(EmptyHole);
+      let l = Label.temp(EmptyHole);
+      let mp = MPat.temp(EmptyHole);
+      let proj: Grammar.projector_data = {
+        kind: Fold,
+        model: "",
+      };
+      let drv_any: DrvGrammar.any_t(IdTagged.IdTag.t) =
+        DrvGrammar.Exp({
+          term: ExpHole,
+          annotation: IdTagged.IdTag.temp(),
+        });
+      let non_binding_exps: list(Exp.term) = [
+        Invalid("$"),
+        EmptyHole,
+        MultiHole([]),
+        DynamicErrorHole(e, DivideByZero),
+        Deferral(OutsideAp),
+        Undefined,
+        Atom(Int(Bigint.of_int(1))),
+        DrvQuote(drv_any, Exp),
+        ListLit([]),
+        Fun(p, e, None, None),
+        TypFun(tp, e, None),
+        Tuple([]),
+        LabelLit("a"),
+        Dot(e, l),
+        LivelitName("a"),
+        Let(p, e, e),
+        Theorem(p, e, e),
+        ProofObject(e),
+        Forall(p, e),
+        FixF(p, e, None),
+        TyAlias(tp, t, e),
+        Use(t, e),
+        Ap(Forward, e, e),
+        TypAp(e, t),
+        DeferredAp(e, []),
+        If(e, e, e),
+        Seq(e, e),
+        Test(e),
+        HintedTest(e, e),
+        Filter(
+          Filter({
+            pat: e,
+            act: (Step, One),
+          }),
+          e,
+        ),
+        Closure(Environment.empty, e),
+        Parens(e),
+        Projector(proj, e),
+        Cons(e, e),
+        ListConcat(e, e),
+        UnOp(Bool(Not), e),
+        BinOp(Int(Plus), e, e),
+        BuiltinFun("f"),
+        Match(e, []),
+        TupleExtension(e, e),
+        Asc(e, t),
+        Module([]),
+        ModuleExp(mp, e, e),
+      ];
+      List.iter(non_binding_exps, ~f=term =>
+        check(
+          option(id),
+          Exp.show_term(term),
+          None,
+          Info.get_binding_site(
+            Info.InfoExp({
+              ...base_exp,
+              user_term: Exp.temp(term),
+            }),
+          ),
+        )
+      );
+      let non_binding_typs: list(Typ.term) = [
+        Unknown(Internal),
+        Atom(Int),
+        DrvQuoteTy(Exp),
+        List(t),
+        Arrow(t, t),
+        Sum([]),
+        Prod([]),
+        Label("a"),
+        Parens(t),
+        Projector(proj, t),
+        Rec(tp, t),
+        Poly(tp, t),
+        ProofOf(e),
+        ProdProjection(t, l),
+        ProdExtension(t, t),
+        Sig([]),
+      ];
+      List.iter(non_binding_typs, ~f=term =>
+        check(
+          option(id),
+          Typ.show_term(term),
+          None,
+          Info.get_binding_site(
+            Info.InfoTyp({
+              ...base_typ,
+              user_term: Typ.temp(term),
+            }),
+          ),
+        )
+      );
+      let non_binding_pats: list(Pat.term) = [
+        Invalid("$"),
+        EmptyHole,
+        MultiHole([]),
+        Wild,
+        Atom(Int(Bigint.of_int(1))),
+        ListLit([]),
+        Cons(p, p),
+        Var("x"),
+        Tuple([]),
+        LabelLit("a"),
+        Parens(p),
+        Projector(proj, p),
+        Ap(p, p),
+        Asc(p, t),
+      ];
+      List.iter(non_binding_pats, ~f=term =>
+        check(
+          option(id),
+          Pat.show_term(term),
+          None,
+          Info.get_binding_site(
+            Info.InfoPat({
+              ...base_pat,
+              user_term: Pat.fresh(term),
+            }),
+          ),
+        )
+      );
+      let other_infos: list(Info.t) = [
+        tpat_where(infos("type T = Int in 1"), is_tpat_var),
+        Info.InfoMod({
+          id: Id.mk(),
+          user_term: Mod.temp(EmptyHole),
+          cls: Mod(EmptyHole),
+          sort: Mod,
+          ctx: Ctx.empty,
+          ancestors: [],
+        }),
+        Info.InfoSig({
+          id: Id.mk(),
+          user_term: Sig.temp(EmptyHole),
+          cls: Sig(EmptyHole),
+          sort: Sig,
+          ctx: Ctx.empty,
+          ancestors: [],
+        }),
+        Info.InfoMPat({
+          id: Id.mk(),
+          user_term: mp,
+          cls: MPat(EmptyHole),
+          sort: MPat,
+          ctx: Ctx.empty,
+          ancestors: [],
+        }),
+        drv_info(),
+        Info.Secondary({
+          id: Id.mk(),
+          cls: Secondary(Comment),
+          sort: Exp,
+          ctx: Ctx.empty,
+        }),
+      ];
+      List.iter(other_infos, ~f=info =>
+        check(
+          option(id),
+          Sort.show(Info.sort_of(info)),
+          None,
+          Info.get_binding_site(info),
+        )
+      );
     },
   ),
 ];

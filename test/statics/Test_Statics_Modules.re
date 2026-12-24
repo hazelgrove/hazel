@@ -1087,6 +1087,13 @@ let test_goto_def_type_member =
     "T",
   );
 
+let test_goto_def_shadowed_type_member =
+  member_goes_to_definition(
+    "Go to definition: a shadowed type member goes to its last binding",
+    {|module M = { type T = Int; type T = Bool; let y : T = true } in let z : M.T = true in z|},
+    "T",
+  );
+
 let test_goto_def_nested_type_path =
   member_goes_to_definition(
     "Go to definition: a nested module in a type path (M.P in M.P.S)",
@@ -1194,6 +1201,64 @@ let test_goto_def_sealed_member =
     "Go to definition: a sealed module's member (M.x) has no site",
     {|module M : { let x : Int } = { let x = 1 } in M.x + 1|},
     "x",
+  );
+
+/* Dot projection on non-product types (and nested lists or malformed labels)
+   yields no binding site. */
+let test_goto_def_dot_non_product =
+  Alcotest.test_case(
+    "Go to definition: dot projection on non-product types and malformed labels has no site",
+    `Quick,
+    () => {
+      let programs = [
+        {|[[(a = 1)]].a|},
+        {|(fun x -> x).a|},
+        {|type S = A in A.a|},
+        {|typfun A -> fun x : A -> x.a|},
+        {|(typfun A -> 1).a|},
+        {|let x : `a` = `a` in x.a|},
+        {|typfun A -> fun x : A.b -> x.a|},
+        {|typfun A -> fun x : A .. (b = Int) -> x.a|},
+        {|fun x : proof_of(true) -> x.a|},
+        {|let x : rec T -> T = ? in x.a|},
+      ];
+      List.iter(
+        programs,
+        ~f=program => {
+          let m = program |> parse_exp |> statics;
+          Alcotest.check(
+            testable_site,
+            program,
+            [None],
+            binding_sites(m, projected_labels("a")),
+          );
+        },
+      );
+      /* A MultiHole label under Dot has no label_site */
+      let mh =
+        IdTagged.FreshGrammar.(
+          Label.multi_hole([Exp(Exp.int(1)), Exp(Exp.int(2))])
+        );
+      let dot_mh =
+        IdTagged.FreshGrammar.(
+          Exp.dot(
+            Exp.tuple_entries([TupleEntry.labeled("a", Exp.int(1))]),
+            mh,
+          )
+        );
+      let m = statics(dot_mh);
+      let mh_site =
+        Option.bind(
+          Statics.Map.lookup(Label.rep_id(mh), m),
+          ~f=Info.get_binding_site,
+        );
+      Alcotest.check(
+        Alcotest.(option(testable(Id.pp, Id.equal))),
+        "multihole label in Dot",
+        None,
+        mh_site,
+      );
+    },
   );
 
 let tests = (
@@ -1323,6 +1388,7 @@ let tests = (
     test_goto_def_type_member_through_alias,
     test_goto_def_nested_module_member,
     test_goto_def_type_member,
+    test_goto_def_shadowed_type_member,
     test_goto_def_nested_type_path,
     test_goto_def_destructured_member,
     test_goto_def_annotated_tuple_label,
@@ -1330,5 +1396,6 @@ let tests = (
     test_goto_def_list_column_label,
     test_goto_def_unannotated_tuple_label,
     test_goto_def_sealed_member,
+    test_goto_def_dot_non_product,
   ],
 );
