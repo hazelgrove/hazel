@@ -82,7 +82,12 @@ let segment = (src: string): Segment.t =>
 
 /* Draws src under the projector. Returns the projector's box, and the
    syntax each SetSyntax it sends carries, latest first. */
-let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
+let view_args =
+    (~utility=ProjectorInfo.utility, src: string)
+    : (
+        ProjectorBase.View.args(HTMLProj.M.model, HTMLProj.M.action),
+        ref(list(Segment.t)),
+      ) => {
   let sent = ref([]);
   let model =
     switch (HTMLProj.M.init(Exp(parse(src)))) {
@@ -111,7 +116,7 @@ let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
       dynamics: None,
       statics_at: _ => None,
       elaborated: None,
-      utility: ProjectorInfo.utility,
+      utility,
     },
     local: _ => Virtual_dom.Vdom.Effect.Ignore,
     parent,
@@ -135,6 +140,11 @@ let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
     },
     core_settings: CoreSettings.on,
   };
+  (args, sent);
+};
+
+let boxed = (src: string): (H.t, ref(list(Segment.t))) => {
+  let (args, sent) = view_args(src);
   (H.unsafe_convert_exn(HTMLProj.M.view(args).inline), sent);
 };
 
@@ -322,6 +332,46 @@ let key_tests =
     )
   );
 
+/* Terms of every sort but expression. */
+let non_expressions: list((string, Any.t)) =
+  IdTagged.FreshGrammar.[
+    ("a pattern", Pat(Pat.var("x"))),
+    ("a type", Typ(Typ.int())),
+    ("a type pattern", TPat(TPat.var("a"))),
+    ("rules", Rul(Rul.rul_invalid("x"))),
+    ("a module item", Mod(Mod.empty_hole())),
+    ("a signature item", Sig(Sig.empty_hole())),
+    ("a module pattern", MPat(MPat.var("M"))),
+    ("a derivation", Drv(DrvGrammar.placeholder())),
+    ("an unsorted term", Any()),
+  ];
+
+/* The projector is for expressions: it takes no other sort of term, and
+   over syntax that is not an expression it draws nothing. */
+let sort_tests =
+  List.map(non_expressions, ~f=((what, any)) =>
+    test_case("it does not take " ++ what, `Quick, () =>
+      check(bool, "taken", false, Option.is_some(HTMLProj.M.init(any)))
+    )
+  )
+  @ List.map(
+      [("no term", None), ...List.map(non_expressions, ~f=((what, any)) => (what, Some(any)))],
+      ~f=((what, term)) =>
+      test_case("over " ++ what ++ " it draws nothing", `Quick, () => {
+        let (args, _) =
+          view_args(
+            ~utility={...ProjectorInfo.utility, seg_to_term: _ => term},
+            {|Text("hi")|},
+          );
+        check(
+          bool,
+          "nothing drawn",
+          true,
+          phys_equal(HTMLProj.M.view(args).inline, Virtual_dom.Vdom.Node.none),
+        );
+      })
+    );
+
 /* The editor's handling of an html projector as syntax. */
 let syntax_tests = {
   let src = {|^^html(Text("hi"))|};
@@ -373,5 +423,6 @@ let tests = (
   @ draw_tests
   @ commit_tests
   @ key_tests
-  @ syntax_tests,
+  @ syntax_tests
+  @ sort_tests,
 );
