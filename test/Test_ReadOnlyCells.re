@@ -808,6 +808,40 @@ module Probes = {
     );
   };
 
+  /* A table probe in a read-only cell draws no column-menu triggers or
+     Add Column header, while keeping its table content. */
+  let draws_no_table_controls = () => {
+    let table = eval_cell("^^probe_table([(a=1, b=2), (a=3, b=4)])");
+    ProjectorView.ViewCache.clear();
+    let ed = view(~mode=Editable, ~did=ignore, table);
+    ProjectorView.ViewCache.clear();
+    let ro = view(~mode=ReadOnly, ~did=ignore, table);
+    List.iter(
+      ~f=
+        selector => {
+          check(
+            bool,
+            "table: " ++ selector ++ " in editable",
+            true,
+            List.length(H.select(ed, ~selector)) > 0,
+          );
+          check(
+            int,
+            "table: " ++ selector ++ " in read-only",
+            0,
+            List.length(H.select(ro, ~selector)),
+          );
+        },
+      [".menu-trigger", ".add-column-header"],
+    );
+    check(
+      int,
+      "read-only table still renders column labels",
+      2,
+      List.length(H.select(ro, ~selector=".column-label")),
+    );
+  };
+
   let copies = () => {
     let copied = ref([]);
     let navigator = Js_of_ocaml.Js.Unsafe.(get(global, "navigator"));
@@ -965,6 +999,11 @@ module Probes = {
       "a read-only cell's open drawer draws no fold controls",
       `Quick,
       draws_no_fold_controls,
+    ),
+    test_case(
+      "a read-only cell's table probe draws no column controls",
+      `Quick,
+      draws_no_table_controls,
     ),
     test_case("a read-only cell's sample can be copied", `Quick, copies),
     test_case(

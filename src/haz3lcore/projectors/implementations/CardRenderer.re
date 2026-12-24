@@ -106,6 +106,7 @@ let projector_attrs = (mode: mode, sort: Sort.t) =>
 module Singleton = {
   let view =
       (
+        ~read_only: bool,
         info: info,
         mode: mode,
         parent: external_action => Ui_effect.t(unit),
@@ -118,10 +119,17 @@ module Singleton = {
       ~attrs=[projector_attrs(mode, sort)],
       [
         Node.div(
-          ~attrs=[
-            Attr.classes(["card-wrapper", mode_class(mode)]),
-            Attr.on_mousedown_js_of_ocaml(mode_click(mode, true, local)),
-          ],
+          ~attrs=
+            [Attr.classes(["card-wrapper", mode_class(mode)])]
+            @ (
+              read_only
+                ? []
+                : [
+                  Attr.on_mousedown_js_of_ocaml(
+                    mode_click(mode, true, local),
+                  ),
+                ]
+            ),
           [
             switch (mode) {
             | Show
@@ -159,7 +167,13 @@ module Hand = {
     );
 
   let view =
-      (mode: mode, local: a => Ui_effect.t(unit), sort: Sort.t, hand: hand)
+      (
+        ~read_only: bool,
+        mode: mode,
+        local: a => Ui_effect.t(unit),
+        sort: Sort.t,
+        hand: hand,
+      )
       : Node.t => {
     let n = List.length(hand);
     let width =
@@ -168,10 +182,15 @@ module Hand = {
         : Float.to_int(Float.round_up(Float.of_int(n - 1) *. 8.5))
           + CardView.Card.width;
     Node.div(
-      ~attrs=[
-        projector_attrs(mode, sort),
-        Attr.on_mousedown_js_of_ocaml(mode_click(mode, false, local)),
-      ],
+      ~attrs=
+        [projector_attrs(mode, sort)]
+        @ (
+          read_only
+            ? []
+            : [
+              Attr.on_mousedown_js_of_ocaml(mode_click(mode, false, local)),
+            ]
+        ),
       [
         Node.div(
           ~attrs=[
@@ -200,6 +219,7 @@ let render =
       /* A hand of cards is a few rows tall */
       ~max_rows as _: option(int),
       ~editor_active as _: bool,
+      ~read_only: bool,
       ~info: info,
       ~exp as _: Exp.t,
       ~value: value,
@@ -213,8 +233,16 @@ let render =
     : Node.t =>
   switch (value) {
   | Card(card) =>
-    Singleton.view(info, model.mode, parent, local, Sort.Exp, card)
-  | Hand(hand) => Hand.view(model.mode, local, Sort.Exp, hand)
+    Singleton.view(
+      ~read_only,
+      info,
+      model.mode,
+      parent,
+      local,
+      Sort.Exp,
+      card,
+    )
+  | Hand(hand) => Hand.view(~read_only, model.mode, local, Sort.Exp, hand)
   };
 
 let badge =

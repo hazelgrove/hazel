@@ -1003,6 +1003,7 @@ let value_view =
           ~scope=string_of_int(sample.id),
           ~max_rows=None,
           ~editor_active=ctx.editor_active,
+          ~read_only=ctx.read_only,
           ~info=ctx.p_info,
           ~exp=sample.value,
           ~view_seg=(_, sg) => view_seg(~text_only=false, sg),
@@ -2297,6 +2298,7 @@ let many_samples = (~settings, info: info): option(list(Sample.t)) =>
 let rich_content =
     (
       ~editor_active,
+      ~read_only,
       ~exp=?,
       ~scope="",
       ~max_rows: option(int)=?,
@@ -2318,6 +2320,7 @@ let rich_content =
         ~scope,
         ~max_rows,
         ~editor_active=editor_active && !preview,
+        ~read_only,
         ~info,
         ~exp,
         ~view_seg,
@@ -2833,6 +2836,7 @@ module M: Projector = {
     let rich_of = (~exp=?, ~scope=?, ~max_rows=?, ~preview=?, ()) =>
       rich_content(
         ~editor_active,
+        ~read_only,
         ~exp?,
         ~scope?,
         ~max_rows?,
