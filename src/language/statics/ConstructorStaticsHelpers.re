@@ -426,15 +426,23 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let exp_typ_of_syn =
+    (
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+      ~syn: Typ.t,
+    )
+    : Typ.t =>
+  Option.is_none(ty)
+    ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
+
 let exp_typ =
     (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
     : (Typ.t, list(Mark.t)) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  (
-    Option.is_none(ty)
-      ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
-    marks,
-  );
+  (exp_typ_of_syn(ctx, name, ana, ty, ~syn), marks);
 };
 
 let pat_typ =

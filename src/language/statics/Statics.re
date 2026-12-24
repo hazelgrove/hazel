@@ -1747,8 +1747,14 @@ and uexp_to_info_map =
         /* The type the annotation gives it, at the type arguments. add refines it
            by ana, which keeps names written there, `List(Int)`, for messages and
            for the surrounding `Ap` to pass on to nested constructors. */
-        let (syn_ty, _) =
-          ConstructorStaticsHelpers.exp_typ(ctx, ctr, ana, ty);
+        let syn_ty =
+          ConstructorStaticsHelpers.exp_typ_of_syn(
+            ctx,
+            ctr,
+            ana,
+            ty,
+            ~syn=syn_res,
+          );
         let elab_term =
           is_ap_head ? elab_term : ascribe_constructor(elab_term);
         add(
