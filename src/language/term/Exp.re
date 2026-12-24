@@ -453,6 +453,60 @@ let is_module = (e: t): bool =>
   | ModuleExp(_) => false
   };
 
+/* The body of a `let` or `type` definition: the part a definition
+ * scopes over. Selection treats it as distinct from the definition's
+ * header. */
+let let_or_alias_body = (e: t): option(t) =>
+  switch (e.term) {
+  | Let(_, _, body)
+  | TyAlias(_, _, body) => Some(body)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Label(_)
+  | ExplicitNonlabel
+  | ListLit(_)
+  | Tuple(_)
+  | TupleExtension(_)
+  | TupLabel(_)
+  | Dot(_)
+  | Asc(_)
+  | Parens(_)
+  | Projector(_)
+  | Fun(_)
+  | TypFun(_)
+  | Closure(_)
+  | BuiltinFun(_)
+  | Var(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | Match(_)
+  | LivelitName(_)
+  | Constructor(_)
+  | Module(_)
+  | ModuleExp(_) => None
+  };
+
 let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
   || (

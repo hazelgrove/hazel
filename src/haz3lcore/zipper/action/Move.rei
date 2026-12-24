@@ -4,7 +4,6 @@ let local:
   (Action.chunkiness, Util.Direction.t, Zipper.t) => option(Zipper.t);
 let jump_to_side_of_id_by_walking:
   (Util.Direction.t, Zipper.t, Util.Id.t) => option(Zipper.t);
-exception Not_through_tiles;
 let direct_jumps: ref(int);
 let jump_to_side_of_id:
   (Util.Direction.t, Zipper.t, Util.Id.t) => option(Zipper.t);
@@ -18,6 +17,8 @@ let inner_locator_of_piece: option(Piece.t) => option(inner_locator);
 let canonicalize_inner_unselect:
   (~locator: option(inner_locator), ~target_caret: CaretBase.t, Zipper.t) =>
   Zipper.t;
+let jump_to_shard_by_walking: (Zipper.t, Util.Id.t, int) => option(Zipper.t);
+let jump_to_shard: (Zipper.t, Util.Id.t, int) => option(Zipper.t);
 let jump_to_id_indicated: (Zipper.t, Util.Id.t) => option(Zipper.t);
 let to_next_grout: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let skip_refractor_dead_rows:

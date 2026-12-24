@@ -3,6 +3,8 @@ let local_by_char: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let local_smart: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let tile: (Util.Id.t, Zipper.t) => option(Zipper.t);
 let current_tile: Zipper.t => option(Zipper.t);
+let shard_range_by_walking: (Piece.t, Piece.t, Zipper.t) => option(Zipper.t);
+let direct_ranges: ref(int);
 let shard_range: (Piece.t, Piece.t, Zipper.t) => option(Zipper.t);
 let current_term:
   (TermData.t, ~defs_exclude_bodies: bool, ~case_rules: bool, Zipper.t) =>

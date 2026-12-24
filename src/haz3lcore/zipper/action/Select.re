@@ -61,7 +61,8 @@ let decompose_multi_shard_neighbor = (d: Direction.t, z: Zipper.t): Zipper.t => 
           siblings: (l, pieces @ rest),
         },
       };
-    | _ => z
+    | [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._]
+    | [] => z
     }
   | Left =>
     switch (ListUtil.split_last_opt(l)) {
@@ -74,7 +75,8 @@ let decompose_multi_shard_neighbor = (d: Direction.t, z: Zipper.t): Zipper.t => 
           siblings: (init @ pieces, r),
         },
       };
-    | _ => z
+    | Some((_, Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+    | None => z
     }
   };
 };
@@ -212,7 +214,8 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
           | Right => n == an - 1 || n == an
           }
         }
-      | _ => false
+      | []
+      | [_, _, ..._] => false
       };
     };
 
@@ -285,7 +288,8 @@ and shrink_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
         let crossover_at_edge =
           switch (z.selection.content, z.selection.anchor_caret) {
           | ([_single], CaretBase.Inner(an)) => an == entry_idx
-          | _ => false
+          | ([_], CaretBase.Outer)
+          | ([] | [_, _, ..._], _) => false
           };
         if (crossover_at_edge) {
           let locator =
@@ -347,7 +351,8 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
   let z =
     switch (z.selection.content, z.caret) {
     | ([_, _, ..._], Inner(_)) => Zipper.Caret.set(Outer, z)
-    | _ => z
+    | ([_, _, ..._], Outer)
+    | ([] | [_], _) => z
     };
   let is_growing = Selection.is_empty(z.selection) || d == z.selection.focus;
   switch (z.selection.content, z.caret, is_growing) {
@@ -426,9 +431,11 @@ let current_term_id = (z: t): option(Id.t) => {
         when rel == Parent =>
       switch (z.relatives.ancestors) {
       | [_, (gp, _), ..._] => Some(gp.id)
-      | _ => None
+      | []
+      | [_] => None
       }
-    | _ => Some(Piece.id(p))
+    | (_, Some(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) | None) =>
+      Some(Piece.id(p))
     }
   };
 };
@@ -483,7 +490,8 @@ let containing_rule = (z: t): option(t) => {
     fun
     | (_, None) => true
     | (_, Some(Piece.Tile({ form: Form.Compound(Rule), _ }))) => true
-    | _ => false;
+    | (_, Some(Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_))) =>
+      false;
   let grow_right_until_case_or_rule = z =>
     Zipper.do_until_piece(grow_left_by_piece, rule_or_end_of_seg_to_right, z);
   /* shrink while the selection still ENDS in secondaries: the grow
@@ -495,7 +503,8 @@ let containing_rule = (z: t): option(t) => {
       | Some(z) => shrink_past_secondary(z)
       | None => Some(z)
       }
-    | _ => Some(z)
+    | Some(Piece.Tile(_) | Grout(_) | Projector(_))
+    | None => Some(z)
     };
   let* z = current_tile(z);
   let* z = grow_right_until_case_or_rule(z);
@@ -514,30 +523,97 @@ let piece_matches_shard = (piece: Piece.t, shard: Piece.t): bool =>
       && (
         switch (t2.shards) {
         | [s] => List.mem(t1.shards, s, ~equal=Poly.equal)
-        | _ => false
+        | []
+        | [_, _, ..._] => false
         }
       )
-    | _ => false
+    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
+    | (Grout(_) | Secondary(_) | Projector(_), _) => false
     }
   );
 
 /* Select the (inclusive) range between two shards */
-let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
+let shard_range_by_walking = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   let pl = neighbors =>
     switch (neighbors) {
     | (_, Some(piece)) => piece_matches_shard(piece, l)
-    | _ => false
+    | (_, None) => false
     };
   let pr = neighbors =>
     switch (neighbors) {
     | (Some(piece), _) => piece_matches_shard(piece, r)
-    | _ => false
+    | (None, _) => false
     };
   let* z =
     pl(Zipper.generalized_neighbors(z))
       ? Some(z) : Zipper.do_until(Move.local(ByToken, Left), pl, z);
   Zipper.do_until(local(Right), pr, z);
 };
+
+/* For tests: ranges selected without walking. */
+let direct_ranges = ref(0);
+
+/* A term's extremes are siblings in one segment, so its range is the
+   sibling run from l's piece through r's, taken in one rebuild. Other
+   shapes walk; unlike the walk, this also finds l right of the caret. */
+let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
+  let rec take = (acc, pieces: Segment.t) =>
+    switch (pieces) {
+    | [] => None
+    | [p, ...rest] =>
+      piece_matches_shard(p, r)
+        ? Some((List.rev([p, ...acc]), rest)) : take([p, ...acc], rest)
+    };
+  let z' = Zipper.unselect(z);
+  switch (
+    Zipper.unzip_to_id(~side=Left, Piece.id(l), Zipper.zip(z'))
+    |> Option.map(~f=(placed: t) => placed.relatives)
+  ) {
+  | Some({ siblings: (ls, [p, ..._] as rs), _ } as relatives)
+      when piece_matches_shard(p, l) =>
+    switch (take([], rs)) {
+    | Some((range, rest)) =>
+      incr(direct_ranges);
+      Some(
+        Zipper.replace_selection(
+          Right,
+          range,
+          {
+            ...z',
+            relatives: {
+              ...relatives,
+              siblings: (ls, rest),
+            },
+            caret: Outer,
+          },
+        ),
+      );
+    | None => shard_range_by_walking(l, r, z)
+    }
+  | Some(_)
+  | None => shard_range_by_walking(l, r, z)
+  };
+};
+
+/* Select a term by its id using term_data extremes, without
+ * needing to navigate to the term first. current_term ends here; `term`
+ * also falls back to it for terms whose id doesn't correspond to any
+ * tile (e.g., Ap from juxtaposition, where MakeTerm assigns a fresh id). */
+let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
+  switch (TermData.extreme_ids(id, term_data)) {
+  | Some((lid, rid)) when Id.equal(lid, rid) =>
+    /* Term bounded by a single tile (parens, brackets, a literal,
+     * etc.): select that tile by id. With current term_data,
+     * shard_range gives the same run (see Test_Move's single-tile
+     * test), but term_data can lag the zipper: right after typing into
+     * a hole, the extreme is still the hole's Grout, under the new
+     * tile's id (Test_Undo's SetModel case). */
+    tile(lid, z)
+  | Some(_)
+  | None =>
+    let* (l, r) = TermData.extremes_shards(id, term_data);
+    shard_range(l, r, z);
+  };
 
 /* Select the currently indicated term. Optionally, we can consider
  * definitions to not include their bodies, and we can consider case
@@ -556,31 +632,17 @@ let current_term =
     current_tile(z)
   | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
     containing_rule(z)
-  | _ =>
+  /* Every other tile (and the defs/rules above when their flag is off)
+   * selects its term. Other piece kinds are listed so a new one gets a
+   * deliberate choice here. */
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) =>
     let* id = current_term_id(z);
-    switch (TermData.extreme_ids(id, term_data)) {
-    | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, etc.);
-       * shard_range can't handle same-tile extremes after reassembly */
-      tile(lid, z)
-    | _ =>
-      let* (l, r) = TermData.extremes_shards(id, term_data);
-      shard_range(l, r, z);
-    };
+    term_by_extremes(id, term_data, z);
   };
 };
-
-/* Select a term by its id using term_data extremes, without
- * needing to navigate to the term first. Used as fallback for
- * terms whose id doesn't correspond to any tile (e.g., Ap from
- * juxtaposition, where MakeTerm assigns a fresh id). */
-let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
-  switch (TermData.extreme_ids(id, term_data)) {
-  | Some((lid, rid)) when Id.equal(lid, rid) => tile(lid, z)
-  | _ =>
-    let* (l, r) = TermData.extremes_shards(id, term_data);
-    shard_range(l, r, z);
-  };
 
 /* Select a term by id. Navigates to the term and uses current_term
  * (which applies special cases for defs, case rules, comma→parens).
@@ -604,7 +666,9 @@ let containing_secondary_run = (z: t): option(t) => {
   let not_comment_or_space = (p: Piece.t) =>
     switch (p) {
     | Secondary(s) => Secondary.is_linebreak(s)
-    | _ => true
+    | Tile(_)
+    | Grout(_)
+    | Projector(_) => true
     };
   let not_comment_or_space_to_right =
     fun
@@ -644,7 +708,7 @@ let indicated_token = (z: t) =>
     let* z = Move.local(ByToken, Left, z);
     local(Right, z);
   | Some(_) => local(Right, z)
-  | _ => None
+  | None => None
   };
 
 /* See `parent_of_indicated` */
@@ -653,12 +717,9 @@ let def_body_indicated =
   let* id = Indicated.index(z);
   let* parent_id = Language.Statics.Map.ancestors_of(id, info_map) |> List.hd;
   let* ci_parent = Language.Statics.Map.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
-  };
+  let* body = Language.Exp.let_or_alias_body(ci_parent.user_term);
+  let body_id = Language.IdTagged.rep_id(body);
+  id == body_id ? Some(body_id) : None;
 };
 
 /* Rules aren't treated as terms in the syntax model, but we
@@ -667,13 +728,16 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
   let is_case_or_rule = (p: Piece.t) =>
     switch (p) {
     | Tile({ form: Form.Compound(Case | Rule), _ }) => true
-    | _ => false
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
     };
   let move_left_until_case_or_rule =
     Zipper.do_until(Move.local(ByToken, Left), neighbors =>
       switch (neighbors) {
       | (Some(piece), _) => is_case_or_rule(piece)
-      | _ => false
+      | (None, _) => false
       }
     );
   let is_inside_rule = (z: t) => {
@@ -681,7 +745,10 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
     let* { piece: p, _ } = Indicated.for_decoration(z);
     switch (p) {
     | Tile({ form: Form.Compound(Rule), id, _ }) => Some(id)
-    | _ => None
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
     };
   };
   let parent_cls = (z: t, info_map) => {
@@ -693,7 +760,8 @@ let parent_is_rule = (z: t, info_map): option(Id.t) => {
   };
   switch (is_inside_rule(z)) {
   | Some(id) when parent_cls(z, info_map) == Some(Exp(Match)) => Some(id)
-  | _ => None
+  | Some(_)
+  | None => None
   };
 };
 
@@ -708,7 +776,10 @@ let parent_term_id = (z: t, info_map) => {
 let is_rule_tile =
   fun
   | Piece.Tile({ form: Form.Compound(Rule), _ }) => true
-  | _ => false;
+  | Piece.Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false;
 
 /* Check if id has a module item cls (ModLet, ModType, etc.).
  * Module items are elaborated as nested Lets, so they need
@@ -746,14 +817,20 @@ let is_def_body = (from_id, parent_id, info_map) =>
       }),
     ) =>
     false
+  | Some(Language.Statics.Info.InfoExp({ user_term, _ })) =>
+    switch (Language.Exp.let_or_alias_body(user_term)) {
+    | Some(body) => Language.IdTagged.rep_id(body) == from_id
+    | None => false
+    }
   | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
+      Language.Statics.Info.(
+        InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_)
+      ),
+    )
+  | None => false
   };
 
 /* Select a term as a parent. In general we use
@@ -884,7 +961,8 @@ let smart = (term_data, info_map, n, z: t): option(t) => {
       let id = Piece.id(p);
       let z = Zipper.unselect(z);
       term(~defs_exclude_bodies=true, ~case_rules=true, term_data, id, z);
-    | _ => None
+    | []
+    | [_, _, ..._] => None
     }
   | _ => None
   };
@@ -947,7 +1025,20 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+/* The whole buffer, selected in one rebuild rather than grown a token at
+   a time */
+let all = (z: t): t => {
+  let seg = Zipper.unselect_and_zip(z);
+  {
+    selection: Selection.mk(~focus=Direction.Right, seg),
+    relatives: {
+      siblings: ([], []),
+      ancestors: [],
+    },
+    caret: Outer,
+    refractors: z.refractors,
+  };
+};
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

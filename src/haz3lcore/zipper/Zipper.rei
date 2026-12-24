@@ -4,7 +4,12 @@ include (module type of {
 let init: unit => t;
 let zip: t => Segment.t;
 let unzip: (~direction: Util.Direction.t=?, Segment.t) => t;
+let unzip_to_piece:
+  (~side: Util.Direction.t=?, Piece.t => bool, Segment.t) => option(t);
+let unzip_to_id:
+  (~side: Util.Direction.t=?, Util.Id.t, Segment.t) => option(t);
 let caret_to_start: t => t;
+let caret_to_end: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
