@@ -843,6 +843,29 @@ let walks = [
       );
     },
   ),
+  /* A DAG type whose leaves hold expressions (proof_of) is walked once per
+     object by FloatLitBits, while still distinguishing 0.0 from -0.0. */
+  test_case(
+    "FloatLitBits walks a DAG type with proof_of once per object",
+    `Quick,
+    () => {
+      let bits_of = z =>
+        FloatLitBits.of_key(
+          ~ana=doubled(30, t(ProofOf(Exp.fresh(Atom(Float(z)))))),
+          ~ctx=Ctx.empty,
+          Exp.fresh(EmptyHole),
+        );
+      let b0 = bits_of(0.0);
+      let b1 = bits_of(-0.0);
+      check(int, "one float literal", 1, List.length(b0.bits));
+      check(
+        bool,
+        "0.0 vs -0.0 in proof_of DAG",
+        false,
+        List.equal(Int64.equal, b0.bits, b1.bits),
+      );
+    },
+  ),
 ];
 
 /* What is copied can go into a program, where a `…` for a type is a type variable

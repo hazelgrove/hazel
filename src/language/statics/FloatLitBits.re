@@ -28,6 +28,7 @@ type acc = {
   envs: list(int),
   walked: int,
   seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
+  seen_typs: lazy_t(ObjectTable.t(TermBase.typ_t, int)),
 };
 
 type t = {
@@ -168,9 +169,28 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Asc(p, t) => typ(pat(acc, p), t)
   }
 /* Only an expression in a type holds a float. Most types have none, and can be
-   huge, with one object in many places. */
+   huge, with one object in many places; those that do can still share objects
+   as a DAG, so each walked type object is recorded once like an env node. */
 and typ = (acc, t: TermBase.typ_t) =>
-  TermBase.holds_other_terms(t) ? typ_with_terms(acc, t) : acc
+  if (!TermBase.holds_other_terms(t)) {
+    acc;
+  } else {
+    let seen_typs = Lazy.force(acc.seen_typs);
+    switch (ObjectTable.find(seen_typs, t)) {
+    | Some(k) => {
+        ...acc,
+        envs: [k, ...acc.envs],
+      }
+    | None =>
+      ObjectTable.set(seen_typs, t, acc.walked);
+      let acc = {
+        ...acc,
+        envs: [(-1), ...acc.envs],
+        walked: acc.walked + 1,
+      };
+      typ_with_terms(acc, t);
+    };
+  }
 and typ_with_terms = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
@@ -299,8 +319,10 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     envs: [],
     walked: 0,
     seen: Id.Map.empty,
+    seen_typs: lazy(ObjectTable.create()),
   };
-  let { bits, envs, walked: _, seen: _ } = exp(ctx(typ(init, ana), c), e);
+  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
+    exp(ctx(typ(init, ana), c), e);
   {
     bits,
     envs,
