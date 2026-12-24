@@ -1145,7 +1145,11 @@ and uexp_to_info_map_core =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -1513,25 +1517,44 @@ and uexp_to_info_map_core =
       );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
-      /* Re-kind numeric negation by the analyzed class, else by the
-         operand's own class (peeked with a discarded pass) — mirrors
-         replace_literal, so `-1.5` and `let x: Float = -5` type as float
-         negation instead of locking the operand to Int. */
-      let op =
-        switch (Typ.is_ana_atom(ana)) {
-        | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
-        | None =>
-          let (peek, _, _) = go(~ana=syn, e, m);
-          Operators.replace_un_op_cls(
-            op,
-            None,
-            Typ.is_ana_atom(peek.elab_syn_ty),
-          );
+      /* A numeric negation takes its kind from ana, else from its operand, so
+         `-1.5` is float negation. Only under an ambient mode: use_mode None
+         means the term is already elaborated, and its kind decided. An operand
+         that decides is checked for it, and that check is kept, not repeated:
+         repeating it would double the work at every level of nesting. The
+         operand `!e` is a Bool whatever `e` is, so it need not be checked. */
+      let (op, operand) =
+        switch (ctx.use_mode, op) {
+        | (None, _)
+        | (_, Bool(_)) => (op, None)
+        | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
+          switch (Typ.is_ana_atom(ctx, ana), Exp.strip_wrappers(e).term) {
+          | (Some(Int | Nat | Float | SInt) as ana_cls, _) => (
+              Operators.replace_un_op_cls(op, ana_cls, None),
+              None,
+            )
+          | (Some(Bool | String) | None, UnOp(Bool(_), _)) => (op, None)
+          /* checking any other operand tells its class */
+          | (Some(Bool | String) | None, _) =>
+            let (e_info, _, _) as operand = go(~ana=syn, e, m);
+            (
+              Operators.replace_un_op_cls(
+                op,
+                None,
+                Typ.is_ana_atom(ctx, e_info.elab_syn_ty),
+              ),
+              Some(operand),
+            );
+          }
         };
       let op_semantics = Operators.semantics_of_un_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
-        let (e, e_elab, m) = go(~ana=syn, e, m);
+        let (e, e_elab, m) =
+          switch (operand) {
+          | Some(operand) => operand
+          | None => go(~ana=syn, e, m)
+          };
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1543,7 +1566,17 @@ and uexp_to_info_map_core =
       | Defined(ty_in, ty_out, _) =>
         let ty_in = Atom(Atom.cls_of_kind(ty_in)) |> Typ.temp;
         let ty_out = Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp;
-        let (e, e_elab, m) = go(~ana=ty_in, e, m);
+        /* An operand of another type is checked against the one it should
+           have, which puts the error or the expectation where it belongs,
+           deep in a `case` say. So operands of unknown type are still checked
+           twice at every level they are nested. */
+        let (e, e_elab, m) =
+          switch (operand) {
+          | Some((e_info, _, _) as operand)
+              when Typ.equal_up_to_aliases(ctx, e_info.elab_syn_ty, ty_in) => operand
+          | Some(_)
+          | None => go(~ana=ty_in, e, m)
+          };
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=ty_out,
@@ -1887,18 +1920,33 @@ and uexp_to_info_map_core =
         m,
       )
     | BuiltinFun(string) =>
-      let (syn_b, marks_b) =
-        switch (Ctx.lookup_var(Builtins.ctx_init(None), string)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(string)])
-        | Some(var) => (var.typ, [])
-        };
-      add(
-        ~elab_term=BuiltinFun(string) |> rewrap,
-        ~elab_syn_ty=syn_b,
-        ~marks=marks_b,
-        ~co_ctx=CoCtx.empty,
-        m,
-      );
+      /* Only the names in Builtins.forms_init have an OCaml implementation
+         that Transition can apply. Builtins.ctx_init also types the builtins
+         written in Hazel and the constants, which are no BuiltinFun. */
+      let fn_entry =
+        VarMap.contains(Builtins.forms_init, string)
+          ? Ctx.lookup_var(Builtins.ctx_init(None), string) : None;
+      switch (fn_entry) {
+      | Some(var) =>
+        add(
+          ~elab_term=BuiltinFun(string) |> rewrap,
+          ~elab_syn_ty=var.typ,
+          ~marks=[],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      | None =>
+        /* Transition raises InvalidBuiltin on any other name. Invalid is
+           Indet there and synthesizes the same Unknown(Internal). Not Var,
+           which would resolve against an enclosing binding of that name. */
+        add(
+          ~elab_term=Invalid(string) |> rewrap,
+          ~elab_syn_ty=SynTy.unknown_internal(),
+          ~marks=[Mark.Free(string)],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      };
 
     | Dot(e1, l) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
@@ -2585,7 +2633,7 @@ and uexp_to_info_map_core =
                 args_infos,
                 ty_ins,
                 ~f=(elab, arg: Info.exp, ty_in) =>
-                Exp.is_deferral(arg.user_term)
+                Option.is_some(Exp.deferral_number(arg.user_term))
                   ? elab : ascribe_argument(ctx, elab, arg.elab_syn_ty, ty_in)
               );
             let arg_co_ctx =
@@ -2742,15 +2790,16 @@ and uexp_to_info_map_core =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
       let elab_syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
-      /* Irrefutable patterns exhaust any type: skip the coverage check
-         and, more importantly, the deep normalize it requires. */
+      /* Once, for the coverage check and the elaboration: it can be large. */
+      let param_ty = embedded_typ(ctx, p.ty);
+      /* Irrefutable patterns exhaust any type: skip the coverage check. */
       let p_constraint = Info.pat_constraint(p);
       let marks_fun =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], param_ty);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2762,7 +2811,7 @@ and uexp_to_info_map_core =
         Fun(
           cast_param(ctx, p_elab, p.ty),
           e_elab,
-          Some(embedded_typ(ctx, p.ty)),
+          Some(param_ty),
           n,
         )
         |> rewrap;
@@ -4278,7 +4327,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          Typ.is_ana_atom(ctx, ana),
+          ctx.use_mode,
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
@@ -4778,18 +4831,15 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
+      /* The elaboration carries the type synthesized here, so checking it
+         again synthesizes the same; a free constructor has none, as in an
+         expression. */
       let elab_ty =
-        switch (
-          ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
-          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana),
-        ) {
-        | (Some(ana_ty), _) =>
-          Some(embedded_typ(ctx, ana_ty) |> Typ.all_ids_temp)
-        | (_, Some(_)) =>
-          Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
-        /* With neither an expected type nor a constructor in scope, there is no
-           type to record. */
-        | (None, None) => None
+        switch (cms_ctr) {
+        | [FreeConstructor(_)] => None
+        /* any other mark is on a constructor that was found, so it has a
+           type */
+        | _ => Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
         };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
