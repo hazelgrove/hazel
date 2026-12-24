@@ -232,19 +232,58 @@ let copy_text = (str: string): unit =>
     [|Js.Unsafe.inject(Js.string(str))|],
   );
 
-let show_copy_toast = (~id="copy-toast", ()): unit => {
+let copy_toast_timers: Hashtbl.t(string, list(Dom_html.timeout_id)) =
+  Hashtbl.create((module String));
+
+let show_copy_toast = (~id="copy-toast", ~message: option(string)=?, ()): unit => {
   Js.Opt.iter(
     Dom_html.document##getElementById(Js.string(id)),
     toast => {
-      toast##.classList##add(Js.string("show"));
-      ignore(
-        Dom_html.window##setTimeout(
-          Js.wrap_callback(() => {
-            toast##.classList##remove(Js.string("show"))
-          }),
-          Js.float(2000.0),
-        ),
+      List.iter(
+        Hashtbl.find(copy_toast_timers, id) |> Option.value(~default=[]),
+        ~f=t => Dom_html.window##clearTimeout(t),
       );
+      let set_text = (s: string) =>
+        toast##.textContent := Js.some(Js.string(s));
+      let timers = ref([]);
+      let schedule = (ms, f) =>
+        timers :=
+          [
+            Dom_html.window##setTimeout(Js.wrap_callback(f), Js.float(ms)),
+            ...timers^,
+          ];
+      switch (message) {
+      | Some(msg) =>
+        let current =
+          Js.Opt.case(toast##.textContent, () => "", Js.to_string);
+        if (String.equal(current, msg)) {
+          /* Repeated copy while the same status text is still showing:
+             clear first and re-insert on the next tick so live regions
+             produce a fresh announcement. */
+          set_text("");
+          schedule(0.0, () => set_text(msg));
+        } else {
+          set_text(msg);
+        };
+      | None => ()
+      };
+      toast##.classList##add(Js.string("show"));
+      schedule(2000.0, () => {
+        toast##.classList##remove(Js.string("show"));
+        switch (message) {
+        | Some(_) =>
+          /* Clear after the 0.3s opacity fade so the next copy transitions
+             from empty text again without shrinking the toast mid-fade. */
+          let clear_id =
+            Dom_html.window##setTimeout(
+              Js.wrap_callback(() => set_text("")),
+              Js.float(300.0),
+            );
+          Hashtbl.set(copy_toast_timers, ~key=id, ~data=[clear_id]);
+        | None => Hashtbl.remove(copy_toast_timers, id)
+        };
+      });
+      Hashtbl.set(copy_toast_timers, ~key=id, ~data=timers^);
     },
   );
 };

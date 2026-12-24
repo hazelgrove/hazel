@@ -209,4 +209,222 @@ let reading = [
   ),
 ];
 
-let tests = ("ShareLink", opening @ reading);
+module H = Virtual_dom_test_helpers.Node_helpers;
+module Js = Js_of_ocaml.Js;
+
+let attr_of = (name: string, node: H.t): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, name, ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
+
+/* Fake #link-toast element and controllable timers on window/document. */
+let make_toast_harness: Js.Unsafe.any =
+  Js.Unsafe.eval_string(
+    {|(() => {
+      const classes = new Set();
+      let nextId = 1;
+      const timers = new Map();
+      const textLog = [];
+      let text = "";
+      const toast = {
+        classList: {
+          add: c => classes.add(c),
+          remove: c => classes.delete(c),
+          contains: c => classes.has(c),
+        },
+        get textContent() { return text; },
+        set textContent(v) {
+          text = v === null || v === undefined ? "" : String(v);
+          textLog.push(text);
+        },
+      };
+      const setTimeout = (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, ms });
+        return id;
+      };
+      const clearTimeout = id => { timers.delete(id); };
+      const runTimers = maxMs => {
+        for (const [id, t] of Array.from(timers.entries())) {
+          if (t.ms <= maxMs) {
+            timers.delete(id);
+            t.fn();
+          }
+        }
+      };
+      const getElementById = id => id === "link-toast" ? toast : null;
+      return { toast, setTimeout, clearTimeout, runTimers, getElementById, textLog };
+    })|},
+  );
+
+/* Replace globalThis.navigator (getter-only in Node 21+) for the duration of f. */
+let with_navigator = (nav: Js.Unsafe.any, f: unit => 'a): 'a => {
+  let swap: Js.Unsafe.any =
+    Js.Unsafe.eval_string(
+      {|((val) => {
+        const desc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+        Object.defineProperty(globalThis, "navigator", {
+          configurable: true,
+          writable: true,
+          value: val,
+        });
+        return () => {
+          if (desc) Object.defineProperty(globalThis, "navigator", desc);
+          else delete globalThis.navigator;
+        };
+      })|},
+    );
+  let restore = Js.Unsafe.fun_call(swap, [|nav|]);
+  Exn.protect(~f, ~finally=() =>
+    ignore(Js.Unsafe.fun_call(restore, [||]))
+  );
+};
+
+let toast_tests = [
+  case("link toast is an empty accessible status region", () => {
+    let ninja = Js.Unsafe.obj([||]);
+    let page = Page.Model.reset();
+    let vdom =
+      FakePage.with_props(
+        FakePage.document(),
+        [
+          (
+            "getElementById",
+            Js.Unsafe.inject(Js.wrap_callback(_ => ninja)),
+          ),
+        ],
+        () =>
+          Page.View.view(
+            ~log_model=
+              LogSidebar.Model.{
+                messages: [],
+                is_playing: false,
+                current_step: 0,
+                total_steps: 0,
+                show_details: false,
+              },
+            ~get_log_and=_ => (),
+            ~inject=_ => Ui_effect.Ignore,
+            page,
+          ),
+      )
+      |> H.unsafe_convert_exn;
+    let toast = H.select_first_exn(vdom, ~selector="#link-toast");
+    check(option(string), "role", Some("status"), attr_of("role", toast));
+    check(
+      option(string),
+      "aria-live",
+      Some("polite"),
+      attr_of("aria-live", toast),
+    );
+    check(
+      option(string),
+      "aria-atomic",
+      Some("true"),
+      attr_of("aria-atomic", toast),
+    );
+    check(string, "empty until copy", "", String.strip(H.inner_text(toast)));
+  }),
+  case("copying a link updates and resets the status region text", () => {
+    let h = Js.Unsafe.fun_call(make_toast_harness, [||]);
+    let toast = Js.Unsafe.get(h, "toast");
+    let run_timers = (ms: float) =>
+      ignore(
+        Js.Unsafe.meth_call(
+          h,
+          "runTimers",
+          [|Js.Unsafe.inject(Js.float(ms))|],
+        ),
+      );
+    let text_of_toast = () =>
+      Js.Unsafe.get(toast, "textContent") |> Js.to_string;
+    let shown = () =>
+      Js.Unsafe.meth_call(
+        Js.Unsafe.get(toast, "classList"),
+        "contains",
+        [|Js.Unsafe.inject(Js.string("show"))|],
+      )
+      |> Js.to_bool;
+    let fake_clipboard =
+      Js.Unsafe.eval_string(
+        {|({
+          clipboard: undefined,
+        })|},
+      );
+    let exec_copy: Js.Unsafe.any =
+      Js.Unsafe.eval_string(
+        {|({
+          createElement: () => ({
+            value: "",
+            style: {},
+            setAttribute: () => {},
+            focus: () => {},
+            select: () => {},
+          }),
+          body: {
+            appendChild: () => {},
+            removeChild: () => {},
+          },
+          execCommand: () => true,
+        })|},
+      );
+    let model: ScratchMode.Model.t = {
+      current: 0,
+      scratchpads: [ScratchMode.Scratchpad.blank_code("Demo")],
+    };
+    with_navigator(fake_clipboard, () =>
+      FakePage.with_props(
+        FakePage.window,
+        [
+          ("setTimeout", Js.Unsafe.get(h, "setTimeout")),
+          ("clearTimeout", Js.Unsafe.get(h, "clearTimeout")),
+        ],
+        () =>
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              ("getElementById", Js.Unsafe.get(h, "getElementById")),
+              ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
+              ("body", Js.Unsafe.get(exec_copy, "body")),
+              ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
+            ],
+            () => {
+              ScratchMode.Update.encode_scratch_slide(model);
+              check(bool, "shown after copy", true, shown());
+              check(
+                string,
+                "text set after copy",
+                "Link copied",
+                text_of_toast(),
+              );
+              /* Repeat copy while still shown: clears then re-inserts on tick */
+              ScratchMode.Update.encode_scratch_slide(model);
+              check(
+                string,
+                "cleared for re-announcement",
+                "",
+                text_of_toast(),
+              );
+              run_timers(0.0);
+              check(
+                string,
+                "restored on next tick",
+                "Link copied",
+                text_of_toast(),
+              );
+              /* After hide + fade timers, class and text are cleared */
+              run_timers(2000.0);
+              check(bool, "hidden after 2s", false, shown());
+              run_timers(300.0);
+              check(string, "cleared after fade", "", text_of_toast());
+            },
+          ),
+      )
+    );
+  }),
+];
+
+let tests = ("ShareLink", opening @ reading @ toast_tests);

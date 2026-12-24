@@ -649,7 +649,7 @@ module Update = {
     switch (share_link(List.nth_exn(model.scratchpads, model.current))) {
     | Some(link) =>
       JsUtil.copy_text(ShareLink.url(link));
-      JsUtil.show_copy_toast(~id="link-toast", ());
+      JsUtil.show_copy_toast(~id="link-toast", ~message="Link copied", ());
     | None => ()
     };
   let rec prompt_slide_name =
