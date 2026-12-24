@@ -434,9 +434,10 @@ and uexp_to_info_map =
          to its own type (ascribe_constructor). */
       ~is_ap_head=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
-         co_ctx, elaboration and infos may then come from an earlier pass over
-         a definition than the final one (see Let). Leaving this out is always
-         right, and only costs time. */
+         co_ctx, elaboration and infos may then lack those of the parts that
+         are left out (see parts_type_ignores), or come from an earlier pass
+         over a definition than the final one (see Let). Leaving this out is
+         always right, and only costs time. */
       ~only_type=false,
       /* Whether the caller reads the types UEXP's binders have in the info
          map, also under only_type (see parts_type_ignores). */
