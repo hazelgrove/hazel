@@ -49,9 +49,16 @@ module Model = {
        );
   };
 
-  let unpersist = (~instructor_mode, positioned_zippers, spec) => {
-    let spec = Tutorial.unpersist(~instructor_mode, positioned_zippers, spec);
-    of_spec(~instructor_mode, spec);
+  let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
+    let saved =
+      Tutorial.unpersist(~instructor_mode, positioned_zippers, spec);
+    /* The editors hold the saved work; `spec` stays the lesson's own, which
+       is what a reset restores. */
+    let exercise = of_spec(~settings, ~instructor_mode, saved);
+    {
+      ...exercise,
+      spec,
+    };
   };
 
   let all_tests_passed = (exercise: t) => {

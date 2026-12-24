@@ -86,6 +86,35 @@ let store_tests = [
   ),
 ];
 
+let reset_restores_the_lesson = () => {
+  let spec = Lazy.force(List.nth_exn(TutorialSettings.lessons, 1).spec);
+  let settings = Globals.Model.init().settings;
+  let text = (editor: Haz3lcore.Editor.t) =>
+    Haz3lcore.MarkerParse.to_text(editor.state.zipper);
+  let loaded =
+    TutorialMode.Model.unpersist(
+      ~settings=settings.core,
+      ~instructor_mode=false,
+      [(Tutorial.YourImpl, Haz3lcore.PersistentZipper.of_text("41 + 1"))],
+      spec,
+    );
+  check(string, "the saved work", "41 + 1", text(loaded.editors.your_impl));
+  let reset =
+    TutorialMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      ResetTutorial,
+      loaded,
+    ).
+      model;
+  check(
+    string,
+    "the lesson's own code",
+    Haz3lcore.MarkerParse.to_text(spec.your_impl),
+    text(reset.editors.your_impl),
+  );
+};
+
 /* The tests of solutions choose their lessons by this. */
 let solution_tests =
   [
@@ -205,6 +234,16 @@ string_mean(["1", "2", "3"])|},
 
 let tests = [
   ("TutorialText.laziness", store_tests),
+  (
+    "TutorialMode.saved work",
+    [
+      test_case(
+        "reset restores the lesson, not the saved work",
+        `Quick,
+        reset_restores_the_lesson,
+      ),
+    ],
+  ),
   ("TutorialText.has_solution", solution_tests),
   ("TutorialText.title_of", title_of_tests),
   ("TutorialText.indentation", indentation_tests),
