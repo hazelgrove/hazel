@@ -418,8 +418,8 @@ let names_for_showing =
       "a wrong type, and another where it is named",
       "module M : { type T = Int; type U = [T] } =\n{ type T = String; type U = Bool } in M",
       Errors([
-        "String: Type member T is defined as String but its signature declares Int",
         "Bool: Type member U is defined as Bool but its signature declares [?]",
+        "String: Type member T is defined as String but its signature declares Int",
       ]),
     ),
     (
