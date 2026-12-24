@@ -1437,7 +1437,7 @@ let written_apart_by =
     )
     : 'a => {
   /* Every type variable in a node, each use and each binder, as [map]
-     walks a node of its sort. */
+     walks a node of its sort. Each shared type object is visited once. */
   let vars_by = (map, node) => {
     let vars = ref([]);
     let note = x => vars := [x, ...vars^];
@@ -1445,16 +1445,18 @@ let written_apart_by =
       Option.iter(TPat.tyvar_of_utpat(tp), ~f=note);
       continue(tp);
     };
+    let f_typ =
+      TypWalk.once((continue, ty) => {
+        Option.iter(var_of(ty), ~f=note);
+        continue(ty);
+      });
     let _ =
       map(
         ~f_typ=
           past_ctrs(
             ~f_exp=(continue, exp) => continue(exp),
             ~f_tpat,
-            (continue, ty) => {
-              Option.iter(var_of(ty), ~f=note);
-              continue(ty);
-            },
+            f_typ,
           ),
         ~f_tpat,
         node,
@@ -1558,6 +1560,7 @@ let written_apart_by =
          scope where [x] is read are not known here, and a number could
          make it one of them. */
       let scoped = ref([]);
+      let visits = ref(TypWalk.visits());
       let printed = x =>
         Option.value_or_thunk(
           List.Assoc.find(scoped^, x, ~equal=TyVar.equal), ~default=() =>
@@ -1569,25 +1572,30 @@ let written_apart_by =
          apart. */
       let within = (binders: list(TPat.t), free, walk) => {
         let outside = scoped^;
-        List.iter(List.concat_map(binders, ~f=flatten_tpat), ~f=tp =>
-          Option.iter(
-            TPat.tyvar_of_utpat(tp),
-            ~f=x => {
-              let written = TyVar.written(x);
-              let captures =
-                List.exists(Lazy.force(free), ~f=y =>
-                  String.equal(printed(y), written)
-                );
-              scoped := [(x, captures ? apart(x) : written), ...scoped^];
-            },
-          )
+        let outside_visits = visits^;
+        let bound_names =
+          List.concat_map(binders, ~f=flatten_tpat)
+          |> List.filter_map(~f=TPat.tyvar_of_utpat);
+        List.iter(
+          bound_names,
+          ~f=x => {
+            let written = TyVar.written(x);
+            let captures =
+              List.exists(Lazy.force(free), ~f=y =>
+                String.equal(printed(y), written)
+              );
+            scoped := [(x, captures ? apart(x) : written), ...scoped^];
+          },
         );
+        if (!List.is_empty(bound_names)) {
+          visits := TypWalk.under(bound_names, visits^);
+        };
         let walked = walk();
         scoped := outside;
+        visits := outside_visits;
         walked;
       };
-      let free_of_typ =
-        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
+      let free_of_typ = ty => free_vars(ty);
       let free_of_exp =
         free_by((~f_exp, ~f_typ, exp) =>
           TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
@@ -1608,17 +1616,19 @@ let written_apart_by =
         ~f_exp,
         ~f_typ=
           past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
-            }
+            TypWalk.visit(visits^, ty, () =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
+            )
           ),
         ~f_tpat,
         x,
@@ -1871,13 +1881,66 @@ let rec apply_written_abs = (ty: t): t =>
     ty,
   );
 
+/* If [ty] is a shared DAG whose expanded tree exceeds [max_nodes] nodes
+   (for instance, a nested type like `Nest((T, T))` unfolded many times),
+   collapse the deepest compound subtrees to `…` so printing stays bounded.
+   Non-shared types are returned unchanged. */
+let max_shared_print = 200;
+let truncate_shared = (~max_nodes=max_shared_print, ty: t): t => {
+  let count = ref(0);
+  let rec fits = ty => {
+    incr(count);
+    count^ <= max_nodes && List.for_all(parts(ty), ~f=fits);
+  };
+  if (fits(ty)) {
+    ty;
+  } else {
+    let seen = ObjectTable.create();
+    let rec has_sharing = node =>
+      switch (ObjectTable.find(seen, node)) {
+      | Some () => true
+      | None =>
+        ObjectTable.set(seen, node, ());
+        List.exists(parts(node), ~f=has_sharing);
+      };
+    if (!has_sharing(ty)) {
+      ty;
+    } else {
+      let rec bfs = (~depth, ~used, ~cut_depth, level: list(t)) =>
+        switch (level) {
+        | [] => cut_depth
+        | _ =>
+          let used = used + List.length(level);
+          if (used > max_nodes) {
+            cut_depth;
+          } else {
+            let next =
+              List.fold(level, ~init=[], ~f=(acc, node) =>
+                List.rev_append(parts(node), acc)
+              );
+            bfs(~depth=depth + 1, ~used, ~cut_depth=depth, next);
+          };
+        };
+      let cut_depth = bfs(~depth=0, ~used=0, ~cut_depth=0, [ty]);
+      let ellipsis = Var(TyVar.of_written("…")) |> temp;
+      let rec cut = (depth, node) =>
+        if (depth >= cut_depth && !List.is_empty(parts(node))) {
+          ellipsis;
+        } else {
+          TypWalk.map_parts(cut(depth + 1), node);
+        };
+      cut(0, ty);
+    };
+  };
+};
+
 /* Applied first, as applying can put a variable under a binder that shadows
    it, and repeats nodes, each copy of which is to have ids of its own. */
 let show_vars_in =
     (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let show =
-    show_vars_in_applied(~ctx?, List.map(tys, ~f=apply_written_abs));
-  ty => show(apply_written_abs(ty));
+  let prep = ty => ty |> apply_written_abs |> truncate_shared;
+  let show = show_vars_in_applied(~ctx?, List.map(tys, ~f=prep));
+  ty => show(prep(ty));
 };
 
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
@@ -5325,7 +5388,8 @@ and print_head = (ty: t): string =>
   | Sig(_) => paren_pretty_print(ty)
   };
 
-let pretty_print = (ty: t): string => print_written(written_apart(ty));
+let pretty_print = (ty: t): string =>
+  print_written(written_apart(truncate_shared(ty)));
 
 /* Written out at every place that holds it, a type of a few objects can be a text
    without end. */
@@ -5341,56 +5405,51 @@ let pretty_print_short = (ty: t): string => {
 
 let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
-/* Every id in a type, including the variant_ann ids on Sum constructors. */
+/* Every id in a type, including the variant_ann ids on Sum constructors.
+   Each shared type object is visited once. */
 let all_ids = (ty: t): list(Id.t) => {
   let ids = ref([]);
-  let _ =
-    Grammar.map_typ_annotation(
-      (t: IdTagged.IdTag.t) => {
-        ids := t.ids @ ids^;
-        t;
-      },
-      ty: t,
-    );
-  let rec collect_ann_ids = (ty: t) => {
-    switch (term_of(ty)) {
-    | Sum(variants) =>
-      List.iter(
-        ~f=
-          fun
-          | ConstructorMap.Variant(_, ann, opt) => {
-              ids := ann.ids @ ids^;
-              Option.iter(~f=collect_ann_ids, opt);
-            }
-          | BadEntry(t) => collect_ann_ids(t),
-        variants,
-      )
-    | Arrow(t1, t2)
-    | TupLabel(t1, t2)
-    | ProdExtension(t1, t2)
-    | ProdProjection(t1, t2)
-    | TypParamAp(t1, t2) =>
-      collect_ann_ids(t1);
-      collect_ann_ids(t2);
-    | List(t)
-    | Parens(t)
-    | Projector(_, t)
-    | Rec(_, t)
-    | Poly(_, t)
-    | TypAbs(_, t) => collect_ann_ids(t)
-    | Prod(ts)
-    | TypTuple(ts) => List.iter(~f=collect_ann_ids, ts)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Var(_)
-    | ProofOf(_)
-    | Sig(_) => ()
-    };
+  let add = (tag: IdTagged.IdTag.t) => {
+    ids := tag.ids @ ids^;
+    tag;
   };
-  collect_ann_ids(ty);
+  let visits = TypWalk.visits();
+  let rec go = ty =>
+    TypWalk.visit(
+      visits,
+      ty,
+      () => {
+        ids := ty.annotation.ids @ ids^;
+        List.iter(parts(ty), ~f=go);
+        switch (term_of(ty)) {
+        | Sum(variants) =>
+          List.iter(
+            ~f=
+              fun
+              | ConstructorMap.Variant(_, ann, _) => ids := ann.ids @ ids^
+              | BadEntry(_) => (),
+            variants,
+          )
+        | TupLabel(l, _)
+        | ProdProjection(_, l) => ignore(Grammar.map_typ_annotation(add, l))
+        | Rec(tp, _)
+        | Poly(tp, _)
+        | TypAbs(tp, _) => ignore(Grammar.map_tpat_annotation(add, tp))
+        | ProofOf(e) => ignore(Grammar.map_exp_annotation(add, e))
+        | Sig(items) =>
+          List.iter(items, ~f=item =>
+            ignore(Grammar.map_sig_annotation(add, item))
+          )
+        | Unknown(Hole(MultiHole([Typ(_)]))) => ()
+        | Unknown(Hole(MultiHole(anys))) =>
+          List.iter(anys, ~f=any =>
+            ignore(Grammar.map_any_annotation(add, any))
+          )
+        | _ => ()
+        };
+      },
+    );
+  go(ty);
   ids^;
 };
 
@@ -5402,154 +5461,164 @@ let variant_all_ids = (v: ConstructorMap.variant(t)): list(Id.t) =>
   | BadEntry(t) => all_ids(t)
   };
 
-let rec diff =
-        (
-          ~ctx: option(Ctx.t)=?,
-          ~expanded_aliases: list(TyVar.t)=[],
-          ty: t,
-          ty': t,
+let diff =
+    (
+      ~ctx: option(Ctx.t)=?,
+      ~expanded_aliases: list(TyVar.t)=[],
+      ty: t,
+      ty': t,
+    )
+    : list(Id.t) => {
+  let visits: TypWalk.visits(list((t, list(Id.t)))) = TypWalk.visits();
+  let rec diff =
+          (~expanded_aliases: list(TyVar.t)=[], ty: t, ty': t): list(Id.t) =>
+    if (phys_equal(ty, ty')) {
+      [];
+    } else if (List.is_empty(expanded_aliases) && TypWalk.is_long(visits)) {
+      let table = TypWalk.table_for([ty, ty'], visits);
+      let entries = Option.value(ObjectTable.find(table, ty), ~default=[]);
+      switch (List.Assoc.find(entries, ty', ~equal=phys_equal)) {
+      | Some(res) => res
+      | None =>
+        let res = diff_within(~expanded_aliases, ty, ty');
+        ObjectTable.set(table, ty, [(ty', res), ...entries]);
+        res;
+      };
+    } else {
+      diff_within(~expanded_aliases, ty, ty');
+    }
+  and diff_within = (~expanded_aliases, ty: t, ty': t): list(Id.t) => {
+    let get_ids = () => all_ids(ty');
+    let expand = name =>
+      if (List.mem(expanded_aliases, name, ~equal=TyVar.equal)) {
+        None;
+      } else {
+        ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
+      };
+    switch (term_of(ty), term_of(ty')) {
+    | (Parens(t1), _) => diff(~expanded_aliases, t1, ty')
+    | (_, Projector(_, t2)) => diff(~expanded_aliases, ty, t2)
+    | (Projector(_, t1), _) => diff(~expanded_aliases, t1, ty')
+    /* Parens carry no meaning of their own, so they take the verdict of the
+       node they wrap: marked when that node is itself replaced, unmarked when
+       it merely contains something that changed. `(Int, ?)` vs `(Int, String)`
+       leaves the parens alone -- still the same tuple, one component differs --
+       while `?` vs `(a=Int)` marks them, the tuple being wholly new. */
+    | (_, Parens(t2)) =>
+      let inner = diff(~expanded_aliases, ty, t2);
+      let wrapped_replaced =
+        IdTagged.ids(t2)
+        |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
+      wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
+    /* Runtime knowing less than statics is not something runtime supplied:
+       `?` on the right is unmarked whatever stands on the left. */
+    | (_, Unknown(_)) => []
+    | (Unknown(_), _) => get_ids()
+    | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => []
+    | (Atom(_), _) => get_ids()
+    | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
+    | (DrvQuoteTy(_), _) => get_ids()
+    | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
+    | (Label(_), _) => get_ids()
+    | (ExplicitNonlabel, ExplicitNonlabel) => []
+    | (ExplicitNonlabel, _) => get_ids()
+    | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+    | (Var(name), _) =>
+      switch (expand(name)) {
+      | Some(expanded) =>
+        diff(~expanded_aliases=[name, ...expanded_aliases], expanded, ty')
+      | None => get_ids()
+      }
+    /* An alias prints as one token carrying the Var node's own ids, so the
+       expansion decides only WHETHER it differs; the ids returned are the
+       Var's, and the verdict is all-or-nothing. */
+    | (_, Var(name)) =>
+      switch (expand(name)) {
+      | Some(expanded) =>
+        List.is_empty(
+          diff(~expanded_aliases=[name, ...expanded_aliases], ty, expanded),
         )
-        : list(Id.t) => {
-  let get_ids = () => all_ids(ty');
-  let expand = name =>
-    if (List.mem(expanded_aliases, name, ~equal=TyVar.equal)) {
-      None;
-    } else {
-      ctx |> Option.map(~f=Ctx.lookup_alias(_, name)) |> Option.join;
-    };
-  switch (term_of(ty), term_of(ty')) {
-  | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
-  | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
-  | (Projector(_, t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
-  /* Parens carry no meaning of their own, so they take the verdict of the
-     node they wrap: marked when that node is itself replaced, unmarked when
-     it merely contains something that changed. `(Int, ?)` vs `(Int, String)`
-     leaves the parens alone -- still the same tuple, one component differs --
-     while `?` vs `(a=Int)` marks them, the tuple being wholly new. */
-  | (_, Parens(t2)) =>
-    let inner = diff(~ctx?, ~expanded_aliases, ty, t2);
-    let wrapped_replaced =
-      IdTagged.ids(t2)
-      |> List.exists(~f=id => List.mem(inner, id, ~equal=Id.equal));
-    wrapped_replaced ? IdTagged.ids(ty') @ inner : inner;
-  /* Runtime knowing less than statics is not something runtime supplied:
-     `?` on the right is unmarked whatever stands on the left. */
-  | (_, Unknown(_)) => []
-  | (Unknown(_), _) => get_ids()
-  | (Atom(c1), Atom(c2)) when Atom.equal_cls(c1, c2) => []
-  | (Atom(_), _) => get_ids()
-  | (DrvQuoteTy(d1), DrvQuoteTy(d2)) when DrvSort.equal(d1, d2) => []
-  | (DrvQuoteTy(_), _) => get_ids()
-  | (Label(l1), Label(l2)) when String.equal(l1, l2) => []
-  | (Label(_), _) => get_ids()
-  | (ExplicitNonlabel, ExplicitNonlabel) => []
-  | (ExplicitNonlabel, _) => get_ids()
-  | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
-  | (Var(name), _) =>
-    switch (expand(name)) {
-    | Some(expanded) =>
-      diff(
-        ~ctx?,
-        ~expanded_aliases=[name, ...expanded_aliases],
-        expanded,
-        ty',
-      )
-    | None => get_ids()
-    }
-  /* An alias prints as one token carrying the Var node's own ids, so the
-     expansion decides only WHETHER it differs; the ids returned are the
-     Var's, and the verdict is all-or-nothing. */
-  | (_, Var(name)) =>
-    switch (expand(name)) {
-    | Some(expanded) =>
-      List.is_empty(
-        diff(
-          ~ctx?,
-          ~expanded_aliases=[name, ...expanded_aliases],
-          ty,
-          expanded,
-        ),
-      )
-        ? [] : get_ids()
-    | None => get_ids()
-    }
-  | (Rec(tp1, t1), Rec(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  | (Rec(_), _) => get_ids()
-  | (Poly(tp1, t1), Poly(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  | (Poly(_), _) => get_ids()
-  | (TypAbs(tp1, t1), TypAbs(tp2, t2))
-      when Equality.syntactic.tpat(tp1, tp2) =>
-    diff(~ctx?, t1, t2)
-  /* A type of another form differs as a whole. */
-  | (TypAbs(_), _) => get_ids()
-  | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
-    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
-  /* A type of another form differs as a whole. */
-  | (TypParamAp(_), _) => get_ids()
-  | (TypTuple(tys1), TypTuple(tys2))
-      when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
-  /* A type of another form, or a tuple of another width, differs as a whole. */
-  | (TypTuple(_), _) => get_ids()
-  | (ProofOf(e1), ProofOf(e2)) =>
-    Equality.syntactic.exp(e1, e2) ? [] : get_ids()
-  | (ProofOf(_), _) => get_ids()
-  | (Arrow(t1a, t1b), Arrow(t2a, t2b)) =>
-    diff(~ctx?, t1a, t2a) @ diff(~ctx?, t1b, t2b)
-  | (Arrow(_), _) => get_ids()
-  | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
-    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
-  | (Prod(_), _) => get_ids()
-  | (TupLabel(l1, t1), TupLabel(l2, t2)) =>
-    diff(~ctx?, l1, l2) @ diff(~ctx?, t1, t2)
-  | (TupLabel(_, _), _) => get_ids()
-  | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
-  | (List(_), _) => get_ids()
-  | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
-    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
-  | (ProdProjection(_, _), _) => get_ids()
-  | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
-    diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
-  | (ProdExtension(_, _), _) => get_ids()
-  | (Sum(sm1), Sum(sm2)) =>
-    let (inter, left, right) =
-      ConstructorMap.venn_regions(
-        ConstructorMap.same_constructor(fast_equal),
-        sm1,
-        sm2,
-      );
-    if (!List.is_empty(left)) {
-      /* A constructor missing on the right makes the whole Sum different. */
-      get_ids();
-    } else {
-      let matched_ids =
-        List.concat_map(
-          ~f=
-            ((v1, v2)) =>
-              switch (v1, v2) {
-              | (
-                  ConstructorMap.Variant(_, _, Some(t1)),
-                  ConstructorMap.Variant(_, _, Some(t2)),
-                ) =>
-                diff(~ctx?, t1, t2)
-              | (
-                  ConstructorMap.Variant(_, _, None),
-                  ConstructorMap.Variant(_, _, None),
-                ) =>
-                []
-              | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
-                diff(~ctx?, t1, t2)
-              | (_, v2) => variant_all_ids(v2)
-              },
-          inter,
+          ? [] : get_ids()
+      | None => get_ids()
+      }
+    | (Rec(tp1, t1), Rec(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+      diff(t1, t2)
+    | (Rec(_), _) => get_ids()
+    | (Poly(tp1, t1), Poly(tp2, t2)) when Equality.syntactic.tpat(tp1, tp2) =>
+      diff(t1, t2)
+    | (Poly(_), _) => get_ids()
+    | (TypAbs(tp1, t1), TypAbs(tp2, t2))
+        when Equality.syntactic.tpat(tp1, tp2) =>
+      diff(t1, t2)
+    /* A type of another form differs as a whole. */
+    | (TypAbs(_), _) => get_ids()
+    | (TypParamAp(t1a, t1b), TypParamAp(t2a, t2b)) =>
+      diff(t1a, t2a) @ diff(t1b, t2b)
+    /* A type of another form differs as a whole. */
+    | (TypParamAp(_), _) => get_ids()
+    | (TypTuple(tys1), TypTuple(tys2))
+        when List.length(tys1) == List.length(tys2) =>
+      List.map2_exn(tys1, tys2, ~f=diff) |> List.concat
+    /* A type of another form, or a tuple of another width, differs as a whole. */
+    | (TypTuple(_), _) => get_ids()
+    | (ProofOf(e1), ProofOf(e2)) =>
+      Equality.syntactic.exp(e1, e2) ? [] : get_ids()
+    | (ProofOf(_), _) => get_ids()
+    | (Arrow(t1a, t1b), Arrow(t2a, t2b)) =>
+      diff(t1a, t2a) @ diff(t1b, t2b)
+    | (Arrow(_), _) => get_ids()
+    | (Prod(tys1), Prod(tys2)) when List.length(tys1) == List.length(tys2) =>
+      List.map2_exn(tys1, tys2, ~f=diff) |> List.concat
+    | (Prod(_), _) => get_ids()
+    | (TupLabel(l1, t1), TupLabel(l2, t2)) => diff(l1, l2) @ diff(t1, t2)
+    | (TupLabel(_, _), _) => get_ids()
+    | (List(t1), List(t2)) => diff(t1, t2)
+    | (List(_), _) => get_ids()
+    | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
+      diff(t1, t1') @ diff(t2, t2')
+    | (ProdProjection(_, _), _) => get_ids()
+    | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
+      diff(t1, t1') @ diff(t2, t2')
+    | (ProdExtension(_, _), _) => get_ids()
+    | (Sum(sm1), Sum(sm2)) =>
+      let (inter, left, right) =
+        ConstructorMap.venn_regions(
+          ConstructorMap.same_constructor(fast_equal),
+          sm1,
+          sm2,
         );
-      let right_ids = List.concat_map(~f=variant_all_ids, right);
-      matched_ids @ right_ids;
+      if (!List.is_empty(left)) {
+        /* A constructor missing on the right makes the whole Sum different. */
+        get_ids();
+      } else {
+        let matched_ids =
+          List.concat_map(
+            ~f=
+              ((v1, v2)) =>
+                switch (v1, v2) {
+                | (
+                    ConstructorMap.Variant(_, _, Some(t1)),
+                    ConstructorMap.Variant(_, _, Some(t2)),
+                  ) =>
+                  diff(t1, t2)
+                | (
+                    ConstructorMap.Variant(_, _, None),
+                    ConstructorMap.Variant(_, _, None),
+                  ) =>
+                  []
+                | (ConstructorMap.BadEntry(t1), ConstructorMap.BadEntry(t2)) =>
+                  diff(t1, t2)
+                | (_, v2) => variant_all_ids(v2)
+                },
+            inter,
+          );
+        let right_ids = List.concat_map(~f=variant_all_ids, right);
+        matched_ids @ right_ids;
+      };
+    | (Sum(_), _) => get_ids()
+    | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
+    | (Sig(_), _) => get_ids()
     };
-  | (Sum(_), _) => get_ids()
-  | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
-  | (Sig(_), _) => get_ids()
   };
+  diff(~expanded_aliases, ty, ty');
 };

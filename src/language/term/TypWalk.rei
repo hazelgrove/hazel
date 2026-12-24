@@ -22,14 +22,15 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms.
+     TermBase's holds_other_terms, FloatLitBits.may_hold_float.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, resolve_vars (once under each binder, as it names
      binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns.
-   - Recursions, by [visits]: Typ.subst, normalize, usage,
+     TyDiForms.normalize_unknowns, Statics.mk_uncached's shard-id sync.
+   - Recursions, by [visits] or [each]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), and by a table of
+     and Typ.equal_up_to_aliases (what was found equal), Typ.all_ids, Typ.diff,
+     Typ.written_apart_by, Statics.resolved_utyp_to_info_map, and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet.
    - Typ.desugar_sig and match_synswitch go only into parts that have what they
@@ -44,11 +45,12 @@
      (Typ.normal_forms). The kind of an application is no such thing: it takes
      those of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
-     its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
-     show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
-     types of a program in Statics. For a name given to something at run time
-     there is Typ.pretty_print_short. */
+     its own and the text is as long as that: Typ.uniquify_ids, show_vars_in,
+     pretty_print, resolve_vars's signatures, Abbreviate, TypToSegment and
+     ExpToSegment, Equality.annotation_trace. Shared DAG types (such as an
+     unfolded nested type `Nest((T, T))`) that exceed a node budget are pruned
+     before printing by Typ.truncate_shared. For a name given to something at
+     run time there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
 

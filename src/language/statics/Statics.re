@@ -4318,6 +4318,7 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
+    ~seen=TypWalk.visits(),
     Typ.resolve_vars(ctx, utyp),
     m,
   )
@@ -4345,6 +4346,59 @@ and resolved_utyp_to_info_map =
       /* [utyp] is a type application's argument, or a slot of its
          multi-argument group, where `_` defers the slot. */
       ~deferrable=false,
+      ~seen: TypWalk.visits(Info.typ)=TypWalk.visits(),
+      ~ancestors,
+      utyp: Typ.t,
+      m: Map.t,
+    )
+    : (Info.typ, Map.t) => {
+  /* A shared DAG type (e.g. an elaborated nested type inside a probed sample)
+     revisits the same physical object many times at `TypeExpected`; reuse its
+     computed info once all its ids are already in [m]. */
+  let can_cache =
+    !deferrable
+    && (
+      switch (expects) {
+      | TypExpectation.TypeExpected => true
+      | _ => false
+      }
+    );
+  if (can_cache && TypWalk.is_long(seen)) {
+    let table = TypWalk.table_for([utyp], seen);
+    switch (ObjectTable.find(table, utyp)) {
+    | Some(info) => (info, m)
+    | None =>
+      let (info, m) =
+        resolved_utyp_to_info_map_uncached(
+          ~ctx,
+          ~expects,
+          ~deferrable,
+          ~seen,
+          ~ancestors,
+          utyp,
+          m,
+        );
+      ObjectTable.set(table, utyp, info);
+      (info, m);
+    };
+  } else {
+    resolved_utyp_to_info_map_uncached(
+      ~ctx,
+      ~expects,
+      ~deferrable,
+      ~seen,
+      ~ancestors,
+      utyp,
+      m,
+    );
+  };
+}
+and resolved_utyp_to_info_map_uncached =
+    (
+      ~ctx,
+      ~expects=TypExpectation.TypeExpected,
+      ~deferrable=false,
+      ~seen: TypWalk.visits(Info.typ),
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
@@ -4701,6 +4755,7 @@ and resolved_utyp_to_info_map =
       ~ancestors=ancestors_inclusive,
       ~expects,
       ~deferrable,
+      ~seen,
       t,
       m,
     );
@@ -4913,6 +4968,7 @@ and resolved_utyp_to_info_map =
           variant_to_info_map(
             ~ctx,
             ~ancestors=ancestors_inclusive,
+            ~seen,
             ~ty_sum=utyp,
           ),
         ~init=(m, []),
@@ -4948,6 +5004,7 @@ and resolved_utyp_to_info_map =
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
         ~expects=TypeExpected,
+        ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
         m,
       )
       |> snd;
@@ -4982,6 +5039,7 @@ and resolved_utyp_to_info_map =
            outer `TypAbs` already accounts for that extra arrow in
            its own kind, so don't re-flag it here. */
         ~expects=AnyKindExpected,
+        ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
         m,
       );
     let n = List.length(TPat.binders_of(utpat));
@@ -5027,6 +5085,7 @@ and resolved_utyp_to_info_map =
           ~ctx=body_ctx,
           ~ancestors=ancestors_inclusive,
           ~expects=AnyKindExpected,
+          ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
           m,
         )
         |> snd;
@@ -5038,6 +5097,7 @@ and resolved_utyp_to_info_map =
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~expects=AnyKindExpected,
+          ~seen,
           m,
         )
         |> snd;
@@ -5333,12 +5393,14 @@ and variant_to_info_map =
     (
       ~ctx,
       ~ancestors,
+      ~seen,
       ~ty_sum,
       (m, ctrs),
       uty: ConstructorMap.variant(Typ.t),
     ) => {
   open TypExpectation;
-  let go = expects => resolved_utyp_to_info_map(~ctx, ~ancestors, ~expects);
+  let go = expects =>
+    resolved_utyp_to_info_map(~ctx, ~ancestors, ~expects, ~seen);
   switch (uty) {
   | BadEntry(uty) =>
     let m = go(VariantExpected(Unique, ty_sum), uty, m) |> snd;
@@ -5586,18 +5648,39 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-     Ensure they all resolve to the same info entry for cursor features. */
+     Ensure they all resolve to the same info entry for cursor features.
+     Visit each shared type object once so elaborated DAG types stay linear. */
   let m_ref = ref(m);
+  let sync_ids = (ids: list(Id.t)) =>
+    switch (ids) {
+    | []
+    | [_] => ()
+    | _ =>
+      switch (List.find_map(~f=id => Id.Map.find(m_ref^, id), ids)) {
+      | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
+      | None => ()
+      }
+    };
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, node) => {
+    sync_ids(node.annotation.ids);
+    continue(node);
+  };
   let _ =
-    Grammar.map_exp_annotation(
-      ({ ids, _ }: IdTagged.IdTag.t) => {
-        let info_opt = List.find_map(~f=id => Id.Map.find(m_ref^, id), ids);
-        switch (info_opt) {
-        | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-        | None => ()
-        };
-        ();
-      },
+    Exp.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=TypWalk.once(f),
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
       e,
     );
   (m_ref^, elab);
