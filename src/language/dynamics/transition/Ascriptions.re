@@ -347,6 +347,11 @@ let is_lifted_at = (ty: Typ.t): bool =>
     LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
   );
 
+/* Whether a cast to [ty] may lift a value, or a part of one, into a tuple of
+   one label. Unlike a check, lifting allocates a new wrapper, so dropping a
+   middle cast to or across such a type changes the result. */
+let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
+
 let has_label_hole: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {
@@ -504,22 +509,27 @@ let add_cast =
     : 'd => {
   let rec has = (t, d) =>
     switch (split(d)) {
-    | Some((d, t')) => Typ.fast_equal(t', t) || has(t, d)
+    | Some((d, t')) => Typ.fast_equal(t', t) || !may_lift(t') && has(t, d)
     | None => false
     };
   let rec without_middle = (t, d) =>
-    switch (split(d)) {
-    | Some((d', t')) when has(t, d') =>
-      let rest = without_middle(t, d');
-      if (Typ.fast_equal(t', t)) {
-        rest;
-      } else if (phys_equal(rest, d')) {
-        d;
-      } else {
-        recast(d, rest, t');
+    if (may_lift(t)) {
+      d;
+    } else {
+      switch (split(d)) {
+      | Some((_, t')) when may_lift(t') => d
+      | Some((d', t')) when has(t, d') =>
+        let rest = without_middle(t, d');
+        if (Typ.fast_equal(t', t)) {
+          rest;
+        } else if (phys_equal(rest, d')) {
+          d;
+        } else {
+          recast(d, rest, t');
+        };
+      | Some(_)
+      | None => d
       };
-    | Some(_)
-    | None => d
     };
   let apart = () => cast(without_middle(t, d), t);
   switch (split(d)) {

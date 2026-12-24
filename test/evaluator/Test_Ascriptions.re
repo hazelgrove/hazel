@@ -323,6 +323,28 @@ let g : (+ C(A)) -> Int = f in g(? : A)|},
     {|type A = (Int, (Int, A)) in let f : A -> Int = fun x -> 1 in
 let g : (Int, A) -> Int = f in g(? : A)|},
   ),
+  cast_case(
+    "alternating singleton-lifting casts on a function are not dropped",
+    ~expect="(a=(b=(a=(b=(a=1)))))",
+    {|let c0 : ? -> ? = fun x -> x in
+let c1 : ? = c0 : (? -> (a=?)) in
+let c2 : ? = c1 : (? -> (b=?)) in
+let c3 : ? = c2 : (? -> (a=?)) in
+let c4 : ? = c3 : (? -> (b=?)) in
+let c5 : ? = c4 : (? -> (a=?)) in
+c5(1)|},
+  ),
+  cast_case(
+    "a non-lifting cast across lifting casts on a function is not dropped",
+    ~expect="(a=1):Int",
+    {|let f0 : ? -> ? = fun x -> x in
+let f1 : ? = f0 : (? -> Int) in
+let f2 : ? = f1 : (? -> (a=?)) in
+let f3 : ? = f2 : (? -> Int) in
+let f4 : ? = f3 : (? -> (b=?)) in
+let f5 : ? = f4 : (? -> Int) in
+f5(1)|},
+  ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */
   test_case(
