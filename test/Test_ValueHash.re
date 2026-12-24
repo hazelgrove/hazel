@@ -360,6 +360,31 @@ let tests = (
       },
     ),
     test_case(
+      "an object that is not a block has no hash: never the same",
+      `Quick,
+      () => {
+        /* Hashed by its printed form, as it once was, a date a
+           millisecond later was the same: a Date's printed form drops the
+           milliseconds (2673/F27). */
+        let date: Js_of_ocaml.Js.Unsafe.any =
+          Js_of_ocaml.Js.Unsafe.js_expr({js|new Date(1700000000000)|js});
+        let later: Js_of_ocaml.Js.Unsafe.any =
+          Js_of_ocaml.Js.Unsafe.js_expr({js|new Date(1700000000001)|js});
+        check(
+          bool,
+          "a date: no hash",
+          false,
+          Option.is_some(Util.ValueHash.hash_of(date)),
+        );
+        check(
+          bool,
+          "a date and one a millisecond later",
+          false,
+          Util.ValueHash.same((1, date), (1, later)),
+        );
+      },
+    ),
+    test_case(
       "a part with no hash, deep down: every block around it has none",
       `Quick,
       () => {
@@ -549,19 +574,21 @@ let tests = (
       "a walk cut short by an exception leaves no part unhashable",
       `Quick,
       () => {
-        /* A custom value whose printed form throws stops the walk
-           partway down, and `same` then answers false. This value throws
-           the first time it is printed. The objects on the walk's path
-           must not stay marked as being walked, or they would read as a
-           cycle and never get a hash. */
+        /* A part that throws when it is read stops the walk partway
+           down, and `same` then answers false. Here a block's field
+           throws the first time it is read, as a JS getter can. The
+           objects on the walk's path must not stay marked as being
+           walked, or they would read as a cycle and never get a hash. */
         let flaky: Js_of_ocaml.Js.Unsafe.any =
           Js_of_ocaml.Js.Unsafe.js_expr(
             {js|(function () {
   let first = true;
-  return { toString: () => {
+  const block = [0];
+  Object.defineProperty(block, 1, { get: () => {
     if (first) { first = false; throw new RangeError("too deep"); }
-    return "flaky";
-  } };
+    return 1;
+  } });
+  return block;
 })()|js},
           );
         let inner = (2, flaky);

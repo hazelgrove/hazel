@@ -18,8 +18,9 @@
 
    It assumes the value is not mutated after it is hashed (terms are
    immutable). A value it cannot hash soundly -- a function, a lazy value
-   not yet forced, an object with no printed form, a cycle -- has no hash,
-   and `same` answers false, so callers compare as before. */
+   not yet forced, a cycle, an object that is not an OCaml block (bytes, a
+   JS Date) -- has no hash, and `same` answers false, so callers compare
+   as before. */
 open Js_of_ocaml;
 
 let impl: Lazy.t(Js.Unsafe.any) =
@@ -34,9 +35,9 @@ let impl: Lazy.t(Js.Unsafe.any) =
      that a value of any depth has a hash (an OCaml list is one block per
      cell). Each is marked BUSY in memo while it is on the stack. */
   const stack = [];
-  /* After an exception (a custom value's printed form throwing), clear
-     the walk's BUSY marks: left BUSY, they would read as a cycle and never
-     get a hash. */
+  /* After an exception (a part that throws when it is read, as a JS
+     getter can), clear the walk's BUSY marks: left BUSY, they would read
+     as a cycle and never get a hash. */
   const unwind = () => {
     for (const f of stack) memo.delete(f.v);
     stack.length = 0;
@@ -100,13 +101,13 @@ let impl: Lazy.t(Js.Unsafe.any) =
           stack.push({v, i: 0, h: [0x9747b28c ^ v.length, 0x85ebca6b ^ v.length]});
           return PUSHED;
         }
-        /* bytes, big integers and other custom values: by their printed
-           form and kind, or not at all */
-        if (typeof v.toString !== "function" || v.toString === Object.prototype.toString) { memo.set(v, NONE); return null; }
-        const kind = v.constructor && v.constructor.name ? v.constructor.name : "?";
-        const h = fnv(kind + ":" + String(v), 0x165667b1, 0xc2b2ae35);
-        memo.set(v, h);
-        return h;
+        /* Any other object (OCaml bytes, a JS Date) has no hash: a
+           printed form can lose what tells two apart (a Date's drops the
+           milliseconds), and two values that hashed alike would read as
+           built the same way. Terms hold none: their strings are JS
+           strings, their integers JS numbers or bigints. */
+        memo.set(v, NONE);
+        return null;
       }
       default: return null; /* functions, symbols */
     }
@@ -141,7 +142,7 @@ let impl: Lazy.t(Js.Unsafe.any) =
       return x !== null && y !== null && x[0] === y[0] && x[1] === y[1];
     } catch (_) {
       unwind();
-      return false; /* a printed form threw: compare as before */
+      return false; /* a part threw when read: compare as before */
     }
   };
   /* the hash itself, for hash_of: null when the value has none */
