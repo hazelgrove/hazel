@@ -72,7 +72,6 @@ type chooser =
 type project =
   | SampleFocus(sample_focus)
   | SetIndicated(chooser) /* Project syntax at caret */
-  | RemoveIndicated /* Remove projector at caret */
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
@@ -152,12 +151,10 @@ type indent_gate =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type format =
-  | Indent
-  /* re-indent + canonicalize within-line spacing */
-  | Spacing
-  | Pretty
-  /* the cmd+S binding: resolved by CoreSettings.format_shortcut */
-  | Preferred;
+  /* re-indent, then canonicalize the spaces within lines; keeps line breaks */
+  | TidySpacing
+  /* lay the whole program out again, choosing the line breaks */
+  | Reformat;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type apply_target =
@@ -238,8 +235,7 @@ let is_edit: t => bool =
     | SetSyntax(_)
     | SetIndicated(_)
     | NewlineInString
-    | JoinTextLines(_)
-    | RemoveIndicated => true
+    | JoinTextLines(_) => true
     | SetModel(_)
     /* SetModel isn't an edit: CachedSyntax detects shape-affecting model
      * changes via map reference equality, keeping the statics recompute
@@ -279,8 +275,7 @@ let is_historic: t => bool =
     | SetModel(_)
     | SetIndicated(_)
     | NewlineInString
-    | JoinTextLines(_)
-    | RemoveIndicated => true
+    | JoinTextLines(_) => true
     | Focus(_)
     | SampleFocus(_)
     | Escape(_)
@@ -325,7 +320,6 @@ let should_animate: t => bool =
     | SetIndicated(_)
     | NewlineInString
     | JoinTextLines(_)
-    | RemoveIndicated
     | Focus(_)
     | SampleFocus(_)
     | Escape(_) => true

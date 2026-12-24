@@ -1,4 +1,4 @@
-// Minimal stubs for browser globals needed by Ezjs_idb module initialization.
+// Minimal stubs for browser globals the tests need.
 // The test suite runs in Node.js which lacks these browser APIs.
 if (typeof window === "undefined") {
   globalThis.window = globalThis;

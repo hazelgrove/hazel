@@ -926,6 +926,19 @@ module QueryParams = {
   };
 };
 
+/* What has the focus when a probe does. */
+let probe_selector = ".live-offside[tabindex]";
+
+let from_probe = (evt: Js.t(#Dom_html.event)): bool =>
+  Js.Opt.case(
+    evt##.target,
+    () => false,
+    target =>
+      Js.Opt.test(
+        Js.Unsafe.coerce(target)##closest(Js.string(probe_selector)),
+      ),
+  );
+
 /* Navigate between the probe elements of a cell in document order.
    Finds the .live-offside[tabindex] elements in the focused one's editor,
    sorts them by visual position, and focuses the next/previous one.
@@ -946,12 +959,11 @@ let navigate_probes =
   open OptUtil.Syntax;
   let closest = (el: Js.t(Dom_html.element), selector: string) =>
     Js.Opt.to_option(el##closest(Js.string(selector)));
-  let probes = ".live-offside[tabindex]";
   let* current =
     Js.Opt.to_option(Dom_html.document##.activeElement)
-    |> Option.bind(~f=closest(_, probes));
+    |> Option.bind(~f=closest(_, probe_selector));
   let* editor = closest(current, ".code-editor");
-  let elements = editor##querySelectorAll(Js.string(probes));
+  let elements = editor##querySelectorAll(Js.string(probe_selector));
   let len = elements##.length;
   /* Collect elements with their bounding rects */
   let items = ref([]);

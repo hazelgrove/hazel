@@ -43,6 +43,57 @@ let shortcut_theme = (): Exp.t => {
   );
 };
 
+/* Puts the description of each action that has one in a comment on the line
+   above its field. Done on the segment, as a term built here has no place for
+   a comment, and before it is laid out, so that Reformat leaves the slide as
+   it is. */
+let with_descriptions: Haz3lcore.Segment.t => Haz3lcore.Segment.t = {
+  open Haz3lcore;
+  let described =
+    List.filter_map(
+      ~f=
+        a =>
+          Option.map(A.description(a), ~f=description =>
+            (Token.quote_label_when_necessary(A.label(a)), description)
+          ),
+      A.all,
+    );
+  let description_of = (p: Piece.t): option(string) =>
+    switch (p) {
+    | Tile(t) =>
+      List.Assoc.find(
+        described,
+        String.concat(Tile.label(t)),
+        ~equal=String.equal,
+      )
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => None
+    };
+  let newline = (): Piece.t => Secondary(Secondary.mk_newline(Id.mk()));
+  let end_line = (seg: Segment.t): Segment.t =>
+    Segment.trim_secondary(Right, seg) @ [newline()];
+  let describe_fields = (seg: Segment.t): Segment.t =>
+    List.exists(seg, ~f=p => Option.is_some(description_of(p)))
+      ? List.fold(seg, ~init=[], ~f=(before, p) =>
+          switch (description_of(p)) {
+          | None => before @ [p]
+          | Some(description) =>
+            end_line(before)
+            @ [
+              Piece.Secondary(
+                Secondary.mk(Id.mk(), "# " ++ description ++ " #"),
+              ),
+              newline(),
+              p,
+            ]
+          }
+        )
+        |> end_line
+      : seg;
+  Segment.map_deep(describe_fields);
+};
+
 let source = {
   open Haz3lcore;
   let exp =
@@ -54,6 +105,7 @@ let source = {
     ~settings=ExpToSegment.Settings.editable(~inline=false),
     exp,
   )
+  |> with_descriptions
   |> PrettySegment.prettify
   |> Zipper.unzip(~direction=Left)
   |> PersistentZipper.persist;
@@ -88,9 +140,13 @@ let entries_of = (v: Exp.t): list(TupleEntry.t(Exp.t)) =>
 /* Read the evaluated slide back out as an override table, flattening the
    sections away — the palette keys off the action label alone. An action the
    program leaves `Unbound` maps to None, which CLEARS a default binding
-   rather than falling back to it. */
+   rather than falling back to it.
+
+   While the slide has a type error, such as a misspelled or missing action,
+   the values keep the ascriptions they were checked under. Without stripping
+   them, one such error would drop every key the user has set. */
 let overrides_of_value = (value: Exp.t): list((string, option(string))) =>
-  List.concat_map(entries_of(value), ~f=section =>
+  List.concat_map(entries_of(DHExp.strip_ascriptions(value)), ~f=section =>
     switch (section) {
     | Language.Grammar.Labeled(_, _, group) =>
       List.filter_map(

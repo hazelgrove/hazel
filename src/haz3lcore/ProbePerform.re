@@ -719,6 +719,8 @@ let go =
     : Zipper.t =>
   switch (a) {
   | ToggleManual =>
+    /* The probe it removes may have the focus. */
+    FocusEffect.schedule_editor();
     switch (z.selection.content) {
     | [] =>
       switch (Indicated.index(z)) {
@@ -738,7 +740,7 @@ let go =
         toggle_probe(~syntax, id, ~info_map, z);
       | None => z
       }
-    }
+    };
   | ToggleAuto =>
     switch (Indicated.index(z)) {
     | Some(id) => toggle_multi(~syntax, id, info_map, z)

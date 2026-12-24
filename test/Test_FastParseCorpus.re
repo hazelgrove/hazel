@@ -62,7 +62,7 @@ let bundled_exercise_editors = (): list((string, Zipper.t)) => {
 /* Bundled exercises load indented. They were written when the editor
    computed indentation at layout time, so they were stored flat (every
    line at column 0) and loaded flat once indentation became the text's
-   own spaces. A line that re-indenting (Format › Indent) moves in must
+   own spaces. A line that re-indenting moves in must
    already be indented; how far is the author's call. */
 let exercises_keep_indentation = () => {
   let indented_lines = z =>

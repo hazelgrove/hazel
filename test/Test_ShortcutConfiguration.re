@@ -35,6 +35,108 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+/* The built-in slide after a user moves Undo to Meta+U and then makes one more
+   edit, which leaves a type error. The error must not cost them their keys. */
+let keys_survive = (~edit as (pattern, with_)) => {
+  let replace = (text, (pattern, with_)) => {
+    check(
+      bool,
+      "the slide has " ++ pattern,
+      true,
+      String.is_substring(text, ~substring=pattern),
+    );
+    String.substr_replace_first(text, ~pattern, ~with_);
+  };
+  let slide =
+    Web.ShortcutConfiguration.source.backup_text
+    |> replace(
+         _,
+         (
+           {|Undo = ^^keybinding(Bound([Meta], "z"))|},
+           {|Undo = ^^keybinding(Bound([Meta], "u"))|},
+         ),
+       )
+    |> replace(_, (pattern, with_))
+    |> Haz3lcore.Parser.to_zipper(~root=Exp)
+    |> Option.value_exn
+    |> Haz3lcore.PersistentZipper.persist;
+  let ana = Web.ShortcutConfiguration.expected_type;
+  check(
+    bool,
+    "the edit is a type error",
+    true,
+    ConfigSlideCheck.error_count(~ana, slide) > 0,
+  );
+  let overrides =
+    ConfigSlideCheck.evaluate(~ana, slide)
+    |> Web.ShortcutConfiguration.overrides_of_value;
+  check(
+    option(string),
+    "Undo has the user's key",
+    Some("ctrl+u"),
+    Web.ShortcutAction.hotkey(~overrides, Undo),
+  );
+  check(
+    int,
+    "every action but the edited one was read",
+    List.length(Web.ShortcutAction.all) - 1,
+    List.count(Web.ShortcutAction.all, ~f=a =>
+      List.Assoc.mem(
+        overrides,
+        Web.ShortcutAction.label(a),
+        ~equal=String.equal,
+      )
+    ),
+  );
+};
+
+let misspelled_action = () => keys_survive(~edit=("Fold =", "Fodl ="));
+
+let deleted_action = () =>
+  keys_survive(~edit=({|Fold = ^^keybinding(Bound([Alt], "f")),|}, ""));
+
+/* An unknown modifier must not leave the bare key bound: F alone would fold. */
+let misspelled_modifier = () =>
+  keys_survive(
+    ~edit=(
+      {|Fold = ^^keybinding(Bound([Alt]|},
+      {|Fold = ^^keybinding(Bound([Atl]|},
+    ),
+  );
+
+/* Both formatting commands leave the built-in slide as it ships, with each
+   description on the line above its action. */
+let slide_is_formatted = () => {
+  let zipper =
+    Haz3lcore.PersistentZipper.unpersist(
+      Web.ShortcutConfiguration.source,
+      ~root=Exp,
+    );
+  let print = Haz3lcore.Printer.of_zipper(~holes="");
+  let after = f =>
+    Test_Editing.perform(zipper, [Haz3lcore.Action.Format(f)]) |> print;
+  let slide = print(zipper);
+  check(string, "Tidy Spacing", slide, after(TidySpacing));
+  check(string, "Reformat", slide, after(Reformat));
+  let lines = String.split_lines(slide) |> List.map(~f=String.strip);
+  List.iter(Web.ShortcutAction.all, ~f=a =>
+    Option.iter(Web.ShortcutAction.description(a), ~f=description =>
+      check(
+        bool,
+        "described above its field: " ++ Web.ShortcutAction.label(a),
+        true,
+        List.findi(lines, ~f=(_, line) =>
+          String.equal(line, "# " ++ description ++ " #")
+        )
+        |> Option.bind(~f=((i, _)) => List.nth(lines, i + 1))
+        |> Option.exists(
+             ~f=String.is_substring(~substring=Web.ShortcutAction.label(a)),
+           ),
+      )
+    )
+  );
+};
+
 let tests = [
   (
     "ShortcutConfiguration.expected_type",
@@ -45,6 +147,26 @@ let tests = [
         builtin_source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Quick, analysis_is_engaged),
+      test_case(
+        "misspelling an action keeps the other keys",
+        `Quick,
+        misspelled_action,
+      ),
+      test_case(
+        "misspelling a modifier keeps the other keys",
+        `Quick,
+        misspelled_modifier,
+      ),
+      test_case(
+        "the built-in slide is formatted, with its descriptions",
+        `Quick,
+        slide_is_formatted,
+      ),
+      test_case(
+        "deleting an action keeps the other keys",
+        `Quick,
+        deleted_action,
+      ),
     ],
   ),
 ];

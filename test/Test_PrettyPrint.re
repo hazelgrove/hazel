@@ -1255,7 +1255,7 @@ else 3|},
   ),
 ];
 
-/* === SpaceNormalize canonicalize (Format(Spacing) backend) === */
+/* === SpaceNormalize canonicalize (Format(TidySpacing) backend) === */
 
 let respace = (input: string): string =>
   switch (Parser.to_segment(input, ~root=Exp)) {

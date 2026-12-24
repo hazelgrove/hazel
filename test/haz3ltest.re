@@ -151,6 +151,9 @@ let suites =
     @ Test_BrowserCheck.tests
     @ [Test_SettingsPanel.tests, Test_SidebarDefaults.tests]
     @ Test_ShortcutAction.tests
+    @ Test_FormatShortcuts.tests
+    @ Test_PaletteHotkeys.tests
+    @ Test_ProbeKeys.tests
     @ Test_Color.tests
     @ [
       Test_CodeColors.tests,

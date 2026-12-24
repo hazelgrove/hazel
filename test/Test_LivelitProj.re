@@ -119,7 +119,6 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       | SetSyntax(segment) => on_syntax(segment)
       | SampleFocus(_)
       | Probe(_)
-      | Remove
       | Escape(_)
       | EscapeToLineEnd(_)
       | JoinTextLines(_)

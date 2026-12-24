@@ -92,7 +92,6 @@ module Update: {
     | Dynamics
     | ProbeAll
     | AutoReindent
-    | FormatShortcut(Language.CoreSettings.FormatShortcut.t)
     | SelectionChunkiness
     | Assist
     | Elaborate

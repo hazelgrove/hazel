@@ -15,10 +15,17 @@ let open_command_palette = (): unit => {
   );
 };
 
+/* Whether an action's key, pressed in this event, runs the action: not if the
+   event comes from a probe and the action makes no sense there. */
+let accepts =
+    (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
+  !JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action);
+
 let of_contextual_action =
     (action: ContextualAction.t)
     : {
         .
+        "accepts": Js.readonly_prop(Js.t(Dom_html.keyboardEvent) => bool),
         "handler": Js.readonly_prop(unit => unit),
         "id": Js.readonly_prop(string),
         "mdIcon": Js.readonly_prop(Js.optdef(string)),
@@ -29,10 +36,15 @@ let of_contextual_action =
   [%js
    {
      val id = action.label;
-     val title = action.label;
+     val title =
+       switch (action.description) {
+       | Some(description) => action.label ++ ": " ++ description
+       | None => action.label
+       };
      val mdIcon = Js.Optdef.option(action.mdIcon);
      val hotkey = Js.Optdef.option(action.hotkey);
      val section = Js.Optdef.option(action.section);
+     val accepts = accepts(action.id);
      val handler =
        () => {
          switch (action.update_action) {
@@ -57,24 +69,23 @@ let apply_override =
       ~overrides: list((string, option(string))),
       action: ContextualAction.t,
     )
-    : ContextualAction.t =>
-  switch (List.Assoc.find(overrides, action.label, ~equal=String.equal)) {
-  | Some(hotkey) => {
-      ...action,
-      hotkey,
-    }
-  | None => action
-  };
+    : ContextualAction.t => {
+  ...action,
+  hotkey: ShortcutAction.hotkey(~overrides, action.id),
+};
 
-let initialize =
+let data =
     (
       ~overrides: list((string, option(string)))=[],
       actions: list(ContextualAction.t),
-    ) => {
-  let opts =
-    actions
-    |> List.map(~f=apply_override(~overrides))
-    |> List.map(~f=of_contextual_action)
-    |> Array.of_list;
-  Js.Unsafe.set(elem(), "data", Js.array(opts));
-};
+    )
+    : Js.Unsafe.any =>
+  actions
+  |> List.map(~f=apply_override(~overrides))
+  |> List.map(~f=of_contextual_action)
+  |> Array.of_list
+  |> Js.array
+  |> Js.Unsafe.inject;
+
+let initialize = (~overrides=?, actions: list(ContextualAction.t)) =>
+  Js.Unsafe.set(elem(), "data", data(~overrides?, actions));

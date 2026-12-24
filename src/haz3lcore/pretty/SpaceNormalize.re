@@ -11,7 +11,7 @@
  * runs between two tokens to policy width (one space or none). Runs
  * touching linebreaks (indentation, line-trailing spaces), comments,
  * or grout are left alone, so line structure and comments are never
- * affected. Canonicalize is opt-in (explicit Format action only). */
+ * affected. Canonicalize is opt-in (Format(TidySpacing) only). */
 
 let tight_after = ["(", "[", "^^", "@<", "."];
 let tight_before = [")", "]", ",", ";", ">", "."];

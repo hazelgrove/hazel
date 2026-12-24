@@ -573,7 +573,7 @@ let prebundle_harness =
     update: function () {},
   };
   var window = { __hazelBrowserBlocked: true };
-  var document = { activeElement: null };
+  var document = { activeElement: null, addEventListener: function () {} };
   |}
   ++ marker
   ++ {|
@@ -593,20 +593,20 @@ let prebundle_harness =
   return out;
 |};
 
-let prebundle_source = (): string =>
-  Str.global_replace(
-    Str.regexp("^import .*$"),
-    "",
-    read_file(repo_path("src/web/www/prebundle.js")),
-  );
-
-let shortcuts_wait_for_the_modal = () => {
+/* Runs [harness], JS with prebundle.js in place of [marker]. */
+let run_prebundle = (harness: string): Js.Unsafe.any => {
+  let prebundle =
+    Str.global_replace(
+      Str.regexp("^import .*$"),
+      "",
+      read_file(repo_path("src/web/www/prebundle.js")),
+    );
   let full =
-    switch (String.substr_index(prebundle_harness, ~pattern=marker)) {
+    switch (String.substr_index(harness, ~pattern=marker)) {
     | Some(i) =>
-      String.sub(prebundle_harness, ~pos=0, ~len=i)
-      ++ prebundle_source()
-      ++ String.drop_prefix(prebundle_harness, i + String.length(marker))
+      String.sub(harness, ~pos=0, ~len=i)
+      ++ prebundle
+      ++ String.drop_prefix(harness, i + String.length(marker))
     | None => failwith("harness marker missing")
     };
   let f =
@@ -614,7 +614,11 @@ let shortcuts_wait_for_the_modal = () => {
       Js.Unsafe.eval_string("Function"),
       [|Js.Unsafe.inject(Js.string(full))|],
     );
-  let out = Js.Unsafe.fun_call(f, [||]);
+  Js.Unsafe.fun_call(f, [||]);
+};
+
+let shortcuts_wait_for_the_modal = () => {
+  let out = run_prebundle(prebundle_harness);
   check(
     bool,
     "Ctrl+K filtered out under the modal",

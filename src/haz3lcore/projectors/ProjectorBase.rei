@@ -3,7 +3,6 @@ type syntax = Base.piece;
 type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe)
-  | Remove
   | Escape(Util.Direction.t)
   | EscapeToLineEnd(ProjectorCore.Kind.t)
   | SetSyntax(Base.segment)
