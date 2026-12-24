@@ -964,16 +964,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
 let fold_patterns_with_modes =
     (
       ~analyze:
-         (
-           ~ctx: Ctx.t,
-           ~ana: Typ.t,
-           ~duplicate_bindings: list(string),
-           Pat.t,
-           Map.t
-         ) =>
-         (Info.pat, Pat.t, Map.t),
+         (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
       ~ctx: Ctx.t,
-      ~duplicate_bindings=[],
       ps: list(Pat.t),
       modes,
       m,
@@ -981,7 +973,7 @@ let fold_patterns_with_modes =
   List.fold2_exn(
     ~f=
       ((ctx, tys, cons, m, infos, elabs), p, ana) =>
-        analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
+        analyze(~ctx, ~ana, p, m)
         |> (
           ((info, elab, m)) => (
             info.ctx,
