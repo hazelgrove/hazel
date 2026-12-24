@@ -210,7 +210,9 @@ type change =
    comes before the render that the last one asked for. */
 type held =
   | Move(bool, int)
-  | Meanwhile(change);
+  | Meanwhile(change)
+  | UndoMeanwhile
+  | RedoMeanwhile;
 
 type step =
   | Drag(size, list(held))
@@ -233,7 +235,9 @@ let show_step = {
   let show_held =
     fun
     | Move(early, n) => sprintf("%d%s", n, early ? "!" : "")
-    | Meanwhile(c) => "(" ++ show_change(c) ++ ")";
+    | Meanwhile(c) => "(" ++ show_change(c) ++ ")"
+    | UndoMeanwhile => "(undo)"
+    | RedoMeanwhile => "(redo)";
   fun
   | Drag(size, moves) =>
     sprintf(
@@ -289,6 +293,8 @@ let gen_step: QCheck.Gen.t(step) = {
     oneof_weighted([
       (4, map2((early, n) => Move(early, n), bool, near(size))),
       (1, map(c => Meanwhile(c), change)),
+      (1, return(UndoMeanwhile)),
+      (1, return(RedoMeanwhile)),
     ]);
   oneof_weighted([
     (
@@ -452,7 +458,7 @@ let undo_is_a_list_of_states =
           let t' = after(~move=false, t, state(m'));
           agree((m', t'));
         };
-        let take = ((m, t) as at, step) =>
+        let rec take = ((m, t) as at, step) =>
           switch (step, t) {
           | (Undo, { past: [now, ...past], _ }) =>
             agree((
@@ -484,6 +490,12 @@ let undo_is_a_list_of_states =
                 switch (held) {
                 | Meanwhile(c) =>
                   let (m, _) as at = change(at, c);
+                  (at, m);
+                | UndoMeanwhile =>
+                  let (m, _) as at = take(at, Undo);
+                  (at, m);
+                | RedoMeanwhile =>
+                  let (m, _) as at = take(at, Redo);
                   (at, m);
                 | Move(early, n) =>
                   let rendered = early ? rendered : m;
@@ -1210,6 +1222,33 @@ let tests = (
           "then the fold",
           (Some(12), 0),
           (probe(u).drawer_rows, List.length(probe(u).folds)),
+        );
+        /* undo and redo while the button is held, back to a step of the drag:
+           the next move is a step after it */
+        let move = (m, n) =>
+          apply(m, probe_local(~drag=id, m, resize(Rows, n)));
+        let fold = m =>
+          apply(m, probe_local(m, SetFold(fold_key(None), true)));
+        List.iter(
+          [
+            ("undo", apply(fold(move(m0, 12)), undo)),
+            ("redo", apply(apply(move(m0, 12), undo), redo)),
+          ],
+          ~f=((msg, back)) => {
+            check(
+              int,
+              msg ++ ": at the drag's step",
+              steps(m0) + 1,
+              steps(back),
+            );
+            let on = move(back, 11);
+            check(int, msg ++ ": a step more", steps(m0) + 2, steps(on));
+            check_sizes(
+              msg ++ ": back to where it was",
+              (Some(12), None, []),
+              sizes(apply(on, undo)),
+            );
+          },
         );
         let reset = shift_escape(m3);
         check_sizes("Shift+Escape", (None, None, []), sizes(reset));

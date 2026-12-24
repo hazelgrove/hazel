@@ -97,6 +97,8 @@ module Update = {
             redo_stack: [
               {
                 ...x,
+                /* no longer the drag's, even if redone while it goes on */
+                drag: None,
                 model:
                   Model.{
                     state: model.current,
@@ -153,7 +155,8 @@ module Update = {
         }
       /* a drag goes on: its step stays, unless it is back where it began */
       | (Some({ id, after, _ }), [{ drag: Some(first), _ }, ...rest])
-          when Id.equal(id, first.id) => {
+          /* after an undo, the last step may be an earlier one of its own */
+          when Id.equal(id, first.id) && List.is_empty(model.redo_stack) => {
           ...current,
           model: {
             current: current.model,

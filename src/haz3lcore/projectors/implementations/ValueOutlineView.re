@@ -117,11 +117,26 @@ let stop_attrs = ({ mark, tabbable, expanded, _ }: stop): list(Attr.t) =>
     }
   );
 
-/* [act] gets the head's element, which is unset once dispatch ends. */
+/* What a click on the caret of an opened leaf without a label does. */
+let fold_name = (key: path): string =>
+  switch (key.up) {
+  | [] => "Fold"
+  | [{ through, nth, _ }, ..._] =>
+    let item =
+      switch (through) {
+      | List => "item"
+      | Tuple => "entry"
+      | Ctor(_) => "argument"
+      };
+    sprintf("Fold %s %d", item, nth + 1);
+  };
+
+/* [name] is for a head with only its caret, which says nothing.
+   [act] gets the head's element, which is unset once dispatch ends. */
 let head =
     (
       ~kind: string,
-      ~bare=false,
+      ~name: option(string)=?,
       ~caret: option(string),
       ~stop: option(stop),
       ~act: option(Js.t(Dom_html.element)) => Effect.t(unit),
@@ -145,7 +160,9 @@ let head =
   span(
     ~attrs=
       [
-        Attr.classes(["fold-head", kind] @ (bare ? ["bare"] : [])),
+        Attr.classes(
+          ["fold-head", kind] @ (Option.is_some(name) ? ["bare"] : []),
+        ),
         /* Alt, Cmd, Ctrl and Shift clicks are the sample's (menu, pin, width) */
         Attr.on_click_js_of_ocaml(e => {
           let head = Js.Opt.to_option(e##.currentTarget);
@@ -164,6 +181,7 @@ let head =
           detail > 1 ? Effect.Prevent_default : Effect.Ignore;
         }),
       ]
+      @ Option.to_list(Option.map(name, ~f=Attr.create("aria-label")))
       @ (
         switch (stop) {
         | Some(s) => stop_attrs(s) @ [on_keydown(s)]
@@ -173,7 +191,13 @@ let head =
     (
       switch (caret) {
       | Some(c) => [
-          span(~attrs=[Attr.classes(["fold-caret"])], [text(c)]),
+          span(
+            ~attrs=[
+              Attr.classes(["fold-caret"]),
+              Attr.create("aria-hidden", "true"),
+            ],
+            [text(c)],
+          ),
         ]
       | None => []
       }
@@ -234,7 +258,7 @@ let rec view =
         ? [
           head(
             ~kind="opener",
-            ~bare=Option.is_none(label),
+            ~name=?Option.is_none(label) ? Some(fold_name(key)) : None,
             ~caret=Some({js|▾|js}),
             ~stop=stop(~expanded=true, mark),
             ~act=_ => on_fold(key, false),

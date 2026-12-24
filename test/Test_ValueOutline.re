@@ -1951,6 +1951,43 @@ let test_heads_by_keyboard = () => {
   );
 };
 
+/* A head that is only a caret, which readers don't say, has a name. */
+let test_caret_names = () => {
+  let v = value(sprintf("^^probe([1, %s])", long_string));
+  let node =
+    ValueOutlineView.mk(
+      ~tabbable=true,
+      ~on_key=() => Ui_effect.Ignore,
+      ~on_fold=(_, _) => Ui_effect.Ignore,
+      ~on_show=(_, _) => Ui_effect.Ignore,
+      ~view_seg=_ => Virtual_dom.Vdom.Node.none,
+      ValueOutline.whole(
+        layout(
+          u,
+          v,
+          ~width=40,
+          ~rows=15,
+          ~folds=set(path([step(List, ~nth=1)]), true),
+        ),
+      ),
+    )
+    |> H.unsafe_convert_exn;
+  let of_all = (selector, name) =>
+    List.map(H.select(node, ~selector), ~f=attr(_, name));
+  check(
+    list(option(string)),
+    "the list, by its bracket, and the string",
+    [None, Some("Fold item 2")],
+    of_all("[role=\"button\"]", "aria-label"),
+  );
+  check(
+    list(option(string)),
+    "carets",
+    [Some("true"), Some("true")],
+    of_all(".fold-caret", "aria-hidden"),
+  );
+};
+
 let tab_stops =
   property(
     "Tab stops once at each fold and count, from top to bottom",
@@ -2556,6 +2593,7 @@ let tests = (
       test_samples_of_other_shapes,
     ),
     test_case("paths of like entries", `Quick, test_paths_of_like_entries),
+    test_case("names of bare carets", `Quick, test_caret_names),
     test_case("heads by keyboard", `Quick, test_heads_by_keyboard),
     test_case("fill packs short items", `Quick, test_fill_packs_short_items),
     test_case(
