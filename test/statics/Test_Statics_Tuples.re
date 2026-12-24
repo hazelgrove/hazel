@@ -1202,6 +1202,32 @@ let tests = (
         );
       },
     ),
+    /* Each lift analyzes the value once, so nesting is linear. */
+    test_case(
+      "Nested lifts take time linear in their depth",
+      `Quick,
+      () => {
+        let depth = 20;
+        let typ =
+          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
+          );
+        let values =
+          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
+        let start = Stdlib.Sys.time();
+        ignore(
+          statics(
+            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "under 10 s",
+          true,
+          Float.(Stdlib.Sys.time() - start < 10.0),
+        );
+      },
+    ),
     test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
@@ -1366,6 +1392,18 @@ let tests = (
       ),
     ),
     fully_consistent_typecheck(
+      "Wide tuple lifted into a singleton label",
+      {|let x : (a=(Int, Int)) = (1, 2) in x|},
+      Some(prod_entries([labeled("a", parens(prod([int(), int()])))])),
+    ),
+    /* A hole can still be filled by a labeled value, so it keeps the whole
+       singleton as its type instead of being labeled now. */
+    fully_consistent_typecheck(
+      "Hole at a singleton labeled type",
+      {|? : (a=Int)|},
+      Some(prod_entries([labeled("a", int())])),
+    ),
+    fully_consistent_typecheck(
       "Singleton labeled argument function application with unknown type",
       {|(fun a=x->x)(a=1)|},
       Some(unknown(Internal)),
@@ -1398,6 +1436,16 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton labeled argument not labeled in pattern",
       {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Singleton labeled argument annotated in pattern",
+      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Wide tuple pattern at a singleton labeled argument",
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
       Some(int()),
     ),
     test_case("Unknown label in last position", `Quick, () => {

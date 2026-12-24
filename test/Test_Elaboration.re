@@ -969,6 +969,56 @@ in 1|},
         ),
       )
     ),
+    /* A hole is still fillable by anything, the label included, so it is
+       left alone until something fills it. */
+    test_case("Does not add a label to a hole", `Quick, () =>
+      alco_check(
+        "Hole keeps no label",
+        Exp.empty_hole(),
+        DHExp.strip_ascriptions(dhexp_of_uexp(parse_exp({|? : (a=Int)|}))),
+      )
+    ),
+    /* The record takes the value's id, so the value needs another, also
+       under the ascription that a type error puts around it. */
+    test_case("A lifted value doesn't share the record's id", `Quick, () =>
+      List.iter(
+        [
+          {|let x : (a=Int) = 1 in x|},
+          {|let x : (a=Int) = "s" in x|},
+          {|let x : (a=(b=Int)) = "s" in x|},
+          {|let x : (a=Int) = if true then "s" else "t" in x|},
+        ],
+        ~f=source => {
+          let ids = ref([]);
+          let _: Language.Exp.t =
+            TermBase.Exp.map_term(
+              ~f_exp=
+                (continue, e: Language.Exp.t) => {
+                  ids := [IdTagged.rep_id(e), ...ids^];
+                  continue(e);
+                },
+              dhexp_of_uexp(parse_exp(source)),
+            );
+          check(
+            bool,
+            source,
+            false,
+            List.contains_dup(ids^, ~compare=Id.compare),
+          );
+        },
+      )
+    ),
+    test_case("Adds a label to a wide tuple", `Quick, () =>
+      alco_check(
+        "Wide tuple becomes the labeled field",
+        Exp.(
+          tuple_entries([labeled("a", parens(tuple([int(1), int(2)])))])
+        ),
+        DHExp.strip_ascriptions(
+          dhexp_of_uexp(parse_exp({|(1, 2) : (a=(Int, Int))|})),
+        ),
+      )
+    ),
     /* ===== MODULE ELABORATION TESTS =====
        NOTE: Modules currently elaborate to labeled tuples.
        These tests will need updating when modules get their own
