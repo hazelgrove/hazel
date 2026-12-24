@@ -489,6 +489,58 @@ let probe_on_new_term = (~probe_all, ()) => {
   );
 };
 
+/* What the context menu shows */
+let menu_text = (cell: Web.CellEditor.Model.t): string => {
+  let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
+    cell.editor;
+  Web.ContextMenu.view(
+    ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~syntax=editor.syntax,
+    ~info_map=statics.info_map,
+    ~elaborated=statics.elaborated,
+    ~font_metrics=Web.FontMetrics.init,
+    ~model=context_menu,
+    editor.state.zipper,
+  )
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+};
+
+/* The right click toggles the menu. Opened on a term typed since statics
+   last ran, it offers what it would after the pause. */
+let menu_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let toggle = cell =>
+    Web.CellEditor.Update.update(
+      ~settings=probe_all_settings(probe_all),
+      MainEditor(ContextMenu(Toggle)),
+      cell,
+    ).
+      model;
+  let after_pause =
+    waiting
+    |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
+    |> toggle
+    |> menu_text;
+  check(
+    bool,
+    "there is a probe to add",
+    true,
+    String.is_substring(after_pause, ~substring="Add probe"),
+  );
+  let opened = toggle(waiting);
+  check(string, "the same within it", after_pause, menu_text(opened));
+  let closed = toggle(opened);
+  check(
+    bool,
+    "toggled again, closed",
+    false,
+    Web.CodeWithStatics.Model.context_menu_is_open(closed.editor),
+  );
+};
+
 let pause_tests = [
   test_case(
     "a probe on a term typed before the pause",
@@ -499,6 +551,16 @@ let pause_tests = [
     "the same with probe_all on",
     `Quick,
     probe_on_new_term(~probe_all=true),
+  ),
+  test_case(
+    "the context menu on a term typed before the pause",
+    `Quick,
+    menu_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same menu with probe_all on",
+    `Quick,
+    menu_on_new_term(~probe_all=true),
   ),
 ];
 

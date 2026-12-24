@@ -204,9 +204,14 @@ module Update = {
       model |> Updated.return_quiet;
     | ContextMenu(action) =>
       /* the menu offers what can be done with the term at the caret */
-      let model =
-        action == ContextMenu.Model.Open
-          ? with_current_statics(model) : model;
+      let opens =
+        switch (action) {
+        | Open => true
+        /* the right click */
+        | Toggle => !Model.context_menu_is_open(model)
+        | _ => false
+        };
+      let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
           ~info_map=model.statics.info_map,
