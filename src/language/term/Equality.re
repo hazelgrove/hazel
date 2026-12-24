@@ -846,8 +846,6 @@ let equality =
     | (Invalid(s1), Invalid(s2)) when String.equal(s1, s2) =>
       Some(Alphas.empty)
     | (Invalid(_), _) => None
-    /* A malformed type pattern's pieces are compared, not only counted:
-       `type A B = ...` and `type A C = ...` differ. */
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
@@ -885,7 +883,6 @@ let equality =
       true
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (Invalid(_), _) => false
-    /* As for type patterns: compare a malformed rule's pieces. */
     | (MultiHole(xs1), MultiHole(xs2))
         when
           List.length(xs1) == List.length(xs2)
