@@ -76,12 +76,19 @@ let tests = (
       "remold labels, and a child with none",
       on_each(
         [
-          repeat(() => [tile(["."]), tile(["a"])]),
-          repeat(() =>
-            [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+          lazy(repeat(() => [tile(["."]), tile(["a"])])),
+          lazy(
+            repeat(() =>
+              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+            )
           ),
-          [Piece.mk_tile(Form.classify_label(Exp, ["(", ")"]), [words])],
-          [tile(["a"]), ...repeat(() => [space(), space()])],
+          lazy([
+            Piece.mk_tile(
+              Form.classify_label(Exp, ["(", ")"]),
+              [Lazy.force(words)],
+            ),
+          ]),
+          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
         ],
         seg => {
           ignore(Segment.remold(seg, Sort.Typ));
