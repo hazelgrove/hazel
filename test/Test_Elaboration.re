@@ -1421,6 +1421,9 @@ module RuntimeSafeElaboration = {
             switch (p.term) {
             | Constructor(_) =>
               IdTagged.FreshGrammar.Pat.constructor("Yes", None)
+            /* The type within a labeled pattern that stands outside a tuple
+               is not elaborated. #2782 leaves no such pattern. */
+            | TupLabel(_, p) => continue(p)
             /* any other pattern is kept */
             | _ => continue(p)
             },
