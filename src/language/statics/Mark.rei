@@ -29,6 +29,13 @@ type tpat_shadow_src =
 type tpat_var_err =
   | Other
   | NotCapitalized;
+/* What a projection looks for its label in: a module's type is a tuple type
+   too, but its fields are called members. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type label_holder =
+  | Tuple
+  | Module;
+
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | BuiltinError(error_builtin)
@@ -42,7 +49,7 @@ type t =
   | BadTrivAp(Typ.t)
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
-  | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
+  | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
   | BadTheorem(Typ.t)
@@ -61,24 +68,15 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   | TypFreeTypeVariable(string)
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
