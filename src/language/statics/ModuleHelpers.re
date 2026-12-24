@@ -162,6 +162,8 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
              `let g(x)(g) = …`. */
           let funlet = FunctionSugar.detect(pat);
           modlet_bound_vars(pat)
+          /* A pattern that binds a name twice has its error there. */
+          |> List.stable_dedup(~compare=String.compare)
           |> List.filter(~f=keep)
           |> List.map(~f=name =>
                switch (funlet) {
