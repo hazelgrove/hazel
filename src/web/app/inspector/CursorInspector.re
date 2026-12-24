@@ -402,8 +402,40 @@ let warn_or_ok_view =
   };
 /* Why the types [tys], shown before this, are not shown by a name, where
    different names for one type came together. */
-let names_disagree_view = (~view_type, ~ctx, tys: list(Typ.t)): list(Node.t) =>
-  List.concat_map(tys, ~f=Naming.disagreements(ctx))
+let names_disagree_view = (~view_type, ~ctx, tys: list(Typ.t)): list(Node.t) => {
+  /* When more than one type is shown before the note (synthesized and
+     expected), name the type explicitly rather than saying "this type", and
+     drop duplicates shared by both. */
+  let multi = List.length(tys) > 1;
+  let seen = ref([]);
+  List.concat_map(tys, ~f=ty =>
+    Naming.disagreements(ctx, ty)
+    |> List.filter_map(~f=({ names, part }: Naming.names_for) => {
+         let part =
+           switch (part) {
+           | None when multi => Some(ty)
+           | None
+           | Some(_) => part
+           };
+         let entry: Naming.names_for = {
+           names,
+           part,
+         };
+         if (List.exists(seen^, ~f=(other: Naming.names_for) =>
+               List.equal(Typ.fast_equal, other.names, names)
+               && Option.equal(
+                    Typ.equal_up_to_aliases(ctx),
+                    other.part,
+                    part,
+                  )
+             )) {
+           None;
+         } else {
+           seen := [entry, ...seen^];
+           Some(entry);
+         };
+       })
+  )
   |> List.concat_map(~f=names =>
        [
          text("; "),
@@ -413,6 +445,7 @@ let names_disagree_view = (~view_type, ~ctx, tys: list(Typ.t)): list(Node.t) =>
             ),
        ]
      );
+};
 
 let common_ok_view =
     (

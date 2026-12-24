@@ -1666,6 +1666,49 @@ let tests = (
         );
         shows("[a, a, 3]", is_list, ["Age"], ~note=false);
         shows("[1, 2]", is_list, ["Int"], ~note=false);
+        /* When two types (syn and ana) are shown, name the disagreeing type
+           explicitly rather than saying "this type", and do not repeat a
+           disagreement present in both. */
+        let inconsistent =
+          text(ages ++ "(if true then a else s) : Bool", ~of_=is_if);
+        check(
+          bool,
+          inconsistent,
+          true,
+          in_order(
+            [
+              "Int",
+              "inconsistent with expected type",
+              "Bool",
+              "Age",
+              "and",
+              "Size",
+              "are two names for",
+              "Int",
+            ],
+            inconsistent,
+          ),
+        );
+        check(
+          bool,
+          "no ambiguous 'this type': " ++ inconsistent,
+          false,
+          String.is_substring(inconsistent, ~substring="this type"),
+        );
+        let dup =
+          text(
+            ages
+            ++ "(if true then (a, ?) else (s, ?)) :: [if true then (a, 1) else (s, 1)]",
+            ~of_=is_list,
+          );
+        let count_notes =
+          String.substr_index_all(
+            dup,
+            ~may_overlap=false,
+            ~pattern="names for",
+          )
+          |> List.length;
+        check(int, "deduplicated note: " ++ dup, 1, count_notes);
       },
     ),
   ],
