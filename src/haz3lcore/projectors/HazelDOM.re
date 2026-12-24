@@ -63,7 +63,10 @@ let handler_step_limit = 100000;
 
 /* The msg a payload event makes: the handler applied to the payload. A
    handler that loops would freeze the editor, so one that runs past
-   handler_step_limit makes none. */
+   handler_step_limit makes none. Nor does one that fails: a failure does
+   not raise, but ends in a term that is not a value (an error hole, a call
+   that could not be made, a failed cast, a hole), which no update can
+   read. */
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   try(
     switch (
@@ -73,7 +76,9 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) => Ok(msg)
+    | LimitedCompleted((msg, _)) when ValueChecker.is_value(msg) => Ok(msg)
+    | LimitedCompleted(_) =>
+      Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
       Error(
         "ran more than "
@@ -89,7 +94,7 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
    editor listens above, and stopping it here broke undo after a drag. */
 let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
-/* A handler that raises dispatches nothing. */
+/* A handler that makes no msg dispatches nothing. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
   switch (msg_of(handler, payload)) {
   | Ok(msg) => dispatch(dom, msg)

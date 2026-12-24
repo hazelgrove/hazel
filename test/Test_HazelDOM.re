@@ -312,6 +312,11 @@ let dispatch_table: list((string, DHExp.t, option(string))) =
     ({|fun (x, y) -> x * y|}, tuple([int(6), int(7)]), Some("42")),
     /* It never returns, and is stopped at the step limit. */
     ({|fun s -> let loop = fun x -> loop(x) in loop(s)|}, string("x"), None),
+    /* It fails, which ends not in a raise but in a term that is no value:
+       a call that cannot be made, an error hole, a hole. */
+    ({|fun s -> int_of_string(s) * 2|}, string("x"), None),
+    ({|fun n -> 1 / n|}, int(0), None),
+    ({|fun s -> ?|}, string("x"), None),
   ];
 
 let dispatch_tests =
@@ -499,6 +504,25 @@ let event_tests =
           [Test_Evaluator_Prelude.parse_and_evaluate({|"y?"|})],
           changed,
         );
+      },
+    ),
+    test_case(
+      "a handler that fails sends nothing",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Input([OnInput(fun s -> int_of_string(s) + 1)])|},
+          );
+        let (typed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.input_text(
+              node,
+              ~text="x",
+              ~extra_event_fields=extra,
+            )
+          );
+        check(list(Test_Evaluator_Prelude.dhexp_typ), "msgs", [], typed);
       },
     ),
   ];
