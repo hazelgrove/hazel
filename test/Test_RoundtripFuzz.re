@@ -1138,6 +1138,54 @@ let split_form_regressions = {
         ~edits=left(2) @ select(Left, 8) @ [insert("(")],
         ~expected="let x = (§1 in f((?)~?)¦",
       ),
+      /* A char-level selection keeps shards unreassembled until wrapping;
+         shards of the same cut form must still share one fresh id so an
+         unfinished form between them does not split them into two forms. */
+      Alcotest.test_case(
+        "wrapping a char-level selection keeps cut shards as one form",
+        `Quick,
+        () => {
+          let setup =
+            List.map(Token.to_list("if a then let x = 1 else c"), ~f=c =>
+              Act(Insert(c))
+            )
+            @ [start, ...right(5)];
+          let run = sel =>
+            List.fold_left(
+              setup @ sel @ [insert("(")],
+              ~init=open_editor(Zipper.init()),
+              ~f=edit,
+            ).
+              z;
+          let z_char = run(select(Right, 19));
+          let z_tok =
+            run(
+              List.init(11, ~f=_ =>
+                Act(Select(Resize(Local(Right, ByToken))))
+              ),
+            );
+          let rec multishard_tiles = (seg: Segment.t) =>
+            List.concat_map(seg, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) when Tile.arity(t) > 1 => [
+                  String.concat(~sep=" ", Tile.effective_label(t)),
+                  ...List.concat_map(t.children, ~f=multishard_tiles),
+                ]
+              | Tile(t) => List.concat_map(t.children, ~f=multishard_tiles)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => []
+              }
+            );
+          let tiles_of = z =>
+            multishard_tiles(Zipper.unselect_and_zip(~erase_buffer=true, z));
+          Alcotest.(check(list(string)))(
+            "char-level wrap matches token-level wrap",
+            tiles_of(z_tok),
+            tiles_of(z_char),
+          );
+        },
+      ),
     ],
   );
 };

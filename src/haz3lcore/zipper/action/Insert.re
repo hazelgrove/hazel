@@ -512,20 +512,34 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       |> List.map(~f=(t: Tile.t) => t.id)
     )
     @ List.map(z.relatives.ancestors, ~f=((a, _)) => a.id);
-  let content =
-    List.map(
-      ~f=
-        fun
-        | Piece.Tile(t)
-            when
-              !Tile.is_complete(t)
-              && List.mem(outer_ids, t.id, ~equal=Poly.equal) =>
+  /* One fresh id per cut form, so unreassembled shards of the same form in a
+   * char-level selection stay together as one form inside the new tile. */
+  let (_, content) =
+    List.fold_map(content, ~init=Id.Map.empty, ~f=(reid, piece) =>
+      switch (piece) {
+      | Piece.Tile(t)
+          when
+            !Tile.is_complete(t)
+            && List.mem(outer_ids, t.id, ~equal=Id.equal) =>
+        let (reid, id) =
+          switch (Id.Map.find(reid, t.id)) {
+          | Some(id) => (reid, id)
+          | None =>
+            let id = Id.mk();
+            (Id.Map.set(reid, ~key=t.id, ~data=id), id);
+          };
+        (
+          reid,
           Piece.Tile({
             ...t,
-            id: Id.mk(),
-          })
-        | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
-      content,
+            id,
+          }),
+        );
+      | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => (
+          reid,
+          p,
+        )
+      }
     );
   {
     ...z,
