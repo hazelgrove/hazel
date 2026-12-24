@@ -119,14 +119,9 @@ let binary_frame_tests = [
         Exp.tuple_extension(a(), hole_fill()),
       );
       check_compose(
-        "Dot1",
-        in_frame(m => Dot1(m, a())),
-        Exp.dot(hole_fill(), a()),
-      );
-      check_compose(
-        "Dot2",
-        in_frame(m => Dot2(a(), m)),
-        Exp.dot(a(), hole_fill()),
+        "Dot",
+        in_frame(m => Dot(m, Label.label("a"))),
+        Exp.dot(hole_fill(), Label.label("a")),
       );
     },
   ),
@@ -175,9 +170,14 @@ let unary_frame_tests = [
         Exp.un_op(Bool(Not): Operators.op_un, hole_fill()),
       );
       check_compose(
-        "TupLabel",
-        in_frame(m => TupLabel(Exp.label("l"), m)),
-        Exp.tup_label(Exp.label("l"), hole_fill()),
+        "Tuple, labeled entry",
+        in_frame(m =>
+          Tuple(
+            Labeled(IdTagged.IdTag.fresh(), Label.label("l"), m),
+            ([], []),
+          )
+        ),
+        Exp.tuple_entries([Exp.labeled("l", hole_fill())]),
       );
       check_compose(
         "Asc",
@@ -191,7 +191,7 @@ let unary_frame_tests = [
       );
       check_compose(
         "DeferredAp1",
-        in_frame(m => DeferredAp1(m, [a(), b()])),
+        in_frame(m => DeferredAp1(m, [Unlabeled(a()), Unlabeled(b())])),
         Exp.deferred_ap(hole_fill(), [a(), b()]),
       );
     },
@@ -258,7 +258,12 @@ let zipper_frame_tests = [
   test_case("Tuple: left siblings are stored reversed", `Quick, () =>
     check_compose(
       "Tuple",
-      in_frame(m => Tuple(m, ([b(), a()], [c()]))),
+      in_frame(m =>
+        Tuple(
+          Unlabeled(m),
+          ([Unlabeled(b()), Unlabeled(a())], [Unlabeled(c())]),
+        )
+      ),
       Exp.tuple([a(), b(), hole_fill(), c()]),
     )
   ),
@@ -288,7 +293,13 @@ let zipper_frame_tests = [
   test_case("DeferredAp2: left args are stored reversed", `Quick, () =>
     check_compose(
       "DeferredAp2",
-      in_frame(m => DeferredAp2(Exp.var("f"), m, ([b(), a()], [c()]))),
+      in_frame(m =>
+        DeferredAp2(
+          Exp.var("f"),
+          Unlabeled(m),
+          ([Unlabeled(b()), Unlabeled(a())], [Unlabeled(c())]),
+        )
+      ),
       Exp.deferred_ap(Exp.var("f"), [a(), b(), hole_fill(), c()]),
     )
   ),

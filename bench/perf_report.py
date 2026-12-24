@@ -6,11 +6,12 @@ them.
 
 Each side is a directory into which bench/perf-compare.sh copied the
 perf_work.bc.js, perf_incr.bc.js and hazel_bench.bc.js it built; any may be
-missing, which makes that measurement unavailable rather than an error.
+missing, which makes that measurement unavailable. Whether that, or anything
+else, fails the run: `failures`.
 
 Writes OUT/report.json, OUT/report.md (for the job summary), OUT/comment.md
 (the same without the per-program list, for the PR comment) and
-OUT/significant (see `verdict`). Standard library only; tested by
+OUT/significant (see `verdict`), and then exits with 1 if there are failures. Standard library only; tested by
 bench/test_perf_report.py.
 """
 
@@ -1004,12 +1005,66 @@ def not_compared(report):
             if not (report[key]["available"] or report[key]["significant"])]
 
 
+# The harnesses, and the comparisons each one's bundle is needed for.
+TARGETS = {"perf_work": ("editor", "work"), "perf_incr": ("incr",),
+           "hazel_bench": ("time",)}
+LOG_TAIL_LINES = 30
+
+
+def nothing_compared(report):
+    return not any(report[key]["available"] for key in NAME)
+
+
+def log_tail(out, name):
+    """The end of the build log OUT/build-NAME.log, or None."""
+    try:
+        with open(os.path.join(out, f"build-{name}.log"), errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    return "\n".join(l[-300:] for l in lines[-LOG_TAIL_LINES:])
+
+
+def failures(report, built, base_own, out):
+    """Why the run did not do its work, which makes it fail: a harness that
+    did not build on the head, or on the base although the base has one of its
+    own to fall back on; or nothing compared. built[side] holds the harnesses
+    with a bundle, base_own those the base has files for. A base from before
+    the harness existed is no failure, even if that leaves nothing compared."""
+    found = []
+
+    def add(message, targets, logs):
+        found.append({"message": message, "targets": targets,
+                      "logs": [{"name": f"build-{n}.log", "tail": tail}
+                               for n in logs
+                               for tail in [log_tail(out, n)] if tail is not None]})
+
+    for target in TARGETS:
+        if target not in built["head"]:
+            add(f"`bench/{target}.re` did not build on the head", [target],
+                [f"head-{target}"])
+        elif target not in built["base"] and target in base_own:
+            add(f"`bench/{target}.re` did not build on the base, neither the "
+                f"head's nor the base's own", [target],
+                [f"base-own-{target}", f"base-{target}"])
+    too_old = not base_own and not built["base"]
+    if nothing_compared(report) and not found and not too_old:
+        add("no comparison could be made", [], [])
+    return found
+
+
 def verdict(report):
-    """What perf_comment.js acts on: "true" if anything is significant;
-    otherwise "false" if everything was compared, or "incomplete: " and the
-    names of what was not, in which case an alert must not be resolved."""
+    """What perf_comment.js acts on: "unmeasured" if nothing was compared, or
+    the run failed and found nothing significant in the rest (an earlier
+    comment's findings then stay); "true" if anything is significant; "false" if
+    everything was compared, or "incomplete: " and the names of what was not,
+    in which case an alert must not be resolved."""
+    if nothing_compared(report):
+        return "unmeasured"
     if summary(report):
         return "true"
+    if report.get("failures"):
+        return "unmeasured"
     missing = not_compared(report)
     return "incomplete: " + ", ".join(missing) if missing else "false"
 
@@ -1019,12 +1074,33 @@ def render(report, full=True):
     comment (the job summary has it)."""
     lines = []
     sig = summary(report)
-    lines.append(f"Head `{report['head_label']}` against its merge base with "
-                 f"`dev`, `{report['base_label']}`.")
-    lines.append("")
+    head_line = (f"Head `{report['head_label']}` against its merge base, "
+                 f"`{report['base_label']}`.")
     missing = not_compared(report)
     advisory = "Advisory only: this check never blocks a merge."
-    if sig:
+    failed = report.get("failures", [])
+    unmeasured = bool(failed) or nothing_compared(report)
+    if not unmeasured:
+        lines.extend([head_line, ""])
+    if unmeasured:
+        # The first line, which perf_comment.js puts above its heading.
+        keys = [k for f in failed for t in f["targets"] for k in TARGETS[t]]
+        which = ("" if nothing_compared(report)
+                 else " for " + ", ".join(NAME[k] for k in NAME if k in keys))
+        rest = "" if nothing_compared(report) else " in the rest"
+        why = [f["message"] for f in failed]
+        lines.append(f"**⚠️ Nothing was measured{which}.** "
+                     + "".join(f"{m[0].upper()}{m[1:]}. " for m in why)
+                     + (f"Significant change{rest}: {'; '.join(sig)}. "
+                        if sig else "") + advisory)
+        lines.extend(["", head_line])
+        for log in (log for f in failed for log in f["logs"]):
+            # Build output is the pull request's: keep it inside its fence, and
+            # free of the comment's markers.
+            tail = log["tail"].replace("<!--", "<! --").replace("```", "` ` `")
+            lines.extend(["", f"<details><summary>End of {log['name']}</summary>",
+                          "", "```", tail, "```", "", "</details>"])
+    elif sig:
         lines.append("**⚠️ Significant change: " + "; ".join(sig) + ".** "
                      + (f"Not compared: {', '.join(missing)}. " if missing else "")
                      + advisory + " The deterministic budgets in "
@@ -1066,8 +1142,10 @@ def main():
                     default="head", help="whose perf_incr.re the base's bundle is")
     ap.add_argument("--base-time-harness", choices=["head", "base", "none"],
                     default="head", help="whose hazel_bench.re the base's bundle is")
-    ap.add_argument("--base-has-harness", action="store_true",
-                    help="the base has bench/ harness files of its own")
+    ap.add_argument("--base-own-harness", action="append", default=[],
+                    choices=list(TARGETS), metavar="TARGET",
+                    help="the base has this harness among its own bench/ files "
+                         "(repeatable)")
     ap.add_argument("--programs", nargs="+", required=True,
                     help="programs or directories of .hz files to count work on")
     ap.add_argument("--eval-bench", help="program to time evaluation of")
@@ -1112,7 +1190,7 @@ def main():
     report = {
         "base_label": args.base_label,
         "head_label": args.head_label,
-        "harness": {key: {"key": key, "used": used, "own": args.base_has_harness}
+        "harness": {key: {"key": key, "used": used, "own": bool(args.base_own_harness)}
                     for key, used in (("editor", args.base_work_harness),
                                       ("work", args.base_work_harness),
                                       ("incr", args.base_incr_harness),
@@ -1122,6 +1200,9 @@ def main():
         "incr": incr,
         "time": timings,
     }
+    built = {side: [t for t in TARGETS if bundle(d, f"{t}.bc.js")]
+             for side, d in dirs.items()}
+    report["failures"] = failures(report, built, args.base_own_harness, args.out)
     report["verdict"] = verdict(report)
     with open(os.path.join(args.out, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
@@ -1131,7 +1212,13 @@ def main():
         f.write(render(report, full=False))
     with open(os.path.join(args.out, "significant"), "w") as f:
         f.write(report["verdict"] + "\n")
-    print(render(report))
+    print(render(report), flush=True)
+    for failure in report["failures"]:
+        print(f"::error::Not measured: {failure['message']}", flush=True)
+        for log in failure["logs"]:
+            print(f"--- end of {log['name']} ---\n{log['tail']}", flush=True)
+    if report["failures"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

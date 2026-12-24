@@ -14,9 +14,7 @@ type cls =
   | Internal
   | Arrow
   | Prod
-  | TupLabel
   | Label
-  | ExplicitNonlabel
   | Sum
   | List
   | Var
@@ -53,8 +51,9 @@ let all_ids_temp: t => t;
 
 let replace_temp: t => t;
 
-/* ty with each type and type pattern node's ids its own: an id an earlier
-   node holds is replaced by a fresh one. With it, the id each fresh id
+/* ty with each type, type pattern, label and `=` tile's ids its own: an id
+   an earlier node holds is replaced by a fresh one, save that a singleton
+   product's `=` keeps holding its product's ids. With it, the id each fresh id
    replaces. A type built from source repeats ids: statics puts one alias
    body in every position that mentions the alias, and instantiating a
    polymorphic type copies its nodes. */
@@ -89,9 +88,69 @@ let of_source: list(source) => list(t);
    shape of a type without normalizing it must look through them. */
 let strip_wrappers: t => t;
 
-let match_tup_optional_label: t => option((option(string), t));
+/* What a product entry says about its label (TupleEntry.claim) */
+let label_claim: TupleEntry.t(t) => TupleEntry.claim;
 
-let match_tup_label: t => option((string, t));
+/* The entry, taking no label if that is asked: a bare `?` becomes `(?)`. */
+let closed_if: (bool, TupleEntry.t(t)) => TupleEntry.t(t);
+let is_closed: TupleEntry.t(t) => bool;
+
+/* Whether two product entries' labels agree, or may once their label holes
+   are filled (TupleEntry.line_up) */
+let may_line_up: (TupleEntry.t(t), TupleEntry.t(t)) => bool;
+/* Whether two products' entries fit each other in place, or may once their
+   label holes are filled (TupleEntry.line_up_all) */
+let may_line_up_all:
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => bool;
+/* Whether a tuple's entry may stand where the first entry is expected, as far
+   as labels go; one whose label is marked, only where no label is expected */
+let entry_may_fit:
+  (~label_is_marked: bool, TupleEntry.t(t), TupleEntry.t('e)) => bool;
+
+/* A tuple's entries in the order of the product's they go with
+   (TupleEntry.arrange), an entry without a label with the name of its
+   place, unless a label hole in the tuple could still be filled with it. A
+   tuple of another size is left as it is. */
+let align_entries:
+  (list(TupleEntry.t(t)), list(TupleEntry.t('e))) =>
+  list(TupleEntry.t('e));
+
+let match_tup_optional_label:
+  TupleEntry.t(t) => option((option(LabeledTuple.label), t));
+
+/* Whether the label of the entry's values is not known yet: the entry has a
+   label hole, or is `?` without a written label. One written with `_` is
+   not open. */
+let is_open_entry: TupleEntry.t(t) => bool;
+
+/* What a type in weak head normal form says about its values being tuples:
+   their entries, or that they may yet be tuples, or that none is one as the
+   type stands. A recursive type has to be unrolled first
+   (MatchedTyp.head). */
+type tuple_type =
+  | Entries(list(TupleEntry.t(t)))
+  | MayBeTuple
+  | NoTuple;
+let tuple_type: t => tuple_type;
+
+/* What the entry says about the label its values already have. The value of
+   an open entry may have any label or none, so that is as unknown as a label
+   hole, where label_claim says that the entry can take any. */
+let value_label_claim: TupleEntry.t(t) => TupleEntry.claim;
+
+/* A product entry's label and type, if it is labeled */
+let match_tup_label: TupleEntry.t(t) => option((LabeledTuple.label, t));
+
+/* match_tup_label in the shape LabeledTuple's helpers take */
+let get_label:
+  TupleEntry.t(t) => option((LabeledTuple.label, TupleEntry.t(t)));
+
+/* The ids ty's statics info is stored under: a product also owns its
+   entries' `=` tiles */
+let info_ids: t => list(Id.t);
+
+/* A product entry labeled by statics rather than written by the user */
+let labeled_entry: (LabeledTuple.label, t) => TupleEntry.t(t);
 
 let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
@@ -248,9 +307,17 @@ let equal: (t, t) => bool;
 
 let equal_with_annotations: (t, t) => bool;
 
-let project_type: (list(t), string) => option(t);
+/* The type of a product's field, or None if it has no such field. It is
+   unknown while an open entry (is_open_entry) may be that field. */
+let project_type: (list(TupleEntry.t(t)), string) => option(t);
 
-let product_extension: (list(t), list(t)) => term;
+let drop_explicit_nonlabel: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
+
+/* The type of a tuple of the first product extended with one of the second.
+   None if it is not known: an open entry (is_open_entry) may have a label of
+   the other side, and then the two are one entry. */
+let product_extension:
+  (list(TupleEntry.t(t)), list(TupleEntry.t(t))) => option(t);
 
 /**
  * Removes duplicate labels from a given list of types inside a tuple.
@@ -264,7 +331,8 @@ let product_extension: (list(t), list(t)) => term;
  *         is kept (with type Unknown(Internal)), and all subsequent occurrences are removed.
  */
 let remove_duplicate_labels:
-  (~duplicate_labels: list(string), list(t)) => list(t);
+  (~duplicate_labels: list(LabeledTuple.label), list(TupleEntry.t(t))) =>
+  list(TupleEntry.t(t));
 
 let weak_head_normalize: (~rec_counter: int=?, Ctx.t, t) => t;
 
@@ -315,14 +383,22 @@ let recursive_def: (TPat.t, t) => alias_def;
 /* Structural canonicalization WITHOUT alias expansion: desugars Sig,
    computes tuple projections/extensions, dedups labels, strips wrapper
    noise — but leaves every alias compact. This is the right form for
-   types EMBEDDED into elaborations (ascriptions, recorded elab_syn_ty):
-   they only need to be resolvable in ctx, and expanding them is what
-   made large-sum programs quadratically slow downstream. */
+   types RECORDED by statics (elab_syn_ty): they only need to be
+   resolvable in ctx, and expanding them is what made large-sum programs
+   quadratically slow downstream. A type embedded in an elaborated term
+   (an ascription, a constructor's type) must be fully normalized instead:
+   the evaluator has no ctx to resolve an alias in. */
 let canonicalize: (Ctx.t, t) => t;
 
 /* [seen] holds the (recursive type, other type) pairs being met through an
-   unrolling on the way here. */
-let meet: (~seen: list((t, t))=?, Ctx.t, t, t) => option(t);
+   unrolling on the way here. With `labels_known`, there is no meet while it
+   is not known whether the labels of two products fit: a label hole could be
+   filled so that they do not. */
+let meet:
+  (~seen: list((t, t))=?, ~labels_known: bool=?, Ctx.t, t, t) => option(t);
+
+/* Each `?` that asks for synthesis made one that is not known */
+let synswitch_to_internal: t => t;
 
 /* REQUIRES NORMALIZED TYPES
    Remove synswitches from t1 by matching against t2 */
@@ -350,6 +426,12 @@ let is_ana_atom: t => option(Atom.cls);
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
+
+/* A type statics worked out, ready to be shown to a reader. It tells an
+   entry that takes no label, `(?)`, from one that may still get one, `?`; no
+   reader can, so here both are `?`. Only for showing: read back, `((?), Int)`
+   would be `(?, Int)`. */
+let as_shown: t => t;
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
    Type variables print apart (see written_apart_by). */
