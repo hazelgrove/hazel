@@ -563,6 +563,9 @@ let run_update = (cmd: any): any => {
       V.foreign_pending := [(id, at(args, 1)), ...V.foreign_pending^];
       /* foreign_set answers (), a tuple of nothing: an empty array */
       go(call(at(body, 1), Js.Unsafe.js_expr("[]")));
+    /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the update
+       then runs on the interpreter, whose runner walks them
+       (UpdateCmdRunner.run_cmd) */
     | n => unsupported("an update's command hazel-jit does not run: " ++ n)
     };
   };
