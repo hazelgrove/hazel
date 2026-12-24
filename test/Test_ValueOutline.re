@@ -1486,6 +1486,35 @@ let test_group_with_no_room = () => {
   );
 };
 
+let test_one_col_leaf_past_width_is_not_summary = () => {
+  let v =
+    value({|^^probe((very_long_field_name_exceeding_twenty = 1, b = 2))|});
+  let o = layout(u, v, ~width=20, ~rows=15, ~folds=no_folds);
+  check_lines(
+    "one-column leaf prints whole",
+    ["(", "  very_long_field_name_exceeding_twenty = 1,", "  b = 2", ")"],
+    lines(o),
+  );
+  let summaries =
+    switch (o) {
+    | Block(b) =>
+      List.filter_map(
+        b.kids,
+        ~f=
+          fun
+          | Row(label, Summary(_, _), _) => Some(label)
+          | _ => None,
+      )
+    | _ => fail("expected open tuple block")
+    };
+  check(
+    list(option(string)),
+    "a leaf shown in full is Text, not a clickable Summary",
+    [],
+    summaries,
+  );
+};
+
 let unfolded_is_whole =
   property(
     "unfolding everything shows the whole value",
@@ -1884,19 +1913,17 @@ let test_paths_of_like_entries = () => {
        )
     |> heads
     |> List.map(~f=fst);
-  let named = l => E.labeled(l, E.int(1));
+  let v = E.int(10);
+  let named = l => E.labeled(l, v);
   let bare =
-    E.labeled'(
-      Language.IdTagged.FreshGrammar.Label.explicit_non_label(),
-      E.int(1),
-    );
+    E.labeled'(Language.IdTagged.FreshGrammar.Label.explicit_non_label(), v);
   let entry = (~name=?, nth) => path([step(Tuple, ~name?, ~nth)]);
   let tuple = path([], ~part=Tuple);
   check(
     list(path_t),
     "without a label, by number among those, marked as such or not",
     [tuple, entry(0), entry(0, ~name="a"), entry(1), entry(2)],
-    keys([bare, named("a"), Unlabeled(E.int(1)), bare]),
+    keys([bare, named("a"), Unlabeled(v), bare]),
   );
   check(
     list(path_t),
@@ -2739,6 +2766,11 @@ let tests = (
       test_name_wider_than_drawer,
     ),
     test_case("a group with no room", `Quick, test_group_with_no_room),
+    test_case(
+      "one-column leaf past width is not a summary",
+      `Quick,
+      test_one_col_leaf_past_width_is_not_summary,
+    ),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
     test_case("folding forms", `Quick, test_folding_forms),
