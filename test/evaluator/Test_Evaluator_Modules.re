@@ -150,6 +150,22 @@ let test_module_of_one_value =
         "42",
         {|let m : { let n : { let x : Int }; let y : Int } = { let n = { let x = 42 }; let y = 1 } in m.n.x|},
       );
+      parse_and_evaluate_test(
+        "42",
+        {|let m = { let x = 42 } in let n : { let x : Int } = m in n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let n : { let x : Int } = if true then { let x = 42 } else { let x = 0 } in n.x|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in x.a.y|},
+      );
     },
   );
 

@@ -61,6 +61,7 @@ let singleton_lift_tests = [
     [
       ("(a=1)", "let r = (a=1) in r : (a=Int)"),
       ("(a=1)", "let r = (a=1) in let x : (a=Int) = r in x"),
+      ("1", "let r = (a=1) in let x : (a=Int) = r in x.a"),
       ("1", "let r = (a=1) in let (a=x) = r in x"),
       ("1", "let (a=x) = (let y = (a=1) in y) in x"),
       ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
