@@ -207,9 +207,30 @@ let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
    failed. What a function does when it is called is not looked at. */
 let rec is_finished = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(es) when List.exists(es, ~f=TupleEntry.label_unknown) => false
+  /* `_=` is dropped from a tuple of two or more entries (below). */
+  | Tuple(es)
+      when
+        List.exists(es, ~f=TupleEntry.label_unknown)
+        || List.length(es) >= 2
+        && List.exists(es, ~f=TupleEntry.is_explicit_nonlabel) =>
+    false
+  /* It has yet to become a list. */
+  | Cons(_) => false
   /* any other form */
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
+  };
+
+/* Drop `_=` when a tuple of 2+ entries is finished; None if nothing changes. */
+let drop_explicit_nonlabel =
+    (entries: list(TupleEntry.t(DHExp.t)))
+    : option(list(TupleEntry.t(DHExp.t))) =>
+  if (List.length(entries) >= 2
+      && List.exists(entries, ~f=TupleEntry.is_explicit_nonlabel)
+      && !List.exists(entries, ~f=TupleEntry.label_unknown)
+      && List.for_all(entries, ~f=e => is_finished(TupleEntry.value(e)))) {
+    Some(TupleEntry.drop_explicit_nonlabel(entries));
+  } else {
+    None;
   };
 
 let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
@@ -317,8 +338,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             entry,
           )
         );
+      let (dropped, es') =
+        switch (drop_explicit_nonlabel(es')) {
+        | Some(es') => (true, es')
+        | None => (false, es')
+        };
       Some(
-        unchanged(arranged, es)
+        !dropped
+        && unchanged(arranged, es)
         && unchanged(
              List.map(~f=TupleEntry.value, es),
              List.map(~f=TupleEntry.value, es'),
