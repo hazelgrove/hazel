@@ -53,10 +53,11 @@ GitHub Actions secrets used (names only):
   Purge on `hazel.org`, for the post-deploy purge.
 - `CLOUDFLARE_ZONE_ID`: the `hazel.org` zone's ID.
 
-Uploads set `Cache-Control: public, max-age=300`. Build filenames
-(`hazel.js`, `worker.js`, ...) aren't content-hashed, so a short lifetime lets a
-new deploy show up within minutes while traffic spikes are still served from
-Cloudflare's cache.
+Uploads set `Cache-Control: public, max-age=0, s-maxage=300`. Build filenames
+(`hazel.js`, `worker.js`, ...) aren't content-hashed, so a browser asks on each
+load whether its copy is still the newest. Cloudflare keeps the files for five
+minutes, or until a deploy purges them, so traffic spikes are still served from
+its cache.
 
 `AWS_REQUEST_CHECKSUM_CALCULATION` / `AWS_RESPONSE_CHECKSUM_VALIDATION` are set
 to `when_required` because newer `aws` CLIs send checksum headers R2 may
@@ -150,7 +151,7 @@ spend crosses its threshold.
 ## Checking a preview
 
 ```sh
-curl -sI https://build.hazel.org/<branch>/ | grep -iE '^HTTP|cf-cache-status|cache-control|content-type'
+curl -s -o /dev/null -D - https://build.hazel.org/<branch>/ | grep -iE '^HTTP|cf-cache-status|cache-control|content-type'
 ```
 
 `cf-cache-status: HIT` means it came from Cloudflare's cache; `MISS` or
