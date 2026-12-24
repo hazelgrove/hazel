@@ -290,17 +290,6 @@ and is_function = (d: DHExp.t): bool =>
   | _ => false
   };
 
-/* Whether a cast of the constructor [d], which takes an argument or a type, to
-   [ty] says nothing that it does not: it is then neither shown nor kept beside
-   the one to its own type. */
-let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
-  switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_for_good(own, ty)) && says_all(own, ty)
-  | Some(_)
-  | None => false
-  };
-
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
    entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
    whose type it did not know is lifted here, by the same rule
@@ -456,6 +445,19 @@ let lifts_after_all = {
     && !Typ.fast_equal(first, last): bool
   );
 };
+
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    Option.is_some(meet_for_good(own, ty))
+    && says_all(own, ty)
+    && !lifts_after_all(~first=own, ~last=ty)
+  | Some(_)
+  | None => false
+  };
 
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
