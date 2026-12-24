@@ -73,17 +73,28 @@ let parse = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 let statics = src => StandaloneProgram.statics_and_elab(parse(src));
 let evaluate = elab => fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
 
-/* What the hole in the program is expected to be. */
-let hole = (family, n): Info.exp =>
-  Id.Map.data(fst(statics(program(family, "?", n))))
+let hole_in = (infos: Statics.Map.t): Info.exp =>
+  Id.Map.data(infos)
   |> List.find_map(
        ~f=
          fun
          | Info.InfoExp({ user_term: { term: EmptyHole, _ }, _ } as info) =>
            Some(info)
-         | _ => None,
+         | InfoExp(_)
+         | InfoDrv(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoLabel(_)
+         | Secondary(_) => None,
      )
   |> Option.value_exn;
+/* What the hole in the program is expected to be. */
+let hole = (family, n): Info.exp =>
+  hole_in(fst(statics(program(family, "?", n))));
 let hole_type = (family, n) => hole(family, n).ana;
 
 let text = Printer.of_segment(~holes="?");
@@ -278,16 +289,7 @@ let cuts = [
         |> Option.value_exn(~message="load");
       check(string, "loaded", src, text(segment));
       let (info_map, elab) = statics(src);
-      let info =
-        Id.Map.data(info_map)
-        |> List.find_map(
-             ~f=
-               fun
-               | Info.InfoExp({ user_term: { term: EmptyHole, _ }, _ } as i) =>
-                 Some(i)
-               | _ => None,
-           )
-        |> Option.value_exn;
+      let info = hole_in(info_map);
       check(string, "printed", ty, Typ.pretty_print(info.ana));
       check(
         string,
@@ -647,7 +649,14 @@ let walks = [
             ancestors: [],
             ctx: Ctx.empty,
           })
-        | _ => fail("no info")
+        | Some(
+            InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => fail("no info")
         };
       /* The shared object is gone through a second time, and there under another
          expectation than the copy is: as a part, as an argument. */
@@ -743,7 +752,11 @@ let messages =
             objects(result(value)),
             objects(result(back)),
           )
-        | _ => fail("no response")
+        | Result({ response: [] | [_, _, ..._], _ })
+        | Ack(_)
+        | ReusePlan(_)
+        | Stream(_)
+        | Coverage(_) => fail("no response")
         };
         (
           bytes(Encoding.size_request(request)),
