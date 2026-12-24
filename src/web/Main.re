@@ -108,6 +108,20 @@ let apply =
     : CrashHandling.Model.t => {
   restart_caret_animation();
 
+  /* Autosave writes only the open slide, so what a link opened has to be
+     saved before it is left. */
+  switch (action) {
+  | Page.Update.Editors(
+      SwitchMode(_) | ShowConfig(_) |
+      Scratch(SwitchSlide(_) | AddSlide | AddDrvSlide),
+    ) =>
+    ShareLink.before_leaving_slide(
+      ~crashed=Option.is_some(CrashHandling.current_exception^), ~save=() =>
+      Page.Store.save(model.model.current.current)
+    )
+  | _ => ()
+  };
+
   /* This function is split into two phases, update and calculate.
      The intention is that eventually, the calculate phase will be
      done automatically by incremental calculation. */
@@ -129,6 +143,13 @@ let apply =
       model,
       updated.model,
     );
+  switch (action) {
+  | Page.Update.Save =>
+    ShareLink.after_save(
+      ~crashed=Option.is_some(CrashHandling.current_exception^),
+    )
+  | _ => ()
+  };
 
   latest_page := Some(model'.model.current.current);
   if (updated.is_edit) {
@@ -274,7 +295,9 @@ let start = default_model => {
        crashed, and every reload would crash again. Autosave already skips
        saving then (CrashHandling drops actions during an exception). */
     JsUtil.on_page_leave(() =>
-      if (Option.is_none(CrashHandling.current_exception^)) {
+      if (ShareLink.may_save_on_leave(
+            ~crashed=Option.is_some(CrashHandling.current_exception^),
+          )) {
         Option.iter(latest_page^, ~f=page =>
           HazelDB.kv_journal(() => Page.Store.save(page))
         );
@@ -295,17 +318,6 @@ let start = default_model => {
         ),
       );
     });
-    /* Only here, with the page up, is a share link done with: saved, then
-       out of the address, so that a reload shows the scratchpad as edited
-       since. Not on the crash screen, as above: Hazel still opens without
-       the link. */
-    if (ShareLink.in_address()
-        && Option.is_none(CrashHandling.current_exception^)) {
-      Page.Store.save(
-        default_model.CrashHandling.Model.model.current.current,
-      );
-      ShareLink.clear_address();
-    };
     // Sync log count from database
     Log.sync_count();
   };

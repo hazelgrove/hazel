@@ -37,3 +37,16 @@ let current = (): option(t) => of_params(JsUtil.QueryParams.get_param);
 
 let clear_address = (): unit =>
   JsUtil.QueryParams.remove_params([name_param, text_param]);
+
+let may_save_on_leave = (~crashed: bool): bool => !crashed && !in_address();
+
+let before_leaving_slide = (~crashed: bool, ~save: unit => unit): unit =>
+  if (!crashed && in_address()) {
+    save();
+    clear_address();
+  };
+
+let after_save = (~crashed: bool): unit =>
+  if (!crashed && in_address()) {
+    clear_address();
+  };

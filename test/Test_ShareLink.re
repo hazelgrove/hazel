@@ -238,9 +238,7 @@ let adding = [
   case("a new scratchpad's number is not one whose storage is used", () => {
     let m: ScratchMode.Model.t = {
       current: 0,
-      scratchpads: [
-        ScratchMode.Scratchpad.blank_code("Scratchpad 1:agent"),
-      ],
+      scratchpads: [ScratchMode.Scratchpad.blank_code("Scratchpad 1:agent")],
     };
     check(
       list(string),
@@ -367,6 +365,65 @@ let address = [
           );
         | other => fail("opened " ++ Editors.Model.mode_string(other))
         }
+      )
+    );
+  }),
+  case("a link is not done with until autosave has saved without a crash", () => {
+    let url =
+      ShareLink.url({
+        name: "Demo",
+        text: "1",
+      });
+    at_address("http://localhost/", _ =>
+      at_address(
+        url,
+        _ => {
+          check(
+            bool,
+            "leaving does not save",
+            false,
+            ShareLink.may_save_on_leave(~crashed=false),
+          );
+          ShareLink.after_save(~crashed=true);
+          check(bool, "kept on a crash", true, ShareLink.in_address());
+          ShareLink.after_save(~crashed=false);
+          check(bool, "taken out", false, ShareLink.in_address());
+          check(
+            bool,
+            "leaving saves again",
+            true,
+            ShareLink.may_save_on_leave(~crashed=false),
+          );
+          check(
+            bool,
+            "but not a crashed page",
+            false,
+            ShareLink.may_save_on_leave(~crashed=true),
+          );
+        },
+      )
+    );
+  }),
+  case("an unsaved link is saved before its slide is left", () => {
+    let url =
+      ShareLink.url({
+        name: "Demo",
+        text: "1",
+      });
+    let saves = ref(0);
+    let leave = (~crashed) =>
+      ShareLink.before_leaving_slide(~crashed, ~save=() => incr(saves));
+    at_address("http://localhost/", _ =>
+      at_address(
+        url,
+        _ => {
+          leave(~crashed=true);
+          check(int, "not a crashed page", 0, saves^);
+          leave(~crashed=false);
+          leave(~crashed=false);
+          check(int, "once", 1, saves^);
+          check(bool, "taken out", false, ShareLink.in_address());
+        },
       )
     );
   }),
