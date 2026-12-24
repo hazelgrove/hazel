@@ -411,8 +411,7 @@ and external_precedence_any = (any: Any.t): Precedence.t =>
   /* A label is one token, or a malformed one's multihole */
   | Label({ term: MultiHole(xs), annotation }) =>
     external_precedence_multihole(annotation, xs)
-  | Label({ term: Invalid(_) | EmptyHole | Label(_) | ExplicitNonlabel, _ }) =>
-    Precedence.max
+  | Label({ term: Invalid(_) | EmptyHole | Label(_) | ExplicitNonlabel, _ }) => Precedence.max
   /* No precedence is defined for these sorts, so assume the loosest. */
   | TPat(_)
   | Rul(_)
