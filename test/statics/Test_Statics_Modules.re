@@ -1285,6 +1285,26 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_module_reordered_members_match_sig =
+  Alcotest.test_case(
+    "A module's members match its signature regardless of order", `Quick, () =>
+    List.iter(
+      [
+        {|module M : { let x : Int; let y : Bool } = { let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module M : { let x : Int; let y : Bool } = { let x = "first"; let y = true; let x = 1 } in (M.x, M.y)|},
+        {|module Outer : { module A : { let x : Int }; module B : { let y : Bool } } = { module B = { let y = true }; module A = { let x = 1 } } in (Outer.A.x, Outer.B.y)|},
+        {|let f = fun (m : { let x : Int; let y : Bool }) -> (m.x, m.y) in f({ let y = true; let x = 1 })|},
+      ],
+      ~f=src =>
+      Alcotest.check(
+        Alcotest.int,
+        src,
+        0,
+        src |> parse_exp |> statics |> errors |> List.length,
+      )
+    )
+  );
+
 let tests = (
   "Statics.Modules",
   [
@@ -1436,5 +1456,6 @@ let tests = (
     test_let_sig_unbound_type_reported_once,
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
+    test_module_reordered_members_match_sig,
   ],
 );

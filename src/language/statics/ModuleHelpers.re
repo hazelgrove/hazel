@@ -409,6 +409,23 @@ let wrap_item =
 let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
+  /* Arrange exported fields to match the signature's order, as tuple literals
+     do (MatchedTyp.prod_strict). */
+  let value_exports =
+    switch (Option.map(ana, ~f=ana => Typ.strip_wrappers(ana).term)) {
+    | Some(Prod(fields))
+        when List.length(fields) == List.length(value_exports) =>
+      TupleEntry.arrange(
+        ~place=Typ.label_claim,
+        ~entry=
+          ({ name, _ }: value_export) =>
+            TupleEntry.term_claim(TupleEntry.labeled(name, ())),
+        fields,
+        value_exports,
+      )
+    /* Any other expected type has no matching product fields to arrange by. */
+    | _ => value_exports
+    };
   /* The signature is of the last item of each name, the one that is exported. */
   let (expanded, _) =
     List.fold_right(
