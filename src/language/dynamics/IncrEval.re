@@ -54,7 +54,8 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
-  /* Steps of the evaluation that produced this cache. */
+  /* Steps of the evaluation that produced this cache; while it still runs,
+     those up to the last entry it completed. */
   steps: int,
 };
 
@@ -97,10 +98,13 @@ let add_entry =
 };
 
 let add_outbox_entry =
-    (id: Id.t, entry: entry('state), outbox: outbox('state))
+    (~steps: int, id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
   ...outbox,
-  completed: add_entry(id, entry, outbox.completed),
+  completed: {
+    ...add_entry(id, entry, outbox.completed),
+    steps,
+  },
 };
 
 let set_outbox_current =
@@ -127,7 +131,11 @@ let add_stream = (stream: t('state), incr: t('state)): t('state) => {
 
 let merge_outbox =
     (stream: outbox('state), outbox: outbox('state)): outbox('state) => {
-  completed: add_stream(stream.completed, outbox.completed),
+  completed: {
+    ...add_stream(stream.completed, outbox.completed),
+    /* An update without entries has no steps. */
+    steps: Int.max(stream.completed.steps, outbox.completed.steps),
+  },
   /* A slice that only finished completed entries (or only stepped through
    * non-program ids) may omit current. Keep the prior in-flight publish so
    * mid-stream UI state does not flicker away between slices. */

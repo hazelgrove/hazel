@@ -503,7 +503,13 @@ let rec evaluate =
 
           switch (outbox) {
           | Some(outbox) =>
-            outbox := IncrEval.add_outbox_entry(expr_id, entry, outbox^)
+            outbox :=
+              IncrEval.add_outbox_entry(
+                ~steps=state^.step_count,
+                expr_id,
+                entry,
+                outbox^,
+              )
           | None => ()
           };
           state := EvaluatorState.add_incr_entry(state^, expr_id, entry);

@@ -229,10 +229,23 @@ module Update = {
         model.streaming_outbox
         |> Calc.get_saved(None)
         |> Option.value(~default=IncrEval.empty_outbox);
+      let merged = IncrEval.merge_outbox(stream, current);
       {
         ...model,
-        streaming_outbox:
-          Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
+        streaming_outbox: Calc.Calculated(Some(merged)),
+        /* What has finished is the cache of the next evaluation, should an
+         * edit come before this one ends. All of it is from this evaluation,
+         * so never mix it with the cache before. After an edit the model waits
+         * for a new plan, and an update that was still on its way is of the
+         * evaluation before. */
+        incr_eval:
+          switch (Calc.get_value(model.result)) {
+          | ProgramResult.ResultPending(Evaluating) =>
+            Calc.Calculated(merged.completed)
+          | ProgramResult.ResultPending(AwaitingWorkerAck)
+          | ProgramResult.ResultOk(_)
+          | ProgramResult.ResultFail(_) => model.incr_eval
+          },
         streaming_state: Calc.Pending,
         pending_eval_ids:
           EvalWorklist.remove_streamed_ids(stream, model.pending_eval_ids),
@@ -418,10 +431,8 @@ module Update = {
         let.calc result = result
         and.calc streaming_outbox = streaming_outbox;
         switch (result, streaming_outbox) {
-        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) => {
-            ...streaming_outbox.completed,
-            steps: Calc.get_saved(IncrEval.empty, incr_eval).steps,
-          }
+        | (ProgramResult.ResultPending(_), Some(streaming_outbox)) =>
+          streaming_outbox.completed
         | (ProgramResult.ResultPending(_), None) =>
           incr_eval |> Calc.get_saved(IncrEval.empty)
         | (ProgramResult.ResultFail(_), _) => IncrEval.empty

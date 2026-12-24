@@ -340,6 +340,14 @@ type planned = {
 };
 let planned_reuse: ref(list(planned)) = ref([]);
 
+/* The steps that a plan's entries took. None is inside another. */
+let steps_in_plan =
+    (plan: Language.IncrEval.t(Language.EvaluatorState.t)): int =>
+  Util.Id.Map.fold(
+    plan.entries, ~init=0, ~f=(~key as _, ~data as { state, _ }, steps) =>
+    steps + state.step_count - state.initial_step_count
+  );
+
 let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   let same_elab = Language.IncrEval.same_elab();
@@ -357,7 +365,10 @@ let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
         )
       ) {
       | exception _ => Language.IncrEval.empty
-      | stream => stream
+      | stream => {
+          ...stream,
+          steps: steps_in_plan(stream),
+        }
       };
     };
   /* a superseded request's plan is never taken: keep only the newest

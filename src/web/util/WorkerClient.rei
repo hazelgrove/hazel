@@ -31,6 +31,10 @@ let get_worker:
 let supersede:
   (option(latest), WorkerServer.Request.batch, callbacks) =>
   (WorkerServer.Request.batch, callbacks);
+/* The batch and callbacks of the request to send, given the one in flight. */
+let prepare:
+  (option(latest), WorkerServer.Request.batch, callbacks) =>
+  (WorkerServer.Request.batch, callbacks);
 let request:
   (
     WorkerServer.Request.batch,

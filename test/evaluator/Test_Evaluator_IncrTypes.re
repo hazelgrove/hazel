@@ -1089,7 +1089,53 @@ let qcheck_incremental_matches_fresh_after_edit =
     },
   );
 
+/* The page takes what a running evaluation has streamed as the cache of the
+   next one (EvalResult, MergeStreamingEval). */
+let qcheck_edit_while_running_matches_fresh =
+  QCheck.Test.make(
+    ~name=
+      "Two edits, the second while the first is evaluated, agree with fresh eval",
+    ~count=150,
+    QCheck.make(
+      ~print=
+        ((src, (first, second), (percent, probing))) =>
+          Printf.sprintf(
+            "%s\nwith %s; at %d%%, %s; %s",
+            src,
+            show_edit(first),
+            percent,
+            show_edit(second),
+            show_probing(probing),
+          ),
+      QCheck.Gen.triple(
+        gen_program,
+        QCheck.Gen.pair(gen_edit, gen_edit),
+        QCheck.Gen.pair(QCheck.Gen.int_range(1, 99), gen_probing),
+      ),
+    ),
+    ((src, (first, second), (percent, probing))) => {
+      let before = parse(src);
+      let exp = apply_edit(first, before);
+      let probes = probes_of(before, probing);
+      Test_Evaluator_Properties.check_incremental_against_fresh(
+        ~step_limit=100_000,
+        ~testable=testable_as_shown,
+        ~msg="Incremental eval and fresh eval agree",
+        ~require_comparison=false,
+        ~probes_before=probes,
+        ~probes_after=probes,
+        ~interrupted=(before, percent),
+        exp,
+        apply_edit(second, exp),
+      );
+      true;
+    },
+  );
+
 let tests = (
   "Evaluator.IncrTypes",
-  [QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit)],
+  [
+    QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
+    QCheck_alcotest.to_alcotest(qcheck_edit_while_running_matches_fresh),
+  ],
 );

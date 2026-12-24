@@ -55,8 +55,9 @@ let outbox_of_completed: t('state) => outbox('state);
 let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
+/* `steps`: those of the evaluation so far. */
 let add_outbox_entry:
-  (Util.Id.t, entry('state), outbox('state)) => outbox('state);
+  (~steps: int, Util.Id.t, entry('state), outbox('state)) => outbox('state);
 let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
 let add_stream: (t('state), t('state)) => t('state);

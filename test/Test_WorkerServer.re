@@ -801,6 +801,331 @@ let test_exception_flushes_held_back_stream = (): test_case(_) =>
     },
   );
 
+/* Whether stream updates are due is set by hand below, not left to the clock:
+ * after a send that took a minute none is, after one that took no time the
+ * next is. */
+let with_last_send = (last_send, model: WorkerServer.model) =>
+  switch (model.runtime) {
+  | Running(running) => {
+      ...model,
+      runtime:
+        Running({
+          ...running,
+          last_send,
+        }),
+    }
+  | Idle
+  | Planning
+  | Starting => model
+  };
+let nothing_due = with_last_send(Time_ns.Span.of_sec(60.));
+let all_due = with_last_send(Time_ns.Span.zero);
+
+let start_batch = (batch: WorkerServer.Request.batch): WorkerServer.model => {
+  latest_request:
+    Some({
+      request_id: 1,
+      batch,
+    }),
+  runtime: Starting,
+  slice_already_scheduled: false,
+};
+
+let recording_post = () => {
+  let messages: ref(list(WorkerServer.ServerMessage.t)) = ref([]);
+  (msg => messages := messages^ @ [msg], messages);
+};
+
+let streams = (messages: list(WorkerServer.ServerMessage.t)) =>
+  List.filter_map(messages, ~f=msg =>
+    switch (msg) {
+    | Stream({ key, update, _ }) => Some((key, update))
+    | Ack(_)
+    | ReusePlan(_)
+    | Result(_)
+    | Coverage(_) => None
+    }
+  );
+
+let tests_program = "let _ = test 1 == 1 end in let _ = test 2 == 2 end in let f = fun x -> f(x) in f(0)";
+
+let test_updates_held_back_then_sent = (): test_case(_) =>
+  test_case(
+    "stream updates are held back, then sent together",
+    `Quick,
+    () => {
+      let (_, value) =
+        request(Test_Evaluator_Prelude.parse_exp(tests_program));
+      let (post, messages) = recording_post();
+      let slice = WorkerServer.run_scheduled_slice(~post, ~step_budget=25);
+      let rec run = (n, model) =>
+        n == 0 ? model : run(n - 1, slice(nothing_due(model)));
+      let model = run(20, slice(start_batch([("cell", value)])));
+      check(
+        int,
+        "nothing is sent while none is due",
+        0,
+        List.length(messages^),
+      );
+      let model = slice(all_due(model));
+      check(int, "one update once it is due", 1, List.length(messages^));
+      check(
+        int,
+        "it has what the slices before it completed",
+        2,
+        collect_streamed_tests(messages^, value.expr),
+      );
+      switch (model.runtime) {
+      | Running({ unsent, last_send, _ }) =>
+        check(
+          bool,
+          "the wait starts again",
+          true,
+          Time_ns.Span.(unsent == zero && last_send < of_sec(60.)),
+        )
+      | Idle
+      | Planning
+      | Starting => fail("still evaluating")
+      };
+    },
+  );
+
+let test_last_item_sends_no_update = (): test_case(_) =>
+  test_case(
+    "the last item of a batch sends its result and no update before it",
+    `Quick,
+    () => {
+      let (_, value) =
+        request(Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x + 3"));
+      let sent = keys => {
+        let (post, messages) = recording_post();
+        let rec drive = (model: WorkerServer.model) =>
+          switch (model.runtime) {
+          | Idle => ()
+          | Planning
+          | Starting
+          | Running(_) =>
+            drive(
+              WorkerServer.run_scheduled_slice(~post, nothing_due(model)),
+            )
+          };
+        drive(start_batch(List.map(keys, ~f=key => (key, value))));
+        check(
+          bool,
+          "the result comes last",
+          true,
+          switch (
+            List.filter(messages^, ~f=msg =>
+              switch (msg) {
+              | Coverage(_) => false
+              | Ack(_)
+              | ReusePlan(_)
+              | Stream(_)
+              | Result(_) => true
+              }
+            )
+            |> List.last
+          ) {
+          | Some(Result({ response, _ })) =>
+            List.equal(String.equal, keys, List.map(response, ~f=fst))
+          | Some(Ack(_) | ReusePlan(_) | Stream(_) | Coverage(_))
+          | None => false
+          },
+        );
+        List.map(streams(messages^), ~f=fst);
+      };
+      check(list(string), "alone", [], sent(["a"]));
+      check(
+        list(string),
+        "after others",
+        ["a", "b"],
+        sent(["a", "b", "c"]),
+      );
+    },
+  );
+
+let test_page_leaves_out_unused_cache = (): test_case(_) =>
+  test_case(
+    "the page sends a cache only if the worker would use it",
+    `Quick,
+    () => {
+      let exp = Test_Evaluator_Prelude.parse_exp("let x = 1 in x + 1");
+      let (_, incr) = run(exp);
+      let with_steps = steps =>
+        snd(
+          request(
+            ~prev={
+              ...incr,
+              steps,
+            },
+            exp,
+          ),
+        );
+      let least = WorkerServer.incremental_min_steps;
+      let callbacks = logging_callbacks(ref([]), "page");
+      let has_cache = batch =>
+        List.map(batch, ~f=((key, value: WorkerServer.Request.value)) =>
+          (key, !IncrEval.is_empty(value.prev))
+        );
+      let batch = [
+        ("few", with_steps(least - 1)),
+        ("many", with_steps(least)),
+      ];
+      let expected = [("few", false), ("many", true)];
+      let (sent, _) = Web.WorkerClient.prepare(None, batch, callbacks);
+      check(list(pair(string, bool)), "alone", expected, has_cache(sent));
+      let (sent, _) =
+        Web.WorkerClient.prepare(
+          Some(latest_of(1, ["old"], callbacks)),
+          batch,
+          callbacks,
+        );
+      check(
+        list(pair(string, bool)),
+        "with what the request before still owes",
+        expected @ [("old", false)],
+        has_cache(sent),
+      );
+    },
+  );
+
+/* An edit of the 18 while fib(18) still runs. The page and the worker's loop
+ * are both the real ones, with nothing but the messages between them. */
+let test_edit_while_running_keeps_what_finished = (): test_case(_) =>
+  test_case(
+    "an edit while a program runs keeps what had finished",
+    `Quick,
+    () => {
+      let exp =
+        Test_Evaluator_Prelude.parse_exp(
+          "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in let a = fib(17) in let b = fib(18) in a + b",
+        );
+      let settings = CoreSettings.on;
+      let calculate = (exp, model) => {
+        let queued = ref(None);
+        let model =
+          Web.EvalResult.Update.calculate(
+            ~settings,
+            ~queue_worker=Some(value => queued := Some(value)),
+            ~is_edited=true,
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings,
+              ~is_dynamic_term=false,
+              exp,
+            ),
+            model,
+          );
+        (model, queued^);
+      };
+      let update = (action, model) =>
+        Web.EvalResult.Update.update(
+          ~settings=Web.Settings.Model.init,
+          action,
+          model,
+        ).
+          model;
+      let rec set_18 = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Let(p, def, body) => {
+            ...e,
+            term: Let(p, set_18(def), set_18(body)),
+          }
+        | Ap(dir, f, arg) => {
+            ...e,
+            term: Ap(dir, f, set_18(arg)),
+          }
+        | Atom(Int(n)) when String.equal(Bigint.to_string(n), "18") => {
+            ...e,
+            term: Atom(Int(Bigint.of_int(1))),
+          }
+        /* No other form holds the 18. */
+        | _ => e
+        };
+      let (page, first) = calculate(exp, Web.EvalResult.Model.init);
+      let first = Option.value_exn(first);
+      check(bool, "nothing to reuse", true, IncrEval.is_empty(first.prev));
+      let page =
+        page
+        |> update(UpdateStreamingEval(IncrEval.empty_outbox))
+        |> calculate(exp)
+        |> fst;
+      let (post, messages) = recording_post();
+      let slice = WorkerServer.run_scheduled_slice(~post);
+      let has_a = page => {
+        let (_, next) = calculate(set_18(exp), page);
+        WorkerServer.wants_incremental(Option.value_exn(next));
+      };
+      /* until fib(17), over 100,000 steps, has reached the page */
+      let rec drive = (page, model: WorkerServer.model) => {
+        messages := [];
+        let model = slice(all_due(model));
+        check(
+          bool,
+          "fib(18) still runs",
+          false,
+          switch (model.runtime) {
+          | Idle => true
+          | Planning
+          | Starting
+          | Running(_) => false
+          },
+        );
+        let page =
+          List.fold(streams(messages^), ~init=page, ~f=(page, (_, stream)) =>
+            page
+            |> update(MergeStreamingEval(stream))
+            |> calculate(exp)
+            |> fst
+          );
+        has_a(page) ? page : drive(page, model);
+      };
+      let page = drive(page, slice(start_batch([("cell", first)])));
+      let edited = set_18(exp);
+      let (page, next) = calculate(edited, page);
+      let next = Option.value_exn(next);
+      let (_, plan) =
+        WorkerServer.predict_reuse_for_request((
+          "cell",
+          WorkerServer.without_unused_cache(next),
+        ));
+      check(bool, "steps are counted", true, next.prev.steps > 100_000);
+      check(bool, "fib(17) is reused", true, plan.steps > 100_000);
+      let fresh = {
+        ...next,
+        prev: IncrEval.empty,
+      };
+      switch (
+        WorkerServer.evaluate_sync(next),
+        WorkerServer.evaluate_sync(fresh),
+      ) {
+      | (Ok((reused, _)), Ok((scratch, _))) =>
+        check(
+          bool,
+          "the result is that from scratch",
+          true,
+          Equality.semantic.exp(reused, scratch),
+        )
+      | (Error(_), _)
+      | (_, Error(_)) => fail("evaluation failed")
+      };
+      /* An update of the evaluation before the edit, on its way since then */
+      let late =
+        update(
+          MergeStreamingEval({
+            completed: IncrEval.empty,
+            current: None,
+          }),
+          page,
+        );
+      check(
+        bool,
+        "a late update leaves the cache alone",
+        true,
+        phys_equal(late.incr_eval, page.incr_eval),
+      );
+    },
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -819,6 +1144,10 @@ let tests = [
       test_stream_is_due(),
       test_timeout_flushes_held_back_stream(),
       test_exception_flushes_held_back_stream(),
+      test_updates_held_back_then_sent(),
+      test_last_item_sends_no_update(),
+      test_page_leaves_out_unused_cache(),
+      test_edit_while_running_keeps_what_finished(),
       test_expensive_small_program_reuses(),
       test_cheap_small_program_skips_prepass(),
     ],

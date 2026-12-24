@@ -621,8 +621,43 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
+/* The cache that the page has of an evaluation which is still running: the
+   reuse plan and what was streamed (EvalResult), `percent` of the way. */
+let cache_while_running =
+    (~percent: int, ~prev: EvaluatorState.incr_eval, ~eval_info, elab: Exp.t)
+    : EvaluatorState.incr_eval => {
+  let env = Builtins.env_init;
+  let plan =
+    IncrEval.is_empty(prev)
+      ? IncrEval.empty : ReusePass.reuse_pass(~prev, ~eval_info, ~env, elab);
+  let (_, steps) =
+    Evaluator.evaluate_counting_work(~prev, ~eval_info, ~env, elab);
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev,
+      ~eval_info,
+      ~env,
+      ~reuse_stream=plan,
+      elab,
+    );
+  ignore(
+    Evaluator.run_yielding_slice(
+      ~step_budget=Int.max(1, steps * percent / 100),
+      evaluation,
+    ),
+  );
+  IncrEval.merge_outbox(
+    Evaluator.drain_streaming_outbox(evaluation),
+    IncrEval.outbox_of_completed(plan),
+  ).
+    completed;
+};
+
 /* Check that `edited`, evaluated with the cache of a run of `exp`, gives what
-   it gives from scratch, its probes' samples included. Skips and `require_comparison` as above. */
+   it gives from scratch, its probes' samples included. With `interrupted`, a
+   program and a percentage, that program is run first, and the run of `exp`,
+   which reuses it, is only that far when the edit comes. Skips and
+   `require_comparison` as above. */
 let check_incremental_against_fresh =
     (
       ~step_limit: int=10000,
@@ -632,6 +667,7 @@ let check_incremental_against_fresh =
       ~require_comparison: bool,
       ~probes_before=no_probes,
       ~probes_after=no_probes,
+      ~interrupted: option((Exp.t, int))=?,
       exp: Exp.t,
       edited: Exp.t,
     )
@@ -666,11 +702,37 @@ let check_incremental_against_fresh =
     | Some(StepLimitExceeded) =>
       no_comparison("the unedited program did not evaluate to a result")
     | Some(LimitedCompleted((_, state_before))) =>
+      let cache =
+        switch (interrupted) {
+        | None => state_before.incr_eval
+        | Some((first, percent)) =>
+          let prev =
+            switch (try_statics(first)) {
+            | None => IncrEval.empty
+            | Some((info_map, elab)) =>
+              switch (
+                try_eval(
+                  eval_info_with_probes(probes_before, first, info_map, elab),
+                  elab,
+                )
+              ) {
+              | Some(LimitedCompleted((_, state))) => state.incr_eval
+              | None
+              | Some(StepLimitExceeded) => IncrEval.empty
+              }
+            };
+          cache_while_running(
+            ~percent,
+            ~prev,
+            ~eval_info=info_slice_orig,
+            elab_orig,
+          );
+        };
       /* Edited evaluated two ways: incrementally (reusing the baseline's
        * cache) and from scratch (empty prev). These must agree. */
       let fresh = try_eval(info_slice_edit, elab_edit);
       let incr_eval_result =
-        try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
+        try_eval(~prev=cache, info_slice_edit, elab_edit);
       switch (fresh, incr_eval_result) {
       | (
           Some(LimitedCompleted((e_fresh, state_fresh))),
