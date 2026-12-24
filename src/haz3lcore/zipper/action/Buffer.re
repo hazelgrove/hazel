@@ -35,7 +35,8 @@ let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   | Some(content) => Zipper.set_buffer(z, ~content, ~mode=Parsed)
   };
 
-let buffer_accept = (z: Zipper.t, ~root): option(Zipper.t) =>
+let buffer_accept =
+    (~ci: option(Language.Info.t), z: Zipper.t, ~root): option(Zipper.t) =>
   switch (z.selection.mode) {
   /* Perform pastes the text of the assistant's */
   | Normal
@@ -44,6 +45,7 @@ let buffer_accept = (z: Zipper.t, ~root): option(Zipper.t) =>
     switch (TyDi.get_unparsed_buffer(z)) {
     | None => None
     | Some(completion) =>
+      let quoted_label = TyDi.quoted_label_completion(~ci, z, completion);
       /* Drop the unparsed buffer before handing the completion to
        * Parser.to_zipper. Parser.to_zipper threads characters through
        * Insert.go, which treats a non-empty selection as something
@@ -52,18 +54,24 @@ let buffer_accept = (z: Zipper.t, ~root): option(Zipper.t) =>
        * to wrap the comment-formatted buffer content instead of
        * replacing it. */
       let z = Zipper.clear_unparsed_buffer(z);
-      if (Token.match(Token.regexp(".*\\)::$"), completion)) {
-        /* Slightly hacky. There's currently only one genre of completion
-         * that creates more than one hole on initial expansion: when on eg
-         * 1 :: a|, we suggest "abs( )::" via lookahead. In such a case we
-         * want the caret to end up to the left of the first hole, whereas
-         * pasting would leave it to the left of the second. Thus we move
-         * left to the previous hole. */
-        let* z = Parser.to_zipper(~root, ~zipper_init=z, completion);
-        let* z = Move.to_next_grout(Left, z);
-        Move.local(ByToken, Left, z);
-      } else {
-        Parser.to_zipper(~root, ~zipper_init=z, completion);
+      switch (quoted_label) {
+      | Some(quoted) =>
+        let* zipper_init = Destruct.delete(Left, z);
+        Parser.to_zipper(~root, ~was=z, ~zipper_init, quoted);
+      | None =>
+        if (Token.match(Token.regexp(".*\\)::$"), completion)) {
+          /* Slightly hacky. There's currently only one genre of completion
+           * that creates more than one hole on initial expansion: when on eg
+           * 1 :: a|, we suggest "abs( )::" via lookahead. In such a case we
+           * want the caret to end up to the left of the first hole, whereas
+           * pasting would leave it to the left of the second. Thus we move
+           * left to the previous hole. */
+          let* z = Parser.to_zipper(~root, ~zipper_init=z, completion);
+          let* z = Move.to_next_grout(Left, z);
+          Move.local(ByToken, Left, z);
+        } else {
+          Parser.to_zipper(~root, ~zipper_init=z, completion);
+        }
       };
     }
   };
@@ -75,7 +83,7 @@ let go =
   | Set(TyDi) => Ok(set_tydi_buffer(ci, z))
   | Set(LLM(response)) => Ok(set_llm_buffer(z, response, ~root))
   | Accept =>
-    buffer_accept(z, ~root)
+    buffer_accept(~ci, z, ~root)
     |> Result.of_option(~error=Action.Failure.CantAccept)
   | Clear => Ok(buffer_clear(z))
   };

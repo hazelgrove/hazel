@@ -61,6 +61,17 @@ let forms =
       "(%e)",
       "(%e, %e)",
       "[%e, %e]",
+      /* Labels: a name is one by the `=` after it, or the dot before. */
+      "(a = %e, b = %e)",
+      "(`a-b` = %e)",
+      "(_ = %e, %e)",
+      "( = %e)",
+      "f(a = %e)",
+      /* And one that begins with a keyword is that word on the way. */
+      "(letter = %e, types = %e)",
+      "f(modules = %e)",
+      "(%e) . theorems",
+      "(%e) . a",
       "%e + %e",
       "%e - %e",
       "%e * %e",
@@ -90,10 +101,23 @@ let forms =
       "of_alfa_typ %u end",
       "of_alfa_pat %v end",
     ]
-  | P => ["(%p)", "(%p, %p)", "[%p, %p]", "%p::%p", "%p : %t", "A(%p)"]
+  | P => [
+      "(%p)",
+      "(%p, %p)",
+      "(a = %p, `a-b` = %p)",
+      "(_ = %p)",
+      "(letter = %p, theorems = %p)",
+      "[%p, %p]",
+      "%p::%p",
+      "%p : %t",
+      "A(%p)",
+    ]
   | T => [
       "(%t)",
       "(%t, %t)",
+      "(a = %t, `a-b` = %t)",
+      "(types = %t, modules = %t)",
+      "(%t) . a",
       "[%t]",
       "%t -> %t",
       "+ A(%t) + B",
@@ -264,7 +288,23 @@ type case = {
   retyped: int,
 };
 
-let at = (text, thousandths) => String.length(text) * thousandths / 1000;
+/* After a quoted label, and not inside or right before it. Its quotes come in
+   pairs, as a string's do: one typed alone makes both, also where it touches
+   another, and one deleted takes the other along. */
+let at = (text, thousandths) => {
+  let i = String.length(text) * thousandths / 1000;
+  let quotes = String.count(String.prefix(text, i), ~f=Char.equal('`'));
+  let after_quote = i =>
+    String.index_from(text, i, '`')
+    |> Option.value_map(~default=i, ~f=i => i + 1);
+  if (quotes % 2 == 1) {
+    after_quote(i);
+  } else if (i < String.length(text) && Char.equal(text.[i], '`')) {
+    after_quote(i + 1);
+  } else {
+    i;
+  };
+};
 
 /* From left to right, each with its rank. */
 let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
@@ -696,7 +736,9 @@ let chosen_when_typed = (case: case): bool =>
    later operator like it (a type's `->`), and keeps it: complete forms stay as
    they are. If the other form is open already, the inner one hands it back when
    its own is typed, but not where that is read as something else inside the
-   form: an `end` as a variable, a `|` as no rule's. It can also take the last
+   form: an `end` as a variable, a `|` as no rule's. Nor where two forms around
+   it have theirs already, as in `((fix (x` and ` -> a))` before the `)` between:
+   the one in the middle keeps the last. It can also take the last
    half of a longer symbol, and lose it when the first is typed: the `>` of the
    arrow in `f @< a -> a >`. */
 let delimiter_taken = (case: case): bool => {
@@ -730,6 +772,18 @@ let delimiter_taken = (case: case): bool => {
       );
     };
   };
+  let held_by_two_around = (~opener: token, ~own: token) =>
+    List.count(forms, ~f=({ tokens, _ }) =>
+      switch (tokens) {
+      | [] => false
+      | [owner, ...rest] =>
+        owner.start < opener.start
+        && List.exists(words_in([own.word], rest), ~f=t =>
+             own.start < t.start && may_precede(t, own)
+           )
+      }
+    )
+    >= 2;
   let takes_half = (~opener, ~own, t: token) =>
     opener.start < t.start
     && String.length(own.word) < String.length(t.word)
@@ -742,18 +796,19 @@ let delimiter_taken = (case: case): bool => {
     | [] => false
     | [opener, ...rest] =>
       List.exists(rest, ~f=own =>
-        List.exists(forms, ~f=({ tokens, _ }) =>
-          List.exists(tokens, ~f=takes_half(~opener, ~own))
-          || (
-            switch (tokens) {
-            | [] => false
-            | [owner, ..._] =>
-              List.exists(words_in([own.word], tokens), ~f=t =>
-                takes(~opener, ~own, ~owner, ~t)
-              )
-            }
-          )
-        )
+        held_by_two_around(~opener, ~own)
+        || List.exists(forms, ~f=({ tokens, _ }) =>
+             List.exists(tokens, ~f=takes_half(~opener, ~own))
+             || (
+               switch (tokens) {
+               | [] => false
+               | [owner, ..._] =>
+                 List.exists(words_in([own.word], tokens), ~f=t =>
+                   takes(~opener, ~own, ~owner, ~t)
+                 )
+               }
+             )
+           )
       )
     }
   );
@@ -806,7 +861,7 @@ let keyword_before_form = (case: case): bool =>
 
 /* `type t = a in 1` as a module's item is a definition with a stray `in`, or an
    expression, or its `in` is a form's around it. */
-let definition_with_in_as_item = (case: case): bool => {
+let has_definition_with_in_as_item = (tree: tree): bool => {
   let rec is_definition = (Node(kind, parts): tree) =>
     Poly.equal(kind, E)
     && (
@@ -834,30 +889,10 @@ let definition_with_in_as_item = (case: case): bool => {
         | Text(_) => false
         | Sub(t) => Poly.equal(kind, M) && is_definition(t) || has(t),
     );
-  has(case.tree);
+  has(tree);
 };
-
-/* The first letter of a word joins what is after it for a moment: the `t` of
-   `test {t` typed before `ype t = 1`. The `type` takes a `=` that then stands
-   between the word and its own delimiter. */
-let keyword_for_a_moment = (case: case): bool => {
-  let text = text_of(case.tree);
-  let rank = i => fst(entered_at(case, i));
-  Poly.equal(case.entry, Typed)
-  && List.exists(split_tokens(case), ~f=((left, right)) =>
-       String.length(left) == 1
-       && List.exists(List.range(0, String.length(text) - 1), ~f=i =>
-            Char.equal(text.[i], left.[0])
-            && is_word(text.[i + 1])
-            && (i == 0 || !is_word(text.[i - 1]))
-            && List.range(i + 1, String.length(text))
-            |> List.find(~f=j => rank(j) < rank(i))
-            |> Option.exists(~f=j =>
-                 String.is_prefix(String.drop_prefix(text, j), ~prefix=right)
-               )
-          )
-     );
-};
+let definition_with_in_as_item = (case: case): bool =>
+  has_definition_with_in_as_item(case.tree);
 
 type exception_ = {
   name: string,
@@ -978,6 +1013,24 @@ let known_exceptions: list(exception_) = [
         example(
           node(
             E,
+            "(%e)",
+            [
+              node(
+                E,
+                "(%e)",
+                [node(E, "fix (%p) -> %e", [leaf(P, "x"), leaf(E, "a")])],
+              ),
+            ],
+          ),
+          ["((fix (x", ")", " -> a))"],
+          [1, 3, 2],
+        ),
+        (Entering, In_segment("(")),
+      ),
+      (
+        example(
+          node(
+            E,
             "f @< %t >",
             [node(T, "%t -> %t", [leaf(T, "a"), leaf(T, "a")])],
           ),
@@ -1032,31 +1085,6 @@ let known_exceptions: list(exception_) = [
           [2, 1],
         ),
         (Entering, In_segment("typfun")),
-      ),
-    ],
-  },
-  {
-    name: "a word whose first letter makes a keyword for a moment",
-    covers: keyword_for_a_moment,
-    shows: [Entering],
-    examples: [
-      (
-        example(
-          node(
-            E,
-            "test %e end",
-            [
-              node(
-                E,
-                "{%m}",
-                [node(M, "type %q = %t", [leaf(TP, "t"), leaf(T, "?")])],
-              ),
-            ],
-          ),
-          ["test {t", "ype t = ?} end"],
-          [2, 1],
-        ),
-        (Entering, In_segment("test")),
       ),
     ],
   },
@@ -1746,7 +1774,11 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
     };
   };
   let* tree = int_bound(size) >>= gen_tree(E);
-  let tokens = tokens_of(text_of(tree));
+  /* No quoted label: an edit in one is an edit of its quotes (see `at`). */
+  let tokens =
+    text_of(tree)
+    |> String.substr_replace_all(~pattern="`a-b`", ~with_="c")
+    |> tokens_of;
   let* times = int_bound(2);
   let* tokens =
     List.fold(List.range(0, times), ~init=return(tokens), ~f=(tokens, _) =>
@@ -1891,6 +1923,242 @@ let edit_case = (text, edit) =>
         holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z)),
       );
     },
+  );
+
+/* --- Words that are changed --- */
+
+/* A word of a program that was typed in order, at an offset. */
+type change = {
+  text: string,
+  at: int,
+  word: string,
+  into: string,
+};
+
+let show_change = ({ text, at, word, into }: change): string =>
+  Printf.sprintf(
+    "\"%s\", \"%s\" (%d) into \"%s\" and back",
+    text,
+    word,
+    at,
+    into,
+  );
+
+/* The word becomes the other one, by a Backspace for each letter that differs
+   and then the other's letters. */
+let retype_word = (z, ~at, ~word, ~into): Zipper.t => {
+  let same = String.length(String.common_prefix2(word, into));
+  List.fold(
+    List.range(same, String.length(word)),
+    ~init=move_to(at + String.length(word), z),
+    ~f=(z, _) =>
+    perform(z, Destruct(Local(Left, ByChar)))
+  )
+  |> enter(Typed, _, String.drop_prefix(into, same));
+};
+
+/* The program with the other word, and then with its own again, each with what
+   differs from its text read whole. */
+let differences = ({ text, at, word, into }: change) => {
+  let changed =
+    String.prefix(text, at)
+    ++ into
+    ++ String.drop_prefix(text, at + String.length(word));
+  let z = retype_word(enter(Typed, Zipper.init(), text), ~at, ~word, ~into);
+  let back = retype_word(z, ~at, ~word=into, ~into=word);
+  /* A keyword leaves its `in` or `end`, and what was read for the place that
+     they made; but no token that is one by itself. */
+  let left_over = z => {
+    let tiles =
+      Segment.incomplete_tiles_deep(
+        Zipper.unselect_and_zip(~erase_buffer=true, z),
+      );
+    List.find_map(tiles, ~f=t =>
+      if (List.exists(tiles, ~f=t' =>
+            Id.equal(t.id, t'.id) && Tile.has_end(Left, t')
+          )) {
+        None;
+      } else {
+        let token = Tile.token(t, Tile.l_shard(t));
+        Form.is_compound([token], t.sort) ? Some(In_segment(token)) : None;
+      }
+    );
+  };
+  let there =
+    Form.Expansion.is_leading(word)
+      ? left_over(z) : difference(changed, read_whole(changed), z);
+  (there, difference(text, read_whole(text), back));
+};
+
+let changed_case = ((text, word, into)) => {
+  let change = {
+    text,
+    at: String.substr_index_exn(text, ~pattern=word),
+    word,
+    into,
+  };
+  Alcotest.test_case(
+    show_change(change),
+    `Quick,
+    () => {
+      let (there, back) = differences(change);
+      Alcotest.(check(pair(bool, bool)))(
+        "each reads as its text read whole",
+        (true, true),
+        (Option.is_none(there), Option.is_none(back)),
+      );
+    },
+  );
+};
+
+/* While it is a keyword, the word takes the `=` or arrow after it. */
+let changed_words =
+  List.concat_map(["letter", "types", "modules", "theorems"], ~f=into =>
+    List.map(
+      [
+        ("(b = 1)", "b"),
+        ("f(b = 1)", "b"),
+        ("(a = 1, b = 2)", "b"),
+        ("{ b = 1 }", "b"),
+        ("type t = (b = Int) in 1", "b"),
+        ("type t = + A(b = Int) in 1", "b"),
+        ("let (b = x) = 1 in x", "b"),
+        ("let A(b = x) = 1 in x", "b"),
+        ("fun b = x -> x", "b"),
+        ("case 1 | b = x => x end", "b"),
+        ("e.b", "b"),
+      ],
+      ~f=((text, word)) =>
+      (text, word, into)
+    )
+  )
+  @ [
+    ("let x = 1 in x", "let", "lett"),
+    ("let x = 1 in x", "let", "le"),
+    ("type t = Int in 1", "type", "types"),
+    ("module M = {let x = 1} in M.x", "module", "modules"),
+    ("fun x -> x", "fun", "fund"),
+    ("fix x -> x", "fix", "fixe"),
+    ("typfun t -> 1", "typfun", "typfuns"),
+    ("1 : poly t -> t", "poly", "polyp"),
+    ("(let x = 1 in x, 2)", "let", "letter"),
+    ("if a then b else c", "if", "iffy"),
+    ("test 1 end", "test", "tests"),
+    ("case 1 | a => 2 end", "case", "cases"),
+  ];
+
+/* A name becomes one that begins with a keyword, or a keyword a longer word. */
+let gen_change = (~size): QCheck.Gen.t((tree, change)) => {
+  open QCheck.Gen;
+  let* tree = int_bound(size) >>= gen_tree(E);
+  /* A known exception, in whatever order. */
+  let tree =
+    has_definition_with_in_as_item(tree) ? leaf(E, "(a = 1)") : tree;
+  let text = text_of(tree);
+  let words =
+    tokens_of(text)
+    |> List.folding_map(~init=0, ~f=(start, t) =>
+         (start + String.length(t), (start, t))
+       )
+    |> List.filter(~f=((start, t)) =>
+         (Char.is_lowercase(t.[0]) || Char.equal(t.[0], '1'))
+         && !List.mem(["in", "then", "else", "end"], t, ~equal=String.equal)
+         && String.count(String.prefix(text, start), ~f=Char.equal('`'))
+         % 2 == 0
+       );
+  switch (words) {
+  | [] =>
+    return((
+      leaf(E, "a"),
+      {
+        text: "a",
+        at: 0,
+        word: "a",
+        into: "letter",
+      },
+    ))
+  | [_, ..._] =>
+    let* (at, word) = oneof_list(words);
+    let+ into =
+      Form.Expansion.is_leading(word)
+        ? oneof_list([word ++ "s", word ++ "ter"])
+        : oneof_list([
+            "letter",
+            "types",
+            "modules",
+            "theorems",
+            "funny",
+            "iffy",
+            "tests",
+          ]);
+    (
+      tree,
+      {
+        text,
+        at,
+        word,
+        into,
+      },
+    );
+  };
+};
+
+/* A known exception: while the word is a keyword it takes the delimiter of the
+   form that it is in, which takes a later one like it, and keeps that: in
+   `f @< rec t -> a -> a >`, with `fun` for the `t`. */
+let delimiter_taken_for_word = (tree, { at, _ }: change, difference): bool =>
+  switch (difference) {
+  | Some(In_text | In_term | Raised(_)) => false
+  | None => true
+  | Some(In_segment(_)) =>
+    let forms =
+      forms_of({
+        tree,
+        cuts: [],
+        ranks: [0],
+        entry: Typed,
+        retyped: 0,
+      });
+    List.exists(forms, ~f=({ tokens, _ }) =>
+      switch (tokens) {
+      | [] => false
+      | [opener, ...rest] =>
+        opener.start < at
+        && List.exists(rest, ~f=own =>
+             at < own.start
+             && List.exists(forms, ~f=({ tokens, _ }) =>
+                  List.exists(words_in([own.word], tokens), ~f=t =>
+                    own.start < t.start
+                  )
+                )
+           )
+      }
+    );
+  };
+
+let changed_word = (~count, ~size, ~name) =>
+  QCheck.Test.make(
+    ~count,
+    ~name,
+    QCheck.make(gen_change(~size), ~print=((_, change)) =>
+      show_change(change)
+    ),
+    ((tree, change)) =>
+    switch (differences(change)) {
+    | (there, back)
+        when
+          List.for_all(
+            [there, back],
+            ~f=delimiter_taken_for_word(tree, change),
+          ) =>
+      true
+    | (there, back) =>
+      let show =
+        Option.value_map(~default="as read whole", ~f=d =>
+          show_failure((Retyping, d))
+        );
+      QCheck.Test.fail_reportf("%s; back: %s", show(there), show(back));
+    }
   );
 
 /* 2888/F50, F54, F51: what is beside or in a projector, or selected, is kept. */
@@ -2116,6 +2384,23 @@ let edits_out_of_order = [
 ];
 
 let edits = [
+  /* A label that is a keyword on the way, typed before its `=`. */
+  ("(= 1)", Type(1, "letter")),
+  ("f(= 1)", Type(2, "types")),
+  ("(b = 1, = 2)", Type(8, "modules")),
+  ("let A(= x) = 1 in x", Type(6, "letter")),
+  ("type t = (= Int) in 1", Type(10, "theorems")),
+  /* A label's `=` goes or comes, and nothing else is there to remold. */
+  ("(a =", Key(4, Left)),
+  ("(a = 1)", Key(4, Left)),
+  ("(a = 1)", Cut(3, 5)),
+  ("(1, `a-b` = 1)", Key(11, Left)),
+  ("(a + b = 1)", Cut(2, 5)),
+  ("(e.a = 1)", Key(3, Left)),
+  ("(e.b + a)", Cut(3, 6)),
+  ("(a = 1)", Wrap(1, 2, "(")),
+  ("1 : (a = Int)", Wrap(5, 6, "{")),
+  ("(a = 1)", Folded(1, 2, Key_beside(Right, Left))),
   /* 2888/F29: what follows a wrapped selection. */
   ("1 + - 2", Wrap(2, 3, "(")),
   ("1 + (2)", Wrap(2, 3, "(")),
@@ -2424,20 +2709,46 @@ let pasted_strings = {
   [
     pasted_case("with an escaped quote: as typed", {|"a\"b"|}, {|"a\"b"|}),
     pasted_case(
-      "over two lines: one string, with the line break in it",
+      "over two lines: no string, as typed",
       "let s = \"a\nb\" in s",
-      {|let s = "a\nb" in s|},
+      "let s = \"a\nb\" in s",
     ),
     /* 2888/F55 */
     pasted_case(
       "over two lines, from Windows",
       "let s = \"a\r\nb\" in s",
-      {|let s = "a\nb" in s|},
+      "let s = \"a\nb\" in s",
     ),
     pasted_case(
       "over two lines, from an old Mac",
       "let s = \"a\rb\" in s",
+      "let s = \"a\nb\" in s",
+    ),
+    pasted_case(
+      "with an escaped line break, as the editor writes it",
       {|let s = "a\nb" in s|},
+      {|let s = "a\nb" in s|},
+    ),
+    Alcotest.test_case("read alike when loaded", `Quick, () =>
+      List.iter(
+        [
+          "let s = \"a\nb\" in s",
+          {|let s = "a\nb" in s|},
+          "test true end; \"a; test false end\n\"; test true end",
+          {|"a\"b"|},
+          {|"a\"|},
+        ],
+        ~f=text => {
+          let z =
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+            |> Option.value_exn;
+          Alcotest.(check(EditingPrelude.segment))(
+            text,
+            holes_first(read_whole(text)),
+            holes_first(Zipper.unselect_and_zip(z)),
+          );
+        },
+      )
     ),
   ];
 };
@@ -2456,9 +2767,7 @@ let agent_wrote = text =>
         )
         |> Result.ok
         |> Option.value_exn;
-      /* A string goes over one line. */
-      let text =
-        Util.StringUtil.(text |> unix_linebreaks |> escape_linebreaks);
+      let text = Util.StringUtil.unix_linebreaks(text);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(read_whole(text)),
@@ -2503,6 +2812,27 @@ let typed_last = [
   /* A bracket's last half does not hide the form around it. */
   ["", "test f(", "1) end"],
   ["", "if a ", "then a else 1"],
+  /* A tuple's label is one by the `=` after it, or the dot before it. */
+  ["(a ", "=", " 1)"],
+  ["(1, `a-b` ", "=", " 1)"],
+  ["(_ ", "=", " 1)"],
+  ["(", "a", " = 1)"],
+  ["(1, ", "`a-b`", " = 1)"],
+  ["(b = 1, ", "a", " = 1)"],
+  ["(1 ", "+", " a = 1)"],
+  ["(a = 1", ", ", "b = 2)"],
+  ["(a ", "=", "= 1)"],
+  ["fun (a ", "=", " x) -> x"],
+  ["let (", "a", " = x) = (a = 1) in x"],
+  ["1 : (a ", "=", " Int)"],
+  ["1 : (", "a", " = Int, b = Int)"],
+  ["f(", "a", " = 1)"],
+  ["{ (a ", "=", " 1); 2 }"],
+  ["e", ".", "a"],
+  ["e.", "a", " - 1"],
+  ["(e.", "`a-b`", " = 1)"],
+  ["1 : (e", ".", "a)"],
+  ["case x | A =", ">", " 1 end"],
 ];
 
 let tests = [
@@ -2530,6 +2860,27 @@ let tests = [
           ~count=5000,
           ~size=6,
           ~name="leave no stale molds or holes, larger programs",
+        ),
+      ),
+    ],
+  ),
+  (
+    "Typing Order: Changed Words",
+    List.map(changed_words, ~f=changed_case)
+    @ [
+      QCheck_alcotest.to_alcotest(
+        changed_word(
+          ~count=300,
+          ~size=4,
+          ~name="read as the text read whole",
+        ),
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        changed_word(
+          ~count=3000,
+          ~size=6,
+          ~name="read as the text read whole, larger programs",
         ),
       ),
     ],

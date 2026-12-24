@@ -377,11 +377,10 @@ module Update = {
 
     let dispatch = (key, action) =>
       switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
+      | "prelude" => schedule_action(Prelude(ResultAction(action)))
+      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
+      | _ => failwith("invalid key")
       };
     EvalRequest.request(
       worker_request^,

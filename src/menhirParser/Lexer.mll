@@ -38,7 +38,10 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-let string = '"' ([^ '"' '\\'] | '\\' _)* '"'
+(* As Token.is_string: on one line, and a backslash is a character like any
+   other. The editor writes a line break in a string as `\n`, so a program with
+   a real one is no program that it made, and is left to its own parser. *)
+let string = '"' [^ '"' '\n' '\r']* '"'
 let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
 
 let newline = '\r' | '\n' | "\r\n"
