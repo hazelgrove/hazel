@@ -1,10 +1,18 @@
-module Exercise: {
+module Deferred: {
   type t = Lazy.t(TutorialMode.Model.t);
   let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
   let sexp_of_t: t => Sexplib0.Sexp.t;
   let t_of_sexp: Sexplib0.Sexp.t => t;
   let yojson_of_t: t => Yojson.Safe.t;
   let t_of_yojson: Yojson.Safe.t => t;
+};
+module Exercise: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    title: string,
+    model: Deferred.t,
+  };
+  let of_model: TutorialMode.Model.t => t;
 };
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

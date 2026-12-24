@@ -61,7 +61,10 @@ let store_tests = [
               ),
           },
         );
-      let built = () => List.count(model.exercises, ~f=Lazy.is_val);
+      let built = () =>
+        List.count(model.exercises, ~f=(e: TutorialsMode.Exercise.t) =>
+          Lazy.is_val(e.model)
+        );
       check(
         list(string),
         "the menu's titles",

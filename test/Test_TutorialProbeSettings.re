@@ -109,7 +109,7 @@ let tests = (
           Tutorial({
             current: 0,
             exercises: [
-              Lazy.from_val(
+              TutorialsMode.Exercise.of_model(
                 TutorialMode.Model.of_spec(
                   ~settings=globals.settings.core,
                   ~instructor_mode=false,
