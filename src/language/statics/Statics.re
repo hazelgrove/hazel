@@ -3744,15 +3744,7 @@ and uexp_to_info_map =
               let (c, m) = go_rest(~ctx, ~siblings, m);
               /* One without a name yet may be any member, as a hole item. */
               let c =
-                switch (tpat.term) {
-                | EmptyHole
-                | MultiHole(_) => with_item(c, item, EmptyHole)
-                | Var(_)
-                | Invalid(_)
-                | Param(_)
-                | Parens(_)
-                | Tuple(_) => c
-                };
+                Mod.is_hole_item(item) ? with_item(c, item, EmptyHole) : c;
               let co_ctx = CoCtx.union([co_ctx, c.co_ctx]);
               let m =
                 add_item(
