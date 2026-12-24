@@ -340,6 +340,57 @@ let tests = (
       },
     ),
     test_case(
+      "go inside parentheses: no change keeps the zipper itself",
+      `Quick,
+      () => {
+        let z = Test_TabDispatch.padding_zipper("let a = (1 + ¦2) in a");
+        check(
+          bool,
+          "the caret is inside some tile",
+          false,
+          List.is_empty(z.relatives.ancestors),
+        );
+        check(
+          bool,
+          "same zipper",
+          true,
+          phys_equal(ZipperBase.MapPiece.go(p => [p], z), z),
+        );
+      },
+    ),
+    test_case(
+      "go inside parentheses: a change beside the caret keeps the ancestors",
+      `Quick,
+      () => {
+        let z = Test_TabDispatch.padding_zipper("let a = (1 + ¦2) in a");
+        let two =
+          switch (find_tile(_ => true, snd(z.relatives.siblings))) {
+          | Some(t) => t.id
+          | None => fail("no tile right of the caret")
+          };
+        let z' = ZipperBase.MapPiece.go(replace_by_copy(two), z);
+        check(bool, "the zipper changed", false, phys_equal(z', z));
+        check(
+          bool,
+          "same ancestors",
+          true,
+          phys_equal(z'.relatives.ancestors, z.relatives.ancestors),
+        );
+        check(
+          bool,
+          "same left siblings",
+          true,
+          phys_equal(fst(z'.relatives.siblings), fst(z.relatives.siblings)),
+        );
+        check(
+          bool,
+          "same selection",
+          true,
+          phys_equal(z'.selection, z.selection),
+        );
+      },
+    ),
+    test_case(
       "ProjectorPerform.update away from the caret keeps every other piece",
       `Quick,
       () =>

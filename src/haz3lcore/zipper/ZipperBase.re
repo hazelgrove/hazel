@@ -114,9 +114,10 @@ let sibs_with_sel =
 module MapPiece = {
   type updater = Piece.t => Segment.t;
 
-  /* Identity-preserving: a piece, segment or tile with nothing changed
-     beneath it comes back as the same object, so layers that key on piece
-     identity (Segment.ptr_eq) see only what the updater actually changed.
+  /* Identity-preserving: anything with nothing changed beneath it (a piece,
+     segment or tile, and each part of the zipper up to the zipper itself)
+     comes back as the same object, so layers that key on piece identity
+     (Segment.ptr_eq) see only what the updater actually changed.
 
      Contract for updaters: return [p] itself (the same object) for a piece
      you leave alone; an equal-but-fresh copy counts as a change, which is
@@ -125,7 +126,16 @@ module MapPiece = {
      then f(p1), and so on, so an updater must not depend on seeing every
      piece of a segment before any recursion into children. */
   let rec of_segment = (f: updater, seg: Segment.t): Segment.t => {
-    let out = List.concat_map(seg, ~f=p => List.map(f(p), ~f=of_piece(f)));
+    let out =
+      List.concat_map(seg, ~f=p =>
+        switch (f(p)) {
+        /* one piece, unchanged beneath: reuse the updater's list */
+        | [q] as qs =>
+          let q' = of_piece(f, q);
+          phys_equal(q', q) ? qs : [q'];
+        | qs => List.map(qs, ~f=of_piece(f))
+        }
+      );
     Segment.ptr_eq(out, seg) ? seg : out;
   }
   and of_piece = (f: updater, piece: Piece.t): Piece.t => {
@@ -139,48 +149,81 @@ module MapPiece = {
     };
   }
   and of_tile = (f: updater, t: Tile.t): Tile.t =>
-    Tile.map_children(of_segment(f), t);
+    switch (t.children) {
+    | [] => t
+    | [_, ..._] => Tile.map_children(of_segment(f), t)
+    };
 
-  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t => (
-    of_segment(f, fst(sibs)),
-    of_segment(f, snd(sibs)),
-  );
+  /* The zipper's records, tuples and lists below follow the same rule: keep
+     the object when each of its parts comes back as the same object. */
+  let keep_list = (f: 'a => 'a, xs: list('a)): list('a) => {
+    let ys = List.map(xs, ~f);
+    List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
+  };
+
+  let keep_pair =
+      (f: 'a => 'a, g: 'b => 'b, (a, b) as pair: ('a, 'b)): ('a, 'b) => {
+    let a' = f(a);
+    let b' = g(b);
+    phys_equal(a', a) && phys_equal(b', b) ? pair : (a', b');
+  };
+
+  let of_siblings = (f: updater, sibs: Siblings.t): Siblings.t =>
+    keep_pair(of_segment(f), of_segment(f), sibs);
 
   let of_ancestor = (f: updater, ancestor: Ancestor.t): Ancestor.t => {
-    {
-      ...ancestor,
-      children: (
-        List.map(~f=of_segment(f), fst(ancestor.children)),
-        List.map(~f=of_segment(f), snd(ancestor.children)),
-      ),
-    };
+    let children =
+      keep_pair(
+        keep_list(of_segment(f)),
+        keep_list(of_segment(f)),
+        ancestor.children,
+      );
+    phys_equal(children, ancestor.children)
+      ? ancestor
+      : {
+        ...ancestor,
+        children,
+      };
   };
 
   let of_generation =
-      (f: updater, generation: Ancestors.generation): Ancestors.generation => (
-    of_ancestor(f, fst(generation)),
-    of_siblings(f, snd(generation)),
-  );
+      (f: updater, generation: Ancestors.generation): Ancestors.generation =>
+    keep_pair(of_ancestor(f), of_siblings(f), generation);
 
   let of_ancestors = (f: updater, ancestors: Ancestors.t): Ancestors.t =>
-    List.map(~f=of_generation(f), ancestors);
+    keep_list(of_generation(f), ancestors);
 
   let of_selection = (f: updater, selection: Selection.t): Selection.t => {
-    {
-      ...selection,
-      content: of_segment(f, selection.content),
-    };
+    let content = of_segment(f, selection.content);
+    phys_equal(content, selection.content)
+      ? selection
+      : {
+        ...selection,
+        content,
+      };
   };
 
   /* Maps the updater over all pieces in the zipper
    * (that are not currently unzipped) */
   let go = (f: updater, z: t): t => {
-    ...z,
-    selection: of_selection(f, z.selection),
-    relatives: {
-      ancestors: of_ancestors(f, z.relatives.ancestors),
-      siblings: of_siblings(f, z.relatives.siblings),
-    },
+    let selection = of_selection(f, z.selection);
+    let ancestors = of_ancestors(f, z.relatives.ancestors);
+    let siblings = of_siblings(f, z.relatives.siblings);
+    let relatives: Relatives.t =
+      phys_equal(ancestors, z.relatives.ancestors)
+      && phys_equal(siblings, z.relatives.siblings)
+        ? z.relatives
+        : {
+          ancestors,
+          siblings,
+        };
+    phys_equal(selection, z.selection) && phys_equal(relatives, z.relatives)
+      ? z
+      : {
+        ...z,
+        selection,
+        relatives,
+      };
   };
 
   let sib_has_id = (get, z: t, id: Id.t): bool => {
