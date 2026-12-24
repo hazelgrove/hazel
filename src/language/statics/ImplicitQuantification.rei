@@ -19,17 +19,17 @@
       checked against `poly a -> t`, is checked as `typfun a -> e`. A variable
       or application synthesizes its own type, which can be a `poly`. An
       unknown expected type inserts nothing.
-      A `poly` that is written in an annotation has its names in scope in the
-      whole part of the definition that it is the type of, functions defined
-      together included; what binds a name again hides it ([scope]). `let`, `type`, `if`, `case`
-      and parentheses pass the `poly` on to the part that their type is that
-      of, so that `if b then id else fun x -> x` has a `typfun` in the last
-      part only. But where a name is used in another part, the `typfun` goes
-      around the whole form ([place]).
-      A `poly` that is reached in another
-      way (an alias, the parameter of a function, a signature's line for an
-      item of the module) does not, as no reader of the definition sees them:
-      the binder of its `typfun` has a name that nobody can write.
+      `let`, `type`, `if`, `case` and parentheses pass the `poly` on to the
+      part that their type is that of, so that `if b then id else fun x -> x`
+      has a `typfun` in the last part only. But where another part uses one of
+      its names, the `typfun` goes around the whole form ([place]).
+   3. A written type name means the innermost binder of the name around it
+      ([scope]). A `poly` that is written in an annotation, or put in by rule 1,
+      is such a binder in the whole part of the definition that it is the type
+      of, functions defined together included. A `poly` that is reached in
+      another way (an alias, the parameter of a function, a signature's line
+      for an item of the module) is not, as no reader of the definition sees
+      it: the binder of its `typfun` has a name that nobody can write.
 
    A lowercase name counts as a type variable, as in implicit polymorphism's
    written type variables (#2688), unless it is a built-in type's name in the
