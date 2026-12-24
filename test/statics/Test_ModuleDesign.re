@@ -619,6 +619,11 @@ let wide_modules = {
       Runs("{ let x = 2; let y = ?:Int }"),
     ),
     (
+      "a hole item with a missing member typed by an incomplete type member",
+      "module M : { module N : { type T = Int; let y : T }; let z : ? } = { module N = { let h = 1; type T = ?; ? }; let z = N.y } in M.z",
+      Runs("?:Int"),
+    ),
+    (
       "a name that is a hole",
       "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
       Runs("({ let h = 1 }:{ let x:Int }).x"),
