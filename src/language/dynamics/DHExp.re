@@ -561,11 +561,10 @@ let rec with_items_in_front = (items: list(Mod.t), rest: t): t =>
       ...rest,
       term: Module(Mod.in_front(items, ~rest=rest_items)),
     }
-  /* A module that is stuck keeps the environment of its later items. */
-  | Closure(env, d) => {
-      ...rest,
-      term: Closure(env, with_items_in_front(items, d)),
-    }
+  /* The environment is that of the later items of a module that is stuck, and has
+     names that [items] may mention otherwise: they ran before it. */
+  | Closure(env, d) =>
+    with_items_in_front(items, Substitution.in_exp(env, d))
   /* Transition.re gives it a module, or one in a closure, and the rules of those
      two make nothing else of them. */
   | _ => failwith("DHExp.with_items_in_front: not a module")

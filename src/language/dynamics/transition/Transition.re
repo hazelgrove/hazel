@@ -1675,7 +1675,7 @@ module Transition = (EV: EV_MODE) => {
             Step({
               expr:
                 is_last
-                  ? Module(prefix @ suffix) |> rewrap
+                  ? Module(prefix @ close(env, suffix)) |> rewrap
                   : Module(prefix @ suffix) |> DHExp.fresh,
               side_effects: [],
               kind: ModuleDiscardExp,

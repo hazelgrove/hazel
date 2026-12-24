@@ -644,6 +644,15 @@ let test_casts_through_unknown =
           "{ type T = (Int, Bool) }",
           {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
         ),
+        /* Another label, or another member, could be what the hole is. */
+        (
+          "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
+          {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
+        ),
+        (
+          "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
+          {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],
@@ -742,6 +751,37 @@ let test_hole_items_through_unknown =
         (
           "({ let x = 1 }, { let x = 1; ? }:{ ? }:{ let x:Int })",
           {|let p : ({ let x : Int }, ?) = ({ let x = 1; ? }, { let x = 1; ? }) in (p : ({ let x : Int }, { let x : Int }))|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* The items that ran before the one a module is stuck on, and those after the last
+   one that runs, mention the names that are in scope where they are. */
+let test_names_in_items_that_do_not_run =
+  test_case(
+    "Items that do not run have the values of the names in their scope",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|let y = 1 in { type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end }",
+          {|let x = 1 in { 0; type T = proof_of x == 1 end }|},
+        ),
+        (
+          "{ let x = 2; type T = proof_of 2 == 1 end }",
+          {|let x = 1 in { let x = 2; 0; type T = proof_of x == 1 end }|},
         ),
       ],
       ~f=((expected, program)) =>
@@ -1076,6 +1116,7 @@ let tests = (
     test_hole_item_stays,
     test_casts_through_unknown,
     test_hole_items_through_unknown,
+    test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
