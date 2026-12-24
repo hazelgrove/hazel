@@ -1173,7 +1173,7 @@ and uexp_to_info_map =
         switch (Typ.is_ana_atom(ana)) {
         | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
         | None =>
-          let (peek, _, _) = go(~ana=syn, e, m);
+          let (peek, _, _) = go(~ana=syn, ~only_type=true, e, Map.empty);
           Operators.replace_un_op_cls(
             op,
             None,
@@ -4011,28 +4011,24 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, _, _) as first =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined_inner =
+      let refined =
         refine_lists
           ? Typ.meet(ctx, inner_ty, hd_first.ty)
             |> Option.value(~default=inner_ty)
           : inner_ty;
+      let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
+      let refined_inner = refines ? refined : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. As in a
-         list literal, the first pass can stand in for it only under only_type. */
-      let refines = !Typ.is_more_precise(ctx, inner_ty, refined_inner);
+         list literal, the first pass can stand in for it only under only_type,
+         and both head and tail take `inner_ty` itself if nothing was
+         refined. */
       let cast_variables = cast_variables || refines;
       let (hd, hd_elab, m) =
         only_type && !refines
-          ? first
-          : go(
-              ~ctx,
-              ~ana=refines ? refined_inner : inner_ty,
-              ~cast_variables,
-              hd,
-              m,
-            );
+          ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=refined_tail, ~cast_variables, tl, m);
