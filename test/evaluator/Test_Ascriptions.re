@@ -345,6 +345,49 @@ let f4 : ? = f3 : (? -> (b=?)) in
 let f5 : ? = f4 : (? -> Int) in
 f5(1)|},
   ),
+  cast_case(
+    "two recursive types with the same binder name keep an overriding outer cast",
+    ~expect=
+      "^^fold(fun _:((Int)):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+    {|type A = (Int, [A]) in
+let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
+type A = (?, [A]) in
+let g = f : (Int -> A) in
+g|},
+  ),
+  test_case(
+    "casting a list of a recursive type to a less precise one with the same binder name updates inner list types",
+    `Quick,
+    () => {
+      let value =
+        parse_and_evaluate(
+          {|type A = (Int, [A]) in
+let xs : [A] = [(1, [])] in
+type A = (?, [A]) in
+let ys : [A] = xs in
+ys|},
+        );
+      switch (value.term) {
+      | ListLit((
+          [
+            {
+              term: Tuple([_, Unlabeled({ term: ListLit(([], inner)), _ })]),
+              _,
+            },
+          ],
+          outer,
+        )) =>
+        check(
+          bool,
+          "inner list carries the outer recursive type",
+          true,
+          Typ.fast_equal(inner, outer),
+        )
+      /* Anything else is the wrong value shape and fails the test. */
+      | _ => failf("unexpected value: %s", Exp.show(value))
+      };
+    },
+  ),
   /* A function's body is not evaluated, so its casts cannot be taken; they
      do not pile up either, whether they agree or not. */
   test_case(

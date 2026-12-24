@@ -421,7 +421,6 @@ let overrides = {
         | MayFit(_)
         | Misfit => true
         }
-      | (Rec(_, first), Rec(_, last))
       | (Poly(_, first), Poly(_, last)) => go(~first, ~last)
       | (Sum(m1), Sum(m2)) =>
         List.exists(m1, ~f=entry =>
