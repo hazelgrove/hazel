@@ -4,6 +4,9 @@ let is_member_label: Label.t => bool;
 let is_member_head: Piece.t => bool;
 /* an unclosed tile whose open interior is a member list (a module's `{`) */
 let opens_members: Tile.t => bool;
+/* whether one of these unclosed tiles opens a member list, whose members
+   blank lines part */
+let in_members: list(Tile.t) => bool;
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
 /* the level of the line holding the array's piece at the index, of a

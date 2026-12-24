@@ -428,13 +428,73 @@ let chain_body = ((above, want)) =>
     )
   );
 
+/* an unclosed module holds the members a blank line parts, and what is
+   unfinished in one ends with it */
+let open_lists: list((string, Sort.t, string, string)) = [
+  (
+    "a blank line, then a member",
+    Exp,
+    "module N = {\n  let a = 1;\n\n  let b = 2;\nN.a",
+    "module N = {let a = 1; let b = 2;?} in N.a",
+  ),
+  (
+    "a bracket open in a member, then a blank line",
+    Exp,
+    "module N = {\n  let x = (1 + 2\n\n  let y = 3;",
+    "module N = {let x = (1 + 2); let y = 3;?} in ?",
+  ),
+  (
+    "a bracket open in a member, then a blank line, in a module's cell",
+    Mod,
+    "module N = {\n  let x = (1 + 2\n\n  let y = 3;",
+    "module N = {let x = (1 + 2); let y = 3;?}",
+  ),
+  (
+    "a bracket open in a member, then a member",
+    Mod,
+    "module N = {\n  let x = (1 + 2\n  let y = 3;",
+    "module N = {let x = (1 + 2); let y = 3;?}",
+  ),
+  (
+    "a signature",
+    Mod,
+    "type S = {\n  let a : (Int\n\n  let b : Int;",
+    "type S = {let a : (Int); let b : Int;?}",
+  ),
+];
+let open_list = ((name, root, src, want)) =>
+  test_case("an open module, " ++ name, `Quick, () =>
+    completes(~root, typed(~root, src), want)
+  );
+
+/* Tab on one word puts it where completion shows it */
+let one_in_open_list = () => {
+  let seg =
+    typed(~root=Mod, "module N = {\n  let x = (1 + 2\n\n  let y = 3;");
+  let paren =
+    List.find_exn(Segment.incomplete_tiles(seg), ~f=t =>
+      Tile.label(t) == ["(", ")"]
+    );
+  check(
+    option(string),
+    "`)` alone",
+    Some("module N = {\n  let x = (1 + 2);\n\n  let y = 3;?"),
+    Option.map(
+      ~f=Printer.of_segment(~holes="?", ~concave_holes="~"),
+      CanonicalCompletion.materialize_one(~sort=Mod, seg, paren.id),
+    ),
+  );
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=orphaned_rule, orphaned_rules)
   @ List.map(~f=chain_body, chain_bodies)
+  @ List.map(~f=open_list, open_lists)
   @ [
+    test_case("an open module, one word of it", `Quick, one_in_open_list),
     member_two_case,
     law(~speed_level=`Quick, ~count=100),
     law(~speed_level=`Slow, ~count=2000),

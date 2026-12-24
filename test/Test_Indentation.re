@@ -1497,6 +1497,35 @@ let deleted_opener_tests = [
   ),
 ];
 
+/* where a blank line stands in an unclosed module, and in a bracket */
+let blank_line_tests = [
+  test_case("an unclosed module's members, a blank line between", `Quick, () =>
+    List.iter(
+      [
+        "module N = {\n  let a = 1;\n\n  let b = 2;?",
+        "module N = {\n  let x = (1 + 2\n\n  ~let y = 3;?",
+      ],
+      ~f=want => {
+        let src =
+          String.filter(want, ~f=c =>
+            !Char.equal(c, '~') && !Char.equal(c, '?')
+          );
+        List.iter([Sort.Exp, Mod], ~f=root =>
+          check(
+            option(string),
+            "stays",
+            Some(want),
+            Option.map(CorpusUtil.typed_seg(~root, src), ~f=seg =>
+              Indentation.reindent_segment(seg)
+              |> Printer.of_segment(~holes="?", ~concave_holes="~")
+            ),
+          )
+        );
+      },
+    )
+  ),
+];
+
 let tests = [
   ("Editing.IndentationLevelMap", level_map_tests),
   ("Editing.Indentation", indentation_tests),
@@ -1504,5 +1533,8 @@ let tests = [
   ("Editing.IndentationUX", indent_ux_tests),
   ("Editing.GroutIndent", grout_indent_tests),
   ("Editing.SelectiveReindent", selective_reindent_tests),
-  ("Editing.Indentation.Modules", module_indentation_tests),
+  (
+    "Editing.Indentation.Modules",
+    module_indentation_tests @ blank_line_tests,
+  ),
 ];

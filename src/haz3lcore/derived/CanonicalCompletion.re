@@ -1390,7 +1390,7 @@ let find_trailing_site =
 };
 
 let place_trailing_shards =
-    (~content_follows: bool=false, seg: Segment.t, incomplete)
+    (~sort, ~content_follows: bool=false, seg: Segment.t, incomplete)
     : (Segment.t, list((Id.t, Language.IdTagged.IdTag.shard_prefix))) => {
   let insert_at = (i: int, pc: Piece.t, seg: Segment.t) => {
     let (a, b) = ListUtil.split_n(i, seg);
@@ -1538,6 +1538,9 @@ let place_trailing_shards =
                            whole forms (a completed if) do not — backing
                            over them severs material for no hole gain */
                         && Tile.is_semi(tt)
+                        /* a list's last `;` is its own, but for a list
+                           that is a member itself and takes it for its */
+                        && (at_members(sort) || !opens_members(t))
                         /* rules are case-content, never severable:
                            mid-entry `case foo |` keeps its end after
                            the growing rule */
@@ -1605,6 +1608,40 @@ let place_trailing_shards =
   List.fold_left(~f=place_one, ~init=(seg, []), List.rev(incomplete));
 };
 
+/* [seg] split after the last unclosed member list's `{` before the tile
+   [id], if there is one: the list's sort, the level of its first line, and
+   its pieces */
+let in_open_members =
+    (~line: option(int), seg: Segment.t, id: Id.t)
+    : option((Segment.t, Sort.t, int, Segment.t)) => {
+  let arr = Array.of_list(seg);
+  Option.bind(
+    Array.findi(arr, ~f=(_, p) => Id.equal(Piece.id(p), id)),
+    ~f=((at, _)) => {
+      let rec opener = k =>
+        if (k < 0) {
+          None;
+        } else {
+          switch (arr[k]) {
+          | Tile(t) when opens_members(t) =>
+            let (before, members) = List.split_n(seg, k + 1);
+            Some((
+              before,
+              snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort,
+              MemberLines.member_level(MemberLines.level_at(~line, arr, k)),
+              members,
+            ));
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => opener(k - 1)
+          };
+        };
+      opener(at - 1);
+    },
+  );
+};
+
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -1620,7 +1657,41 @@ let rec complete_segment =
           sort: Sort.t,
           seg: Segment.t,
         )
-        : completed_segment => {
+        : completed_segment =>
+  switch (Option.bind(only_tile, ~f=in_open_members(~line, seg))) {
+  | Some((before, sort, line, members)) =>
+    let r =
+      complete_segment(
+        ~use_indent_heuristic,
+        ~only_tile,
+        ~line=Some(line),
+        sort,
+        members,
+      );
+    {
+      ...r,
+      completed_seg: before @ r.completed_seg,
+    };
+  | None =>
+    complete_level(
+      ~use_indent_heuristic,
+      ~only_tile,
+      ~follows,
+      ~line,
+      sort,
+      seg,
+    )
+  }
+and complete_level =
+    (
+      ~use_indent_heuristic,
+      ~only_tile: option(Id.t),
+      ~follows: option(follows),
+      ~line: option(int),
+      sort: Sort.t,
+      seg: Segment.t,
+    )
+    : completed_segment => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   /* a member level started mid-line counts its first line at [line] (past
      a `{`, the member level); any other level by its own indentation */
@@ -1756,7 +1827,15 @@ let rec complete_segment =
       min(trailing, min(leading, middle));
     };
     let choose = (subseg, incomplete): option(Tile.t) =>
-      incomplete
+      /* an unclosed member list first: what is unfinished in it is then
+         completed member by member */
+      List.take(
+        incomplete,
+        switch (List.findi(incomplete, ~f=(_, t) => opens_members(t))) {
+        | Some((i, _)) => i + 1
+        | None => List.length(incomplete)
+        },
+      )
       |> List.map(~f=(t: Tile.t) =>
            (
              evidence_rank(subseg, incomplete, t),
@@ -1829,7 +1908,7 @@ let rec complete_segment =
                ? (subseg, [])
                : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
            let (subseg, abs) =
-             place_trailing_shards(~content_follows, subseg, chosen);
+             place_trailing_shards(~sort, ~content_follows, subseg, chosen);
            /* a member ending here gets its `;`, only where this pass
               placed material (materialize_one leaves other members as
               typed) */

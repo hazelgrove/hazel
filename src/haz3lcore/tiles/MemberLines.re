@@ -182,6 +182,11 @@ let opens_members = (t: Tile.t): bool =>
   !Tile.has_end(Right, t)
   && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
 
+/* whether one of these unclosed tiles opens a member list. A blank line
+   there parts its members, and ends what is unfinished in the member above
+   it when the list is read as a level of its own */
+let in_members: list(Tile.t) => bool = List.exists(~f=opens_members);
+
 /* [line]: the level of [seg]'s first line, when it starts mid-line */
 let partition_segment =
     (
@@ -213,7 +218,7 @@ let partition_segment =
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && opens_members(List.last_exn(incomplete_acc)) =>
+          && in_members(incomplete_acc) =>
       go(
         [Secondary(w2), ...rest],
         [Secondary(w1), ...acc],

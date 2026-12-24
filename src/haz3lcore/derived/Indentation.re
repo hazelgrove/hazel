@@ -144,20 +144,21 @@ let incomplete_subseg_before_blank_line =
     | [p, ..._] => Piece.is_linebreak(p)
     | [] => false
     };
-  let rec go = (first: option(Tile.t), acc, seg: Segment.t) =>
-    switch (seg, first) {
-    | ([], _) => None
-    | ([p, ...rest], Some(t))
+  let rec go = (open_: list(Tile.t), acc, seg: Segment.t) =>
+    switch (seg) {
+    | [] => None
+    | [p, ...rest]
         when
-          Piece.is_linebreak(p)
+          !List.is_empty(open_)
+          && Piece.is_linebreak(p)
           && blank(rest)
-          && !MemberLines.opens_members(t) =>
+          && !MemberLines.in_members(open_) =>
       Some((List.rev([p, ...acc]), rest))
-    | ([Tile(t) as p, ...rest], None) when !Tile.is_complete(t) =>
-      go(Some(t), [p, ...acc], rest)
-    | ([p, ...rest], _) => go(first, [p, ...acc], rest)
+    | [Tile(t) as p, ...rest] when !Tile.is_complete(t) =>
+      go([t, ...open_], [p, ...acc], rest)
+    | [p, ...rest] => go(open_, [p, ...acc], rest)
     };
-  go(None, [], seg);
+  go([], [], seg);
 };
 
 /* When a segment is incomplete, we try to complete it before calculating
