@@ -1506,7 +1506,8 @@ let substituted_vars: step_kind => list(string) =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens => [];
+  | RemoveParens
+  | RemoveExplicitNonlabel => [];
 
 let stepper_justification: step_kind => string =
   fun
