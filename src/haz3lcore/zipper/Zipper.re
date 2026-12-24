@@ -6,15 +6,7 @@ include ZipperBase;
 let init: unit => t = () => {
   selection: Selection.mk([]),
   relatives: {
-    siblings: (
-      [],
-      [
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        }),
-      ],
-    ),
+    siblings: ([], [Grout(Grout.mk(Convex))]),
     ancestors: [],
   },
   caret: Outer,
@@ -70,212 +62,80 @@ let remold_regrout = (d: Direction.t, z: t, ~root): t =>
  * ID, then absorbs them into the parent via reassemble_parent-style
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
  * fresh IDs that don't match their ancestor tile. */
-let rescan_parent_shards = (z: t): t => {
-  /* The ancestor's shards that belong between its two halves, as (token,
-   * index) pairs: only these stay in label order when the siblings are
-   * absorbed. */
-  let ancestor_missing = (a: Ancestor.t): list((string, int)) =>
-    Ancestor.missing_middle_shards(a)
-    |> List.map(~f=(t: Tile.t) =>
-         (List.hd_exn(Tile.effective_label(t)), Tile.l_shard(t))
-       );
-
-  /* Left to right, each missing shard at most once: a shard found drops
-   * those up to it from the ones still missing. */
-  let convert_piece =
-      (a: Ancestor.t, missing: list((string, int)), p: Piece.t)
-      : (list((string, int)), Piece.t) =>
-    switch (p) {
-    | Tile(t) when List.length(t.shards) == 1 && t.id != a.Ancestor.id =>
-      let tok = List.hd_exn(Tile.effective_label(t));
-      switch (List.Assoc.find(missing, tok, ~equal=String.equal)) {
-      | Some(idx) => (
-          List.filter(~f=((_, i)) => i > idx, missing),
-          Tile({
-            ...t,
-            id: a.Ancestor.id,
-            form: a.Ancestor.form,
-            sort: a.Ancestor.sort,
-            shards: [idx],
-          }),
-        )
-      | None => (missing, p)
-      };
-    | _ => (missing, p)
-    };
-
-  /* Try converting sibs against target ancestor's missing shards.
-   * If conversion happens, absorb converted shards into the target
-   * ancestor using reassemble_parent-style logic. Returns updated
-   * (sibs, target) or None if no conversion happened. */
+let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
+  /* Convert the monotiles of `sibs`, which stand inside `target`, that match
+   * the shards it is missing there, by the same rules as beside the caret:
+   * Segment.rescan, between the delimiters of `target`. Then absorb them into
+   * it (Relatives.absorb). Returns the updated (target, sibs) or None if no
+   * conversion happened. */
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.t)
-      : option((Siblings.t, Ancestor.t)) => {
-    let missing = ancestor_missing(target);
-    if (List.is_empty(missing)) {
-      None;
-    } else {
+      : option((Ancestor.t, Siblings.t)) =>
+    switch (Ancestor.missing_middle_shards(target)) {
+    | [] => None
+    | [_, ..._] =>
+      let delimiter = i =>
+        Tile.split_shards(target.id, target.form, target.sort, [i])
+        |> List.map(~f=Tile.to_piece);
       let (l, r) = sibs;
-      let (missing, new_l) =
-        List.fold_map(l, ~init=missing, ~f=convert_piece(target));
-      let (_, new_r) =
-        List.fold_map(r, ~init=missing, ~f=convert_piece(target));
-      let new_sibs = (new_l, new_r);
-      if (new_sibs == sibs) {
-        None;
-      } else {
-        /* Absorb converted shards into target using split_by_matching */
-        let flatten_match =
-          Aba.fold_right(
-            (t: Tile.t, kid, (shards, kids)) =>
-              Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-            (t: Tile.t) => Aba.mk(t.shards, t.children),
-          );
-        let (l_match, r_match) =
-          new_sibs
-          |> Siblings.split_by_matching(target.Ancestor.id)
-          |> Tuple2.map(~f=Aba.trim);
-        let (target, new_l) =
-          switch (l_match) {
-          | None => (target, fst(new_sibs))
-          | Some((outer_l, match_l, inner_l)) =>
-            let (shards_l, kids_l) = flatten_match(match_l);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
-              children:
-                target.children
-                |> Tuple2.map_fst(~f=kids =>
-                     Segment.inner_regrout(kids @ [outer_l, ...kids_l])
-                   ),
-            };
-            (target, inner_l);
-          };
-        let (target, new_r) =
-          switch (r_match) {
-          | None => (target, snd(new_sibs))
-          | Some((inner_r, match_r, outer_r)) =>
-            let (shards_r, kids_r) = flatten_match(match_r);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
-              children:
-                target.children
-                |> Tuple2.map_snd(~f=kids =>
-                     Segment.inner_regrout([outer_r, ...kids_r] @ kids)
-                   ),
-            };
-            (target, inner_r);
-          };
-        Some(((new_l, new_r), target));
-      };
-    };
-  };
-
-  /* Walk ancestor chain. For each (inner, sibs), try to absorb
-   * converted shards from `sibs` into the parent ancestor.
-   * Also try direct siblings against the immediate ancestor. */
-  let rec go = (ancestors: Ancestors.t): Ancestors.t =>
-    switch (ancestors) {
-    | [] => []
-    | [(a, sibs)] => [(a, sibs)]
-    | [(a, sibs), (parent, parent_sibs), ...rest] =>
-      let rest = go([(parent, parent_sibs), ...rest]);
-      switch (rest) {
-      | [] => [(a, sibs)] /* shouldn't happen */
-      | [(parent, parent_sibs), ...rest_tail] =>
-        switch (try_absorb(sibs, parent)) {
-        | None => [(a, sibs), (parent, parent_sibs), ...rest_tail]
-        | Some((new_sibs, new_parent)) => [
-            (a, new_sibs),
-            (new_parent, parent_sibs),
-            ...rest_tail,
-          ]
-        }
-      };
+      let rescanned =
+        Segment.rescan(
+          delimiter(List.last_exn(fst(target.shards)))
+          @ l
+          @ r
+          @ delimiter(List.hd_exn(snd(target.shards))),
+        )
+        |> List.tl_exn
+        |> List.drop_last_exn
+        |> ListUtil.split_n(List.length(l));
+      rescanned == sibs ? None : Relatives.absorb(target, rescanned);
     };
 
-  let ancestors = go(z.relatives.ancestors);
-  let (siblings, ancestors) =
+  /* Walk ancestor chain: try to absorb converted shards from what stands
+   * inside each ancestor into it, outermost first. */
+  let rec go =
+          (sibs: Siblings.t, ancestors: Ancestors.t)
+          : option((Siblings.t, Ancestors.t)) =>
     switch (ancestors) {
-    | [] => (z.relatives.siblings, ancestors)
+    | [] => None
     | [(a, a_sibs), ...rest] =>
-      switch (try_absorb(z.relatives.siblings, a)) {
-      | None => (z.relatives.siblings, ancestors)
-      | Some((new_sibs, new_a)) => (new_sibs, [(new_a, a_sibs), ...rest])
-      }
+      let outer = go(a_sibs, rest);
+      switch (try_absorb(sibs, a)) {
+      | None =>
+        Option.map(outer, ~f=((a_sibs, rest)) =>
+          (sibs, [(a, a_sibs), ...rest])
+        )
+      | Some((a, sibs)) =>
+        let (a_sibs, rest) = Option.value(outer, ~default=(a_sibs, rest));
+        Some((sibs, [(a, a_sibs), ...rest]));
+      };
     };
+  switch (go(relatives.siblings, relatives.ancestors)) {
+  | None => relatives
+  | Some((siblings, ancestors)) => {
+      siblings,
+      ancestors,
+    }
+  };
+};
 
-  if (ancestors == z.relatives.ancestors && siblings == z.relatives.siblings) {
-    z;
-  } else {
-    {
-      ...z,
-      relatives: {
+/* Give each token beside the caret that a form there or around it waits for to
+ * that form (the `->` that a `fun` lacks), and put together what belongs
+ * together. Only after an edit, not as the caret moves. */
+let rescan = (z: t): t => {
+  let siblings =
+    Siblings.rescan(z.relatives.siblings)
+    |> Option.value(~default=z.relatives.siblings);
+  {
+    ...z,
+    relatives:
+      Relatives.reassemble({
+        ...z.relatives,
         siblings,
-        ancestors,
-      },
-    };
+      })
+      |> rescan_parent_shards,
   };
 };
-
-/* Rescan siblings for label-based shard conversion, then
- * reassemble + remold + regrout. This handles the case where
- * a standalone monotile should retroactively become a shard
- * of an incomplete tile (e.g. standalone `->` matching `fun`).
- * Should be called after edits, not during cursor movement. */
-let rescan_siblings = (~with_parent, d: Direction.t, z: t, ~root): t => {
-  let siblings = Siblings.rescan(z.relatives.siblings);
-  let z =
-    if (siblings == z.relatives.siblings) {
-      z;
-    } else {
-      let relatives =
-        {
-          ...z.relatives,
-          siblings,
-        }
-        |> Relatives.reassemble
-        |> (r => Relatives.remold(r, root))
-        |> Relatives.regrout(d);
-      {
-        ...z,
-        relatives,
-      };
-    };
-  /* After normal rescan+reassemble, try matching shard tiles in
-   * ancestor-level siblings against their ancestor's missing shards.
-   * This handles delimiters (e.g. =) re-inserted via paste with fresh
-   * IDs that don't match the ancestor tile. After converting IDs,
-   * we flatten through the first ancestor so reassemble can rebuild
-   * the tile at the correct scope. */
-  if (with_parent) {
-    let z' = rescan_parent_shards(z);
-    if (z'.relatives.ancestors != z.relatives.ancestors
-        || z'.relatives.siblings != z.relatives.siblings) {
-      /* Parent rescan converted+absorbed shards. Remold and regrout
-       * the updated relatives (no need to flatten/delete_parent since
-       * try_absorb already restructured the ancestors in place). */
-      let relatives =
-        Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
-      {
-        ...z',
-        relatives,
-      };
-    } else {
-      z;
-    };
-  } else {
-    z;
-  };
-};
-
-/* Like regrout and remold, for a zipper without a selection: the pieces on
- * its two sides are not next to each other. An edit that leaves one, wrapping
- * it in parens, has mended the program before it selects. */
-let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t =>
-  Selection.is_empty(z.selection)
-    ? rescan_siblings(~with_parent, d, z, ~root) : z;
 
 let clear_unparsed_buffer = (z: t) =>
   switch (z.selection.mode) {
@@ -322,7 +182,7 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
     });
   };
 
-let destroy_selection: t => t = z =>
+let destroy_selection = (z: t): t =>
   unselect({
     ...z,
     selection: Selection.empty,
@@ -481,148 +341,121 @@ let normalize_char_selection = (z: t): t =>
         }
       };
 
-    /* For strings and comments, preserve delimiters that would be
-     * destroyed. If the selection includes an opening/closing delimiter,
-     * add it back to the corresponding remainder. */
+    /* A string or comment cut by a selection boundary must stay closed:
+     * add back each of its delimiters that falls inside the selection.
+     * Within one piece, the opening delimiter is selected iff the
+     * selection starts at the piece's edge, and likewise the closing one.
+     * Across pieces, a first piece cut partway loses its closing
+     * delimiter and a last piece cut partway loses its opening one. */
+    let delims = (p: Piece.t): option((Token.t, Token.t)) =>
+      switch (Piece.token_of(p)) {
+      | Some(tok) when Token.is_string_or_comment(tok) =>
+        let (opening, _) = Token.split_nth(tok, 1);
+        let (_, closing) = Token.split_nth(tok, Token.length(tok) - 1);
+        Some((opening, closing));
+      | Some(_)
+      | None => None
+      };
+    let with_opening = (opening, rem) =>
+      Some(opening ++ Option.value(rem, ~default=""));
+    let with_closing = (rem, closing) =>
+      Some(Option.value(rem, ~default="") ++ closing);
     let (left_remainder, right_remainder) =
       switch (content) {
-      | [p] when Option.is_some(Piece.token_of(p)) =>
-        let tok = Option.value_exn(Piece.token_of(p));
-        if (Token.is_string_or_comment(tok)) {
-          let tok_len = Token.length(tok);
-          let (opening, _) = Token.split_nth(tok, 1);
-          let (_, closing) = Token.split_nth(tok, tok_len - 1);
-          /* Check if opening delimiter is in the selected (deleted) range */
-          let left_remainder =
-            switch (left_offset) {
-            | None when tok_len > 0 =>
-              /* Selection starts at piece boundary → includes opening delimiter */
-              switch (left_remainder) {
-              | None => Some(opening)
-              | Some(r) => Some(opening ++ r)
-              }
-            | _ => left_remainder
-            };
-          /* Check if closing delimiter is in the selected (deleted) range */
-          let right_remainder =
-            switch (right_offset) {
-            | None when tok_len > 0 =>
-              /* Selection ends at piece boundary → includes closing delimiter */
-              switch (right_remainder) {
-              | None => Some(closing)
-              | Some(r) => Some(r ++ closing)
-              }
-            | _ => right_remainder
-            };
-          (left_remainder, right_remainder);
-        } else {
-          (left_remainder, right_remainder);
-        };
-      | _ => (left_remainder, right_remainder)
+      | [] => (left_remainder, right_remainder)
+      | [p] =>
+        switch (delims(p)) {
+        | None => (left_remainder, right_remainder)
+        | Some((opening, closing)) => (
+            Option.is_none(left_offset)
+              ? with_opening(opening, left_remainder) : left_remainder,
+            Option.is_none(right_offset)
+              ? with_closing(right_remainder, closing) : right_remainder,
+          )
+        }
+      | [first, ...rest] =>
+        let (_, last) = ListUtil.split_last(rest);
+        (
+          switch (left_offset, delims(first)) {
+          | (Some(_), Some((_, closing))) =>
+            with_closing(left_remainder, closing)
+          | (None, _)
+          | (_, None) => left_remainder
+          },
+          switch (right_offset, delims(last)) {
+          | (Some(_), Some((opening, _))) =>
+            with_opening(opening, right_remainder)
+          | (None, _)
+          | (_, None) => right_remainder
+          },
+        );
       };
 
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;
 
-    if (is_single_piece) {
-      /* Single-piece: combine remainders into one token to avoid
-       * creating two adjacent pieces that would need grout between them.
-       * Caret is set to Inner at the seam position so callers (like
-       * Insert.go) can insert at the correct spot within the token. */
-      let combined = left_str ++ right_str;
-      let z = {
-        ...z,
-        selection: Selection.empty,
-        caret: Outer,
-      };
-      let z = unselect(z);
-      if (String.equal(combined, "")) {
-        z;
-      } else {
-        let piece = mk_remainder_piece(combined);
+    let (left, right, caret): (Segment.t, Segment.t, caret) =
+      if (is_single_piece) {
+        /* Single-piece: combine remainders into one token to avoid
+         * creating two adjacent pieces that would need grout between them.
+         * Caret is set to Inner at the seam position so callers (like
+         * Insert.go) can insert at the correct spot within the token. */
+        let combined = left_str ++ right_str;
         let seam_pos = Token.length(left_str);
         let combined_len = Token.length(combined);
-        let max_idx = combined_len - 2;
-        if (seam_pos == 0) {
-          /* No left remainder: piece on right, caret before it */
-          let siblings =
-            Siblings.prepend(Right, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Outer,
-            relatives,
-          };
+        if (String.equal(combined, "")) {
+          ([], [], Outer);
+        } else if (seam_pos == 0) {
+          (
+            /* No left remainder: piece on right, caret before it */
+            [],
+            [mk_remainder_piece(combined)],
+            Outer,
+          );
         } else if (seam_pos >= combined_len) {
-          /* No right remainder: piece on left, caret after it */
-          let siblings =
-            Siblings.prepend(Left, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Outer,
-            relatives,
-          };
+          (
+            /* No right remainder: piece on left, caret after it */
+            [mk_remainder_piece(combined)],
+            [],
+            Outer,
+          );
         } else {
-          /* Seam in middle: piece on right, Inner caret at seam */
-          let siblings =
-            Siblings.prepend(Right, [piece], z.relatives.siblings);
-          let relatives =
-            Relatives.reassemble({
-              ...z.relatives,
-              siblings,
-            });
-          {
-            ...z,
-            caret: Inner(min(seam_pos - 1, max_idx)),
-            relatives,
-          };
+          (
+            /* Seam in middle: piece on right, Inner caret at seam */
+            [],
+            [mk_remainder_piece(combined)],
+            Inner(min(seam_pos - 1, combined_len - 2)),
+          );
         };
+      } else {
+        /* Multi-piece: separate remainders. Callers (Destruct.go) run
+         * merge_or_noop which will merge adjacent compatible tokens. */
+        let seg = rem =>
+          Option.to_list(rem) |> List.map(~f=mk_remainder_piece);
+        (seg(left_remainder), seg(right_remainder), Outer);
       };
-    } else {
-      /* Multi-piece: separate remainders. Callers (Destruct.go) run
-       * merge_or_noop which will merge adjacent compatible tokens. */
-      let siblings = z.relatives.siblings;
-      let siblings =
-        switch (left_remainder) {
-        | Some(tok) =>
-          Siblings.prepend(Left, [mk_remainder_piece(tok)], siblings)
-        | None => siblings
-        };
-      let siblings =
-        switch (right_remainder) {
-        | Some(tok) =>
-          Siblings.prepend(Right, [mk_remainder_piece(tok)], siblings)
-        | None => siblings
-        };
-      let relatives =
-        Relatives.reassemble({
-          ...z.relatives,
-          siblings,
-        });
-      {
-        ...z,
-        caret: Outer,
-        selection: Selection.empty,
-        relatives,
-      };
+    {
+      ...z,
+      caret,
+      selection: Selection.empty,
+      relatives:
+        z.relatives
+        |> Relatives.prepend(Left, left)
+        |> Relatives.prepend(Right, right)
+        |> Relatives.reassemble,
     };
   };
 
 /* Typing or pasting over a selection: keep the unselected characters of a
  * char-level selection, then delete the selected pieces. Shared by Insert
  * and Perform's Paste so the two stay in step. */
-let normalize_and_destroy_selection = (z: t): t =>
-  normalize_char_selection(z) |> destroy_selection;
+let normalize_and_destroy_selection = (z: t, ~root): t =>
+  normalize_char_selection(z)
+  |> destroy_selection
+  /* The characters kept have no mold yet (mk_remainder_piece), and it tells
+     which form the token put after them opens (Relatives.sort). */
+  |> remold(~root);
 
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
@@ -891,28 +724,45 @@ let local_missing_shards = (z: t): list(Tile.t) =>
 let missing_shards_hd = (z: t): option(Tile.t) =>
   z |> local_missing_shards |> List.hd;
 
-let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) =>
-  if (Form.is_ambiguous_polymorph(tok)) {
-    /* Special case for ambiguous polymorphs. These tokens
-       occur both on their own as infix ops and as delimiters of
-       multi-delimiter forms. To give the singleton form a chance, we
-       only match these to incomplete tiles to form their multi forms
-       when they're on the top of the stack */
-    missing_shards_hd(z)
-    |> Option.map(~f=Tile.effective_label) == Some([tok])
-      ? missing_shards_hd(z) : None;
-  } else {
-    List.find_map(
-      ~f=t => Tile.effective_label(t) == [tok] ? Some(t) : None,
-      local_missing_shards(z),
-    );
-  };
+let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
+  /* These tokens can also start a form or stand alone: the `test` of
+     `hint … test … end`, the `->` of several forms. As a later delimiter of a
+     form they complete only the one on top of the stack, and otherwise start
+     their own.
 
-let insert_segment = (z: t, seg: Segment.t, ~root): t =>
-  z
-  |> replace_selection(Right, seg)
-  |> unselect
-  |> remold_regrout(Right, ~root);
+     That holds for a later delimiter only. A new opener starts where it
+     stands, whatever is unfinished before it. But a closer that waits for its
+     opener belongs to the last one open, so a retyped opener takes it back
+     past whatever else is missing. */
+  let can_start =
+    Form.is_ambiguous_polymorph(tok) || Form.Expansion.is_leading(tok);
+  local_missing_shards(z)
+  |> List.findi(~f=(depth, t) =>
+       Tile.effective_label(t) == [tok]
+       && (depth == 0 || Tile.l_shard(t) == 0 || !can_start)
+     )
+  |> Option.map(~f=snd);
+};
+
+/* Put `seg` where the caret is, or in place of what is selected. */
+let insert_segment = (z: t, seg: Segment.t): t =>
+  z |> replace_selection(Right, seg) |> directional_unselect(Right);
+
+/* Put `seg` in place of what is selected, with the caret on its `d` side. */
+let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
+  {
+    ...z,
+    caret: Outer,
+  }
+  |> replace_selection(d, seg)
+  |> directional_unselect(d);
+
+/* Put `seg` in place of what is selected, selected too. */
+let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
+  ...z,
+  caret: Outer,
+  selection: Selection.mk(~focus=d, seg),
+};
 
 let adj_pos = (d: Direction.t, z: t): t =>
   switch (d) {
@@ -924,24 +774,22 @@ let adj_pos = (d: Direction.t, z: t): t =>
  * caret one piece right, and the caller's adj_pos(Right) already does that,
  * leaving Inner(n) indexing the wrong token. */
 let put_down_core = (seg: Segment.t, z: t): t => {
-  let caret = z.caret;
-  let z =
-    {
-      ...z,
-      caret: Outer,
-    }
-    |> replace_selection(Right, seg)
-    |> unselect;
-  {
-    ...z,
-    caret,
-  };
+  ...
+    insert_segment(
+      {
+        ...z,
+        caret: Outer,
+      },
+      seg,
+    ),
+  caret: z.caret,
 };
 
 /* Like put_down_core but skips Relatives.reassemble.
  * Used for Inner-caret edits where the replaced token would
  * otherwise be absorbed back into an ancestor tile during
- * reassembly, leaving the caret pointing at the wrong piece. */
+ * reassembly, leaving the caret pointing at the wrong piece.
+ * Settle does so once the caret can stand outside. */
 let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
   let z = z |> replace_selection(Right, seg);
   let relatives =
@@ -963,17 +811,11 @@ let can_put_down = z =>
   | _ => z.caret == Outer
   };
 
-let put_down_target = (d: Direction.t, target: Tile.t, z: t, ~root): t =>
-  z
-  |> put_down_core([Tile(target)])
-  |> remold_regrout(Left, ~root)
-  |> adj_pos(d);
-
-let put_down = (z: t, ~root): option(t) =>
+let put_down = (z: t): option(t) =>
   z.caret == Outer
     ? {
       let+ target = missing_shards_hd(z);
-      put_down_target(Left, target, z, ~root);
+      put_down_seg(Left, [Tile(target)], z);
     }
     : None;
 

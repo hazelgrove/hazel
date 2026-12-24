@@ -17,6 +17,10 @@ type variant('a) =
   | BadEntry('a);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
+/* The same list, compared by its derived equality as it is written, order and
+   repeats included, where `equal` compares two sums as sets of variants. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type ordered('a) = t('a);
 let equal_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;
 let is_empty: t('a) => bool;
 let same_constructor: (('a, 'a) => bool, variant('a), variant('a)) => bool;

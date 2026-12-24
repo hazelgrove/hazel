@@ -58,10 +58,9 @@ module IdTag = {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     /* Surface spelling of single-token terms whose canonical print
-       differs (int/float spellings, quoted labels, keywords written as
-       labels without quotes, explicit/LLM hole tokens). Printing uses it
-       verbatim after validating it still matches the term's value; None
-       for rebuilt/internal terms. */
+       differs (int/float spellings, quoted labels, explicit/LLM hole
+       tokens). Printing uses it verbatim after validating it still
+       matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
   };
 
@@ -82,6 +81,12 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+  };
+
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
+  let replace_temp = (tag: t): t => {
+    ...tag,
+    ids: List.equal(Id.equal, tag.ids, [Id.invalid]) ? [Id.mk()] : tag.ids,
   };
 
   /* Create annotation with specific ids and empty secondary.
@@ -109,7 +114,7 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ ids, _ }: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
@@ -255,16 +260,9 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
 /* Replace invalid temp ids with fresh ids, preserving secondary */
-let replace_temp =
-    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
-    : t('a) => {
+let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
-  annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
-    secondary,
-    incomplete,
-    lexeme,
-  },
+  annotation: IdTag.replace_temp(annotation),
 };
 
 type annotation_entry = IdTag.annotation_entry;

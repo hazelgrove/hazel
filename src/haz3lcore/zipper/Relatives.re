@@ -66,90 +66,21 @@ let parent =
  * infix operators with heterogeneous child sorts (e.g. type
  * annotation ':' in patterns). This looks at the right nib
  * of the last tile to the left, which determines what sort
- * should come next - the same logic used by Segment.remold. */
-let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
-  let outer_sort = Ancestors.sort(root, ancestors);
-  let rec find_last_tile =
-    fun
-    | [] => None
-    | [p, ...rest] =>
-      switch (Piece.is_tile(p)) {
-      | Some(t) => Some(t)
-      | None => find_last_tile(rest)
-      };
-  switch (find_last_tile(List.rev(pre))) {
-  | None => outer_sort
-  | Some(t) =>
-    let (_, r) = Tile.nibs(t);
-    r.sort;
-  };
-};
-
-/* Remold the immediate parent ancestor tile based on its
- * sibling context. This handles cases where completing a
- * bidelimited form (e.g. putting down a pending `(` to
- * complete `(...)`) leaves the caret inside, and the parent
- * tile needs a different mold (e.g. `ap(...)` instead of
- * plain parens) to fit its neighbors. */
-let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
-  switch (ancestors) {
-  | [] => []
-  | [(a, sibs), ...rest] =>
-    let outer_sort = Ancestors.sort(root, rest);
-    let (pre, _) = sibs;
-    let sort = {
-      let rec find_last_tile = (
-        fun
-        | [] => None
-        | [p, ...rest] =>
-          switch (Piece.is_tile(p)) {
-          | Some(t) => Some(t)
-          | None => find_last_tile(rest)
-          }
-      );
-      switch (find_last_tile(List.rev(pre))) {
-      | None => outer_sort
-      | Some(t) =>
-        let (_, r) = Tile.nibs(t);
-        r.sort;
-      };
-    };
-    switch (Form.remold_candidates(Ancestor.label(a), sort)) {
-    | []
-    | [_] => [(a, sibs), ...rest]
-    | forms =>
-      let (pre, _) = sibs;
-      let (_, left_shape, _) =
-        Segment.shape_affix(Left, pre, Nib.Shape.concave());
-      let l_idx = Ancestor.l_shard(a);
-      let a =
-        switch (
-          forms
-          |> List.filter(~f=((form, sort)) => {
-               let (l_nib, _) =
-                 Mold.nibs(~index=l_idx, Form.mold_of(form, sort));
-               Nib.Shape.fits(left_shape, Nib.shape(l_nib));
-             })
-        ) {
-        | [(form, sort), ..._] => {
-            ...a,
-            form,
-            sort,
-          }
-        | [] => a
-        };
-      [(a, sibs), ...rest];
-    };
-  };
+ * should come next - the same logic used by Segment.remold.
+ * As there, a tile that no sort has a form for has no say:
+ * the `rec` of `1 : ^w^ rec t -> t` is a type's. */
+let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t =>
+  List.rev(pre)
+  |> List.find_map(~f=p =>
+       Piece.is_tile(p)
+       |> Option.filter(~f=t => !Segment.is_unmolded(t))
+       |> Option.map(~f=t => snd(Tile.nibs(t)).sort)
+     )
+  |> Option.value_or_thunk(~default=() => Ancestors.sort(root, ancestors));
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
-  let s = Ancestors.sort(root, ancestors);
-  let siblings = Siblings.remold(siblings, s);
-  let ancestors = remold_parent(~root, ancestors);
-  {
-    ancestors,
-    siblings,
-  };
+  siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
+  ancestors,
 };
 
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
@@ -211,86 +142,168 @@ let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {
   };
 };
 
+/* The molds of all of the program, which was `was` before the edit and had them
+ * (Segment.settle). */
+let settle = (~was: Segment.t, ~root: Sort.t, rs: t): t => {
+  let (inside, ancestors) =
+    List.fold_right(
+      rs.ancestors,
+      ~init=(Segment.settle(~was, zip(rs), root), []),
+      ~f=((a: Ancestor.t, (pre, _)), (seg, outer)) =>
+      switch (ListUtil.split_n(List.length(pre), seg)) {
+      | (pre, [Piece.Tile({ form, sort, children, _ }), ...suf]) =>
+        let (kids_l, kids) =
+          ListUtil.split_n(List.length(fst(a.children)), children);
+        let (inside, kids_r) = ListUtil.split_first(kids);
+        let a = {
+          ...a,
+          form,
+          sort,
+          children: (kids_l, kids_r),
+        };
+        (inside, [(a, (pre, suf)), ...outer]);
+      | (_, [] | [Grout(_) | Secondary(_) | Projector(_), ..._]) =>
+        failwith("Relatives.settle: settling keeps every piece")
+      }
+    );
+  {
+    siblings: ListUtil.split_n(List.length(fst(rs.siblings)), inside),
+    ancestors,
+  };
+};
+
+/* Segment.set_free beside the caret and beside each form around it. None if
+ * there is nothing to set free. */
+let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
+  let freed = ref(false);
+  let set_free = (~opened, seg, sort) => {
+    let seg' = Segment.set_free(~opened, seg, sort);
+    if (!phys_equal(seg, seg')) {
+      freed := true;
+    };
+    seg';
+  };
+  let opened =
+    List.filter_map(ancestors, ~f=((a: Ancestor.t, _)) =>
+      List.mem(fst(a.shards), 0, ~equal=Int.equal) ? Some(a.id) : None
+    );
+  let beside = ((pre, suf): Siblings.t, ancestors): Siblings.t => {
+    let was_opened =
+      List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
+        Tile.has_end(Left, t) ? Some(t.id) : None
+      );
+    (
+      set_free(~opened, pre, Ancestors.sort(root, ancestors)),
+      set_free(
+        ~opened=was_opened @ opened,
+        suf,
+        sort(
+          ~root,
+          {
+            siblings: (pre, suf),
+            ancestors,
+          },
+        ),
+      ),
+    );
+  };
+  let rec around = (ancestors: Ancestors.t): Ancestors.t =>
+    switch (ancestors) {
+    | [] => []
+    | [(a, sibs), ...outer] => [
+        (a, beside(sibs, outer)),
+        ...around(outer),
+      ]
+    };
+  let rs = {
+    siblings: beside(siblings, ancestors),
+    ancestors: around(ancestors),
+  };
+  freed^ ? Some(rs) : None;
+};
+
+/* Move the shards of `a` that stand among the text inside it, and what is
+ * beyond them, into `a`. None if there are none. */
+let absorb =
+    (a: Ancestor.t, sibs: Siblings.t): option((Ancestor.t, Siblings.t)) => {
+  let flatten_match =
+    Aba.fold_right(
+      (t: Tile.t, kid, (shards, kids)) =>
+        Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
+      (t: Tile.t) => Aba.mk(t.shards, t.children),
+    );
+  let (match_l, match_r) =
+    sibs |> Siblings.split_by_matching(a.id) |> Tuple2.map(~f=Aba.trim);
+  let (shards_l, shards_r) = a.shards;
+  let (kids_l, kids_r) = a.children;
+  let (shards_l, kids_l, l) =
+    switch (match_l) {
+    | None => (shards_l, kids_l, fst(sibs))
+    | Some((outer_l, match_l, inner_l)) =>
+      let (shards, kids) = flatten_match(match_l);
+      (shards_l @ shards, kids_l @ [outer_l, ...kids], inner_l);
+    };
+  let (shards_r, kids_r, r) =
+    switch (match_r) {
+    | None => (shards_r, kids_r, snd(sibs))
+    | Some((inner_r, match_r, outer_r)) =>
+      let (shards, kids) = flatten_match(match_r);
+      (shards @ shards_r, kids @ [outer_r, ...kids_r], inner_r);
+    };
+  switch (match_l, match_r) {
+  | (None, None) => None
+  | (Some(_), _)
+  | (_, Some(_)) =>
+    Some((
+      {
+        ...a,
+        shards: (shards_l, shards_r),
+        children: (kids_l, kids_r),
+      },
+      (l, r),
+    ))
+  };
+};
+
 let reassemble_parent = (rs: t): t =>
   switch (rs.ancestors) {
   | [] => rs
   | [(a, sibs), ...ancs] =>
-    let (l, r) =
-      rs.siblings
-      |> Siblings.split_by_matching(a.id)
-      |> Tuple2.map(~f=Aba.trim);
-    let flatten_match =
-      Aba.fold_right(
-        (t: Tile.t, kid, (shards, kids)) =>
-          Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-        (t: Tile.t) => Aba.mk(t.shards, t.children),
-      );
-    let (a, l) =
-      switch (l) {
-      | None => (a, fst(rs.siblings))
-      | Some((outer_l, match_l, inner_l)) =>
-        let (shards_l, kids_l) = flatten_match(match_l);
-        let a = {
-          ...a,
-          shards: a.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
-          children:
-            a.children
-            |> Tuple2.map_fst(~f=kids =>
-                 Segment.inner_regrout(kids @ [outer_l, ...kids_l])
-               ),
-        };
-        (a, inner_l);
-      };
-    let (a, r) =
-      switch (r) {
-      | None => (a, snd(rs.siblings))
-      | Some((inner_r, match_r, outer_r)) =>
-        let (shards_r, kids_r) = flatten_match(match_r);
-        let a = {
-          ...a,
-          shards: a.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
-          children:
-            a.children
-            |> Tuple2.map_snd(~f=kids =>
-                 Segment.inner_regrout([outer_r, ...kids_r] @ kids)
-               ),
-        };
-        (a, inner_r);
-      };
-    {
-      siblings: (l, r),
-      ancestors: [(a, sibs), ...ancs],
-    };
+    switch (absorb(a, rs.siblings)) {
+    | None => rs
+    | Some((a, siblings)) => {
+        siblings,
+        ancestors: [(a, sibs), ...ancs],
+      }
+    }
   };
 
-let reassemble_siblings = (rs: t) => {
-  ...rs,
-  siblings: Siblings.reassemble(rs.siblings),
-};
-
+/* Put together what belongs together around the caret. No molds or holes change:
+ * after a move none has to, and what an edit changes is settled as the action
+ * ends (Settle). */
 let reassemble = (rs: t): t => {
+  /* Each side is put together by now: what is left is a form with parts on
+   * both sides, which is around the caret. */
+  let around_caret = ((l, r): Siblings.t): option(Tile.t) => {
+    let on_left =
+      Segment.incomplete_tiles(l)
+      |> List.map(~f=(t: Tile.t) => t.id)
+      |> Id.Set.of_list;
+    List.find(Segment.incomplete_tiles(r), ~f=t =>
+      Id.Set.mem(on_left, t.id)
+    );
+  };
   let rec go = (rs: t): t =>
-    switch (Segment.incomplete_tiles(snd(rs.siblings))) {
-    | [] => rs
-    | [t, ..._] =>
+    switch (around_caret(rs.siblings)) {
+    | None => rs
+    | Some(t) =>
       switch (
         rs.siblings
         |> Siblings.split_by_matching(t.id)
         |> Tuple2.map(~f=Aba.trim)
       ) {
+      | (None, _)
       | (_, None) => failwith("impossible")
-      | (None, Some((inner_r, match_r, outer_r))) =>
-        let { siblings: (pre, suf), ancestors } =
-          go({
-            ...rs,
-            siblings: (fst(rs.siblings), outer_r),
-          });
-        let t = Tile.reassemble(match_r);
-        let suf = Segment.concat([inner_r, [Tile.to_piece(t), ...suf]]);
-        {
-          siblings: (pre, suf),
-          ancestors,
-        };
       | (
           Some((outer_l, match_l, inner_l)),
           Some((inner_r, match_r, outer_r)),
@@ -300,16 +313,17 @@ let reassemble = (rs: t): t => {
             ...rs,
             siblings: (outer_l, outer_r),
           });
-        let ancestors = [
-          (Ancestor.reassemble(match_l, match_r), rs.siblings),
-          ...rs.ancestors,
-        ];
-        let siblings = (inner_l, inner_r);
+        let a = Ancestor.reassemble(match_l, match_r);
         {
-          ancestors,
-          siblings,
+          ancestors: [(a, rs.siblings), ...rs.ancestors],
+          siblings: (inner_l, inner_r),
         };
       }
     };
-  rs |> reassemble_siblings |> reassemble_parent |> go;
+  {
+    ...rs,
+    siblings: Siblings.reassemble(rs.siblings),
+  }
+  |> reassemble_parent
+  |> go;
 };

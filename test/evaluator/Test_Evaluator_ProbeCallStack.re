@@ -482,6 +482,98 @@ in apply(add(_, 10), 5)|},
     },
   ),
   test_case(
+    "A call at the top level names its function and argument, through a type",
+    `Quick,
+    () => {
+      let call =
+        get_all_samples(
+          {|let add = fun (a, b) -> a + b in
+let mk: Int -> (Int -> Int) = fun a -> add(a, _) in
+let p = mk(1) in
+^^probe(p(5))|},
+        )
+        |> List.hd_exn;
+      check(
+        pair(option(string), bool),
+        "add, with its argument",
+        (Some("add"), true),
+        (Option.bind(call.frame, ~f=f => f.name), Option.is_some(call.args)),
+      );
+    },
+  ),
+  test_case(
+    "A partial application's call is one frame, with the argument given there",
+    `Quick,
+    () => {
+      let samples =
+        get_all_samples(
+          {|let add = fun (a, b) -> ^^probe(a + b) in
+let p = add(10, _) in
+^^probe(p(5))|},
+        );
+      let in_call =
+        List.filter(samples, ~f=(s: Sample.t) =>
+          !List.is_empty(s.call_stack)
+        );
+      let call =
+        List.find_exn(samples, ~f=(s: Sample.t) =>
+          List.is_empty(s.call_stack)
+        );
+      check(
+        list(int),
+        "one frame around a + b",
+        [1],
+        List.map(in_call, ~f=(s: Sample.t) => List.length(s.call_stack)),
+      );
+      check(
+        list(bool),
+        "of the call p(5)",
+        [true],
+        List.map(in_call, ~f=(s: Sample.t) =>
+          Option.equal(
+            CallStack.equal,
+            Some(s.call_stack),
+            Sample.call_of(call),
+          )
+        ),
+      );
+      check(
+        option(string),
+        "its argument",
+        Some("5"),
+        switch (call.args) {
+        | Some(Val(arg)) =>
+          Some(Test_Evaluator_Probes.format_sample_value(arg))
+        | Some(Opaque)
+        | None => None
+        },
+      );
+    },
+  ),
+  test_case(
+    "Applying a partial application is no call if no function is entered",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "a constructor",
+          "type T = + Pair(Int, Int) in let mk = Pair(1, _) in ^^probe(mk(2))",
+        ),
+        ("no match", "let f = fun 1 -> 2 in let p = f(_) in ^^probe(p(3))"),
+      ],
+      ~f=((name, code)) => {
+        let sample = List.hd_exn(get_all_samples(code));
+        check(
+          pair(bool, bool),
+          name,
+          (false, false),
+          (Option.is_some(sample.frame), Option.is_some(sample.args)),
+        );
+      },
+    )
+  ),
+  test_case(
     "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
     `Quick,
     () => {
@@ -543,6 +635,274 @@ go(3)|},
       check(int, "three recursive probe hits", 3, List.length(samples));
     },
   ),
+  test_case(
+    "An argument evaluated once has one sample, however it is applied",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "let p = f(_) in p(^^probe(5))",
+        "let p: Int -> Int = f(_) in p(^^probe(5))",
+        "let p = f(_) in p((^^probe(5), 6))",
+        "let p = add(_, _) in p(^^probe(1), 2)",
+        /* applied twice, but evaluated where it is written */
+        "let p = add(^^probe(10), _) in p(1); p(2)",
+        /* in the function that is an argument: when that is called */
+        "let p = f(_) in p(fun x -> ^^probe(x))(1)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let f = fun x -> x in let add = fun (a, b) -> a + b in " ++ code,
+          ),
+        ),
+      )
+    )
+  ),
+  test_case(
+    "Nor has it another where a stuck call casts it to show labels", `Quick, () =>
+    List.iter(
+      [
+        "g((^^probe(1), 2))",
+        "g(^^probe(1), 2)",
+        "g(^^probe((1, 2)))",
+        "g(^^probe(h(1)), 2)",
+        "^^probe(g(1, 2))",
+        "^^probe(g)(1, 2)",
+        /* the body of a call in the argument runs once */
+        "let k = fun z -> ^^probe(z) in g(k(1), 2)",
+        /* a tuple of the wrong size, or with the wrong labels */
+        "g(^^probe(1), 2, 3)",
+        "g(a=^^probe(1), c=2)",
+        /* the call goes on, with an argument that needs no cast */
+        "g(a=^^probe(1), b=2)",
+      ],
+      ~f=code =>
+      check(
+        int,
+        code,
+        1,
+        List.length(
+          get_all_samples(
+            "let h = fun z -> z in let f = fun (a=x : Int, b=y : Int) -> x in let g : ? = f in "
+            ++ code,
+          ),
+        ),
+      )
+    )
+  ),
+];
+
+/* Every id in a term, in traversal order. */
+let ids_of_term = (e: Exp.t): list(Id.t) => {
+  let acc = ref([]);
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, t) => {
+    acc := List.rev_append(t.annotation.ids, acc^);
+    continue(t);
+  };
+  let f_eq = (ann: IdTagged.IdTag.t) => {
+    acc := List.rev_append(ann.ids, acc^);
+    ann;
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq,
+      e,
+    );
+  List.rev(acc^);
+};
+
+/* The term with every id replaced by a fresh Id.mk one, as another process
+ * building it would mint. */
+let with_fresh_ids = (e: Exp.t): Exp.t => {
+  let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    ids: List.map(~f=_ => Id.mk(), ann.ids),
+  };
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, t) =>
+    {
+      ...t,
+      annotation: f_eq(t.annotation),
+    }
+    |> continue;
+  Exp.map_term(
+    ~f_exp=f,
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_label=f,
+    ~f_eq,
+    e,
+  );
+};
+
+let library_term = (name: string): Exp.t =>
+  switch (Environment.lookup(Builtins.env_init, name)) {
+  | Some(e) => e
+  | None => fail("no builtin " ++ name)
+  };
+
+/* The call stacks of every sample, evaluating with the given library. */
+let stacks_with =
+    (env: Environment.t(Exp.t), (elaborated, targets)): list(list(Id.t)) => {
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env,
+      elaborated,
+    );
+  EvaluatorState.get_probes(state)
+  |> Id.Map.to_alist
+  |> List.concat_map(~f=snd)
+  |> List.map(~f=(s: Sample.t) => CallStack.ids_of_stack(s.call_stack));
+};
+
+/* Calls made inside a library function (map calling its callback, or
+ * itself on the rest of the list) are frames with ids from the library's
+ * own terms. Iterations differ by depth, not by fresh ids. */
+let library_frames_test = (name: string, code: string) =>
+  test_case(
+    "Frames inside " ++ name ++ " are the same in every run, and its own ids",
+    `Quick,
+    () => {
+      let (_term, elaborated, info_map, targets) = parse_with_probes(code);
+      let first = stacks_with(Builtins.env_init, (elaborated, targets));
+      check(int, "three iterations", 3, List.length(first));
+      check(
+        bool,
+        "a second run gives the same frame ids",
+        true,
+        first == stacks_with(Builtins.env_init, (elaborated, targets)),
+      );
+      let library_frames =
+        List.concat(first)
+        |> List.dedup_and_sort(~compare=Id.compare)
+        |> List.filter(~f=id => Statics.Map.lookup(id, info_map) == None);
+      let lib_ids = ids_of_term(library_term(name));
+      check(
+        bool,
+        "some frames are calls inside " ++ name,
+        true,
+        library_frames != [],
+      );
+      check(
+        bool,
+        "every such frame is an id of " ++ name ++ "'s term",
+        true,
+        List.for_all(
+          ~f=id => List.mem(lib_ids, id, ~equal=Id.equal),
+          library_frames,
+        ),
+      );
+    },
+  );
+
+let library_frame_tests = [
+  library_frames_test("map", {|map([1, 2, 3], fun x -> ^^probe(x + 1))|}),
+  library_frames_test(
+    "fold_left",
+    {|fold_left([10, 20, 30], fun (acc, x) -> ^^probe(acc + x), 0)|},
+  ),
+  test_case(
+    "Library ids do not depend on the process that built the library",
+    `Quick,
+    () => {
+      /* Each process builds the library once with its own random ids;
+         rebuilding map's term with fresh ids stands in for another one. */
+      let map = library_term("map");
+      let elsewhere = with_fresh_ids(map);
+      check(
+        bool,
+        "the stand-in has other ids",
+        false,
+        ids_of_term(elsewhere) == ids_of_term(map),
+      );
+      check(
+        bool,
+        "its stable ids are the same",
+        true,
+        ids_of_term(BuiltinsUtil.with_stable_ids("map", elsewhere))
+        == ids_of_term(map),
+      );
+      let record = parse_exp("(a=1, b=2).a");
+      let stable = e =>
+        ids_of_term(BuiltinsUtil.with_stable_ids("record", e));
+      check(
+        bool,
+        "nor do those of labels and their `=`",
+        true,
+        stable(with_fresh_ids(record)) == stable(record),
+      );
+      /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
+      check(
+        bool,
+        "no session ids",
+        true,
+        List.for_all(
+          ~f=id => Char.equal(Id.to_string(id).[14], '5'),
+          ids_of_term(map),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Frames inside library calls match across evaluator processes",
+    `Quick,
+    () => {
+      /* A restarted evaluator worker builds the whole library again. */
+      let program = {
+        let (_term, elaborated, _info_map, targets) =
+          parse_with_probes(
+            {|map([[1, 2], [3]], fun row -> map(row, fun n -> ^^probe(n)))|},
+          );
+        (elaborated, targets);
+      };
+      let library = (~stable: bool) =>
+        Builtins.builtins
+        |> List.map(~f=b => {
+             let (name, imp) = BuiltinsUtil.imp_of_builtin(b);
+             let imp = with_fresh_ids(imp);
+             (name, stable ? BuiltinsUtil.with_stable_ids(name, imp) : imp);
+           })
+        |> List.fold(~init=Environment.empty, ~f=Environment.extend);
+      let here = stacks_with(Builtins.env_init, program);
+      check(
+        bool,
+        "same frames in the new process",
+        true,
+        here == stacks_with(library(~stable=true), program),
+      );
+      check(
+        bool,
+        "(with per-process ids they would all differ)",
+        false,
+        here == stacks_with(library(~stable=false), program),
+      );
+    },
+  ),
 ];
 
 let tests = (
@@ -554,5 +914,6 @@ let tests = (
     module_function_tests,
     step_into_frame_tests,
     span_suppression_tests,
+    library_frame_tests,
   ]),
 );

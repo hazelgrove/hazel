@@ -134,11 +134,7 @@ let let_base_exp = (~def_id: Id.t, ~pat_id: Id.t): form => {
   explanation: let_base_exp_explanation(~def_id, ~pat_id),
   examples: [let_base_ex],
 };
-let p =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let p = Piece.Grout(Grout.mk(Convex));
 let exp_def = exp("e_def");
 let let_empty_hole_exp_coloring_ids =
   pat_def_let_exp_coloring_ids(Piece.id(p), Piece.id(exp_def));
@@ -148,11 +144,7 @@ let let_empty_hole_exp_form = [
   linebreak(),
   exp("e_body"),
 ];
-let let_empty_hole_exp_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let let_empty_hole_exp_expandable = Piece.Grout(Grout.mk(Convex));
 let let_empty_hole_exp = (~pat_id: Id.t, ~def_id: Id.t): form => {
   id: let_empty_hole_exp_id,
   syntactic_form: let_empty_hole_exp_form,
@@ -311,10 +303,10 @@ let let_float_exp =
   expandable_id: Some((Piece.id(p), [pat("FloatLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%f`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      f,
+      Language.Atom.to_literal(Float(f)),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),

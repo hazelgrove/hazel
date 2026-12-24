@@ -21,11 +21,7 @@ let typfun_var_coloring_ids =
   (Piece.id(e), body_id),
 ];
 let typfun_var_form = [mk_typfun([[space(), tp, space()]]), space(), e];
-let typfun_var_expandable =
-  Piece.Grout({
-    id: Id.mk(),
-    shape: Convex,
-  });
+let typfun_var_expandable = Piece.Grout(Grout.mk(Convex));
 let typfun_var = (~tpat_id: Id.t, ~body_id: Id.t): form => {
   id: TypFunctionExp,
   syntactic_form: typfun_var_form,

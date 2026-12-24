@@ -112,14 +112,14 @@ defaults (which would slow down regular CI/dev runs).
 Other useful QCheck env vars:
 
 - `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
-  `run_node.sh` sets it to 42 if it is unset. Each process prints the seed when
-  it starts.
+  `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
+  draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
 
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
 
-### 5. The Weekly Extended Run
+### 5. The Nightly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -129,9 +129,9 @@ QCHECK_LONG_FACTOR=100 make ci-extended
 ```
 
 runs every property a hundred times over. The `Extended Tests` workflow
-(`.github/workflows/extended-tests.yml`) does exactly that against `dev` every
-Sunday — long enough to turn a property that fails on one seed in a few hundred
-into one you can actually see.
+(`.github/workflows/extended-tests.yml`) runs it against `dev` every night with
+four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
+counterexamples are looked for, since Full tests keeps the fixed seed.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
 properties scale; the other `Slow`-tagged tests and the three "stats only"
@@ -140,10 +140,9 @@ the factor on top of that constant, and so falls well short of N times the
 normal suite at factor N. To size a factor against a time budget, time the
 suite at two factors and divide the difference by the gap between them.
 
-It fixes the seed rather than letting QCheck pick one, and prints the whole
-`QCHECK_*` command to the run's job summary, so a failure there reproduces
-locally verbatim. It gates nothing; a red run is a bug report, not a broken
-build.
+It gates nothing; a red run is a bug report, not a broken build. Each failing
+property gets an issue of its own, with later failures as comments, giving the
+seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
@@ -174,6 +173,17 @@ build.
   slow, so compare with other tests rather than the clock. Full tests run
   everything.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` checks that code typed or pasted in any order reads like
+  the same text read whole. The orders in which it does not are its
+  `known_exceptions`, each with its smallest examples; one that starts to pass
+  fails its test, to be taken off the list. It also edits broken programs, by
+  typing an opening delimiter, by Backspace and Delete, by wrapping, deleting,
+  typing over, pasting over (also nothing) or copying a selection of any
+  characters, by folding it and deleting beside the projector or unfolding it,
+  and by accepting a completion or a suggestion of the assistant's. After each
+  key it checks that the text is
+  right, that there is a term, that every tile has the mold of its place, and,
+  where no form is broken, that it reads like its text read whole.
 
 ## Performance Budgets
 
@@ -194,6 +204,12 @@ It holds steps and nodes for:
 - a list of labeled tuples passed repeatedly through a typed parameter
   (`typed_rows`), which should cross as itself rather than be copied (#2679):
   a copy costs no extra steps, so only its node budget would catch it.
+
+It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
+typing in an unfinished form and while closing one, which must not grow with the
+code around it, and while the caret moves, which remolds none. And it counts the
+pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
+many unfinished forms, which must grow with their number and not its square.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

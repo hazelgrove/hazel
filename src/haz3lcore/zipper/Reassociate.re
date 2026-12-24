@@ -275,6 +275,46 @@ let freshen_ancestor_shards =
     seg,
   );
 
+/* As freshen_ancestor_shards, for a form that crack_siblings took apart: all
+   its shards are loose here. Its first shard keeps the id, and rescan may give
+   it a nearer closing delimiter than the one it had. With `(` typed before
+   `(1))`, the first `)` then closes the inner bracket and the second one the
+   new bracket. */
+let freshen_cracked_shards =
+    (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
+    : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
+  let loose =
+    List.fold(
+      Segment.incomplete_tiles(pre @ suf), ~init=Id.Map.empty, ~f=(m, tile) =>
+      Id.Map.update(m, tile.id, ~f=n =>
+        Option.value(n, ~default=0) + List.length(tile.shards)
+      )
+    );
+  let freshen = (fresh_map, piece: Piece.t) =>
+    switch (piece) {
+    | Tile(tile)
+        when
+          !Tile.is_complete(tile)
+          && !Tile.has_end(Left, tile)
+          && Id.Map.find(loose, tile.id) == Some(Tile.arity(tile)) =>
+      let id = Id.mk();
+      (
+        Id.Map.set(fresh_map, ~key=id, ~data=(tile.id, tile.shards)),
+        Piece.Tile({
+          ...tile,
+          id,
+        }),
+      );
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (fresh_map, piece)
+    };
+  let (fresh_map, pre) = List.fold_map(pre, ~init=fresh_map, ~f=freshen);
+  let (fresh_map, suf) = List.fold_map(suf, ~init=fresh_map, ~f=freshen);
+  ((pre, suf), fresh_map);
+};
+
 /* Flatten one ancestor generation into the sibling scope, freshening the
    generation's right-side shard ids (see freshen_ancestor_shards). */
 let flatten_generation =
@@ -326,76 +366,77 @@ let rec expand_scope =
     );
   };
 
-/* Repair incidental breakage from freshening: a freshened shard that
-   survived rescan (still has its fresh ID) was merely shadowed by rescan's
-   LIFO stack — not genuinely displaced — if it still fits its form, between
-   the shards that the form has to its left and to its right. Restore its
-   original ID so reassembly can group it with its siblings. Any other keeps
-   the fresh ID: it is no longer a part of that form. */
+/* Repair incidental breakage from freshening: if a freshened shard
+   survived rescan (still has its fresh ID) and no other piece was
+   converted to take its original (id, shard_index), then it was
+   merely shadowed by rescan's LIFO stack — not genuinely displaced.
+   Restore its original ID so reassembly can group it with its siblings,
+   unless that puts the tile's shards out of order: in
+   `hint o x end test a end`, where the tile took the first `end`, its `test`
+   is out of place, and Tile.reassemble fails on shards out of order. The
+   order is one of the whole scope, so all of it is looked at, on both sides
+   of the shard. Nor may two tiles cross, as the `if` and the derivation in
+   `if 1 of_alfa_exp a else a end`: which of them has the other's shard inside
+   it would then depend on where the caret is. */
 let repair_fresh_ids =
     (fresh_map: Id.Map.t((Id.t, list(int))), (pre, suf): Siblings.t)
     : Siblings.t =>
   if (Id.Map.is_empty(fresh_map)) {
     (pre, suf);
   } else {
-    let shards_in = (m, id) =>
-      Id.Map.find(m, id) |> Option.value(~default=[]);
-    let ahead =
-      List.fold_right(
-        Segment.incomplete_tiles(pre @ suf),
-        ~init=Id.Map.empty,
-        ~f=(tile, ahead) =>
-        Id.Map.set(
-          ahead,
-          ~key=tile.id,
-          ~data=tile.shards @ shards_in(ahead, tile.id),
-        )
+    let scope = Array.of_list(pre @ suf);
+    /* Whether the shards of `id` are in order in the scope */
+    let in_order = (id: Id.t): bool =>
+      scope
+      |> Array.to_list
+      |> List.concat_map(~f=(p: Piece.t) =>
+           switch (p) {
+           | Tile(t) when Id.equal(t.id, id) => t.shards
+           | Tile(_)
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => []
+           }
+         )
+      |> List.is_sorted_strictly(~compare=Int.compare);
+    /* Whether each other tile is between the same two shards of `id`, or
+       outside of all */
+    let crosses_none = (id: Id.t): bool => {
+      let count = Array.count(scope, ~f=p => Id.equal(Piece.id(p), id));
+      let (_, places) =
+        Array.fold(scope, ~init=(0, Id.Map.empty), ~f=((n, places), p) =>
+          Id.equal(Piece.id(p), id)
+            ? (n + 1, places)
+            : (
+              n,
+              Id.Map.add_multi(places, ~key=Piece.id(p), ~data=n % count),
+            )
+        );
+      Id.Map.for_all(places, ~f=ns =>
+        List.for_all(ns, ~f=n => n == List.hd_exn(ns))
       );
-    /* `behind` has the shards passed so far, `ahead` those to come */
-    let repair = ((behind, ahead), piece: Piece.t) =>
-      switch (piece) {
-      | Tile(tile) when !Tile.is_complete(tile) =>
-        let tile =
-          switch (Id.Map.find(fresh_map, tile.id)) {
-          | Some((original_id, shards))
-              when
-                List.for_all(shards, ~f=i =>
-                  List.for_all(shards_in(behind, original_id), ~f=j => j < i)
-                  && List.for_all(shards_in(ahead, original_id), ~f=j =>
-                       i < j
-                     )
-                ) => {
-              ...tile,
-              id: original_id,
-            }
-          | Some(_)
-          | None => tile
+    };
+    Array.iteri(scope, ~f=(i, p) =>
+      switch (p) {
+      | Tile(t) =>
+        switch (Id.Map.find(fresh_map, t.id)) {
+        | Some((id, _)) =>
+          scope[i] =
+            Tile({
+              ...t,
+              id,
+            });
+          if (!(in_order(id) && crosses_none(id))) {
+            scope[i] = p;
           };
-        let behind =
-          Id.Map.set(
-            behind,
-            ~key=tile.id,
-            ~data=shards_in(behind, tile.id) @ tile.shards,
-          );
-        let ahead =
-          Id.Map.set(
-            ahead,
-            ~key=tile.id,
-            ~data=
-              List.filter(shards_in(ahead, tile.id), ~f=i =>
-                i > Tile.r_shard(tile)
-              ),
-          );
-        ((behind, ahead), Piece.Tile(tile));
-      | Tile(_)
+        | None => ()
+        }
       | Grout(_)
       | Secondary(_)
-      | Projector(_) => ((behind, ahead), piece)
-      };
-    let (state, pre) =
-      List.fold_map(pre, ~init=(Id.Map.empty, ahead), ~f=repair);
-    let (_, suf) = List.fold_map(suf, ~init=state, ~f=repair);
-    (pre, suf);
+      | Projector(_) => ()
+      }
+    );
+    ListUtil.split_n(List.length(pre), Array.to_list(scope));
   };
 
 /* The standard candidate-construction step over a flattened sibling scope:
@@ -408,7 +449,10 @@ let crack_rescan_repair =
   let cracked = crack_siblings(siblings);
   let cracked =
     explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
-  cracked |> Siblings.rescan |> repair_fresh_ids(fresh_map);
+  let (cracked, fresh_map) = freshen_cracked_shards(fresh_map, cracked);
+  Siblings.rescan(cracked)
+  |> Option.value(~default=cracked)
+  |> repair_fresh_ids(fresh_map);
 };
 
 /* Acceptance */
@@ -470,6 +514,7 @@ let accept_candidate =
       ~base_scope: Relatives.t,
       ~candidate_siblings: Siblings.t,
       ~outer_ancestors: Ancestors.t,
+      ~root: Sort.t,
       z: t,
     )
     : t => {
@@ -496,23 +541,23 @@ let accept_candidate =
     |> Relatives.reassemble;
   let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
   if (should_accept_repair(base_stats, candidate_stats)) {
+    /* Otherwise, when reassociation absorbs a sibling that was serving as an
+       operand (e.g. an `in` monotile that was the outer let's body) into a
+       form as a shard, the siblings are left nonconvex and Segment.skel
+       crashes downstream. */
     {
-      /* Reassembly only regrouts tile children (Segment.inner_regrout); the
-         sibling level must be regrouted here. Otherwise, when reassociation
-         absorbs a sibling that was serving as an operand (e.g. an `in`
-         monotile that was the outer let's body) into a form as a shard, the
-         siblings are left nonconvex and Segment.skel crashes downstream. */
-
       ...z,
       relatives:
-        Relatives.regrout(
-          Left,
+        Relatives.settle(
+          ~was=Zipper.zip(z),
+          ~root,
           {
             siblings: local_relatives.siblings,
             ancestors: local_relatives.ancestors @ outer_ancestors,
           },
         ),
-    };
+    }
+    |> Zipper.regrout(Left);
   } else {
     z;
   };
@@ -580,7 +625,7 @@ let flatten_to_depth =
    an incomplete tile reachable through a bounded number of ancestor
    generations) cheaply. Returns z UNCHANGED (physically) when it finds no
    local request to act on or when no candidate improves on the base. */
-let go_request = (z: t): t =>
+let go_request = (~root, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
@@ -621,6 +666,7 @@ let go_request = (z: t): t =>
         ~base_scope,
         ~candidate_siblings=siblings,
         ~outer_ancestors,
+        ~root,
         z,
       );
     } else {
@@ -628,7 +674,7 @@ let go_request = (z: t): t =>
       if (cracked == z.relatives.siblings) {
         z;
       } else {
-        let siblings = Siblings.rescan(cracked);
+        let siblings = crack_rescan_repair(cracked);
         let base_scope = {
           Relatives.siblings: z.relatives.siblings,
           ancestors: [],
@@ -637,6 +683,7 @@ let go_request = (z: t): t =>
           ~base_scope,
           ~candidate_siblings=siblings,
           ~outer_ancestors=z.relatives.ancestors,
+          ~root,
           z,
         );
       };
@@ -661,7 +708,7 @@ let max_repair_depth = 32;
    typical fire is proportional to the local nesting context that actually held
    the match — not the whole document. A non-matching orphan rejects at every
    depth and falls through (capped at max_repair_depth), leaving z unchanged. */
-let flatten_and_repair = (z: t): t => {
+let flatten_and_repair = (~root, z: t): t => {
   let limit = min(List.length(z.relatives.ancestors), max_repair_depth);
   let rec ascend = (depth: int): t =>
     if (depth > limit) {
@@ -679,6 +726,7 @@ let flatten_and_repair = (z: t): t => {
           },
           ~candidate_siblings,
           ~outer_ancestors,
+          ~root,
           z,
         );
       !phys_equal(result, z) ? result : ascend(depth + 1);
@@ -703,15 +751,13 @@ let flatten_and_repair = (z: t): t => {
    indistinguishable from a normal unclosed opener; should_accept_repair still
    rejects any flatten that would not strictly improve completeness.
 
-   With a selection there is nothing to do: the pieces on its two sides are
-   not next to each other, and matching and regrouting them as if they were
-   puts a hole beside the selection where it is itself the operand. An edit
-   that leaves one, wrapping it in parens, calls this before it selects. */
-let go_with = (~thorough: bool, z: t): t =>
+   What is selected, as after wrapping, is not among the siblings, so nothing
+   can be told of what belongs together around it. */
+let go_with = (~thorough: bool, ~root, z: t): t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
-    let repaired = go_request(z);
+    let repaired = go_request(~root, z);
     if (!phys_equal(repaired, z)) {
       repaired;
     } else {
@@ -719,12 +765,12 @@ let go_with = (~thorough: bool, z: t): t =>
         thorough
           ? has_incomplete_multi_deep(Relatives.zip(z.relatives))
           : siblings_have_orphaned_trailing_shard(z.relatives.siblings);
-      needs_repair ? flatten_and_repair(z) : z;
+      needs_repair ? flatten_and_repair(~root, z) : z;
     };
   };
 
-let go = (z: t): t => go_with(~thorough=false, z);
+let go = (~root, z: t): t => go_with(~thorough=false, ~root, z);
 
 /* Thorough variant for Paste (a rare bulk edit): admits a full-relatives scan
    for incomplete forms left anywhere in the pasted region. */
-let go_thorough = (z: t): t => go_with(~thorough=true, z);
+let go_thorough = (~root, z: t): t => go_with(~thorough=true, ~root, z);
