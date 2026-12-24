@@ -367,10 +367,11 @@ let cuts = [
     "a cut type differs only where the types do",
     `Quick,
     () => {
-      let differing = (against, ty) => {
+      let differing = (~ctx=?, against, ty) => {
         let (segment, ids) =
           TypToSegment.typ_to_segment_with_diff_ids(
             ~settings=inline,
+            ~ctx?,
             ~against,
             ty,
           );
@@ -422,6 +423,24 @@ let cuts = [
         "a label above it",
         ["b"],
         differing(same, with_b(11)),
+      );
+      /* A name at the level where what it stands for is cut. */
+      let ctx =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("T"),
+          Id.mk(),
+          tuple([int_ty(), bool_ty()]),
+        );
+      let beside_deep = leaf => tuple([doubled(5, leaf), deep()]);
+      let named = beside_deep(t(Var(TyVar.of_written("T"))));
+      let written = beside_deep(tuple([int_ty(), bool_ty()]));
+      check(list(string), "a name", [], differing(~ctx, written, named));
+      check(
+        list(string),
+        "what it stands for",
+        [],
+        differing(~ctx, named, written),
       );
     },
   ),

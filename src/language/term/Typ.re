@@ -2119,13 +2119,15 @@ let shown_levels = (ty: t): option(int) => {
   };
 };
 
-/* [ty] with `…` for what is made of parts below that many levels. */
+let cut_mark = TyVar.of_written("…");
+
+/* [ty] with [cut_mark] for what is made of parts below that many levels. */
 let rec cut_below = (levels: int, ty: t): t => {
   let bare = past_parens(ty);
   if (List.is_empty(parts(bare))) {
     ty;
   } else if (levels <= 0) {
-    Var(TyVar.of_written("…")) |> temp;
+    Var(cut_mark) |> temp;
   } else {
     let is_level = phys_equal(bare, ty);
     TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
@@ -5924,6 +5926,9 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+  /* A name has no parts, so it is shown where what it stands for is cut
+     (cut_to_compare), and whether the two differ is not known. */
+  | (Var(cut), Var(_)) when TyVar.equal(cut, cut_mark) => []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>
