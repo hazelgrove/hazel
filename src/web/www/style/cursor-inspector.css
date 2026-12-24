@@ -92,7 +92,7 @@
 
 /* The header takes its sort's colors through the --sort-* roles
    (sorts.css). Exp, the default sort, wears the inspector's own accent
-   instead; Label is not a sort but is shown as one. */
+   instead. */
 #cursor-inspector .ci-header {
   outline: 0.6px solid var(--border-default);
   padding: 0em 0.6em 0em 0em;
@@ -111,9 +111,6 @@
   --ci-accent-surface: var(--surface-accent);
   --ci-badge: var(--ci-icon-bkg);
   --ci-divider: var(--text-muted);
-}
-#cursor-inspector .ci-header.Label {
-  --sort-token: var(--token-label);
 }
 
 #cursor-inspector .ci-header.error {

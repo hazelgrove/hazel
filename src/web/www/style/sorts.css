@@ -8,8 +8,8 @@
    (the inspector's badge, its divider) sees the nearest sort's colors.
 
    Adding a sort means adding one block here. Only the cursor inspector's
-   header still names sorts itself: Exp wears the inspector's own accent,
-   and Label, which is not a sort, is shown as one (cursor-inspector.css).
+   header still names a sort itself: Exp wears the inspector's own accent
+   (cursor-inspector.css).
 
    --sort-token  code text of this sort
    --sort-shard  fill of an indicated shard, caret shards included
@@ -64,4 +64,9 @@
   --sort-token: var(--token-mpat);
   --sort-shard: var(--shard-mpat);
   --sort-line: var(--token-mpat);
+}
+.Label {
+  --sort-token: var(--token-label);
+  --sort-shard: var(--shard-label);
+  --sort-line: var(--token-label);
 }
