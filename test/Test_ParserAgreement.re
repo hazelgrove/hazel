@@ -125,7 +125,7 @@ let strays =
     [
       "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
       "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
-      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" `l` `a-b` ^x ^^fold(",
+      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
       "let in type module theorem use fun fix forall poly rec typfun if then",
       "else case end test hint eval proof_of proof_object undefined",
     ],
@@ -440,6 +440,17 @@ let found = [
     ],
   ),
   (
+    "a string across a line break, or with a quote in it",
+    [
+      "\"a\nb\"",
+      "\"a\rb\"",
+      "let s = \"a\nb\" in test false end",
+      "test true end; \"a; test false end\n\"; test true end",
+      "case 1 | \"a\nb\" => 1 end",
+      {|"a\"b"|},
+    ],
+  ),
+  (
     "a number as a label, by its spelling",
     [
       "(007 = 1)",
@@ -465,6 +476,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a string with a backslash, which is a character like any other",
+    [{|"a\nb"|}, {|"a\"|}, {|"\\"|}, {|let s = "a\nb" in s ++ "\"|}],
+  ),
   (
     "a number that is no label, or one spelled as it is printed",
     [

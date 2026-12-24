@@ -479,42 +479,12 @@ type parsed = {
   refractors: list((Id.t, string)),
 };
 
-/* A string of the source can go over several lines. Hazel's are on one, with
-   `\n` for a line break, as when text is pasted into one. None if they all
-   are. */
-let strings_on_one_line =
-    (tokens: list(tok), ~trailing_gap: string)
-    : option((list(tok), string)) => {
-  let is_split = ({ text, _ }: tok) =>
-    String.is_prefix(text, ~prefix="\"") && String.mem(text, '\n');
-  if (List.exists(tokens, ~f=is_split)) {
-    let tokens =
-      List.map(tokens, ~f=tok =>
-        is_split(tok)
-          ? {
-            ...tok,
-            text: StringUtil.escape_linebreaks(tok.text),
-          }
-          : tok
-      );
-    let text =
-      List.concat_map(tokens, ~f=({ gap, text }) => [gap, text])
-      |> String.concat;
-    Some((tokens, text ++ trailing_gap));
-  } else {
-    None;
-  };
-};
-
 let attempt =
     (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
   | Some((tokens, trailing_gap)) =>
-    let (tokens, text) =
-      strings_on_one_line(tokens, ~trailing_gap)
-      |> Option.value(~default=(tokens, text));
     switch (MenhirParser.Interface.parse_program(text)) {
     | exception e =>
       note("menhir: " ++ Exn.to_string(e));
@@ -546,7 +516,7 @@ let attempt =
           })
         }
       };
-    };
+    }
   };
 
 /* `seg` as typing its text at `place`, from left to right, would give it, or
@@ -555,8 +525,7 @@ let attempt =
    What a token opens is asked of the function that typing asks, so a `let` in a
    signature opens a signature's; Menhir takes a word that it does not know for a
    variable, as the derivations' `of_prop`.
-   Menhir's lexer also has tokens that typing never makes, as a string with an
-   escaped quote.
+   Nor may there be a token that typing never makes.
    What a symbol is where, remolding says: Menhir has another `+` in
    `(1 : A + B)`. */
 let as_typed =
