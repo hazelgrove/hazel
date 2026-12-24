@@ -1036,7 +1036,7 @@ let types: list(Ctx.entry) =
   @ List.map(
       ~f=((name, typ)) => create_type_alias(name, typ),
       product_aliases,
-  );
+    );
 
 /* Constructor entries. For each parameterized alias, register its
    constructors with the params so they get polymorphic schemas
