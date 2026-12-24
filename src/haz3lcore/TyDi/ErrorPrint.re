@@ -166,6 +166,32 @@ let free_path_root_parts = (name: Var.t): list(part) => [
   Text(" is not bound"),
 ];
 
+/* A name nothing binds as a type: a module's says so, and which types it
+   has. */
+let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
+  Ctx.lookup_var(ctx, name)
+  |> Option.bind(~f=(entry: Ctx.var_entry) => Typ.head_sig(ctx, entry.typ))
+  |> Option.map(~f=s => {
+       let types =
+         Sig.items(s)
+         |> Sig.members
+         |> List.filter_map(~f=(member: Sig.member) =>
+              switch (member) {
+              | TypeManifest(t, _) => Some(name ++ "." ++ t)
+              | Val(_) => None
+              }
+            );
+       [Code(name), Text(" is a module, not a type")]
+       @ (
+         switch (types) {
+         | [] => []
+         | [_, ..._] => [Text("; its types are "), ...codes(types)]
+         }
+       );
+     });
+
+let sig_let_not_a_name = "Not a member name: a signature declares members one at a time, each as let name : Type";
+
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),
   Text(" is a value of type "),
@@ -487,7 +513,11 @@ let pat_marks_to_string =
 
 let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
-  | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypFreeTypeVariable(name) =>
+    switch (free_type_parts(~ctx, name)) {
+    | Some(parts) => string_of_parts(~ctx, parts)
+    | None => prn("Type variable %s is not bound", name)
+    }
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
@@ -582,7 +612,7 @@ let sig_mark_string: Mark.t => string =
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }
-  | SigLetNotAName => "Not a member name: a signature declares members one at a time"
+  | SigLetNotAName => sig_let_not_a_name
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
