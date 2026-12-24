@@ -33,7 +33,7 @@ module Any = TermBase.Any;
    names, whatever their ids and whitespace. What only the printer shows
    ([IdTagged.annotation_entry]) is compared here, as [annotation_trace] does
    not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
-   compares holes by id and renames [rec] binders. */
+   compares holes by id, and terms up to the names of bound variables. */
 let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
   DrvGrammar.equal_any_t(
     (a, b) =>

@@ -254,6 +254,97 @@ let test_type_validity_context = () => {
   );
 };
 
+/* Terms that differ only in the names of bound variables are the same. A
+   substitution that has to rename a binder can take any fresh name. */
+let test_bound_names = () => {
+  let step = (verdict, body, result) =>
+    verdict(
+      Rule.E_Let,
+      "(let x = y in " ++ body ++ ") \\=/ " ++ result,
+      ["y \\=/ y", result ++ " \\=/ " ++ result],
+    );
+  let body = "(fun y -> x + y)";
+  step(correct, body, "(fun y' -> y + y')");
+  step(correct, body, "(fun z -> y + z)");
+  step(wrong, body, "(fun y -> y + y)");
+  step(wrong, body, "(fun z -> y + y)");
+  step(wrong, body, "(fun z -> z + z)");
+  step(wrong, body, "(fun z -> z + y)");
+
+  let body = "(fix y -> x + y)";
+  step(correct, body, "(fix z -> y + z)");
+  step(wrong, body, "(fix z -> z + y)");
+
+  /* A let binds in its body only. */
+  let body = "(let y = y in x + y)";
+  step(correct, body, "(let z = y in y + z)");
+  step(wrong, body, "(let z = z in y + z)");
+
+  let body = "(let (y, w) = p in x + y * w)";
+  step(correct, body, "(let (a, b) = p in y + a * b)");
+  step(wrong, body, "(let (a, b) = p in y + b * a)");
+
+  /* Each branch has its own binder. */
+  let case = (l, e1, r, e2) =>
+    "(case p | L("
+    ++ l
+    ++ ") => "
+    ++ e1
+    ++ " | R("
+    ++ r
+    ++ ") => "
+    ++ e2
+    ++ " end)";
+  let body = case("y", "x + y", "u", "x + u");
+  step(correct, body, case("a", "y + a", "b", "y + b"));
+  step(wrong, body, case("a", "y + b", "b", "y + b"));
+
+  /* The innermost binder counts, on both sides. */
+  let body = "(fun u -> fun u -> x + u)";
+  step(correct, body, "(fun a -> fun b -> y + b)");
+  step(wrong, body, "(fun a -> fun b -> y + a)");
+  let body = "(fun a -> fun b -> x + a)";
+  step(wrong, body, "(fun u -> fun u -> y + u)");
+
+  /* An annotation still counts. */
+  let body = "(fun (y : Num) -> x + y)";
+  step(correct, body, "(fun (z : Num) -> y + z)");
+  step(wrong, body, "(fun (z : Bool) -> y + z)");
+
+  /* The same between a premise and the conclusion. */
+  let applied = f =>
+    check_step(
+      _,
+      Rule.T_Ap,
+      "|- (fun x -> x)(1) : Num",
+      ["|- " ++ f ++ " : (Num -> Num)", "|- 1 : Num"],
+    );
+  applied("(fun z -> z)", true);
+  applied("(fun z -> x)", false);
+
+  /* So does `==` between two quoted terms in a program. */
+  let quote = (e): Exp.t =>
+    Exp.fresh(DrvQuote(DrvGrammar.Exp(jdmt("val " ++ e ++ " end")), Jdmt));
+  let equal = (e1, e2) => DHExp.poly_equal(quote(e1), quote(e2));
+  check(
+    option(bool),
+    "bound",
+    Some(true),
+    equal("fun x -> x", "fun z -> z"),
+  );
+  check(
+    option(bool),
+    "free",
+    Some(false),
+    equal("fun x -> y", "fun z -> z"),
+  );
+
+  /* A variable that the context binds keeps its name. */
+  let id = "|- (fun x -> x) : (Num -> Num)";
+  correct(T_Fun, id, ["[x : Num] |- x : Num"]);
+  wrong(T_Fun, id, ["[z : Num] |- z : Num"]);
+};
+
 /* ----------------------- every rule ----------------------- */
 
 /* A correct step by a rule. Its metavariables stand for different things, so
@@ -962,6 +1053,7 @@ let tests = (
     test_case("S_If_GT synthesizes the branches", `Quick, test_s_if_gt),
     test_case("E_LetPair substitutes at once", `Quick, test_e_let_pair),
     test_case("unrolling an open type", `Quick, test_roll_open_type),
+    test_case("names of bound variables", `Quick, test_bound_names),
     test_case("contexts are sets of hypotheses", `Quick, test_contexts),
     test_case(
       "types are checked in a part of the context",

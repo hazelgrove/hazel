@@ -55,6 +55,7 @@ and Exp: {
      and [y] in [e] with [v1] and [v2] at once: an [x] in [v2] or a [y] in
      [v1] stays as it is. [y] shadows an equal [x], as in [(x, y)]. */
   let subst_pair: ((t, t), (string, string), t) => t;
+  /* Up to the names of bound variables, as is [Typ.eq]. */
   let eq: (t, t, ~skip_hole: bool) => bool;
   let eq_with_annotations: (t, t, ~skip_hole: bool) => bool;
   /* Contexts are sets: neither the order of the hypotheses nor how they are

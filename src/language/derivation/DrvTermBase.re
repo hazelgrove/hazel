@@ -341,8 +341,8 @@ and Exp: {
   };
 
   /* Replaces the free occurrences of the variables in [map], all at once.
-     Rename a conflicting binder only if a replacement reaches its body.
-     Derivation checking compares expression binder names literally. */
+     Renames a binder that would capture a variable of a replacement; [eq]
+     does not see such renaming. */
   let rec replace = (map: String.Map.t(replacement), e: t): t => {
     let var = (y, e) =>
       switch (Map.find(map, y)) {
@@ -401,15 +401,30 @@ and Exp: {
       e,
     );
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* [bound] pairs the variables bound around [x] with those bound around
+     [y], the innermost first. */
+  let rec eq_under = (bound, x: t, y: t, ~skip_hole: bool) => {
+    let eq = eq_under(bound, ~skip_hole);
+    let eq_body = ((p1, e1), (p2, e2)) =>
+      Pat.pair_names(p1, p2, ~skip_hole)
+      |> Option.exists(~f=names =>
+           eq_under(names @ bound, e1, e2, ~skip_hole)
+         );
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
     | (_, Hole(_)) when skip_hole => true
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
     | (Hole(_), _) => x == y
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
+    | (Var(v1), Var(v2)) =>
+      switch (
+        List.find(bound, ~f=((b1, b2)) =>
+          String.equal(b1, v1) || String.equal(b2, v2)
+        )
+      ) {
+      | Some((b1, b2)) => String.equal(b1, v1) && String.equal(b2, v2)
+      | None => String.equal(v1, v2)
+      }
     | (Var(_), _) => false
     | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
     | (Quote(_), _) => false
@@ -481,13 +496,11 @@ and Exp: {
       eq(e1, e1') && eq(e2, e2') && eq(e3, e3')
     | (If(_), _) => false
     | (Let(p1, e11, e12), Let(p2, e21, e22)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e11, e21) && eq(e12, e22)
+      eq(e11, e21) && eq_body((p1, e12), (p2, e22))
     | (Let(_), _) => false
-    | (Fix(p1, e1), Fix(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fix(p1, e1), Fix(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fix(_), _) => false
-    | (Fun(p1, e1), Fun(p2, e2)) =>
-      Pat.eq(p1, p2, ~skip_hole) && eq(e1, e2)
+    | (Fun(p1, e1), Fun(p2, e2)) => eq_body((p1, e1), (p2, e2))
     | (Fun(_), _) => false
     | (Ap(e11, e12), Ap(e21, e22)) => eq(e11, e21) && eq(e12, e22)
     | (Ap(_), _) => false
@@ -505,10 +518,8 @@ and Exp: {
     | (InjR(_), _) => false
     | (Case(e1, x1, e11, y1, e12), Case(e2, x2, e21, y2, e22)) =>
       eq(e1, e2)
-      && Pat.eq(x1, x2, ~skip_hole)
-      && eq(e11, e21)
-      && Pat.eq(y1, y2, ~skip_hole)
-      && eq(e12, e22)
+      && eq_body((x1, e11), (x2, e21))
+      && eq_body((y1, e12), (y2, e22))
     | (Case(_), _) => false
     | (Roll(e1), Roll(e2)) => eq(e1, e2)
     | (Roll(_), _) => false
@@ -518,6 +529,8 @@ and Exp: {
     | (ExpHole, _) => false
     };
   };
+
+  let eq = eq_under([]);
 
   let eq_with_annotations = (x: t, y: t, ~skip_hole: bool): bool =>
     IdTagged.with_annotation_trace(
@@ -612,6 +625,9 @@ and Pat: {
     ) =>
     t;
 
+  let pair_names:
+    (t, t, ~skip_hole: bool) => option(list((string, string)));
+
   let eq: (t, t, ~skip_hole: bool) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -650,31 +666,43 @@ and Pat: {
     x |> f_pat(rec_call);
   };
 
-  let rec eq = (x: t, y: t, ~skip_hole: bool) => {
-    let eq = eq(~skip_hole);
+  /* The names that two patterns bind, pairwise, if the patterns are equal up
+     to those names. The last is first, as it shadows the others. */
+  let rec pair_names = (x: t, y: t, ~skip_hole: bool) => {
+    let go = pair_names(~skip_hole);
+    let nothing_bound = equal => equal ? Some([]) : None;
     switch (x |> IdTagged.term_of, y |> IdTagged.term_of) {
     | (Hole(_), _)
-    | (_, Hole(_)) when skip_hole => true
+    | (_, Hole(_)) when skip_hole => Some([])
     /* Bail out to structural equality on holes to avoid infinite loops in
        Bonsai cell updates (the [skip_hole] path short-circuits sooner). */
-    | (Hole(_), _) => x == y
-    | (Quote(s1), Quote(s2)) => String.equal(s1, s2)
-    | (Quote(_), _) => false
-    | (Var(v1), Var(v2)) => String.equal(v1, v2)
-    | (Var(_), _) => false
-    | (Parens(p1), Parens(p2)) => eq(p1, p2)
-    | (Parens(_), _) => false
+    | (Hole(_), _) => nothing_bound(x == y)
+    | (Quote(s1), Quote(s2)) => nothing_bound(String.equal(s1, s2))
+    | (Quote(_), _) => None
+    | (Var(v1), Var(v2)) => Some([(v1, v2)])
+    | (Var(_), _) => None
+    | (Parens(p1), Parens(p2)) => go(p1, p2)
+    | (Parens(_), _) => None
     | (Cast(p1, t1), Cast(p2, t2)) =>
-      eq(p1, p2) && Typ.eq(t1, t2, ~skip_hole)
-    | (Cast(_), _) => false
-    | (InjL(p1), InjL(p2)) => eq(p1, p2)
-    | (InjL(_), _) => false
-    | (InjR(p1), InjR(p2)) => eq(p1, p2)
-    | (InjR(_), _) => false
-    | (Pair(p1, p2), Pair(p1', p2')) => eq(p1, p1') && eq(p2, p2')
-    | (Pair(_), _) => false
+      Typ.eq(t1, t2, ~skip_hole) ? go(p1, p2) : None
+    | (Cast(_), _) => None
+    | (InjL(p1), InjL(p2)) => go(p1, p2)
+    | (InjL(_), _) => None
+    | (InjR(p1), InjR(p2)) => go(p1, p2)
+    | (InjR(_), _) => None
+    | (Pair(p1, q1), Pair(p2, q2)) =>
+      Option.map2(go(p1, p2), go(q1, q2), ~f=(first, second) =>
+        second @ first
+      )
+    | (Pair(_), _) => None
     };
   };
+
+  let eq = (x, y, ~skip_hole) =>
+    pair_names(x, y, ~skip_hole)
+    |> Option.exists(
+         ~f=List.for_all(~f=((v1, v2)) => String.equal(v1, v2)),
+       );
 }
 and Typ: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

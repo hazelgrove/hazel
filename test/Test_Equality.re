@@ -1986,6 +1986,7 @@ let tests = (
           ("of_prop A /\\ B end", "of_prop A /\\ C end"),
           ("of_alfa_exp 1 + ? end", "of_alfa_exp 1 + 2 end"),
           ("of_alfa_typ rec A -> A end", "of_alfa_typ rec B -> B end"),
+          ("of_alfa_exp fun x -> x end", "of_alfa_exp fun y -> y end"),
         ],
         ~f=((one, other)) => {
           let (a, b) = (parse(one), parse(other));
