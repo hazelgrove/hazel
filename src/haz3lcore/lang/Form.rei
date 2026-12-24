@@ -42,6 +42,8 @@ module Expansion: {
 };
 let compound_defs: Label.t => list((family, Mold.t));
 let base_candidates: Label.t => list((t, Mold.t));
+/* How many tokens' candidates are kept, which has a bound. */
+let remembered_tokens: unit => int;
 let base_molds: Label.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
