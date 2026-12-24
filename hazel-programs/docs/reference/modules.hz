@@ -170,7 +170,8 @@ module M : {let x : Int} = {
 # 22. Error: extra member not allowed by empty signature #
 module M : {} = {let x = 1} in
 
-# 23. Limitation: type declarations in signatures are ignored #
+# 23. Items of a signature can name the types declared above them. #
+# Error: y is no Int. Limitation: M need not declare T itself #
 module M : {
   type T = Int;
   let x : T;

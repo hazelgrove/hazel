@@ -2277,7 +2277,7 @@ and uexp_to_info_map =
         )
         |> snd;
       let (ctx_body, utpat) =
-        Typ.bind_tpat_abstract(~skip_base=true, ctx, utpat);
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, utpat);
       let user_binders = TPat.binders_of(utpat);
       let mode_body =
         switch (name_expected_opt) {
@@ -2773,7 +2773,8 @@ and uexp_to_info_map =
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=Typ.fresh(ProofOf(e1)), p);
+      let p' =
+        binder_info(~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))), p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -2840,7 +2841,7 @@ and uexp_to_info_map =
       let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.temp(ProofOf(e)),
+        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         ~co_ctx=CoCtx.empty,
         m,
@@ -3203,8 +3204,10 @@ and uexp_to_info_map =
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, items);
+         the expansion's inner tuple, once on the Module expression).
+         A signature's members are looked for through its name. */
+      let lowered =
+        ModuleHelpers.lower(~ana=MatchedTyp.head(ctx, ana), items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
@@ -3257,16 +3260,8 @@ and uexp_to_info_map =
           )
         | _ => m
         };
-      let def_ana =
-        switch (pat.term) {
-        | Asc(_, typ) => typ
-        | _ => syn
-        };
-      let (_, def_elab_direct, m) = go(~ana=def_ana, def, m);
-      let moduleexp_elab =
-        ModuleHelpers.moduleexp_elab(~def_elab_direct, expanded_elab);
       add(
-        ~elab_term=moduleexp_elab,
+        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],
@@ -5088,10 +5083,10 @@ and resolved_utyp_to_info_map =
       add(~typ_kind, m);
     };
   | Sig(items) =>
-    let m =
+    let (_, m) =
       List.fold_left(
         ~f=
-          (m, item: Sig.t) => {
+          ((ctx, m), item: Sig.t) => {
             let (_, _, m) =
               any_to_info_map(
                 ~only_type,
@@ -5100,9 +5095,17 @@ and resolved_utyp_to_info_map =
                 Sig(item),
                 m,
               );
-            m;
+            let ctx =
+              switch (item.term) {
+              | SigType(tp, t) => TypeDecl.bind_item(ctx, tp, t)
+              | SigLet(_)
+              | Invalid(_)
+              | EmptyHole
+              | MultiHole(_) => ctx
+              };
+            (ctx, m);
           },
-        ~init=m,
+        ~init=(ctx, m),
         items,
       );
     add(~typ_kind=TypKind.Type, m);
@@ -5513,9 +5516,8 @@ and mod_to_info_map =
   };
 }
 /* The item `type tp = t` of a signature, or of a module that is not properly
-   positioned. [tp] is the head of a type alias, whose parameters [t] may
-   mention, and [t] may be a type function. The alias is not in scope
-   (docs/modules.md, "Type declarations in signatures don't work"). */
+   positioned. [tp] is the head of a type alias. [t] may mention the alias and
+   its parameters, and may be a type function. */
 and type_item_to_info_map =
     (~only_type, ~ctx, ~ancestors, tp: TPat.t, t: Typ.t, m: Map.t): Map.t => {
   let m =
@@ -5540,7 +5542,7 @@ and type_item_to_info_map =
     };
   utyp_to_info_map(
     ~only_type,
-    ~ctx=TypeDecl.bind_params(ctx, params),
+    ~ctx=TypeDecl.bind_params(TypeDecl.bind_item(ctx, tp, t), params),
     ~ancestors,
     ~expects=TypExpectation.AnyKindExpected,
     t,
@@ -5732,6 +5734,8 @@ let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map = utpat_to_info_map(~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  /* A type from outside names bindings as a program would. */
+  let ana = Typ.resolve_vars(ctx, ana);
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).

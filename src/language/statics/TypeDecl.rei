@@ -2,8 +2,8 @@
    (Statics' TyAlias) and among the items of a module that exports it
    (ModuleHelpers.collect_type_exports) alike. */
 type t = {
-  /* The alias as written, and as bound: renamed apart from the names in
-     scope where it is declared (Typ.bind_tvar). */
+  /* The alias as written, and as bound: named by its site
+     (Typ.bind_tvar). */
   written: TyVar.t,
   name: TyVar.t,
   binder: TPat.t,
@@ -27,6 +27,10 @@ let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
+
+/* [ctx] where a signature's item `type tpat = def` is in scope: in [def], and
+   in the items below it. A base type's name binds nothing. */
+let bind_item: (Ctx.t, TPat.t, Typ.t) => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to

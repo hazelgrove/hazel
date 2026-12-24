@@ -38,6 +38,18 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+let expected_type_rejects_non_theme = () =>
+  check(
+    bool,
+    "analyzing a non-theme against expected_type reports an error",
+    true,
+    ConfigSlideCheck.error_count(
+      ~ana=CC.expected_type,
+      Haz3lcore.PersistentZipper.of_slide_text("1"),
+    )
+    > 0,
+  );
+
 /* Evaluated once: statics is memoized but evaluation is not, and the slide is
    a 400-line program. */
 let evaluated = lazy(CC.vars_of_source(CC.source));
@@ -631,6 +643,11 @@ let tests = [
         source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Slow, analysis_is_engaged),
+      test_case(
+        "expected type rejects a non-theme",
+        `Quick,
+        expected_type_rejects_non_theme,
+      ),
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),

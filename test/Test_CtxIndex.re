@@ -68,6 +68,20 @@ let entry_name: Ctx.entry => string =
   | LivelitEntry({ name, _ }) => name
   | TVarEntry({ name, _ }) => TyVar.written(name);
 
+/* A type variable is looked up by the name it is bound as, which is not the
+   written one but where a module binds it. */
+let tvar_names = (ctx: Ctx.t, written: list(string)): list(TyVar.t) =>
+  List.map(written, ~f=TyVar.of_written)
+  @ List.filter_map(
+      ctx.entries,
+      ~f=
+        fun
+        | TVarEntry({ name, _ }) => Some(name)
+        | VarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => None,
+    );
+
 /* Every ctx statics records for a program. */
 let ctxs_of = (name, text): list(Ctx.t) =>
   switch (PersistentZipper.parse_text(~source=name, ~root=Exp, text)) {
@@ -110,26 +124,14 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
             name => {
               incr(checked);
               let x = TyVar.of_written(name);
-              let named = scan_tvar_entry(ctx, v => TyVar.equal(v.name, x));
               let called =
                 scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
               let ok =
-                same(Ctx.lookup_tvar(ctx, x), scan_tvar(ctx, x))
-                && Option.equal(
-                     Id.equal,
-                     Ctx.lookup_tvar_id(ctx, x),
-                     Option.map(named, ~f=v => v.id),
-                   )
-                && Option.equal(
-                     Poly.equal,
-                     Ctx.lookup_tvar_typ_kind(ctx, x),
-                     Option.map(named, ~f=v => v.typ_kind),
-                   )
-                && Option.equal(
-                     TyVar.equal,
-                     Ctx.lookup_in_term(ctx, x),
-                     Option.map(called, ~f=v => v.name),
-                   )
+                Option.equal(
+                  TyVar.equal,
+                  Ctx.lookup_in_term(ctx, x),
+                  Option.map(called, ~f=v => v.name),
+                )
                 && List.equal(
                      phys_equal,
                      Ctx.lookup_ctrs(ctx, name),
@@ -142,6 +144,37 @@ let check_ctxs = (~indexed=true, what, ctxs) => {
               };
             },
           names,
+        );
+        List.iter(
+          ~f=
+            name => {
+              incr(checked);
+              let named =
+                scan_tvar_entry(ctx, v => TyVar.equal(v.name, name));
+              let ok =
+                same(Ctx.lookup_tvar(ctx, name), scan_tvar(ctx, name))
+                && Option.equal(
+                     Id.equal,
+                     Ctx.lookup_tvar_id(ctx, name),
+                     Option.map(named, ~f=v => v.id),
+                   )
+                && Option.equal(
+                     Poly.equal,
+                     Ctx.lookup_tvar_typ_kind(ctx, name),
+                     Option.map(named, ~f=v => v.typ_kind),
+                   );
+              if (!ok) {
+                fail(
+                  Printf.sprintf(
+                    "%s: ctx %d, type variable %s",
+                    what,
+                    i,
+                    TyVar.show(name),
+                  ),
+                );
+              };
+            },
+          tvar_names(ctx, names),
         );
       },
     ctxs,

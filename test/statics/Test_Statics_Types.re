@@ -184,7 +184,9 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
@@ -206,7 +208,9 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let ty = Var(TyVar.of_written("Some")) |> Typ.temp;
       check(
         typ_status_testable,
@@ -249,7 +253,9 @@ let derive_typ_tests = [
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -267,7 +273,9 @@ let derive_typ_tests = [
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Label("a") |> Typ.temp;
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let status =
         DeriveTypStatus.derive(ctx, VariantExpected(Unique, sum_ty), ty);
       check(
@@ -301,7 +309,9 @@ let derive_typ_tests = [
       let ctx = Builtins.ctx_init(Some(Int));
       let ty = Atom(Int) |> Typ.temp;
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let status =
         DeriveTypStatus.derive(ctx, ConstructorExpected(Unique, sum_ty), ty);
       check(
@@ -318,7 +328,9 @@ let derive_typ_tests = [
     () => {
       let ctx = Builtins.ctx_init(Some(Int));
       let sum_ty =
-        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+        Option.value_exn(
+          Ctx.lookup_alias(ctx, TyVar.at("Option", Builtin)),
+        );
       let fold_data: Grammar.projector_data = {
         kind: ProjectorKind.Fold,
         model: "",
@@ -430,7 +442,7 @@ let check_alias_at_use = (map: Statics.Map.t, var: string, expected: Typ.t) => {
 let tests = (
   "Statics.Types",
   [
-    /* A shadowing alias between binder and use is renamed (Typ.unshadow), so
+    /* Two aliases of one name are two (Typ.bind_tvar), so
        the alias in a variable's type keeps the meaning it had at the binder,
        while references after the second alias get the new meaning. */
     test_case(
@@ -572,9 +584,8 @@ let x : A = 1 in
       {|type X = Int in let a : X = 1 in (typfun X -> a + 1)@<Bool>|},
       Some(FTemp.Typ.int()),
     ),
-    /* A type binder that reuses a name in scope is renamed, numbered, in
-       its scope (Typ.unshadow), so its values and the earlier T's no
-       longer mix. */
+    /* Two type binders of one name are two (Typ.bind_tvar), so the values of
+       the later T and the earlier T's do not mix. */
     reports_errors(
       1,
       "a shadowed type function variable still types its earlier variables",
