@@ -355,21 +355,36 @@ let sort_tests =
     )
   )
   @ List.map(
-      [("no term", None), ...List.map(non_expressions, ~f=((what, any)) => (what, Some(any)))],
+      [
+        ("no term", None),
+        ...List.map(non_expressions, ~f=((what, any)) =>
+             (what, Some(any))
+           ),
+      ],
       ~f=((what, term)) =>
-      test_case("over " ++ what ++ " it draws nothing", `Quick, () => {
-        let (args, _) =
-          view_args(
-            ~utility={...ProjectorInfo.utility, seg_to_term: _ => term},
-            {|Text("hi")|},
+      test_case(
+        "over " ++ what ++ " it draws nothing",
+        `Quick,
+        () => {
+          let (args, _) =
+            view_args(
+              ~utility={
+                ...ProjectorInfo.utility,
+                seg_to_term: _ => term,
+              },
+              {|Text("hi")|},
+            );
+          check(
+            bool,
+            "nothing drawn",
+            true,
+            phys_equal(
+              HTMLProj.M.view(args).inline,
+              Virtual_dom.Vdom.Node.none,
+            ),
           );
-        check(
-          bool,
-          "nothing drawn",
-          true,
-          phys_equal(HTMLProj.M.view(args).inline, Virtual_dom.Vdom.Node.none),
-        );
-      })
+        },
+      )
     );
 
 /* The editor's handling of an html projector as syntax. */
