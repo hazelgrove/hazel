@@ -1944,16 +1944,17 @@ let shown_levels = (ty: t): option(int) => {
 };
 
 /* [ty] with `…` for what is made of parts below that many levels. */
-let rec cut_below = (levels: int, ty: t): t =>
-  if (List.is_empty(parts(ty))) {
+let rec cut_below = (levels: int, ty: t): t => {
+  let bare = past_parens(ty);
+  if (List.is_empty(parts(bare))) {
     ty;
-  } else if (!phys_equal(past_parens(ty), ty)) {
-    TypWalk.map_parts(cut_below(levels), ty);
   } else if (levels <= 0) {
     Var(TyVar.of_written("…")) |> temp;
   } else {
-    TypWalk.map_parts(cut_below(levels - 1), ty);
+    let is_level = phys_equal(bare, ty);
+    TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
   };
+};
 
 let fewest_levels = (tys: list(t)): option(int) =>
   List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
