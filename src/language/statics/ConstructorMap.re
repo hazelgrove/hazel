@@ -150,24 +150,35 @@ let meet =
     )
     : option(t('a)) => {
   let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
-  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
-  if (List.length(meet_entries) == List.length(inter)) {
+  /* The constructors are compared before any payload: they decide most
+     mismatches, and to meet the payloads of two recursive types is to
+     unfold them. First, that each has a payload on both sides or on
+     neither; then the entries only one side has. */
+  let* _ = OptUtil.traverse(meet_entry((value, _) => Some(value)), inter);
+  let* unmatched =
     switch (
       has_good_entry(left),
       has_bad_entry(m1),
       has_good_entry(right),
       has_bad_entry(m2),
     ) {
-    | (_, true, _, true) => Some(meet_entries @ left @ right)
-    | (false, true, _, _) => Some(meet_entries @ right)
-    | (_, _, false, true) => Some(meet_entries @ left)
-    | _ when List.is_empty(left) && List.is_empty(right) =>
-      Some(meet_entries)
+    | (_, true, _, true) => Some(left @ right)
+    | (false, true, _, _) => Some(right)
+    | (_, _, false, true) => Some(left)
+    | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  } else {
-    None;
-  };
+  /* Then the payloads, up to the first without a meet. */
+  let+ rev_entries =
+    OptUtil.fold_left_opt(
+      (entries, pair) => {
+        let+ entry = meet_entry(meet, pair);
+        [entry, ...entries];
+      },
+      inter,
+      [],
+    );
+  List.rev_append(rev_entries, unmatched);
 };
 
 let match_synswitch =

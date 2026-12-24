@@ -1,57 +1,175 @@
-# Polymorphism #
+# POLYMORPHISM #
 
-# We can take types as parameters to type functions, #
-# and use them in annoatations in the body: #
-let id = typfun A -> fun x : A -> x in
-
-# Such functions are applied like so: #
-let ex1 = id@<Int>(1) in # 1 #
-
-# We can annotate the type of a type function with a poly. #
-let const : poly A -> poly B -> A -> B -> A = 
-  typfun A -> typfun B -> fun x -> fun y -> x in
-let ex2 = const@<Int>@<String>(2)("Hello World") in # 2 #
-
-# We can go beyond rank 1 polymorphism: #
-let apply_both : poly A -> poly B -> (poly D -> D -> D) -> (A , B) -> (A , B) =
-  typfun A -> typfun B -> fun f -> fun (x, y) -> (f@<A>(x), f@<B>(y)) in  
-let ex3 = apply_both@<Int>@<String>(id)(3, "Hello World") in # (3, "Hello World") # 
-
-# Finally, here is a more in-depth, yet applicable example: polymorphic map #
-let emptylist : poly A -> [A] = typfun A -> [] in # polymorphic constant #
-let map : poly A -> poly B -> (A -> B) -> ([A] -> [B]) = 
-  typfun A -> typfun B -> fun f : (A -> B) -> fun l : [A] -> 
-    case l
-    | h :: t => f(h) :: map@<A>@<B>(f)(t)
-    | _ => emptylist@<B>   
-    end in
-let ex4 = map@<Int>@<String>(string_of_int)([1,2,3]) in # ["1", "2", "3"] #
+# A polymorphic value works at every type. Use typfun a -> e to #
+# abstract over a type a and supply type arguments explicitly with #
+# e@<T>. For constructors like Some, Hazel can supply the type #
+# arguments from the expected type (see example 15). #
 
 
-# Recursive types #
+# A. TYPE ABSTRACTION AND INSTANTIATION #
 
-# We can express recursive types using type aliases #
-type MyList = Nil + Cons(Int, MyList) in
+# 1. typfun a -> e has the poly type poly a -> T #
+let id : poly a -> a -> a = typfun a -> fun x -> x in
 
-# Hazel does not (yet) support higher-kinded or existential types, #
-# So we cannot implement our own polymorphic lists. #
+# 2. Instantiate with @<Type> in expression position #
+test id@<Int>(1) == 1 end;
+test id@<String>("hi") == "hi" end;
 
-# Now anything that returns an element of the least fixed point matches MyList. #
-let x : MyList = Cons(1, Cons(2, Cons(3, Nil))) in
+# 3. Instantiation gives an ordinary value; id(1) without it is an error #
+let id_int : Int -> Int = id@<Int> in
 
-# Note that if the sum is the top level operator, #
-# type aliases are implicitly least fixed points on their own name: #
-type MyList2 = Nil + Cons(Int, MyList2) in
-type Broken = Int -> (HasInt(Int) + HasMore(Int, Broken)) in 
+# 4. Without a poly annotation, annotate parameters with the type variable #
+let id2 = typfun a -> fun x : a -> x in # id2 : poly a -> a -> a #
+test id2@<Bool>(true) end;
+
+# 5. Inside typfun a, a is abstract: x : a supports no Int or String #
+# operations (fun x : a -> x + 1 is an error), only passing x around #
+
+# 6. Poly types are equal up to renaming of bound type variables #
+let id3 : poly b -> b -> b = id in
 
 
-let list_of_mylist : (MyList -> [Int]) = fun myl : MyList -> 
-  case myl 
-  | Nil => []
-  | Cons(h, t) => h :: list_of_mylist(t)    
+# B. SEVERAL TYPE PARAMETERS #
+
+# 7. One binder group takes all its type arguments at once. #
+# @<...> must supply exactly that many: const@<Int> is an error #
+let const : poly a, b -> (a, b) -> a =
+  typfun a, b -> fun (x, _) -> x in
+test const@<Int, String>(2, "hi") == 2 end;
+
+# 8. Curried poly takes one type at a time, so it can be partially instantiated #
+let swap : poly a -> poly b -> (a, b) -> (b, a) =
+  typfun a -> typfun b -> fun (x, y) -> (y, x) in
+test swap@<Int>@<Bool>(1, true) == (true, 1) end;
+let swap_int = swap@<Int> in # swap_int : poly b -> (Int, b) -> (b, Int) #
+test swap_int@<String>(1, "s") == ("s", 1) end;
+
+
+# C. POLYMORPHIC VALUES #
+
+# 9. Any value can be polymorphic, not just functions #
+let empty : poly a -> [a] = typfun a -> [] in
+test empty@<Int> == [] end;
+test 1 :: empty@<Int> == [1] end;
+
+# 10. Instantiate before matching: patterns do not match poly values #
+let nothing : poly a -> Option(a) = typfun a -> None in
+let is_none =
+  case nothing@<Int>
+  | None => true
+  | Some(_) => false
   end in
-let ex5 = list_of_mylist(x) in # [1, 2, 3] #
+test is_none end;
 
 
-# All output from examples: #
-(ex1, ex2, ex3, ex4, ex5)
+# D. RECURSION AND ANNOTATIONS #
+
+# 11. Recursive calls instantiate explicitly: length@<a>. #
+# The poly annotation pushes a into fun xs, so xs needs no annotation #
+let length : poly a -> [a] -> Int =
+  typfun a -> fun xs ->
+    case xs
+    | [] => 0
+    | _ :: tl => 1 + length@<a>(tl)
+    end in
+test length@<String>(["a", "b"]) == 2 end;
+
+# 12. With several binders, pass them all along: map@<a, b> #
+let map : poly a, b -> ([a], a -> b) -> [b] =
+  typfun a, b -> fun (xs, f) ->
+    case xs
+    | [] => []
+    | hd :: tl => f(hd) :: map@<a, b>(tl, f)
+    end in
+test map@<Int, String>([1, 2, 3], string_of_int) == ["1", "2", "3"] end;
+
+
+# E. POLYMORPHISM AND PARAMETERIZED TYPES #
+
+# Type functions take arguments in parentheses, in types: Option(a). #
+# Poly values take them with @<...>, in expressions: f@<Int, String>. #
+
+# 13. Polymorphic functions over built-in parameterized types #
+let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
+  typfun a, b -> fun (o, f) ->
+    case o
+    | None => None
+    | Some(x) => Some(f(x))
+    end in
+test map_option@<Int, String>(Some(1), string_of_int) == Some("1") end;
+
+# 14. And over user-defined ones #
+type Result(err, ok) =
+  + Error(err)
+  + Ok(ok) in
+let ok_or : poly e, a -> (Result(e, a), a) -> a =
+  typfun e, a -> fun (r, default) ->
+    case r
+    | Ok(x) => x
+    | Error(_) => default
+    end in
+test ok_or@<String, Int>(Error("no"), 0) == 0 end;
+
+type Tree(a) =
+  + Leaf
+  + Node(Tree(a), a, Tree(a)) in
+let size : poly a -> Tree(a) -> Int =
+  typfun a -> fun t ->
+    case t
+    | Leaf => 0
+    | Node(l, _, r) => size@<a>(l) + 1 + size@<a>(r)
+    end in
+test size@<Bool>(Node(Leaf, true, Node(Leaf, false, Leaf))) == 2 end;
+
+# 15. Constructors are polymorphic: Ok : poly err, ok -> ok -> Result(err, ok). #
+# The expected type usually instantiates them, but @<...> works too #
+test Some@<Int>(1) == Some(1) end;
+
+
+# F. HIGHER-RANK POLYMORPHISM #
+
+# 16. A parameter can be polymorphic and used at several types #
+let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
+  typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
+test apply_both@<Int, String>(id, 3, "hi") == (3, "hi") end;
+
+# 17. Functions can return polymorphic values #
+let pick : Bool -> poly a -> (a, a) -> a =
+  fun first -> typfun a -> fun (x, y) -> if first then x else y in
+test pick(false)@<Int>(1, 2) == 2 end;
+
+# 18. Tuples and labeled tuples can hold them #
+let fns = (ident = id, k = const) in
+test fns.ident@<Bool>(true) end;
+test fns.k@<Int, Bool>(1, false) == 1 end;
+
+
+# G. MODULES #
+
+# 19. Modules export polymorphic values like any other #
+module Pairs = {
+  let dup : poly a -> a -> (a, a) = typfun a -> fun x -> (x, x);
+  let swap = swap
+} in
+test Pairs.dup@<Int>(1) == (1, 1) end;
+test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
+
+
+# H. NAMING AND SCOPING #
+
+# 20. Type variables are lowercase by convention; capitalized names work too #
+let id4 : poly A -> A -> A = typfun A -> fun x -> x in
+test id4@<Int>(4) == 4 end;
+
+# 21. A binder shadows an outer type alias or type variable of the same name #
+type a = Int in
+let f : poly a -> a -> a = typfun a -> fun x -> x in
+test f@<Bool>(true) end;
+let g : poly a -> poly a -> a -> a = typfun a -> typfun a -> fun x -> x in
+test g@<Int>@<String>("s") == "s" end; # the inner a wins #
+
+# 22. poly vs abs: poly a -> T is the type of polymorphic values. #
+# abs a -> T is a type function, applied in types and with no values #
+# of its own (see Parameterized Types in the ADTs docs) #
+
+¿

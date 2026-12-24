@@ -240,8 +240,10 @@ let alias_exact_match_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
+            typ_kind: TypKind.Type,
           },
         );
       let result = classify_regions(~ctx, typ("MyList"), typ("[Int]"));
@@ -259,7 +261,9 @@ let alias_partial_diff_test =
           Ctx.empty,
           {
             name: TyVar.of_written("Pair"),
+            in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
+            typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
           },
         );
@@ -307,8 +311,10 @@ let alias_on_dynamic_side_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
+            typ_kind: TypKind.Type,
           },
         );
       let result = classify_regions(~ctx, typ("[Int]"), typ("MyList"));
@@ -318,7 +324,51 @@ let alias_on_dynamic_side_test =
     },
   );
 
+/* A single tuple type argument keeps its own parens even after
+   normalization drops the written ones: `T(Int, Bool)` would be two
+   arguments. */
+let tuple_argument_test =
+  test_case(
+    "Single tuple type argument prints doubly parenthesized",
+    `Quick,
+    () => {
+      let ty =
+        Typ.fresh(
+          TypParamAp(
+            Typ.fresh(Var(TyVar.of_written("List"))),
+            Typ.normalize(Ctx.empty, typ("(Int, Bool)")),
+          ),
+        );
+      let result = classify_regions(ty, ty);
+      check(
+        list(region),
+        "List((Int, Bool))",
+        [s("List((Int, Bool))")],
+        result,
+      );
+    },
+  );
+
+/* Several type arguments print as one comma-separated list. */
+let type_arguments_test =
+  test_case(
+    "Type arguments print as a list",
+    `Quick,
+    () => {
+      let result =
+        classify_regions(typ("Either(Int, ?)"), typ("Either(Int, Bool)"));
+      check(
+        list(region),
+        "Bool dynamic",
+        [s("Either(Int,"), d("Bool"), s(")")],
+        result,
+      );
+    },
+  );
+
 let region_tests = [
+  tuple_argument_test,
+  type_arguments_test,
   sum_partial_diff_test,
   sum_fully_diff_test,
   sum_same_test,
@@ -439,12 +489,13 @@ let count_tests =
         check_count(
           "a pair needs one separator",
           1,
-          Prod([int(), bool()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool())]) |> Typ.temp,
         );
         check_count(
           "a triple needs two separators",
           2,
-          Prod([int(), bool(), string()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool()), Unlabeled(string())])
+          |> Typ.temp,
         );
         check_count("Void prints from rep_id", 1, Sum([]) |> Typ.temp);
         check_count("Int prints from rep_id", 1, int());
@@ -528,7 +579,9 @@ let shown_var_tests = [
         list(pair(string, string)),
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
-        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+        printed_vars(
+          Prod([Unlabeled(rec_e), Unlabeled(rec_e)]) |> Typ.temp,
+        ),
       );
     },
   ),
@@ -544,7 +597,10 @@ let shown_var_tests = [
       let instance = (bound, arg) =>
         Poly(
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
-          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          Prod([
+            Unlabeled(arg),
+            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+          ])
           |> Typ.temp,
         )
         |> Typ.temp;
@@ -564,13 +620,17 @@ let shown_var_tests = [
               Ctx.empty,
               {
                 name: x,
+                in_term: x,
                 id: outer,
                 kind: Abstract,
+                typ_kind: TypKind.Type,
               },
             ),
           Prod([
-            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
-            instance(x, Atom(Int) |> Typ.temp),
+            Unlabeled(
+              instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            ),
+            Unlabeled(instance(x, Atom(Int) |> Typ.temp)),
           ])
           |> Typ.temp,
         ),
@@ -589,10 +649,67 @@ let shown_var_tests = [
         printed_vars(
           Arrow(
             var("T"),
-            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+            Prod([
+              Unlabeled(var("U")),
+              Unlabeled(List(var("T")) |> Typ.temp),
+            ])
+            |> Typ.temp,
           )
           |> Typ.temp,
         ),
+      );
+    },
+  ),
+  test_case(
+    "types a type function's binder shadows are tagged apart once applied",
+    `Quick,
+    () => {
+      /* `X` bound twice, at sites whose ids start alike. Only the first is
+         shadowed until the `poly` binds an `X` around both. */
+      let x = TyVar.of_written("X");
+      let later = TyVar_Util.renamed("X", 1);
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (later, "5b7c0000-0000-4000-8000-000000000000"),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              in_term: name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let var = x => Var(x) |> Typ.temp;
+      let (a, b) = (TyVar.of_written("a"), TyVar.of_written("b"));
+      let binder = x => Var(x) |> TPat.temp;
+      /* (abs a, b -> poly X -> (a, b))(X, X) */
+      let applied =
+        TypParamAp(
+          TypAbs(
+            Tuple([binder(a), binder(b)]) |> TPat.temp,
+            Poly(
+              binder(x),
+              Prod([Unlabeled(var(a)), Unlabeled(var(b))]) |> Typ.temp,
+            )
+            |> Typ.temp,
+          )
+          |> Typ.temp,
+          TypTuple([var(x), var(later)]) |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [("X", "X"), ("X", "X~5b7a"), ("X", "X~5b7c")],
+        printed_vars(~ctx, applied),
       );
     },
   ),

@@ -12,9 +12,7 @@ type cls =
   | Constructor
   | Fun
   | TypFun
-  | ExplicitNonlabel
-  | Label
-  | TupLabel
+  | LabelLit
   | TupleExtension
   | Tuple
   | Dot
@@ -67,48 +65,31 @@ let split_wrappers: t => (t, t => t);
 /* The first half of split_wrappers. */
 let strip_wrappers: t => t;
 let cls_of_term: Grammar.exp_term('a) => cls;
-let match_tup_label:
-  Grammar.exp_t(IdTagged.IdTag.t) => option((LabeledTuple.label, t));
-let get_label: t => option(LabeledTuple.label);
+/* The ids e's statics info is stored under: a tuple also owns its
+   entries' `=` tiles, as it owns its commas, and a partial application its
+   arguments' */
+let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
+/* Which of the arguments left it takes; None if it is no deferral or is not
+   numbered */
+let deferral_number: t => option(int);
+/* The arguments of a partial application with a number for each deferral: in the
+   order they are in, unless they have theirs. A stray `_` is given, not left */
+let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
-let replace_all_ids:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    t
-  ) =>
-  t;
-let replace_all_ids_typ:
-  (
-    ~f_mod:
-      (TermBase.Mod.t => TermBase.Mod.t, TermBase.Mod.t) => TermBase.Mod.t=?,
-    ~f_sig:
-      (TermBase.Sig.t => TermBase.Sig.t, TermBase.Sig.t) => TermBase.Sig.t=?,
-    ~f_mpat:
-      (TermBase.MPat.t => TermBase.MPat.t, TermBase.MPat.t) => TermBase.MPat.t
-        =?,
-    ~f_any:
-      (TermBase.Any.t => TermBase.Any.t, TermBase.Any.t) => TermBase.Any.t=?,
-    Typ.t
-  ) =>
-  Typ.t;
+let replace_all_ids: t => t;
+let replace_all_ids_typ: Typ.t => Typ.t;
 let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
 let get_fn_def_id: t => option(Id.t);
-let to_tuple: list(t) => t;
+/* A tuple of the entries. A single one without a label is written with `_`,
+   the only way to write it: (1) is just 1. */
+let to_tuple: list(TupleEntry.t(t)) => t;
 let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);
