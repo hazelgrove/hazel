@@ -7,6 +7,47 @@ open Exp;
 let tests = (
   "Evaluator.Builtins",
   [
+    /* A builtin that refers to one declared after it fails here: its closure
+       binds only builtins before it. One closed over more than it refers to
+       fails too: printing it could then take exponential space. */
+    test_case(
+      "every Hazel builtin is closed over just its free variables", `Quick, () =>
+      List.iter(Builtins.hazel_fns, ~f=({ name, _ }: BuiltinsUtil.hazel_fn) =>
+        switch (Environment.lookup(Builtins.env_init, name)) {
+        | Some(d) =>
+          switch (DHExp.term_of(d)) {
+          | FixF(_, _, Some(env)) =>
+            check(
+              Alcotest.(list(string)),
+              name ++ "'s closure",
+              Language.Exp.free_vars(d),
+              Environment.to_list(env)
+              |> List.map(~f=fst)
+              |> List.sort(~compare=String.compare),
+            )
+          | _ => fail(name ++ " is not a closed fixpoint")
+          }
+        | None => fail(name ++ " is missing from env_init")
+        }
+      )
+    ),
+    test_case(
+      "a Hazel builtin that is not a fixpoint is rejected",
+      `Quick,
+      () => {
+        let bad: BuiltinsUtil.hazel_fn = {
+          name: "not_a_fix",
+          arg: Unknown(Internal),
+          ret: Unknown(Internal),
+          str: "",
+          imp: int(1),
+        };
+        check_raises(
+          "raises", Builtins.HazelFnNotRecursiveFunction("not_a_fix"), () =>
+          ignore(Builtins.close_hazel_fns(Environment.empty, [bad]))
+        );
+      },
+    ),
     test_case("Builtin Function application", `Quick, () =>
       evaluation_test(
         "float_of_int(1)",

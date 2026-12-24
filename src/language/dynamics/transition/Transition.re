@@ -742,7 +742,11 @@ module Transition = (EV: EV_MODE) => {
             Pat.bindings(dp),
           )
         };
-      let env'' = Environment.add_bindings(env, env');
+      /* The body runs where the fixpoint was closed, not where it was looked
+         up: a recursive call (or a builtin) must not see the caller's
+         bindings. Only substitution mode leaves fixpoints unclosed. */
+      let env'' =
+        Environment.add_bindings(Option.value(fix_env, ~default=env), env');
       Step({
         expr: subst_env(env'', d1),
         side_effects: [
