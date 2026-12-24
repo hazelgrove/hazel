@@ -21,7 +21,7 @@
    because this module's default bindings are written in terms of them. */
 module S = Language.BuiltinsADT.Shortcut;
 
-type key_mod = S.key_mod = | Meta | Ctrl | Shift | Alt;
+type key_mod = S.key_mod = | Meta | Meta2 | Ctrl | Shift | Alt;
 
 type binding = S.binding = | Unbound | Bound(list(key_mod), string);
 
@@ -84,9 +84,11 @@ type t =
   | ExtendSelectionRightByToken
   | Fold
   | Probe
+  | AutoProbe
   | Statics
   | Livelit
   | Introduce
+  | ApplyCompletion
   | TidySpacing
   | Reformat
   | AddNewCodeScratchpad
@@ -156,7 +158,7 @@ let meta = (a: t): action_meta =>
       description: None,
       section: General,
       mdIcon: "assistant",
-      default_binding: Bound([Meta], "/"),
+      default_binding: Unbound,
     }
   | GoToDefinition => {
       label: "Go to Definition",
@@ -233,28 +235,35 @@ let meta = (a: t): action_meta =>
       description: None,
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "f"),
+      default_binding: Bound([Meta2], "f"),
     }
   | Probe => {
       label: "Probe",
       description: None,
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Meta], "e"),
+      default_binding: Bound([Meta], "p"),
+    }
+  | AutoProbe => {
+      label: "Auto Probe",
+      description: None,
+      section: Projection,
+      mdIcon: "camera",
+      default_binding: Bound([Meta2], "p"),
     }
   | Statics => {
       label: "Statics",
       description: None,
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "t"),
+      default_binding: Bound([Meta2], "t"),
     }
   | Livelit => {
       label: "Livelit",
       description: None,
       section: Projection,
       mdIcon: "camera",
-      default_binding: Bound([Alt], "l"),
+      default_binding: Bound([Meta2], "l"),
     }
   | Introduce => {
       label: "Introduce",
@@ -262,6 +271,13 @@ let meta = (a: t): action_meta =>
       section: Refactoring,
       mdIcon: "bolt",
       default_binding: Bound([Meta], "i"),
+    }
+  | ApplyCompletion => {
+      label: "Apply Completion",
+      description: None,
+      section: Refactoring,
+      mdIcon: "done_all",
+      default_binding: Bound([Meta2], "m"),
     }
   | TidySpacing => {
       label: "Tidy Spacing",
@@ -546,12 +562,17 @@ let hotkey =
   List.Assoc.find(overrides, label(a), ~equal=String.equal)
   |> Option.value(~default=default_hotkey(a));
 
+/* That key as shown to the user: ⌃P on a Mac, Alt+P elsewhere. */
+let key_label = (~overrides=[], a: t): option(string) =>
+  hotkey(~overrides, a) |> Option.map(~f=S.label_of_chord);
+
 /* Whether the action's key also works while a probe has the focus: it does if
    the action is on the probe, the whole program or the page. An action at the
    editor's caret or selection would change something the user is not at. */
 let works_in_probe = (a: t): bool =>
   switch (a) {
   | Probe
+  | AutoProbe
   | Undo
   | Redo
   | TidySpacing
@@ -603,5 +624,11 @@ let works_in_probe = (a: t): bool =>
   | Fold
   | Statics
   | Livelit
-  | Introduce => false
+  | Introduce
+  | ApplyCompletion => false
   };
+
+/* Whether the action's key also works while the text of a projector or a
+   dropdown has the focus. All other keys are for the field itself. */
+let works_in_field = (a: t): bool =>
+  List.mem([Undo, Redo], a, ~equal=Poly.equal);

@@ -32,6 +32,7 @@ module Shortcut: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
+    | Meta2
     | Ctrl
     | Shift
     | Alt;
@@ -49,6 +50,8 @@ module Shortcut: {
   let string_of_key_mod: key_mod => string;
   let string_of_chord: (list(key_mod), string) => string;
   let string_of_binding: binding => option(string);
+  let symbol: string => string;
+  let label_of_chord: string => string;
 };
 module Color: {
   let self: Typ.t;

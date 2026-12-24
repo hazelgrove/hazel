@@ -93,14 +93,14 @@ let keys_survive = (~edit as (pattern, with_)) => {
 let misspelled_action = () => keys_survive(~edit=("Fold =", "Fodl ="));
 
 let deleted_action = () =>
-  keys_survive(~edit=({|Fold = ^^keybinding(Bound([Alt], "f")),|}, ""));
+  keys_survive(~edit=({|Fold = ^^keybinding(Bound([Meta2], "f")),|}, ""));
 
 /* An unknown modifier must not leave the bare key bound: F alone would fold. */
 let misspelled_modifier = () =>
   keys_survive(
     ~edit=(
-      {|Fold = ^^keybinding(Bound([Alt]|},
-      {|Fold = ^^keybinding(Bound([Atl]|},
+      {|Fold = ^^keybinding(Bound([Meta2]|},
+      {|Fold = ^^keybinding(Bound([Mta2]|},
     ),
   );
 

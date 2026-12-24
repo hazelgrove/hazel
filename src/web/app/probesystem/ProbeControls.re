@@ -55,6 +55,10 @@ let arrow_icon =
   span(~attrs=[clss(["arrow-icon", dir_cls])], []);
 };
 
+/* The key that runs an action now, whether the default or the user's own */
+let key_of = (~globals: Globals.t): (ShortcutAction.t => option(string)) =>
+  ShortcutAction.key_label(~overrides=globals.settings.shortcut_overrides);
+
 let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
   let mode_now = globals.settings.autoprobe_mode;
   let segment = (label, mode: AutoProbe.t) =>
@@ -74,7 +78,12 @@ let auto_probe_toggle = (~globals: Globals.t, ~is_new: bool) => {
     [
       div_c(
         "toggle-label",
-        [text("Auto Probe"), kbd(Util.Os.is_mac^ ? {js|⌘P|js} : "Ctrl+P")],
+        [
+          text("Auto Probe"),
+          ...key_of(~globals, AutoProbe)
+             |> Option.map(~f=kbd)
+             |> Option.to_list,
+        ],
       ),
       /* Caret (follow-the-cursor) mode still exists in the logic but is
        * hidden from the toggle for now. */
@@ -191,15 +200,16 @@ let quick_ref_divider =
     ),
   ]);
 
-let qr_row = (~meta, ~new_flags: list(feature), f: feature): option(Node.t) => {
+let qr_row =
+    (~globals, ~meta, ~new_flags: list(feature), f: feature): option(Node.t) => {
   let row_clss = mem(new_flags, f) ? ["qr-new"] : [];
   switch (f) {
   | AddProbe =>
     Some(
       quick_ref_row(
         ~row_clss,
-        ~shortcut=meta ++ "E",
-        ~badge_cls="qr-cmd-e",
+        ~shortcut=?key_of(~globals, Probe),
+        ~badge_cls="qr-add-probe",
         "Add/remove probe",
         [text("Right-click term")],
       ),
@@ -299,17 +309,25 @@ let qr_row = (~meta, ~new_flags: list(feature), f: feature): option(Node.t) => {
         [text("Click editor")],
       ),
     )
-  | _ => None
+  /* Shown elsewhere: as toggles, or in the icon and color legends */
+  | AutoProbe
+  | SamplesToggle
+  | Console
+  | IconEmpty
+  | IconPinHidden
+  | IconOutsideFocus
+  | Legend => None
   };
 };
 
 let qr_table_rows =
-    (~new_flags: list(feature), flags: list(feature)): list(Node.t) => {
+    (~globals, ~new_flags: list(feature), flags: list(feature))
+    : list(Node.t) => {
   let meta = Util.Os.is_mac^ ? {js|⌘|js} : "Ctrl+";
   let group = (features: list(feature)) =>
     features
     |> List.filter(~f=f => mem(flags, f))
-    |> List.filter_map(~f=qr_row(~meta, ~new_flags));
+    |> List.filter_map(~f=qr_row(~globals, ~meta, ~new_flags));
   let groups =
     [
       group([AddProbe, SeeVars, Pin, StepInto]),
@@ -326,12 +344,13 @@ let qr_table_rows =
 
 let quick_ref_panel =
     (
+      ~globals: Globals.t,
       ~context_clss: list(string),
       ~new_flags: list(feature)=[],
       flags: list(feature),
     )
     : list(Node.t) => {
-  let rows = qr_table_rows(~new_flags, flags);
+  let rows = qr_table_rows(~globals, ~new_flags, flags);
   let icon = (f, glyph) =>
     mem(flags, f)
       ? [

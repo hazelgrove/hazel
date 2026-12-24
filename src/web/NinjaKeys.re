@@ -15,11 +15,13 @@ let open_command_palette = (): unit => {
   );
 };
 
-/* Whether an action's key, pressed in this event, runs the action: not if the
-   event comes from a probe and the action makes no sense there. */
 let accepts =
     (action: ShortcutAction.t, evt: Js.t(Dom_html.keyboardEvent)): bool =>
-  !JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action);
+  (!JsUtil.from_probe(evt) || ShortcutAction.works_in_probe(action))
+  && (
+    !(JsUtil.from_text_projector(evt) || JsUtil.from_dropdown(evt))
+    || ShortcutAction.works_in_field(action)
+  );
 
 let of_contextual_action =
     (action: ContextualAction.t)

@@ -929,15 +929,44 @@ module QueryParams = {
 /* What has the focus when a probe does. */
 let probe_selector = ".live-offside[tabindex]";
 
-let from_probe = (evt: Js.t(#Dom_html.event)): bool =>
+let from = (selector: string, evt: Js.t(#Dom_html.event)): bool =>
   Js.Opt.case(
     evt##.target,
     () => false,
     target =>
-      Js.Opt.test(
-        Js.Unsafe.coerce(target)##closest(Js.string(probe_selector)),
-      ),
+      Js.Opt.test(Js.Unsafe.coerce(target)##closest(Js.string(selector))),
   );
+
+let from_probe = evt => from(probe_selector, evt);
+
+/* A color's text field: what is typed there is in the program only once it is
+   entered. */
+let color_text_selector = ".cp-text";
+
+/* The same selector is in prebundle.js. */
+let text_projector_selector = ".text-projector-input, " ++ color_text_selector;
+
+let from_text_projector = evt => from(text_projector_selector, evt);
+
+/* A dropdown keeps the focus once a slide or a mode is picked from it. */
+let from_dropdown = evt => from("select", evt);
+
+let run_in_color_text = (command: string): bool =>
+  /* The tests have no document. */
+  switch (Js.Optdef.to_option(Js.Unsafe.global##.document)) {
+  | None => false
+  | Some(document) =>
+    let focused =
+      Js.Opt.case(
+        document##.activeElement,
+        () => false,
+        el => Js.to_bool(el##matches(Js.string(color_text_selector))),
+      );
+    if (focused) {
+      ignore(document##execCommand(Js.string(command)));
+    };
+    focused;
+  };
 
 /* Navigate between the probe elements of a cell in document order.
    Finds the .live-offside[tabindex] elements in the focused one's editor,

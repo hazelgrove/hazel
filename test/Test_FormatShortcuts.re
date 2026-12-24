@@ -144,7 +144,7 @@ let editor_leaves_the_keys = () => {
     bool,
     "a fixed key is handled",
     true,
-    handled(~sys=Mac, ~shift=Up, "d"),
+    handled(~sys=Mac, ~shift=Up, "["),
   );
 };
 

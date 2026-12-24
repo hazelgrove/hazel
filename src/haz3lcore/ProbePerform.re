@@ -354,24 +354,6 @@ let add_multi =
   };
 };
 
-let toggle_multi =
-    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
-    : Zipper.t =>
-  switch (probe_status(id, info_map, z.refractors)) {
-  | Multi => rm_multi(~syntax, ~info_map, id, z)
-  | Manual(ids)
-  | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
-  | Ephemeral(_)
-  | Suppressed(_)
-  | Non =>
-    /* Use same gating as manual probes: if target_subterm_ids returns [],
-       the term is not probeable. */
-    switch (target_subterm_ids(id, info_map)) {
-    | [] => z /* Can't probe this (type, type pattern, label, etc.) */
-    | _ => add_multi(id, ~syntax, ~info_map, z)
-    }
-  };
-
 /* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
@@ -386,7 +368,8 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
 /* Unified probe toggle: on definition forms (Let, Test), adds/removes multi
    probes; on other terms, adds/removes manual probes. This merges the
    previously separate ToggleManual/ToggleMulti actions into a single
-   context-sensitive action behind one keyboard shortcut (Cmd+E). */
+   context-sensitive action behind one keyboard shortcut
+   (ShortcutAction.Probe). */
 let toggle_probe =
     (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
@@ -716,11 +699,6 @@ let go =
       | None => z
       }
     };
-  | ToggleAuto =>
-    switch (Indicated.index(z)) {
-    | Some(id) => toggle_multi(~syntax, id, info_map, z)
-    | None => z
-    }
   | ToggleStatics =>
     switch (Indicated.index(z)) {
     | Some(id) => toggle_statics(~syntax, id, info_map, z)

@@ -629,9 +629,13 @@ module M: Projector = {
               | None => Effect.Ignore
               }
             ),
-            /* The editor treats keystrokes as edits; the text field needs
-               them. */
-            Attr.on_keydown_js_of_ocaml(_ => Effect.Stop_propagation),
+            /* The text field needs the keys that type. Any other may be the
+               user's for Undo or Redo, which the page runs in this field
+               (JsUtil.run_in_color_text). */
+            Attr.on_keydown_js_of_ocaml(evt =>
+              Key.types_character(Key.mk(KeyDown, evt))
+                ? Effect.Stop_propagation : Effect.Ignore
+            ),
           ],
           (),
         );

@@ -53,15 +53,39 @@ let to_held: bool => held = b => b ? Down : Up;
 let get_code = evt =>
   Js.to_string(Js.Optdef.get(evt##.code, () => Js.string("")));
 
+/* Whether Ctrl and Alt are only how Windows reports AltGr. Like Shift, AltGr
+ * chooses which character a key gives, and that is already in `key`. */
+let is_alt_gr = evt =>
+  ctrl_held(evt)
+  && alt_held(evt)
+  && Js.to_bool(evt##getModifierState(Js.string("AltGraph")));
+
 let mk = (dir, evt): t => {
-  key: key_of(dir, evt),
-  code: get_code(evt),
-  sys: Os.is_mac^ ? Mac : PC,
-  shift: to_held(shift_held(evt)),
-  meta: to_held(meta_held(evt)),
-  ctrl: to_held(ctrl_held(evt)),
-  alt: to_held(alt_held(evt)),
+  let alt_gr = is_alt_gr(evt);
+  {
+    key: key_of(dir, evt),
+    code: get_code(evt),
+    sys: Os.is_mac^ ? Mac : PC,
+    shift: to_held(shift_held(evt)),
+    meta: to_held(meta_held(evt)),
+    ctrl: to_held(ctrl_held(evt) && !alt_gr),
+    alt: to_held(alt_held(evt) && !alt_gr),
+  };
 };
+
+let types_character = (key: t): bool =>
+  switch (key) {
+  | { key: D(char), ctrl: Up, meta: Up, alt, sys, _ } =>
+    Unicode.length(char) == 1
+    && (
+      switch (alt, sys) {
+      | (Up, Mac | PC)
+      | (Down, Mac) => true
+      | (Down, PC) => false
+      }
+    )
+  | { key: D(_) | U(_), _ } => false
+  };
 
 /* Keyboard event handler for focusable components.
  * Adds tabindex(0) so the element can receive focus and key events. */

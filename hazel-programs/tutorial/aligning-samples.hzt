@@ -18,7 +18,7 @@ One call below has the wrong moon phase, so one plant is getting too much water.
 
 The ledger lists final amounts, but each call shows only a base and a phase; checking a call against the ledger means working out `base + adjust` in your head. Let probes do that instead:
 
-1. Put the caret on the `let` token in front of `watering_amount` and press **Cmd/Ctrl+E** to probe the function definition. The probe on `base + adjust` shows each call's final amount.
+1. Put the caret on the `let` token in front of `watering_amount` and press **Cmd/Ctrl+P** to probe the function definition. The probe on `base + adjust` shows each call's final amount.
 2. Click the sample showing a plant's name (e.g. `fern`), then step through the calls with **←/→**. All probes follow your focus, showing that one call's values, so the plant's name lines up with its `base + adjust`.
 3. Find the plant whose final amount disagrees with its ledger row, and fix its call's phase. (There is more than one way to do this: step through calls in One mode, or scan all the samples in Many mode. Use whichever suits you. The ledger is repeated in a comment beside the calls, so you don't need to scroll back up.)
 

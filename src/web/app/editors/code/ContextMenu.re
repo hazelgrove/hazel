@@ -48,15 +48,9 @@ let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
  * Menu item builders
  * ============================================================ */
 
-/* Keyboard shortcuts - platform-dependent */
+/* The clipboard's keys, which cannot be rebound. The other rows show the key
+ * that runs their action now, from the `key_label` they are given. */
 module Shortcuts = {
-  let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
-  let goto_definition = "F12";
-  let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
-  let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
-  let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
-  let introduce = () => Os.is_mac^ ? "⌘I" : "Ctrl+I";
-  let select_current_term = () => Os.is_mac^ ? "⌘D" : "Ctrl+D";
   let cut = () => Os.is_mac^ ? "⌘X" : "Ctrl+X";
   let copy = () => Os.is_mac^ ? "⌘C" : "Ctrl+C";
   let paste = () => Os.is_mac^ ? "⌘V" : "Ctrl+V";
@@ -90,6 +84,7 @@ let command_item = (~shortcut=?, ~tooltip=?, ~enabled=true, label, command) =>
 
 let probe_data =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~can_probe: bool,
       ~is_def: bool,
       probe_status: ProbeTargets.probe_status,
@@ -99,7 +94,7 @@ let probe_data =
   switch (ci) {
   | Some(InfoExp(_) | InfoPat(_)) when can_probe => [
       action_item(
-        ~shortcut=Shortcuts.manual_probe(),
+        ~shortcut=?key_label(Probe),
         if (is_def) {
           switch (probe_status) {
           | Multi => "Remove multi probe"
@@ -127,6 +122,7 @@ let probe_data =
 
 let type_annotation_data =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~can_type: bool,
       probe_status: ProbeTargets.probe_status,
       ci: option(Language.Info.t),
@@ -135,7 +131,7 @@ let type_annotation_data =
   switch (ci) {
   | Some(InfoExp(_) | InfoPat(_)) when can_type => [
       action_item(
-        ~shortcut=Shortcuts.type_annotation(),
+        ~shortcut=?key_label(Statics),
         switch (probe_status) {
         | Statics(_) => "Remove type probe"
         | Manual(_)
@@ -151,11 +147,15 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (ci: option(Language.Info.t)): list(Menu.item(command)) =>
+    (
+      ~key_label: ShortcutAction.t => option(string),
+      ci: option(Language.Info.t),
+    )
+    : list(Menu.item(command)) =>
   switch (Option.bind(ci, ~f=Language.Info.get_binding_site)) {
   | Some(_) => [
       action_item(
-        ~shortcut=Shortcuts.goto_definition,
+        ~shortcut=?key_label(GoToDefinition),
         "Goto definition",
         Action.Move(Goal(BindingSiteOfIndicatedVar)),
       ),
@@ -164,7 +164,11 @@ let jump_to_binding_data =
   };
 
 let introduce_data =
-    (ci: option(Language.Info.t)): list(Menu.item(command)) =>
+    (
+      ~key_label: ShortcutAction.t => option(string),
+      ci: option(Language.Info.t),
+    )
+    : list(Menu.item(command)) =>
   switch (ci) {
   | Some(
       Language.Info.InfoExp({
@@ -177,7 +181,7 @@ let introduce_data =
       when
         Introduce.can_introduce_exp_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
-        ~shortcut=Shortcuts.introduce(),
+        ~shortcut=?key_label(Introduce),
         "Introduce",
         Action.Introduce,
       ),
@@ -193,7 +197,7 @@ let introduce_data =
       when
         Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
-        ~shortcut=Shortcuts.introduce(),
+        ~shortcut=?key_label(Introduce),
         "Introduce",
         Action.Introduce,
       ),
@@ -232,9 +236,11 @@ let clipboard_data = (z: Zipper.t): list(Menu.item(command)) => {
   ];
 };
 
-let select_current_term_data = (): list(Menu.item(command)) => [
+let select_current_term_data =
+    (~key_label: ShortcutAction.t => option(string))
+    : list(Menu.item(command)) => [
   action_item(
-    ~shortcut=Shortcuts.select_current_term(),
+    ~shortcut=?key_label(SelectCurrentTerm),
     "Select term",
     Action.Select(Term(Current)),
   ),
@@ -297,15 +303,25 @@ module Projectors = {
 
   let shortcut_of =
       (
+        ~key_label: ShortcutAction.t => option(string),
         ~chosen_livelit: option(ProjectorCore.Kind.t),
         kind: ProjectorCore.Kind.t,
       )
       : option(string) =>
     switch (kind) {
-    | Fold => Some(Shortcuts.fold())
-    | Statics => Some(Shortcuts.type_annotation())
-    | _ when chosen_livelit == Some(kind) => Some(Shortcuts.livelit())
-    | _ => None
+    | Fold => key_label(Fold)
+    | Statics => key_label(Statics)
+    | Checkbox
+    | Slider
+    | SliderF
+    | Card
+    | TextArea
+    | Csv
+    | Table
+    | Livelit
+    | Keybinding
+    | Color
+    | Probe => chosen_livelit == Some(kind) ? key_label(Livelit) : None
     };
 
   let display_name = (kind: ProjectorCore.Kind.t): string =>
@@ -344,6 +360,7 @@ module Projectors = {
 
   let actions_data =
       (
+        ~key_label: ShortcutAction.t => option(string),
         z: Zipper.t,
         info_map: Language.Statics.Map.t,
         ~elaborated: Language.Exp.t,
@@ -371,7 +388,7 @@ module Projectors = {
 
     let make_item = (kind: ProjectorCore.Kind.t): Menu.item(command) => {
       let name = display_name(kind);
-      let shortcut = shortcut_of(~chosen_livelit, kind);
+      let shortcut = shortcut_of(~key_label, ~chosen_livelit, kind);
       let prefix =
         switch (current_kind) {
         | Some(k) when k == kind => "Remove"
@@ -391,6 +408,7 @@ module Projectors = {
 
 let refractor_actions_data =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~ci: option(Language.Info.t),
       info_map: Language.Statics.Map.t,
       z: Zipper.t,
@@ -401,8 +419,8 @@ let refractor_actions_data =
   let can_probe = ProbePerform.can_probe(id, info_map);
   let can_statics = ProbePerform.can_statics(id, info_map);
   let is_def = ProbePerform.is_definition_form(id, info_map);
-  probe_data(~can_probe, ~is_def, probe_status, ci)
-  @ type_annotation_data(~can_type=can_statics, probe_status, ci);
+  probe_data(~key_label, ~can_probe, ~is_def, probe_status, ci)
+  @ type_annotation_data(~key_label, ~can_type=can_statics, probe_status, ci);
 };
 
 /* ============================================================
@@ -415,6 +433,7 @@ let refractor_actions_data =
 
 let get_sections =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
@@ -423,15 +442,16 @@ let get_sections =
   let ci = Indicated.ci_of(z, info_map);
   [
     /* Section 1: Navigation & Selection */
-    jump_to_binding_data(ci) @ select_current_term_data(),
+    jump_to_binding_data(~key_label, ci)
+    @ select_current_term_data(~key_label),
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    introduce_data(ci),
+    introduce_data(~key_label, ci),
     /* Section 4: Probes/Statics (refractors) */
-    refractor_actions_data(~ci, info_map, z),
+    refractor_actions_data(~key_label, ~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */
-    Projectors.actions_data(z, info_map, ~elaborated),
+    Projectors.actions_data(~key_label, z, info_map, ~elaborated),
   ]
   |> List.filter(~f=section => section != []);
 };
@@ -446,12 +466,13 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~key_label, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -484,7 +505,9 @@ module WithContext = {
         key_str: string,
       )
       : option(Ui_effect.t(unit)) => {
-    let items = get_all_items(~info_map, ~elaborated, zipper);
+    /* Only what the rows do matters here, not the keys they show */
+    let items =
+      get_all_items(~key_label=_ => None, ~info_map, ~elaborated, zipper);
     Menu.key_dispatcher(
       ~items,
       ~dispatch_menu,
@@ -504,6 +527,7 @@ let element_id = "editor-context-menu";
 
 let view =
     (
+      ~key_label: ShortcutAction.t => option(string),
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
       ~syntax: Haz3lcore.CachedSyntax.t,
@@ -515,7 +539,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~info_map, ~elaborated, z);
+  let items = get_all_items(~key_label, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,

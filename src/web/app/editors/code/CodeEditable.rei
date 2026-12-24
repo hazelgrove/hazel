@@ -37,7 +37,13 @@ module Selection: {
   let focus_indicated_probe: Model.t => option(Update.t);
   let focus_probe_on_row: Model.t => option(Update.t);
   let handle_key_event:
-    (~selection: unit, Model.t, Util.Key.t) => option(Update.t);
+    (
+      ~overrides: list((string, option(string)))=?,
+      ~selection: unit,
+      Model.t,
+      Util.Key.t
+    ) =>
+    option(Update.t);
   let jump_to_tile: (Util.Id.t, Model.t) => option(Update.t);
 };
 /* Always exactly one node, so the siblings after it keep their positions. */

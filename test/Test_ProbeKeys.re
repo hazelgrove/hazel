@@ -180,12 +180,11 @@ let page_hears_keys = () => {
       outcome,
       name,
       taken,
-      press(~ctrl=true, ~in_probe=true, page, key),
+      press(~shift=true, ~in_probe=true, page, key),
     );
     check(list(string), name, [Web.Page.Update.show(action)], sent^);
   };
-  is("Ctrl+Z", "z", Globals(Undo));
-  is("Ctrl+P", "p", Globals(Set(AutoprobeMode)));
+  is("Shift+F7", "F7", Benchmark(Start));
 };
 
 /* The Probe action may remove the probe that has the focus, which would leave
@@ -229,7 +228,9 @@ let actions_in_probe = () => {
   let { press, _ }: Test_PaletteHotkeys.palette = palette();
   is("Tidy Spacing", ran(TidySpacing), press(~in_probe=true, "ctrl+s"));
   is("Reformat", ran(Reformat), press(~in_probe=true, "ctrl+shift+s"));
-  is("Probe", ran(Probe), press(~in_probe=true, "ctrl+e"));
+  is("Probe", ran(Probe), press(~in_probe=true, "ctrl+p"));
+  is("Auto Probe", ran(AutoProbe), press(~in_probe=true, "alt+p"));
+  is("Apply Completion", nothing, press(~in_probe=true, "alt+m"));
   is("Select All", nothing, press(~in_probe=true, "ctrl+a"));
   is("in the editor", ran(SelectAll), press(~in_probe=false, "ctrl+a"));
   let { press, _ }: Test_PaletteHotkeys.palette =

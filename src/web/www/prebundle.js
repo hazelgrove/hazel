@@ -48,6 +48,16 @@ hotkeys.filter = event => {
     return ['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace', 'Tab'].includes(event.key);
   }
 
+  // The user's keys for Undo and Redo work in the text of a projector and on a
+  // dropdown (NinjaKeys.accepts), but the key that opens the palette does not:
+  // Ctrl+K edits text on a Mac. The classes here are those of
+  // JsUtil.text_projector_selector.
+  if (target.closest?.('.text-projector-input, .cp-text, select')) {
+    const opensPalette = (event.metaKey || event.ctrlKey)
+      && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k';
+    return !opensPalette;
+  }
+
   let flag = true;
   const isInput = tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'file', 'reset', 'submit', 'color'].includes(target.type);
   // ignore: isContentEditable === 'true', <input> and <textarea> when readOnly state is false, <select>
@@ -75,6 +85,9 @@ NinjaKeys.prototype.update = function (changedProperties) {
         if (!hotkey || this._boundKeys.has(hotkey)) continue;
         this._boundKeys.add(hotkey);
         hotkeys(hotkey, (event) => {
+          // The palette's own keys go through hotkeys.filter while it is
+          // open, and one of them, Shift+Tab, is also an action's hotkey.
+          if (this.visible) return;
           for (const action of this._flatData) {
             if (action.hotkey !== hotkey || !action.accepts(event)) continue;
             event.preventDefault();
