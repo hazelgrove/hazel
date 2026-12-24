@@ -461,6 +461,26 @@ let shown_tests = [
     "module it = { type S = { type T = Int }; module M : S = { type T = Int }; module Inner = { let x : M.T = 1; module M = { type T = Bool } } } in it",
     "{ type S = { type T = Int }; module M:S; module Inner:{ let x:Int; module M:{ type T = Bool } } }",
   ),
+  shows(
+    "A type member hidden by a poly binder inside the signature",
+    "type F(a) = poly T -> a in module it = { type T = Int; let x : F(T) = typfun T -> 1 } in type F = Bool in it",
+    "{ type T = Int; let x:poly T -> Int }",
+  ),
+  shows(
+    "A type member directly under a poly binder inside the signature",
+    "module it = { type T = Int; let x = (type F(a) = poly T -> a in let z : F(T) = typfun T -> 1 in z) } in it",
+    "{ type T = Int; let x:poly T -> Int }",
+  ),
+  shows(
+    "A type member path hidden by a later module member of the same name",
+    "module it = { type T = (a=Int, b=Bool); let v : T.a = 1; module T = { type a = String }; let w = v } in it",
+    "{ type T = (a=Int, b=Bool); let v:T.a; module T:{ type a = String }; let w:Int }",
+  ),
+  shows(
+    "A module member path hidden by a later type member of the same name",
+    "module it = { module M = { type T = Int; let v : T = 1 }; let a = M.v; type M = { type T = Bool }; let b = a } in it",
+    "{ module M:{ type T = Int; let v:T }; let a:M.T; type M = { type T = Bool }; let b:Int }",
+  ),
 ];
 
 /* What [source] evaluates to, and what it elaborates to, as they are shown */
