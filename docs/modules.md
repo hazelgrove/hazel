@@ -31,9 +31,10 @@ let m : { let x : Int; let y : Bool } = { let x = 1; let y = true }
 let m : { type T = Int; let x : T }   = { type T = Int; let x = 1 }
 type MSig = { let x : Int }
 let m : MSig = { let x = 1 }
+module Outer : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } }
 ```
 
-Signature items use `let name : Type` (note: colon, not equals) for value declarations, and `type T = Type` for type aliases.
+Signature items use `let name : Type` (note: colon, not equals) for value declarations, `type T = Type` for type aliases, and `module Name : Signature` for modules. A `module` item is read as a `let` of the same type, but its name may be capitalized. Without `: Signature`, the module may be any.
 
 ### Field Access
 
@@ -167,10 +168,10 @@ Sig annotations in type position are desugared to labeled tuples before type che
 
 ### No width subtyping
 
-Signatures must exactly match the module's exported bindings:
+A module must have the members of its signature and no others, in any order. Each member has its own error: one that is too many, or of another type, at its name or its definition, and one that is missing at the module:
 
 ```
--- This ERRORS (module has extra member y):
+-- This ERRORS, at y:
 let m : { let x : Int } = { let x = 1; let y = 2 }
 
 -- Unlike real ML modules, the signature must be precise.
@@ -178,6 +179,8 @@ let m : { let x : Int } = { let x = 1; let y = 2 }
 ```
 
 Similarly, a singleton module doesn't match an empty signature, and a singleton signature doesn't match a multi-member module, even though width subtyping would allow this in a full module system.
+
+A signature names each `let` or `module` once: a second one of the same name is an error there.
 
 ### Capitalized names require `module` keyword
 
@@ -218,7 +221,7 @@ let m : { let x : Int } = { let x = 1 }
 Three sorts were added for the module system:
 
 - **Mod** (`Sort.Mod`): Module items — `let x = 1`, `type T = Int`, bare expressions
-- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`
+- **Sig** (`Sort.Sig`): Signature items — `let x : Int`, `type T = Int`, `module M : S`
 - **MPat** (`Sort.MPat`): Module name patterns — `M`, `M : { let x : Int }`
 
 All follow the established sort patterns with forms, remolding, and MakeTerm parsing.
@@ -237,6 +240,7 @@ All follow the established sort patterns with forms, remolding, and MakeTerm par
 
 - `SigLet(pat)` — value declaration (pattern includes optional `: Type`)
 - `SigType(tpat, typ)` — type alias declaration
+- `SigModule(mpat)` — module declaration (the module name pattern includes the optional `: Signature`)
 - `Invalid`, `EmptyHole`, `MultiHole` — error cases
 
 **Module name patterns** (`mpat_term` in `Grammar.re`):
@@ -266,7 +270,7 @@ The expanded form uses nested `let`/`type` bindings with a final labeled tuple c
 
 ### Type-Directed Expansion
 
-When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to `let` patterns for proper error attribution:
+When a module has a type annotation (ana type is a labeled tuple), the expansion adds type annotations to the names that `let` and `module` items bind, for proper error attribution:
 
 ```
 let m : { let x : Int } = { let x = true }
@@ -282,7 +286,7 @@ Without this, type errors would appear on the synthetic tuple node which has no 
 Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 
 ```
-{ let x : Int; let y : Bool }  -->  (x=Int, y=Bool)
+{ let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
 ```
 
 This is a targeted transformation that only converts Sig nodes to Prod, with each type item's definition put in where a later item names it, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.

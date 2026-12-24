@@ -731,4 +731,5 @@ modItem:
 sigItem:
     | LET; p = pat { SigItemLet(p) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
+    | MODULE; mp = mpat { SigItemModule(mp) }
 

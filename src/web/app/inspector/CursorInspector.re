@@ -1342,6 +1342,9 @@ let tpat_view =
   };
 };
 
+let duplicate_label_view = name =>
+  div_err([text("Duplicate Label:"), label_view(name)]);
+
 let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
   switch (Mark.highest(marks)) {
   | None =>
@@ -1374,8 +1377,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       text(" is not part of the expected labels: "),
       ...List.map(expected, ~f=label_view),
     ])
-  | Some(DuplicateLabel(name, _)) =>
-    div_err([text("Duplicate Label:"), label_view(name)])
+  | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
   | Some(LabelNotFound(holder, name, labels)) =>
     label_not_found_view(holder, name, labels)
   /* `_` where a projection names a field. The terms a malformed label holds
@@ -1421,13 +1423,61 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     div_err([text("Invalid label")])
   };
 
+let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
+  switch (Mark.highest(marks)) {
+  | None => div_ok([text(Cls.show(cls))])
+  | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
+  /* Not marks statics puts on a module's name. */
+  | Some(
+      BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
+      Free(_) |
+      IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypFreeTypeVariable(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      ExpectedStringLiteral |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid module name")])
+  };
+
 let view_of_info = (~globals, ci): list(Node.t) => {
   let wrapper = status_view => [term_view(~globals, ci), status_view];
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
   | InfoLabel(info) => wrapper(label_info_view(info))
   | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))

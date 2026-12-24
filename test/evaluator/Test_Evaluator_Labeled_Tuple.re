@@ -61,6 +61,7 @@ let singleton_lift_tests = [
     [
       ("(a=1)", "let r = (a=1) in r : (a=Int)"),
       ("(a=1)", "let r = (a=1) in let x : (a=Int) = r in x"),
+      ("1", "let r = (a=1) in let x : (a=Int) = r in x.a"),
       ("1", "let r = (a=1) in let (a=x) = r in x"),
       ("1", "let (a=x) = (let y = (a=1) in y) in x"),
       ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
@@ -484,19 +485,10 @@ let tests = (
       )
     ),
     test_case(
-      "A module lifted into a singleton tuple runs as if labelled by hand",
-      `Quick,
-      () =>
-      evaluation_test(
-        "lifted module",
-        evaluate(
-          elaborate(
-            parse_exp({|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|}),
-          ),
-        ),
-        elaborate(
-          parse_exp({|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|}),
-        ),
+      "A module lifted into a singleton tuple keeps its labels", `Quick, () =>
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = { let y = 1 } in x.a.y|},
       )
     ),
     test_case("Anonymous function with explicit label", `Quick, () => {
