@@ -722,6 +722,14 @@ let tests =
         "x(_)",
       ),
       full_parser_test(
+        "Deferral inside and outside of an application's arguments",
+        deferred_ap(
+          var("x"),
+          [deferral(InAp), tuple([deferral(OutsideAp), int(1)])],
+        ),
+        "x(_, (_, 1))",
+      ),
+      full_parser_test(
         "Cons",
         cons(
           ~ty=Language.Typ.unsettled,

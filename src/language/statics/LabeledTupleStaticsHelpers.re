@@ -697,8 +697,8 @@ let partial_application =
     )
     : partial_application => {
   let number = arg => Exp.deferral_number(TupleEntry.value(arg));
-  let is_only =
-    List.count(written, ~f=x => Exp.is_deferral(TupleEntry.value(x))) == 1;
+  let numbered = Exp.number_deferrals(written);
+  let is_only = List.count(numbered, ~f=x => Option.is_some(number(x))) == 1;
   /* The only argument left is a value by itself, unless it has a name, or is
      written with `_` and the function's only one: f(_=_) takes (_=1), as f
      does. */
@@ -710,8 +710,7 @@ let partial_application =
     && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
   let placed =
-    Exp.number_deferrals(written)
-    |> Typ.align_entries(fields)
+    Typ.align_entries(fields, numbered)
     |> List.map2_exn(fields, ~f=(field, arg) =>
          (
            field,

@@ -609,7 +609,7 @@ let number_deferrals =
     (args: list(TupleEntry.t(t))): list(TupleEntry.t(t)) =>
   List.folding_map(args, ~init=0, ~f=(n, arg) =>
     switch (TupleEntry.value(arg).term) {
-    | Deferral(InAp | OutsideAp) => (
+    | Deferral(InAp) => (
         n + 1,
         TupleEntry.map(
           (e: t) =>
@@ -620,7 +620,8 @@ let number_deferrals =
           arg,
         ),
       )
-    /* It has a number, or is an argument. */
+    /* It has a number, or is an argument. So is a stray `_` (OutsideAp), which
+       elaborates to a hole. */
     | _ => (n, arg)
     }
   );
