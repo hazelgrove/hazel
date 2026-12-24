@@ -324,6 +324,7 @@ let kv_save: (string, string) => unit;
    API key cleans it: see Keyless. */
 let kv_get: string => option(string);
 let kv_remove: string => unit;
+let kv_entries: unit => list((string, string));
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 /* Has no result: nothing needs all that is saved, which includes the API key
    (ApiKeyStore). */

@@ -309,7 +309,7 @@ module Update = {
         },
       }
       /* Agent settings are not program edits: they stay out of the undo
-         history (History.restore also carries them across undo and
+         history (History.keep_environment also carries them across undo and
          redo) and the log. Still an edit, so that the autosave saves them. */
       |> Updated.return(~scroll=Never, ~historic=false, ~logged=false);
     | JumpToTile(id) => jump_to_tile(id)
@@ -577,6 +577,44 @@ module Update = {
     };
   };
 
+  let is_full_import = (action: t): bool =>
+    switch (action) {
+    | Globals(FinishImportAll(Some(_))) => true
+    /* This asks for one action by name, so it is false for any other,
+       including ones added later. */
+    | _ => false
+    };
+
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder.
+     `replaces_settings` says that the change was an import, or undid or redid
+     one: the choice saved on entering a Probes lesson is then no longer the
+     user's, and `user_autoprobe` replaces it. */
+  let sync_tutorial_settings =
+      (
+        ~replaces_settings: bool,
+        ~user_autoprobe: Haz3lcore.AutoProbe.t,
+        ~schedule_action: t => unit,
+        model: Model.t,
+      ) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    if (replaces_settings) {
+      TutorialSlideInit.set_user_autoprobe(user_autoprobe);
+    };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=user_autoprobe,
+      ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
+      lesson,
+    );
+  };
+
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
     let* model =
       update_model(
@@ -593,17 +631,11 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
+    sync_tutorial_settings(
+      ~replaces_settings=is_full_import(action),
+      ~user_autoprobe=model.globals.settings.autoprobe_mode,
+      ~schedule_action,
+      model,
     );
     model;
   };

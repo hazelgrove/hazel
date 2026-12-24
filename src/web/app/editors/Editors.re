@@ -21,6 +21,124 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* Only scratchpads have an assistant (ScratchMode). */
+  let without_chats = (model: t): t =>
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
+    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_chats = (~from: t, ~full_import, model: t): t =>
+    switch (model) {
+    | Scratch(m) =>
+      let live =
+        switch (from) {
+        | Scratch(live) => Some(live)
+        | Documentation(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Scratch(
+        ScratchMode.Persist.with_present_chats(
+          "scratch",
+          ~live,
+          ~full_import,
+          m,
+        ),
+      );
+    | Documentation(m) =>
+      let live =
+        switch (from) {
+        | Documentation(live) => Some(live)
+        | Scratch(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Documentation(
+        ScratchMode.Persist.with_present_chats("doc", ~live, ~full_import, m),
+      );
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_editing = (~from: t, model: t): t =>
+    switch (model) {
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Config(_) => model
+    };
+
+  /* Whether two pages have the same slides with chats on screen and in
+     memory. */
+  let same_chat_slides = (a: t, b: t): bool => {
+    let same_scratch = (x: ScratchMode.Model.t, y: ScratchMode.Model.t) =>
+      Int.equal(x.current, y.current)
+      && List.equal(
+           (s1: ScratchMode.Scratchpad.t, s2: ScratchMode.Scratchpad.t) =>
+             String.equal(s1.name, s2.name)
+             && Bool.equal(s1.dormant, s2.dormant),
+           x.scratchpads,
+           y.scratchpads,
+         );
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Scratch(x), Scratch(y))
+      | (Documentation(x), Documentation(y)) => same_scratch(x, y)
+      | (Tutorial(_), Tutorial(_))
+      | (Exercises(_), Exercises(_))
+      | (Config(_), Config(_)) => true
+      /* Different modes never share slides, even if another mode is added. */
+      | (
+          Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+          _,
+        ) =>
+        false
+      }
+    );
+  };
+
+  /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
+     stored. */
+  let gone_chats = (~from: t, model: t) =>
+    switch (from, model) {
+    | (Scratch(from), Scratch(m))
+    | (Documentation(from), Documentation(m)) =>
+      ScratchMode.Model.gone_chats(~from, m)
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      []
+    };
+
+  let with_chats = (chats, model: t): t =>
+    switch (chats, model) {
+    | ([], _) => model
+    | (_, Scratch(m)) => Scratch(ScratchMode.Model.with_chats(chats, m))
+    | (_, Documentation(m)) =>
+      Documentation(ScratchMode.Model.with_chats(chats, m))
+    | (_, Tutorial(_) | Exercises(_) | Config(_)) => model
+    };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"
@@ -236,6 +354,30 @@ module Store = {
         save(from)
       };
     };
+  /* See ScratchMode.Persist.save_chats. */
+  let save_chats = (model: Model.t) =>
+    switch (model) {
+    | Model.Scratch(m) => ScratchMode.Persist.save_chats("scratch", m)
+    | Model.Documentation(m) => ScratchMode.Persist.save_chats("doc", m)
+    | Model.Tutorial(_)
+    | Model.Exercises(_)
+    | Model.Config(_) => ()
+    };
+
+  /* Everything stored but the chats and the API key. */
+  let stored_work = (): list((string, string)) =>
+    HazelDB.kv_entries()
+    |> List.filter(~f=((key, _)) =>
+         !ScratchMode.Persist.is_agent_key(key)
+         && !String.equal(key, ApiKeyStore.key_string)
+       );
+
+  let put_back = (work: list((string, string))): unit =>
+    List.iter(work, ~f=((key, value)) =>
+      if (!Option.equal(String.equal, HazelDB.kv_get(key), Some(value))) {
+        HazelDB.kv_save(key, value);
+      }
+    );
 
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
