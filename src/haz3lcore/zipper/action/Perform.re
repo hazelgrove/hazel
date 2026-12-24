@@ -669,6 +669,17 @@ let rec go_unguarded =
       /* [syntax] is the splice's own there */
       Ok(Zipper.in_splice(adjust_indent_with_comments(~syntax, d), z));
     }
+  | Move(Goal(BindingSiteOfIndicatedVar)) when Zipper.splice_context(z) != None =>
+    /* what is bound outside a splice is found there */
+    Indicated.ci_of(z, statics.info_map)
+    |> Option.bind(~f=Language.Info.get_binding_site)
+    |> Option.bind(
+         ~f=Move.jump_to_id_anywhere(~projectors=syntax.projectors, z),
+       )
+    |> return(Cant_move)
+  | Move(Goal(TileId(id))) =>
+    Move.jump_to_id_anywhere(~projectors=syntax.projectors, z, id)
+    |> return(Cant_move)
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,

@@ -48,6 +48,9 @@ let enter_splice_by_id:
     Zipper.t
   ) =>
   option(Zipper.t);
+let jump_to_id_anywhere:
+  (~projectors: Util.Id.Map.t(Base.projector), Zipper.t, Util.Id.t) =>
+  option(Zipper.t);
 let to_splice_point:
   (
     ~measured: Measured.t,
