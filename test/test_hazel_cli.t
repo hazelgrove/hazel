@@ -26,6 +26,11 @@ A `#` in a string opens no comment.
   $ run test 'let s = "#" in test s == "#" end'
   Test Results: All tests passing! 
 
+Nor does one after a string that ends in a backslash, which escapes nothing.
+
+  $ run test 'let s = "\\" in let t = "#" in test true end'
+  Test Results: All tests passing! 
+
 A filter's pattern is not a test of the program.
 
   $ run test 'hide test $e end in test true end'
@@ -105,6 +110,10 @@ An unterminated comment would hide the tests after it.
 
   $ run test 'test 1 == 1 end;\n  # note\ntest 1 == 2 end'
   hazel: p.hz:2:3: error: Incomplete: missing #
+  [1]
+
+  $ run test 'test true end; "\\"; # test false end'
+  hazel: p.hz:1:21: error: Incomplete: missing #
   [1]
 
 A type error:
