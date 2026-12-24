@@ -99,6 +99,7 @@ let mod_lbl: list(string);
 let empty_module: string;
 let is_empty_module: string => bool;
 let is_opening_bracket: t => bool;
+let is_closing_bracket: t => bool;
 let label_of_opening_bracket: t => option(list(t));
 let const_mono_delims: list(string);
 let bad_token_cls: string => bad_token_cls;
