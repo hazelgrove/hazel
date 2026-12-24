@@ -234,9 +234,43 @@ module Law = {
       read(show(e)),
     );
 
+  /* Each sum written as the list of its entries. `Equality` matches the
+     entries of two sums by constructor, so it overlooks their order and every
+     entry after the first of a constructor, all of which print. */
+  let entries_in_order = (e: Language.Exp.t): Language.Exp.t =>
+    Language.Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          let t = continue(t);
+          let typ = (term: Language.Typ.term): Language.Typ.t => {
+            ...t,
+            term,
+          };
+          switch (t.term) {
+          | Sum(variants) =>
+            typ(
+              Prod(
+                List.map(
+                  variants,
+                  ~f=
+                    fun
+                    | ConstructorMap.Variant(c, _, None) => typ(Label(c))
+                    | Variant(c, _, Some(arg)) =>
+                      typ(Arrow(typ(Label(c)), arg))
+                    | BadEntry(entry) => typ(List(entry)),
+                ),
+              ),
+            )
+          /* Only sums are compared loosely. */
+          | _ => t
+          };
+        },
+      e,
+    );
+
   /* Syntactically equal, but for the parentheses, and with the same holes. */
   let same_reading = (a, b) =>
-    overlooking_parens.exp(a, b)
+    overlooking_parens.exp(entries_in_order(a), entries_in_order(b))
     && List.equal(
          Option.equal(String.equal),
          hole_tokens(a),
@@ -453,7 +487,14 @@ module Law = {
         },
       ~f_typ=
         (continue, t) => {
-          let t = continue(t);
+          /* Neither elaboration nor evaluation goes into a malformed type, and
+             what is in one does not always read back as it would elsewhere. */
+          let t =
+            switch (t.term) {
+            | Unknown(Hole(MultiHole(_))) => t
+            /* Any other type is gone into. */
+            | _ => continue(t)
+            };
           switch (t.term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
@@ -605,9 +646,30 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
+/* The law's own comparison of readings, which it once had from `Equality`
+   alone. */
+let law_tells_sums_apart =
+  test_case("the law compares every entry of a sum", `Quick, () =>
+    List.iter(
+      [
+        ("1 : (A + A(Int))", "1 : (A + A(Bool))"),
+        ("1 : (+ A)", "1 : (A + A)"),
+        ("1 : (A + B)", "1 : (B + A)"),
+      ],
+      ~f=((a, b)) =>
+      check(
+        bool,
+        a ++ " and " ++ b,
+        false,
+        Law.same_reading(read(a), read(b)),
+      )
+    )
+  );
+
 let tests = (
   "Printed",
   [
+    law_tells_sums_apart,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
       `Quick,
