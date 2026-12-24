@@ -1192,6 +1192,53 @@ let tests = (
         ),
       )
     ),
+    /* A sum with a constructor twice is an error, and its second entry says
+       nothing, whether or not the two sums have one order. */
+    test_case(
+      "Only the first entry of a constructor counts",
+      `Quick,
+      () => {
+        let sum = entries =>
+          Typ.sum(
+            List.map(entries, ~f=((ctr, ty)) =>
+              ConstructorMap.(Variant(ctr, empty_variant_ann, Some(ty)))
+            ),
+          );
+        let equal = (msg, expected, entries1, entries2) =>
+          check(
+            bool,
+            msg,
+            expected,
+            Equality.syntactic.typ(sum(entries1), sum(entries2)),
+          );
+        let (int, bool, string) = Typ.(int(), bool(), string());
+        let one = [("A", int), ("A", bool), ("B", int)];
+        equal(
+          "second entries differ, in one order",
+          true,
+          one,
+          [("A", int), ("A", string), ("B", int)],
+        );
+        equal(
+          "second entries differ, in another order",
+          true,
+          one,
+          [("B", int), ("A", int), ("A", string)],
+        );
+        equal(
+          "first entries differ, in one order",
+          false,
+          one,
+          [("A", string), ("A", bool), ("B", int)],
+        );
+        equal(
+          "first entries differ, in another order",
+          false,
+          one,
+          [("B", int), ("A", string), ("A", bool)],
+        );
+      },
+    ),
     /* Equality stops at a type that is one object on both sides, or that it
        has found equal before (StaticsBase.embedded_typ makes such types). */
     test_case(
