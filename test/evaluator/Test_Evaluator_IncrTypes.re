@@ -8,9 +8,11 @@ open Haz3lcore;
    where a type reaches the result: type functions applied at several types,
    aliases, annotations that say less than is known (`?`), labels that an
    annotation gives to an expression without them, patterns of several names,
-   recursive definitions and derivation terms that quote others. No binder shadows another, and a recursive call
-   is on a smaller argument, so that every program terminates. The edit may
-   well make the program ill typed. The law holds all the same. */
+   recursive definitions, derivation terms that quote others, modules of which
+   only a type is used, and values that are thrown away. No binder shadows
+   another, and a recursive call is on a smaller argument, so that every
+   program terminates. The edit may well make the program ill typed. The law
+   holds all the same. */
 
 type ty =
   | Int
@@ -401,12 +403,75 @@ let gen_recursive_definition = (scope: scope, st): (scope, string) => {
   };
 };
 
+/* `let _ = e`, mostly with `e` a variable in scope: something that is read, but
+   that no result shows */
+let gen_thrown_away = (scope: scope, st): string => {
+  let t =
+    List.is_empty(scope.vars) ? gen_ty(1, st) : snd(pick(scope.vars, st));
+  "let _ = " ++ gen_exp(scope, t, 0, st);
+};
+
+/* A module. Either it has a type, which an ascription after it uses, and then
+   its value is mostly not read; or it throws a value away, and its other value
+   can be read. In both, a probe captures a variable that the expression as
+   evaluated does not have. */
+let gen_module_definition = (scope: scope, st): (scope, string) => {
+  let t = gen_ty(1, st);
+  let value = gen_for(scope, t, 1, st);
+  let name = "M" ++ Int.to_string(scope.names);
+  let scope = {
+    ...scope,
+    names: scope.names + 1,
+  };
+  let read = {
+    ...scope,
+    vars: [(name ++ ".a", t), ...scope.vars],
+  };
+  if (percent(50, st)) {
+    let t2 = gen_ty(QCheck.Gen.int_range(0, 1, st), st);
+    let alias = name ++ ".T";
+    let scope = percent(20, st) ? read : scope;
+    let scope = {
+      ...scope,
+      aliases: [(alias, t2), ...scope.aliases],
+    };
+    let x = fresh(scope, t2);
+    let ascribed =
+      Printf.sprintf("(%s : %s)", gen_exp(scope, t2, 1, st), alias);
+    (
+      bind(scope, x, t2),
+      Printf.sprintf(
+        "module %s = { let a = %s; type T = %s } in\nlet %s = %s in",
+        name,
+        value,
+        show(t2),
+        x,
+        ascribed,
+      ),
+    );
+  } else {
+    (
+      read,
+      Printf.sprintf(
+        "module %s = { %s; let a = %s } in",
+        name,
+        gen_thrown_away(scope, st),
+        value,
+      ),
+    );
+  };
+};
+
 let has_quotable = (scope: scope): bool =>
   List.exists(scope.vars, ~f=((_, t)) => Poly.equal(t, Quoted));
 
 /* A definition, and the scope after it */
 let gen_definition = (scope: scope, st): (scope, string) =>
-  if (percent(25, st)) {
+  if (percent(20, st)) {
+    gen_module_definition(scope, st);
+  } else if (percent(10, st)) {
+    (scope, gen_thrown_away(scope, st) ++ " in");
+  } else if (percent(25, st)) {
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
     gen_tuple_definition(scope, st);
@@ -708,6 +773,10 @@ let rec edit_type =
           ...e,
           term: TyAlias(p, t, definitions(body)),
         }
+      | ModuleExp(p, def, body) => {
+          ...e,
+          term: ModuleExp(p, def, definitions(body)),
+        }
       /* What follows the definitions is an expression, in any form. */
       | _ => e
       };
@@ -785,29 +854,49 @@ let rec edit_number = (~index: int, ~quoted: bool, exp: Exp.t): Exp.t => {
   };
 };
 
+/* Where a probe of its own is: anywhere, or at a module or an ascription of a
+   module's type, if there is one. There it captures more than the expression
+   reads. */
+type probed =
+  | Anywhere
+  | At_module;
+
 /* Which probes a run has: the numbers of the expressions and patterns that
-   have one of their own, modulo how many there are, and whether all have one */
+   have one of their own, modulo how many there are in that place, and whether
+   all have one */
 type probing = {
   all: bool,
-  own: list(int),
+  own: list((probed, int)),
 };
 
 let gen_probing = (st): probing => {
   all: percent(30, st),
   own:
-    List.init(pick([0, 0, 1, 3], st), ~f=_ =>
-      QCheck.Gen.int_range(0, 999, st)
+    List.init(
+      pick([0, 0, 1, 3], st),
+      ~f=_ => {
+        let place = pick([Anywhere, At_module], st);
+        (place, QCheck.Gen.int_range(0, 999, st));
+      },
     ),
 };
 
 let probes_of =
     (exp: Exp.t, { all, own }: probing): Test_Evaluator_Prelude.probes => {
   let ids = ref([]);
+  let at_modules = ref([]);
   let _ =
     TermBase.Exp.map_term(
       ~f_exp=
         (continue, e) => {
           ids := [Exp.rep_id(e), ...ids^];
+          switch (e.term) {
+          | Module(_)
+          | Asc(_, { term: ProdProjection(_), _ }) =>
+            at_modules := [Exp.rep_id(e), ...at_modules^]
+          /* Any other form is only among all of them. */
+          | _ => ()
+          };
           continue(e);
         },
       ~f_pat=
@@ -817,10 +906,17 @@ let probes_of =
         },
       exp,
     );
-  let ids = Array.of_list(ids^);
+  let nth = (ids, n) => List.nth_exn(ids, n mod List.length(ids));
   {
     all,
-    own: List.map(own, ~f=n => ids[n mod Array.length(ids)]),
+    own:
+      List.map(own, ~f=((place, n)) =>
+        switch (place, at_modules^) {
+        | (At_module, [_, ..._] as at_modules) => nth(at_modules, n)
+        | (At_module, [])
+        | (Anywhere, _) => nth(ids^, n)
+        }
+      ),
   };
 };
 
@@ -856,7 +952,15 @@ let show_edit =
 
 let show_probing = ({ all, own }: probing): string =>
   (all ? "all probes and " : "probes ")
-  ++ String.concat(~sep=", ", List.map(own, ~f=Int.to_string));
+  ++ String.concat(
+       ~sep=", ",
+       List.map(own, ~f=((place, n)) =>
+         switch (place) {
+         | Anywhere => Int.to_string(n)
+         | At_module => "at module " ++ Int.to_string(n)
+         }
+       ),
+     );
 
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
