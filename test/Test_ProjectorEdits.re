@@ -47,6 +47,7 @@ let edit_card = (~idx, z, update) => {
       z,
       parsed.projector_list,
       [],
+      ~info_map=Id.Map.empty,
       ~elaborated=parsed.term,
       ~root=Exp,
     )
@@ -88,6 +89,7 @@ let resyntax_case = (name, kind, source, inner, expected) =>
           z,
           parsed.projector_list,
           refractor_list,
+          ~info_map=Id.Map.empty,
           ~elaborated=parsed.term,
           ~root=Exp,
         )
@@ -133,6 +135,7 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           z,
           parsed.projector_list,
           List.map(~f=fst, refractors),
+          ~info_map=Id.Map.empty,
           ~elaborated=parsed.term,
           ~root=Exp,
         )

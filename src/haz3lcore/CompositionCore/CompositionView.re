@@ -65,6 +65,7 @@ module Local = {
               z',
               [],
               [],
+              ~info_map=CachedStatics.empty.info_map,
               ~elaborated=CachedStatics.empty.elaborated,
               ~root,
             )

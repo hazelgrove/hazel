@@ -3,28 +3,30 @@
  * queries over statics/syntax; ProbePerform applies them. */
 open Language;
 
-/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
- * or its label, a probe is on its value. Any other id is itself. */
-let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
-  let value =
+/* Neither a label nor a labeled entry of a tuple is evaluated. A probe asked
+ * for at a label is on what the label names: a projection, or an entry's
+ * value. At an entry's `=` it is on the value too. Any other id is itself. */
+let rec probed_id = (id: Id.t, info_map: Statics.Map.t): Id.t => {
+  let named =
     switch (Statics.Map.lookup(id, info_map)) {
-    | Some(InfoLabel(_)) =>
-      Statics.Map.parent_term_of(info_map, id)
-      |> Option.bind(~f=Any.value_at_label(id))
+    | Some(InfoLabel(label)) =>
+      Info.named_by(~lookup=Statics.Map.lookup(_, info_map), label)
+      |> Option.map(~f=named => Info.id_of(Info.of_named(named)))
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
       |> Option.bind(~f=Any.value_at_eq(id))
+      |> Option.map(~f=Any.rep_id)
     };
-  switch (value) {
-  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
+  switch (named) {
+  | Some(named) => probed_id(named, info_map)
   | None => id
   };
 };
 
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
-  let id = entry_to_value(id, info_map);
+  let id = probed_id(id, info_map);
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),

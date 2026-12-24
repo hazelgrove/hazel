@@ -248,7 +248,11 @@ module Projectors = {
       | Some({ piece: Projector({ syntax, _ }), _ }) =>
         MakeTerm.for_projection(Piece.unparenthesize(syntax))
       | _ =>
-        let* info = Indicated.ci_of(z, info_map);
+        let* info =
+          switch (Indicated.named_by_label(z, info_map)) {
+          | Some(named) => Some(Language.Info.of_named(named))
+          | None => Indicated.ci_of(z, info_map)
+          };
         Language.Info.any_of(info);
       }
     | [Projector({ syntax, _ })] =>

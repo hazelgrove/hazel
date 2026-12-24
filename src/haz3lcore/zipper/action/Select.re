@@ -403,8 +403,7 @@ let local_smart = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
  * term in tylr is considered to be the combination of the
  * rules and the scrutinee, but we want to consider it to be
  * the whole case expression. */
-let current_term_id = (z: t): option(Id.t) => {
-  let* { piece: p, relation: rel, _ } = Indicated.for_decoration(z);
+let term_id_of = (p: Piece.t, rel: Indicated.relation, z: t): option(Id.t) => {
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
@@ -539,52 +538,63 @@ let shard_range = (l: Piece.t, r: Piece.t, z: t): option(t) => {
   Zipper.do_until(local(Right), pr, z);
 };
 
-/* Select the currently indicated term. Optionally, we can consider
- * definitions to not include their bodies, and we can consider case
- * rules as separate pseudo-terms. */
-let current_term =
-    (
-      term_data: TermData.t,
-      ~defs_exclude_bodies: bool,
-      ~case_rules: bool,
-      z: t,
-    ) => {
-  let* { piece: p, _ } = Indicated.for_decoration(z);
-  switch (p) {
-  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
-      when defs_exclude_bodies =>
-    current_tile(z)
-  | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
-    containing_rule(z)
-  | _ =>
-    let* id = current_term_id(z);
-    switch (TermData.extreme_ids(id, term_data)) {
-    | Some((lid, rid)) when Id.equal(lid, rid) =>
-      /* Term bounded by a single tile (parens, brackets, etc.);
-       * shard_range can't handle same-tile extremes after reassembly */
-      tile(lid, z)
-    | _ =>
-      let* (l, r) = TermData.extremes_shards(id, term_data);
-      shard_range(l, r, z);
-    };
-  };
-};
-
 /* Select a term by its id using term_data extremes, without
- * needing to navigate to the term first. Used as fallback for
- * terms whose id doesn't correspond to any tile (e.g., Ap from
- * juxtaposition, where MakeTerm assigns a fresh id). */
+ * needing to navigate to the term first. */
 let term_by_extremes = (id: Id.t, term_data: TermData.t, z: t): option(t) =>
   switch (TermData.extreme_ids(id, term_data)) {
-  | Some((lid, rid)) when Id.equal(lid, rid) => tile(lid, z)
+  | Some((lid, rid)) when Id.equal(lid, rid) =>
+    /* Term bounded by a single tile (parens, brackets, etc.);
+     * shard_range can't handle same-tile extremes after reassembly */
+    tile(lid, z)
   | _ =>
     let* (l, r) = TermData.extremes_shards(id, term_data);
     shard_range(l, r, z);
   };
 
+/* Select the term of a piece at the caret. Optionally, we can consider
+ * definitions to not include their bodies, and we can consider case
+ * rules as separate pseudo-terms. */
+let term_of_piece =
+    (
+      term_data: TermData.t,
+      ~defs_exclude_bodies: bool,
+      ~case_rules: bool,
+      p: Piece.t,
+      relation: Indicated.relation,
+      z: t,
+    )
+    : option(t) =>
+  switch (p) {
+  | Tile({ form: Form.Compound(Let | TypeAlias | ModuleExp), _ })
+      when defs_exclude_bodies =>
+    tile(Piece.id(p), z)
+  | Tile({ form: Form.Compound(Rule), _ }) when case_rules =>
+    containing_rule(z)
+  | _ =>
+    let* id = term_id_of(p, relation, z);
+    term_by_extremes(id, term_data, z);
+  };
+
+/* Select the currently indicated term */
+let current_term =
+    (term_data, ~defs_exclude_bodies, ~case_rules, z: t): option(t) => {
+  let* { piece, relation, _ } = Indicated.for_decoration(z);
+  term_of_piece(
+    term_data,
+    ~defs_exclude_bodies,
+    ~case_rules,
+    piece,
+    relation,
+    z,
+  );
+};
+
 /* Select a term by id. Navigates to the term and uses current_term
  * (which applies special cases for defs, case rules, comma→parens).
- * Falls back to term_by_extremes for virtual term ids. */
+ * No position may indicate its tile, as `+` in n+m; then the tile is the one
+ * to the right of its left side. An id of no tile (e.g., Ap from
+ * juxtaposition, where MakeTerm assigns a fresh id) falls back to
+ * term_by_extremes. */
 let term =
     (
       ~defs_exclude_bodies: bool,
@@ -596,7 +606,24 @@ let term =
     : option(t) =>
   switch (Move.jump_to_id_indicated(z, id)) {
   | Some(z) => current_term(term_data, ~defs_exclude_bodies, ~case_rules, z)
-  | None => term_by_extremes(id, term_data, z)
+  | None =>
+    let at_tile = {
+      let* z = Move.jump_to_side_of_id(Left, z, id);
+      let+ p = Siblings.neighbor(Right, z.relatives.siblings);
+      (p, z);
+    };
+    switch (at_tile) {
+    | Some((p, z)) =>
+      term_of_piece(
+        term_data,
+        ~defs_exclude_bodies,
+        ~case_rules,
+        p,
+        Sibling,
+        z,
+      )
+    | None => term_by_extremes(id, term_data, z)
+    };
   };
 
 /* Select the containing run of secondary if any */
@@ -629,23 +656,31 @@ let containing_secondary_run = (z: t): option(t) => {
   |> grow_right_until_not_comment_or_space;
 };
 
-/* Select the indicated token. For the purposes of this function,
- * contiguous spans of secondary are considered a single token,
- * although technically this is not the case */
-let indicated_token = (z: t) =>
-  switch (Indicated.for_index(z)) {
-  | Some({ piece: Secondary(_), _ }) =>
+/* Select the token that was clicked: between two that touch, the one under the
+ * mouse, which is on this side of the caret, and else the indicated one. For
+ * the purposes of this function, contiguous spans of secondary are considered
+ * a single token, although technically this is not the case */
+let clicked_token = (~side: Direction.t, z: t): option(t) => {
+  let side =
+    switch (Siblings.neighbors(z.relatives.siblings)) {
+    | (Some(l), Some(r)) when !Piece.is_secondary(l) && !Piece.is_secondary(r) =>
+      Some(side)
+    | _ => Indicated.direction(z)
+    };
+  switch (Indicated.for_index(z), side) {
+  | (Some({ piece: Secondary(_), _ }), _) =>
     /* If there is secondary on both sides, select the
      * largest contiguous run of non-linebreak secondary */
     containing_secondary_run(z)
-  | Some({ side: Left, _ }) when z.caret == Outer =>
+  | (Some(_), Some(Left)) when z.caret == Outer =>
     /* If we're on the far right side of a non-secondary piece, we
      * still prefer to select it over secondary to the right */
     let* z = Move.local(ByToken, Left, z);
     local(Right, z);
-  | Some(_) => local(Right, z)
-  | _ => None
+  | (Some(_), _) => local(Right, z)
+  | (None, _) => None
   };
+};
 
 /* See `parent_of_indicated` */
 let def_body_indicated =
@@ -860,19 +895,19 @@ let select_enclosing_term =
   };
 };
 
-let smart = (term_data, info_map, n, z: t): option(t) => {
-  switch (n) {
-  | 2 => indicated_token(z)
+let smart = (term_data, info_map, ~side, clicks, z: t): option(t) => {
+  switch (clicks) {
+  | 2 => clicked_token(~side, z)
   | 3 =>
-    /* Use the selected piece from Smart(2) to determine what
+    /* Use the selected piece from two clicks to determine what
      * term to select. This avoids the fragile unselect-then-
      * re-indicate pattern, which fails when reassembly after
      * unselect changes the cursor's structural position (e.g.
      * creating ancestors from multi-shard tile shards). */
     switch (z.selection.content) {
     | [p] when Piece.is_term(p) =>
-      /* Single-token term: Smart(2) already selected the whole
-       * term, so Smart(3) escalates to the parent term. Unselect
+      /* Single-token term: two clicks already selected the whole
+       * term, so three escalates to the parent term. Unselect
        * to anchor side (safe for single-token terms). */
       let z0 =
         Zipper.directional_unselect(Direction.toggle(z.selection.focus), z);

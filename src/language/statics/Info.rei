@@ -155,6 +155,7 @@ type named =
   | Projection(t)
   | EntryValue(t);
 let named_by: (~lookup: Util.Id.t => option(t), label) => option(named);
+let of_named: named => t;
 let projector_kind_of: t => option(ProjectorKind.t);
 let get_binding_site: t => option(Util.Id.t);
 let typ_is_constructor_expected: typ => bool;

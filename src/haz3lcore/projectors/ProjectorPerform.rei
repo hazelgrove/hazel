@@ -33,6 +33,7 @@ let go:
     Zipper.t,
     list(Util.Id.t),
     list(Util.Id.t),
+    ~info_map: Language.Statics.Map.t,
     ~elaborated: Language.Exp.t,
     ~root: Language.Sort.t
   ) =>

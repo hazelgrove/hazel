@@ -527,6 +527,7 @@ let rec go =
       z,
       syntax.projector_list,
       ProjectorPerform.refractor_list(z),
+      ~info_map=statics.info_map,
       ~elaborated=statics.elaborated,
       ~root,
     )
@@ -646,8 +647,8 @@ let rec go =
       z,
     )
     |> return(Cant_select)
-  | Select(Smart(n)) =>
-    Select.smart(syntax.term_data, statics.info_map, n, z)
+  | Select(Smart(clicks, side)) =>
+    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (

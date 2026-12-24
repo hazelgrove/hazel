@@ -478,7 +478,7 @@ let view =
               ~inject=explain_this_inject,
               ~explainThisModel,
               {
-                cursor: cursor.info,
+                cursor: Cursor.explained(cursor),
                 indicated: Cursor.indicated_id(cursor),
                 deduction: derivation_info,
               },

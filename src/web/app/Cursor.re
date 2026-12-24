@@ -59,6 +59,14 @@ let empty = {
 let indicated_id = (cursor: cursor(_)): option(Id.t) =>
   Option.map(~f=Piece.id, cursor.indicated_piece);
 
+/* What Explain This explains: at a projection's label, the projection */
+let explained = (cursor: cursor(_)): option(Info.t) =>
+  switch (cursor.named_by_label) {
+  | Some(Projection(info)) => Some(info)
+  | Some(EntryValue(_))
+  | None => cursor.info
+  };
+
 let with_actions = (actions: list(ContextualAction.t), cursor) => {
   ...cursor,
   contextual_actions: cursor.contextual_actions @ actions,

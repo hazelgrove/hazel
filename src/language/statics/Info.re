@@ -507,40 +507,31 @@ type named =
 let named_by =
     (~lookup: Id.t => option(t), { user_term, ancestors, _ }: label)
     : option(named) => {
-  let value_at = entries =>
-    TupleEntry.value_at_label(Label.rep_id(user_term), entries);
-  let entry_value = (id: Id.t) =>
-    lookup(id) |> Option.map(~f=info => EntryValue(info));
   let* parent = Option.bind(List.hd(ancestors), ~f=lookup);
-  switch (parent) {
-  | InfoExp({ user_term: { term: Dot(_), _ }, _ })
-  | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
-    Some(Projection(parent))
-  | InfoExp({
-      user_term: { term: Tuple(entries) | DeferredAp(_, entries), _ },
-      _,
-    }) =>
-    let* value = value_at(entries);
-    entry_value(Exp.rep_id(value));
-  | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
-    let* value = value_at(entries);
-    entry_value(Pat.rep_id(value));
-  | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
-    let* value = value_at(entries);
-    entry_value(Typ.rep_id(value));
-  /* No other term has labels */
-  | InfoExp(_)
-  | InfoPat(_)
-  | InfoTyp(_)
-  | InfoDrv(_)
-  | InfoTPat(_)
-  | InfoMod(_)
-  | InfoSig(_)
-  | InfoMPat(_)
-  | InfoLabel(_)
-  | Secondary(_) => None
+  let* term = any_of(parent);
+  switch (term) {
+  | Exp({ term: Dot(_), _ })
+  | Typ({ term: ProdProjection(_), _ }) => Some(Projection(parent))
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Any () =>
+    let* value = Any.value_at_label(Label.rep_id(user_term), term);
+    lookup(Any.rep_id(value)) |> Option.map(~f=info => EntryValue(info));
   };
 };
+
+let of_named =
+  fun
+  | Projection(info)
+  | EntryValue(info) => info;
 
 /* Extract the projector kind from an info, if it represents a projector term */
 let projector_kind_of = (info: t): option(ProjectorKind.t) =>

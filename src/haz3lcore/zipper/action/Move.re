@@ -318,6 +318,19 @@ let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   };
 };
 
+/* Moves to the tile with the given id: where it is indicated, which may be
+ * inside its token. If it is a token of one character with a term right beside
+ * it on both sides, like `+` in n+m, no position indicates it. Then to its
+ * right side: after the `.` of p.a, that is at the label, which shows the
+ * projection's error. */
+let jump_to_tile = (z: t, id: Id.t): option(t) =>
+  switch (jump_to_id_indicated(z, id)) {
+  | Some(z) => Some(z)
+  | None =>
+    let* z_l = jump_to_side_of_id(Left, z, id);
+    by_char(Right, z_l);
+  };
+
 let to_next_grout: (Direction.t, t) => option(t) =
   move_until_wrap(neighbors =>
     switch (neighbors) {
@@ -429,49 +442,25 @@ let to_next_problem =
     )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
-  /* Sort problem IDs by measured position */
-  let sorted =
+  /* Where the caret goes for a problem may be anywhere on its tile. The
+     problems are visited in the order of these places, so that each is
+     visited from either direction. */
+  let places =
     problem_ids
-    |> Sequence.filter_map(~f=id =>
-         switch (Measured.find_by_id(id, measured)) {
-         | Some({ origin, _ }) => Some((id, origin))
-         | None => None
-         }
-       )
+    |> Sequence.filter_map(~f=id => {
+         let+ z = jump_to_tile(z, id);
+         (Zipper.Caret.point(measured, z), z);
+       })
     |> Sequence.to_list
-    |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
-  switch (sorted) {
-  | [] => None
-  | _ =>
-    let target =
-      switch (d) {
-      | Right =>
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) > 0,
-            sorted,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(sorted))) /* wrap to first */
-        }
-      | Left =>
-        let rev = List.rev(sorted);
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) < 0,
-            rev,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(rev))) /* wrap to last */
-        };
-      };
-    switch (target) {
-    | Some(id) => jump_to_id_indicated(z, id)
-    | None => None
+    |> List.sort(~compare=((p1, _), (p2, _)) => Point.compare(p1, p2));
+  let (places, is_beyond) =
+    switch (d) {
+    | Right => (places, (p => Point.compare(p, cursor_pos) > 0))
+    | Left => (List.rev(places), (p => Point.compare(p, cursor_pos) < 0))
     };
-  };
+  let next = List.find(places, ~f=((p, _)) => is_beyond(p));
+  /* wrap around */
+  Option.first_some(next, List.hd(places)) |> Option.map(~f=snd);
 };
 
 let move_dispatch =
@@ -494,11 +483,11 @@ let move_dispatch =
   | Point(goal, _) => to_point(~measured, ~goal, z)
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
-  | Goal(TileId(id)) => jump_to_id_indicated(z, id)
+  | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
     let* binding_id = Language.Info.get_binding_site(ci);
-    jump_to_id_indicated(z, binding_id);
+    jump_to_tile(z, binding_id);
   };
 
 let pre_unselect = (a: Action.move, z: t): t => {

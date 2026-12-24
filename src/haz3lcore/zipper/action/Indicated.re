@@ -13,14 +13,9 @@ type piece = {
   relation,
 };
 
-/* Of two pieces that touch at the caret, the side of the one whose term is a
-   part of the other's. Nibs that touch fit, so one of the two is convex: the
-   end of a term. The other is concave: its form takes that term as a part of
-   itself, as `+` does with its operands and the parentheses of an application
-   with the function. So the convex one is the inner one, and the nibs tell
-   without a look at the terms. The two do not fit only beside a hole between
-   terms, where neither holds the other: then the left one, but for a right one
-   that starts a term. */
+/* The side of the inner one of two pieces that touch at the caret: the one
+   whose term is a part of the other's. Their nibs tell: the convex one ends or
+   starts a term, and the concave one takes that term as a part of its own. */
 let inner = (l: Piece.t, r: Piece.t): Direction.t =>
   switch (Piece.shapes(l), Piece.shapes(r)) {
   | (_, Some((Convex, _))) => Right
