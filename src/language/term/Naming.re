@@ -571,35 +571,27 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   ty => shown(called_here(ty));
 };
 
-/* The hooks of a walk through an expression, for the types in it, and for the
-   variables a type function binds around them. */
-let rec in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
-  let called_here = called_here(ctx);
-  TermBase.Exp.map_term(
-    ~f_typ=(_, ty) => called_here(ty),
-    ~f_exp=f_exp(ctx),
+/* An expression's types, each in the scope of the types and values the
+   expression itself binds around it (such as a `typfun` or the items of a
+   module value). */
+let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+  Typ.map_types_in_exp(
+    {
+      f_typ: called_here,
+      f_binder: Typ.bind_shown,
+      f_decl: (ctx, tp, def) => {
+        let (head, params) = Typ.head_and_params(tp);
+        let (inside, ctx) = Typ.bind_shown_alias(ctx, head, ~params, def);
+        (ctx, tp, called_here(inside, def));
+      },
+    },
+    ctx,
     exp,
   );
-}
-and f_exp = (ctx, continue, exp: TermBase.Exp.t) =>
-  switch (exp.term) {
-  | TypFun(tp, body, name) =>
-    let ctx = List.fold(TPat.binders_of(tp), ~init=ctx, ~f=Typ.bind_shown);
-    {
-      ...exp,
-      term: TypFun(tp, in_exp(ctx, body), name),
-    };
-  /* Nothing else that is left once a program is elaborated binds a type
-     variable; the types of a program not yet elaborated are as written. */
-  | _ => continue(exp)
-  };
-let exp = in_exp;
 
-let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t => {
-  let called_here = called_here(ctx);
+let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>
   TermBase.Any.map_term(
-    ~f_typ=(_, ty) => called_here(ty),
-    ~f_exp=f_exp(ctx),
+    ~f_typ=(_, ty) => called_here(ctx, ty),
+    ~f_exp=(_, e) => exp(ctx, e),
     any,
   );
-};

@@ -576,6 +576,16 @@ let result_tests = [
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
     "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
   ),
+  results(
+    "A builtin type inside a module value that shadows its name",
+    "type T = Option(Int) in { type Option(a) = Bool; let f = fun (x : T) -> x }",
+    "{ type Option = abs a -> Bool; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+  ),
+  results(
+    "A builtin type inside a module value that shadows its name with a plain type",
+    "type T = Option(Int) in { type Option = Int; let f = fun (x : T) -> x }",
+    "{ type Option = Int; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+  ),
 ];
 
 /* ==================== Laws ==================== */
