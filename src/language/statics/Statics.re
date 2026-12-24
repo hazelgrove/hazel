@@ -3526,7 +3526,8 @@ and uexp_to_info_map =
                 ~ctx,
                 ~siblings,
                 ~member=
-                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
+                  (~label, entry, ty) =>
+                    Sig.val_item(~id=entry.id, label, ty),
                 ~go_rest,
                 item,
                 binder,
@@ -3541,7 +3542,8 @@ and uexp_to_info_map =
                 ~ctx,
                 ~siblings,
                 ~member=
-                  (~label, _, ty) => Sig.item_of_member(Val(label, ty)),
+                  (~label, entry, ty) =>
+                    Sig.val_item(~id=entry.id, label, ty),
                 ~go_rest,
                 item,
                 p,

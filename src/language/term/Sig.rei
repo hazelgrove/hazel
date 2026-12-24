@@ -43,6 +43,8 @@ let item_of_member: member => t;
 /* `type name = ty`, the member that the binder with [id] declares, for
    finding it from a path that names it. */
 let type_item: (~id: Id.t, string, TermBase.Typ.t) => t;
+/* `let x : ty` — a value member, that the binder with [id] declares if given. */
+let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* `module m : ty` — a sub-module member, that the binder with [id] declares
    if given. */
 let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
