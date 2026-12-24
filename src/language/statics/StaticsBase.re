@@ -99,8 +99,11 @@ module Map = {
     let* id =
       switch (Typ.path_sig(ctx, carrier)) {
       | Some(items) =>
+        let resolved = Typ.resolved_items(Closed(items));
+        let is_module_item = (item: Sig.t) =>
+          Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
         let declared = (~as_module) =>
-          List.find_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
+          List.find_map(resolved, ~f=(item: Sig.t) =>
             switch (item.term) {
             | SigType(tp, _)
                 when
@@ -112,8 +115,16 @@ module Map = {
             | SigModule(p)
                 when
                   as_module
-                  && Option.exists(MPat.name(p), ~f=String.equal(name)) =>
+                  && Option.exists(MPat.name(p), ~f=String.equal(name))
+                  && is_module_item(item) =>
               MPat.name_id(p)
+            | SigLet(p) when as_module && is_module_item(item) =>
+              switch (Pat.bindings(SugaredLet.binder(p))) {
+              | [{ name: x, id, _ }] when String.equal(x, name) => Some(id)
+              | []
+              | [_]
+              | [_, _, ..._] => None
+              }
             | SigType(_)
             | SigModule(_)
             | SigLet(_)
