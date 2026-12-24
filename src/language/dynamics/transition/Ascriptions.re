@@ -203,16 +203,17 @@ let rec is_finished = (d: DHExp.t): bool =>
 let has_type: Util.IdentityTable.t(Obj.t, list(TypHash.t)) =
   Util.IdentityTable.create();
 let forget_known_types = (): unit => Util.IdentityTable.clear(has_type);
-/* Only values with parts are remembered: an atom or a bare constructor
-   is checked in one match, cheaper than a lookup, and remembering every
-   number in a picture's points cost more than it saved in Firefox (the
-   livelits branch's woods picture). */
+/* Only values with parts are remembered: an atom, a label or a bare
+   constructor is checked in one match, cheaper than a lookup, and
+   remembering every number in a picture's points cost more than it saved
+   in Firefox (the livelits branch's woods picture). */
 let type_key = (d: DHExp.t): option(Obj.t) => {
   let term = DHExp.term_of(d);
   switch (term) {
   | ListLit([_, ..._] as ds) => Some(Obj.repr(ds))
   | ListLit([])
   | Atom(_)
+  | LabelLit(_)
   | Constructor(_) => None
   /* Immediates: a WeakMap cannot key them. */
   | EmptyHole
@@ -225,7 +226,6 @@ let type_key = (d: DHExp.t): option(Obj.t) => {
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
-  | LabelLit(_)
   | Dot(_)
   | LivelitName(_)
   | Var(_)

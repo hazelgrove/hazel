@@ -215,11 +215,14 @@ let label_value_tests = [
     `Quick,
     () => {
       let v = LabelLit("a") |> DHExp.fresh;
+      let t = Label("a") |> Typ.temp;
+      Ascriptions.forget_known_types();
+      check(bool, "the same object", true, phys_equal(push(v, t), v));
       check(
         bool,
-        "the same object",
-        true,
-        phys_equal(push(v, Label("a") |> Typ.temp), v),
+        "and never remembered",
+        false,
+        Ascriptions.known_to_have(v, t),
       );
     },
   ),
