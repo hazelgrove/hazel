@@ -56,6 +56,31 @@ let opt = (f, acc, o) =>
 
 let list = (f, acc, l) => List.fold(l, ~init=acc, ~f);
 
+let rec tpat_has_multihole = (tp: TermBase.tpat_t): bool =>
+  switch (tp.term) {
+  | MultiHole(_) => true
+  | Parens(tp) => tpat_has_multihole(tp)
+  | Param(head, params) =>
+    tpat_has_multihole(head) || List.exists(params, ~f=tpat_has_multihole)
+  | Tuple(tps) => List.exists(tps, ~f=tpat_has_multihole)
+  | Invalid(_)
+  | EmptyHole
+  | Var(_) => false
+  };
+
+let may_hold_float: TermBase.Typ.t => bool =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | ProofOf(_)
+    | Sig(_)
+    | Unknown(Hole(MultiHole(_))) => true
+    | Rec(tp, _)
+    | Poly(tp, _)
+    | TypAbs(tp, _) => tpat_has_multihole(tp)
+    | _ => false
+    }
+  );
+
 let rec exp = (acc, e: TermBase.exp_t) =>
   switch (e.term) {
   | Atom(a) => atom(acc, a)
@@ -153,29 +178,33 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Asc(p, t) => typ(pat(acc, p), t)
   }
 and typ = (acc, t: TermBase.typ_t) =>
-  switch (t.term) {
-  | Unknown(prov) => type_provenance(acc, prov)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | ExplicitNonlabel
-  | Label(_) => acc
-  | List(t)
-  | Parens(t)
-  | Projector(_, t) => typ(acc, t)
-  | Arrow(t1, t2)
-  | TypParamAp(t1, t2)
-  | TupLabel(t1, t2)
-  | ProdProjection(t1, t2)
-  | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
-  | Sum(m) => list(variant, acc, m)
-  | Prod(l)
-  | TypTuple(l) => list(typ, acc, l)
-  | TypAbs(tp, t)
-  | Rec(tp, t)
-  | Poly(tp, t) => typ(tpat(acc, tp), t)
-  | ProofOf(e) => exp(acc, e)
-  | Sig(l) => list(sig_, acc, l)
+  if (!may_hold_float(t)) {
+    acc;
+  } else {
+    switch (t.term) {
+    | Unknown(prov) => type_provenance(acc, prov)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | ExplicitNonlabel
+    | Label(_) => acc
+    | List(t)
+    | Parens(t)
+    | Projector(_, t) => typ(acc, t)
+    | Arrow(t1, t2)
+    | TypParamAp(t1, t2)
+    | TupLabel(t1, t2)
+    | ProdProjection(t1, t2)
+    | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
+    | Sum(m) => list(variant, acc, m)
+    | Prod(l)
+    | TypTuple(l) => list(typ, acc, l)
+    | TypAbs(tp, t)
+    | Rec(tp, t)
+    | Poly(tp, t) => typ(tpat(acc, tp), t)
+    | ProofOf(e) => exp(acc, e)
+    | Sig(l) => list(sig_, acc, l)
+    };
   }
 and variant = (acc, v: ConstructorMap.variant(TermBase.typ_t)) =>
   switch (v) {

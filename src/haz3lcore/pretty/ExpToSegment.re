@@ -927,9 +927,29 @@ and parenthesize_typ =
       ~already_paren=false,
       typ: Typ.t,
     )
+    : Typ.t =>
+  parenthesize_typ_inner(
+    ~parenthesization,
+    ~show_filters,
+    ~show_ascriptions,
+    ~already_paren,
+    Typ.truncate_shared(typ),
+  )
+and parenthesize_typ_inner =
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~show_filters: bool,
+      ~show_ascriptions: bool,
+      ~already_paren=false,
+      typ: Typ.t,
+    )
     : Typ.t => {
   let parenthesize_typ =
-    parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
+    parenthesize_typ_inner(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+    );
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_at = paren_at(~parenthesization);
@@ -2946,8 +2966,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
   };
 }
-and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
-  let go = typ_to_pretty(~settings: Settings.t);
+and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty =>
+  typ_to_pretty_inner(~settings, Typ.truncate_shared(typ))
+and typ_to_pretty_inner = (~settings: Settings.t, typ: Typ.t): pretty => {
+  let go = typ_to_pretty_inner(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);

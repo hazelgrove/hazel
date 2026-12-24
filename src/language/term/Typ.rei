@@ -493,6 +493,10 @@ let pretty_print_tvar: TPat.t => string;
 let pretty_print: t => string;
 /* The same for a name given to something: `…` for a type that is long. */
 let pretty_print_short: t => string;
+/* If [ty] is a shared DAG whose expanded tree exceeds [max_nodes] nodes,
+   collapse the deepest compound subtrees to `…` so printing stays bounded.
+   Non-shared types (such as user-written syntax) are returned unchanged. */
+let truncate_shared: (~max_nodes: int=?, t) => t;
 
 /* The elements of a tuple of two or more. Written bare as an argument, in
    `T(a, b)` or `e@<a, b>`, they are that many arguments, so a single tuple
