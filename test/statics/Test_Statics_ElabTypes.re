@@ -109,6 +109,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
       switch (head(ty)) {
       | Prod(tys) when List.length(tys) == List.length(ps) =>
         List.map(tys, ~f=TupleEntry.value)
+      /* Only a tuple of as many entries says what each of these is. */
       | _ => List.map(ps, ~f=_ => unknown)
       };
     Prod(
@@ -125,8 +126,11 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
     | (Sum(entries), Some(c)) =>
       switch (ConstructorMap.get_entry(c, entries)) {
       | Some(Some(payload)) when at_least(cast_by(p, payload), payload) => ty
-      | _ => unknown
+      | Some(Some(_))
+      | Some(None)
+      | None => unknown
       }
+    /* Only a sum says what a constructor holds. */
     | _ => unknown
     }
   /* No other pattern casts what it takes. */
