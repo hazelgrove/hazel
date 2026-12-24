@@ -1162,11 +1162,10 @@ module View = {
               alt: Up,
               _,
             } =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
+            Effect.Many(
+              (takes(Perform(Copy)) ? [copy_selection()] : [])
+              @ [Effect.Prevent_default, Effect.Stop_propagation],
+            )
           | {
               key: D("x" | "X"),
               sys: Mac,
@@ -1185,12 +1184,17 @@ module View = {
               alt: Up,
               _,
             } =>
-            Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
-            ])
+            Effect.Many(
+              (
+                takes(Perform(Cut))
+                  ? [
+                    copy_selection(),
+                    inject(Perform(Destruct(Local(Right, ByChar)))),
+                  ]
+                  : []
+              )
+              @ [Effect.Prevent_default, Effect.Stop_propagation],
+            )
           | {
               key: D("v" | "V"),
               sys: Mac,
@@ -1209,11 +1213,10 @@ module View = {
               alt: Up,
               _,
             } =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
+            Effect.Many(
+              (takes(PasteFromClipboard) ? [paste_from_clipboard()] : [])
+              @ [Effect.Prevent_default, Effect.Stop_propagation],
+            )
           | _ =>
             /* 3. Normal editor key handling:
              *    context menu → projector handoff → Keyboard */

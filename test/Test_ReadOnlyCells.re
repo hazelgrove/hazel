@@ -756,6 +756,95 @@ module Probes = {
     check(strings, "the sample's value", ["3"], copied^);
   };
 
+  /* In a read-only cell, Cut and Paste shortcuts must not touch the system
+     clipboard (writing on Cut or prompting for read permission on Paste),
+     while Copy still copies the selection. */
+  let clipboard_shortcuts = () => {
+    let writes = ref([]);
+    let reads = ref(0);
+    let navigator = Js_of_ocaml.Js.Unsafe.(get(global, "navigator"));
+    let before = Js_of_ocaml.Js.Unsafe.get(navigator, "clipboard");
+    let set = x => Js_of_ocaml.Js.Unsafe.set(navigator, "clipboard", x);
+    let then_obj =
+      Js_of_ocaml.Js.Unsafe.obj([|
+        ("then", js(Js_of_ocaml.Js.wrap_callback(_ => ()))),
+      |]);
+    set(
+      Js_of_ocaml.Js.Unsafe.obj([|
+        (
+          "writeText",
+          js(
+            Js_of_ocaml.Js.wrap_callback(text =>
+              writes := [Js_of_ocaml.Js.to_string(text), ...writes^]
+            ),
+          ),
+        ),
+        (
+          "readText",
+          js(
+            Js_of_ocaml.Js.wrap_callback(() => {
+              incr(reads);
+              then_obj;
+            }),
+          ),
+        ),
+      |]),
+    );
+    let selected_cell =
+      CellEditor.Update.update(
+        ~settings,
+        ~mode=ReadOnly,
+        MainEditor(Perform(Select(All))),
+        cell(),
+      ).
+        model;
+    let press_shortcut = (~mode, k) => {
+      let is_mac = Util.Os.is_mac^;
+      let ignore_fn = js(Js_of_ocaml.Js.wrap_callback(() => ()));
+      let flag = b => js(Js_of_ocaml.Js.bool(b));
+      let extra_fields = [
+        ("key", js(Js_of_ocaml.Js.string(k))),
+        ("code", js(Js_of_ocaml.Js.string(""))),
+        ("shiftKey", flag(false)),
+        ("metaKey", flag(is_mac)),
+        ("ctrlKey", flag(!is_mac)),
+        ("altKey", flag(false)),
+        ("preventDefault", ignore_fn),
+        ("stopPropagation", ignore_fn),
+      ];
+      view(~mode, ~did=ignore, selected_cell)
+      |> H.select_first_exn(~selector=".code-editor")
+      |> H.trigger(~event_name="onkeydown", ~extra_fields);
+    };
+    Fun.protect(
+      ~finally=() => set(before),
+      () => {
+        press_shortcut(~mode=ReadOnly, "x");
+        press_shortcut(~mode=ReadOnly, "v");
+        check(strings, "read-only Cut writes nothing", [], writes^);
+        check(int, "read-only Paste reads nothing", 0, reads^);
+        press_shortcut(~mode=ReadOnly, "c");
+        check(
+          bool,
+          "read-only Copy still writes selection",
+          true,
+          !List.is_empty(writes^),
+        );
+        writes := [];
+        reads := 0;
+        press_shortcut(~mode=Editable, "x");
+        press_shortcut(~mode=Editable, "v");
+        check(
+          bool,
+          "editable Cut writes clipboard",
+          true,
+          !List.is_empty(writes^),
+        );
+        check(int, "editable Paste reads clipboard", 1, reads^);
+      },
+    );
+  };
+
   /* An arrow key would enter this one, which a read-only cell doesn't take:
      the caret moves past it instead of staying where it is. */
   let passes_projector = () => {
@@ -791,6 +880,11 @@ module Probes = {
       draws_no_controls,
     ),
     test_case("a read-only cell's sample can be copied", `Quick, copies),
+    test_case(
+      "a read-only cell's Cut and Paste shortcuts do not touch the clipboard",
+      `Quick,
+      clipboard_shortcuts,
+    ),
   ];
 };
 
