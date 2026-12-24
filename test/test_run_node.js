@@ -292,7 +292,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
       ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
         'QCHECK_LONG_FACTOR'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
-      'ALCOTEST_TAGS', 'ALCOTEST_BAIL'];
+      'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
     for (const name of names) {
       assert.ok(rule.includes(`(env_var ${name})`),
         `${rule}does not declare ${name}`);

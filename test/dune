@@ -64,7 +64,10 @@
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
   (env_var UPDATE_COLOR_GOLDEN)
-  (env_var UPDATE_CSS_DEFAULTS))
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
    HAZEL_JUNIT_PATH
@@ -98,7 +101,10 @@
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
   (env_var UPDATE_COLOR_GOLDEN)
-  (env_var UPDATE_CSS_DEFAULTS))
+  (env_var UPDATE_CSS_DEFAULTS)
+  ; Decides nothing in the tests: a value not used before makes them run. Dune's
+  ; --force does not, as it reruns only actions that have no targets.
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
    HAZEL_JUNIT_PATH
@@ -121,7 +127,8 @@
   (env_var NODE_OPTIONS)
   (env_var ALCOTEST_QUICK_TESTS)
   (env_var ALCOTEST_TAGS)
-  (env_var ALCOTEST_BAIL))
+  (env_var ALCOTEST_BAIL)
+  (env_var HAZEL_TEST_RERUN))
  (action
   (setenv
    IDB_STUB

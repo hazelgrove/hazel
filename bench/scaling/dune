@@ -26,7 +26,8 @@
  (alias scaling)
  (deps
   count_work.js
-  (env_var NODE_OPTIONS))
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
  (action
   (run node %{dep:run.js} %{dep:scaling.bc.js})))
 
