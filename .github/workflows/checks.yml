@@ -42,6 +42,32 @@ on:
       CODECOV_TOKEN:
         required: false
 
+env:
+  # Only commit statuses created by these GitHub accounts count for
+  # `hazel-ci / static` and `hazel-ci / quick`: anybody with write access to
+  # this repository can post a commit status for any context.
+  OUR_CI_CREATORS: cyrus-
+
+# Static checks and Fast checks wait for our CI inside the jobs themselves,
+# rather than in a separate `ubuntu-latest` job:
+# - On GitHub a skipped required check counts as passed, so skipping Static or
+#   Fast on an upstream waiter's outcome risks turning a failure, crash or
+#   timeout of ours into green (and hides passes from plan-checks.js, which
+#   ignores `skipped`).
+# - Running both required jobs after a waiter anyway still boots both runners
+#   even on `take-pass`, couples Static and Fast (head-of-line blocking unless
+#   there are two waiters, which already hold two runners), and breaks
+#   single-job re-runs (which reuse the waiter's old outputs); ubuntu-24.04-arm
+#   and ubuntu-latest are both standard GitHub-hosted runners.
+# - Waiting at the top of each job keeps every path fail-closed: heavy steps
+#   run whenever `steps.ours.outputs.decision != 'take-pass'` (with implicit
+#   `success()`), so `take-fail` or any waiter error fails the job, an empty or
+#   unexpected output runs on GitHub, and no path reaches green without a pass
+#   from our CI or from GitHub.
+#
+# Nightly clean coverage of `dev` on GitHub without any cache of ours is
+# already handled by extended-tests.yml (every night on ubuntu-latest,
+# `make ci-extended`, empty dune cache, `HAZEL_TEST_RERUN`).
 jobs:
   Static:
     name: Static checks
@@ -51,31 +77,47 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      statuses: read
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
+      - name: Ask our CI
+        id: ours
+        timeout-minutes: 15
+        uses: actions/github-script@v7
+        env:
+          KIND: static
+        with:
+          script: |
+            await require('./.github/scripts/ask-ours.js').run({ github, context, core });
+
       # Offline and instant, so it runs before the toolchain setup. The second
       # script tests the first against fixture trees it should reject.
       - name: Check interface files
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: |
           bash scripts/check-interfaces.sh
           bash scripts/test-check-interfaces.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
 
       # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
       # passes. Here because the toolchain setup provides node.
       - name: Test the CI check planner
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: node --test .github/scripts/plan-checks.test.js
 
       # Offline and about a second; stubs bisect-ppx-report and needs node.
       - name: Test the coverage report script
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: bash .github/scripts/test-write-coverage-report.sh
 
       # No --auto-promote: a misformatted commit should fail, not be rewritten
       # into a checkout that is then thrown away.
       - name: Check formatting
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: dune build @src/fmt @test/fmt --profile dev
 
       # Strict warnings over src and test/. dune's release profile promotes them
@@ -83,6 +125,7 @@ jobs:
       # no js_of_ocaml build (issue #2456). Also checks that every dune stanza
       # uses ppx_fuse_fun.
       - name: Check warnings
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: |
           export DUNE_CACHE=enabled
           make ci-check
@@ -95,22 +138,35 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      statuses: read
     steps:
       - name: Checkout the hazel repo
         uses: actions/checkout@v4
 
+      - name: Ask our CI
+        id: ours
+        timeout-minutes: 15
+        uses: actions/github-script@v7
+        env:
+          KIND: quick
+        with:
+          script: |
+            await require('./.github/scripts/ask-ours.js').run({ github, context, core });
+
       # Offline and about a second, so it runs before the toolchain setup.
       - name: Test opam repository pinning
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         run: bash scripts/test-opam-repositories.sh
 
       - uses: ./.github/actions/setup-hazel-toolchain
         id: toolchain
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
 
       # Processor time varies by half between GitHub's machines, instructions
       # hardly at all (docs/performance.md, "Test times"). Where perf cannot be
       # had, only times are kept.
       - name: Set up perf
-        if: ${{ runner.environment == 'github-hosted' }}
+        if: ${{ steps.ours.outputs.decision != 'take-pass' && runner.environment == 'github-hosted' }}
         continue-on-error: true
         timeout-minutes: 3
         run: |
@@ -129,6 +185,7 @@ jobs:
       # empty cache. Only this step: with `enabled`, dune would keep the pass of
       # the performance tests too.
       - name: Run quick tests
+        if: ${{ steps.ours.outputs.decision != 'take-pass' }}
         env:
           DUNE_CACHE: ${{ runner.environment == 'self-hosted' && 'enabled' || 'enabled-except-user-rules' }}
         run: make ci-test-quick
@@ -136,7 +193,7 @@ jobs:
 
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
-        if: ${{ always() }}
+        if: ${{ always() && steps.ours.outputs.decision != 'take-pass' }}
         uses: dorny/test-reporter@v3
         with:
           name: Quick Test Report

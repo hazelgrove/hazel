@@ -212,6 +212,17 @@ PRs and pre-land runs always use `ubuntu-24.04-arm`. The choice is tested by
 `.github/scripts/choose-runner.test.js`, which the planner's test command above
 also runs.
 
+Before building on GitHub, **Static checks** and **Fast checks** first look for
+a commit status (`hazel-ci / static` or `hazel-ci / quick`) from our own CI
+machines, trusting only the service's GitHub account. If our machine passes the
+commit, the job skips the build and turns green with a link to the log; if it
+fails, the job prints the end of the log (and the JUnit failure report for Fast
+checks) and fails. If no status arrives within a minute, our machines report
+`no room` or `error`, or a run times out, GitHub runs the check as usual. Fork
+pull requests, pushes to `dev`, the merge queue, and any manual re-run always
+run on GitHub, so clicking "Re-run failed jobs" checks our machine's verdict
+against GitHub.
+
 `.github/workflows/fork-ci.yml` runs the same checks for **pull requests from
 forks**, without coverage (forks get no secrets for the Codecov upload).
 
