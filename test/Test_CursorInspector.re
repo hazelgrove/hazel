@@ -93,6 +93,7 @@ let view_of = (~inject_global, info: Info.t): H.t => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | Secondary(_) =>
       fail("only the inspector's expression and type views are tested")
     },
@@ -250,6 +251,30 @@ let is_error = (bar: H.t): bool =>
     H.select_first_exn(bar, ~selector="#cursor-inspector"),
     ~cls="error",
   );
+
+/* The inspector's text for the one label in [code] that [f] holds of. */
+let label_message = (code: string, ~f: Info.label => bool): string =>
+  switch (
+    List.filter_map(infos(code), ~f=info =>
+      switch (info) {
+      | InfoLabel(label) when f(label) => Some(label)
+      | _ => None
+      }
+    )
+  ) {
+  | [label] =>
+    Web.CursorInspector.label_info_view(label)
+    |> H.unsafe_convert_exn
+    |> H.inner_text
+    |> String.strip
+  | found =>
+    failf("expected one matching label, found %d", List.length(found))
+  };
+let named = (name: string, label: Info.label): bool =>
+  switch (label.user_term.term) {
+  | Label(n) => String.equal(n, name)
+  | _ => false
+  };
 
 let tests = (
   "CursorInspector",
@@ -644,6 +669,73 @@ let tests = (
             }
           )
           |> subject,
+        );
+      },
+    ),
+    test_case(
+      "a label's message",
+      `Quick,
+      () => {
+        let is_term = (term: Label.term, label: Info.label) =>
+          Label.equal(
+            {
+              ...label.user_term,
+              term,
+            },
+            label.user_term,
+          );
+        List.iter(
+          [
+            ("(x=1)", named("x"), "Label x"),
+            (
+              "(a=1, b=2).b",
+              l => named("b", l) && !List.is_empty(l.dot_labels),
+              "Label b of a tuple with labels: a b",
+            ),
+            (
+              "(a=1, b=2).c",
+              named("c"),
+              "Label c not found in tuple's labels: a b",
+            ),
+            (
+              "(1, 2).a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "().a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "[(1, 2)].a",
+              named("a"),
+              "Label a not found: this tuple has no labels",
+            ),
+            (
+              "module M = { let y = 1 } in M.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
+            (
+              "module M = { } in M.x",
+              named("x"),
+              "Member x not found: this module has no members",
+            ),
+            (
+              "module M = { module N = { let y = 1 } } in M.N.x",
+              named("x"),
+              "Member x not found in the module's members: y",
+            ),
+            ("(?=1)", is_term(EmptyHole), "Fillable by any label"),
+            (
+              "(_=1)",
+              is_term(ExplicitNonlabel),
+              "Explicitly unlabeled entry",
+            ),
+          ],
+          ~f=((code, f, expected)) =>
+          check(string, code, expected, label_message(code, ~f))
         );
       },
     ),
