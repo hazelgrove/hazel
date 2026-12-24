@@ -57,6 +57,7 @@ module Persist: {
   let agent_key: (string, string) => string;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
+  let save_chats: (string, Model.t) => unit;
   let save_before_leaving: (string, Model.t) => unit;
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;
   let load_slide_kind: (string, string) => option(Scratchpad.kind_persistent);

@@ -45,7 +45,7 @@ module Store: {
   let load:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
   let save: (~instructor_mode: bool, Model.t) => unit;
-  /* See ScratchMode.Persist.save_before_leaving. */
+  /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;

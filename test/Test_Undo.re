@@ -245,6 +245,7 @@ let same_parts = (a: History.Model.t, b: History.Model.t): bool => {
 let import_json =
     (
       ~cur_tutorial=TutorialsMode.StoreTutorialKey.default(),
+      ~scratch=?,
       settings: Settings.t,
     )
     : string => {
@@ -252,11 +253,15 @@ let import_json =
     settings: Settings.Store.serialize(settings),
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
     scratch:
-      ScratchMode.Persist.export_all(
-        "scratch",
-        ~default_current=0,
-        ~default_names=["Scratch"],
-      ),
+      switch (scratch) {
+      | Some(s) => s
+      | None =>
+        ScratchMode.Persist.export_all(
+          "scratch",
+          ~default_current=0,
+          ~default_names=["Scratch"],
+        )
+      },
     documentation: "",
     exercise:
       ExercisesMode.Store.sexp_of_exercise_export({
@@ -1745,6 +1750,80 @@ let tests = (
               let (m, verify) = change(added);
               let deleted = apply(m, Editors(Scratch(DeleteSlide)));
               verify("undo of a slide deletion", apply(deleted, undo));
+            },
+        );
+      },
+    ),
+    test_case(
+      "undo and redo save only chats, not stored slides or slide lists",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        HazelDB.cache := Util.Maps.StringMap.empty;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () => {
+              let scratch_names = (m: History.Model.t) =>
+                switch (m.current.editors) {
+                | Scratch(s) => ScratchMode.Model.scratchpad_names(s)
+                | Documentation(_)
+                | Tutorial(_)
+                | Exercises(_)
+                | Config(_) => fail("expected scratch mode")
+                };
+              /* Undoing AddSlide leaves the stored slide list without the undone slide. */
+              let blank = mk_model();
+              let m = apply(apply(blank, insert("1")), Save);
+              let added = apply(m, Editors(Scratch(AddSlide)));
+              let _undone = apply(added, undo);
+              check(
+                option(list(string)),
+                "undo of AddSlide does not write the undone slide into meta",
+                Some(scratch_names(m)),
+                ScratchMode.Persist.load_meta("scratch")
+                |> Option.map(~f=(meta: ScratchMode.Persist.slide_meta) =>
+                     meta.names
+                   ),
+              );
+              /* Redoing an import that opened Tutorial keeps the imported Scratch slides. */
+              let first_name = List.hd_exn(scratch_names(m));
+              let slide = (name, code) =>
+                ScratchMode.Scratchpad.{
+                  name,
+                  kind:
+                    CodePersist({
+                      editor:
+                        Some(
+                          CellEditor.Model.persist(
+                            scratchpad_of(apply(blank, insert(code))).
+                              editor,
+                          ),
+                        ),
+                      agent: Agent.Persistent.persist(Agent.Utils.init()),
+                    }),
+                };
+              let imported_scratch: ScratchMode.Model.persistent = (
+                0,
+                [slide(first_name, "2"), slide("Imported 2", "3")],
+              );
+              let scratch =
+                imported_scratch
+                |> ScratchMode.Model.sexp_of_persistent
+                |> Sexplib.Sexp.to_string;
+              Editors.StoreMode.save(Tutorial);
+              let json = import_json(~scratch, settings_of(m));
+              let imported =
+                apply(m, Globals(FinishImportAll(Some(json))));
+              let redone = apply(apply(imported, undo), redo);
+              let back = apply(redone, Editors(SwitchMode(Scratch)));
+              check(string, "imported slide 1 code", "2", text_of(back));
+              check(
+                list(string),
+                "imported slide list",
+                [first_name, "Imported 2"],
+                scratch_names(back),
+              );
             },
         );
       },
