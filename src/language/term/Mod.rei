@@ -46,10 +46,10 @@ let modval_defs: list(t) => list(TermBase.Exp.t);
 /* A binding of a module's name as the `module` item it reads as; any other item
    as it is. */
 let module_item_as_written: t => t;
-/* Whether a hole is among the items, which may be a member still to be
-   written. */
-let has_hole_item: list(t) => bool;
+/* Whether an item may still be a member of any name: a hole, or one that has a hole
+   where it binds a name. The hole stays in the module when it has run. */
 let is_hole_item: t => bool;
+let has_hole_item: list(t) => bool;
 /* Whether it is an evaluated binding. */
 let has_run: t => bool;
 /* Replace the definitions of the evaluated bindings, in order. */

@@ -235,18 +235,18 @@ let module_item_as_written = (item: t): t =>
   | MultiHole(_) => item
   };
 
-/* A hole among the items may be a member still to be written, so it stays in
-   the module when it has run. */
+/* Holes in definitions and annotations do not count. */
 let is_hole_item = (item: t): bool =>
   switch (item.term) {
   | EmptyHole
-  | MultiHole(_) => true
-  | Invalid(_)
+  | MultiHole(_)
+  | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
   | ModLet(_)
   | ModRenamed(_)
+  | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
+  | Invalid(_)
   | ModType(_)
   | ModExp(_)
-  | ModuleMod(_)
   | ModVal(_) => false
   };
 let has_hole_item: list(t) => bool = List.exists(~f=is_hole_item);

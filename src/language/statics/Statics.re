@@ -3873,7 +3873,7 @@ and uexp_to_info_map =
           let (have_items, missing_marks) =
             switch (ModuleHelpers.missing_items(~ana_items, have_items)) {
             | [] => (have_items, [])
-            | missing when ModuleHelpers.has_hole_binder(items) => (
+            | missing when Mod.has_hole_item(items) => (
                 have_items @ missing,
                 [],
               )
