@@ -2798,7 +2798,8 @@ let read_at_once = text =>
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys = Token.to_list(text);
+      let keys =
+        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
       let z =
         Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
@@ -2809,6 +2810,51 @@ let read_at_once = text =>
         holes_first(read_whole(text)),
       );
     },
+  );
+
+/* Inserting a combining mark inside a string, comment or quoted label merges
+   it into the preceding grapheme cluster, so the inner caret must stay before
+   the closing delimiter. */
+let combining_in_text =
+  Alcotest.test_case("combining mark pasted inside text token", `Quick, () =>
+    List.iter(
+      [
+        ("\"e\"", "\"e\xcc\x81xy\"", "\"e\xcc\x81\""),
+        ("#e#", "#e\xcc\x81xy#", "#e\xcc\x81#"),
+        ("`e`", "`e\xcc\x81xy`", "`e\xcc\x81`"),
+      ],
+      ~f=((init_text, after_y, after_bs)) => {
+        let z0 = enter(Typed, Zipper.init(), init_text) |> move_to(2);
+        let zp = perform(z0, Paste("\xcc\x81x"));
+        let z_kbk =
+          Settle.type_text(
+            ~auto_indent=false,
+            Token.to_list("\xcc\x81x"),
+            z0,
+            ~root=Exp,
+          )
+          |> Option.value_exn;
+        Alcotest.(check(EditingPrelude.segment))(
+          init_text ++ " paste vs key by key",
+          holes_first(Zipper.unselect_and_zip(~erase_buffer=true, z_kbk)),
+          holes_first(Zipper.unselect_and_zip(~erase_buffer=true, zp)),
+        );
+        Alcotest.(check(string))(
+          init_text ++ " insert after paste",
+          after_y,
+          perform(zp, Insert("y"))
+          |> Zipper.unselect_and_zip(~erase_buffer=true)
+          |> print,
+        );
+        Alcotest.(check(string))(
+          init_text ++ " backspace after paste",
+          after_bs,
+          perform(zp, Destruct(Local(Left, ByChar)))
+          |> Zipper.unselect_and_zip(~erase_buffer=true)
+          |> print,
+        );
+      },
+    )
   );
 
 /* 2888/F56: what the agent writes is read as if typed. */
@@ -2960,8 +3006,11 @@ let tests = [
           "# step #\xef\xb8\x8f\xe2\x83\xa31 #",
           "\"a\"\xcc\x81b\"",
           "`a`\xcc\x81b`",
+          "\"a\r\xcc\x81b\" + 1",
+          "#a\r\xcc\x81b# + 1",
         ],
       )
+    @ [combining_in_text]
     @ List.map(
         ~f=agent_wrote,
         [

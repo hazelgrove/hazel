@@ -679,8 +679,12 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         } else {
           char;
         };
-      let new_token = Token.insert_nth(idx, char, t);
-      let z = Caret.set(Inner(idx + Token.length(char) - 1), z);
+      /* A leading combining mark merges into the cluster before idx, so the
+         inner caret position must be measured on the combined prefix. */
+      let (before, after) = Token.split_nth(t, idx);
+      let prefix = before ++ char;
+      let new_token = prefix ++ after;
+      let z = Caret.set(Inner(max(0, Token.length(prefix) - 1)), z);
       Token.is_potential_token(new_token)
         ? z |> replace_shard_inplace(Right, new_token, ~root)
         : split(~auto_indent, z, char, idx, t, ~root);
