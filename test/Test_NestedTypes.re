@@ -166,14 +166,33 @@ let places: list((string, (family, int) => string)) = [
   ),
 ];
 
+/* 30 levels written out are a billion parts, so a place that does not cut the
+   type, or goes through all it is, does not end. */
+let deep =
+  List.map(places, ~f=((place, show)) =>
+    test_case(
+      "30 levels: " ++ place,
+      `Quick,
+      () => {
+        let length = String.length(show(nest, 30));
+        check(
+          bool,
+          Printf.sprintf("%d characters", length),
+          true,
+          0 < length && length < 3000,
+        );
+      },
+    )
+  );
+
 /* The nodes built, the types looked at and the characters written, at [n] levels
    and at twice as many. Place by place, 16 levels are 256 times 8. */
-let table =
+let growth =
   List.concat_map(families, ~f=family =>
     List.map(places, ~f=((place, show)) =>
       test_case(
         family.name ++ ": " ++ place,
-        `Quick,
+        `Slow,
         () => {
           let work = n => {
             let before = IdTagged.built^ + TypWalk.work^;
@@ -506,35 +525,32 @@ let programs =
        )
   );
 
+/* Exp.each_tag finds each tag the walk that rebuilds an expression does. How
+   many there are. */
+let compare_tags = (name, exp) => {
+  let tags = walk => {
+    let found = Hash_set.Poly.create();
+    walk((tag: IdTagged.IdTag.t) => Hash_set.add(found, tag.ids), exp);
+    found;
+  };
+  let expected =
+    tags((note, exp) => ignore(Grammar.map_exp_annotation(note, exp)));
+  let found = tags(Exp.each_tag);
+  check(
+    list(list(string)),
+    name ++ ", missed",
+    [],
+    Hash_set.to_list(Hash_set.diff(expected, found))
+    |> List.map(~f=List.map(~f=Id.to_string)),
+  );
+  Hash_set.length(expected);
+};
+
 let walks = [
-  /* Exp.each_tag, for the walk that rebuilds an expression to see each tag. */
   test_case(
     "every tag of the shipped programs is found",
-    `Quick,
+    `Slow,
     () => {
-      let compare = (name, exp) => {
-        let tags = walk => {
-          let found = Hash_set.Poly.create();
-          walk(
-            (tag: IdTagged.IdTag.t) => Hash_set.add(found, tag.ids),
-            exp,
-          );
-          found;
-        };
-        let expected =
-          tags((note, exp) =>
-            ignore(Grammar.map_exp_annotation(note, exp))
-          );
-        let found = tags(Exp.each_tag);
-        check(
-          list(list(string)),
-          name ++ ", missed",
-          [],
-          Hash_set.to_list(Hash_set.diff(expected, found))
-          |> List.map(~f=List.map(~f=Id.to_string)),
-        );
-        Hash_set.length(expected);
-      };
       let programs = Lazy.force(programs);
       let count =
         List.sum(
@@ -542,10 +558,17 @@ let walks = [
           programs,
           ~f=((file, exp)) => {
             let (_, elab) = StandaloneProgram.statics_and_elab(exp);
-            compare(file, exp) + compare(file ++ ", elaborated", elab);
+            compare_tags(file, exp)
+            + compare_tags(file ++ ", elaborated", elab);
           },
         );
       check(bool, "there are programs", true, count > 10_000);
+    },
+  ),
+  test_case(
+    "every tag of an expression is found",
+    `Quick,
+    () => {
       let derivation =
         Exp.fresh(
           DrvQuote(
@@ -557,10 +580,10 @@ let walks = [
         bool,
         "a derivation",
         true,
-        compare("[] |- A /\\ B", derivation) > 3,
+        compare_tags("[] |- A /\\ B", derivation) > 3,
       );
       let of_source = src =>
-        compare(
+        compare_tags(
           src,
           Parser.to_term(~root=Exp, src) |> Option.value_exn(~message=src),
         );
@@ -581,11 +604,11 @@ let walks = [
             parse("a"),
           ),
         );
-      check(bool, "a closure", true, compare("a closure", closure) > 3);
+      check(bool, "a closure", true, compare_tags("a closure", closure) > 3);
     },
   ),
   /* So statics keeping the info of an object says nothing new of a program. */
-  test_case("no type object is in two places of a shipped program", `Quick, () =>
+  test_case("no type object is in two places of a shipped program", `Slow, () =>
     List.iter(
       Lazy.force(programs),
       ~f=((file, exp)) => {
@@ -771,4 +794,7 @@ let messages =
     },
   );
 
-let tests = ("NestedTypes", table @ cuts @ walks @ [messages]);
+let tests = (
+  "NestedTypes",
+  deep @ growth @ cuts @ walks @ [messages],
+);
