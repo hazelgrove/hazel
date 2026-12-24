@@ -8105,33 +8105,27 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
         shared,
       });
     /* All of [names], if the first of [others] is one of them: then what is
-       called [others] is called the rest of them too. [both] makes one of a
-       name of [names] and one of [others]. */
-    let leading_to = (~both, names, others) => {
-      /* From where they join on, both go through the same definitions: those
-         that have arguments have them of both. */
-      let rec joined = (names: list(IdTagged.IdTag.called), others) =>
-        switch (names) {
-        | [] => []
-        | [{ args: [], _ } as name, ...names] => [
-            name,
-            ...joined(names, others),
-          ]
-        | [name, ...names] =>
-          switch (split_at(others, ~find=both(name))) {
-          | Some((_, name, others)) => [name, ...joined(names, others)]
-          | None => [name, ...joined(names, others)]
-          }
-        };
+       called [others] is called the rest of them too, insofar as [others]
+       reaches it (a parameterized name can unfold to another definition at
+       another argument). [both] makes one of a name of [names] and one of
+       [others]. With [keep_after], [others] came from a type that says less
+       and had its 0-argument names dropped, so [names]'s own rest stays. */
+    let leading_to = (~both, ~keep_after, names, others) =>
       switch (others) {
       | [] => None
       | [other, ...others] =>
         split_at(names, ~find=name => both(name, other))
-        |> Option.map(~f=((before, name, after)) =>
-             before @ [name, ...joined(after, others)]
-           )
+        |> Option.map(~f=((before, name, after)) => {
+             let rest =
+               List.filter_map(after, ~f=name =>
+                 switch (List.find_map(others, ~f=both(name))) {
+                 | Some(name) => Some(name)
+                 | None => keep_after ? Some(name) : None
+                 }
+               );
+             before @ [name, ...rest];
+           })
       };
-    };
     let flipped = (b, a) => same_name(a, b);
     let names: IdTagged.IdTag.names =
       switch (names(~same=same_a, a), names(~same=same_b, b)) {
@@ -8139,8 +8133,8 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
       | (names, Unnamed) => names
       | (Named(of_a), Named(of_b)) =>
         switch (
-          leading_to(~both=same_name, of_a, of_b),
-          leading_to(~both=flipped, of_b, of_a),
+          leading_to(~both=same_name, ~keep_after=!same_b, of_a, of_b),
+          leading_to(~both=flipped, ~keep_after=!same_a, of_b, of_a),
         ) {
         | (Some(names), _)
         | (None, Some(names)) => Named(names)
@@ -8154,13 +8148,13 @@ let shared_names = (ctx: Ctx.t, ~of_ as ty: t, a: t, b: t): t => {
       | (Named(of_a), Disagree({ among, shared })) =>
         disagree(
           List.take(of_a, 1) @ among,
-          leading_to(~both=flipped, shared, of_a)
+          leading_to(~both=flipped, ~keep_after=!same_a, shared, of_a)
           |> Option.value(~default=common(of_a, shared)),
         )
       | (Disagree({ among, shared }), Named(of_b)) =>
         disagree(
           among @ List.take(of_b, 1),
-          leading_to(~both=same_name, shared, of_b)
+          leading_to(~both=same_name, ~keep_after=!same_b, shared, of_b)
           |> Option.value(~default=common(shared, of_b)),
         )
       | (Disagree(of_a), Disagree(of_b)) =>

@@ -771,6 +771,24 @@ let together_tests = [
     ["it"],
     "[Int]",
   ),
+  together(
+    "A parameterized alias unfolding to different chains keeps only shared tail names",
+    ~said=age_or_size,
+    ages,
+    [
+      "(type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in [x, y])",
+      "(type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in [y, x])",
+    ],
+    "[Int]",
+  ),
+  together(
+    "A parameterized alias unfolding to different chains does not keep one side's alias for a third type",
+    ~said="Age and F(Int) are two names for Int",
+    ages
+    ++ " type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in let z : Age = 3 in",
+    ["[x, y, z]", "[y, x, z]"],
+    "[Int]",
+  ),
 ];
 
 /* ==================== Laws ==================== */
