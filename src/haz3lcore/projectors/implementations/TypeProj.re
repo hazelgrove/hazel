@@ -192,11 +192,19 @@ module M: Projector = {
       [text("unavailable")],
     );
 
+  /* Skip Self when it would show the same ↔ reading as Expected, so every
+     toggle moves to a visually distinct reading. */
   let update = (model, info, a: action) => {
     let has_expected =
       Option.bind(info.statics, ~f=expected_ty) |> Option.is_some;
+    let agree = Option.exists(info.statics, ~f=readings_agree);
     switch (a, model) {
-    | (ToggleDisplay, Expected) => if (has_expected) {Self} else {Dynamic}
+    | (ToggleDisplay, Expected) =>
+      if (has_expected && !agree) {
+        Self;
+      } else {
+        Dynamic;
+      }
     | (ToggleDisplay, Self) => Dynamic
     | (ToggleDisplay, Dynamic) => if (has_expected) {Expected} else {Self}
     };

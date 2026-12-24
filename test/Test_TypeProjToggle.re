@@ -8,10 +8,10 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 module Probe = Haz3lcore.ProjectorBase.Cook(Haz3lcore.TypeProj.M);
 
-/* Render the probe over `let x : Int = 1 in x` (whose `1` has an expected
-   type) and return its mode glyph element and recorded local actions. */
-let render_glyph = (): (H.t, ref(list(string))) => {
-  let map = statics(parse_exp("let x : Int = 1 in x"));
+/* Render the probe over the `1` literal in [code] with [model] and return the
+   rendered offside element and recorded local actions. */
+let probe_on_one = (code: string): (Info.exp, Haz3lcore.ProjectorBase.info) => {
+  let map = statics(parse_exp(code));
   let one =
     info_where(
       map,
@@ -21,7 +21,6 @@ let render_glyph = (): (H.t, ref(list(string))) => {
          present or future, is not an integer literal. */
       | _ => false,
     );
-  let sent = ref([]);
   let info: Haz3lcore.ProjectorBase.info = {
     id: Info.id_of(InfoExp(one)),
     syntax: [],
@@ -30,9 +29,16 @@ let render_glyph = (): (H.t, ref(list(string))) => {
     elaborated: None,
     utility: Haz3lcore.ProjectorInfo.utility,
   };
+  (one, info);
+};
+
+let render_offside =
+    (~model: string, info: Haz3lcore.ProjectorBase.info)
+    : (H.t, ref(list(string))) => {
+  let sent = ref([]);
   let view =
     Probe.view({
-      model: Option.value_exn(Probe.init(Exp(one.user_term))),
+      model,
       info,
       local: a => {
         sent := [a, ...sent^];
@@ -59,8 +65,50 @@ let render_glyph = (): (H.t, ref(list(string))) => {
       },
       core_settings: CoreSettings.on,
     });
-  let offside = Option.value_exn(view.offside) |> H.unsafe_convert_exn;
+  (Option.value_exn(view.offside) |> H.unsafe_convert_exn, sent);
+};
+
+let render_glyph = (): (H.t, ref(list(string))) => {
+  let (one, info) = probe_on_one("let x : Int = 1 in x");
+  let model = Option.value_exn(Probe.init(Exp(one.user_term)));
+  let (offside, sent) = render_offside(~model, info);
   (H.select_first_exn(offside, ~selector=".mode"), sent);
+};
+
+/* Step the probe on `1` in [code] [steps] times (by clicking `.mode`, or by
+   double-clicking `.offside` when [via_offside_dblclick] is true) and return
+   the sequence of displayed arrow glyphs from initial state onward. */
+let cycle_glyphs =
+    (~via_offside_dblclick=false, ~steps=3, code: string): list(string) => {
+  let (one, info) = probe_on_one(code);
+  let noop_stop = [
+    (
+      "stopPropagation",
+      Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(() => ())),
+    ),
+  ];
+  let rec go = (remaining, model, acc) => {
+    let (offside, sent) = render_offside(~model, info);
+    let glyph = H.select_first_exn(offside, ~selector=".mode");
+    let shown = H.inner_text(glyph);
+    if (remaining <= 0) {
+      List.rev([shown, ...acc]);
+    } else {
+      if (via_offside_dblclick) {
+        H.trigger(offside, ~event_name="ondblclick");
+      } else {
+        H.User_actions.click_on(glyph, ~extra_event_fields=noop_stop);
+      };
+      let next_model =
+        switch (sent^) {
+        | [action] => Probe.update(model, info, action)
+        | actions =>
+          failf("expected one action, got %d", List.length(actions))
+        };
+      go(remaining - 1, next_model, [shown, ...acc]);
+    };
+  };
+  go(steps, Option.value_exn(Probe.init(Exp(one.user_term))), []);
 };
 
 let click_glyph = (~double=false, ()): (list(string), bool) => {
@@ -144,6 +192,40 @@ let tests = (
           has_handler(glyph, "onkeydown"),
         );
       },
+    ),
+    test_case(
+      "agreeing types cycle ↔ and ⇓ on every click or offside double-click",
+      `Quick,
+      () => {
+        check(
+          list(string),
+          "clicking the mode glyph",
+          ["↔", "⇓", "↔", "⇓"],
+          cycle_glyphs("let x : Int = 1 in x"),
+        );
+        check(
+          list(string),
+          "double-clicking the offside view",
+          ["↔", "⇓", "↔", "⇓"],
+          cycle_glyphs(~via_offside_dblclick=true, "let x : Int = 1 in x"),
+        );
+      },
+    ),
+    test_case("disagreeing types keep the ⇐, ⇒, ⇓ cycle", `Quick, () =>
+      check(
+        list(string),
+        "clicking the mode glyph",
+        ["⇐", "⇒", "⇓", "⇐"],
+        cycle_glyphs("let x : ? = 1 in x"),
+      )
+    ),
+    test_case("no expected type keeps the ⇒ and ⇓ cycle", `Quick, () =>
+      check(
+        list(string),
+        "clicking the mode glyph",
+        ["⇒", "⇓", "⇒", "⇓"],
+        cycle_glyphs("1"),
+      )
     ),
   ],
 );
