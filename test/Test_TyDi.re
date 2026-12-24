@@ -1304,6 +1304,36 @@ let fast_typing_tests = {
           );
         },
       ),
+      test_case(
+        "TyDi.can_offer and TyDi.set_buffer both refuse a parsed LLM buffer",
+        `Quick,
+        () => {
+          let (z, ci) = typed_with_ci("let geo = 1 in ge¦");
+          check(
+            bool,
+            "normal empty selection can offer",
+            true,
+            TyDi.can_offer(z),
+          );
+          let z_llm =
+            switch (Buffer.go(~ci, Set(LLM("1")), z)) {
+            | Ok(z') => z'
+            | Error(_) => fail("expected LLM buffer to be set")
+            };
+          check(
+            bool,
+            "parsed buffer is refused by can_offer",
+            false,
+            TyDi.can_offer(z_llm),
+          );
+          check(
+            bool,
+            "parsed buffer is refused by set_buffer",
+            true,
+            Option.is_none(TyDi.set_buffer(~ci, z_llm)),
+          );
+        },
+      ),
     ],
   );
 };

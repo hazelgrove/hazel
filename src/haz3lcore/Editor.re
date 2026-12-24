@@ -149,19 +149,6 @@ module Update = {
       (state, syntax);
     };
 
-  /* Cheap caret/selection guard matching TyDi.set_buffer's preconditions:
-   * avoids computing completion info or deferring a TyDi refresh when no
-   * suggestion can be offered at this caret position. */
-  let can_offer_tydi = (z: Zipper.t): bool =>
-    (
-      switch (z.selection.mode) {
-      | Buffer(Unparsed) => true
-      | Normal => Selection.is_empty(z.selection)
-      | Buffer(Parsed) => false
-      }
-    )
-    && Option.is_some(TyDi.token_to_left(z));
-
   let should_pend_tydi =
       (~settings: Language.CoreSettings.t, ~a: Action.t, z: Zipper.t): bool =>
     settings.assist
@@ -191,7 +178,7 @@ module Update = {
       | Structural(_) => true
       }
     )
-    && can_offer_tydi(z);
+    && TyDi.can_offer(z);
 
   let update =
       (
@@ -266,7 +253,7 @@ module Update = {
           is_edited
             ? state.zipper : Zipper.clear_unparsed_buffer(state.zipper);
         let next_z =
-          can_offer_tydi(base_z)
+          TyDi.can_offer(base_z)
             ? Buffer.set_tydi_buffer(
                 Indicated.ci_for_completion(base_z, statics.info_map),
                 base_z,

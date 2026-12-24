@@ -219,17 +219,24 @@ let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   | _ => None
   };
 
+/* Caret/selection precondition for TyDi suggestions: requires an empty
+ * normal selection or an existing unparsed TyDi buffer (so a user
+ * selection or parsed LLM buffer is never clobbered), and a monotile
+ * token immediately to the left of the caret. */
+let token_for_buffer = (z: Zipper.t): option(string) =>
+  switch (z.selection.mode) {
+  | Buffer(Unparsed) => token_to_left(z)
+  | Normal when Selection.is_empty(z.selection) => token_to_left(z)
+  | Normal
+  | Buffer(Parsed) => None
+  };
+
+let can_offer = (z: Zipper.t): bool =>
+  Option.is_some(token_for_buffer(z));
+
 /* Populates the suggestion buffer with a type-directed suggestion */
 let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
-  let* _ =
-    switch (z.selection.mode) {
-    /* Make sure not to populate the completion buffer if there is a non-empty
-     * selection, otherwise it will get clobbered by the buffer */
-    | Buffer(Unparsed | Parsed) => Some()
-    | Normal when Selection.is_empty(z.selection) => Some()
-    | Normal => None
-    };
-  let* tok_to_left = token_to_left(z);
+  let* tok_to_left = token_for_buffer(z);
   /* Below min_prefix_len only expectation-backed witness suggestions
    * (FromMissingShards) can pass the length gate; check them before
    * scanning the full typing context on 1-char tokens in large programs. */
