@@ -325,6 +325,9 @@ let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
 /* Runs `save` (which calls kv_save) with its writes going to the journal */
 let kv_journal: (unit => unit) => unit;
+/* Runs `save` and calls `on_commit` once every IndexedDB write it starts
+   has committed; does not call `on_commit` if any write aborts or fails. */
+let kv_commit: (~on_commit: unit => unit, unit => unit) => unit;
 /* The in-memory key-value cache; exposed so tests can reset it. */
 let cache: ref(Util.Maps.StringMap.t(string));
 /* What the database holds, as far as this tab knows; exposed so tests can

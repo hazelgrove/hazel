@@ -21,3 +21,6 @@ let current: unit => option(t);
 /** Takes the link out of the address bar, in place of the current history
     entry, so that neither a reload nor the back button opens it again. */
 let clear_address: unit => unit;
+/** When the address bar holds a share link, runs `save` and clears the link
+    from the address bar once every IndexedDB write it starts has committed. */
+let persist_and_clear: (unit => unit) => unit;

@@ -541,4 +541,167 @@ let toast_tests = [
   }),
 ];
 
-let tests = ("ShareLink", opening @ reading @ toast_tests);
+/* Fake indexedDB to drive ShareLink persistence before clearing the address. */
+let make_idb_harness: Js.Unsafe.any =
+  Js.Unsafe.eval_string(
+    {|(() => {
+      const pending = [];
+      let openFails = false;
+      const indexedDB = {
+        open: (_name, _version) => {
+          const req = {};
+          const entry = {
+            open: () => {
+              if (openFails) {
+                if (req.onerror) req.onerror({});
+                return;
+              }
+              const db = {
+                transaction: (_table, _mode) => {
+                  const tx = { oncomplete: null, onabort: null };
+                  const store = {
+                    transaction: tx,
+                    put: (val, key) => {
+                      const putReq = {};
+                      entry.put = { key, val, tx, putReq };
+                      return putReq;
+                    },
+                  };
+                  tx.objectStore = () => store;
+                  return tx;
+                },
+              };
+              req.result = db;
+              if (req.onsuccess) req.onsuccess({});
+            },
+          };
+          pending.push(entry);
+          return req;
+        },
+      };
+      return {
+        indexedDB,
+        writeCount: () => pending.length,
+        commitAll: () => {
+          for (const p of pending) {
+            if (!p.put) p.open();
+            if (p.put && p.put.tx.oncomplete) p.put.tx.oncomplete({});
+          }
+        },
+        abortFirstAndCommitRest: () => {
+          pending.forEach((p, i) => {
+            if (!p.put) p.open();
+            if (p.put) {
+              if (i === 0) {
+                if (p.put.tx.onabort) p.put.tx.onabort({});
+              } else {
+                if (p.put.tx.oncomplete) p.put.tx.oncomplete({});
+              }
+            }
+          });
+        },
+        failOpenAll: () => {
+          openFails = true;
+          for (const p of pending) p.open();
+        },
+      };
+    })|},
+  );
+
+let persist_tests = [
+  case("share URL is cleared only after IndexedDB writes commit", () => {
+    module Url = Js_of_ocaml.Url;
+    let params =
+      ShareLink.to_params({
+        name: "Demo",
+        text: "1 + 2",
+      });
+    let query =
+      params
+      |> List.map(~f=((k, v)) => k ++ "=" ++ v)
+      |> String.concat(~sep="&");
+    let share_url =
+      Url.url_of_string("https://hazel.org/?" ++ query) |> Option.value_exn;
+    let blank_url =
+      Url.url_of_string("https://hazel.org/") |> Option.value_exn;
+    let run_scenario = f => {
+      let h = Js.Unsafe.fun_call(make_idb_harness, [||]);
+      let replace_count = ref(0);
+      let history =
+        Js.Unsafe.obj([|
+          (
+            "replaceState",
+            Js.Unsafe.inject(
+              Js.wrap_callback((_state, _title, url_opt) =>
+                Js.Opt.iter(url_opt, u => {
+                  incr(replace_count);
+                  Url.url_of_string(Js.to_string(u))
+                  |> Option.iter(~f=Url.Current.set);
+                })
+              ),
+            ),
+          ),
+        |]);
+      let page = Page.Model.reset();
+      Url.Current.set(share_url);
+      Exn.protect(
+        ~finally=() => Url.Current.set(blank_url),
+        ~f=() =>
+          FakePage.with_props(
+            FakePage.window,
+            [
+              ("history", Js.Unsafe.inject(history)),
+              ("indexedDB", Js.Unsafe.get(h, "indexedDB")),
+            ],
+            () => f(h, replace_count, page),
+          ),
+      );
+    };
+    /* 1. Stays in URL while pending, clears once every write commits. */
+    run_scenario((h, replace_count, page) => {
+      ShareLink.persist_and_clear(() => Page.Store.save(page));
+      let writes: int = Js.Unsafe.meth_call(h, "writeCount", [||]);
+      check(bool, "started IndexedDB writes", true, writes > 0);
+      check(
+        bool,
+        "URL still holds share link while writes are pending",
+        true,
+        ShareLink.in_address(),
+      );
+      ignore(Js.Unsafe.meth_call(h, "commitAll", [||]));
+      check(
+        bool,
+        "URL cleared after all writes commit",
+        false,
+        ShareLink.in_address(),
+      );
+      check(int, "replaceState called once", 1, replace_count^);
+    });
+    /* 2. Stays in URL if any transaction aborts. */
+    run_scenario((h, replace_count, page) => {
+      ShareLink.persist_and_clear(() => Page.Store.save(page));
+      ignore(Js.Unsafe.meth_call(h, "abortFirstAndCommitRest", [||]));
+      check(
+        bool,
+        "URL kept when a write aborts",
+        true,
+        ShareLink.in_address(),
+      );
+      check(int, "replaceState not called on abort", 0, replace_count^);
+    });
+    /* 3. Stays in URL if opening IndexedDB fails. */
+    run_scenario((h, replace_count, page) => {
+      ShareLink.persist_and_clear(() => Page.Store.save(page));
+      ignore(Js.Unsafe.meth_call(h, "failOpenAll", [||]));
+      check(
+        bool,
+        "URL kept when IndexedDB open fails",
+        true,
+        ShareLink.in_address(),
+      );
+      check(int, "replaceState not called on open failure", 0, replace_count^);
+    });
+  }),
+];
+
+let tests = ("ShareLink", opening @ reading @ toast_tests @ persist_tests);

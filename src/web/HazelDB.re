@@ -42,8 +42,11 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
+let with_db = (~on_error: unit => unit=() => (), f): unit => {
+  let error = _: unit => {
+    print_endline("ERROR: HazelDB.open");
+    on_error();
+  };
   let upgrade = (db: db, e: db_upgrade): unit =>
     if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
@@ -198,9 +201,28 @@ let kv_cleared = (): unit => {
 
 /* === KV operations === */
 
+type commit_batch = {
+  mutable remaining: int,
+  mutable failed: bool,
+  mutable closed: bool,
+  on_commit: unit => unit,
+};
+
+let active_batch: ref(option(commit_batch)) = ref(None);
+
+let finish_write = (batch: commit_batch, ~ok: bool): unit => {
+  if (!ok) {
+    batch.failed = true;
+  };
+  batch.remaining = batch.remaining - 1;
+  if (batch.closed && batch.remaining == 0 && !batch.failed) {
+    batch.on_commit();
+  };
+};
+
 let kv_save = (key: string, value: string): unit =>
   if (saves_suspended^) {
-    ();
+    Option.iter(active_batch^, ~f=b => b.failed = true);
   } else if (journaling^) {
     let same = m =>
       Option.equal(
@@ -219,16 +241,61 @@ let kv_save = (key: string, value: string): unit =>
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
     pend(key, 1);
-    with_db(db => {
-      let st = kv_store(db);
-      on_settle(
-        st,
-        ~aborted=() => pend(key, -1),
-        () => kv_committed(key, value),
-      );
-      IDBStore.put(~key, ~callback=_ => (), st, value);
-    });
+    let batch = active_batch^;
+    Option.iter(batch, ~f=b => b.remaining = b.remaining + 1);
+    let settled_once = ref(false);
+    let settle = (~ok: bool) =>
+      if (!settled_once^) {
+        settled_once := true;
+        if (ok) {
+          kv_committed(key, value);
+        } else {
+          pend(key, -1);
+        };
+        Option.iter(batch, ~f=b => finish_write(b, ~ok));
+      };
+    with_db(
+      ~on_error=() => settle(~ok=false),
+      db =>
+        try({
+          let st = kv_store(db);
+          on_settle(
+            st,
+            ~aborted=() => settle(~ok=false),
+            () => settle(~ok=true),
+          );
+          IDBStore.put(
+            ~key,
+            ~error=_ => settle(~ok=false),
+            ~callback=_ => (),
+            st,
+            value,
+          );
+        }) {
+        | _ => settle(~ok=false)
+        },
+    );
   };
+
+/* Runs `save` (which calls kv_save) and invokes `on_commit` once every
+   IndexedDB write it starts has committed. If any write aborts, fails to
+   open the database, or is skipped because saves are suspended, `on_commit`
+   is not called. */
+let kv_commit = (~on_commit: unit => unit, save: unit => unit): unit => {
+  let prev = active_batch^;
+  let batch = {
+    remaining: 0,
+    failed: false,
+    closed: false,
+    on_commit,
+  };
+  active_batch := Some(batch);
+  Fun.protect(save, ~finally=() => active_batch := prev);
+  batch.closed = true;
+  if (batch.remaining == 0 && !batch.failed) {
+    batch.on_commit();
+  };
+};
 
 /* Runs `save` (which calls kv_save) with its writes going to the journal */
 let kv_journal = (save: unit => unit): unit => {

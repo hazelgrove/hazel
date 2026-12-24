@@ -37,3 +37,8 @@ let current = (): option(t) => of_params(JsUtil.QueryParams.get_param);
 
 let clear_address = (): unit =>
   JsUtil.QueryParams.remove_params([name_param, text_param]);
+
+let persist_and_clear = (save: unit => unit): unit =>
+  if (in_address()) {
+    HazelDB.kv_commit(~on_commit=clear_address, save);
+  };
