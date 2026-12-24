@@ -2065,6 +2065,39 @@ let lexeme_edit_test =
     },
   );
 
+/* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
+let test_malformed_type_pattern_edit = () => {
+  let exp = parse_exp("let f = typfun a b -> 1 in f");
+  let edited =
+    Exp.map_term(
+      ~f_tpat=
+        (continue, t: TPat.t) =>
+          switch (t.term) {
+          | Var(x) when TyVar.equal(x, TyVar.of_written("b")) => {
+              ...t,
+              term: Var(TyVar.of_written("c")),
+            }
+          | Var(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => continue(t)
+          },
+      exp,
+    );
+  let (before, _, incr) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (reused, _, _) = eval_incr(~prev=incr, edited);
+  /* As text: the comparison of terms is what is tested. */
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(string, "the result has the new name", show(fresh), show(reused));
+};
+
 /* fast_equal_with_annotations_remembering answers what
    fast_equal_with_annotations does, whatever it was asked before. The programs
    are versions of one, so that expressions in them share ids, as they do in the
@@ -3349,6 +3382,11 @@ let tests = (
       test_quoted_variables_are_free,
     ),
     lexeme_edit_test,
+    test_case(
+      "Editing a piece of a malformed type pattern re-evaluates it",
+      `Quick,
+      test_malformed_type_pattern_edit,
+    ),
     float_literal_edit_test(~from=1e-9, ~to_=2e-9),
     float_literal_edit_test(~from=0.0, ~to_=-0.0),
     float_literal_edit_test(~from=-0.0, ~to_=0.0),
