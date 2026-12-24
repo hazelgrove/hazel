@@ -1,0 +1,39 @@
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
+type cls =
+  | Invalid
+  | EmptyHole
+  | MultiHole
+  | Wild
+  | Atom(Atom.cls)
+  | ListLit
+  | Constructor
+  | Cons
+  | Var
+  | LabelLit
+  | Tuple
+  | Parens
+  | Projector
+  | ApFunc
+  | ApCons
+  | Asc;
+include (module type of TermBase.Pat);
+let fast_equal: (Equality.Pat.t, Equality.Pat.t) => bool;
+let equal: (Equality.Pat.t, Equality.Pat.t) => bool;
+let fast_equal_with_annotations: (Equality.Pat.t, Equality.Pat.t) => bool;
+let rep_id: t => Util.Id.t;
+let term_of: t => TermBase.Pat.term;
+let unwrap: t => (term, term => t);
+let fresh: term => t;
+let hole: list(TermBase.Any.t) => TermBase.Pat.term;
+let strip_wrappers: t => t;
+let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
+let cls_of_term: Grammar.pat_term('a) => cls;
+let is_var: t => option(Var.t);
+let get_var: t => option(Var.t);
+let get_num_of_vars: t => option(int);
+/* The ids p's statics info is stored under: a tuple also owns its
+   entries' `=` tiles, as it owns its commas */
+let info_ids: t => list(Util.Id.t);
+let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
+let bound_vars: t => list(Var.t);
+let get_duplicate_bindings: t => list(Var.t);

@@ -5,22 +5,22 @@ open Util;
  * previous run. Function bodies are a "deferred boundary": ids inside a closure
  * body are never cached (so calling a function twice re-runs the body). */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
   | ConsHead
   | ConsTail
   | ConstructorArg(string)
-  | TupleLabel(option(string))
+  | TupleLabel(Label.status)
   | Ascribed;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type flag =
   | Clean
   | Dirty;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance = {
   source: Id.t,
   path: list(projection),
@@ -30,12 +30,12 @@ type provenance = {
 /* StringMap rather than VarMap: remove_pat_bindings runs at every binder
  * over a map seeded with the whole builtins env, so lookups/removals must
  * not walk an assoc list. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type reuse_map = Maps.StringMap.t(provenance);
 
 let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
   prev_elab: Exp.t,
   prev_reuse_map: reuse_map,
@@ -44,20 +44,20 @@ type entry('state) = {
   state: 'state,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type current('state) = {
   id: Id.t,
   state: 'state,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type outbox('state) = {
   completed: t('state),
   current: option(current('state)),
@@ -169,8 +169,8 @@ let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
 
 let equal_provenance = (a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && Poly.equal(a.path, b.path)
-  && Poly.equal(a.flag, b.flag);
+  && List.equal(equal_projection, a.path, b.path)
+  && equal_flag(a.flag, b.flag);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -213,15 +213,13 @@ let reuse_map_for_co_ctx =
         if (!is_runtime_dependency(name)) {
           acc;
         } else {
-          switch (acc) {
-          | None => None
-          | Some(projected) =>
-            switch (Maps.StringMap.find(reuse_map, name)) {
-            | Some(prov) =>
-              Some(Maps.StringMap.set(projected, ~key=name, ~data=prov))
-            | None => None
+          OptUtil.Syntax.(
+            {
+              let* projected = acc;
+              let+ prov = Maps.StringMap.find(reuse_map, name);
+              Maps.StringMap.set(projected, ~key=name, ~data=prov);
             }
-          };
+          );
         },
     ~init=Some(empty_reuse_map),
     VarMap.to_list(co_ctx),
@@ -253,12 +251,6 @@ let remove_pat_bindings = (pat: Pat.t, reuse_map: reuse_map): reuse_map =>
     Pat.bound_vars(pat),
   );
 
-let pat_label = (pat: Pat.t): option(string) =>
-  switch (pat.term) {
-  | Label(name) => Some(name)
-  | _ => None
-  };
-
 let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
   let rec go =
           (path: list(projection), pat: Pat.t): list((string, provenance)) =>
@@ -268,8 +260,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Wild
     | Invalid(_)
     | Atom(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_) => []
     | Var(name) => [
         (
@@ -284,7 +275,6 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
     | Parens(p)
     | Projector(_, p) => go(path, p)
     | Asc(p, _) => go([Ascribed, ...path], p)
-    | TupLabel(label, p) => go([TupleLabel(pat_label(label)), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -292,14 +282,22 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       }
     | Tuple(ps) =>
       let arity = List.length(ps);
-      ps
-      |> List.mapi(~f=(i, p) => go([TupleIndex(arity, i), ...path], p))
-      |> List.concat;
+      List.concat_mapi(
+        ps,
+        ~f=(i, entry) => {
+          let path = [TupleIndex(arity, i), ...path];
+          switch (entry) {
+          | Grammar.Labeled(_, l, p) =>
+            go([TupleLabel(Label.status(l)), ...path], p)
+          | Unlabeled(p) => go(path, p)
+          };
+        },
+      );
     | ListLit(ps) =>
       let arity = List.length(ps);
-      ps
-      |> List.mapi(~f=(i, p) => go([ListIndex(arity, i), ...path], p))
-      |> List.concat;
+      List.concat_mapi(ps, ~f=(i, p) =>
+        go([ListIndex(arity, i), ...path], p)
+      );
     | Cons(hd, tl) =>
       go([ConsHead, ...path], hd) @ go([ConsTail, ...path], tl)
     };
@@ -325,6 +323,15 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
+/* The incremental cache works only outside calls: no entry is recorded,
+   reused, or used to update the reuse map inside a function call. Every
+   site that depends on this rule asks this predicate (reuse_check below;
+   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
+   eval_5_state_merge's isolated state for entries to record and replay),
+   so changing the rule here changes it everywhere. */
+let caches_here = (call_stack: CallStack.t): bool =>
+  List.is_empty(call_stack);
+
 let reuse_check =
     (
       ~call_stack: CallStack.t,
@@ -336,24 +343,23 @@ let reuse_check =
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () =
-    OptUtil.some_if(List.is_empty(call_stack) && !is_empty(prev), ());
+  let* () = Option.some_if(caches_here(call_stack) && !is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
   let* info = EvalInfo.find_opt(id, eval_info);
 
   let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
   let* () =
-    OptUtil.some_if(
+    Option.some_if(
       equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
       (),
     );
 
   let elab_same =
     Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
-  let* () = OptUtil.some_if(elab_same, ());
+  let* () = Option.some_if(elab_same, ());
 
   let* () =
-    OptUtil.some_if(
+    Option.some_if(
       EvalInfo.equal_probe_targets(
         entry.prev_probe_targets,
         info.probe_targets,

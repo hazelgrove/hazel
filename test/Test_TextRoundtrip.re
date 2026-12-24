@@ -43,11 +43,13 @@ let parse_or_fail = text =>
 let roundtripped_text = (z: Zipper.t): string =>
   MarkerParse.to_text(z) |> parse_or_fail |> MarkerParse.to_text;
 
-let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
+/* `load` runs in the test, so that listing the tests parses no slide. */
+let slide_roundtrip_case = ((name, load): (string, unit => Zipper.t)) =>
   test_case(
     name,
     `Slow,
     () => {
+      let z = load();
       let before = MarkerParse.to_text(z);
       let after = roundtripped_text(z);
       check(
@@ -66,7 +68,7 @@ let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
 let doc_slide_cases =
   Web.Init.documentation_slides
   |> List.map(~f=((name, p: PersistentZipper.t)) =>
-       (name, PersistentZipper.unpersist(p, ~root=Exp))
+       (name, () => PersistentZipper.unpersist(p, ~root=Exp))
      )
   |> List.map(~f=slide_roundtrip_case);
 
@@ -76,15 +78,24 @@ let doc_slide_cases =
    its own source. A hole regrout does not re-insert fails here.
    `hazel tutorial-verify --verbose` prints the diff. */
 let tutorial_lesson_cases =
-  Web.TutorialText.all
-  |> List.concat_map(~f=(spec: Web.Tutorial.spec) =>
+  List.zip_exn(Web.TutorialText.lessons, Tutorialslides.Slides.all)
+  |> List.concat_map(~f=((lesson: Web.TutorialText.lesson, (_, source))) => {
+       let spec = () => Lazy.force(lesson.spec);
        [
-         (spec.title ++ " (impl)", spec.your_impl),
-         (spec.title ++ " (tests)", spec.hidden_tests.tests),
-         ...Option.to_list(spec.solution)
-            |> List.map(~f=z => (spec.title ++ " (solution)", z)),
+         (lesson.title ++ " (impl)", () => spec().your_impl),
+         (lesson.title ++ " (tests)", () => spec().hidden_tests.tests),
        ]
-     )
+       @ (
+         Web.TutorialText.has_solution(source)
+           ? [
+             (
+               lesson.title ++ " (solution)",
+               () => Option.value_exn(spec().solution),
+             ),
+           ]
+           : []
+       );
+     })
   |> List.map(~f=slide_roundtrip_case);
 
 let text_fixed_point_case = (~name, text) =>
@@ -207,11 +218,10 @@ let arb_exp_roundtrip =
     QCheck_Util.arb_exp(~minimal_idents=true, 5),
     exp => {
       let text = render_exp_as_text(exp);
-      switch (MarkerParse.of_text(~root=Exp, text)) {
-      | None => false
-      | Some(z) =>
-        String.equal(MarkerParse.to_text(z), roundtripped_text(z))
-      };
+      MarkerParse.of_text(~root=Exp, text)
+      |> Option.exists(~f=z =>
+           String.equal(MarkerParse.to_text(z), roundtripped_text(z))
+         );
     },
   );
 
@@ -331,7 +341,7 @@ let deep_concave_count = (seg: Segment.t): int => {
       ~f=
         (n, p: Piece.t) =>
           switch (p) {
-          | Grout({shape: Concave, _}) => n + 1
+          | Grout({ shape: Concave, _ }) => n + 1
           | Tile(t) => n + List.sum((module Int), t.children, ~f=go)
           | _ => n
           },
@@ -364,8 +374,8 @@ let molds = (~keyword_sorts=true, seg: Segment.t): string => {
             let children = List.map(t.children, ~f=c => "[" ++ go(c) ++ "]");
             Some(String.concat(~sep=" ", label @ children) ++ sort);
           }
-        | Grout({shape: Concave, _}) => Some("{op hole}")
-        | Grout({shape: Convex, _}) => Some("{hole}")
+        | Grout({ shape: Concave, _ }) => Some("{op hole}")
+        | Grout({ shape: Convex, _ }) => Some("{hole}")
         | Projector(_) => Some("{projector}")
         | Secondary(_) => None,
     )
@@ -660,7 +670,72 @@ let fast_slow_cases =
     ],
   );
 
+let slow_parse_note_cases = [
+  test_case(
+    "The note reports UTF-8 bytes",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="failed",
+          "1 ¿ 2",
+        );
+      check(
+        bool,
+        "the hole marker occupies two bytes",
+        true,
+        String.is_substring(note, ~substring=", 6 bytes)"),
+      );
+    },
+  ),
+  test_case(
+    "The note keeps non-ASCII text readable",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="cli",
+          ~why="found ⧖",
+          String.make(59, 'a') ++ "¿¿",
+        );
+      check(
+        bool,
+        "markers as typed, cut between characters: " ++ note,
+        true,
+        String.is_substring(note, ~substring="found ⧖")
+        && String.is_suffix(note, ~suffix="a¿..."),
+      );
+    },
+  ),
+  test_case(
+    "A slow parse's note is one line",
+    `Quick,
+    () => {
+      let note =
+        PersistentZipper.slow_parse_note(
+          ~source="lesson\nname",
+          ~why="menhir: (Failure\n  \"at line 1\")",
+          "let x = f y in\nx",
+        );
+      check(
+        bool,
+        "preserves the escaped source label",
+        true,
+        String.is_substring(note, ~substring="lesson\\nname"),
+      );
+      check(
+        bool,
+        "no line break in " ++ note,
+        false,
+        String.contains(note, '\n'),
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("TextRoundtrip.SlowParseNote", slow_parse_note_cases),
   ("TextRoundtrip.TextReproducers", text_reproducer_cases),
   ("TextRoundtrip.SoleHoles", sole_hole_cases),
   ("TextRoundtrip.ConcaveMarker", concave_marker_cases),

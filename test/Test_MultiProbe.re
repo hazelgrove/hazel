@@ -26,7 +26,7 @@ let extract_line_comments = (code: string): (string, list(option(string))) => {
     | Some(first_hash) =>
       /* Look for the closing # after the first one */
       let after_first = first_hash + 1;
-      switch (Stdlib.String.index_from_opt(line, after_first, '#')) {
+      switch (String.index_from(line, after_first, '#')) {
       | Some(second_hash) =>
         let clean_line =
           String.sub(line, ~pos=0, ~len=first_hash) |> String.strip;
@@ -90,7 +90,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       let (clean_code, expected_comments) = extract_line_comments(code);
 
       /* Filter out lines with no expected probe and extract expected strings */
-      let expected_probes = expected_comments |> List.filter_map(~f=Fn.id);
+      let expected_probes = expected_comments |> List.filter_opt;
 
       /* Parse the clean code into a zipper */
       let zipper =
@@ -105,7 +105,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         Segment.root_id(Segment.skel(root_segment), root_segment);
 
       /* Compute statics */
-      let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+      let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
       let (info_map, _) =
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
 
@@ -129,7 +129,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   info_map,
                 )
               ) {
-              | Some(ids) => List.filter_map(~f=Fn.id, ids)
+              | Some(ids) => List.filter_opt(ids)
               | None => fail("MultiProbe returned None")
               },
           target_ids,
@@ -331,6 +331,13 @@ x # no probe #|},
       {|let x = ( # x #
   brush = "a", # "a" #
   palette = 1 + 2 # 1 + 2 #
+) in
+x # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Multi-line record of one field - probe its value",
+    ~code={|let x = ( # x #
+  brush = "a" # "a" #
 ) in
 x # no probe #|},
   ),
@@ -542,7 +549,7 @@ let test_header_toggle =
       let root_segment = Zipper.unselect_and_zip(zipper);
       let root_id =
         Segment.root_id(Segment.skel(root_segment), root_segment);
-      let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+      let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
       let (info_map, _) =
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
       let toggle = zipper => {

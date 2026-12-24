@@ -58,7 +58,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
   | Some(z) =>
-    let MakeTerm.{term, term_data, _} =
+    let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -737,6 +737,18 @@ f(5)|},
 
 let ascription_tests = [
   /* Basic ascriptions with unknown type (?) */
+  /* The tuple a value is lifted into has the value's id: there is one sample,
+     also when the value does not have the entry's type. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},
