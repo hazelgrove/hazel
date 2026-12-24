@@ -298,18 +298,6 @@ module Store = {
     | Model.Config(_) => ()
     };
 
-  /* See ScratchMode.Persist.save_before_leaving. */
-  let save_before_leaving = (model: Model.t) =>
-    switch (model) {
-    | Model.Scratch(m) =>
-      ScratchMode.Persist.save_before_leaving("scratch", m)
-    | Model.Documentation(m) =>
-      ScratchMode.Persist.save_before_leaving("doc", m)
-    | Model.Tutorial(_)
-    | Model.Exercises(_)
-    | Model.Config(_) => ()
-    };
-
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();
@@ -410,7 +398,7 @@ module Update = {
     | (SwitchMode(Tutorial), Tutorial(_)) => model |> raise_invalid_action
     | (SwitchMode(mode), _) =>
       WorkerClient.cancel();
-      Store.save_before_leaving(model);
+      Store.save_chats(model);
       (
         switch (mode) {
         | Scratch =>
@@ -454,7 +442,7 @@ module Update = {
       Model.Config(next) |> return;
     | (ShowConfig(config_type), _) =>
       WorkerClient.cancel();
-      Store.save_before_leaving(model);
+      Store.save_chats(model);
       let config = Store.load_config(~settings=globals.settings.core);
       Model.Config(
         ConfigurationMode.Model.switch_config(config_type, config),

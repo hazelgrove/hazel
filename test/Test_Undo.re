@@ -1917,6 +1917,59 @@ let tests = (
       },
     ),
     test_case(
+      "leaving a page stores nothing but chats",
+      `Quick,
+      () => {
+        let saved = HazelDB.cache^;
+        HazelDB.cache := Util.Maps.StringMap.empty;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () => {
+              /* a new slide, code and a chat, none of them autosaved */
+              let m = apply(apply(mk_model(), insert("1")), Save);
+              let m =
+                apply(apply(m, Editors(Scratch(AddSlide))), insert("2"));
+              let m = apply(m, assistant(llm_reply("Hello", chat_id(m))));
+              List.iter(
+                [
+                  (
+                    "switch of the mode",
+                    Page.Update.Editors(SwitchMode(Documentation)),
+                  ),
+                  ("config slide", Editors(ShowConfig(Shortcuts))),
+                  ("undo", undo),
+                ],
+                ~f=((label, leave): (string, Page.Update.t)) => {
+                  let before = HazelDB.cache^;
+                  let after = apply(m, leave) |> (_ => HazelDB.cache^);
+                  let written =
+                    Util.Maps.StringMap.to_alist(after)
+                    |> List.filter(~f=((key, value)) =>
+                         !
+                           Option.equal(
+                             String.equal,
+                             Util.Maps.StringMap.find(before, key),
+                             Some(value),
+                           )
+                       )
+                    |> List.map(~f=fst);
+                  check(
+                    list(string),
+                    label,
+                    [],
+                    List.filter(written, ~f=key =>
+                      !String.is_suffix(key, ~suffix=":agent")
+                    ),
+                  );
+                  HazelDB.cache := before;
+                },
+              );
+            },
+        );
+      },
+    ),
+    test_case(
       "undo keeps the chats of the other slides",
       `Quick,
       () => {
