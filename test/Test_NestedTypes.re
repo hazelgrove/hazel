@@ -903,6 +903,46 @@ let walks = [
       check(list(string), "no errors on E25", [], ErrorPrint.all(info_map));
     },
   ),
+  /* ErrorPrint.Print.term formats the failing term itself (e.g. an InfoTyp
+     error or an evaluated term with a shared DAG type) and must cut shared
+     types before Any.written_apart. */
+  test_case(
+    "ErrorPrint cuts shared DAG types inside failing terms",
+    `Quick,
+    () => {
+      let ty_err = t(TypParamAp(int_ty(), doubled(25, int_ty())));
+      let (_, m) =
+        Statics.utyp_to_info_map(
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          ty_err,
+          Id.Map.empty,
+        );
+      let errs = ErrorPrint.all(m) |> String.concat(~sep="\n");
+      check(bool, "InfoTyp error is cut", true, is_cut(errs));
+      check(
+        bool,
+        "InfoTyp error stays short",
+        true,
+        String.length(errs) < 3000,
+      );
+      let (samples, ctx) =
+        Test_DynamicTypInfer.first_probe_samples_and_ctx(
+          program(~body="^^probe((x : Int))", nest, "?", 25),
+        );
+      let sample = List.hd_exn(samples);
+      let (sample_info, _) = Statics.mk(CoreSettings.on, ctx, sample.value);
+      let sample_errs =
+        ErrorPrint.all(sample_info) |> String.concat(~sep="\n");
+      check(bool, "sample error is cut", true, is_cut(sample_errs));
+      check(
+        bool,
+        "sample error stays short",
+        true,
+        String.length(sample_errs) < 3000,
+      );
+    },
+  ),
 ];
 
 /* What is copied can go into a program, where a `…` for a type is a type variable
