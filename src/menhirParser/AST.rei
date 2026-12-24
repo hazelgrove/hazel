@@ -109,7 +109,7 @@ type typ =
   | RecType(tpat, typ)
   | ProofOfType(exp)
   | LabelType(string)
-  | ExplicitNonlabel
+  | ExplicitNonlabelType
   | TupLabelType(typ, typ)
   | IndicationTyp(typ)
   | ProdProjection(typ, typ)
@@ -136,7 +136,7 @@ and pat =
   | TupLabelPat(pat, pat)
   | LabelPat(string)
   | IndicationPat(pat)
-  | ExplicitNonlabel
+  | ExplicitNonlabelPat
 and exp =
   | ParenExp(exp)
   | Atom(Language.Atom.t)
@@ -182,12 +182,17 @@ and exp =
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
   | Module(list(mod_item))
-  | ModuleExp(pat, exp, exp)
+  | ModuleExp(mpat, exp, exp)
 and mod_item =
   | ModItemLet(pat, exp)
   | ModItemType(tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(pat, exp)
+  | ModItemModule(mpat, exp)
+and mpat =
+  | InvalidMPat(string)
+  | EmptyHoleMPat
+  | VarMPat(string)
+  | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
@@ -201,6 +206,7 @@ let gen_non_singleton_array: int => QCheck.Gen.t(array(int));
 let gen_non_empty_array: int => QCheck.Gen.t(array(int));
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
 let gen_string_literal: QCheck.Gen.t(string);
+let gen_float_literal: QCheck.Gen.t(float);
 let gen_label: QCheck.Gen.t(string);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
 let gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ);
@@ -211,5 +217,16 @@ let pat_typ_opt: pat => option(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);
+let shrink_mpat: QCheck.Shrink.t(mpat);
 let arb_typ: (~minimal_idents: bool=?, int) => QCheck.arbitrary(typ);
 let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
+
+/* How many more list-like elements the term being generated may have. */
+let ppx_size_budget: ref(int);
+/* Generators over every constructor, to a fixed depth. `size` is how many
+   list-like elements the term may have. Once they are used up, a sum type or
+   a `case` still gets the one element it needs. */
+let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
+let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
+let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
+let arb_exp_full: (~size: int=?, unit) => QCheck.arbitrary(exp);

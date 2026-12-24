@@ -1,13 +1,19 @@
 (include_subdirs unqualified)
 
-(executable
- (name haz3ltest)
+; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
+; (docs/performance.md). One stanza, as they share helpers.
+
+(executables
+ (names haz3ltest perf_budgets)
  (flags
   (:standard -open Core))
  (libraries
   core
+  editorWork
   web
   menhirParser
+  alcotest
+  cmdliner
   junit_alcotest
   bisect_ppx.runtime
   str
@@ -16,9 +22,29 @@
  (preprocess
   (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
 
+; Every file the tests open by path. One left out can change without the suite
+; running again.
+
+(alias
+ (name files-tests-read)
+ (deps
+  goldens/colors.tsv
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js
+  ../src/web/www/style/theme-generated.css
+  (source_tree ../hazel-programs)))
+
 (rule
  (alias runtest)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  (alias files-tests-read)
+  merge_junit.js
+  ; Or a run of one shard, or of the tests these select, would be cached as a
+  ; run of the suite.
+  (env_var HAZEL_TEST_SHARD)
+  (env_var HAZEL_TEST_SHARDS)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
  (action
   (setenv
    IDB_STUB
@@ -30,7 +56,15 @@
 
 (rule
  (alias test-quick)
- (deps ../src/web/www/index.html ../src/web/www/prebundle.js)
+ (deps
+  (alias files-tests-read)
+  merge_junit.js
+  ; Or a run of one shard, or of the tests these select, would be cached as a
+  ; run of the suite.
+  (env_var HAZEL_TEST_SHARD)
+  (env_var HAZEL_TEST_SHARDS)
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
  (action
   (setenv
    IDB_STUB
@@ -40,7 +74,24 @@
     %{dep:haz3ltest.bc.js}
     (run bash %{dep:run_node.sh} -q)))))
 
-; Every module here compiles, but only those haz3ltest reaches get linked: a
+; Named arguments, so that run_node.sh runs it in one process. --verbose prints
+; every count, also when all are within budget.
+
+(rule
+ (alias test-perf)
+ (deps
+  (env_var ALCOTEST_QUICK_TESTS)
+  (env_var ALCOTEST_TAGS))
+ (action
+  (setenv
+   IDB_STUB
+   ./%{dep:idb_stub.js}
+   (setenv
+    TEST_JS
+    %{dep:perf_budgets.bc.js}
+    (run bash %{dep:run_node.sh} test --verbose)))))
+
+; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).
 ; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
 ; references, e.g. [%show: Helper.t] becomes a use of Helper.
@@ -52,7 +103,7 @@
  (action
   (pipe-stdout
    (run ocamldep -modules %{deps})
-   (run %{exe:../scripts/check_test_linkage.exe}))))
+   (run %{exe:../scripts/check_test_linkage.exe} haz3ltest perf_budgets))))
 
 (alias
  (name test-linkage)
@@ -64,7 +115,46 @@
  (deps
   (alias test-linkage)))
 
+(cram
+ (applies_to test_slow_parse)
+ (deps ../src/CLI/cli.bc.js ../src/CLI/polyfill.js))
+
+; The script tests that test-quick runs; runtest finds them by itself.
+
 (alias
  (name test-quick)
  (deps
-  (alias test-linkage)))
+  (alias test-linkage)
+  (alias test_slow_parse)
+  (alias ../scripts/test_gen_bisect_exclude)))
+
+; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
+
+(rule
+ (alias test-run-node)
+ (deps
+  run_node.sh
+  merge_junit.js
+  dune
+  ../run_tests
+  ../src/web/www/index.html
+  ../src/web/www/prebundle.js)
+ (action
+  ; The real runner too, for what it exits with.
+  (setenv
+   REAL_IDB_STUB
+   %{dep:idb_stub.js}
+   (setenv
+    REAL_TEST_JS
+    %{dep:haz3ltest.bc.js}
+    (run node --test --test-reporter=dot %{dep:test_run_node.js})))))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-run-node)))
+
+(alias
+ (name test-quick)
+ (deps
+  (alias test-run-node)))

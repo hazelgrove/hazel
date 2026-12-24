@@ -5,10 +5,10 @@ open Haz3lcore;
 
 let shard_at = (~row, ~col): Measured.Shards.shard => (
   0,
-  Measured.mk_measurement(
-    Point.mk(~row, ~col),
-    Point.mk(~row, ~col=col + 3),
-  ),
+  Measured.{
+    origin: Point.mk(~row, ~col),
+    last: Point.mk(~row, ~col=col + 3),
+  },
 );
 
 let vertical_count = (~hx=0.192, ~min_col, shard_rows) =>
