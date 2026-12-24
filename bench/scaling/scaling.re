@@ -41,7 +41,11 @@ type stage =
   /* one digit typed into the middle of a program the editor has open: the
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
-  | Edit;
+  | Edit
+  /* Format with the caret at the end of the program */
+  | FormatAtEnd
+  /* Format with the whole program selected */
+  | FormatSelected;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -51,6 +55,8 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | FormatAtEnd => "format, caret at the end"
+  | FormatSelected => "format, all selected"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -60,7 +66,9 @@ let expected = (stage: stage): float =>
   | MakeTerm
   | Statics
   | Syntax
-  | Eval => 1.
+  | Eval
+  | FormatAtEnd
+  | FormatSelected => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
@@ -241,9 +249,48 @@ let with_caret_at =
   };
 };
 
-/* The work of each stage on the family's program of size n. */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
-  let text = family.text(n);
+/* The work of formatting a program, with the caret at its end and with all
+   of it selected. */
+let measure_format = (text: string): list((stage, int)) => {
+  let at_end = EditorWork.zipper_of(text);
+  /* Made here rather than by Select(All), which gets there a token at a
+     time. */
+  let selected: Zipper.t = {
+    ...at_end,
+    selection: Selection.mk(~focus=Right, Zipper.unselect_and_zip(at_end)),
+    relatives: {
+      siblings: ([], []),
+      ancestors: [],
+    },
+  };
+  let format = (zipper: Zipper.t): int => {
+    let syntax = CachedSyntax.init(zipper);
+    skip_uncounted();
+    let (result, work) =
+      count(() =>
+        Perform.go(
+          ~settings,
+          ~statics=CachedStatics.empty,
+          ~syntax,
+          ~root=Exp,
+          Format(Pretty),
+          {
+            zipper,
+            col_target: None,
+          },
+        )
+      );
+    if (Result.is_error(result)) {
+      failwith("scaling: cannot format");
+    };
+    work;
+  };
+  [(FormatAtEnd, format(at_end)), (FormatSelected, format(selected))];
+};
+
+/* The same for the stages a program goes through, typing a digit after
+   [edit_after] for the last of them. */
+let measure_stages = (edit_after: string, text: string): list((stage, int)) => {
   skip_uncounted();
   let (zipper, parse) =
     count(() =>
@@ -269,7 +316,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let (syntax_cache, syntax) =
     count(() => EditorWork.syntax(zipper, cached));
 
-  let caret = point_after(~sub=family.edit_after(n), text);
+  let caret = point_after(~sub=edit_after, text);
   let model: Editor.Model.t = {
     root: Exp,
     state: {
@@ -338,6 +385,15 @@ let runaway = (row: row): bool =>
     ~some=k => k > limit(row.family, row.stage) +. 1.,
     last_doubling(row),
   );
+
+/* The work of each stage on the family's program of size n. */
+let measure = (family: Families.t, n: int): list((stage, int)) => {
+  let text = family.text(n);
+  switch (family.edit_after) {
+  | Some(edit_after) => measure_stages(edit_after(n), text)
+  | None => measure_format(text)
+  };
+};
 
 let rec climb = (family: Families.t, n: int, rows: list(row)): list(row) =>
   if (n > family.largest || List.exists(runaway, rows)) {

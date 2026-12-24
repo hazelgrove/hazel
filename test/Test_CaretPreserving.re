@@ -57,7 +57,21 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
   | Error(_) => z
   };
 
-let chars = [|"a", "1", " ", "\n", "(", ")", "[", "]", ",", "+", "=", "#", "\""|];
+let chars = [|
+  "a",
+  "1",
+  " ",
+  "\n",
+  "(",
+  ")",
+  "[",
+  "]",
+  ",",
+  "+",
+  "=",
+  "#",
+  "\"",
+|];
 
 /* An edit, a fold, a probe or a comment, somewhere in the program. */
 let edit = (n: int): list(Action.t) => {
@@ -176,15 +190,14 @@ let rearrange = (which: int, k: int, seg: Segment.t): Segment.t => {
    (Segment.reassemble). */
 let change = (n: int, seg: Segment.t): Segment.t => {
   let k = n / 8;
-  let grouted =
-    Segment.regrout(Nib.Shape.(concave(), concave()));
+  let grouted = Segment.regrout(Nib.Shape.(concave(), concave()));
   switch (n mod 8) {
   | 0 => seg
   | 1 => SpaceNormalize.go(~canonicalize=true, seg)
   | 2 => seg |> SpaceNormalize.go |> PrettySegment.prettify
   | _ => grouted(rearrange(n mod 8, k, seg))
   };
-}
+};
 
 let finds_the_walks_place =
   QCheck.Test.make(
@@ -208,16 +221,14 @@ let finds_the_walks_place =
          )
     ),
     ((start, edits, select, changes)) => {
-      let z =
-        Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
       let actions = List.concat_map(~f=edit, edits) @ selection(select);
       let z = List.fold_left(~f=apply, ~init=z, actions);
       List.for_all(
         ~f=
           n => {
             /* Once, so that both get the same new ids. */
-            let changed =
-              lazy(change(n, Zipper.unselect_and_zip(z)));
+            let changed = lazy(change(n, Zipper.unselect_and_zip(z)));
             let f = _ => Lazy.force(changed);
             let direct = CaretPreserving.transform(z, f);
             let walked = CaretPreserving.transform_by_walking(z, f);
@@ -251,10 +262,7 @@ let tests = [
   (
     "CaretPreserving: agrees with walking",
     [
-      QCheck_alcotest.to_alcotest(
-        ~speed_level=`Quick,
-        finds_the_walks_place,
-      ),
+      QCheck_alcotest.to_alcotest(~speed_level=`Quick, finds_the_walks_place),
     ],
   ),
 ];

@@ -7,8 +7,9 @@ type t = {
   text: int => string,
   /* Where the edit goes: right after the first occurrence of this text,
      about halfway through the program. It types a digit there, so the text
-     should end in a number (or a name). */
-  edit_after: int => string,
+     should end in a number (or a name). None for a family that measures
+     formatting the program instead (scaling.re's measure_format). */
+  edit_after: option(int => string),
   /* The largest size measured, a power of two and at least 4. */
   largest: int,
 };
@@ -130,73 +131,83 @@ let all: list(t) = [
   {
     name: "sum type",
     text: sum_type,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 64,
   },
   {
     name: "values of a sum type",
     text: sum_type_values,
-    edit_after: n => lit(2 * n),
+    edit_after: Some(n => lit(2 * n)),
     largest: 16,
   },
   {
     name: "function chain",
     text: function_chain,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 32,
   },
   {
     name: "let chain",
     text: EditorWork.let_chain,
-    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    edit_after: Some(n => Printf.sprintf("x%d + 1", n / 2 - 1)),
     largest: 64,
   },
   {
     name: "type chain",
     text: type_chain,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 32,
   },
   {
     name: "nested lets",
     text: nested_lets,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 64,
   },
   {
     name: "nested functions",
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
-    edit_after: n => Printf.sprintf("in f%d(x", n / 2),
+    edit_after: Some(n => Printf.sprintf("in f%d(x", n / 2)),
     largest: 32,
   },
   {
     name: "nested parens",
     text: nested_parens,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 64,
+  },
+  {
+    /* A format puts the caret, and any selection, back where it was in the
+       new program. Getting there a token at a time grew as n^2: 70 s at the
+       end of a list of 3000 (CaretPreserving). Large, as the walk was small
+       next to the rest of a format at the sizes of the other families. */
+    name: "format a long list",
+    text: EditorWork.items("[", "]"),
+    edit_after: None,
+    largest: 1024,
   },
   {
     name: "list",
     text: EditorWork.items("[", "]"),
-    edit_after: n => Printf.sprintf(", %d", n / 2),
+    edit_after: Some(n => Printf.sprintf(", %d", n / 2)),
     largest: 64,
   },
   {
     name: "tuple",
     text: EditorWork.items("(", ")"),
-    edit_after: n => Printf.sprintf(", %d", n / 2),
+    edit_after: Some(n => Printf.sprintf(", %d", n / 2)),
     largest: 64,
   },
   {
     name: "labeled tuple",
     text: labeled_tuple,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 256,
   },
   {
     name: "nested recursive",
     text: nested_recursive,
-    edit_after: middle_lit,
+    edit_after: Some(middle_lit),
     largest: 4,
   },
 ];

@@ -233,8 +233,7 @@ let restore_selection =
     let p: Piece.t =
       switch (p) {
       | Tile(t) =>
-        let shards =
-          Id.Map.find(taken^, t.id) |> Option.value(~default=[]);
+        let shards = Id.Map.find(taken^, t.id) |> Option.value(~default=[]);
         let shards =
           switch (grow_direction) {
           | Left => t.shards @ shards
@@ -363,24 +362,27 @@ let iter_spots =
     | [p, ...after] =>
       switch (p) {
       | Tile(tile) =>
-        List.iteri(tile.children, ~f=(child, c) => {
-          let frame = {
-            tile,
-            child,
-            before_rev: pre_rev,
-            after,
-          };
-          let frames = [frame, ...frames];
-          enter(
-            frame,
-            {
-              pre_rev: [],
-              suf: c,
-              frames,
-            },
-          );
-          go(frames, [], c);
-        })
+        List.iteri(
+          tile.children,
+          ~f=(child, c) => {
+            let frame = {
+              tile,
+              child,
+              before_rev: pre_rev,
+              after,
+            };
+            let frames = [frame, ...frames];
+            enter(
+              frame,
+              {
+                pre_rev: [],
+                suf: c,
+                frames,
+              },
+            );
+            go(frames, [], c);
+          },
+        )
       | Grout(_)
       | Secondary(_)
       | Projector(_) => ()
@@ -414,9 +416,7 @@ let find_spot =
      child it is in. */
   let wanted =
     List.fold(
-      ancestor_ids,
-      ~init=Id.Map.empty,
-      ~f=(m, (id, shard, child_idx)) =>
+      ancestor_ids, ~init=Id.Map.empty, ~f=(m, (id, shard, child_idx)) =>
       Id.Map.set(m, ~key=id, ~data=(shard, child_idx))
     );
   let nearest = ref(Id.Map.empty);
