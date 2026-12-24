@@ -397,6 +397,21 @@ let pattern_equivalence_projection_test =
     )
   });
 
+/* An ill-kinded annotation that names no type function is `?`, as one written
+   `?` is. The let took it for no annotation, and analyzed the rest of the list
+   at the type of its head: with a hole there, both forms give the fix's body in
+   the tuple that its binder says it is. */
+let pattern_equivalence_ill_kinded_test =
+  test_case("Pattern equivalence at an ill-kinded annotation", `Quick, () =>
+    List.iter(["(+ A)(())", "Int(Int)", "?"], ~f=typ =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("? :: (fix (x=()) -> ())"),
+        Test_Statics_Prelude.parse_typ(typ),
+      )
+    )
+  );
+
 /* A type to write in a program, and two values of it. `aliases` declares the
    aliases that `typ` and the values use, innermost first. */
 type aliased = {
@@ -1149,6 +1164,7 @@ let tests = (
       qcheck_cast_to_alias_test,
     ),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
