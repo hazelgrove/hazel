@@ -350,10 +350,43 @@ let not_vacuous = () =>
     },
   );
 
+/* Implicitly cast expressions (EvalInfo.with_elab_ids) share prev_elab between
+   the term id and the synthetic Asc id; when both finish in one batch,
+   short-circuited subexpressions must still be cleared. */
+let cast_short_circuit = () =>
+  List.iter(
+    [
+      "let x : Int = false && (let a = 1 in true) in let y = 2 in y",
+      "let x : Int = true || (let a = 1 in false) in let y = 2 in y",
+    ],
+    ~f=src => {
+      let { statics, finished, _ } = load(src);
+      let all = EvalWorklist.pending_ids(statics.info_map);
+      check_batches(all, [finished]);
+      let left =
+        EvalWorklist.remove_streamed_ids(
+          ~finished=IncrEval.empty_outbox,
+          IncrEval.outbox_of_completed(finished),
+          all,
+        );
+      check(
+        int,
+        "nothing waits after short-circuit cast",
+        0,
+        Id.Map.length(left),
+      );
+    },
+  );
+
 let tests = (
   "PendingCode",
   [
     test_case("the programs wait and finish", `Quick, not_vacuous),
+    test_case(
+      "cast-wrapped short-circuit expressions clear their skipped branch",
+      `Quick,
+      cast_short_circuit,
+    ),
     shuffled_law(
       ~name="batches in any order leave the worklist's unfinished ids",
       EvalWorklist.pending_ids,

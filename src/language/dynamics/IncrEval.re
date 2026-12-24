@@ -187,8 +187,10 @@ let newly_finished_ids =
       let f_exp = (continue, e: Exp.t): Exp.t => {
         let id = Exp.rep_id(e);
         acc := [id, ...acc^];
-        /* the root's own id may be on more than one node */
-        Id.equal(id, root_id) || !has_entry(id) ? continue(e) : e;
+        /* the root's own id may be on more than one node, or wrapped in
+         * implicit casts (EvalInfo.with_elab_ids) whose own entry shares this
+         * prev_elab and stops at root_id */
+        EvalInfo.is_cast_of(root_id, e) || !has_entry(id) ? continue(e) : e;
       };
       let _ = TermBase.Exp.map_term(~f_exp, entry.prev_elab);
       ();
