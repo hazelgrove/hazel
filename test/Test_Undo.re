@@ -1557,6 +1557,64 @@ let tests = (
       },
     ),
     test_case(
+      "an import that leaves a Probes lesson keeps the imported auto-probe",
+      `Quick,
+      () => {
+        module Probes = Test_TutorialProbeSettings;
+        let saved = HazelDB.cache^;
+        Exn.protect(
+          ~finally=() => HazelDB.cache := saved,
+          ~f=
+            () =>
+              Probes.with_settings((_, _) => {
+                Editors.StoreMode.save(Scratch);
+                let m = apply(mk_model(), set(SetAutoprobe(All)));
+                let lesson =
+                  TutorialMode.Model.of_spec(
+                    ~settings=settings_of(m).core,
+                    ~instructor_mode=false,
+                    Probes.lesson("Probes / Arithmetic and Holes"),
+                  );
+                let in_lesson =
+                  apply_with_scheduled(
+                    with_editors(
+                      m,
+                      Tutorial({
+                        current: 0,
+                        exercises: [lesson],
+                      }),
+                    ),
+                    Start,
+                  );
+                let json =
+                  import_json({
+                    ...settings_of(m),
+                    autoprobe_mode: Off,
+                  });
+                let imported =
+                  apply_with_scheduled(
+                    in_lesson,
+                    Globals(FinishImportAll(Some(json))),
+                  );
+                let check_auto = (label, expected, m) =>
+                  check(
+                    bool,
+                    label,
+                    true,
+                    Haz3lcore.AutoProbe.equal(
+                      settings_of(m).autoprobe_mode,
+                      expected,
+                    ),
+                  );
+                check_auto("imported", Off, imported);
+                let undone = apply_with_scheduled(imported, undo);
+                let redone = apply_with_scheduled(undone, redo);
+                check_auto("redone", Off, redone);
+              }),
+        );
+      },
+    ),
+    test_case(
       "undoing an import that opened a Probes lesson keeps the user's auto-probe",
       `Quick,
       () => {

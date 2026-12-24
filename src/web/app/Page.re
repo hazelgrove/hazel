@@ -497,10 +497,22 @@ module Update = {
     };
   };
 
+  let is_full_import = (action: t): bool =>
+    switch (action) {
+    | Globals(FinishImportAll(Some(_))) => true
+    /* This asks for one action by name, so it is false for any other,
+       including ones added later. */
+    | _ => false
+    };
+
   /* History restores whole pages without going through update_model. Both
-     paths must observe lesson changes, including leaving the Probes folder. */
+     paths must observe lesson changes, including leaving the Probes folder.
+     `replaces_settings` says that the change was an import, or undid or redid
+     one: the choice saved on entering a Probes lesson is then no longer the
+     user's, and `user_autoprobe` replaces it. */
   let sync_tutorial_settings =
       (
+        ~replaces_settings: bool,
         ~user_autoprobe: Haz3lcore.AutoProbe.t,
         ~schedule_action: t => unit,
         model: Model.t,
@@ -513,6 +525,9 @@ module Update = {
       | Exercises(_)
       | Config(_) => None
       };
+    if (replaces_settings) {
+      TutorialSlideInit.set_user_autoprobe(user_autoprobe);
+    };
     TutorialSlideInit.maybe_apply_on_change(
       ~autoprobe=user_autoprobe,
       ~set_autoprobe=m => schedule_action(Globals(Set(ApplyAutoprobe(m)))),
@@ -537,6 +552,7 @@ module Update = {
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
     sync_tutorial_settings(
+      ~replaces_settings=is_full_import(action),
       ~user_autoprobe=model.globals.settings.autoprobe_mode,
       ~schedule_action,
       model,

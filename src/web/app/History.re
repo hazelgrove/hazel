@@ -133,12 +133,8 @@ module Update = {
           full_import: entry.full_import,
           user_autoprobe: user_autoprobe(model.current),
         };
-      /* An import can start or end in a Probes lesson, whose saved choice is
-         then the one the import brought, not the one being restored. */
-      if (entry.full_import) {
-        TutorialSlideInit.set_user_autoprobe(entry.user_autoprobe);
-      };
       Page.Update.sync_tutorial_settings(
+        ~replaces_settings=entry.full_import,
         ~user_autoprobe=
           entry.full_import
             ? entry.user_autoprobe : current.globals.settings.autoprobe_mode,
@@ -196,13 +192,7 @@ module Update = {
               Model.{
                 state: model.current,
                 focus,
-                full_import:
-                  switch (action) {
-                  | Globals(FinishImportAll(Some(_))) => true
-                  /* The flag asks for this one action by name, so it is false
-                     for any other, including ones added later. */
-                  | _ => false
-                  },
+                full_import: Page.Update.is_full_import(action),
                 user_autoprobe,
               },
           },
