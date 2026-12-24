@@ -1411,8 +1411,48 @@ let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
   switch (Mark.highest(marks)) {
   | None => div_ok([text(Cls.show(cls))])
   | Some(DuplicateLabel(name, _)) => duplicate_label_view(name)
-  /* The only mark statics puts on a module's name. */
-  | Some(_) => div_err([text("Invalid module name")])
+  /* Not marks statics puts on a module's name. */
+  | Some(
+      BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
+      Free(_) |
+      IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypFreeTypeVariable(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      ExpectedStringLiteral |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid module name")])
   };
 
 let view_of_info = (~globals, ci): list(Node.t) => {
