@@ -59,6 +59,11 @@ let ident_or_keyword = function
   | "forall" -> FORALL
   | "proof_object" -> PROOF_OBJECT
   | "proof_of" -> PROOF_OF
+  (* Menhir has no derivation syntax, and the editor expands these words as
+     form openers rather than names or labels. *)
+  | "of_prop" | "of_ctx" | "of_jdmt"
+  | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
+      raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
   | i -> IDENT i
 
 let advance_line lexbuf =
