@@ -68,7 +68,7 @@ type refinement =
    place could be a member that the other lacks. Of an argument that is a module its
    own cast finds out, and waits if it has to ([seal]); so here such signatures only
    have to meet, and the rest of the two types for good. */
-let meet_of_sums = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
+let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
   if (Typ.has_hole_item(ty_con) || Typ.has_hole_item(ty)) {
     let* _ =
       meet_for_good(
@@ -101,7 +101,7 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
   let compute = () => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
-    let+ met = meet_of_sums(ty_con, ty);
+    let+ met = meet_with_payload(ty_con, ty);
     Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
   };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
@@ -318,7 +318,7 @@ let is_recursive = (ty: Typ.t): bool =>
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
   | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Option.is_some(meet_for_good(own, ty))
+    Option.is_some(meet_with_payload(own, ty))
     && Typ.is_more_precise(Ctx.empty, own, ty)
   | Some(_)
   | None => false
@@ -449,15 +449,15 @@ let seal =
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
   /* A member that the signature does not declare but keeps, and that a hole
      item after it may bind again. The module then stays in a cast to `{ ? }`,
-     where such a member is not taken to be known, and the declared ones go
-     after the holes, as those are. */
+     where such a member is not taken to be known, and the declared ones before
+     the last hole go after it, as those are. */
   let has_undecided =
     sig_has_hole
     && List.existsi(items, ~f=(i, item) =>
          i < last_hole
          && (
            switch (type_name(item)) {
-           | Some(name) => !is_type_member(name)
+           | Some(name) => is_last_of_name(i, name) && !is_type_member(name)
            | None => List.exists(Mod.labels(item), ~f=x => !is_declared(x))
            }
          )
@@ -636,9 +636,7 @@ let seal =
               be no more of it. */
            let holes =
              sig_has_hole ? List.filter(items, ~f=Mod.is_hole_item) : [];
-           if (has_undecided) {
-             extra_types @ undeclared @ holes @ type_members @ declared;
-           } else if (sig_has_hole && has_hole) {
+           if (sig_has_hole && has_hole) {
              /* Each stays at its place, before a hole item or after it. */
              let member = (item: Mod.t): option((bool, string)) =>
                switch (type_name(item)) {
@@ -650,19 +648,34 @@ let seal =
              let same = (item, other) =>
                Option.equal(Poly.equal, member(item), member(other));
              let cast = type_members @ extra_types @ declared @ undeclared;
-             let placed =
-               List.filter_mapi(items, ~f=(i, item) =>
-                 if (Mod.is_hole_item(item)) {
-                   Some(item);
-                 } else if (List.exists(
-                              List.drop(items, i + 1),
-                              ~f=same(item),
-                            )) {
-                   None;
-                 } else {
-                   List.find(cast, ~f=same(item));
+             let is_moved = item =>
+               has_undecided
+               && (
+                 switch (member(item)) {
+                 | Some((true, name)) => is_type_member(name)
+                 | Some((false, label)) => is_declared(label)
+                 | None => false
                  }
                );
+             let place = (i, item) =>
+               if (Mod.is_hole_item(item)) {
+                 Some(item);
+               } else if (List.exists(
+                            List.drop(items, i + 1),
+                            ~f=same(item),
+                          )) {
+                 None;
+               } else {
+                 List.find(cast, ~f=same(item));
+               };
+             let (until_last_hole, after) =
+               List.split_n(List.mapi(items, ~f=place), last_hole + 1);
+             let (moved, until_last_hole) =
+               List.partition_tf(
+                 List.filter_opt(until_last_hole),
+                 ~f=is_moved,
+               );
+             let placed = until_last_hole @ moved @ List.filter_opt(after);
              let is_missing = item =>
                !List.exists(placed, ~f=other => phys_equal(other, item));
              placed @ List.filter(cast, ~f=is_missing);

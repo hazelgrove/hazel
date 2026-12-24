@@ -660,6 +660,8 @@ type with_hole = {
   after: list((string, string)),
   /* Where the module goes, as `$`, and what is asked of it there. */
   use: string,
+  /* What is asked of the module once it is `m`. */
+  asked: string,
   /* Whether it goes through `?` on the way. */
   through_unknown: bool,
 };
@@ -705,7 +707,8 @@ let gen_sig: Gen.t(string) = {
   return("{ " ++ String.concat(~sep="; ", items) ++ " }");
 };
 
-/* How a module gets to where it is `m`. */
+/* How a module gets to where it is `m`. What is never run is `?`, or its type would be
+   expected of the module. */
 let through_unknown_ways_before = [
   "let m : ? = $ in ",
   "let m = ($ : ?) in ",
@@ -717,8 +720,8 @@ let through_unknown_ways_before = [
   "let q : ? = { let i = $ } in let m = q.i in ",
   "let q : { let i : ? } = { let i = $ } in let m = q.i in ",
   "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
-  "let m = (if true then ($ : ?) else 0) in ",
-  "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => 0 end in ",
+  "let m = (if true then ($ : ?) else (0 : ?)) in ",
+  "type S = + A(?) + B in let m = case (A($) : S) | A(m) => m | B => (0 : ?) end in ",
 ];
 /* The same, where `*` is what is done with it. */
 let through_unknown_around = [
@@ -726,18 +729,18 @@ let through_unknown_around = [
   "(fun (m : ?) -> *)($)",
   "(fun (u, m) -> *)(0, $)",
   "(let f = fun m -> * in f($))",
-  "(case ([$] : [?]) | [m] => * | _ => 0 end)",
+  "(case ([$] : [?]) | [m] => * | _ => (0 : ?) end)",
   "(case ((0, $) : ?) | (_, m) => * end)",
-  "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => 0 end)",
-  "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => 0 end)",
-  "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => 0 end)",
+  "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => (0 : ?) end)",
+  "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => (0 : ?) end)",
+  "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => (0 : ?) end)",
 ];
 let known = [
   "let m = $ in ",
   "let n = $ in let m = n in ",
   "let q = { let i = $ } in let m = q.i in ",
   "let f = fun u -> $ in let m = f(0) in ",
-  "let l = [$] in case l | [m] => * | _ => 0 end",
+  "let l = [$] in case l | [m] => * | _ => (0 : ?) end",
 ];
 
 let gen_with_hole: Gen.t(with_hole) = {
@@ -774,6 +777,7 @@ let gen_with_hole: Gen.t(with_hole) = {
     use:
       (String.contains(way, '*') ? way : way ++ "*")
       |> String.substr_replace_all(~pattern="*", ~with_=asked),
+    asked,
     through_unknown,
   });
 };
@@ -789,6 +793,19 @@ let with_hole_filled = ({ before, after, use, _ }, item) =>
            List.map(before, ~f=snd) @ [item] @ List.map(after, ~f=snd),
          )
       ++ " }",
+  );
+
+let without_hole = ({ before, after, use, _ }) =>
+  String.substr_replace_all(
+    use,
+    ~pattern="$",
+    ~with_=
+      switch (before @ after) {
+      /* `{ }` is one with a hole. */
+      | [] => "{}"
+      | items =>
+        "{ " ++ String.concat(~sep="; ", List.map(items, ~f=snd)) ++ " }"
+      },
   );
 
 /* What a program without errors evaluates to and steps to, which is the same. */
@@ -856,6 +873,30 @@ let filled_gives_the_same = drawn => {
     );
   | Some(_)
   | None => ()
+  };
+  true;
+};
+
+/* A module without a hole never waits: what is asked of it gives through `?` what it
+   gives where nothing does. */
+let whole_modules_do_not_wait = drawn => {
+  let through = without_hole(drawn);
+  let direct =
+    without_hole({
+      ...drawn,
+      use: "let m = $ in " ++ drawn.asked,
+    });
+  switch (result_of(direct)) {
+  /* The question is wrong. */
+  | None => ()
+  | Some(result) =>
+    incr(laws_said);
+    check(
+      option(string),
+      direct ++ ", and " ++ through,
+      Some(result),
+      result_of(through),
+    );
   };
   true;
 };
@@ -1245,6 +1286,14 @@ let tests = (
         Gen.bool,
       ),
       prints_as_it_reads,
+    ),
+    law(
+      "A module without a hole gives through ? what it gives directly",
+      ~count=300,
+      ~enough=40,
+      ~print=without_hole,
+      gen_with_hole,
+      whole_modules_do_not_wait,
     ),
   ],
 );

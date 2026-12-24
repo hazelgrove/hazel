@@ -1135,6 +1135,8 @@ let module_depth: Typ.t => int = {
               }
             ),
           )
+      /* What a function takes is no part of it. */
+      | Arrow(_, ty) => go(ty)
       /* Any other form has one only in its parts. */
       | _ => deepest(TypWalk.parts(ty))
       }
@@ -1152,6 +1154,8 @@ let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
   let rec go = (~level, ty) =>
     TypWalk.visit(visits_at(level), ty, () =>
       switch (Typ.term_of(ty)) {
+      /* What a function takes is as it was: only its results come from it. */
+      | Arrow(ty_in, ty) => Arrow(ty_in, go(~level, ty)) |> Typ.temp
       | Sig(s) =>
         level == 0 || module_depth(ty) == 1
           ? Typ.any_module
@@ -1313,14 +1317,10 @@ let at_unknown =
         );
       List.exists(changed, ~f=fst)
         ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
-    /* Of a type of another form it is not looked at which part goes where, only
-       whether [ana] leaves out anything: at its own type nothing goes through
-       `?`. A type of which statics asks only the form (`syn`) expects nothing. */
-    | _ =>
-      Typ.has_unknown(ana)
-      && !Typ.has_synswitch(ana)
-      && !Typ.is_more_precise(ctx, ana, ty)
-        ? go(~ana=unknown, ty) : None
+    /* Two types of any other forms do not show that a module goes where [ana] has
+       a `?`, and a module that does not must not wait: recursive types, and
+       tuples whose entries are not lined up yet. */
+    | _ => None
     };
   };
   /* Most programs have no such module, and are not normalized for this. */
