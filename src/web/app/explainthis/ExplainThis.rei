@@ -5,6 +5,7 @@ let mk_translation_doc:
 let mk_translation:
   (~globals: Globals.t, ~inject: ExplainThisUpdate.update => 'a, string) =>
   (list(Util.WebUtil.Node.t), ColorSteps.t);
+let expand_arrow_style: FontMetrics.t => string;
 type doc = {
   group: ExplainThisForm.group,
   form: ExplainThisForm.form,
@@ -26,11 +27,18 @@ type decision_deduction = {
 };
 type info_deduction = option(DrvGrading.VerifiedTree.info);
 let narrow_color_map:
-  (~globals: Globals.t, unit => ColorSteps.colorMap) =>
+  (
+    ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
+    unit => ColorSteps.colorMap
+  ) =>
   option(ColorSteps.colorMap);
 let get_color_map_deduction:
   (
     ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
     ~explainThisModel: ExplainThisModel.t,
     info_deduction
   ) =>
@@ -41,6 +49,8 @@ let color_map_of: (~globals: Globals.t, decision) => ColorSteps.t;
 let get_color_map:
   (
     ~globals: Globals.t,
+    ~mode: EditorMode.t,
+    ~tutorial_reference_available: bool,
     ~explainThisModel: ExplainThisModel.t,
     option(Language.Statics.Info.t)
   ) =>
