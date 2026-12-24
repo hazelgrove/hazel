@@ -299,11 +299,15 @@ let append_trace = (before, after): annotation_trace => {
 };
 
 /* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
+   lexeme-only and tile-completion-only edits invalidate caches/reuse.
+   A term is asked about itself first: the walks below are as long as the
+   term, and the traces build it again. */
 let with_annotation_trace =
     (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, a: 'a, b: 'a)
     : bool =>
-  eq(a, b) && equal_annotation_trace(trace(a), trace(b));
+  phys_equal(a, b)
+  || eq(a, b)
+  && equal_annotation_trace(trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({

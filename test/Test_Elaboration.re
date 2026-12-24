@@ -1781,7 +1781,62 @@ module RuntimeSafeElaboration = {
     ),
   ];
 
-  let tests = no_alias_in_any_elaboration @ alias_tests;
+  let statics_of = (e: Exp.t) =>
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+
+  let check_marks = (expected: list(Mark.t), e: Exp.t, info_map) =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+    | Some({ marks, _ }) =>
+      check(
+        list(string),
+        "marks",
+        List.map(~f=Mark.show, expected),
+        List.map(~f=Mark.show, marks),
+      )
+    | None => fail("no info for the expression")
+    };
+
+  /* Transition implements no BuiltinFun of this name, so it elaborates to
+     Invalid, marked free, and applying it is indeterminate. No surface syntax
+     reaches this, so the terms are built by hand. */
+  let unimplemented_builtin = (~kind: string, name: string) =>
+    test_case(
+      "BuiltinFun of " ++ kind ++ " is Invalid",
+      `Quick,
+      () => {
+        let builtin = E.builtin_fun(name);
+        let expected = E.(ap(Forward, invalid(name), empty_hole()));
+        let (info_map, elab) =
+          statics_of(E.(ap(Forward, builtin, empty_hole())));
+        check(dhexp_typ, "elaboration", expected, elab);
+        check_marks([Free(name)], builtin, info_map);
+        check(dhexp_typ, "result", expected, evaluate(elab));
+      },
+    );
+
+  let implemented_builtin =
+    test_case(
+      "BuiltinFun of an OCaml builtin stays one",
+      `Quick,
+      () => {
+        let builtin = E.builtin_fun("string_length");
+        let ap = E.(ap(Forward, builtin, string("abc")));
+        let (info_map, elab) = statics_of(ap);
+        check(dhexp_typ, "elaboration", ap, elab);
+        check_marks([], builtin, info_map);
+        check(dhexp_typ, "result", E.int(3), evaluate(elab));
+      },
+    );
+
+  let tests =
+    no_alias_in_any_elaboration
+    @ alias_tests
+    @ [
+      implemented_builtin,
+      unimplemented_builtin(~kind="an unknown name", "x"),
+      unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
+      unimplemented_builtin(~kind="a constant", "pi"),
+    ];
 };
 
 let tests = [
