@@ -278,9 +278,7 @@ let with_navigator = (nav: Js.Unsafe.any, f: unit => 'a): 'a => {
       })|},
     );
   let restore = Js.Unsafe.fun_call(swap, [|nav|]);
-  Exn.protect(~f, ~finally=() =>
-    ignore(Js.Unsafe.fun_call(restore, [||]))
-  );
+  Exn.protect(~f, ~finally=() => ignore(Js.Unsafe.fun_call(restore, [||])));
 };
 
 let toast_tests = [
@@ -291,25 +289,22 @@ let toast_tests = [
       FakePage.with_props(
         FakePage.document(),
         [
-          (
-            "getElementById",
-            Js.Unsafe.inject(Js.wrap_callback(_ => ninja)),
-          ),
+          ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => ninja))),
         ],
         () =>
-          Page.View.view(
-            ~log_model=
-              LogSidebar.Model.{
-                messages: [],
-                is_playing: false,
-                current_step: 0,
-                total_steps: 0,
-                show_details: false,
-              },
-            ~get_log_and=_ => (),
-            ~inject=_ => Ui_effect.Ignore,
-            page,
-          ),
+        Page.View.view(
+          ~log_model=
+            LogSidebar.Model.{
+              messages: [],
+              is_playing: false,
+              current_step: 0,
+              total_steps: 0,
+              show_details: false,
+            },
+          ~get_log_and=_ => (),
+          ~inject=_ => Ui_effect.Ignore,
+          page,
+        )
       )
       |> H.unsafe_convert_exn;
     let toast = H.select_first_exn(vdom, ~selector="#link-toast");
@@ -326,7 +321,12 @@ let toast_tests = [
       Some("true"),
       attr_of("aria-atomic", toast),
     );
-    check(string, "empty until copy", "", String.strip(H.inner_text(toast)));
+    check(
+      string,
+      "empty until copy",
+      "",
+      String.strip(H.inner_text(toast)),
+    );
   }),
   case("copying a link updates and resets the status region text", () => {
     let h = Js.Unsafe.fun_call(make_toast_harness, [||]);
@@ -383,50 +383,52 @@ let toast_tests = [
           ("clearTimeout", Js.Unsafe.get(h, "clearTimeout")),
         ],
         () =>
-          FakePage.with_props(
-            FakePage.document(),
-            [
-              ("getElementById", Js.Unsafe.get(h, "getElementById")),
-              ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
-              ("body", Js.Unsafe.get(exec_copy, "body")),
-              ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
-            ],
-            () => {
-              ScratchMode.Update.encode_scratch_slide(model);
-              check(bool, "shown after copy", true, shown());
-              check(
-                string,
-                "text set after copy",
-                "Link copied",
-                text_of_toast(),
-              );
-              /* Repeat copy while still shown: clears then re-inserts on tick */
-              ScratchMode.Update.encode_scratch_slide(model);
-              check(
-                string,
-                "cleared for re-announcement",
-                "",
-                text_of_toast(),
-              );
-              run_timers(0.0);
-              check(
-                string,
-                "restored on next tick",
-                "Link copied",
-                text_of_toast(),
-              );
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            ("getElementById", Js.Unsafe.get(h, "getElementById")),
+            ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
+            ("body", Js.Unsafe.get(exec_copy, "body")),
+            ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
+          ],
+          () => {
+            ScratchMode.Update.encode_scratch_slide(model);
+            check(bool, "shown after copy", true, shown());
+            check(
+              string,
+              "text set after copy",
+              "Link copied",
+              text_of_toast(),
+            );
+            /* Repeat copy while still shown: clears then re-inserts on tick */
+            ScratchMode.Update.encode_scratch_slide(model);
+            check(string, "cleared for re-announcement", "", text_of_toast());
+            run_timers(0.0);
+            check(
+              string,
+              "restored on next tick",
+              "Link copied",
+              text_of_toast(),
+            );
             /* After hide + fade timers, class and text are cleared */
             run_timers(2000.0);
             check(bool, "hidden after 2s", false, shown());
             run_timers(300.0);
             check(string, "cleared after fade", "", text_of_toast());
           },
-        ),
-    )
+        )
+      )
     );
   }),
   case("copy toast waits for clipboard writeText and reports failure", () => {
-    let run_case = (~exec_ok: bool, ~action: [ | `Resolve | `Reject ]) => {
+    let run_case =
+        (
+          ~exec_ok: bool,
+          ~action: [
+             | `Resolve
+             | `Reject
+           ],
+        ) => {
       let h = Js.Unsafe.fun_call(make_toast_harness, [||]);
       let toast = Js.Unsafe.get(h, "toast");
       let text_of_toast = () =>
@@ -486,37 +488,37 @@ let toast_tests = [
             ("clearTimeout", Js.Unsafe.get(h, "clearTimeout")),
           ],
           () =>
-            FakePage.with_props(
-              FakePage.document(),
-              [
-                ("getElementById", Js.Unsafe.get(h, "getElementById")),
-                ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
-                ("body", Js.Unsafe.get(exec_copy, "body")),
-                ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
-              ],
-              () => {
-                ScratchMode.Update.encode_scratch_slide(model);
-                check(
-                  bool,
-                  "not shown while writeText is still pending",
-                  false,
-                  shown(),
-                );
-                check(
-                  string,
-                  "text still empty while pending",
-                  "",
-                  text_of_toast(),
-                );
-                switch (action) {
-                | `Resolve =>
-                  ignore(Js.Unsafe.meth_call(deferred, "resolve", [||]))
-                | `Reject =>
-                  ignore(Js.Unsafe.meth_call(deferred, "reject", [||]))
-                };
-                (shown(), text_of_toast());
-              },
-            ),
+          FakePage.with_props(
+            FakePage.document(),
+            [
+              ("getElementById", Js.Unsafe.get(h, "getElementById")),
+              ("createElement", Js.Unsafe.get(exec_copy, "createElement")),
+              ("body", Js.Unsafe.get(exec_copy, "body")),
+              ("execCommand", Js.Unsafe.get(exec_copy, "execCommand")),
+            ],
+            () => {
+              ScratchMode.Update.encode_scratch_slide(model);
+              check(
+                bool,
+                "not shown while writeText is still pending",
+                false,
+                shown(),
+              );
+              check(
+                string,
+                "text still empty while pending",
+                "",
+                text_of_toast(),
+              );
+              switch (action) {
+              | `Resolve =>
+                ignore(Js.Unsafe.meth_call(deferred, "resolve", [||]))
+              | `Reject =>
+                ignore(Js.Unsafe.meth_call(deferred, "reject", [||]))
+              };
+              (shown(), text_of_toast());
+            },
+          )
         )
       );
     };
