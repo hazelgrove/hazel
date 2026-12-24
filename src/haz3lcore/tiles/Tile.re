@@ -6,7 +6,7 @@ exception Ambiguous_molds;
 exception Invalid_mold;
 exception Empty_tile;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
 let label = (t: t): Label.t => Form.label_of(t.form);
@@ -94,20 +94,17 @@ let is_prefix_arrow_form = (t: t): bool =>
 let is_body_introducing_shard = (shard: t): bool =>
   switch (shard.shards) {
   | [i] =>
-    switch (List.nth(label(shard), i)) {
-    | Some(token) =>
-      List.mem(["in", "else", "end"], token, ~equal=String.equal)
-    | None => false
-    }
+    List.nth(label(shard), i)
+    |> Option.exists(
+         ~f=List.mem(["in", "else", "end"], ~equal=String.equal),
+       )
   | _ => false
   };
 
 let is_complete = (t: t) => arity(t) == List.length(t.shards);
 
-let l_shard = t =>
-  OptUtil.get_or_raise(Empty_tile, ListUtil.hd_opt(t.shards));
-let r_shard = t =>
-  OptUtil.get_or_raise(Empty_tile, ListUtil.last_opt(t.shards));
+let l_shard = t => OptUtil.get_or_raise(Empty_tile, List.hd(t.shards));
+let r_shard = t => OptUtil.get_or_raise(Empty_tile, List.last(t.shards));
 
 let has_end = (d: Direction.t, t) =>
   switch (d) {
@@ -129,7 +126,7 @@ let shapes = (t: t) => {
 /* Whole-form left nib (unlike [nibs], ignores which shards are present) */
 let has_concave_left_nib = (t: t): bool =>
   switch (mold(t).nibs) {
-  | ({shape: Concave(_), _}, _) => true
+  | ({ shape: Concave(_), _ }, _) => true
   | _ => false
   };
 
@@ -201,13 +198,13 @@ let missing_shards = (t: t): list(t) =>
 /* Index into t.children of the child preceding missing shard m
    (count of present shards < m, minus 1) */
 let child_index_before = (t: t, m: int): int =>
-  List.length(List.filter(~f=sh => sh < m, t.shards)) - 1;
+  List.count(t.shards, ~f=sh => sh < m) - 1;
 
 let effective_label = (t: t): list(string) =>
   List.map(~f=List.nth_exn(label(t)), t.shards);
 
 // postcond: output segment is nonempty
-let disassemble = ({id, form, sort, shards, children}: t): segment => {
+let disassemble = ({ id, form, sort, shards, children }: t): segment => {
   let shards = split_shards(id, form, sort, shards);
   Aba.mk(shards, children)
   |> Aba.join(s => [to_piece(s)], Fn.id)

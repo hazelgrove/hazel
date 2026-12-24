@@ -31,15 +31,10 @@ let rec has_line_numbers = (node: H.t): bool =>
   switch (node) {
   | Text(_)
   | Widget => false
-  | Element({children, _}) =>
+  | Element({ children, _ }) =>
     H.has_class(node, ~cls="has-line-numbers")
     || List.exists(children, ~f=has_line_numbers)
   };
-
-/* Rendering an editor attaches the context menu's document listeners, and
-   Node has no document: those listeners are not under test, so count them
-   as attached already. */
-Util.ContextMenuListener.listener_attached := true;
 
 let shown = (nodes: list(Virtual_dom.Vdom.Node.t)): bool =>
   List.exists(nodes, ~f=n => has_line_numbers(H.unsafe_convert_exn(n)));
@@ -103,7 +98,7 @@ let rec concl_has_line_numbers = (node: H.t): bool =>
   switch (node) {
   | Text(_)
   | Widget => false
-  | Element({children, _}) =>
+  | Element({ children, _ }) =>
     H.has_class(node, ~cls="deduction-concl")
       ? has_line_numbers(node)
       : List.exists(children, ~f=concl_has_line_numbers)

@@ -1,13 +1,13 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type const = {
   name: Var.t,
   typ: Typ.term,
   imp: DHExp.t,
 };
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type fn = {
   name: Var.t,
   arg: Typ.term,
@@ -16,7 +16,7 @@ type fn = {
   custom_statics: option(Ctx.custom_statics),
 };
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
@@ -25,13 +25,13 @@ type hazel_fn = {
   imp: Exp.t,
 };
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type builtin =
   | Const(const)
   | Fn(fn)
   | HazelFn(hazel_fn);
 
-[@deriving (show({with_path: false}), sexp)]
+[@deriving (show({ with_path: false }), sexp)]
 type forms = VarMap.t_(DHExp.t => option(DHExp.t));
 
 module Fresh = IdTagged.FreshGrammar;
@@ -42,21 +42,21 @@ let hazel_fn_builtin = x => HazelFn(x);
 
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
-  | Const({name, typ, _}) =>
+  | Const({ name, typ, _ }) =>
     Ctx.VarEntry({
       name,
       typ: typ |> Typ.fresh,
       id: Id.invalid,
       custom_statics: None,
     })
-  | Fn({name, arg, ret, custom_statics, _}) =>
+  | Fn({ name, arg, ret, custom_statics, _ }) =>
     Ctx.VarEntry({
       name,
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
       id: Id.invalid,
       custom_statics,
     })
-  | HazelFn({name, arg, ret, _}) =>
+  | HazelFn({ name, arg, ret, _ }) =>
     Ctx.VarEntry({
       name,
       typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
@@ -68,20 +68,59 @@ let form_of_builtin:
   builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
   fun
   | Const(_) => None
-  | Fn({name, imp, _}) => Some((name, imp))
+  | Fn({ name, imp, _ }) => Some((name, imp))
   | HazelFn(_) => None;
+
+/* Library terms are built once per process by Fresh, so their ids carry
+   Id.mk's per-process random bits: a call inside a library function (map
+   calling its callback, say) made a frame with a different id in every
+   evaluator worker, and a focus or pin through it stopped matching after a
+   worker restart. Re-id each term from its name and node order instead:
+   the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
+let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
+  let count = ref(0);
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, term) =>
+    {
+      ...term,
+      annotation: {
+        ...term.annotation,
+        ids:
+          List.map(
+            ~f=
+              _ => {
+                incr(count);
+                Id.mk_str(
+                  "builtin " ++ name ++ " " ++ string_of_int(count^),
+                );
+              },
+            term.annotation.ids,
+          ),
+      },
+    }
+    |> continue;
+  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, imp);
+};
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
-  | Const({name, imp, _}) => (name, imp)
-  | HazelFn({name, imp, _}) => (name, imp)
-  | Fn({name, _}) => (name, Fresh.Exp.builtin_fun(name));
+  | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  | Fn({ name, _ }) => (
+      name,
+      with_stable_ids(name, Fresh.Exp.builtin_fun(name)),
+    );
 
 let name_of_builtin: builtin => string =
   fun
-  | Const({name, _})
-  | Fn({name, _})
-  | HazelFn({name, _}) => name;
+  | Const({ name, _ })
+  | Fn({ name, _ })
+  | HazelFn({ name, _ }) => name;
 
 exception BuiltinAlreadyDefined(Var.t);
 
