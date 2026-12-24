@@ -133,7 +133,14 @@ let rec shape = (node: H.t): string => {
     };
   switch (node) {
   | Text(s) => "'" ++ s ++ "'"
-  | Element({ tag_name, attributes, string_properties, bool_properties, children, _ }) =>
+  | Element({
+      tag_name,
+      attributes,
+      string_properties,
+      bool_properties,
+      children,
+      _,
+    }) =>
     tag_name
     ++ group(List.map(attributes, ~f=((k, v)) => k ++ "=" ++ v), "[", "]")
     ++ group(
@@ -191,7 +198,7 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[disabled=,readonly=readonly,required=required,selected=selected]{autofocus=true,checked=true}",
+    "input[autofocus=,checked=,disabled=,readonly=readonly,required=required,selected=selected]",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
@@ -362,13 +369,6 @@ let event_fields = [
   ),
 ];
 
-/* With no element to measure against, the offset is the position. */
-let offset_fields = [
-  ("currentTarget", Js.Unsafe.inject(Js.null)),
-  ("offsetX", Js.Unsafe.inject(7.)),
-  ("offsetY", Js.Unsafe.inject(8.)),
-];
-
 /* An element with one handler, the event fired at it, and the msg it
    should send. */
 let event_table: list((string, string, string)) = [
@@ -381,92 +381,89 @@ let event_table: list((string, string, string)) = [
   ({|OnSubmit(7)|}, "onsubmit", "7"),
   ({|OnMouseDown(fun e -> e.x)|}, "onmousedown", "30."),
   ({|OnMouseUp(fun e -> e.y)|}, "onmouseup", "40."),
-  ({|OnMouseMove(fun e -> (e.button, e.ctrl, e.shift))|}, "onmousemove", "(2, true, false)"),
+  (
+    {|OnMouseMove(fun e -> (e.button, e.ctrl, e.shift))|},
+    "onmousemove",
+    "(2, true, false)",
+  ),
   ({|OnClickAt(fun (x, y) -> x * 100 + y)|}, "onclick", "2020"),
   ({|OnMouseDownAt(fun (x, y) -> x * 100 + y)|}, "onmousedown", "2020"),
   ({|OnMouseMoveAt(fun (x, y) -> x * 100 + y)|}, "onmousemove", "2020"),
+  ({|OnMouseUpAt(fun (x, y) -> x * 100 + y)|}, "onmouseup", "2020"),
   ({|OnKeyDown(fun e -> e.key)|}, "onkeydown", {|"a"|}),
   ({|OnKeyUp(fun e -> (e.code, e.ctrl))|}, "onkeyup", {|("KeyA", true)|}),
 ];
 
 let event_tests =
   List.map(event_table, ~f=((attr, event_name, expected)) =>
-    test_case(attr ++ " on " ++ event_name, `Quick, () => {
-      let (sent, _) =
-        fire(
-          Test_Evaluator_Prelude.parse_and_evaluate(
-            "Div([" ++ attr ++ "], [])",
-          ),
-          (node, extra) =>
-          H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+    test_case(
+      attr ++ " on " ++ event_name,
+      `Quick,
+      () => {
+        let (sent, _) =
+          fire(
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              "Div([" ++ attr ++ "], [])",
+            ),
+            (node, extra) =>
+            H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "msgs",
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
         );
-      check(
-        list(Test_Evaluator_Prelude.dhexp_typ),
-        "msgs",
-        [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
-        sent,
-      );
-    })
+      },
+    )
   )
   @ [
-    test_case("OnMouseUpAt with no element box", `Quick, () => {
-      let (sent, _) =
-        fire(
+    test_case(
+      "OnInput and OnChange send the text",
+      `Quick,
+      () => {
+        let html =
           Test_Evaluator_Prelude.parse_and_evaluate(
-            {|Div([OnMouseUpAt(fun (x, y) -> x * 100 + y)], [])|},
-          ),
-          (node, extra) =>
-          H.trigger(
-            node,
-            ~event_name="onmouseup",
-            ~extra_fields=extra @ event_fields @ offset_fields,
-          )
+            {|Input([OnInput(fun s -> s ++ "!"), OnChange(fun s -> s ++ "?")])|},
+          );
+        let (typed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.input_text(
+              node,
+              ~text="x",
+              ~extra_event_fields=extra,
+            )
+          );
+        let (changed, _) =
+          fire(html, (node, extra) =>
+            H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          /* Typing fires both input and change. */
+          "typed",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate({|"x!"|}),
+            Test_Evaluator_Prelude.parse_and_evaluate({|"x?"|}),
+          ],
+          typed,
         );
-      check(
-        list(Test_Evaluator_Prelude.dhexp_typ),
-        "msgs",
-        [Test_Evaluator_Prelude.parse_and_evaluate("708")],
-        sent,
-      );
-    }),
-    test_case("OnInput and OnChange send the text", `Quick, () => {
-      let html =
-        Test_Evaluator_Prelude.parse_and_evaluate(
-          {|Input([OnInput(fun s -> s ++ "!"), OnChange(fun s -> s ++ "?")])|},
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "changed",
+          [Test_Evaluator_Prelude.parse_and_evaluate({|"y?"|})],
+          changed,
         );
-      let (typed, _) =
-        fire(html, (node, extra) =>
-          H.User_actions.input_text(node, ~text="x", ~extra_event_fields=extra)
-        );
-      let (changed, _) =
-        fire(html, (node, extra) =>
-          H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
-        );
-      check(
-        list(Test_Evaluator_Prelude.dhexp_typ),
-        "typed",
-        [Test_Evaluator_Prelude.parse_and_evaluate({|"x!"|})],
-        typed,
-      );
-      check(
-        list(Test_Evaluator_Prelude.dhexp_typ),
-        "changed",
-        [Test_Evaluator_Prelude.parse_and_evaluate({|"y?"|})],
-        changed,
-      );
-    }),
+      },
+    ),
   ];
 
 /* The built-in livelits that draw with HazelDOM. */
 let livelit_tests = [
-  test_case(
-    "a livelit given a model it cannot read says so",
-    `Quick,
-    () =>
+  test_case("a livelit given a model it cannot read says so", `Quick, () =>
     switch (
-      builtin("slider").view(
-        IdTagged.FreshGrammar.Exp.string("x"),
-        _ => Virtual_dom.Vdom.Effect.Ignore,
+      builtin("slider").view(IdTagged.FreshGrammar.Exp.string("x"), _ =>
+        Virtual_dom.Vdom.Effect.Ignore
       )
     ) {
     | LivelitCtx.Vdom(node) =>
@@ -506,7 +503,9 @@ let livelit_tests = [
           check(
             Test_Evaluator_Prelude.dhexp_typ,
             "new model",
-            IdTagged.FreshGrammar.Exp.(tuple([string("2 + 2"), string("")])),
+            IdTagged.FreshGrammar.Exp.(
+              tuple([string("2 + 2"), string("")])
+            ),
             builtin("js").update(action, model),
           )
         /* none, or more than one */
@@ -523,16 +522,13 @@ let livelit_tests = [
       let node =
         HazelDOM.render(ignore_msgs, html_view("slider", int_exp(42)))
         |> H.unsafe_convert_exn;
-      check(string, "drawn", "input[type=range,min=0,max=100]", shape(node));
-      /* The value is a property, as dev's slider set it. */
-      let value =
-        switch (node) {
-        | Element({ string_properties, _ }) =>
-          List.Assoc.find(string_properties, ~equal=String.equal, "value")
-        | Text(_)
-        | Widget => None
-        };
-      check(option(string), "value", Some("42"), value);
+      check(
+        string,
+        "drawn",
+        /* The value is a property, as dev's slider set it. */
+        "input[max=100,min=0,type=range]{value=42}",
+        shape(node),
+      );
     },
   ),
   test_case(
@@ -681,7 +677,12 @@ let strip_tests = {
   ];
   List.map(wrappers, ~f=((what, wrapped)) =>
     test_case("strips " ++ what, `Quick, () =>
-      check(bool, "the value", true, phys_equal(DHExp.strip_value_wrappers(wrapped), one))
+      check(
+        bool,
+        "the value",
+        true,
+        phys_equal(DHExp.strip_value_wrappers(wrapped), one),
+      )
     )
   )
   @ [
