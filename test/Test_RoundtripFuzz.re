@@ -265,7 +265,12 @@ let type_string = (s: string): Zipper.t =>
      (`ce:(?+:u ...)` -> `ce:(? u ...)`): two ops in one Bin middle
      share a single lexeme slot.
    - an EQUIV-only case with identical display (`s  s  ld: [l ...`) —
-     piece-level diff needed to attribute. */
+     piece-level diff needed to attribute.
+   And by QCHECK_SEED:
+   - 25: `(`, and `e le` on the next line: completion closes the `(` at once
+     and reads `e` as an operator (so it did before 2888).
+   - 1: `?:l e?|?+?` loses `|`, as `type t = l e?|? in 1` did before 2888,
+     which reads the `?` after the `|` as a type here too. */
 
 /* Edit-derived regression cases (typed via the action harness, so they
    exercise editor molding/glomming, not parser-canonical states). These

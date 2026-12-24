@@ -4245,33 +4245,22 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, [mk_form(SumSingle, id, [])] @ t);
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
+    /* The entries after the first, each behind its plus. Not List.concat,
+       which would put no space before a plus. */
+    let plus_entries = (ids, ts) =>
+      List.fold_right(List.zip_exn(ids, ts), ~init=[], ~f=((id, t), rest) =>
+        [mk_form(Plus, id, [])] @ t @ rest
+      );
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading_plus(typ)) {
       let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n);
       let id = List.hd_exn(ids);
       let ids = List.tl_exn(ids);
-      wrap(
-        typ,
-        [mk_form(SumSingle, id, [])]
-        @ t
-        @ List.concat(
-            List.map2_exn(ids, ts, ~f=(id, t) =>
-              [mk_form(Plus, id, [])] @ t
-            ),
-          ),
-      );
+      wrap(typ, [mk_form(SumSingle, id, [])] @ t @ plus_entries(ids, ts));
     } else {
       let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n - 1);
-      wrap(
-        typ,
-        t
-        @ List.concat(
-            List.map2_exn(ids, ts, ~f=(id, t) =>
-              [mk_form(Plus, id, [])] @ t
-            ),
-          ),
-      );
+      wrap(typ, t @ plus_entries(ids, ts));
     };
   | Sig([]) =>
     /* Empty sig: {} */

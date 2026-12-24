@@ -314,28 +314,43 @@ let split =
       ? z
         |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r)
         |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-      /* The left one takes its delimiters from what follows first: with the
-       * right one put down, it can stand around the caret, and what follows
-       * is out of its reach (the `else` of `ifthen a else 1`). But the
-       * halves of a pair of brackets are one another's, whatever follows:
-       * `f () a)`. */
       : {
         let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
-        (
+        let put_down = (d, ~id, t, z) =>
+          insert_shard_core(
+            ~put_down=Zipper.put_down_seg(d),
+            ~auto_indent,
+            ~id,
+            t,
+            z,
+            ~root,
+          );
+        /* The halves of a pair of brackets are one another's, whatever follows:
+         * `f () a)`. But `test` and `end` are the `hint`'s, if it waits. */
+        let is_pair =
           label == [l, r]
-            ? insert_shard_core(
-                ~put_down=Zipper.put_down_seg(Left),
-                ~auto_indent,
-                ~id,
-                l,
-                z,
-                ~root,
-              )
-            : z
-              |> insert_shard(~auto_indent, ~id, ~d=Left, l)
-              |> Zipper.rescan
-        )
-        |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+          && !
+               Option.exists(Zipper.find_missing_shard(l, z), ~f=t =>
+                 Tile.l_shard(t) > 0
+               );
+        let left =
+          is_pair
+            ? put_down(Left, ~id, l, z)
+            : insert_shard(~auto_indent, ~id, ~d=Left, l, z);
+        if (Form.Expansion.is_leading(l)
+            && List.length(label) > 2
+            && List.mem(label, r, ~equal=String.equal)) {
+          /* The right one is a delimiter of the left one, which takes all that
+           * it can from what follows before the two are put together: with the
+           * right one in its place, it can stand around the caret, and what
+           * follows is out of its reach (the `else` of `ifthen a else 1`). */
+          left |> put_down(Right, ~id=Id.mk(), r) |> Zipper.rescan;
+        } else {
+          /* A form that waits for the right one takes it before what follows:
+           * in `let xin a, b = a`, the `let` gets the `in`, not the `=` after
+           * it. */
+          left |> insert_shard(~auto_indent, ~id=Id.mk(), ~d=Right, r);
+        };
       };
   /* The character reads what the halves make: which form it opens
    * (Relatives.sort), and a new line's indentation. */
