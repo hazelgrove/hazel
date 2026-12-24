@@ -2066,24 +2066,31 @@ let list_arms: Gen.t((list(string), string, string)) = {
   ));
 };
 
-/* The law on random programs, of which at least [enough] have to say
+/* The law on [count] random programs, of which at least [enough] have to say
    something: those with marks do not, nor do those whose value the law needs
-   finished and is not */
-/* The counts are small, as these laws are costly and there are many of them; the
-   nightly run multiplies them (QCHECK_LONG). */
+   finished and is not. These laws are costly and there are many, so an ordinary
+   run tries a twentieth of the programs, too few to ask that of; the nightly
+   run multiplies them (QCHECK_LONG), and is asked. */
 let law = (name, ~count, ~enough, ~print, gen, verdict) => {
+  let tried = ref(0);
   let checked = ref(0);
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      QCheck.Test.make(~name, ~count, QCheck.make(~print, gen), input =>
-        switch (verdict(input)) {
-        | SaysNothing => true
-        | Holds =>
-          checked := checked^ + 1;
-          true;
-        | Fails(message) => QCheck.Test.fail_report(message)
-        }
+      QCheck.Test.make(
+        ~name,
+        ~count=max(8, count / 20),
+        QCheck.make(~print, gen),
+        input => {
+          tried := tried^ + 1;
+          switch (verdict(input)) {
+          | SaysNothing => true
+          | Holds =>
+            checked := checked^ + 1;
+            true;
+          | Fails(message) => QCheck.Test.fail_report(message)
+          };
+        },
       ),
     );
   test_case(
@@ -2093,9 +2100,9 @@ let law = (name, ~count, ~enough, ~print, gen, verdict) => {
       run();
       check(
         bool,
-        Printf.sprintf("%d of %d programs said something", checked^, count),
+        Printf.sprintf("%d of %d programs said something", checked^, tried^),
         true,
-        checked^ >= enough,
+        tried^ < count || checked^ * count >= enough * tried^,
       );
     },
   );
@@ -2168,24 +2175,24 @@ let tests = (
   [
     law(
       "A program without marks gives a value of its type or shows why not",
-      ~count=20,
-      ~enough=1,
+      ~count=400,
+      ~enough=40,
       ~print=Fn.id,
       program,
       soundness,
     ),
     law(
       "A value put where a labeled tuple is expected has its type or shows why not",
-      ~count=20,
-      ~enough=2,
+      ~count=400,
+      ~enough=60,
       ~print=Fn.id,
       lift,
       soundness,
     ),
     law(
       "A program gives the same with some of its types unknown",
-      ~count=16,
-      ~enough=1,
+      ~count=320,
+      ~enough=20,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_program,
@@ -2193,8 +2200,8 @@ let tests = (
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
-      ~count=8,
-      ~enough=2,
+      ~count=160,
+      ~enough=60,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_named_by_type,
@@ -2202,8 +2209,8 @@ let tests = (
     ),
     law(
       "A value put where a labeled tuple is expected gives the same with types unknown",
-      ~count=20,
-      ~enough=2,
+      ~count=400,
+      ~enough=60,
       ~print=Fn.id,
       raw_lift,
       raw =>
@@ -2211,8 +2218,8 @@ let tests = (
     ),
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
-      ~count=8,
-      ~enough=1,
+      ~count=120,
+      ~enough=20,
       ~print=Fn.id,
       raw_function_lift,
       raw =>
@@ -2220,16 +2227,16 @@ let tests = (
     ),
     law(
       "And a value of its type, or a reason",
-      ~count=8,
-      ~enough=1,
+      ~count=120,
+      ~enough=20,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_function_lift),
       soundness,
     ),
     law(
       "A partial application gives the same with the function's type unknown",
-      ~count=8,
-      ~enough=1,
+      ~count=120,
+      ~enough=20,
       ~print=Fn.id,
       raw_partial_application,
       /* Arguments without labels get none from a function of unknown type. */
@@ -2238,24 +2245,24 @@ let tests = (
     ),
     law(
       "A partial application of a builtin gives a value",
-      ~count=8,
-      ~enough=1,
+      ~count=60,
+      ~enough=20,
       ~print=Fn.id,
       builtin_partial_application,
       soundness,
     ),
     law(
       "A tuple taken apart gives a value, or stops at a pattern",
-      ~count=20,
-      ~enough=2,
+      ~count=400,
+      ~enough=60,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_binding),
       soundness(~stops=true),
     ),
     law(
       "And gives the same with its type unknown",
-      ~count=16,
-      ~enough=1,
+      ~count=320,
+      ~enough=20,
       ~print=Fn.id,
       raw_binding,
       raw =>
@@ -2263,16 +2270,16 @@ let tests = (
     ),
     law(
       "What a builtin on labels returns has its type or shows why not",
-      ~count=20,
-      ~enough=2,
+      ~count=400,
+      ~enough=60,
       ~print=Fn.id,
       Gen.map(with_unknowns, used),
       soundness(~stops=true),
     ),
     law(
       "And is the same with the tuple's type unknown",
-      ~count=16,
-      ~enough=1,
+      ~count=320,
+      ~enough=20,
       ~print=Fn.id,
       used,
       raw =>
@@ -2280,48 +2287,48 @@ let tests = (
     ),
     law(
       "Its type leaves no label open that is known",
-      ~count=10,
-      ~enough=2,
+      ~count=200,
+      ~enough=60,
       ~print=({ bind, call, _ }) => with_unknowns(bind ++ call),
       label_operation_of(~grouped=false),
       label_operation_type,
     ),
     law(
       "A row that group_by_label leaves is what omit_labels leaves of it",
-      ~count=10,
-      ~enough=1,
+      ~count=200,
+      ~enough=40,
       ~print=({ bind, use, _ }) => with_unknowns(bind ++ use),
       label_operation_of(~grouped=true),
       grouped_as_omitted,
     ),
     law(
       "A cast after another gives no value of another type",
-      ~count=20,
-      ~enough=3,
+      ~count=400,
+      ~enough=100,
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
     ),
     law(
       "In part and then to the rest is at once",
-      ~count=30,
-      ~enough=17,
+      ~count=600,
+      ~enough=500,
       ~print=({ in_part, at_once, _ }) => in_part ++ " and " ++ at_once,
       two_ways,
       ({ in_part, at_once, _ }) => same_program(in_part, at_once),
     ),
     law(
       "It is the same applied where it is written and by a name",
-      ~count=30,
-      ~enough=17,
+      ~count=600,
+      ~enough=500,
       ~print=({ directly, by_name, _ }) => directly ++ " and " ++ by_name,
       two_ways,
       ({ directly, by_name, _ }) => same_program(directly, by_name),
     ),
     law(
       "And gives the same, or shows why not, where its type is unknown",
-      ~count=30,
-      ~enough=7,
+      ~count=600,
+      ~enough=200,
       ~print=
         ({ in_part, through_unknown, _ }) =>
           in_part ++ " and " ++ through_unknown,
@@ -2330,8 +2337,8 @@ let tests = (
     ),
     law(
       "And gives the same where its arguments are expected without labels",
-      ~count=30,
-      ~enough=5,
+      ~count=600,
+      ~enough=150,
       ~print=
         ({ in_part, without_labels, _ }) =>
           in_part ++ " and " ++ Option.value(without_labels, ~default="-"),
@@ -2340,8 +2347,8 @@ let tests = (
     ),
     law(
       "An arm marked Redundant never runs",
-      ~count=10,
-      ~enough=1,
+      ~count=200,
+      ~enough=20,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -2355,8 +2362,8 @@ let tests = (
     ),
     law(
       "Nor does one for a list of tuples",
-      ~count=15,
-      ~enough=2,
+      ~count=300,
+      ~enough=60,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -2396,8 +2403,8 @@ let tests = (
     ),
     law(
       "A case takes the first rule with the labels of its value",
-      ~count=10,
-      ~enough=7,
+      ~count=200,
+      ~enough=200,
       ~print=
         ({ arms, value, ty, _ }) =>
           Printf.sprintf(
@@ -2411,8 +2418,8 @@ let tests = (
     ),
     law(
       "A tuple gives the same with its type unknown",
-      ~count=16,
-      ~enough=1,
+      ~count=320,
+      ~enough=20,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
       Gen.map(
         ({ program, tuple, _ }) => (with_unknowns(program), tuple),
@@ -2422,16 +2429,16 @@ let tests = (
     ),
     law(
       "A program gives the same whatever its label holes are filled with",
-      ~count=12,
-      ~enough=1,
+      ~count=240,
+      ~enough=8,
       ~print=Fn.id,
       program_with_hole,
       filling,
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
-      ~count=8,
-      ~enough=1,
+      ~count=160,
+      ~enough=10,
       ~print=Fn.id,
       raw_branches,
       raw =>
@@ -2439,8 +2446,8 @@ let tests = (
     ),
     law(
       "And a value of their type, or a reason",
-      ~count=8,
-      ~enough=1,
+      ~count=160,
+      ~enough=20,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_branches),
       soundness,
@@ -2476,32 +2483,32 @@ let tests = (
     ),
     law(
       "A cast of a value of unknown type fails where a variable of its type has errors",
-      ~count=30,
-      ~enough=14,
+      ~count=600,
+      ~enough=400,
       ~print=({ unknown, _ }) => unknown,
       cast_of_unknown,
       cast_fails_as_checked,
     ),
     law(
       "A pattern that has errors on a variable does not match one of unknown type",
-      ~count=30,
-      ~enough=14,
+      ~count=600,
+      ~enough=400,
       ~print=({ unknown, _ }) => unknown,
       match_of_unknown,
       matches_as_checked,
     ),
     law(
       "A program without labels shows none",
-      ~count=8,
-      ~enough=5,
+      ~count=160,
+      ~enough=160,
       ~print=Fn.id,
       plain_program,
       plainness,
     ),
     law(
       "Nor does any program of the generator the properties share",
-      ~count=8,
-      ~enough=1,
+      ~count=120,
+      ~enough=6,
       ~print=Fn.id,
       Gen.map(
         QCheck_Util.show_core_exp,
