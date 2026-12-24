@@ -666,7 +666,8 @@ let rec go_unguarded =
         },
       );
     } else {
-      Ok(adjust_indent_with_comments(~syntax, d, z));
+      /* [syntax] is the splice's own there */
+      Ok(Zipper.in_splice(adjust_indent_with_comments(~syntax, d), z));
     }
   | Move(d) =>
     Move.go(
