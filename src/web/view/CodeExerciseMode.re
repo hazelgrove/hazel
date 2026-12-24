@@ -261,7 +261,7 @@ module Update = {
               CellEditor.Model.mk(mutant.impl)
             ),
         },
-      });
+      })
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,

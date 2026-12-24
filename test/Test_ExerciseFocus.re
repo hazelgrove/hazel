@@ -151,7 +151,7 @@ let code_exercise = (~at_first=[], ~instructor_mode, pos): page => {
 };
 
 let tutorial = (~instructor_mode, pos): page => {
-  let lesson = List.hd_exn(TutorialSettings.lessons);
+  let lesson = Lazy.force(List.hd_exn(TutorialSettings.lessons).spec);
   open_page(
     ~at_first=[],
     ~init=
