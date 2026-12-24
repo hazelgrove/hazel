@@ -850,11 +850,15 @@ let tests = (
              )
            );
         let log = log_text();
+        /* An entry that can't be read is still listed, as None */
         check(
-          int,
-          "none dropped",
-          3,
-          List.length(Log.Entry.s_of_sexp_opt(Sexplib.Sexp.of_string(log))),
+          list(bool),
+          "every entry still reads",
+          [true, true, true],
+          log
+          |> Sexplib.Sexp.of_string
+          |> Log.Entry.s_of_sexp_opt
+          |> List.map(~f=Option.is_some),
         );
         check_absent("log export", log);
       })
