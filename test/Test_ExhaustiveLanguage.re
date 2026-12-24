@@ -190,7 +190,9 @@ let constructor_map_pairs = () => {
     eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
   );
   let meet =
-    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
+    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
+      x == y ? Some(x) : None
+    );
   check(
     option(map),
     "meet: same payload",

@@ -1834,7 +1834,8 @@ let key_handler =
   | D("c" | "C") when Key.meta_held(evt) || Key.ctrl_held(evt) =>
     switch (indicated_sample(ctx)) {
     | Some(sample) =>
-      let seg = ctx.utility.exp_to_seg(~inline=true, sample.value);
+      let seg =
+        ctx.utility.exp_to_seg(~inline=true, sample.value) |> CutTypes.to_copy;
       let str = ctx.utility.seg_to_string(seg);
       let _ =
         Js.Unsafe.global##.navigator##.clipboard##writeText(Js.string(str));

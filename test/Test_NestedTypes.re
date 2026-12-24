@@ -1,0 +1,949 @@
+/* Types that use themselves at a larger argument, `type Nest(T) = + End(T) +
+   More(Nest((T, T)))`. Checking and running a program with one takes time by its
+   length, but the type at the end of 20 `More`s is a graph of 20 objects that
+   written out has a million parts. So whatever shows such a type cuts it first
+   (Typ.cut_to_show), and whatever else goes through it takes each object once. */
+open Alcotest;
+open Haz3lcore;
+open Language;
+
+type family = {
+  name: string,
+  def: string,
+  /* A value of the type [n] levels deep around an expression. */
+  annotation: string,
+  value: (int, string) => string,
+};
+
+let around = (n, before, after, inner) =>
+  String.concat(List.init(n, ~f=_ => before))
+  ++ inner
+  ++ String.concat(List.init(n, ~f=_ => after));
+
+let nest = {
+  name: "Nest",
+  def: "type Nest(T) = + End(T) + More(Nest((T, T))) in ",
+  annotation: "Nest(Int)",
+  value: (n, inner) => around(n, "More(", ")", inner),
+};
+/* Which constructor is written first is to change no answer and no time. */
+let nest_last = {
+  ...nest,
+  name: "Nest, End last",
+  def: "type Nest(T) = + More(Nest((T, T))) + End(T) in ",
+};
+let families = [
+  nest,
+  nest_last,
+  {
+    name: "Stuff",
+    def: "type Stuff(T) = + Value(T) + Nested(Stuff(Stuff(T))) in ",
+    annotation: "Stuff(Int)",
+    value: (n, inner) => around(n, "Nested(", ")", inner),
+  },
+  {
+    name: "A and B",
+    def:
+      "type A(T) = + A1((rec B -> abs U -> + B1(U) + B2(A(B(U))))(T)) "
+      ++ "+ A2((rec B -> abs U -> + B1(U) + B2(A(B(U))))(Option(T))) in ",
+    annotation: "A(Int)",
+    value: (n, inner) => around(n, "A1(B2(", "))", inner),
+  },
+  {
+    name: "Labeled",
+    def: "type Lab(T) = + End(T) + More(Lab((a=T, ?=T))) in ",
+    annotation: "Lab(Int)",
+    value: (n, inner) => around(n, "More(", ")", inner),
+  },
+  {
+    /* Each argument holds both of the level before, so no tuple does. */
+
+    name: "Two",
+    def:
+      "type P(A, B) = + L(A) + R(B) + S(P(A, B)) in "
+      ++ "type Two(A, B) = + E(A) + M(Two(P(A, B), P(A, B))) in ",
+    annotation: "Two(Int, Bool)",
+    value: (n, inner) => around(n, "M(", ")", inner),
+  },
+];
+
+let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
+  def
+  ++ "let x : "
+  ++ annotation
+  ++ " = "
+  ++ value(n, inner)
+  ++ " in "
+  ++ body;
+
+let parse = Test_Statics_ParameterizedTypes.parse_menhir_exp;
+let statics = src => StandaloneProgram.statics_and_elab(parse(src));
+let evaluate = elab => fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+
+let hole_in = (infos: Statics.Map.t): Info.exp =>
+  Id.Map.data(infos)
+  |> List.find_map(
+       ~f=
+         fun
+         | Info.InfoExp({ user_term: { term: EmptyHole, _ }, _ } as info) =>
+           Some(info)
+         | InfoExp(_)
+         | InfoDrv(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoLabel(_)
+         | Secondary(_) => None,
+     )
+  |> Option.value_exn;
+/* What the hole in the program is expected to be. */
+let hole = (family, n): Info.exp =>
+  hole_in(fst(statics(program(family, "?", n))));
+let hole_type = (family, n) => hole(family, n).ana;
+
+let text = Printer.of_segment(~holes="?");
+let inline =
+  ProjectorInfo.seg_settings(~show_implicit_quantifiers=true, ~inline=true);
+
+let result = (~cut_types=true, family, n) => {
+  let (_, elab) = statics(program(family, "?", n));
+  ExpToSegment.exp_to_segment(
+    ~settings={
+      ...ExpToSegment.Settings.editable(~inline=true),
+      cut_types,
+    },
+    evaluate(elab),
+  )
+  |> text;
+};
+
+/* Each place that did not end at 20 levels, and what it shows. */
+let places: list((string, (family, int) => string)) = [
+  ("the result of a program", (family, n) => result(family, n)),
+  (
+    "a name for a type",
+    (family, n) => Typ.pretty_print(hole_type(family, n)),
+  ),
+  (
+    "the inspector",
+    (family, n) => {
+      let { ana, ctx, _ }: Info.exp = hole(family, n);
+      TypToSegment.typ_to_segment_shown(
+        ~settings=inline,
+        ~show=Typ.show_vars_in(~ctx, [ana]),
+        ana,
+      )
+      |> fst
+      |> text;
+    },
+  ),
+  (
+    "an error message",
+    (family, n) =>
+      ErrorPrint.all(fst(statics(program(family, "fun y -> y", n))))
+      |> String.concat(~sep="\n"),
+  ),
+  (
+    "the type of a probe's samples",
+    (family, n) => {
+      let (samples, ctx) =
+        Test_DynamicTypInfer.first_probe_samples_and_ctx(
+          program(~body="^^probe(x)", family, "?", n),
+        );
+      DynamicTypInfer.dynamic_typ_of_samples(~ctx, samples)
+      |> Option.value_map(~default="", ~f=Typ.pretty_print);
+    },
+  ),
+  (
+    "what of a type another does not account for",
+    (family, n) => {
+      let { ana, ctx, _ }: Info.exp = hole(family, n);
+      let (segment, ids) =
+        TypToSegment.typ_to_segment_with_diff_ids(
+          ~settings=inline,
+          ~ctx,
+          ~against=ana,
+          Typ.all_ids_temp(ana),
+        );
+      check(int, "nothing", 0, List.length(Id.Set.to_list(ids)));
+      text(segment);
+    },
+  ),
+];
+
+/* 30 levels written out are a billion parts, so a place that does not cut the
+   type, or goes through all it is, does not end. */
+let deep = {
+  let at = (family, (place, show)) =>
+    test_case(
+      "30 levels of " ++ family.name ++ ": " ++ place,
+      `Quick,
+      () => {
+        let length = String.length(show(family, 30));
+        check(
+          bool,
+          Printf.sprintf("%d characters", length),
+          true,
+          0 < length && length < 3000,
+        );
+      },
+    );
+  List.map(places, ~f=at(nest)) @ [at(nest_last, List.hd_exn(places))];
+};
+
+/* A meet of two such types looks into `End` before `More`, whichever is written
+   first: `End` tells two types apart at once, and `More` only after as many
+   calls as a meet follows. */
+let orders =
+  test_case(
+    "a meet takes as long with the constructors in either order",
+    `Quick,
+    () => {
+      let def = (~end_last, name, end_, more) => {
+        let entries = [
+          Printf.sprintf("+ End(%s)", end_),
+          Printf.sprintf("+ More(%s(%s))", name, more),
+        ];
+        Printf.sprintf(
+          "type %s(T) = %s in ",
+          name,
+          String.concat(~sep=" ", end_last ? List.rev(entries) : entries),
+        );
+      };
+      let arg = around(20, "D(", ")", "Int");
+      /* Whether Nest and Other meet, and the types looked at for it. */
+      let meets = (~end_last, ~other_last, end_, more) => {
+        let src =
+          "type D(T) = (T, T) in "
+          ++ def(~end_last, "Nest", "T", "(T, T)")
+          ++ def(~end_last=other_last, "Other", end_, more)
+          ++ Printf.sprintf(
+               "let x : Nest(%s) -> Other(%s) = ? in x",
+               arg,
+               arg,
+             );
+        let { ana, ctx, _ }: Info.exp = hole_in(fst(statics(src)));
+        switch (Typ.term_of(ana)) {
+        | Arrow(nest, other) =>
+          let before = TypWalk.work^;
+          let met = Option.is_some(Typ.meet(ctx, nest, other));
+          (met, TypWalk.work^ - before);
+        /* The program annotates a function. */
+        | _ => fail("no function")
+        };
+      };
+      List.iter(
+        [
+          ("the same", "T", "(T, T)", true),
+          ("another End", "[T]", "(T, T)", false),
+          ("another More", "T", "(T, Int)", false),
+        ],
+        ~f=((name, end_, more, expected)) => {
+          let (met, work) =
+            meets(~end_last=false, ~other_last=false, end_, more);
+          check(bool, name, expected, met);
+          List.iter(
+            [(true, true), (true, false), (false, true)],
+            ~f=((end_last, other_last)) => {
+              let (met, work') = meets(~end_last, ~other_last, end_, more);
+              check(bool, name ++ ", in another order", expected, met);
+              check(
+                bool,
+                Printf.sprintf("%s: %d types, then %d", name, work, work'),
+                true,
+                work' <= 2 * work && work <= 2 * work',
+              );
+            },
+          );
+        },
+      );
+    },
+  );
+
+/* The nodes built, the types looked at and the characters written, at [n] levels
+   and at twice as many. Place by place, 16 levels are 256 times 8. */
+let growth =
+  List.concat_map(families, ~f=family =>
+    List.map(places, ~f=((place, show)) =>
+      test_case(
+        family.name ++ ": " ++ place,
+        `Slow,
+        () => {
+          let work = n => {
+            let before = IdTagged.built^ + TypWalk.work^;
+            let shown = show(family, n);
+            check(bool, "shows something", false, String.is_empty(shown));
+            (
+              IdTagged.built^ + TypWalk.work^ - before + String.length(shown),
+              String.length(shown),
+            );
+          };
+          let (once, shown_once) = work(8);
+          let (twice, shown_twice) = work(16);
+          check(
+            bool,
+            Printf.sprintf("work: %d, then %d", once, twice),
+            true,
+            twice <= 5 * once,
+          );
+          check(
+            bool,
+            Printf.sprintf("text: %d, then %d", shown_once, shown_twice),
+            true,
+            shown_twice <= 3 * shown_once + 1000,
+          );
+        },
+      )
+    )
+  );
+
+let t: Typ.term => Typ.t = Typ.fresh;
+let int_ty = () => t(Atom(Int));
+let bool_ty = () => t(Atom(Bool));
+
+let tuple = tys => t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
+let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
+  Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+
+/* `((Int, Int), (Int, Int))`, of [n] objects. */
+let doubled = (~tuple=(_, ty) => tuple([ty, ty]), n, leaf) =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, level) =>
+    tuple(level, ty)
+  );
+/* The same with labels, `(a=…, ?=…)`, where [label] gives the first one of each
+   level, from the inside. */
+let doubled_labeled = (~label=_ => "a", n, leaf) =>
+  doubled(
+    ~tuple=
+      (level, ty) =>
+        t(
+          Prod([
+            labeled(Label(label(level)), ty),
+            labeled(EmptyHole, ty),
+          ]),
+        ),
+    n,
+    leaf,
+  );
+
+let written = n =>
+  "("
+  ++ String.concat(
+       ~sep=", ",
+       List.init(n, ~f=_ => "[Int] -> [String] -> Bool"),
+     )
+  ++ ")";
+let is_cut = String.is_substring(~substring="…");
+
+let cuts = [
+  test_case("what is cut is `…`, at one depth", `Quick, () =>
+    check(
+      string,
+      "6 levels are 127 parts",
+      Typ.pretty_print(doubled(6, t(Var(TyVar.of_written("…"))))),
+      Typ.pretty_print(doubled(10, int_ty())),
+    )
+  ),
+  test_case(
+    "a labeled tuple is cut as one without labels, and keeps those it shows",
+    `Quick,
+    () => {
+      let shown =
+        Typ.pretty_print(
+          doubled_labeled(6, t(Var(TyVar.of_written("…")))),
+        );
+      check(
+        string,
+        "6 levels",
+        shown,
+        Typ.pretty_print(doubled_labeled(10, int_ty())),
+      );
+      check(
+        string,
+        "as a segment",
+        shown,
+        text(
+          TypToSegment.typ_to_segment(
+            ~settings=inline,
+            doubled_labeled(10, int_ty()),
+          ),
+        ),
+      );
+    },
+  ),
+  /* 100 functions of 7 parts each. */
+  test_case(
+    "a long written type loads and is shown whole",
+    `Quick,
+    () => {
+      let ty = written(100);
+      let src = "let f : " ++ ty ++ " = ? in f";
+      let segment =
+        FastParse.of_text(~root=Exp, src)
+        |> Option.value_exn(~message="load");
+      check(string, "loaded", src, text(segment));
+      let (info_map, elab) = statics(src);
+      let info = hole_in(info_map);
+      check(string, "printed", ty, Typ.pretty_print(info.ana));
+      check(
+        string,
+        "as a segment",
+        ty,
+        text(TypToSegment.typ_to_segment(~settings=inline, info.ana)),
+      );
+      check(
+        bool,
+        "in a result",
+        true,
+        String.is_substring(
+          ~substring=ty,
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              cut_types: true,
+            },
+            evaluate(elab),
+          )
+          |> text,
+        ),
+      );
+      check(
+        bool,
+        "with one object in two places",
+        false,
+        is_cut(Typ.pretty_print(t(Arrow(info.ana, info.ana)))),
+      );
+    },
+  ),
+  /* 41 parts, and 320 parens around one object. */
+  test_case(
+    "parens are no part of a type's length",
+    `Quick,
+    () => {
+      let in_parens =
+        List.fold(List.init(8, ~f=Fn.id), ~init=int_ty(), ~f=(ty, _) =>
+          t(Parens(ty))
+        );
+      check(
+        bool,
+        "shown whole",
+        false,
+        is_cut(Typ.pretty_print(tuple(List.init(40, ~f=_ => in_parens)))),
+      );
+    },
+  ),
+  test_case(
+    "what goes into a program is never cut",
+    `Quick,
+    () => {
+      let ty = doubled(9, int_ty());
+      let exp = Exp.fresh(Asc(Exp.fresh(EmptyHole), ty));
+      let settings = ExpToSegment.Settings.editable(~inline=true);
+      let whole = text(ExpToSegment.exp_to_segment(~settings, exp));
+      check(
+        int,
+        "every Int",
+        512,
+        {
+          String.substr_index_all(~may_overlap=false, ~pattern="Int", whole)
+          |> List.length;
+        },
+      );
+      check(
+        bool,
+        "shown, it is cut",
+        true,
+        is_cut(
+          text(
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...settings,
+                cut_types: true,
+              },
+              exp,
+            ),
+          ),
+        ),
+      );
+      /* A projector that rewrites its syntax */
+      let syntax =
+        ProjectorInfo.utility_shown.lift_syntax(
+          ~inline=true,
+          _ => Exp(exp),
+          Parser.to_segment(~root=Exp, "1") |> Option.value_exn,
+        )
+        |> Option.value_exn;
+      check(bool, "set by a projector", false, is_cut(text(syntax)));
+    },
+  ),
+  test_case(
+    "a cut type differs only where the types do",
+    `Quick,
+    () => {
+      let differing = (~ctx=?, against, ty) => {
+        let (segment, ids) =
+          TypToSegment.typ_to_segment_with_diff_ids(
+            ~settings=inline,
+            ~ctx?,
+            ~against,
+            ty,
+          );
+        Test_TypToSegment.segment_fragments(
+          id => Id.Set.mem(ids, id) ? ["differs"] : [],
+          segment,
+        )
+        |> List.filter(~f=((_, classes)) => !List.is_empty(classes))
+        |> List.map(~f=((text, _)) => String.strip(text))
+        |> List.filter(~f=text => !String.is_empty(text));
+      };
+      /* On its own, the one with the long tuple is cut at a level less. */
+      let deep = () => doubled(12, int_ty());
+      let long = tuple(List.init(100, ~f=_ => int_ty()));
+      let (one, other) = (
+        tuple([bool_ty(), deep()]),
+        tuple([long, t(Parens(deep()))]),
+      );
+      check(list(string), "one name", ["Bool"], differing(other, one));
+      check(
+        bool,
+        "one tuple",
+        false,
+        List.exists(differing(one, other), ~f=is_cut),
+      );
+      check(list(string), "nothing", [], differing(one, one));
+      /* One label of 12 levels, counted from the inside. */
+      let with_b = at =>
+        doubled_labeled(
+          ~label=level => level == at ? "b" : "a",
+          12,
+          int_ty(),
+        );
+      let same = with_b(-1);
+      check(
+        list(string),
+        "a label below the cut",
+        [],
+        differing(same, with_b(0)),
+      );
+      check(
+        string,
+        "so both are one text",
+        Typ.pretty_print(same),
+        Typ.pretty_print(with_b(0)),
+      );
+      check(
+        list(string),
+        "a label above it",
+        ["b"],
+        differing(same, with_b(11)),
+      );
+      /* A name at the level where what it stands for is cut. */
+      let ctx =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("T"),
+          Id.mk(),
+          tuple([int_ty(), bool_ty()]),
+        );
+      let beside_deep = leaf => tuple([doubled(5, leaf), deep()]);
+      let named = beside_deep(t(Var(TyVar.of_written("T"))));
+      let written = beside_deep(tuple([int_ty(), bool_ty()]));
+      check(list(string), "a name", [], differing(~ctx, written, named));
+      check(
+        list(string),
+        "what it stands for",
+        [],
+        differing(~ctx, named, written),
+      );
+      /* A name above that level, for a type that goes on below it. */
+      let ctx =
+        Ctx.extend_alias(
+          Ctx.empty,
+          TyVar.of_written("D"),
+          Id.mk(),
+          doubled(8, int_ty()),
+        );
+      let named = tuple([t(Var(TyVar.of_written("D"))), deep()]);
+      let written = tuple([doubled(8, int_ty()), deep()]);
+      check(
+        list(string),
+        "a name for a deep type",
+        [],
+        differing(~ctx, written, named),
+      );
+      check(
+        list(string),
+        "the deep type itself",
+        [],
+        differing(~ctx, named, written),
+      );
+    },
+  ),
+];
+
+let programs =
+  lazy(
+    List.find_exn(
+      ~f=Stdlib.Sys.file_exists,
+      ["hazel-programs", "../../../hazel-programs"],
+    )
+    |> ParsedCorpus.find_hz
+    |> List.filter_map(~f=file =>
+         PersistentZipper.parse_text(
+           ~source=file,
+           ~root=Exp,
+           In_channel.read_all(file),
+         )
+         |> Option.map(~f=z =>
+              (file, MakeTerm.from_zip_for_sem(z, ~root=Exp).term)
+            )
+       )
+  );
+
+/* Exp.each_tag finds each tag the walk that rebuilds an expression does. How
+   many there are. */
+let compare_tags = (name, exp) => {
+  let tags = walk => {
+    let found = Hash_set.Poly.create();
+    walk((tag: IdTagged.IdTag.t) => Hash_set.add(found, tag.ids), exp);
+    found;
+  };
+  let expected =
+    tags((note, exp) => ignore(Grammar.map_exp_annotation(note, exp)));
+  let found = tags(Exp.each_tag);
+  check(
+    list(list(string)),
+    name ++ ", missed",
+    [],
+    Hash_set.to_list(Hash_set.diff(expected, found))
+    |> List.map(~f=List.map(~f=Id.to_string)),
+  );
+  Hash_set.length(expected);
+};
+
+let walks = [
+  test_case(
+    "every tag of the shipped programs is found",
+    `Slow,
+    () => {
+      let programs = Lazy.force(programs);
+      let count =
+        List.sum(
+          (module Int),
+          programs,
+          ~f=((file, exp)) => {
+            let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+            compare_tags(file, exp)
+            + compare_tags(file ++ ", elaborated", elab);
+          },
+        );
+      check(bool, "there are programs", true, count > 10_000);
+    },
+  ),
+  test_case(
+    "every tag of an expression is found",
+    `Quick,
+    () => {
+      let derivation =
+        Exp.fresh(
+          DrvQuote(
+            Exp(Test_Derivation.parse_drv_exp("[] |- A /\\ B")),
+            Jdmt,
+          ),
+        );
+      check(
+        bool,
+        "a derivation",
+        true,
+        compare_tags("[] |- A /\\ B", derivation) > 3,
+      );
+      let of_source = src =>
+        compare_tags(
+          src,
+          Parser.to_term(~root=Exp, src) |> Option.value_exn(~message=src),
+        );
+      List.iter(
+        [
+          "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
+          "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
+          "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",
+          "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int).a) -> f(b=_, a=1)",
+        ],
+        ~f=src =>
+        ignore(of_source(src): int)
+      );
+      let closure =
+        Exp.fresh(
+          Closure(
+            Environment.of_list([("a", parse("Some(1)"))]),
+            parse("a"),
+          ),
+        );
+      check(bool, "a closure", true, compare_tags("a closure", closure) > 3);
+    },
+  ),
+  /* So statics keeping the info of an object says nothing new of a program. */
+  test_case("no type object is in two places of a shipped program", `Slow, () =>
+    List.iter(
+      Lazy.force(programs),
+      ~f=((file, exp)) => {
+        let seen = ObjectTable.create();
+        let twice = ref(0);
+        let f_typ = (continue, ty: Typ.t) => {
+          Option.is_some(ObjectTable.find(seen, ty))
+            ? incr(twice) : ObjectTable.set(seen, ty, ());
+          continue(ty);
+        };
+        ignore(Exp.map_term(~f_typ, exp));
+        check(int, file, 0, twice^);
+      },
+    )
+  ),
+  /* Of an object in two places, statics has what it has of two objects. */
+  test_case(
+    "a type object in two places has the info of either",
+    `Quick,
+    () => {
+      let var = x => t(Var(TyVar.of_written(x)));
+      let part =
+        tuple(
+          List.concat(
+            List.init(20, ~f=_ =>
+              [
+                t(List(int_ty())),
+                t(TypParamAp(var("Option"), var("Unbound"))),
+                t(TypParamAp(int_ty(), var("Option"))),
+                t(
+                  Prod([
+                    labeled(Label("a"), var("Unbound")),
+                    labeled(Label("a"), int_ty()),
+                    labeled(EmptyHole, var("Option")),
+                  ]),
+                ),
+              ]
+            ),
+          ),
+        );
+      let copy = Exp.replace_all_ids_typ(part);
+      let infos = ty =>
+        Statics.utyp_to_info_map(
+          ~ctx=Builtins.ctx_init(Some(Int)),
+          ~ancestors=[],
+          ty,
+          Id.Map.empty,
+        )
+        |> snd;
+      let ids = ty => {
+        let ids = ref([]);
+        TypWalk.each(ty => ids := [Typ.rep_id(ty), ...ids^], ty);
+        ids^;
+      };
+      let said = (infos, id) =>
+        switch (Id.Map.find(infos, id)) {
+        | Some(Info.InfoTyp(info)) =>
+          Info.show_typ({
+            ...info,
+            user_term: Typ.temp(Unknown(Internal)),
+            ancestors: [],
+            ctx: Ctx.empty,
+          })
+        | Some(
+            InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => fail("no info")
+        };
+      /* The shared object is gone through a second time, and there under another
+         expectation than the copy is: as a part, as an argument. */
+      let once = infos(t(Arrow(part, copy)));
+      let shared = infos(t(Arrow(part, tuple([part, part]))));
+      List.iter2_exn(
+        ids(part),
+        ids(copy),
+        ~f=(id, copied) => {
+          check(string, "alone", said(once, copied), said(once, id));
+          check(string, "shared", said(once, id), said(shared, id));
+        },
+      );
+    },
+  ),
+];
+
+/* What is copied can go into a program, where a `…` for a type is a type variable
+   that nothing binds. */
+let copied =
+  test_case(
+    "a copied result has `?` where a type is cut, and pastes with no error",
+    `Quick,
+    () => {
+      let copy = (~shown, segment) => {
+        let z = Test_Editing.perform(Zipper.unzip(segment), [Select(All)]);
+        let copied = Printer.copied_segment(~shown, z);
+        (copied, text(copied));
+      };
+      let errors_pasted = (~cache=?, text) => {
+        Parser.set_segment_cache(cache, text);
+        let z = Test_Editing.perform(Zipper.init(), [Paste(text)]);
+        Parser.segment_cache := None;
+        let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+        ErrorPrint.all(fst(StandaloneProgram.statics_and_elab(exp)));
+      };
+      let nested = around(10, "Both(", ")", "Int");
+      let (_, elab) =
+        statics(
+          "type Both(T) = (a=T, ?=T) in let x : "
+          ++ nested
+          ++ " = ? in (x, \"…\")",
+        );
+      let result =
+        ExpToSegment.exp_to_segment(
+          ~settings={
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+            show_ascriptions: true,
+          },
+          evaluate(elab),
+        );
+      let (_, seen) = copy(~shown=false, result);
+      check(
+        bool,
+        "what is seen would be an error",
+        false,
+        List.is_empty(errors_pasted(seen)),
+      );
+      let (segment, text) = copy(~shown=true, result);
+      check(
+        string,
+        "only the string has a `…`",
+        "\"…\")",
+        String.drop_prefix(
+          text,
+          String.substr_index_exn(text, ~pattern="…") - 1,
+        ),
+      );
+      check(list(string), "as text", [], errors_pasted(text));
+      check(
+        list(string),
+        "as the segment",
+        [],
+        errors_pasted(~cache=segment, text),
+      );
+      let program = "let x : … = 1 in x";
+      check(
+        string,
+        "a program is copied as written",
+        program,
+        Parser.to_segment(~root=Exp, program)
+        |> Option.value_exn
+        |> copy(~shown=false)
+        |> snd,
+      );
+    },
+  );
+
+/* The editor sends a program to its worker, and gets back what it came to, with
+   Marshal, which writes an object once and keeps it one. */
+let objects = (exp: Exp.t): int => {
+  let seen = ObjectTable.create();
+  let count = ref(0);
+  let rec go = ty =>
+    ObjectTable.find_or_add(
+      seen,
+      ty,
+      () => {
+        incr(count);
+        List.iter(TypWalk.parts(ty), ~f=go);
+      },
+    );
+  ignore(
+    Exp.map_term(
+      ~f_typ=
+        (_, ty) => {
+          go(ty);
+          ty;
+        },
+      exp,
+    ),
+  );
+  count^;
+};
+let messages =
+  test_case(
+    "messages to the worker and back",
+    `Quick,
+    () => {
+      module Encoding = WorkerServer.Active;
+      let bytes = Byte_units.bytes_int_exn;
+      let sizes = n => {
+        let (expr, eval_info_map) =
+          StandaloneProgram.prepare(parse(program(nest, "?", n)));
+        let request =
+          Encoding.encode_request(
+            Evaluate({
+              request_id: 1,
+              batch: [
+                (
+                  "cell",
+                  {
+                    expr,
+                    eval_info_map,
+                    prev: IncrEval.empty,
+                  },
+                ),
+              ],
+            }),
+          );
+        let WorkerServer.ClientMessage.Evaluate({ batch, _ }) =
+          Encoding.decode_request(request);
+        let sent = snd(List.hd_exn(batch));
+        check(int, "sent as shared", objects(expr), objects(sent.expr));
+        let value = WorkerServer.evaluate_sync(sent);
+        let result = (value: WorkerServer.Response.value) =>
+          switch (value) {
+          | Ok((exp, _)) => exp
+          | Error(_) => fail("no result")
+          };
+        let response =
+          Encoding.encode_response(
+            Result({
+              request_id: 1,
+              response: [("cell", value)],
+              eval_time: Time_ns.Span.zero,
+            }),
+          );
+        switch (Encoding.decode_response(response)) {
+        | Result({ response: [(_, back)], _ }) =>
+          check(
+            int,
+            "back as shared",
+            objects(result(value)),
+            objects(result(back)),
+          )
+        | Result({ response: [] | [_, _, ..._], _ })
+        | Ack(_)
+        | ReusePlan(_)
+        | Stream(_)
+        | Coverage(_) => fail("no response")
+        };
+        (
+          bytes(Encoding.size_request(request)),
+          bytes(Encoding.size_response(response)),
+        );
+      };
+      let (sent, back) = sizes(10);
+      let (sent', back') = sizes(20);
+      let grows = Printf.sprintf("%s: %d bytes, then %d");
+      check(bool, grows("sent", sent, sent'), true, sent' <= 3 * sent);
+      check(bool, grows("back", back, back'), true, back' <= 3 * back);
+    },
+  );
+
+let tests = (
+  "NestedTypes",
+  deep @ [orders] @ growth @ cuts @ walks @ [copied, messages],
+);

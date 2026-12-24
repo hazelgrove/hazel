@@ -527,6 +527,32 @@ let ill_kinded = (at_unknown_args: t): t =>
   Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
 
 let parts = TypWalk.parts;
+
+/* What is under any Parens and Projector layers. */
+let rec past_parens = (ty: t): t =>
+  switch (term_of(ty)) {
+  | Parens(ty)
+  | Projector(_, ty) => past_parens(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | Sig(_)
+  | Var(_)
+  | List(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | ProdExtension(_)
+  | Arrow(_)
+  | TypTuple(_)
+  | Prod(_)
+  | Sum(_) => ty
+  };
 let somewhere = TypWalk.somewhere;
 let free_vars = TypWalk.free_vars;
 
@@ -2444,6 +2470,90 @@ let rec apply_written_abs = (ty: t): t =>
     ty,
   );
 
+/* How many parts of a type are shown, and how many times longer than what is
+   held of it a type may be written out before it is cut to that. */
+let max_shown = 200;
+let max_unfolding = 4;
+
+/* How many levels of [ty] to show, if it is to be cut. Parens are neither a level
+   nor a part, so that a type is cut the same with them and without. */
+let shown_levels = (ty: t): option(int) => {
+  let parts = ty => List.map(parts(ty), ~f=past_parens);
+  let ty = past_parens(ty);
+  let is_within = limit => {
+    let written = ref(0);
+    let rec go = ty => {
+      incr(written);
+      written^ <= limit && List.for_all(parts(ty), ~f=go);
+    };
+    go(ty);
+  };
+  let objects = () => {
+    let seen = ObjectTable.create();
+    let count = ref(0);
+    let rec go = ty =>
+      ObjectTable.find_or_add(
+        seen,
+        ty,
+        () => {
+          incr(count);
+          List.iter(parts(ty), ~f=go);
+        },
+      );
+    go(ty);
+    count^;
+  };
+  if (is_within(max_shown) || is_within(max_unfolding * objects())) {
+    None;
+  } else {
+    /* Ends, as there are more than [max_shown] parts. */
+    let rec levels = (n, written, level: list(t)) => {
+      let written = written + List.length(level);
+      written > max_shown
+        ? n - 1 : levels(n + 1, written, List.concat_map(level, ~f=parts));
+    };
+    /* At least the form of the type itself. */
+    Some(max(1, levels(0, 0, [ty])));
+  };
+};
+
+let cut_mark = TyVar.of_written("…");
+
+/* [ty] with [cut_mark] for what is made of parts below that many levels. */
+let rec cut_below = (levels: int, ty: t): t => {
+  let bare = past_parens(ty);
+  if (List.is_empty(parts(bare))) {
+    ty;
+  } else if (levels <= 0) {
+    Var(cut_mark) |> temp;
+  } else {
+    let is_level = phys_equal(bare, ty);
+    TypWalk.map_parts(cut_below(is_level ? levels - 1 : levels), ty);
+  };
+};
+
+let fewest_levels = (tys: list(t)): option(int) =>
+  List.filter_map(tys, ~f=shown_levels) |> List.min_elt(~compare=Int.compare);
+
+let cut_to_show = (~among: list(t)=[], ty: t): t =>
+  switch (shown_levels(ty)) {
+  | None => ty
+  | Some(levels) =>
+    let levels =
+      Option.value_map(
+        fewest_levels(among),
+        ~default=levels,
+        ~f=min(levels),
+      );
+    cut_below(levels, ty);
+  };
+
+let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
+  switch (fewest_levels([ty1, ty2])) {
+  | None => (ty1, ty2)
+  | Some(levels) => (cut_below(levels, ty1), cut_below(levels, ty2))
+  };
+
 /* Keep argument groups intact: R(a, b)(c) has two beta steps. */
 type recursive_spine = {
   head: t,
@@ -2704,8 +2814,10 @@ let as_displayed = (ty: t): t =>
    which is to have ids of its own. */
 let show_vars_in =
     (~ctx: option(Ctx.t)=?, tys: list(t)): (t => (t, Id.Map.t(shown_var))) => {
-  let show = show_vars_in_displayed(~ctx?, List.map(tys, ~f=as_displayed));
-  ty => show(as_displayed(ty));
+  let among = List.map(tys, ~f=as_displayed);
+  let show =
+    show_vars_in_displayed(~ctx?, List.map(among, ~f=cut_to_show(~among)));
+  ty => show(cut_to_show(~among, as_displayed(ty)));
 };
 
 /* The callee under the applications of a weak head normal form. */
@@ -5469,7 +5581,10 @@ and meet_terms =
       };
     | (Prod(_), _) => None
     | (Sum(sm1), Sum(sm2)) =>
-      let+ sm = ConstructorMap.meet(equal, part, sm1, sm2);
+      /* Below a growing call only: before the first one no limit can run out. Not
+         [spend]: it goes through no more than the arguments counted there. */
+      let size = ty => growing > 0 ? size_up_to(max_growing_work, ty) : 0;
+      let+ sm = ConstructorMap.meet(~size, equal, part, sm1, sm2);
       whole(Sum(sm) |> temp);
     | (Sum(_), _) => None
     | (List(ty1), List(ty2)) =>
@@ -6176,7 +6291,8 @@ and print_written_entry = (entry: TupleEntry.t(t)): string =>
   | Unlabeled(t) => print_written(t)
   };
 
-let pretty_print = (ty: t): string => print_written(written_apart(ty));
+let pretty_print = (ty: t): string =>
+  print_written(written_apart(cut_to_show(ty)));
 
 /* Written out at every place that holds it, a type of a few objects can be a text
    without end. */
@@ -6297,6 +6413,13 @@ let rec diff =
   | (Deferral, Deferral) => []
   | (Deferral, _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []
+  /* What is cut is made of parts. So is what a name stands for, or what is in
+     that, which is not cut where the name is shown (cut_to_compare). Whether the
+     two differ is then not known. */
+  | (Var(cut), Var(_)) when TyVar.equal(cut, cut_mark) => []
+  | (Var(cut), _)
+      when TyVar.equal(cut, cut_mark) && !List.is_empty(parts(ty')) =>
+    []
   | (Var(name), _) =>
     switch (expand(name)) {
     | Some(expanded) =>

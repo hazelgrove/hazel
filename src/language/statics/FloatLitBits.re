@@ -167,10 +167,11 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Projector(_, p) => pat(acc, p)
   | Asc(p, t) => typ(pat(acc, p), t)
   }
+/* Only an expression in a type holds a float. Most types have none, and can be
+   huge, with one object in many places. */
 and typ = (acc, t: TermBase.typ_t) =>
-  /* A float is in a type only as part of an expression. */
-  TermBase.holds_other_terms(t) ? typ_with_exp(acc, t) : acc
-and typ_with_exp = (acc, t: TermBase.typ_t) =>
+  TermBase.holds_other_terms(t) ? typ_with_terms(acc, t) : acc
+and typ_with_terms = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)

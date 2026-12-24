@@ -35,7 +35,8 @@ type utility = {
   seg_to_term: Base.segment => option(Any.t),
   /* Whether implicit quantifiers / type instantiations are shown */
   show_implicit_quantifiers: bool,
-  /* Convert an expression to a segment */
+  /* Convert an expression to a segment that shows it. A long type in it can be
+   * cut (Typ.cut_to_show), so syntax with types in it is set by lift_syntax. */
   exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
   /* Convert a type to a segment, in the form every type is shown in (see
    * TypToSegment) where [ctx] is in scope. There is no converter for terms
