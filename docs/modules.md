@@ -370,13 +370,6 @@ name.
 Two module values compare under `==` and `!=` member by name
 (`Mod.paired_bindings`, in `DHExp.ty_comparable` and `DHExp.poly_equal`).
 
-### Sort Fallback Patterns, Forms and Decorations
-
-Mod→Exp and Sig→Typ fallbacks in remolding (`Segment.re`) and insertion (`Insert.re`), the semicolon special
-case, the heterogeneous prefix forms (`mk_pre_c'` in `Form.re`), sort-specific
-grout precedence (`Skel.re`), module semicolon decoration (`Arms.re`), and the
-Menhir parser's `ModuleExp`/`ModItemModule`, whose names are the `mpat` rule.
-
 ### Cursor Inspector and Statics Info
 
 Module items are `InfoMod`, carrying the member the item declares (the
@@ -401,32 +394,7 @@ once, as `ErrorPrint` parts, so their wording cannot drift.
 
 ---
 
-## Key Files
-
-| File                                    | Purpose                                                            |
-| --------------------------------------- | ------------------------------------------------------------------ |
-| `src/language/term/Sort.re`             | Sort enum with `Mod`, `Sig`, and `MPat`                            |
-| `src/language/term/Grammar.re`          | `mod_term` (incl. `ModVal`), `sig_term`, `mpat_term`, `Module`/`ModuleExp`, `Sig` |
-| `src/language/term/Sig.re`              | Sig term utilities, the member view, `closed` and `items`          |
-| `src/language/term/ClosedSig.re`, `.rei` | Closed signature items, abstract                                  |
-| `src/language/term/Mod.re`              | Mod term utilities and evaluated-binding helpers                   |
-| `src/language/term/MPat.re`             | MPat term utilities                                                |
-| `src/language/term/Typ.re`              | `resolved_items`, `to_member_refs`, Sig meet and normalization, `path_sig`, `leave_scope`, `fun_in` |
-| `src/language/statics/TypeDecl.re`      | `resolve` a type declaration, `close`, `sig_item_scopes`, `read`   |
-| `src/language/statics/Ctx.re`           | `newest_var_or_ctr`, `newest_tvar_or_var`: the newest binding of a capitalized name, and of a path root |
-| `src/language/statics/ModuleHelpers.re` | Signature expectations per binder (`expected_pat_type`), `exported_type`, `sealed`, missing and extra members |
-| `src/language/statics/Statics.re`       | Module/ModuleExp cases, `Dot` on signatures, `M.T` in types        |
-| `src/language/statics/Mark.re`          | `ModuleMissingMembers`, `ModuleExtraMembers`, `ModuleTypeMemberMismatch`, `ModuleMemberNotFound`, `ModuleMemberIsType`, `ModuleTypeMemberNotFound`, `TypWantModule`, `TypFreePathRoot`, `CompareFun`, `SigDuplicateMember`, `SigLetNotAName` |
-| `src/language/dynamics/transition/Transition.re` | Module evaluation, `Dot` on module values                 |
-| `src/language/dynamics/transition/Ascriptions.re` | Sealing a module value to a signature                    |
-| `src/language/dynamics/stepper/EvalCtx.re` | `ModuleItem`, `ModuleVal` evaluation contexts                   |
-| `src/language/grammar/FormId.re`          | Module/Sig families + labels                                       |
-| `src/haz3lcore/lang/Form.re`            | Module/Sig forms, `mk_pre_c'` helper                               |
-| `src/haz3lcore/lang/MakeTerm.re`        | Module/Sig parsing with flattening                                 |
-| `src/haz3lcore/pretty/ExpToSegment.re`  | Module, Sig and `ModVal` printing                                  |
-| `src/menhirParser/Parser.mly`, `Conversion.re` | Text parser for module forms                                |
-
-### In-Editor Documentation
+## In-Editor Documentation
 
 | File                                         | What                                          |
 | -------------------------------------------- | --------------------------------------------- |
