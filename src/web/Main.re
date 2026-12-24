@@ -98,6 +98,36 @@ let shift_editor = (page: Page.Model.t) => {
   (key, editor, cells);
 };
 
+/* Whether an action leaves the open scratchpad slide or mode. Autosave writes
+   only the open slide, so what a share link opened has to be saved first. */
+let leaves_slide = (action: Page.Update.t): bool =>
+  switch (action) {
+  | Editors(SwitchMode(_) | ShowConfig(_))
+  | Editors(Scratch(SwitchSlide(_) | AddSlide | AddDrvSlide)) => true
+  | Editors(
+      Scratch(
+        CellAction(_) | RefreshStatics | AgentAction(_) | DrvAction(_) |
+        ResetCurrent |
+        InitImportScratchpad(_) |
+        FinishImportScratchpad(_) |
+        Export |
+        Encode |
+        RenameSlide |
+        DeleteSlide,
+      ) |
+      Configuration(_) |
+      Tutorial(_) |
+      Exercises(_),
+    )
+  | Globals(_)
+  | ExplainThis(_)
+  | MakeActive(_)
+  | Benchmark(_)
+  | Refresh
+  | Start
+  | Save => false
+  };
+
 let apply =
     (
       model: CrashHandling.Model.t,
@@ -108,18 +138,11 @@ let apply =
     : CrashHandling.Model.t => {
   restart_caret_animation();
 
-  /* Autosave writes only the open slide, so what a link opened has to be
-     saved before it is left. */
-  switch (action) {
-  | Page.Update.Editors(
-      SwitchMode(_) | ShowConfig(_) |
-      Scratch(SwitchSlide(_) | AddSlide | AddDrvSlide),
-    ) =>
+  if (leaves_slide(action)) {
     ShareLink.before_leaving_slide(
       ~crashed=Option.is_some(CrashHandling.current_exception^), ~save=() =>
       Page.Store.save(model.model.current.current)
-    )
-  | _ => ()
+    );
   };
 
   /* This function is split into two phases, update and calculate.
@@ -148,7 +171,13 @@ let apply =
     ShareLink.after_save(
       ~crashed=Option.is_some(CrashHandling.current_exception^),
     )
-  | _ => ()
+  | Globals(_)
+  | Editors(_)
+  | ExplainThis(_)
+  | MakeActive(_)
+  | Benchmark(_)
+  | Refresh
+  | Start => ()
   };
 
   latest_page := Some(model'.model.current.current);
