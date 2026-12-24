@@ -236,14 +236,10 @@ let title_of = (rel: string): string => {
 let id_string = (i: int): string =>
   Printf.sprintf("%08x-7507-4000-8000-000000000000", 0x70000000 + i);
 
-/* How many lesson programs have been parsed; for tests. */
-let parses: ref(int) = ref(0);
-
 /* Fast-first text->zipper (FastParse, then the recovering parser); a
-   total parse failure loads an empty buffer rather than failing boot. */
+   total parse failure loads an empty buffer rather than failing. */
 let zipper_of =
-    (~label: string, ~rel: string, text: string): Haz3lcore.Zipper.t => {
-  incr(parses);
+    (~label: string, ~rel: string, text: string): Haz3lcore.Zipper.t =>
   switch (
     Haz3lcore.PersistentZipper.parse_text(
       ~source=label ++ " of " ++ rel,
@@ -256,7 +252,10 @@ let zipper_of =
     prerr_endline("PARSE FAILED (" ++ label ++ " of " ++ rel ++ ")");
     Haz3lcore.Zipper.init();
   };
-};
+
+/* Whether a lesson's source has a solution, without parsing its programs. */
+let has_solution = (source: string): bool =>
+  Option.is_some(parse_sections(source).solution);
 
 type lesson = {
   id: Haz3lcore.Id.t,

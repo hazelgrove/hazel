@@ -5,13 +5,25 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 /* A lesson's editors, built on first use. The derived converters of the model
    force them, and nothing stores the model. */
-module Exercise = {
+module Deferred = {
   type t = Lazy.t(TutorialMode.Model.t);
   let pp = (fmt, t) => TutorialMode.Model.pp(fmt, Lazy.force(t));
   let sexp_of_t = t => TutorialMode.Model.sexp_of_t(Lazy.force(t));
   let t_of_sexp = s => Lazy.from_val(TutorialMode.Model.t_of_sexp(s));
   let yojson_of_t = t => TutorialMode.Model.yojson_of_t(Lazy.force(t));
   let t_of_yojson = j => Lazy.from_val(TutorialMode.Model.t_of_yojson(j));
+};
+/* What the menu needs of a lesson, beside its editors. */
+module Exercise = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    title: string,
+    model: Deferred.t,
+  };
+  let of_model = (model: TutorialMode.Model.t): t => {
+    title: model.editors.title,
+    model: Lazy.from_val(model),
+  };
 };
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -31,14 +43,18 @@ module Model = {
         persistent.exercise_data,
         TutorialSettings.lessons,
         ~f=((_, saved), lesson: TutorialText.lesson) =>
-        lazy(
-          TutorialMode.Model.unpersist(
-            ~settings,
-            ~instructor_mode,
-            saved,
-            Lazy.force(lesson.spec),
-          )
-        )
+        Exercise.{
+          title: lesson.title,
+          model:
+            lazy(
+              TutorialMode.Model.unpersist(
+                ~settings,
+                ~instructor_mode,
+                saved,
+                Lazy.force(lesson.spec),
+              )
+            ),
+        }
       );
     let current =
       List.findi(
@@ -52,31 +68,25 @@ module Model = {
     };
   };
   let get_current = (m: t) =>
-    Lazy.force(List.nth_exn(m.exercises, m.current));
+    Lazy.force(List.nth_exn(m.exercises, m.current).model);
   let put_current = (m: t, exercise: TutorialMode.Model.t): t => {
     ...m,
     exercises:
-      ListUtil.put_nth(m.current, Lazy.from_val(exercise), m.exercises),
+      ListUtil.put_nth(m.current, Exercise.of_model(exercise), m.exercises),
   };
-  /* The title of the lesson at `index`, without building its editors. */
-  let lesson_title = (index: int, exercise: Exercise.t): string =>
-    Lazy.is_val(exercise)
-      ? Lazy.force(exercise).editors.title
-      : List.nth_exn(TutorialSettings.lessons, index).title;
   /* The raw title, never return_title -- that one appends " ✔". */
   let paths = (m: t): list(SlidePath.t) =>
-    List.mapi(
-      ~f=(i, e) => SlidePath.of_string(lesson_title(i, e)),
+    List.map(
+      ~f=(e: Exercise.t) => SlidePath.of_string(e.title),
       m.exercises,
     );
   /* A lesson not yet shown has run no tests, so its title has no " ✔". */
   let titles = (m: t): list(string) =>
-    List.mapi(
+    List.map(
       ~f=
-        (i, e) =>
-          Lazy.is_val(e)
-            ? TutorialMode.Model.return_title(Lazy.force(e))
-            : lesson_title(i, e),
+        (e: Exercise.t) =>
+          Lazy.is_val(e.model)
+            ? TutorialMode.Model.return_title(Lazy.force(e.model)) : e.title,
       m.exercises,
     );
 };
@@ -89,9 +99,9 @@ module StoreTutorialKey =
     let key = Store.CurrentTutorial;
   });
 module Store = {
-  let save_exercise = (exercise: TutorialMode.Model.t, ~instructor_mode) => {
+  let save_exercise = (exercise: TutorialMode.Model.t) => {
     let key = Tutorial.id_of(exercise.editors);
-    let value = TutorialMode.Model.persist(exercise, ~instructor_mode);
+    let value = TutorialMode.Model.persist(exercise);
     module S =
       Store.F({
         [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -105,7 +115,7 @@ module Store = {
     let key = Tutorial.id_of(spec);
     let exercise =
       TutorialMode.Model.of_spec(spec, ~settings, ~instructor_mode);
-    save_exercise(exercise, ~instructor_mode);
+    save_exercise(exercise);
     StoreTutorialKey.save(key);
     exercise;
   };
@@ -121,8 +131,8 @@ module Store = {
       });
     S.load();
   };
-  let save = (model: Model.t, ~instructor_mode) => {
-    save_exercise(Model.get_current(model), ~instructor_mode);
+  let save = (model: Model.t) => {
+    save_exercise(Model.get_current(model));
     let key = List.nth_exn(TutorialSettings.lessons, model.current).id;
     StoreTutorialKey.save(key);
   };
@@ -144,7 +154,8 @@ module Store = {
       exercise_data,
     };
   };
-  /* An export holds every lesson's programs, saved or not. */
+  /* An export holds every lesson's programs, saved or not; a student's holds
+     only those a student can edit. */
   let export = (~settings, ~instructor_mode) =>
     {
       cur_exercise: StoreTutorialKey.load(),
@@ -155,8 +166,13 @@ module Store = {
               let default = () =>
                 Lazy.force(lesson.spec)
                 |> TutorialMode.Model.of_spec(~settings, ~instructor_mode)
-                |> TutorialMode.Model.persist(~instructor_mode);
-              (lesson.id, load_exercise(lesson.id, ~default));
+                |> TutorialMode.Model.persist;
+              let programs =
+                load_exercise(lesson.id, ~default)
+                |> List.filter(~f=((pos, _)) =>
+                     Tutorial.is_editable(pos, ~instructor_mode)
+                   );
+              (lesson.id, programs);
             },
           TutorialSettings.lessons,
         ),
@@ -183,7 +199,6 @@ module Store = {
                  _,
                  Lazy.force(lesson.spec),
                ),
-            ~instructor_mode,
           );
         },
       exercise_export.exercise_data,
@@ -191,7 +206,6 @@ module Store = {
   };
 
   let reset = (~settings, ~instructor_mode) => {
-    let _ = StoreTutorialKey.reset();
     List.iter(
       ~f=
         (lesson: TutorialText.lesson) => {
@@ -201,6 +215,9 @@ module Store = {
         },
       TutorialSettings.lessons,
     );
+    /* after the loop, which leaves each lesson it saves as the current one */
+    let _ = StoreTutorialKey.reset();
+    ();
   };
 };
 module Update = {
@@ -292,15 +309,15 @@ module Update = {
       }
       |> return(~historic=false);
     | ExportModule =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_exercise_module(model);
       model |> return_quiet;
     | ExportSubmission =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_submission(~globals);
       model |> return_quiet;
     | ExportTransitionary =>
-      Store.save(~instructor_mode=globals.settings.instructor_mode, model);
+      Store.save(model);
       export_transitionary(model);
       model |> return_quiet;
     };

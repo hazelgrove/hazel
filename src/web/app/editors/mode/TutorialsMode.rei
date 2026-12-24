@@ -1,10 +1,18 @@
-module Exercise: {
+module Deferred: {
   type t = Lazy.t(TutorialMode.Model.t);
   let pp: (Ppx_deriving_runtime.Format.formatter, t) => unit;
   let sexp_of_t: t => Sexplib0.Sexp.t;
   let t_of_sexp: Sexplib0.Sexp.t => t;
   let yojson_of_t: t => Yojson.Safe.t;
   let t_of_yojson: Yojson.Safe.t => t;
+};
+module Exercise: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    title: string,
+    model: Deferred.t,
+  };
+  let of_model: TutorialMode.Model.t => t;
 };
 module Model: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -35,7 +43,6 @@ module StoreTutorialKey: {
   let key: Store.key;
   let key_string: string;
   let serialize: t => string;
-  let deserialize: (string, t) => t;
   let save: t => unit;
   let reset: unit => t;
   let load: unit => t;
@@ -43,14 +50,14 @@ module StoreTutorialKey: {
   let import: string => unit;
 };
 module Store: {
-  let save_exercise: (TutorialMode.Model.t, ~instructor_mode: bool) => unit;
+  let save_exercise: TutorialMode.Model.t => unit;
   let init_exercise:
     (~settings: 'a, Tutorial.p(Haz3lcore.Zipper.t), ~instructor_mode: bool) =>
     TutorialMode.Model.t;
   let load_exercise:
     (Haz3lcore.Id.t, ~default: unit => TutorialMode.Model.persistent) =>
     TutorialMode.Model.persistent;
-  let save: (Model.t, ~instructor_mode: bool) => unit;
+  let save: Model.t => unit;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type exercise_export = Model.persistent;
   let load: unit => Model.persistent;

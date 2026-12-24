@@ -435,7 +435,7 @@ let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t => {
     Tutorial({
       current: 0,
       exercises: [
-        Lazy.from_val(
+        TutorialsMode.Exercise.of_model(
           TutorialMode.Model.of_spec(
             ~settings=settings.core,
             ~instructor_mode=false,
