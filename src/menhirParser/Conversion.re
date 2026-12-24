@@ -783,6 +783,7 @@ module rec Exp: {
             incomplete: [],
             lexeme: None,
             called: [],
+            disagree: [],
           };
         },
         indicated_exp,

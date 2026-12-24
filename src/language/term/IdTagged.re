@@ -70,6 +70,10 @@ module IdTag = {
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: list(called),
+    /* Where types that no one name is of met: two of the names (Typ.meet_all),
+       and [called] is empty. */
+    [@equal (_, _) => true]
+    disagree: list(called),
   }
   /* A name (`T`, `M.T`), which says by the binding it refers to where it is
      from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
@@ -88,6 +92,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
+    disagree: [],
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -98,6 +103,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
+    disagree: [],
   };
 
   /* Replace an invalid temp id with a fresh id, preserving secondary */
@@ -114,6 +120,7 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
+    disagree: [],
   };
 
   /* Create annotation with specific ids and secondary.
@@ -131,6 +138,7 @@ module IdTag = {
     incomplete,
     lexeme,
     called: [],
+    disagree: [],
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
@@ -275,6 +283,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       incomplete: [],
       lexeme: annotation.lexeme,
       called: annotation.called,
+      disagree: annotation.disagree,
     },
   };
 };
@@ -288,13 +297,16 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
 };
 
 let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
-let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
+let disagree = (x: t('a)): list(IdTag.called) => x.annotation.disagree;
+let with_called =
+    (~disagree=[], called: list(IdTag.called), x: t('a)): t('a) => {
   incr(built);
   {
     ...x,
     annotation: {
       ...x.annotation,
       called,
+      disagree,
     },
   };
 };

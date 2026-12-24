@@ -1412,6 +1412,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
                 incomplete: [],
                 lexeme: None,
                 called: [],
+                disagree: [],
               },
               term: Tuple([]),
             },

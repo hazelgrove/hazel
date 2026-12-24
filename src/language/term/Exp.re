@@ -688,6 +688,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ...IdTagged.IdTag.mk_internal([Id.mk()]),
     lexeme: tag.lexeme,
     called: tag.called,
+    disagree: tag.disagree,
   };
   let f
       :

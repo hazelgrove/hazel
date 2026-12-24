@@ -38,9 +38,16 @@ let map_parts = (f: t => t, ty: t): t => {
     | Rec(tp, ty) => Rec(tp, f(ty))
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
-    | TypParamAp(t1, t2) => TypParamAp(f(t1), f(t2))
-    | ProdExtension(t1, t2) => ProdExtension(f(t1), f(t2))
-    | Arrow(t1, t2) => Arrow(f(t1), f(t2))
+    /* In the order of [parts]. */
+    | TypParamAp(t1, t2) =>
+      let t1 = f(t1);
+      TypParamAp(t1, f(t2));
+    | ProdExtension(t1, t2) =>
+      let t1 = f(t1);
+      ProdExtension(t1, f(t2));
+    | Arrow(t1, t2) =>
+      let t1 = f(t1);
+      Arrow(t1, f(t2));
     | TypTuple(tys) => TypTuple(List.map(tys, ~f))
     | Prod(entries) => Prod(List.map(entries, ~f=TupleEntry.map_type(f)))
     | Sum(sm) =>
@@ -60,7 +67,9 @@ let map_parts = (f: t => t, ty: t): t => {
 
 /* The arguments of the names that [ty] was written by. */
 let args_of_names = (ty: t): list(t) =>
-  List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
+  List.concat_map(IdTagged.called(ty) @ IdTagged.disagree(ty), ~f=({ args, _ }) =>
+    args
+  );
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
    with [in_names], or in the arguments of the names a type was written by. */
@@ -93,7 +102,7 @@ let vars_free_in =
   and of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
-    switch (IdTagged.called(ty)) {
+    switch (args_of_names(ty)) {
     | [_, ..._] when in_names =>
       ObjectTable.find_or_add(named, ty, () =>
         args_of_names(ty)

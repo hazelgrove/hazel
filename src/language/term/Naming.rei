@@ -32,6 +32,10 @@ let called_here: (Ctx.t, Typ.t) => Typ.t;
    written. */
 let called_applied: (Ctx.t, Typ.t) => Typ.t;
 
+/* Two names for [ty] that met, so that it has neither, if both can be read where
+   [ctx] is in scope. */
+let disagreement: (Ctx.t, Typ.t) => option((Typ.t, Typ.t));
+
 /* [exp], evaluated or elaborated, with each type in it as it is called where
    [ctx], and the type variables bound around it, are in scope. A type as
    written in [exp] stays so. */

@@ -413,6 +413,18 @@ let common_ok_view =
       ok: Message.ok_common,
     ) => {
   let view_type = view_type(~globals, ~ctx);
+  /* Why [ty], shown before this, goes by no name. */
+  let names_disagree = ty =>
+    switch (Naming.disagreement(ctx, ty)) {
+    | None => []
+    | Some((x, y)) => [
+        text("; "),
+        view_type(x),
+        text("and"),
+        view_type(y),
+        text("are two names for this type"),
+      ]
+    };
   (
     switch (cls, ok) {
     | (Exp(MultiHole) | Pat(MultiHole), _) => [
@@ -432,7 +444,10 @@ let common_ok_view =
       switch (syn.term) {
       | Label(l) => [label_view(l)]
       /* Every type but a label is shown as a type. */
-      | _ => colon_prefix(show_type_colon) @ [view_type(syn)]
+      | _ =>
+        colon_prefix(show_type_colon)
+        @ [view_type(syn)]
+        @ names_disagree(syn)
       }
     | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ ana, _ }))) =>
       /* Pat(ApFunc) is only produced by the `let f(args) = ...` function

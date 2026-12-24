@@ -745,6 +745,11 @@ let synswitch_to_internal: t => t;
    Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;
 
+/* [met], the meet of the two, by the names that both were written by, or by those
+   of the one that has any, at each place; the order of the two does not matter.
+   With [as_first], the first of the two, by those names. */
+let shared_names: (~as_first: bool=?, Ctx.t, ~met: t, t, t) => t;
+/* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
 let is_consistent: (Ctx.t, t, t) => bool;
