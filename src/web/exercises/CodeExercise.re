@@ -704,10 +704,29 @@ let blank_spec =
   };
 };
 
-let persist = (state: state, ~instructor_mode: bool) => {
+/* Instructor mode decides what is shown and can be edited, not what is
+   saved. Instructor-only cells still as the exercise has them are left to the
+   exercise, so that its later changes to them are seen. Mutants are saved in
+   `hidden_bugs`. */
+let persist = (state: state, ~spec: spec) => {
+  let unchanged = (editor: Editor.t, original) =>
+    String.equal(
+      PersistentZipper.to_string(editor.state.zipper),
+      PersistentZipper.to_string(original),
+    );
   let zippers =
     positioned_editors(state.eds)
-    |> List.filter(~f=((pos, _)) => is_editable(pos, ~instructor_mode))
+    |> List.filter(~f=((pos, editor)) =>
+         switch (pos) {
+         | Prelude => !unchanged(editor, spec.prelude)
+         | CorrectImpl => !unchanged(editor, spec.correct_impl)
+         | HiddenTests => !unchanged(editor, spec.hidden_tests.tests)
+         | HiddenBugs(_) => false
+         | YourTestsValidation
+         | YourTestsTesting
+         | YourImpl => true
+         }
+       )
     |> List.map(~f=((pos, editor: Editor.t)) => {
          (pos, PersistentZipper.persist(editor.state.zipper))
        });
@@ -746,19 +765,14 @@ let unpersist =
         hidden_test_hints,
       }: persistent_state,
       ~spec: spec,
-      ~instructor_mode: bool,
     )
     : state => {
   let lookup = (pos, default) =>
-    if (is_editable(pos, ~instructor_mode)) {
-      switch (List.Assoc.find(editors, pos, ~equal=Poly.equal)) {
-      | Some(persisted_zipper) =>
-        let zipper = PersistentZipper.unpersist(persisted_zipper, ~root=Exp);
-        Editor.Model.mk(zipper, ~root=Exp);
-      | None => Editor.Model.mk(default, ~root=Exp)
-      };
-    } else {
-      Editor.Model.mk(default, ~root=Exp);
+    switch (List.Assoc.find(editors, pos, ~equal=Poly.equal)) {
+    | Some(persisted_zipper) =>
+      let zipper = PersistentZipper.unpersist(persisted_zipper, ~root=Exp);
+      Editor.Model.mk(zipper, ~root=Exp);
+    | None => Editor.Model.mk(default, ~root=Exp)
     };
   let prelude = lookup(Prelude, spec.prelude);
   let correct_impl = lookup(CorrectImpl, spec.correct_impl);
