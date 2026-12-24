@@ -207,15 +207,17 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Module members: `;`-separated ModLets have no `in` to exempt them from
+/* Members, a module's or a signature's, have no `in` to exempt them from
    the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
+   compounds diagonally. A linebreak after a member's semicolon returns to
    member level (one step inside the braces). The Exp `;` (Seq) shares the
    label but not the sort, and keeps its level as before. */
-let is_module_semi = (p: Piece.t): bool =>
+let is_member_semi = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Sort.equal(Tile.mold(t).out, Sort.Mod)
-  | _ => false
+  | Tile(t) => Tile.is_semi(t) && MemberLines.at_members(Tile.mold(t).out)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* a `{`'s member list: a module's members, or a signature's */
@@ -349,10 +351,10 @@ and walk =
         switch (prev, next) {
         | (_, Some(next)) when Piece.is_comma(next) => base + 2
         | (Some(prev), _) when Piece.is_comma(prev) => base + 2
-        /* module members: reset to member level, one step inside
+        /* members: reset to member level, one step inside
            the braces (their `;` has no `in` to exempt it); a
            module-rooted editor's top level has no braces */
-        | (Some(prev), _) when is_module_semi(prev) =>
+        | (Some(prev), _) when is_member_semi(prev) =>
           not_top ? MemberLines.member_level(base) : base
         /* Incomplete case rules (just `|`) shouldn't increment.
          * An incomplete `|` is Concave on right, so would match

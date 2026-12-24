@@ -1497,6 +1497,157 @@ let deleted_opener_tests = [
   ),
 ];
 
+/* ---- laws, for programs of members over several lines ---- */
+
+module Members = {
+  module R = Stdlib.Random.State;
+  let pick = (r, xs) => List.nth_exn(xs, R.int(r, List.length(xs)));
+
+  /* a line's indentation and its text; a blank line has neither */
+  type line = (int, string);
+  let text: list(line) => string = lines =>
+    List.map(lines, ~f=((n, s)) => String.make(n, ' ') ++ s)
+    |> String.concat(~sep="\n");
+  let flat: list(line) => string = lines =>
+    String.concat(~sep="\n", List.map(~f=snd, lines));
+
+  /* [lines] ended with [s] */
+  let ended = (s, lines: list(line)): list(line) =>
+    switch (List.rev(lines)) {
+    | [(n, last), ...above] => List.rev([(n, last ++ s), ...above])
+    | [] => []
+    };
+
+  /* the members of a list at indentation [n], a blank line between some,
+     the last one's `;` left out or not */
+  let rec list_ = (r, ~member, n): list(line) => {
+    let count = 1 + R.int(r, 3);
+    List.concat(
+      List.init(
+        count,
+        ~f=k => {
+          let m = member(r, n);
+          let m = k == count - 1 && R.bool(r) ? m : ended(";", m);
+          k > 0 && R.int(r, 4) == 0 ? [(0, ""), ...m] : m;
+        },
+      ),
+    );
+  }
+  and braces = (r, ~member, ~head, n) =>
+    [(n, head ++ " {")] @ list_(r, ~member, n + 2) @ [(n, "}")]
+  and definition = (r, n): list(line) =>
+    switch (R.int(r, 4)) {
+    | 0 => [(n, "fun x ->"), (n + 2, "x + 1")]
+    | 1 => [(n, "case 1"), (n, "| 1 => 2"), (n, "| _ => 3"), (n, "end")]
+    | 2 => [(n, "let y = 1 in"), (n, "y")]
+    | _ => [(n, "1 + 2")]
+    }
+  and type_member = (r, n): list(line) =>
+    R.bool(r) ? [(n, "type T = Int")] : [(n, "type T ="), (n + 2, "Int")]
+  and sig_member = (r, n): list(line) =>
+    R.bool(r) ? [(n, "let x : Int")] : type_member(r, n)
+  and member = (r, n): list(line) =>
+    switch (R.int(r, 7)) {
+    | 0 => [(n, "let a = 1")]
+    | 1
+    | 2 => [(n, "let a ="), ...definition(r, n + 2)]
+    | 3 => type_member(r, n)
+    | 4 when n < 6 => braces(r, ~member, ~head="module N =", n)
+    | 5 when n < 6 => braces(r, ~member=sig_member, ~head="type S =", n)
+    | _ => [(n, "test 1 == 1 end")]
+    };
+  let program = (r, ~root: Sort.t): list(line) =>
+    switch (root, R.int(r, 3)) {
+    | (Mod, _) => list_(r, ~member, 0)
+    | (_, 0) =>
+      ended(" in", braces(r, ~member, ~head="module M =", 0)) @ [(0, "1")]
+    | (_, 1) =>
+      ended(" in", braces(r, ~member=sig_member, ~head="type S =", 0))
+      @ [(0, "1")]
+    | _ => [(0, "{")] @ list_(r, ~member, 2) @ [(0, "}")]
+    };
+};
+
+/* without the hole after a list's last `;` */
+let printed = Printer.of_segment(~holes="", ~concave_holes=concave_char);
+
+let member_law = (~name, ~count, holds) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      QCheck.(pair(bool, int_bound(0xffffff))),
+      ((mod_root, seed)) => {
+        let root: Sort.t = mod_root ? Mod : Exp;
+        let r = Stdlib.Random.State.make([|seed|]);
+        holds(~root, r, Members.program(r, ~root));
+      },
+    ),
+  );
+
+let same = (~of_, want, got) =>
+  String.equal(want, got)
+  || QCheck.Test.fail_report(
+       of_ ++ "\nwanted:\n" ++ want ++ "\ngot:\n" ++ got,
+     );
+
+let member_laws = [
+  /* its layout is its form's alone, so what is right stays */
+  member_law(
+    ~name="a finished program's lines go to their members' level",
+    ~count=300,
+    (~root, _, lines) => {
+      let indented = src =>
+        switch (CorpusUtil.typed_seg(~root, src)) {
+        | Some(seg) => printed(Indentation.reindent_segment(seg))
+        | None => QCheck.Test.fail_report("unparseable:\n" ++ src)
+        };
+      let want = Members.text(lines);
+      same(~of_="indented already", want, indented(want))
+      && same(
+           ~of_="with no indentation",
+           want,
+           indented(Members.flat(lines)),
+         );
+    },
+  ),
+  member_law(
+    ~name="indenting an unfinished program again changes nothing",
+    ~count=300,
+    (~root, r, lines) => {
+      /* without a word or two */
+      let src =
+        List.init(1 + Members.R.int(r, 2), ~f=Fn.id)
+        |> List.fold_left(
+             ~init=Members.text(lines),
+             ~f=(src, _) => {
+               let w = Members.pick(r, ["}", "{", " in", ";", "=", " end"]);
+               switch (
+                 String.substr_index_all(src, ~may_overlap=false, ~pattern=w)
+               ) {
+               | [] => src
+               | at =>
+                 let i = Members.pick(r, at);
+                 String.prefix(src, i)
+                 ++ String.drop_prefix(src, i + String.length(w));
+               };
+             },
+           );
+      switch (CorpusUtil.typed_seg(~root, src)) {
+      | None => true
+      | Some(seg) =>
+        let once = Indentation.reindent_segment(seg);
+        same(
+          ~of_=src,
+          printed(once),
+          printed(Indentation.reindent_segment(once)),
+        );
+      };
+    },
+  ),
+];
+
 /* where a blank line stands in an unclosed module, and in a bracket */
 let blank_line_tests = [
   test_case("an unclosed module's members, a blank line between", `Quick, () =>
@@ -1535,6 +1686,6 @@ let tests = [
   ("Editing.SelectiveReindent", selective_reindent_tests),
   (
     "Editing.Indentation.Modules",
-    module_indentation_tests @ blank_line_tests,
+    module_indentation_tests @ blank_line_tests @ member_laws,
   ),
 ];
