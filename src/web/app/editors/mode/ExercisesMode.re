@@ -137,7 +137,8 @@ module Model = {
         let editing_flags =
           switch (now) {
           | Some(Code(l)) => l.editing_flags
-          | _ => CodeExerciseMode.Model.editing_flags_false
+          | Some(Derivation(_) | Theorem(_))
+          | None => CodeExerciseMode.Model.editing_flags_false
           };
         c.editing_flags == editing_flags
           ? e
@@ -149,7 +150,8 @@ module Model = {
         let editing_flags =
           switch (now) {
           | Some(Derivation(l)) => l.editing_flags
-          | _ => DerivationExerciseMode.Model.editing_flags_false
+          | Some(Code(_) | Theorem(_))
+          | None => DerivationExerciseMode.Model.editing_flags_false
           };
         d.editing_flags == editing_flags
           ? e
@@ -161,7 +163,8 @@ module Model = {
         let editing_flags =
           switch (now) {
           | Some(Theorem(l)) => l.editing_flags
-          | _ => TheoremExerciseMode.Model.editing_flags_false
+          | Some(Code(_) | Derivation(_))
+          | None => TheoremExerciseMode.Model.editing_flags_false
           };
         t.editing_flags == editing_flags
           ? e
