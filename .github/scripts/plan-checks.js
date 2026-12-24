@@ -18,7 +18,9 @@
 //   "Re-run all jobs" is to try again, e.g. after a network failure.
 // - If the check runs cannot be listed, every wanted check runs.
 //
-// `Full tests` is wanted only when `wantFull` is set (the merge queue and dev).
+// `Full tests` is wanted only when `wantFull` is set (the merge queue and dev),
+// and `Coverage` only when `wantCoverage` is: a push to dev, or to a branch with
+// an open pull request into dev (assumed if that cannot be looked up).
 // Outputs are the strings 'true'/'false' for checks.yml's run-* inputs.
 
 'use strict';
@@ -27,6 +29,7 @@ const CHECKS = [
   { output: 'run-static', name: 'checks / Static checks' },
   { output: 'run-fast', name: 'checks / Fast checks' },
   { output: 'run-full', name: 'checks / Full tests' },
+  { output: 'run-coverage', name: 'checks / Coverage' },
 ];
 
 const completedAt = (run) => {
@@ -57,9 +60,10 @@ function latestVerdicts(checkRuns) {
 
 // Pure decision. `checkRuns` is the commit's check runs, or null if they could
 // not be listed. Returns { outputs, log } where log is human-readable lines.
-function planChecks({ wantFull, attempt, checkRuns }) {
-  const wanted = CHECKS.filter((c) => c.output !== 'run-full' || wantFull);
-  const outputs = { 'run-static': 'false', 'run-fast': 'false', 'run-full': 'false' };
+function planChecks({ wantFull, wantCoverage, attempt, checkRuns }) {
+  const unwanted = { 'run-full': !wantFull, 'run-coverage': !wantCoverage };
+  const wanted = CHECKS.filter((c) => !unwanted[c.output]);
+  const outputs = Object.fromEntries(CHECKS.map((c) => [c.output, 'false']));
   const log = [];
   let latest = new Map();
   if (attempt > 1) {
@@ -87,11 +91,34 @@ function planChecks({ wantFull, attempt, checkRuns }) {
   return { outputs, log };
 }
 
+// Is this a push to dev, or to a branch with an open pull request into dev?
+async function wantsCoverage({ github, context, core }) {
+  if (context.eventName !== 'push' || !context.ref.startsWith('refs/heads/')) return false;
+  const branch = context.ref.slice('refs/heads/'.length);
+  if (branch === 'dev') return true;
+  try {
+    const { data } = await github.rest.pulls.list({
+      ...context.repo,
+      head: `${context.repo.owner}:${branch}`,
+      base: 'dev',
+      state: 'open',
+      per_page: 1,
+    });
+    return data.length > 0;
+  } catch (err) {
+    core.warning(
+      `Could not list pull requests from ${branch} (${err.status || '?'} ${err.message}); running Coverage.`
+    );
+    return true;
+  }
+}
+
 // Entry point for actions/github-script:
 //   await require('./.github/scripts/plan-checks.js').run({ github, context, core })
 async function run({ github, context, core, env = process.env }) {
   const wantFull = env.WANT_FULL === 'true';
   const attempt = Number(env.GITHUB_RUN_ATTEMPT || '1');
+  const wantCoverage = await wantsCoverage({ github, context, core });
   let checkRuns = null;
   if (attempt <= 1) {
     try {
@@ -107,7 +134,7 @@ async function run({ github, context, core, env = process.env }) {
       );
     }
   }
-  const { outputs, log } = planChecks({ wantFull, attempt, checkRuns });
+  const { outputs, log } = planChecks({ wantFull, wantCoverage, attempt, checkRuns });
   for (const line of log) core.info(line);
   for (const [k, v] of Object.entries(outputs)) core.setOutput(k, v);
   return outputs;

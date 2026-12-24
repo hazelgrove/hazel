@@ -12,6 +12,7 @@ require('./report-extended.test.js');
 const STATIC = 'checks / Static checks';
 const FAST = 'checks / Fast checks';
 const FULL = 'checks / Full tests';
+const COVERAGE = 'checks / Coverage';
 
 let nextId = 1;
 // A check run as listForRef returns it. `at` is minutes past a fixed epoch.
@@ -25,9 +26,9 @@ const cr = (name, conclusion, at, extra = {}) => ({
   ...extra,
 });
 
-const ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'true' };
-const BRANCH_ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'false' };
-const NONE = { 'run-static': 'false', 'run-fast': 'false', 'run-full': 'false' };
+const ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' };
+const BRANCH_ALL = { 'run-static': 'true', 'run-fast': 'true', 'run-full': 'false', 'run-coverage': 'false' };
+const NONE = { 'run-static': 'false', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' };
 
 const cases = [
   {
@@ -56,7 +57,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'failure', 2)],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' },
   },
   {
     name: 'older pass + newer failure re-runs',
@@ -65,7 +66,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(FAST, 'success', 1), cr(FAST, 'failure', 5), cr(STATIC, 'success', 1)],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'false' },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'false', 'run-coverage': 'false' },
   },
   {
     name: 'older pass + newer failure re-runs regardless of list order',
@@ -83,7 +84,7 @@ const cases = [
       attempt: 1,
       checkRuns: [cr(FAST, 'success', 9), cr(FAST, 'failure', 1)],
     },
-    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false' },
+    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' },
   },
   {
     name: 'same completed_at: the larger id is the later run',
@@ -97,7 +98,7 @@ const cases = [
         cr(FAST, 'failure', 3, { id: 300 }),
       ],
     },
-    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false' },
+    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'false' },
   },
   {
     name: 'newer cancelled / timed-out run masks an older pass',
@@ -151,7 +152,7 @@ const cases = [
         cr(FULL, 'skipped', 5),
       ],
     },
-    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' },
+    want: { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' },
   },
   {
     name: 'neutral is not a pass',
@@ -189,6 +190,16 @@ const cases = [
       checkRuns: [cr(STATIC, 'success', 1), cr(FAST, 'success', 1), cr(FULL, 'success', 1)],
     },
     want: ALL,
+  },
+  {
+    name: 'Coverage, where wanted, runs without a pass',
+    input: { wantFull: false, wantCoverage: true, attempt: 1, checkRuns: [cr(FAST, 'success', 1)] },
+    want: { 'run-static': 'true', 'run-fast': 'false', 'run-full': 'false', 'run-coverage': 'true' },
+  },
+  {
+    name: 'a Coverage pass is reused',
+    input: { wantFull: false, wantCoverage: true, attempt: 1, checkRuns: [cr(COVERAGE, 'success', 1)] },
+    want: BRANCH_ALL,
   },
   {
     name: 'explicit re-run (attempt 3) on a branch still leaves Full off',
@@ -249,7 +260,7 @@ test('run(): lists all check runs for the commit and sets outputs', async () => 
     filter: 'all',
     per_page: 100,
   });
-  assert.deepEqual(f.outputs, { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true' });
+  assert.deepEqual(f.outputs, { 'run-static': 'false', 'run-fast': 'true', 'run-full': 'true', 'run-coverage': 'false' });
 });
 
 test('run(): API error warns and runs every wanted check', async () => {
@@ -267,3 +278,36 @@ test('run(): re-run attempt does not query the API', async () => {
   assert.equal(f.calls.length, 0);
   assert.deepEqual(f.outputs, BRANCH_ALL);
 });
+
+for (const { name, eventName, ref, pulls, error, want, asked } of [
+  { name: 'dev push', eventName: 'push', ref: 'refs/heads/dev', want: 'true', asked: 0 },
+  { name: 'branch with a PR into dev', eventName: 'push', ref: 'refs/heads/a/b', pulls: [{}], want: 'true', asked: 1 },
+  { name: 'branch without one', eventName: 'push', ref: 'refs/heads/a/b', pulls: [], want: 'false', asked: 1 },
+  { name: 'PR lookup fails', eventName: 'push', ref: 'refs/heads/a/b', error: new Error('no'), want: 'true', asked: 1 },
+  { name: 'merge queue', eventName: 'merge_group', ref: 'refs/heads/gh-readonly-queue/dev/pr-1', want: 'false', asked: 0 },
+]) {
+  test(`run(): Coverage on ${name}: ${want}`, async () => {
+    const f = fakes({ runs: [] });
+    const queries = [];
+    f.github.rest.pulls = {
+      list: async (params) => {
+        queries.push(params);
+        if (error) throw error;
+        return { data: pulls };
+      },
+    };
+    await run({ ...f, context: { ...f.context, eventName, ref }, env: {} });
+    assert.equal(f.outputs['run-coverage'], want);
+    assert.equal(queries.length, asked);
+    if (asked) {
+      assert.deepEqual(queries[0], {
+        owner: 'o',
+        repo: 'r',
+        head: 'o:a/b',
+        base: 'dev',
+        state: 'open',
+        per_page: 1,
+      });
+    }
+  });
+}

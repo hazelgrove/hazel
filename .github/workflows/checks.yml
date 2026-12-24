@@ -1,9 +1,10 @@
 # The checks, called by ci.yml (branch pushes, the merge queue), fork-ci.yml
 # (fork PRs) and pre-land-full-tests.yml (on demand, before landing), which
-# choose which to run. Three independent jobs: they start together and each
+# choose which to run. Four independent jobs: they start together and each
 # re-runs alone. Static and Fast are separate jobs because they build different
-# dune profiles and share no output. Which checks are required is set in the
-# `dev` ruleset, not here.
+# dune profiles and share no output, and Coverage because its instrumented build
+# is slower and shares none with a plain one. Which checks are required is set in
+# the `dev` ruleset, not here.
 name: Checks
 
 on:
@@ -21,20 +22,27 @@ on:
         description: Run Full tests (the whole suite, QCheck properties included).
         type: boolean
         default: true
+      run-coverage:
+        description: >
+          Run Coverage (the quick tests, instrumented), which sends to Codecov
+          and keeps coverage-quick.json. Only ci.yml asks for it.
+        type: boolean
+        default: false
       upload-coverage:
         description: >
-          Send coverage to Codecov and keep it as a run artifact: Fast checks'
-          and Full tests' (which adds the Slow-tagged QCheck paths). Off for
-          forks and pre-land runs, which get no token.
+          Measure Full tests' coverage (which adds the Slow-tagged QCheck paths
+          to Coverage's), send it to Codecov and keep it as a run artifact. Off
+          for forks and pre-land runs, which get no token.
         type: boolean
         default: true
       runs-on:
         description: >
           JSON array of runner labels for Static checks and Fast checks.
           Defaults to GitHub's ubuntu-24.04-arm so fork-ci.yml and
-          pre-land-full-tests.yml never run on self-hosted runners. Full tests
-          always runs on ubuntu-24.04-arm so dev keeps the hosted fallback
-          switch cache warm.
+          pre-land-full-tests.yml never run on self-hosted runners. Coverage and
+          Full tests always run on ubuntu-24.04-arm: the former leaves the
+          self-hosted runners to the required checks, the latter keeps the
+          hosted fallback switch cache warm on dev.
         type: string
         default: '["ubuntu-24.04-arm"]'
     secrets:
@@ -111,33 +119,6 @@ jobs:
         run: make ci-test-quick
         timeout-minutes: 20
 
-      # Coverage is informational (codecov.yml); a Codecov outage must not fail
-      # a required check.
-      - name: Send coverage report to Codecov
-        if: ${{ inputs.upload-coverage }}
-        continue-on-error: true
-        run: bisect-ppx-report send-to Codecov --verbose
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-      # Informational too: the same counts with the commit, kept with the run for
-      # tools that ask which lines no test ran (test/README.md).
-      - name: Write coverage report
-        if: ${{ inputs.upload-coverage }}
-        continue-on-error: true
-        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
-
-      - name: Keep coverage report
-        if: ${{ inputs.upload-coverage }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-quick
-          path: coverage-quick.json
-          retention-days: 30
-          # A re-run of the job replaces its artifact instead of failing.
-          overwrite: true
-
       # Results UI, not the gate: the steps above already fail the job.
       - name: Quick Test Report
         if: ${{ always() }}
@@ -162,12 +143,54 @@ jobs:
       # merge without a required check of their own; a step of their own, so
       # that a failure names itself, and run even if the quick tests failed.
       # Last, because dune deletes files it does not know from _build/default
-      # when it starts, such as the coverage and the JUnit report that the steps
-      # above read.
+      # when it starts, such as the JUnit report that the step above reads.
       - name: Performance tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: make ci-test-perf
         timeout-minutes: 10
+
+  # Not required: coverage is informational (codecov.yml). Full tests measures
+  # its own.
+  Coverage:
+    name: Coverage
+    if: ${{ inputs.run-coverage }}
+    runs-on: ubuntu-24.04-arm
+    # Without this, GitHub's 360-min default applies.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      - name: Run quick tests with coverage
+        run: make ci-coverage
+        timeout-minutes: 20
+
+      # A Codecov outage must not fail the run.
+      - name: Send coverage report to Codecov
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+      # The same counts with the commit, kept with the run for tools that ask
+      # which lines no test ran (test/README.md).
+      - name: Write coverage report
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
+
+      - name: Keep coverage report
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
 
   Full:
     name: Full tests
@@ -184,7 +207,7 @@ jobs:
       - uses: ./.github/actions/setup-hazel-toolchain
 
       # Instrumented with bisect_ppx whenever coverage is uploaded, so Codecov
-      # includes the Slow/QCheck paths that Fast checks skips. Not gated on the
+      # includes the Slow/QCheck paths that Coverage skips. Not gated on the
       # ref: the planner reuses a successful Full tests check for the same
       # commit, so every run of it must produce the same coverage. Callers that
       # don't want the slowdown pass upload-coverage: false.
@@ -203,8 +226,8 @@ jobs:
           fi
         timeout-minutes: 60
 
-      # Informational, as in Fast checks: a Codecov outage must not fail the
-      # run. Merges with the Fast checks upload for the same commit.
+      # Informational, as in Coverage: a Codecov outage must not fail the run.
+      # Merges with Coverage's upload for the same commit.
       - name: Send coverage report to Codecov
         if: ${{ inputs.upload-coverage }}
         continue-on-error: true
