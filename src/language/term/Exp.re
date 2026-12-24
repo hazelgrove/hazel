@@ -981,7 +981,10 @@ let iter_with_free_vars =
       under(f, p, body);
       Option.iter(~f=go_typ(f), t);
     | FixF(p, body, _) => under(f, p, body)
-    | Let(p, def, body)
+    | Let(p, def, body) =>
+      let (p, def) = SugaredLet.desugar(p, def);
+      under(f, p, body);
+      go(f, def);
     | Theorem(p, def, body) =>
       under(f, p, body);
       go(f, def);
