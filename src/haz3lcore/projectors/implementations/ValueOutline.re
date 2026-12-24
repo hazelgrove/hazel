@@ -816,7 +816,7 @@ let rec emit =
         cfg.folded := [(key, n), ...cfg.folded^];
         Row(
           label,
-          Summary(key, lazy(summary(u, n, max(3, avail)))),
+          Summary(key, lazy(summary(u, n, max(1, avail)))),
           suffix,
         );
       } else {

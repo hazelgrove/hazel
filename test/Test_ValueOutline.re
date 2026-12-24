@@ -1385,17 +1385,97 @@ let test_parts_share_steps = () => {
   );
 };
 
+/* The least width of each row, one for each of `lines`: a label is never cut,
+   nor the name of a constructor that opens, so that much stays, however narrow
+   the drawer. All else can shorten, to an ellipsis. */
+let rec least_widths = (~indent=0, o: out): list(int) => {
+  let width = Util.Unicode.length;
+  switch (o) {
+  | Row(label, Summary(_), suffix) => [
+      indent + width(prefix(label) ++ ellipsis ++ suffix),
+    ]
+  | Row(_, (Text(_) | Pretty(_) | Cut(_) | More(_)) as body, _) =>
+    List.map(String.split_lines(body_text(body)), ~f=_ => 0)
+  | Packed(rows) => List.map(rows, ~f=_ => 0)
+  | Block(b) =>
+    [indent + width(prefix(b.label) ++ b.opener)]
+    @ List.concat_map(b.kids, ~f=least_widths(~indent=indent + 2))
+    @ List.map(Option.to_list(b.closer), ~f=_ => 0)
+  };
+};
+
+/* No row is wider than the drawer, unless what stays of it is: then it is no
+   wider than that. */
+let within_width = (~width, o: out): bool =>
+  switch (
+    List.for_all2(lines(o), least_widths(o), ~f=(l, least) =>
+      Util.Unicode.length(l) <= max(width, least)
+    )
+  ) {
+  | Ok(within) =>
+    within
+    || QCheck.Test.fail_reportf(
+         "a row is too wide:\n%s",
+         String.concat(~sep="\n", lines(o)),
+       )
+  | Unequal_lengths => false
+  };
+
 let fits_drawer =
   property(
-    "a layout stays within its rows and width",
+    "a layout stays within its rows, and its width but for names",
     ~narrowest=min_width,
     (_, at, width, cap) => {
       let o = at(no_folds);
       rows(o) <= cap
       && List.length(lines(o)) == rows(o)
-      && List.for_all(lines(o), ~f=l => Util.Unicode.length(l) <= width);
+      && within_width(~width, o);
     },
   );
+
+/* Found by the law above, when it had no exception. */
+let test_name_wider_than_drawer = () => {
+  let v =
+    value(
+      {|type T = + Node(Int, Int) in ^^probe((`two words` = Node(38654, 88110), `two words` = 79332, f1 = 76082))|},
+    );
+  let o = layout(u, v, ~width=20, ~rows=26, ~folds=no_folds);
+  check_lines(
+    "the label and the constructor are whole, one column past the drawer",
+    [
+      "(",
+      "  `two words` = Node(",
+      "    38654,",
+      "    88110",
+      "  ),",
+      "  `two words` = …,",
+      "  f1 = 76082",
+      ")",
+    ],
+    lines(o),
+  );
+  check(bool, "and no other row", true, within_width(~width=20, o));
+};
+
+/* Found by the law above in a long run: two columns are left for the group. */
+let test_group_with_no_room = () => {
+  let v =
+    value({|^^probe(((`two words` = (38654, 88110), f1 = 76082), 79332))|});
+  let o = layout(u, v, ~width=21, ~rows=7, ~folds=no_folds);
+  check_lines(
+    "brackets go when only the ellipsis has room",
+    [
+      "(",
+      "  (",
+      "    `two words` = …,",
+      "    f1 = 76082",
+      "  ),",
+      "  79332",
+      ")",
+    ],
+    lines(o),
+  );
+};
 
 let unfolded_is_whole =
   property(
@@ -2214,10 +2294,11 @@ let bodies_text = o =>
   bodies(o) |> List.map(~f=body_text) |> String.concat(~sep="\n");
 
 /* Where prettify's spaces depend on more than the pieces beside them: before
-   a semicolon, in brackets that a dot follows, and in the pattern of a
-   rule. */
+   a semicolon, in the pattern of a rule, and in what a dot follows, which it
+   leaves as it was. That ends in a bracket, in the `end` of a form, or in the
+   `>` of a type application: no other form closes on its right. */
 let odd_spaces = (text): bool =>
-  List.exists([";", ").", "].", "}.", "=>"], ~f=substring =>
+  List.exists([";", ").", "].", "}.", "end.", ">.", "=>"], ~f=substring =>
     String.is_substring(text, ~substring)
   );
 
@@ -2627,6 +2708,12 @@ let tests = (
     test_case("drag of the drawer's edge", `Quick, test_edge_drag),
     test_case("comma after an opened leaf", `Quick, test_opened_leaf_comma),
     test_case("other shapes", `Quick, test_other_shapes),
+    test_case(
+      "a name wider than the drawer",
+      `Quick,
+      test_name_wider_than_drawer,
+    ),
+    test_case("a group with no room", `Quick, test_group_with_no_room),
     test_case("rows fit the width", `Quick, test_rows_fit_width),
     test_case("fit stays within the cap", `Quick, test_fit_within_cap),
     test_case("folding forms", `Quick, test_folding_forms),
