@@ -587,7 +587,7 @@ let below = (n, rs) => QCheck.Gen.int_bound(n - 1, rs);
 type names = {
   types: list(string),
   families: list(string),
-  /* Each with the types `T`, `U` and the family `F`. */
+  /* Each with the types `T`, `U`, the family `F` and a value `x` of them. */
   modules: list(string),
 };
 let without = (x, xs) =>
@@ -659,8 +659,20 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
   | 2 when !List.is_empty(names.modules) =>
     let (keyword, x) =
       pick([("module", "M"), ("module", "N"), ("let", "m")], rs);
+    let other = pick(names.modules, rs);
+    /* With its signature written there, what the other has besides is left out,
+       and it is a module of its own. */
+    let signature =
+      below(2, rs) == 0
+        ? ""
+        : sprintf(
+            " : { type T = %s.T; type U = %s.U; type F(b) = %s.F(b); let x : (T, U, F(T)) }",
+            other,
+            other,
+            other,
+          );
     (
-      sprintf("%s %s = %s in ", keyword, x, pick(names.modules, rs)),
+      sprintf("%s %s%s = %s in ", keyword, x, signature, other),
       bind_module(x, names),
     );
   | _ =>
@@ -678,13 +690,31 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
         ),
         rs,
       );
+    /* What a signature leaves out has names of its own for what is kept. */
+    let (signature, first, t', x') =
+      below(2, rs) == 0
+        ? ("", "", t, "(T, U, F(T))")
+        : (
+          sprintf(
+            " : { type T = %s; type U = %s; type F(b) = %s; let x : (T, U, F(T)) }",
+            t,
+            u,
+            f,
+          ),
+          sprintf("type Gone = %s; module Lost = { type T = Gone }; ", t),
+          pick(["Gone", "Lost.T"], rs),
+          pick(["(Gone, U, F(Lost.T))", "(Lost.T, U, F(Gone))"], rs),
+        );
     (
       sprintf(
-        "module %s = { type T = %s; type U = %s; type F(b) = %s } in ",
+        "module %s%s = { %stype T = %s; type U = %s; type F(b) = %s; let x : %s = ? } in ",
         m,
-        t,
+        signature,
+        first,
+        t',
         u,
         f,
+        x',
       ),
       bind_module(m, names),
     );
@@ -860,7 +890,12 @@ let gen_errors = (rs): string => {
   let ty = names => gen_type(~fuel=2, names, rs);
   let (inside, names_inside) = gen_bindings(below(3, rs), names, rs);
   let (a, b) = (ty(names), ty(names));
-  let v = sprintf("(%s(? : (%s)))", inside, ty(names_inside));
+  let v =
+    switch (names_inside.modules) {
+    | [_, ..._] as modules when below(2, rs) == 0 =>
+      sprintf("(%s%s.x)", inside, pick(modules, rs))
+    | _ => sprintf("(%s(? : (%s)))", inside, ty(names_inside))
+    };
   let (after, names) = bindings(below(4, rs), names, rs);
   let member = names => {
     let t = ty(bind("T", names));

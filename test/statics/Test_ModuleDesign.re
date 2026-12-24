@@ -636,6 +636,157 @@ let second_names_shown =
   |> List.map(~f=((name, program, expected)) =>
        line("a second name, " ++ name, program, expected)
      );
+/* A type that a signature does not list has no name outside its module, though a
+   member that is kept was written by it. */
+let names_left_out = {
+  let pair = "{ type T = (Int, Int); let y : T = (1, 2) }";
+  let m = "let m = " ++ pair ++ " in\n";
+  let is_a_pair = at =>
+    Errors([
+      at ++ ": Expecting type Bool but got inconsistent type (Int, Int)",
+    ]);
+  [
+    (
+      "of a module written out",
+      "module M : { let y : (Int, Int) } = " ++ pair ++ " in\n(M.y : Bool)",
+      is_a_pair("M.y"),
+    ),
+    (
+      "in a part that the signature leaves open",
+      "module M : { let y : (?, Int) } =\n{ type T = Int; let y : (T, Int) = (1, 2) } in\n(M.y : Bool)",
+      Errors(["M.y: Expecting type Bool but got inconsistent type (?, Int)"]),
+    ),
+    (
+      "where the signature is written at another module",
+      m ++ "let n : { let y : (Int, Int) } = m in\n(n.y : Bool)",
+      is_a_pair("n.y"),
+    ),
+    (
+      "under the module's own name",
+      m ++ "let m : { let y : (Int, Int) } = m in\n(m.y : Bool)",
+      is_a_pair("m.y"),
+    ),
+    (
+      "beside another type of that name",
+      "type T = Bool in\nmodule M : { let y : (Int, Int) } = "
+      ++ pair
+      ++ " in\n(M.y : T)",
+      Errors(["M.y: Expecting type T but got inconsistent type (Int, Int)"]),
+    ),
+    (
+      "of the module itself",
+      "module M : { let y : (Int, Int) } = " ++ pair ++ " in\n(M : Bool)",
+      Errors([
+        "M: Expecting type Bool but got inconsistent type { let y:(Int, Int) }",
+      ]),
+    ),
+    (
+      "and is no type of it",
+      "module M : { let y : (Int, Int) } = " ++ pair ++ " in\n(? : M.T)",
+      Errors(["T: Module has no type member T"]),
+    ),
+    (
+      "but it has one inside, where the error is",
+      "module M : { let y : Int } =\n{ type T = Bool; let y : T = true } in\n1",
+      Errors(["T: Expecting type Int but got inconsistent type T"]),
+    ),
+    (
+      "of a member that differs, and one that is left out is of it",
+      "module P : { type T = Int; let y : T } =\n{ type T = Bool; let h : T = true; let y : T = h } in\n(P.y : Bool)",
+      Errors([
+        "Bool: Type member T is defined as Bool but its signature declares Int",
+        "P.y: Expecting type Bool but got inconsistent type P.T",
+      ]),
+    ),
+    (
+      "of a function's result",
+      "module M : { let f : (Int, Int) -> (Int, Int) } =\n{ type T = (Int, Int); let f = fun (x : T) -> x } in\nM.f((1, 2))",
+      Runs("(1, 2)"),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("the name of a type left out, " ++ name, program, expected)
+     );
+};
+
+/* Second names, and members that a signature leaves out: a signature that is
+   written makes a module of its own, which is not the one it was made of, and what
+   it leaves out is gone by every name. */
+let second_names_left_out = {
+  let m = "module M = { type T = (Int, Int); let h = 1; let x : T = (1, 2) } in\n";
+  let s = "{ type T = (Int, Int); let x : T }";
+  let not_bool = (at, ty) =>
+    Errors([at ++ ": Expecting type Bool but got inconsistent type " ++ ty]);
+  let no_h = at =>
+    Errors([at ++ ": Module has no member h; its members are x"]);
+  [
+    (
+      "of a module with members left out",
+      "module M : { let x : Int } = { type T = Int; let x : T = 2 } in\nmodule N = M in\n(N.x, (? : N.T))",
+      Errors(["T: Module has no type member T"]),
+    ),
+    (
+      "that a signature is written at",
+      m ++ "module N : " ++ s ++ " = M in\nN.h",
+      no_h("h"),
+    ),
+    (
+      "in parentheses with the signature",
+      m ++ "module N = (M : " ++ s ++ ") in\nN.h",
+      no_h("h"),
+    ),
+    (
+      "of what a signature is written at, both hidden",
+      m
+      ++ "module N : "
+      ++ s
+      ++ " = M in\nmodule K = N in\nlet y = K.x in\nmodule K = {} in\nmodule N = {} in\n(y : Bool)",
+      not_bool("y", "(Int, Int)"),
+    ),
+    (
+      "of what a signature is written at, one hidden",
+      m
+      ++ "module N : "
+      ++ s
+      ++ " = M in\nmodule K = N in\nlet y = N.x in\nmodule N = {} in\n(y : Bool)",
+      not_bool("y", "K.T"),
+    ),
+    (
+      "among the members left out",
+      m
+      ++ "module P : { let x : (Int, Int) } = { module J = M; let x : J.T = J.x } in\n(P.x : Bool)",
+      not_bool("P.x", "(Int, Int)"),
+    ),
+    (
+      "of a module among those left out",
+      "module P : { module J : "
+      ++ s
+      ++ " } =\n{ module I = { type T = (Int, Int); let x : T = (1, 2); let h = 3 }; module J = I } in\n(P.J.x : Bool)",
+      not_bool("P.J.x", "P.J.T"),
+    ),
+    (
+      "for a member that lists less",
+      m ++ "module P : { module J : " ++ s ++ " } = { module J = M } in\nP.J.h",
+      no_h("h"),
+    ),
+    (
+      "for a member that lists less, as the program runs",
+      m ++ "module P : { module J : " ++ s ++ " } = { module J = M } in\nP",
+      Runs("{ module J = { type T = (Int, Int); let x = (1, 2) } }"),
+    ),
+    (
+      "where no signature is written",
+      m
+      ++ "module N = M in\nlet f = fun (m : { let x : (Int, Int) }) -> m.x in\nf(N)",
+      Errors([
+        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+      ]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a second name, " ++ name, program, expected)
+     );
+};
 
 /* A module that is written out may have members that the signature does not
    list, wherever it is checked against one. */
@@ -2729,6 +2880,8 @@ let tests = (
   @ paths
   @ names_for_showing
   @ second_names_shown
+  @ names_left_out
+  @ second_names_left_out
   @ wide_literals
   @ wide_modules
   @ livelits

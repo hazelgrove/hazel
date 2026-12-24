@@ -435,6 +435,82 @@ let module_member_views =
     },
   );
 
+/* Whether [text] has [name] as a word: a type's name or a path's last. */
+let has_word = (text: string, ~name: string): bool =>
+  String.split_on_chars(text, ~on=String.to_list(" .,:;()[]{}+\n"))
+  |> List.mem(_, name, ~equal=String.equal);
+
+/* A type that the signature does not list: the inspector shows its name in the
+   module, and nowhere outside, whatever the cursor is on. */
+let left_out_names =
+  test_case(
+    "the name of a type that is left out is not shown outside its module",
+    `Quick,
+    () => {
+      let body = "{ type Gone = (Int, Int); let h : Gone = (3, 4); let y : Gone = (1, 2) }";
+      List.iter(
+        [
+          "module M : { let y : (Int, Int) } = " ++ body ++ " in (M, M.y)",
+          "module M : { let y : ? } = " ++ body ++ " in (M, M.y)",
+          "let m : { let y : (Int, Int) } = " ++ body ++ " in (m, m.y)",
+          "let f = fun (m : { let y : (Int, Int) }) -> m.y in f("
+          ++ body
+          ++ ")",
+          "module P : { module I : { let y : (Int, Int) } } = { module I = "
+          ++ body
+          ++ " } in (P, P.I, P.I.y)",
+        ],
+        ~f=program => {
+          let (inside, outside) =
+            infos(program)
+            |> List.filter(~f=(info: Info.t) =>
+                 switch (info) {
+                 | InfoExp(_)
+                 | InfoPat(_)
+                 | InfoMPat(_)
+                 | InfoTyp(_)
+                 | InfoSig(_)
+                 | InfoLabel(_) => true
+                 /* The items say the name themselves. */
+                 | InfoMod(_)
+                 | InfoTPat(_)
+                 | InfoDrv(_)
+                 | Secondary(_) => false
+                 }
+               )
+            |> List.partition_tf(~f=info =>
+                 List.exists(Info.ctx_of(info).entries, ~f=entry =>
+                   switch (entry) {
+                   | TVarEntry({ name, _ }) =>
+                     String.equal(TyVar.written(name), "Gone")
+                   | VarEntry(_)
+                   | ConstructorEntry(_)
+                   | LivelitEntry(_) => false
+                   }
+                 )
+               );
+          let shows_it = info => {
+            let shown = ref("");
+            let _: list(token) = inspect(~text_out=shown, info);
+            has_word(shown^, ~name="Gone") ? Some(shown^) : None;
+          };
+          check(
+            bool,
+            "shown in the module of " ++ program,
+            true,
+            List.exists(inside, ~f=info => Option.is_some(shows_it(info))),
+          );
+          check(
+            list(string),
+            "shown outside the module of " ++ program,
+            [],
+            List.filter_map(outside, ~f=shows_it),
+          );
+        },
+      );
+    },
+  );
+
 let module_path_links =
   test_case(
     "a path links to its module, and one of a module it shadows is written out",
@@ -504,7 +580,12 @@ let module_path_links =
 
 let tests = (
   "CursorInspector",
-  [module_path_links, module_member_views, ...module_diagnostic_tests]
+  [
+    module_path_links,
+    module_member_views,
+    left_out_names,
+    ...module_diagnostic_tests,
+  ]
   @ [
     test_case(
       "a module says what it lacks, and one with members too many what helps",
