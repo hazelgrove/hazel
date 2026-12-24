@@ -540,6 +540,8 @@ let tests = (
             ++ {|; module K = M } in (true : N.K.T) + 1|},
             {|module M : poly a -> { type T = a; let x : [T] } = { type T = a; let x = [] } in (true : M.T) + 1|},
             {|module N : poly a -> { let y : [a]; let z : Int } = { module M = { type T = a; let w = 1 }; let y = []; let z = M.w } in (true : N.M.T) + 1|},
+            {|module Outer : (Inner = poly a -> { let g : a -> Int }) = { module Inner = { type T = a; let g = fun (x : a) -> 1 } } in (true : Outer.Inner.T) + 1|},
+            {|module Outer : { let inner : poly a -> { let g : a -> Int } } = { module inner = { type T = Int; let g = fun x -> 1 } } in let y : Outer.inner.T = 1 in y|},
             {|let f : a -> Int = fun x -> module M : poly b -> { let l : [b] } = { type T = b; let l = [] } in (true : M.T) + 1 in f@<Int>(1)|},
           ],
           ~f=has_error,
