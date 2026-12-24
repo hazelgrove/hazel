@@ -225,6 +225,43 @@ let hidden_tab_then_export =
     );
   });
 
+/* The exercise is saved without its instructor-only cells while instructor
+   mode is off; undoing the toggle brings them back, in the store too. */
+let undo_of_instructor_toggle =
+  with_clean_store(() => {
+    let i = index_of_kind(`Code);
+    let toggle: Page.Update.t = Globals(Set(InstructorMode));
+    let stored = () =>
+      List.nth_exn(ExerciseSettings.exercises, i)
+      |> ExercisesMode.Model.id_of_spec
+      |> (id => Store.key_to_string(Exercise(id)))
+      |> HazelDB.kv_get
+      |> Option.exists(~f=marked);
+    let m = open_in(Exercises);
+    let m = m.current.globals.settings.instructor_mode ? m : run(m, toggle);
+    let m =
+      run_all(
+        m,
+        [
+          exercise(i),
+          MakeActive(Exercises(Code(Cell(HiddenTests, MainEditor)))),
+          paste,
+          exercise(i + 1),
+        ],
+      );
+    check(bool, "saved in instructor mode", true, stored());
+    /* On screen, an exercise is recalculated, so it is not the same value. */
+    let m =
+      run_all(m, [toggle, exercise(i)])
+      |> History.Update.calculate(
+           ~schedule_action=_ => (),
+           ~is_edited=true,
+           ~dynamics=false,
+         );
+    let _: History.Model.t = run_all(m, [exercise(i + 1), undo]);
+    check(bool, "saved after undoing the toggle", true, stored());
+  });
+
 let mode_menu_value = (m: History.Model.t): option(string) => {
   let menu =
     Editors.View.top_bar(
@@ -340,6 +377,7 @@ let tests = (
       "a hidden tab leaves the conversation unsaved",
       hidden_tab_then_export,
     ),
+    quick("undo of the instructor toggle", undo_of_instructor_toggle),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],
 );
