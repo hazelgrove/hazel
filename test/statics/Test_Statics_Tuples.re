@@ -187,6 +187,12 @@ module LetPatternLabels = {
       "case [1, 2] | x::x::_ => x | _ => 0 end",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    /* Such a rule may not match, as any other with an error. */
+    marks(
+      "A rule after one that repeats a variable is not redundant",
+      "case [1] | [] => 0 | x::x => 1 | y::z => 2 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
     no_marks(
       "A variable of an outer pattern is not repeated by an inner one",
       "fun (x : Int) -> fun (x : Int, y : Int) -> x + y",
