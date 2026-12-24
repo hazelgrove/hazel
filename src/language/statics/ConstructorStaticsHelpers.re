@@ -465,20 +465,71 @@ let pat_typ =
   (syn, missing_arg ? [Mark.CtrPatMissingArg(name)] : marks);
 };
 
+type written_constructor = {
+  name: Constructor.t,
+  /* Whether it has its argument, and so is no function any more */
+  is_applied: bool,
+};
+
 /* The constructor that `e` is, or is applied to an argument or to some of
    them, if `e` leaves its type and its type arguments out. */
-let written_constructor = (e: Exp.t): option(Constructor.t) => {
-  let unannotated = (e: Exp.t) =>
+let written_constructor = (e: Exp.t): option(written_constructor) => {
+  let unannotated = (~is_applied, e: Exp.t) =>
     switch (Exp.strip_wrappers(e).term) {
-    | Constructor(name, None) => Some(name)
+    | Constructor(name, None) =>
+      Some({
+        name,
+        is_applied,
+      })
     /* anything else is no constructor, or says its type */
     | _ => None
     };
   switch (e.term) {
-  | Ap(_, fn, _)
-  | DeferredAp(fn, _) => unannotated(fn)
-  /* itself, or neither */
-  | _ => unannotated(e)
+  | Ap(_, fn, _) => unannotated(~is_applied=true, fn)
+  | DeferredAp(fn, _) => unannotated(~is_applied=false, fn)
+  | Constructor(_)
+  | Parens(_)
+  | Projector(_) => unannotated(~is_applied=false, e)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | Let(_)
+  | Theorem(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | TypAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => None
   };
 };
 
@@ -501,7 +552,7 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
   | Ap(_)
   | DeferredAp(_) =>
     switch (written_constructor(e)) {
-    | Some(name) =>
+    | Some({ name, _ }) =>
       switch (Ctx.newest_var_or_ctr(ctx, name)) {
       | Some(`Ctr({ typ, _ })) => is_poly(typ) ? OpenConstructor : Settled
       /* A type declared around it, inside the expression that is asked about,
@@ -562,7 +613,7 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
 let ana_beside = (ctx: Ctx.t, e: Exp.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
   switch (written_constructor(e)) {
   | None => ana
-  | Some(name) =>
+  | Some({ name, is_applied }) =>
     switch (
       Ctx.newest_var_or_ctr(ctx, name),
       lookup_ctr_for_ana(ctx, name, ana),
@@ -573,11 +624,11 @@ let ana_beside = (ctx: Ctx.t, e: Exp.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
       /* One that is still a function takes the arguments of the type it gives,
          and not what another function there takes. */
       let says =
-        switch (e.term, MatchedTyp.arrow(ctx, beside)) {
-        | (Ap(_), _)
-        | (_, None) => beside
-        | (_, Some((_, out))) =>
+        switch (MatchedTyp.arrow(ctx, beside)) {
+        | Some((_, out)) when !is_applied =>
           Arrow(Unknown(Internal) |> Typ.temp, out) |> Typ.temp
+        | Some(_)
+        | None => beside
         };
       Typ.meet(ctx, ana, says) |> Option.value(~default=ana);
     /* Another constructor of that name, one without type arguments, or nothing
