@@ -103,73 +103,26 @@ let pad_variant_ann =
   | BadEntry(_) => v
   };
 
-let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
-  let term: Typ.term =
-    switch (ty.term) {
-    | Sum(variants) =>
-      Sum(
-        List.map(
-          ~f=
-            fun
-            | ConstructorMap.Variant(c, ann, payload) => {
-                let v =
-                  ConstructorMap.Variant(
-                    c,
-                    ann,
-                    Option.map(~f=pad_variant_anns, payload),
-                  );
-                pad_variant_ann(v);
-              }
-            | ConstructorMap.BadEntry(t) =>
-              ConstructorMap.BadEntry(pad_variant_anns(t)),
-          variants,
-        ),
-      )
-    | Arrow(t1, t2) => Arrow(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Prod(ts) => Prod(List.map(~f=TupleEntry.map(pad_variant_anns), ts))
-    | List(t) => List(pad_variant_anns(t))
-    | Parens(t) => Parens(pad_variant_anns(t))
-    | Rec(tp, t) => Rec(tp, pad_variant_anns(t))
-    | Poly(tp, t) => Poly(tp, pad_variant_anns(t))
-    | Projector(d, t) => Projector(d, pad_variant_anns(t))
-    | ProdProjection(t, l) => ProdProjection(pad_variant_anns(t), l)
-    | ProdExtension(t1, t2) =>
-      ProdExtension(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | Var(_)
-    | ProofOf(_)
-    | Sig(_) => ty.term
-    };
-  {
-    ...ty,
-    term,
-  };
-};
-
-let pad_typ_ids = (ty: Typ.t): Typ.t => {
-  let ty =
-    Typ.map_term(
-      ~f_typ=
-        (cont, ty) => {
-          let current_ids = ty.annotation.ids;
-          let needed_ids = necessary_ids(ty);
-          let ids =
-            current_ids
-            @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
-                Id.mk()
-              );
-          cont({
-            ...ty,
-            annotation: {
-              ...ty.annotation,
-              ids,
-            },
-          });
-        },
-      ty,
-    );
-  pad_variant_anns(ty);
-};
+let pad_typ_ids: Typ.t => Typ.t =
+  Typ.map_term(~f_typ=(cont, ty) => {
+    let current_ids = ty.annotation.ids;
+    let needed_ids = necessary_ids(ty);
+    let ids =
+      current_ids
+      @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+          Id.mk()
+        );
+    let term: Typ.term =
+      switch (ty.term) {
+      | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
+      /* Only a sum has variants. */
+      | term => term
+      };
+    cont({
+      term,
+      annotation: {
+        ...ty.annotation,
+        ids,
+      },
+    });
+  });
