@@ -149,6 +149,8 @@ let kind_name = (spec: Exercise.t): string =>
   };
 
 let doc_drv_reset_test = () => {
+  /* Another test in this process may have stored slides of its own. */
+  HazelDB.kv_clear();
   let globals = Globals.Model.init();
   let (name, spec) = List.hd_exn(Init.documentation_drv_slides);
   /* the stored slides of earlier tests would replace the registered one */

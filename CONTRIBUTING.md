@@ -152,9 +152,9 @@ Code coverage is provided by [bisect_ppx](https://github.com/aantron/bisect_ppx)
 Unit-test coverage can't see what a person exercises in the editor. To get coverage of a manual (or scripted) browser session, build with `make coverage-web`, use Hazel, and download the counters from the sidebar; [docs/browser-coverage.md](docs/browser-coverage.md) walks through it. When **reviewing a PR that changes behavior**, `make coverage-web-diff` lists which of the PR's changed lines your session never ran; see "Reviewing a PR with it" in that doc.
 
 ### When a property test fails
-QCheck properties run in `Full tests` (the merge queue) and the weekly Extended Tests. CI draws a new seed per run and prints it in the job summary; a re-run keeps the seed, so don't re-run to get past a counterexample. Locally the seed is `42` unless `QCHECK_SEED` is set.
+QCheck properties run in `Full tests` (the merge queue) and the nightly Extended Tests. `Full tests` and local runs use seed `42` unless `QCHECK_SEED` is set, so a failure there comes from the change under test (though a change to a generator draws new cases, which can meet an old bug). Extended Tests draws new seeds to find such bugs.
 
-1. **Reproduce:** for `Full tests`, `QCHECK_SEED=<seed> ./run_tests`. For Extended Tests, `QCHECK_LONG=1 QCHECK_LONG_FACTOR=<factor> QCHECK_SEED=<seed> ./run_tests`, as printed in the run's job summary and its issue: it runs `<factor>` times as many cases (100 by default), so without long mode the run can stop before the counterexample.
+1. **Reproduce:** for `Full tests`, `./run_tests`. For Extended Tests, `QCHECK_LONG=1 QCHECK_LONG_FACTOR=<factor> QCHECK_SEED=<seed> ./run_tests`, as printed in the run's job summary and its issue: it runs `<factor>` times as many cases, so without long mode the run can stop before the counterexample.
 2. **Check `dev`:** add the shrunk counterexample as a regression test and run it on `dev`. Use the counterexample, not the seed: the seed draws different cases once the generators differ.
 3. **Your change caused it:** fix it.
 4. **`dev` fails too:** file an issue (seed, counterexample, property), keep the regression test as a known bug, skip the property with a case naming the issue, and requeue.
@@ -214,10 +214,11 @@ artifact.
 Deliberately not gated on the checks: a red suite should not stop you looking at
 your branch.
 
-`.github/workflows/extended-tests.yml` runs **weekly against `dev`**, replaying
-the whole suite with QCheck's counts multiplied (see the [test
+`.github/workflows/extended-tests.yml` runs **nightly against `dev`**, replaying
+the whole suite with new seeds and QCheck's counts multiplied (see the [test
 README](test/README.md)) to shake out properties that fail only on rare seeds.
-It gates nothing; each failing property gets an issue of its own.
+It gates nothing; `.github/scripts/report-extended.js` files an issue per failing
+property.
 
 `.github/workflows/perf-report.yml` runs on **ready-for-review pull requests
 into `dev`**: the advisory **Performance report** check, comparing the head

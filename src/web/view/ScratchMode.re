@@ -1277,14 +1277,18 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
-
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
+      /* Consumed per-kind: Drv slides delegate to
+         DerivationExerciseMode.Update.calculate, which consumes the shared
+         debounce itself; consuming it here too would swallow force_on_next
+         before RefreshStatics reaches the derivation. */
+      let statics_mode =
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited, ~schedule_refresh=() =>
+          schedule_action(RefreshStatics)
+        );
       let worker_request = ref([]);
       let queue_worker =
         Some(
