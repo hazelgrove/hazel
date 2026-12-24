@@ -230,8 +230,20 @@ let builtin = (name: string): LivelitCtx.raw_livelit =>
   | None => fail("no built-in livelit " ++ name)
   };
 
+/* A built-in livelit's OCaml view and update. */
+let builtin_view = (name: string) =>
+  switch (builtin(name).impl) {
+  | LivelitCtx.Builtin({ view, _ }) => view
+  | Defined(_) => fail(name ++ " is not built in")
+  };
+let builtin_update = (name: string) =>
+  switch (builtin(name).impl) {
+  | LivelitCtx.Builtin({ update, _ }) => update
+  | Defined(_) => fail(name ++ " is not built in")
+  };
+
 let html_view = (name: string, model: DHExp.t): DHExp.t =>
-  switch (builtin(name).view(model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
+  switch (builtin_view(name, model, _ => Virtual_dom.Vdom.Effect.Ignore)) {
   | LivelitCtx.Html(html) => html
   | LivelitCtx.Vdom(_) => fail(name ++ " does not draw an HTML value")
   };
@@ -329,7 +341,7 @@ let livelit_tests = [
           Test_Evaluator_Prelude.dhexp_typ,
           "new model",
           int_exp(7),
-          builtin("slider").update(action, int_exp(42)),
+          builtin_update("slider", action, int_exp(42)),
         )
       /* none, or more than one */
       | _ => fail("expected one action")

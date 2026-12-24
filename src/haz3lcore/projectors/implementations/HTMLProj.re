@@ -50,6 +50,7 @@ let html_of = (info: info): option(Exp.t) =>
   | Some(Sig(_))
   | Some(MPat(_))
   | Some(Drv(_))
+  | Some(Label(_))
   | Some(Any ())
   | None => None
   };
@@ -72,6 +73,7 @@ module M: Projector = {
     | Sig(_)
     | MPat(_)
     | Drv(_)
+    | Label(_)
     | Any () => None
     };
 
@@ -96,11 +98,7 @@ module M: Projector = {
       let inject = msg =>
         switch (commit(msg, html)) {
         | Ok(new_html) =>
-          parent(
-            SetSyntax(
-              info.utility.exp_to_seg(~inline=true, new_html),
-            ),
-          )
+          parent(SetSyntax(info.utility.exp_to_seg(~inline=true, new_html)))
         | Error(err) =>
           prerr_endline("HTMLProj: " ++ err);
           Effect.Ignore;

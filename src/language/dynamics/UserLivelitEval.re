@@ -36,7 +36,9 @@ let bound_outside = (def: Exp.t): list(Var.t) =>
 
 /* What a command answers: Pure(x) answers x. */
 let answer = (~member: string, cmd: Exp.t): result(Exp.t, string) =>
-  switch (Unboxing.unbox(SumWithArg("Pure"), DHExp.strip_value_wrappers(cmd))) {
+  switch (
+    Unboxing.unbox(SumWithArg("Pure"), DHExp.strip_value_wrappers(cmd))
+  ) {
   | Matches(x) => Ok(DHExp.strip_value_wrappers(x))
   | IndetMatch
   | DoesNotMatch => Error("Expected " ++ member ++ " to answer Pure(...)")
@@ -67,6 +69,5 @@ let init = (def: Exp.t): result(Exp.t, string) =>
 let view = (def: Exp.t, model: Exp.t): result(Exp.t, string) =>
   run(~member="view", def, [model]);
 
-let update =
-    (def: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
+let update = (def: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
   run(~member="update", def, [model, action]);

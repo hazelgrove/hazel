@@ -101,13 +101,21 @@ let drawn = (src: string): H.t =>
 
 /* Uses, and what their boxes draw. */
 let draw_table: list((string, string, string)) = [
-  ("a counter draws its model", counter("^^livelit(^ctr(3))"), "div('3' button('+'))"),
+  (
+    "a counter draws its model",
+    counter("^^livelit(^ctr(3))"),
+    "div('3' button('+'))",
+  ),
   (
     "a slider draws a range input and its model",
     slider("^^livelit(^pct(25))"),
     "div(input[type=range,min=0,max=100] '25%')",
   ),
-  ("a pair draws both parts", pair("^^livelit(^pair(1, 2))"), "button('1,2')"),
+  (
+    "a pair draws both parts",
+    pair("^^livelit(^pair(1, 2))"),
+    "button('1,2')",
+  ),
   (
     "a use inside an expression is drawn the same",
     counter("1 + ^^livelit(^ctr(7))"),
@@ -135,7 +143,11 @@ let click = (src: string): list(string) =>
 
 /* Uses, an event in their boxes, and the use written back. */
 let event_table: list((string, list(string), string)) = [
-  ("a click adds 1 to the counter", click(counter("^^livelit(^ctr(3))")), "^ctr(4)"),
+  (
+    "a click adds 1 to the counter",
+    click(counter("^^livelit(^ctr(3))")),
+    "^ctr(4)",
+  ),
   (
     "dragging the slider writes the value it is dragged to",
     fire(slider("^^livelit(^pct(25))"), "input", node =>
@@ -143,7 +155,11 @@ let event_table: list((string, list(string), string)) = [
     ),
     "^pct(60)",
   ),
-  ("a click on the pair writes a tuple", click(pair("^^livelit(^pair(1, 2))")), "^pair(2, 2)"),
+  (
+    "a click on the pair writes a tuple",
+    click(pair("^^livelit(^pair(1, 2))")),
+    "^pair(2, 2)",
+  ),
 ];
 
 let event_tests =
@@ -181,7 +197,12 @@ let error_tests = [
     },
   ),
   test_case("a drawn use is not an error", `Quick, () =>
-    check(bool, "an error box", false, fst(boxed(counter("^^livelit(^ctr(3))"))).error)
+    check(
+      bool,
+      "an error box",
+      false,
+      fst(boxed(counter("^^livelit(^ctr(3))"))).error,
+    )
   ),
 ];
 
@@ -220,16 +241,39 @@ let init_tests = {
     };
   };
   [
-    test_case("a new slider starts at init's 50", `Quick, () => {
-      let text = started(slider("^^livelit(^pct(25))"), "pct");
-      check(bool, "^pct(50) in " ++ text, true, String.is_substring(text, ~substring="^pct(50)"));
-    }),
-    test_case("a new pair starts at init's tuple", `Quick, () => {
-      let text = started(pair("^^livelit(^pair(1, 2))"), "pair");
-      check(bool, "^pair(0, 0) in " ++ text, true, String.is_substring(text, ~substring="^pair(0, 0)"));
-    }),
+    test_case(
+      "a new slider starts at init's 50",
+      `Quick,
+      () => {
+        let text = started(slider("^^livelit(^pct(25))"), "pct");
+        check(
+          bool,
+          "^pct(50) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^pct(50)"),
+        );
+      },
+    ),
+    test_case(
+      "a new pair starts at init's tuple",
+      `Quick,
+      () => {
+        let text = started(pair("^^livelit(^pair(1, 2))"), "pair");
+        check(
+          bool,
+          "^pair(0, 0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="^pair(0, 0)"),
+        );
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
-      check(string, "typed", "not expanded", started(outside("^^livelit(^dbl(1))"), "dbl"))
+      check(
+        string,
+        "typed",
+        "not expanded",
+        started(outside("^^livelit(^dbl(1))"), "dbl"),
+      )
     ),
   ];
 };

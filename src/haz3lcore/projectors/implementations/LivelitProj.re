@@ -246,7 +246,10 @@ module M: Projector = {
             | LivelitCtx.Vdom(node) => Ok((ll_name, node))
             /* An HTML value's handlers make actions. */
             | LivelitCtx.Html(html) =>
-              Ok((ll_name, HazelDOM.render({ HazelDOM.inject: send }, html)))
+              Ok((
+                ll_name,
+                HazelDOM.render({ HazelDOM.inject: send }, html),
+              ))
             };
           | Some({ impl: LivelitCtx.Defined(def), _ }) =>
             switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {

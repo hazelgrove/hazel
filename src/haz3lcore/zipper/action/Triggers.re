@@ -231,7 +231,8 @@ let expand_livelit = (~ctx, z: t): option(t) =>
        init answers. If init can't run, `^name` stays as typed. */
     let* model =
       switch (ll.impl) {
-      | Language.LivelitCtx.Builtin({ model_default, _ }) => Some(model_default)
+      | Language.LivelitCtx.Builtin({ model_default, _ }) =>
+        Some(model_default)
       | Defined(def) => Result.ok(Language.UserLivelitEval.init(def))
       };
     let seg = exp_to_seg(model);
