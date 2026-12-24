@@ -699,12 +699,21 @@ module Expansion = {
     (sort, label, d);
   };
 
-  /* Check if token is a leading delimiter in ANY sort (sort-agnostic) */
-  let is_leading = (t: Token.t): bool =>
-    switch (List.Assoc.find(expansions, t, ~equal=Poly.equal)) {
-    | Some((_, Left)) => true
-    | _ => false
-    };
+  /* Whether the token is a leading delimiter in any sort. Asked on every
+     shard insertion, so the answers are tabulated once (see
+     is_infix_delimiter_op_prefix). */
+  let is_leading: Token.t => bool = {
+    let tbl =
+      expansions
+      |> List.filter_map(~f=((t, (_, d): (Label.t, Direction.t))) =>
+           switch (d) {
+           | Left => Some(t)
+           | Right => None
+           }
+         )
+      |> Hash_set.of_list((module String));
+    t => Hash_set.mem(tbl, t);
+  };
 };
 
 /* FormId lookup/classification layer (property-tested in
