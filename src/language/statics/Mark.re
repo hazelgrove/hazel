@@ -78,7 +78,6 @@ type t =
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | ModuleMissingMembers(list(Var.t))
-  | ModuleExtraMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
      dot carries a message. */
   | ModuleMemberNotFound(member_not_found)
@@ -193,22 +192,13 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-/* A module's missing or extra members are its first error, and the Module
-   arm in Statics can mark the module with missing and extra members both
-   and with a member that doesn't fit its signature. The marks reported
-   after the first: the extra members after the missing ones, then the
-   mismatch. */
 let beside_members = (marks: list(t)): list(t) =>
-  Option.value_map(highest(marks), ~default=[], ~f=m =>
-    if (is_modulemissingmembers(m)) {
-      List.filter(marks, ~f=is_moduleextramembers)
-      @ List.filter(marks, ~f=is_expectationmismatch);
-    } else if (is_moduleextramembers(m)) {
-      List.filter(marks, ~f=is_expectationmismatch);
-    } else {
-      [];
-    }
-  );
+  switch (highest(marks)) {
+  | Some(m) when is_modulemissingmembers(m) =>
+    List.filter(marks, ~f=is_expectationmismatch)
+  | Some(_)
+  | None => []
+  };
 
 /* The marks that report malformed syntax rather than a static (type) error.
    Exhaustive so that a new mark must be classified explicitly. */
@@ -232,7 +222,6 @@ let syntax_mark: t => option(syntax_mark) =
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
   | ModuleMissingMembers(_)
-  | ModuleExtraMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)

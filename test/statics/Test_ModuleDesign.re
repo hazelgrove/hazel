@@ -396,28 +396,98 @@ let paths =
        ]
      );
 
-let wide =
+/* A module that is written out may have members that the signature does not
+   list, wherever it is checked against one. */
+let wide_literals =
   [
     (
-      "wide var",
-      "let greet = fun (m : { let x : Int }) -> m.x in\nlet w = { let x = 1; let y = 2 } in\ngreet(w)",
-      [
-        "w: Expecting type { let x:Int } but got inconsistent type { let x:Int; let y:Int }",
-      ],
-    ),
-    (
-      "wide literal",
+      "an argument",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
-      ["y: Module has members its signature does not declare: y"],
+      Runs("1"),
     ),
     (
-      "wide list",
+      "an element of a list",
       "let l : [{ let x : Int }] = [{ let x = 1; let y = 2 }] in l",
-      ["y: Module has members its signature does not declare: y"],
+      Runs("[{ let x = 1 }]"),
+    ),
+    (
+      "an entry of a tuple",
+      "let (a : { let x : Int }, b) = ({ let h = 1; let x = h }, 2) in (a, b)",
+      Runs("({ let x = 1 }, 2)"),
+    ),
+    (
+      "a branch",
+      "let f = fun (b : Bool) -> ((if b then { let x = 1; let y = 2 } else { let z = 3; let x = 4 }) : { let x : Int }) in (f(true), f(false))",
+      Runs("({ let x = 1 }, { let x = 4 })"),
+    ),
+    (
+      "a function's result",
+      "let f : Int -> { let x : Int } = fun n -> { let h = n + 1; let x = h } in f(1)",
+      Runs("{ let x = 2 }"),
+    ),
+    (
+      "a constructor's argument",
+      "type Box = + Box({ let x : Int }) in let b : Box = Box({ let x = 1; let y = 2 }) in case b | Box(m) => m end",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a labeled entry",
+      "let f = fun (t : (m={ let x : Int })) -> t.m in (f((m={ let x = 1; let y = 2 })), f({ let x = 3; let y = 2 }))",
+      Runs("({ let x = 1 }, { let x = 3 })"),
+    ),
+    (
+      "in parentheses",
+      "let a : { let x : Int } = (({ let h = 1; let x = h })) in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a use of a member left out",
+      "let a : { let x : Int } = { let h = 1; let x = h } in a.h",
+      Errors(["h: Module has no member h; its members are x"]),
+    ),
+    (
+      "an error in a member left out",
+      "let a : { let x : Int } = { let h = 1 + true; let x = 1 } in a.x",
+      Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+    ),
+    (
+      "a member typed by a type left out",
+      "let a : { let x : Int } = { type T = Int; let x : T = 1 } in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "a member typed by a type of a module left out",
+      "let a : { let x : Int } = { module I = { type T = Int }; let x : I.T = 1 } in a.x + 1",
+      Runs("2"),
+    ),
+    (
+      "a signature that names a type it does not list",
+      "let a : { let x : T } = { type T = Int; let x : T = 1 } in 1",
+      Errors(["T: Type variable T is not bound"]),
+    ),
+    (
+      "two items of a name, the last is the member",
+      "let a : { let x : Int } = { let x = true; let h = x; let x = 1 } in a",
+      Runs("{ let x = 1 }"),
+    ),
+    (
+      "two items of a name, the last has the wrong type",
+      "let a : { let x : Int } = { let x = 1; let h = x; let x = true } in 1",
+      Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+    ),
+    (
+      "a value and a type of one name",
+      "module A : { let t : Int } = { type t = Bool; let t = 1 } in A",
+      Runs("{ let t = 1 }"),
+    ),
+    (
+      "a module in it",
+      "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = h }; let y = 2 } in A",
+      Runs("{ module I = { let x = 1 } }"),
     ),
   ]
-  |> List.map(~f=((name, program, errors)) =>
-       line(~until=Hidden_types, name, program, Errors(errors))
+  |> List.map(~f=((name, program, expected)) =>
+       line("more members than listed, " ++ name, program, expected)
      );
 
 /* The type of the member is known where the module is checked: the error is to
@@ -456,7 +526,6 @@ let at_signatures = [
         "a missing member",
         "{ let z = 1 }",
         Errors([
-          "z: Module has members its signature does not declare: z",
           "{ let z = 1 }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -468,20 +537,12 @@ let at_signatures = [
           "{}: Module is missing members required by its signature: x",
         ]),
       ),
-      (
-        None,
-        "a member too many",
-        "{ let x = 1; let y = 2 }",
-        Errors(["y: Module has members its signature does not declare: y"]),
-      ),
+      (None, "a member too many", "{ let x = 1; let y = 2 }", Runs("1")),
       (
         None,
         "a function too many, and a member of the wrong type",
         "{ let g(n) = n; let x = true }",
-        Errors([
-          "g: Module has members its signature does not declare: g",
-          "true: Expecting type Int but got inconsistent type Bool",
-        ]),
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
         None,
@@ -493,14 +554,13 @@ let at_signatures = [
         None,
         "a member too many in a branch",
         "(if true then { let x = 1 } else { let x = 2; let y = 3 })",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Runs("1"),
       ),
       (
         None,
         "a type for a value",
         "{ type x = Int }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ type x = Int }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -579,14 +639,13 @@ let at_signatures = [
         None,
         "a member too many, in the other order",
         "{ let z = 2; let y = true; let x = 1 }",
-        Errors(["z: Module has members its signature does not declare: z"]),
+        Runs("1"),
       ),
       (
         None,
         "a member too many for one that is missing",
         "{ let y = true; let z = 1 }",
         Errors([
-          "z: Module has members its signature does not declare: z",
           "{ let y = true; let z = 1 }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -609,7 +668,6 @@ let at_signatures = [
         "a type for a value",
         "{ type x = Int; let y = true }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ type x = Int; let y = true }: Module is missing members required by its signature: x",
         ]),
       ),
@@ -642,10 +700,7 @@ let at_signatures = [
         None,
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; let n = { let x = 1; let v = 1; let y = true } }",
-        Errors([
-          "v: Module has members its signature does not declare: v",
-          "w: Module has members its signature does not declare: w",
-        ]),
+        Runs("1"),
       ),
       (
         None,
@@ -692,10 +747,7 @@ let at_signatures = [
         None,
         "a member too many in it, and one beside it",
         "{ let w = 1; let z = 2; module n = { let x = 1; let v = 1; let y = true } }",
-        Errors([
-          "v: Module has members its signature does not declare: v",
-          "w: Module has members its signature does not declare: w",
-        ]),
+        Runs("1"),
       ),
       (
         None,
@@ -730,7 +782,6 @@ let at_signatures = [
         "a type of its name",
         "{ type n = Int; let z = 2 }",
         Errors([
-          "n: Module has members its signature does not declare: n",
           "{ type n = Int; let z = 2 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -753,8 +804,6 @@ let at_signatures = [
         "the members of its module by themselves",
         "{ let x = 1; let y = 2 }",
         Errors([
-          "x: Module has members its signature does not declare: x",
-          "y: Module has members its signature does not declare: y",
           "{ let x = 1; let y = 2 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -762,13 +811,13 @@ let at_signatures = [
         None,
         "a member too many",
         "{ module n = { let x = 1; let z = 3; let y = 2 } }",
-        Errors(["z: Module has members its signature does not declare: z"]),
+        Runs("1"),
       ),
       (
         None,
         "a module too many",
         "{ module o = { let x = 1 }; module n = { let x = 1; let y = 2 } }",
-        Errors(["o: Module has members its signature does not declare: o"]),
+        Runs("1"),
       ),
     ],
   },
@@ -783,7 +832,6 @@ let at_signatures = [
         "the member of its module by itself",
         "{ let x = 1 }",
         Errors([
-          "x: Module has members its signature does not declare: x",
           "{ let x = 1 }: Module is missing members required by its signature: n",
         ]),
       ),
@@ -791,7 +839,7 @@ let at_signatures = [
         None,
         "a member too many",
         "{ module n = { let x = 1; let y = 2 } }",
-        Errors(["y: Module has members its signature does not declare: y"]),
+        Runs("1"),
       ),
     ],
   },
@@ -1068,7 +1116,6 @@ let module_for_a_value =
       "of another member",
       "let t : { let m : Int } = { let n = 1 } in t",
       [
-        "n: Module has members its signature does not declare: n",
         "{ let n = 1 }: Module is missing members required by its signature: m",
       ],
     ),
@@ -1514,9 +1561,8 @@ and is_unknown_at = (scope, path) =>
     is_unknown_at(before, path)
   };
 
-/* What a module's faults are to give, each once: a member too many at its name,
-   one of the wrong type at its definition, and those that are missing at the
-   module. [around]: the members before the module, the nearest first. */
+/* What a module's faults are to give, each once: a member of the wrong type at
+   its definition, and those that are missing at the module. [around]: the members before the module, the nearest first. */
 let rec errors_of_faults =
         (~around: list(member)=[], members: list(member)): list(string) => {
   let is_missing =
@@ -1536,11 +1582,10 @@ let rec errors_of_faults =
       ~f=(i, member) => {
         let scope = List.rev(List.take(members, i)) @ around;
         switch (member) {
-        /* One of a wrong kind is a type of its name. */
-        | Value(x, _, Too_many | Wrong_kind)
-        | Module(_, x, _, Too_many | Wrong_kind) => [
-            x ++ ": ModuleExtraMembers",
-          ]
+        /* One that the signature does not list is left out, as is one of a
+           wrong kind, a type of its name. */
+        | Value(_, _, Too_many | Wrong_kind)
+        | Module(_, _, _, Too_many | Wrong_kind) => []
         | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => []
         | Value(_, _, Wrong_type)
         | Module(_, _, _, Wrong_type) => ["\"\": ExpectationMismatch"]
@@ -1816,7 +1861,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ paths
-  @ wide
+  @ wide_literals
   @ [hidden_member]
   @ checked_at
   @ one_value

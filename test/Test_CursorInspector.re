@@ -124,8 +124,8 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
           Web.CursorInspector.pat_view(~globals, cls, message, ip)
-        | InfoMPat({ cls, marks, ctx, _ }) =>
-          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, marks)
+        | InfoMPat({ cls, marks, _ }) =>
+          Web.CursorInspector.mpat_view(cls, marks)
         | InfoDrv(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
