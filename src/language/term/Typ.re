@@ -2660,7 +2660,9 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
       let (_, rewrap) = unwrap(arg);
       TypTuple(slots) |> rewrap;
     };
-  /* Nothing else has a binder that an argument could be missing from. */
+  /* Every other form, and an `abs` given another number of arguments. It is
+     always right to normalize an argument, and one that is not used only costs
+     time. */
   | _ => normalize_arg(arg)
   };
 }
