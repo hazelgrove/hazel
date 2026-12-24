@@ -123,7 +123,10 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -428,7 +431,27 @@ let suggest_lookahead_variable =
       @ exp_aps(Atom(Int) |> Typ.fresh)
       @ exp_aps(Atom(Float) |> Typ.fresh)
       @ exp_aps(Atom(String) |> Typ.fresh)
-    | _ => []
+    | Prod([])
+    | Atom(Int | SInt | Nat | Float | String)
+    | Unknown(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
@@ -445,7 +468,27 @@ let suggest_lookahead_variable =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))
       @ List.map(~f=restrategize(commas), pat_refs(ty));
-    | _ => []
+    | Prod([])
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => []
     };
   | InfoTyp(_) => []
   | _ => []

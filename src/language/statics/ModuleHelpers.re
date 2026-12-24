@@ -463,28 +463,6 @@ let declared_items =
      );
 };
 
-/* Whether an item has a hole where a member could be bound: a hole item, a
-   hole in a binding position of a `let` pattern, or a hole module or type
-   name. Holes in definitions and annotations do not count. */
-let has_hole_binder = (items: list(Mod.t)): bool =>
-  List.exists(
-    ~f=
-      (item: Mod.t) =>
-        switch (item.term) {
-        | EmptyHole
-        | MultiHole(_) => true
-        | ModLet(pat, _) => Pat.has_hole_binder(SugaredLet.binder(pat))
-        | ModRenamed(_, pat, _) => Pat.has_hole_binder(pat)
-        | ModuleMod(mp, _) => MPat.has_hole(mp)
-        | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
-        | ModType(_)
-        | ModExp(_)
-        | ModVal(_)
-        | Invalid(_) => false
-        },
-    items,
-  );
-
 /* The types of the items left may mention one that is left out, so they are read
    on their own. A hole item in the signature may declare any member, so with one
    nothing is left out. */

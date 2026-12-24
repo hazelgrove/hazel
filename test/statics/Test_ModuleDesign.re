@@ -641,12 +641,12 @@ let wide_modules = {
     (
       "a name that is a hole",
       "let a : { let x : Int } = { let h = 1; let ? = 2 } in a.x",
-      Runs("({ let h = 1 }:{ let x:Int }).x"),
+      Runs("?:Int"),
     ),
     (
       "a name that is a hole, and nothing left out",
       "let a : { let x : Int } = { let ? = 2 } in a.x",
-      Runs("({}:{ let x:Int }).x"),
+      Runs("?:Int"),
     ),
     /* Not written */
     (

@@ -538,6 +538,7 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
   | Parens(t) => bypass_parens_typ(t)
+  /* Any form but parentheses is what they would be around. */
   | _ => typ
   };
 };
@@ -891,7 +892,17 @@ let decide =
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | _ => Prose("Module item")
+    | Mod(Invalid | EmptyHole | MultiHole | ModExp | ModVal)
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_) => Prose("Module item")
     }
   | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
@@ -1768,6 +1779,7 @@ let decide =
             ~arrow_result_id=result_id,
           ),
         );
+      /* The function takes one argument, whatever it returns. */
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
     | Label(name) => get_message(LabelTerm.labels(name))

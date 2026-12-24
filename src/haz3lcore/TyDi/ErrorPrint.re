@@ -475,6 +475,8 @@ let pat_marks_to_string =
       core_mark_string(~cls, ctx, ana, m) ++ "; pattern is redundant"
     }
   | [ExpectedConstructor, ..._] => "Expected a constructor"
+  /* As in the cursor inspector: any other mark is said by itself, the
+     highest one first. */
   | _ =>
     switch (Mark.highest(marks)) {
     | None => "(static error)"

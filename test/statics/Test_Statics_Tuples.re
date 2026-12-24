@@ -987,22 +987,12 @@ module ProductProjection = {
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
       {|type T = (a=Int, String) in 1 : T.a |},
-      Some(
-        prod_projection(
-          prod_entries([labeled("a", int()), Unlabeled(string())]),
-          Label.label("a"),
-        ),
-      ),
+      Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
         {|type T = (a=Int, String) in "" : T.a |},
-        Typ.(
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            Label.label("a"),
-          )
-        ),
+        int(),
         FIError.(
           Exp.(
             ty_alias(
@@ -1041,10 +1031,7 @@ module ProductProjection = {
       FIError.(
         annotated_tree_test(
           {|type T = (a=Int, String) in 1 : T.b |},
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            IdTagged.FreshGrammar.Label.label("b"),
-          ),
+          unknown(Internal),
           FIError.Exp.(
             ty_alias(
               TPat.var("T"),

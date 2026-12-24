@@ -63,7 +63,6 @@ let without_extra_members:
    `module M : S = m`. This is the type [ty] of the module without them, and
    without those of the modules in it, if it then fits the signature [ana]. */
 let at_written_signature: (Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
-let has_hole_binder: list(Mod.t) => bool;
 
 /* Use the expected type for disagreements already reported on an item. */
 let sealed:

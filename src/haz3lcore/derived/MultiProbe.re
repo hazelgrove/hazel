@@ -159,8 +159,24 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | Exp({ term: EmptyHole | MultiHole(_), _ })
   | Pat({ term: EmptyHole | MultiHole(_), _ })
   | Typ({ term: Unknown(Hole(EmptyHole | MultiHole(_))), _ })
-  | TPat({ term: EmptyHole | MultiHole(_), _ }) => true
-  | _ => false
+  | TPat({ term: EmptyHole | MultiHole(_), _ })
+  | MPat({ term: EmptyHole | MultiHole(_), _ })
+  | Label({ term: EmptyHole | MultiHole(_), _ })
+  /* A MultiHole of items is a sequence of them. */
+  | Mod({ term: EmptyHole, _ })
+  | Sig({ term: EmptyHole, _ }) => true
+  /* Whatever has another form is no hole, in each of the sorts. */
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | MPat(_)
+  | Label(_)
+  | Mod(_)
+  | Sig(_)
+  | Rul(_)
+  | Drv(_)
+  | Any(_) => false
   };
 
 let term_is_parens = (term: Language.Any.t): bool =>
@@ -168,6 +184,7 @@ let term_is_parens = (term: Language.Any.t): bool =>
   | Exp({ term: Parens(_), _ })
   | Pat({ term: Parens(_), _ })
   | Typ({ term: Parens(_), _ }) => true
+  /* Whether the term is itself in parentheses: no other form is. */
   | _ => false
   };
 
@@ -207,7 +224,23 @@ let term_is_mod_declaration = (term: Language.Any.t): bool =>
   switch (term) {
   | Mod({ term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _ }) =>
     true
-  | _ => false
+  | Mod({
+      term:
+        Invalid(_) | EmptyHole | MultiHole(_) | ModExp(_) |
+        ModRenamed(_, _, _) |
+        ModVal(_, _),
+      _,
+    })
+  | Exp(_)
+  | Pat(_)
+  | Typ(_)
+  | TPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Sig(_)
+  | MPat(_)
+  | Label(_)
+  | Any(_) => false
   };
 
 let let_body_is_hole = (term: Language.Any.t): bool =>
