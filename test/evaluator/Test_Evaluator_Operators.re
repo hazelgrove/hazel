@@ -11,7 +11,36 @@ module NumberKinds = {
       check(dhexp_typ, program, expected, parse_and_evaluate(program))
     );
 
+  /* An error stays one: 1 is an Int, and is not made a Float by the cast it
+     meets when a step has put it there. */
+  let stepped_literal =
+    test_case(
+      "A literal that a step puts under a cast keeps its kind",
+      `Quick,
+      () => {
+        let next =
+          switch (
+            single_step(elaborate(parse_exp("let x = 1 in (x : Float)")))
+          ) {
+          | Some(next) => next
+          | None => fail("expected a step")
+          };
+        let (info_map, again) =
+          Language.(
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next)
+          );
+        check(dhexp_typ, "elaborated again", next, again);
+        check(
+          Alcotest.int,
+          "static errors",
+          1,
+          List.length(Language.Statics.Map.error_ids(info_map)),
+        );
+      },
+    );
+
   let tests = [
+    stepped_literal,
     runs(
       "A literal where an alias of Float is expected is a float",
       float(5.),
