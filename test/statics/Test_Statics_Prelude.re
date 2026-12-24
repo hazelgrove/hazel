@@ -86,8 +86,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
   | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
-  | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-    String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
+  | (LabelNotFound(h1, l1, ls1), LabelNotFound(h2, l2, ls2)) =>
+    Mark.equal_label_holder(h1, h2)
+    && String.equal(l1, l2)
+    && List.equal(String.equal, ls1, ls2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
   | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
@@ -377,12 +379,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 

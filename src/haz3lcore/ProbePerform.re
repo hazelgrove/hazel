@@ -638,7 +638,9 @@ let step_into_call_stack =
 };
 
 let can_statics = (id: Id.t, info_map: Statics.Map.t): bool =>
-  Info.is_typable_term(Statics.Map.lookup(id, info_map));
+  Info.is_typable_term(
+    Statics.Map.lookup(ProbeTargets.entry_to_value(id, info_map), info_map),
+  );
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
