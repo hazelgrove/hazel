@@ -204,7 +204,7 @@ module Store = {
       TutorialsMode.Store.save(~instructor_mode, m);
     | Model.Exercises(m) =>
       StoreMode.save(Exercises);
-      ExercisesMode.Store.save(~instructor_mode, m);
+      ExercisesMode.Store.save(m);
     | Model.Config(m) =>
       StoreMode.save(Config);
       ConfigurationMode.StoreConfig.save(ConfigurationMode.Model.persist(m));
@@ -224,7 +224,7 @@ module Store = {
       | (Tutorial(from), Tutorial(to_)) =>
         TutorialsMode.Store.save_left(~instructor_mode, ~from, to_)
       | (Exercises(from), Exercises(to_)) =>
-        ExercisesMode.Store.save_left(~instructor_mode, ~from, to_)
+        ExercisesMode.Store.save_left(~from, to_)
       /* Autosave saves every config slide, on screen or not. */
       | (Config(_), Config(_)) => ()
       /* `_` is any mode but `from`'s, which the cases above took: that mode is

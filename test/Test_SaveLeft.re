@@ -225,79 +225,162 @@ let hidden_tab_then_export =
     );
   });
 
-/* The exercise is saved without its instructor-only cells while instructor
-   mode is off; undoing the toggle brings them back, in the store too. */
+let toggle_instructor: Page.Update.t = Globals(Set(InstructorMode));
+
+let instructor_mode = (on, m: History.Model.t) =>
+  Bool.equal(m.current.globals.settings.instructor_mode, on)
+    ? m : run(m, toggle_instructor);
+
+/* The lesson is saved without its hidden tests while instructor mode is off;
+   undoing the toggle brings them back, in the store too. */
 let undo_of_instructor_toggle =
   with_clean_store(() => {
-    let i = index_of_kind(`Code);
-    let toggle: Page.Update.t = Globals(Set(InstructorMode));
     let stored = () =>
-      List.nth_exn(ExerciseSettings.exercises, i)
-      |> ExercisesMode.Model.id_of_spec
-      |> (id => Store.key_to_string(Exercise(id)))
+      Store.key_to_string(
+        Tutorial(List.nth_exn(TutorialSettings.lessons, 0).id),
+      )
       |> HazelDB.kv_get
       |> Option.exists(~f=marked);
-    let m = open_in(Exercises);
-    let m = m.current.globals.settings.instructor_mode ? m : run(m, toggle);
     let m =
       run_all(
-        m,
+        open_in(Tutorial) |> instructor_mode(true),
         [
-          exercise(i),
-          MakeActive(Exercises(Code(Cell(HiddenTests, MainEditor)))),
+          lesson(0),
+          MakeActive(Tutorial(Cell(HiddenTests, MainEditor))),
           paste,
-          exercise(i + 1),
+          lesson(1),
         ],
       );
     check(bool, "saved in instructor mode", true, stored());
-    /* On screen, an exercise is recalculated, so it is not the same value. */
+    /* On screen, a lesson is recalculated, so it is not the same value. */
     let m =
-      run_all(m, [toggle, exercise(i)])
+      run_all(m, [toggle_instructor, lesson(0)])
       |> History.Update.calculate(
            ~schedule_action=_ => (),
            ~is_edited=true,
            ~dynamics=false,
          );
-    let _: History.Model.t = run_all(m, [exercise(i + 1), undo]);
+    let _: History.Model.t = run_all(m, [lesson(1), undo]);
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
-/* The file has no documentation, so what is open there stays, with the edit
-   made just before, and so does the mode. */
-let import_all_keeps_what_the_file_lacks =
+let code_exercise_stored = () =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code))
+  |> ExercisesMode.Model.id_of_spec
+  |> (id => Store.key_to_string(Exercise(id)))
+  |> HazelDB.kv_get
+  |> Option.value(~default="");
+
+/* Passing through an exercise with instructor mode off keeps the instructor's
+   edits to it, which a student's export does not hold. */
+let instructor_edits_survive_student_mode =
   with_clean_store(() => {
-    let file =
-      {
-        ...
-          Export.mk_all(
-            ~core_settings=Language.CoreSettings.on,
+    let i = index_of_kind(`Code);
+    let cells: list(CodeExercise.pos) = [Prelude, CorrectImpl, HiddenTests];
+    List.iter(
+      cells,
+      ~f=pos => {
+        HazelDB.kv_clear();
+        let m =
+          run_all(
+            open_in(Exercises) |> instructor_mode(true),
+            [
+              exercise(i),
+              MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
+              paste,
+              exercise(i + 1),
+            ],
+          );
+        let _: History.Model.t =
+          run_all(
+            m |> instructor_mode(false),
+            [exercise(i), exercise(i + 1)],
+          );
+        check(bool, "stored", true, marked(code_exercise_stored()));
+        let exported_to_student =
+          ExercisesMode.Store.export(
+            ~settings=Language.CoreSettings.on,
             ~instructor_mode=false,
-            ~log="",
-          ),
-        documentation: "",
-        configuration: "",
-      }
-      |> Export.yojson_of_all
-      |> Yojson.Safe.to_string;
-    /* Not a color scheme, so the import applies no theme: that needs a
-       document, which Node has not. */
-    ConfigurationMode.StoreConfig.save((
-      0,
-      [
-        (
-          ConfigurationMode.Model.persistence_key(ColorScheme),
-          Some(
-            CellEditor.Model.from_persistent_zipper(
-              ~root=Exp,
-              {
-                zipper: "",
-                backup_text: "1",
-              },
-            ),
+          );
+        check(bool, "not exported", false, marked(exported_to_student));
+        /* and after a reload, instructor mode shows it */
+        let m = History.Model.load() |> instructor_mode(true);
+        let _: History.Model.t =
+          run_all(m, [exercise(i), exercise(i + 1)]);
+        check(bool, "still stored", true, marked(code_exercise_stored()));
+      },
+    );
+  });
+
+/* Cells left as the exercise has them are left to the exercise. */
+let untouched_instructor_cells_are_not_stored =
+  with_clean_store(() => {
+    let spec =
+      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    switch (
+      ExercisesMode.Model.exercise_of_spec(
+        ~settings=Language.CoreSettings.on,
+        ~instructor_mode=true,
+        spec,
+      )
+      |> ExercisesMode.Model.persist_exercise
+    ) {
+    | PCode({ editors, _ }) =>
+      check(
+        bool,
+        "only the cells a student can edit",
+        true,
+        List.for_all(editors, ~f=((pos, _)) =>
+          CodeExercise.is_editable(pos, ~instructor_mode=false)
+        ),
+      )
+    | PDerivation(_)
+    | PTheorem(_) => fail("not a code exercise")
+    };
+  });
+
+/* A file holding everything stored, but no documentation. */
+let file_without_documentation = () => {
+  let file =
+    {
+      ...
+        Export.mk_all(
+          ~core_settings=Language.CoreSettings.on,
+          ~instructor_mode=false,
+          ~log="",
+        ),
+      documentation: "",
+      configuration: "",
+    }
+    |> Export.yojson_of_all
+    |> Yojson.Safe.to_string;
+  /* Not a color scheme, so the import applies no theme: that needs a
+     document, which Node has not. */
+  ConfigurationMode.StoreConfig.save((
+    0,
+    [
+      (
+        ConfigurationMode.Model.persistence_key(ColorScheme),
+        Some(
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            {
+              zipper: "",
+              backup_text: "1",
+            },
           ),
         ),
-      ],
-    ));
+      ),
+    ],
+  ));
+  file;
+};
+
+/* What the file lacks stays as it was, with the edit made just before, and so
+   does the mode. */
+let import_all_keeps_what_the_file_lacks =
+  with_clean_store(() => {
+    let file = file_without_documentation();
     let m =
       run_all(
         open_in(Tutorial),
@@ -319,6 +402,62 @@ let import_all_keeps_what_the_file_lacks =
       "the edit is stored",
       true,
       marked(exported(all => all.documentation)),
+    );
+  });
+
+/* An undo entry does not hold what the store had, so an import cannot be
+   undone in part: there is nothing left to undo or redo. */
+let import_all_ends_the_undo_history =
+  with_clean_store(() => {
+    let file = file_without_documentation();
+    let m =
+      run_all(open_in(Documentation), [paste, slide(1), paste, undo]);
+    check(bool, "something to undo", false, List.is_empty(m.undo_stack));
+    check(bool, "something to redo", false, List.is_empty(m.redo_stack));
+    let m = run(m, Globals(FinishImportAll(Some(file))));
+    check(int, "undo", 0, List.length(m.undo_stack));
+    check(int, "redo", 0, List.length(m.redo_stack));
+  });
+
+/* A share link named like a scratchpad leaves that one alone. */
+let share_link_keeps_the_scratchpad =
+  with_clean_store(() => {
+    let settings = Language.CoreSettings.on;
+    let mine = "Scratchpad 1";
+    let m = open_in(Scratch);
+    let _: History.Model.t =
+      run_all(m, [paste, switch_mode(Documentation)]);
+    /* As the link is loaded or returned to, then saved */
+    let follow = text => {
+      let loaded =
+        Editors.Store.load_scratch(~settings)
+        |> ScratchMode.add_shared(~settings, ~name=mine, ~text);
+      ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
+      (
+        List.nth_exn(loaded.scratchpads, loaded.current).name,
+        ScratchMode.Model.scratchpad_names(loaded),
+      );
+    };
+    let stored = name =>
+      HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", name))
+      |> Option.value(~default="");
+    let (first, names) = follow("1 + 2");
+    check(string, "a name of its own", mine ++ " (shared)", first);
+    check(bool, "mine is kept", true, marked(stored(mine)));
+    let (again, names_again) = follow("1 + 2");
+    check(string, "the reload opens it", first, again);
+    check(list(string), "the reload adds nothing", names, names_again);
+    let (other, _) = follow("3 + 4");
+    check(string, "another text", mine ++ " (shared 2)", other);
+    let conversation = mine ++ ":agent";
+    let loaded =
+      Editors.Store.load_scratch(~settings)
+      |> ScratchMode.add_shared(~settings, ~name=conversation, ~text="5");
+    check(
+      string,
+      "not the key of a conversation",
+      conversation ++ " (shared)",
+      List.nth_exn(loaded.scratchpads, loaded.current).name,
     );
   });
 
@@ -441,6 +580,22 @@ let tests = (
     quick(
       "Import All saves the page first",
       import_all_keeps_what_the_file_lacks,
+    ),
+    quick(
+      "instructor edits survive student mode",
+      instructor_edits_survive_student_mode,
+    ),
+    quick(
+      "untouched instructor cells are not stored",
+      untouched_instructor_cells_are_not_stored,
+    ),
+    quick(
+      "Import All ends the undo history",
+      import_all_ends_the_undo_history,
+    ),
+    quick(
+      "a share link keeps the scratchpad",
+      share_link_keeps_the_scratchpad,
     ),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],

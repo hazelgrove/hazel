@@ -146,6 +146,27 @@ module Update = {
           },
         };
       }
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          undo_stack: [],
+          redo_stack: [],
+        },
+      };
     | action =>
       let current =
         Page.Update.update(

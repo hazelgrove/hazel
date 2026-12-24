@@ -87,10 +87,7 @@ module Scratchpad = {
       };
     | Drv(m) => {
         name: s.name,
-        kind:
-          DrvPersist(
-            DerivationExerciseMode.Model.persist(m, ~instructor_mode=false),
-          ),
+        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
       }
     };
   };
@@ -552,41 +549,95 @@ module Persist = {
     };
 };
 
+/* A link never writes over a scratchpad. Its text goes to the first of
+   "name", "name (shared)", "name (shared 2)", ... that is free; one of these
+   that already holds the text, as after a reload of the link, is opened
+   instead. */
+let add_shared =
+    (
+      ~settings: Language.CoreSettings.t,
+      ~name: string,
+      ~text: string,
+      model: Model.t,
+    )
+    : Model.t => {
+  /* zipper: "" = the intentional text path (share links carry only
+     text); a non-empty sentinel would take the sexp arm and print the
+     stale-serialization warning on every share-link load */
+  let editor =
+    CellEditor.Model.unpersist(
+      ~settings,
+      {
+        editor: {
+          root: Exp,
+          zipper: {
+            zipper: "",
+            backup_text: text,
+          },
+        },
+        result: EvalResult.Model.init |> EvalResult.Model.persist,
+      },
+    );
+  let shared = CellEditor.Model.to_string(editor);
+  let holds_shared = (sp: Scratchpad.t) => {
+    let sp =
+      sp.dormant
+        ? Persist.load_scratchpad(~settings, "scratch", sp.name) : sp;
+    switch (sp.kind) {
+    | Code({ editor, _ }) =>
+      String.equal(CellEditor.Model.to_string(editor), shared)
+    | Drv(_) => false
+    };
+  };
+  /* These would be stored under the key of the slide list, or of another
+     slide's conversation. */
+  let reserved = candidate =>
+    String.equal(candidate, "_meta")
+    || String.is_suffix(candidate, ~suffix=":agent");
+  let rec place = (n: int): Model.t => {
+    let candidate =
+      switch (n) {
+      | 0 => name
+      | 1 => name ++ " (shared)"
+      | n => name ++ " (shared " ++ string_of_int(n) ++ ")"
+      };
+    switch (
+      List.findi(model.scratchpads, ~f=(_, sp) =>
+        String.equal(sp.name, candidate)
+      )
+    ) {
+    | _ when reserved(candidate) => place(n + 1)
+    | None => {
+        current: List.length(model.scratchpads),
+        scratchpads:
+          model.scratchpads
+          @ [Scratchpad.mk_code(~name=candidate, ~editor, ())],
+      }
+    | Some((current, sp)) when holds_shared(sp) =>
+      Persist.hydrate_current(
+        ~settings,
+        "scratch",
+        {
+          ...model,
+          current,
+        },
+      )
+    | Some(_) => place(n + 1)
+    };
+  };
+  place(0);
+};
+
 let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
-  let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
+    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
   switch (JsUtil.QueryParams.get_param("share")) {
   | None => model
   | Some(data) =>
-    let shared_text = data |> StringUtil.decompress;
-    /* zipper: "" = the intentional text path (share links carry only
-       text); a non-empty sentinel would take the sexp arm and print the
-       stale-serialization warning on every share-link load */
-    let shared: PersistentZipper.t = {
-      zipper: "",
-      backup_text: shared_text,
-    };
-    let shared: CellEditor.Model.persistent = {
-      editor: {
-        root: Exp,
-        zipper: shared,
-      },
-      result: EvalResult.Model.init |> EvalResult.Model.persist,
-    };
-    let new_sp =
-      Scratchpad.mk_code(
-        ~name=share_name,
-        ~editor=CellEditor.Model.unpersist(~settings, shared),
-        (),
-      );
-    Model.{
-      current: List.length(model.scratchpads),
-      scratchpads: model.scratchpads @ [new_sp],
-    };
+    let name =
+      JsUtil.QueryParams.get_param("name")
+      |> Option.value(~default="Unknown Share");
+    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
   };
-};
 
 module Update = {
   open Updated;
