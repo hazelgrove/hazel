@@ -253,3 +253,17 @@ test('nothing measured twice with no findings: the newer headline', async () => 
   assert.strictEqual(await pc.run({ ...gh, reportDir: dir('second') }), 'update');
   assert.doesNotMatch(gh.comments[0].body, /first/);
 });
+
+test('nothing measured keeps the crashes an unmeasured report found', async () => {
+  const gh = mockGitHub();
+  const crashed = reportDir('unmeasured', '**⚠️ Nothing was measured.** ' +
+    "Significant change: the head's work counter crashed where the base's ran. " +
+    'Advisory only: never blocks.');
+  assert.strictEqual(await pc.run({ ...gh, reportDir: crashed, failed: true }), 'create');
+  const unbuilt = reportDir('unmeasured', '**⚠️ Nothing was measured.** ' +
+    '`bench/perf_work.re` did not build. Advisory only: never blocks.');
+  assert.strictEqual(
+    await pc.run({ ...gh, reportDir: unbuilt, failed: true }), 'mark-unmeasured');
+  assert.match(gh.comments[0].body, /work counter crashed/);
+  assert.match(gh.comments[0].body, /did not build/);
+});

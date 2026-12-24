@@ -59,10 +59,13 @@ function decideDraft(existingBody) {
 function reportBody(report, sha, run, verdict) {
   const [first, ...rest] = report.split('\n');
   const unmeasured = first.includes('Nothing was measured');
+  // Head harnesses that crashed where the base's ran are findings, named here
+  // even though nothing was compared.
+  const found = first.includes('Significant change');
   return [
     MARKER,
     ...(unmeasured ? [first] : []),
-    ...(verdict === 'unmeasured' ? [UNMEASURED] : []),
+    ...(verdict === 'unmeasured' && !found ? [UNMEASURED] : []),
     ...(unmeasured ? [''] : []),
     HEADING,
     '',
