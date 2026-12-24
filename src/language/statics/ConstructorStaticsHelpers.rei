@@ -44,6 +44,8 @@ type openness =
   /* One gives a part of its value: its own type may say something of others. */
   | OpenWithin;
 let openness: (Ctx.t, Exp.t) => openness;
+/* Whether it is not Settled */
+let is_open: (Ctx.t, Exp.t) => bool;
 /* What such a constructor is analyzed against, where `ana` is expected of it and
    what stands beside it is of type `beside`: both, if `beside` is of the
    constructor's own type. Any other expression is analyzed against `ana`. */

@@ -486,6 +486,7 @@ and uexp_to_info_map =
       says: Unknown(Internal) |> Typ.temp,
       is_all: true,
     });
+  let is_told_all = Option.exists(~f=({ is_all, _ }: beside) => is_all);
   let map_beside = (~f, beside) =>
     Option.map(beside, ~f=({ says, is_all }) =>
       {
@@ -543,15 +544,10 @@ and uexp_to_info_map =
         );
       (results, m);
     };
-    let is_told_all =
-      switch (beside) {
-      | Some({ is_all, _ }) => is_all
-      | None => false
-      };
     switch (es) {
     | []
     | [_] => go_all(beside)
-    | [_, _, ..._] when is_told_all || only_type => go_all(beside)
+    | [_, _, ..._] when is_told_all(beside) || only_type => go_all(beside)
     | [_, _, ..._] =>
       let (m, settled) =
         List.fold_map(es, ~init=m, ~f=(m, (ctx, e)) =>
@@ -1024,17 +1020,8 @@ and uexp_to_info_map =
       /* As in go_side_by_side: the head is told what the tail says, and the tail
          what both do. The type is the head's, so a pass for the types alone does
          this too, but goes through the tail once. */
-      let is_open = e =>
-        switch (ConstructorStaticsHelpers.openness(ctx, e)) {
-        | Settled => false
-        | OpenConstructor
-        | OpenWithin => true
-        };
-      let is_told_all =
-        switch (beside) {
-        | Some({ is_all, _ }) => is_all
-        | None => false
-        };
+      let is_open = ConstructorStaticsHelpers.is_open(ctx);
+      let is_told_all = is_told_all(beside);
       let elem_beside = map_beside(beside, ~f=MatchedTyp.list_tolerant(ctx));
       let tail_first =
         lazy(go(~ana, ~beside, ~only_type=true, tl, Map.empty));
@@ -3198,17 +3185,14 @@ and uexp_to_info_map =
       let (ps, es) = List.unzip(rules);
       /* A pattern says of what type its value is, `x : O(Int)`. */
       let scrut_beside =
-        switch (ConstructorStaticsHelpers.openness(ctx, scrut)) {
-        | Settled => nothing_beside
-        | OpenConstructor
-        | OpenWithin =>
-          said_by(
-            ~is_all=false,
-            List.map(ps, ~f=p =>
-              binder_info(~is_synswitch=true, ~ana=syn, p).syn_ty
-            ),
-          )
-        };
+        ConstructorStaticsHelpers.is_open(ctx, scrut)
+          ? said_by(
+              ~is_all=false,
+              List.map(ps, ~f=p =>
+                binder_info(~is_synswitch=true, ~ana=syn, p).syn_ty
+              ),
+            )
+          : nothing_beside;
       let (scrut, scrut_elab, m) =
         go(~ana=syn, ~beside=scrut_beside, scrut, m);
       let branch_ids = List.map(~f=Exp.rep_id, es);

@@ -539,12 +539,6 @@ type openness =
   | OpenWithin;
 
 let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
-  let is_open = (ctx, part) =>
-    switch (openness(ctx, part)) {
-    | Settled => false
-    | OpenConstructor
-    | OpenWithin => true
-    };
   let within = (~ctx=ctx, parts) =>
     List.exists(parts, ~f=is_open(ctx)) ? OpenWithin : Settled;
   switch (e.term) {
@@ -608,7 +602,13 @@ let rec openness = (ctx: Ctx.t, e: Exp.t): openness => {
   | Asc(_)
   | Module(_) => Settled
   };
-};
+}
+and is_open = (ctx: Ctx.t, e: Exp.t): bool =>
+  switch (openness(ctx, e)) {
+  | Settled => false
+  | OpenConstructor
+  | OpenWithin => true
+  };
 
 let ana_beside = (ctx: Ctx.t, e: Exp.t, ana: Typ.t, ~beside: Typ.t): Typ.t =>
   switch (written_constructor(e)) {
