@@ -24,7 +24,13 @@ const STAND_IN = `
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
-  if (env.KILLED === String(i)) process.kill(process.pid, 'SIGKILL');
+  if (env.KILLED === String(i)) {
+    if (env.PARTIAL) {
+      fs.writeFileSync(env.HAZEL_JUNIT_PATH || 'junit_tests.xml',
+        '<testsuites><testsuite name="S">');
+    }
+    process.kill(process.pid, 'SIGKILL');
+  }
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
     for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
@@ -189,6 +195,22 @@ test('a shard that a signal ends under perf fails and prints its log', () => {
   });
   assert.equal(status, 1);
   assert.deepEqual(shardFiles(cwd), ['0.log', '0.perf', '0.xml', '1.log', '1.perf']);
+  assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
+  assert.match(stdout, /^1 of 2 shards failed: 1$/m);
+  assert.equal(missingEntries(xml).length, 1);
+});
+
+test('a shard that a signal ends under perf mid-report fails and prints its log', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'perf'), PERF, { mode: 0o755 });
+  const { status, stdout, xml } = run({
+    KILLED: '1',
+    PARTIAL: '1',
+    HAZEL_TEST_SHARDS: '2',
+    HAZEL_TEST_COUNT_INSTRUCTIONS: '1',
+    PATH: `${bin}:${process.env.PATH}`,
+  });
+  assert.equal(status, 1);
   assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
   assert.match(stdout, /^1 of 2 shards failed: 1$/m);
   assert.equal(missingEntries(xml).length, 1);
