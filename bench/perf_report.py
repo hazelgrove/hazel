@@ -137,6 +137,16 @@ def editor_sides(base, head, measure):
     return b, measure("head")
 
 
+def as_read(b, h):
+    """The base's result for a program, given the head's. Both sides run the
+    head's programs, so a base with more static errors than the head (syntax
+    the PR adds, say) evaluated another program than the head did: its
+    result is nothing to compare with."""
+    if b.get("static_errors", 0) > h.get("static_errors", float("inf")):
+        return {**b, "status": "static-errors", "steps": None}
+    return b
+
+
 def head_failed_where_base_ran(base, head):
     return base["status"] == "ok" and head["status"] == "failed"
 
@@ -194,6 +204,7 @@ def compare_work(base, head):
     for program in sorted(set(base) | set(head)):
         b = base.get(program, {"status": "absent", "steps": None})
         h = head.get(program, {"status": "absent", "steps": None})
+        b = as_read(b, h)
         row = {"program": program, "base": b["steps"], "head": h["steps"],
                "base_status": b["status"], "head_status": h["status"],
                "significant": False}
@@ -286,6 +297,8 @@ def add_incr_round(side, programs):
             "round_ratios": []})
         statuses = kept["round_statuses"]
         statuses.append(incr_round_status(p, kept))
+        if "static_errors" in p:
+            kept["static_errors"] = p["static_errors"]
         if statuses[-1] == "ok" and "literal" not in kept:
             kept.update({k: p[k] for k in ("literal", *INCR_COUNTS)})
         if len(set(statuses)) == 1:
@@ -354,6 +367,7 @@ def compare_incr(base, head):
     for program in names:
         b = base["programs"].get(program, {"status": "absent"})
         h = head["programs"].get(program, {"status": "absent"})
+        b = as_read(b, h)
         if b["status"] != "ok" and h["status"] != "ok":
             status = h["status"] if b["status"] == h["status"] else (
                 f"base {b['status']}, head {h['status']}")
