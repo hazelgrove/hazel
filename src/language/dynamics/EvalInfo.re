@@ -53,19 +53,19 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* A cast that statics puts around a term is a part of the term's elaboration,
-   as the one around a partial application is. It is what the program runs
-   there, and has an id of its own, so the term's entry is found by that too.
-   Else what is bound to it would count as new in each run. */
-let with_casts = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
-  Id.Map.fold(statics, ~init=statics, ~f=(~key as _, ~data as entry, statics) =>
-    switch (entry.elab_term) {
-    | { term: Asc(_), _ } as cast
-        when !Id.Map.mem(statics, Exp.rep_id(cast)) =>
-      Id.Map.set(statics, ~key=Exp.rep_id(cast), ~data=entry)
-    /* any other elaboration has the term's own id */
-    | _ => statics
-    }
+/* A term's entry is found by the id of its elaboration too, which is what the
+   program runs there. That is an id of its own where statics puts a cast
+   around the term, as it does around a partial application. Else what is bound
+   to it would count as new in each run. */
+let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
+  Id.Map.fold(
+    statics,
+    ~init=statics,
+    ~f=(~key as _, ~data as entry, statics) => {
+      let id = Exp.rep_id(entry.elab_term);
+      Id.Map.mem(statics, id)
+        ? statics : Id.Map.set(statics, ~key=id, ~data=entry);
+    },
   );
 
 let of_info_map =
@@ -91,6 +91,6 @@ let of_info_map =
       | Secondary(_) => None
       }
     )
-    |> with_casts,
+    |> with_elab_ids,
   targets,
 };
