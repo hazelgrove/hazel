@@ -253,6 +253,30 @@ let tests = (
         ~has="Branches have inconsistent types:",
       )
     ),
+    test_case(
+      "an inexhaustive case against ? shows its branch types too",
+      `Quick,
+      () => {
+        let marked =
+          find(
+            infos("let x : ? = case 1 | 1 => 1 | 2 => \"s\" end in x"),
+            ~f=Info.is_error,
+          );
+        let shown =
+          H.inner_text(
+            view_of(~inject_global=_ => Ui_effect.Ignore, marked),
+          );
+        List.iter(
+          ["Branches have inconsistent types:", "is inexhaustive"], ~f=has =>
+          check(
+            bool,
+            shown,
+            true,
+            String.is_substring(shown, ~substring=has),
+          )
+        );
+      },
+    ),
     test_case("a list in synthesis shows its element types", `Quick, () =>
       check_no_meet_text(
         "let x = [1, \"s\"] in x",

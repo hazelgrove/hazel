@@ -162,6 +162,19 @@ let view_typ_name = (~globals, name: string): Node.t =>
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
 
+/* The types of elements or branches that disagree with each other. */
+let disagreement_view =
+    (~globals, ~ctx, cls: Cls.t, tys: list(Typ.source)): list(Node.t) => {
+  let tys = Typ.of_source(tys);
+  [
+    text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
+    ...List.intersperse(
+         List.map(~f=view_type(~globals, ~ctx, ~together=tys), tys),
+         ~sep=text(","),
+       ),
+  ];
+};
+
 let core_mark_err_view =
     (
       ~globals,
@@ -269,16 +282,7 @@ let core_mark_err_view =
       expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(wrap, tys) =>
       switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
-      | Disagree => [
-          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...List.intersperse(
-               {
-                 let tys = Typ.of_source(tys);
-                 List.map(~f=ty => view_type(~together=tys, ty), tys);
-               },
-               ~sep=text(","),
-             ),
-        ]
+      | Disagree => disagreement_view(~globals, ~ctx, cls, tys)
       | Misfit(syn) =>
         switch (ana.term, syn.term) {
         | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
@@ -705,9 +709,11 @@ let exp_mark_err_view =
     let cls_str = Cls.show(cls);
     let additional =
       switch (Mark.highest(inner_marks)) {
-      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
-      | Some(NoMeet(Id | List, tys)) =>
-        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+      | Some(NoMeet(wrap, tys)) =>
+        switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+        | Disagree => Some(tys)
+        | Misfit(_) => None
+        }
       | Some(
           BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
           InvalidUseMode(_) |
@@ -757,13 +763,7 @@ let exp_mark_err_view =
     | Some(tys) =>
       let cls_str = String.uncapitalize(cls_str);
       div_err([
-        div_err([
-          text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...List.intersperse(
-               List.map(~f=ty => view_type(~together=tys, ty), tys),
-               ~sep=text(","),
-             ),
-        ])
+        div_err(disagreement_view(~globals, ~ctx, cls, tys))
         |> code_box_container,
         text(
           "; "

@@ -6,5 +6,4 @@ let unknown_internal: unit => Typ.t;
 type no_meet_reason =
   | Disagree
   | Misfit(Typ.t);
-let no_meet_reason:
-  (Ctx.t, ~ana: Typ.t, Mark.meet_type) => no_meet_reason;
+let no_meet_reason: (Ctx.t, ~ana: Typ.t, Mark.meet_type) => no_meet_reason;
