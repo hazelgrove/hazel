@@ -4,7 +4,7 @@ open Util;
 type t = {
   test_map: TestMap.t,
   statuses: list(TestStatus.t),
-  hints: list(string),
+  hints: list(option(string)),
   descriptions: list(string),
   total: int,
   passing: int,

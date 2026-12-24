@@ -261,7 +261,7 @@ and uexp_to_info_map =
       switch (mismatch) {
       | Some(_) when !Typ.is_syn_plus(ana) =>
         let settled = ana_skip_explicit_nonlabel(ana);
-        (settled, ascribe(ctx, elab_term, elab_syn_ty, Some(settled)));
+        (settled, ascribe(ctx, Some(settled), elab_term, elab_syn_ty));
       | _ => (elab_syn_ty, elab_term)
       };
     let self_id = Exp.rep_id(user_term);
@@ -576,10 +576,7 @@ and uexp_to_info_map =
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, syn_tys);
-      let ds =
-        List.map2_exn(es_elabs, syn_tys, ~f=(d, t) =>
-          ascribe(ctx, d, t, meet_ty)
-        );
+      let ds = List.map2_exn(es_elabs, syn_tys, ~f=ascribe(ctx, meet_ty));
       let list_syn_ty =
         List(
           meet_syn_types(
@@ -628,25 +625,21 @@ and uexp_to_info_map =
         Typ.match_synswitch(ana, List(hd.elab_syn_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. canonicalize, not normalize: an alias
-         of a large recursive sum (the builtin JSON, say) must stay compact
-         here — full normalization expanded the whole sum PER CONS CELL,
-         making every list of such elements quadratically expensive
-         downstream (the large-sum-types contract: consumers
-         weak_head_normalize on demand). Only a cast that is needed expands
-         it, in cast_unless_equal. */
+         against the element-level ana. canonicalize, not normalize: it is
+         recorded for every cons cell, so an alias of a large sum expanded
+         here would be expanded once per cell. The cast on the tail, if one is
+         needed, expands it (cast_unless_equal). */
       let inner_elab_syn_ty =
         hd.elab_syn_ty |> Typ.canonicalize(ctx) |> Typ.all_ids_temp;
       let elab_term =
         Cons(
           hd_elab,
-          tl_elab
-          |> ascribe(
-               ctx,
-               _,
-               tl.elab_syn_ty,
-               Some(List(inner_elab_syn_ty) |> Typ.temp),
-             ),
+          ascribe(
+            ctx,
+            Some(List(inner_elab_syn_ty) |> Typ.temp),
+            tl_elab,
+            tl.elab_syn_ty,
+          ),
         )
         |> rewrap;
       add(
@@ -1650,7 +1643,37 @@ and uexp_to_info_map =
       );
     | HintedTest(e, hint) =>
       let (e, e_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e, m);
-      let (hint, hint_elab, m) = go(~ana=Atom(String) |> Typ.temp, hint, m);
+      /* No expected type: a hint of another type is told the same as any
+         other that is not a literal, not first that its type is wrong. A
+         hole cannot be wrong, and still says what to write. */
+      let is_hole = Poly.equal(Exp.strip_wrappers(hint).term, EmptyHole);
+      let hint_ana = is_hole ? Atom(String) |> Typ.temp : syn;
+      let (hint, hint_elab, m) = go(~ana=hint_ana, hint, m);
+      /* The hint is never evaluated, so it has to be written out. One that
+         is not elaborates to a hole: evaluation gets a string or nothing. */
+      let core = Exp.strip_wrappers(hint.user_term);
+      let (hint_elab, m) =
+        switch (Unboxing.unbox(Atom(String), core)) {
+        | Matches(_) => (hint_elab, m)
+        | DoesNotMatch
+        | IndetMatch =>
+          /* One error is enough, and a hole is not one. */
+          let needs_mark =
+            !is_hole
+            && Map.lookup_exp(Exp.rep_id(core), m)
+            |> Option.for_all(~f=(info: Info.exp) =>
+                 List.is_empty(info.marks)
+               );
+          (
+            {
+              ...hint_elab,
+              term: EmptyHole,
+            },
+            needs_mark
+              ? append_mark_exp(m, hint.user_term, [ExpectedStringLiteral])
+              : m,
+          );
+        };
       add(
         ~elab_term=HintedTest(e_elab, hint_elab) |> rewrap,
         ~elab_syn_ty=Prod([]) |> Typ.temp,
@@ -2653,15 +2676,15 @@ and uexp_to_info_map =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       /* The elaborated binder keeps the type it is written with, so the
-         body is ascribed with what it was checked against, unless it has
-         that type already, and the fix has the binder's syn type. Where that does not fit ana, the binder is
+         body is ascribed with what it was checked against, and the fix has
+         the binder's syn type. Where that does not fit ana, the binder is
          marked for it, and the fix only settles on ana. The type is
          normalized, as in any ascription: evaluation has no context to look
          an alias up in. */
       let elab_term =
         FixF(
           p_elab,
-          ascribe(ctx, e_elab, e'.elab_syn_ty, Some(body_ana)),
+          Asc(e_elab, Typ.normalize(ctx, body_ana)) |> Exp.fresh,
           env,
         )
         |> rewrap;
@@ -2687,20 +2710,13 @@ and uexp_to_info_map =
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
-      let branch_elab = (branch: Info.exp, elab) =>
-        ascribe_branch(
-          ctx,
-          ~marks=cms_if,
-          ~met=syn_if,
-          elab,
-          branch.elab_syn_ty,
-        );
+      let ascribe_branch = ascribe_branch(ctx, ~marks=cms_if, ~met=syn_if);
       add(
         ~elab_term=
           If(
             cond_elab,
-            branch_elab(cons, cons_elab),
-            branch_elab(alt, alt_elab),
+            ascribe_branch(cons_elab, cons.elab_syn_ty),
+            ascribe_branch(alt_elab, alt.elab_syn_ty),
           )
           |> rewrap,
         ~elab_syn_ty=syn_if,
@@ -2812,14 +2828,10 @@ and uexp_to_info_map =
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
-        List.map2_exn(es, es_elabs, ~f=(e: Info.exp, elab) =>
-          ascribe_branch(
-            ctx,
-            ~marks=marks_match,
-            ~met=syn_ty_match,
-            elab,
-            e.elab_syn_ty,
-          )
+        List.map2_exn(
+          es_elabs,
+          e_syn_tys,
+          ~f=ascribe_branch(ctx, ~marks=marks_match, ~met=syn_ty_match),
         );
       let elab_term =
         Match(scrut_elab, List.zip_exn(ps_elabs, es_elabs)) |> rewrap;

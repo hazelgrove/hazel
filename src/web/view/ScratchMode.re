@@ -117,18 +117,25 @@ module Scratchpad = {
     dormant: true,
   };
 
-  let blank_drv = (~settings, name: string): t => {
+  let mk_drv = (~settings, name: string, spec: DerivationExercise.spec): t => {
     name,
     kind:
       Drv(
         DerivationExerciseMode.Model.of_spec(
           ~settings,
           ~instructor_mode=false,
-          DerivationExercise.blank_spec(~title=name, ~module_name=name),
+          spec,
         ),
       ),
     dormant: false,
   };
+
+  let blank_drv = (~settings, name: string): t =>
+    mk_drv(
+      ~settings,
+      name,
+      DerivationExercise.blank_spec(~title=name, ~module_name=name),
+    );
 };
 
 module Model = {
@@ -355,19 +362,7 @@ module Persist = {
          registered spec. Otherwise fall back to a code slide (either the
          named documentation slide, or an empty code scratchpad). */
       switch (Init.find_documentation_drv_spec(name)) {
-      | Some(spec) =>
-        Scratchpad.{
-          name,
-          kind:
-            Drv(
-              DerivationExerciseMode.Model.of_spec(
-                ~settings,
-                ~instructor_mode=false,
-                spec,
-              ),
-            ),
-          dormant: false,
-        }
+      | Some(spec) => Scratchpad.mk_drv(~settings, name, spec)
       | None =>
         let agent =
           switch (load_agent(prefix, name)) {
@@ -602,16 +597,28 @@ module Update = {
     };
   };
 
-  let encode_scratch_slide = (model: Model.t): unit => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
-    JsUtil.QueryParams.set_param("name", scratchpad.name);
+  /* What Share does to the URL's query params for a slide, in order; `None`
+     removes one. A derivation slide has no shareable text, so it removes
+     both, lest an earlier slide's link be copied as this one's. */
+  let share_params =
+      (scratchpad: Scratchpad.t): list((string, option(string))) =>
     switch (scratchpad.kind) {
-    | Code({ editor, _ }) =>
-      let c = editor |> CellEditor.Model.to_string;
-      JsUtil.QueryParams.set_param("share", StringUtil.compress(c));
-    | Drv(_) => ()
+    | Code({ editor, _ }) => [
+        ("name", Some(scratchpad.name)),
+        (
+          "share",
+          Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
+        ),
+      ]
+    | Drv(_) => [("name", None), ("share", None)]
     };
-  };
+
+  let encode_scratch_slide = (model: Model.t): unit =>
+    List.nth_exn(model.scratchpads, model.current)
+    |> share_params
+    |> List.iter(~f=((name, value)) =>
+         JsUtil.QueryParams.set_param(name, value)
+       );
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
@@ -926,7 +933,15 @@ module Update = {
         };
       | Drv(_) =>
         let new_sp =
-          Scratchpad.blank_drv(~settings=settings.core, scratchpad.name);
+          switch (
+            is_documentation
+              ? Init.find_documentation_drv_spec(scratchpad.name) : None
+          ) {
+          | Some(spec) =>
+            Scratchpad.mk_drv(~settings=settings.core, scratchpad.name, spec)
+          | None =>
+            Scratchpad.blank_drv(~settings=settings.core, scratchpad.name)
+          };
         {
           ...model,
           scratchpads:
@@ -993,14 +1008,18 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
-
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
+      /* Consumed per-kind: Drv slides delegate to
+         DerivationExerciseMode.Update.calculate, which consumes the shared
+         debounce itself; consuming it here too would swallow force_on_next
+         before RefreshStatics reaches the derivation. */
+      let statics_mode =
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited, ~schedule_refresh=() =>
+          schedule_action(RefreshStatics)
+        );
       let worker_request = ref([]);
       let queue_worker =
         Some(
