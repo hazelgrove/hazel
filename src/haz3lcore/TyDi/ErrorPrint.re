@@ -104,7 +104,7 @@ let codes = (names: list(Var.t)): list(part) =>
 
 /* What there is instead of a name that is not found. The first few of many: the
    inspector shows a message on one line. */
-let most_listed = 10;
+let most_listed = 5;
 let some_of =
     (~sep=[Text(", ")], ~as_part: string => part, names: list(string))
     : list(part) => {

@@ -557,12 +557,12 @@ let many_members =
           let shown = shown(program, ~is_at);
           check(
             pair(bool, bool),
-            "the tenth and the number of others, and not the eleventh: "
+            "the fifth and the number of others, and not the sixth: "
             ++ shown,
             (true, false),
             (
-              in_order(["10", "and 190 more"], shown),
-              String.is_substring(shown, ~substring="11"),
+              in_order(["5", "and 195 more"], shown),
+              String.is_substring(shown, ~substring="6"),
             ),
           );
         },
