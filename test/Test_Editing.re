@@ -7518,6 +7518,341 @@ let fold_tests = [
     },
   ),
 ];
+/* Long lists, as pasted: see Test_LongSegments for the walks along a
+ * segment. */
+let long_segment_tests = {
+  let n = 50_000;
+  let same = (msg, expected, actual) =>
+    check(bool, msg, true, Segment.equal(expected, actual));
+  let fast_parse = text =>
+    switch (FastParse.parsed_of_text(~root=Exp, text)) {
+    | Ok({ segment, _ }) => segment
+    | Error(why) => Alcotest.fail("FastParse bailed: " ++ why)
+    };
+  let numbers = count => List.init(count, ~f=string_of_int);
+  let paste = (~settings=default_settings, z, text) =>
+    switch (perform_one(~settings, Paste(text), z)) {
+    | Ok(z) => z
+    | Error(err) => Alcotest.fail(Action.Failure.show(err))
+    };
+  let check_list = (count, seg) =>
+    switch (MakeTerm.go(seg).term.term) {
+    | ListLit(es) =>
+      check(int, "list length", count, List.length(es));
+      List.iteri(es, ~f=(i, e: Language.Exp.t) =>
+        switch (e.term) {
+        | Atom(Int(v)) when Bigint.equal(v, Bigint.of_int(i)) => ()
+        | _ => Alcotest.failf("wrong list element at index %d", i)
+        }
+      );
+    | _ => Alcotest.fail("expected a list literal")
+    };
+  [
+    test_case(
+      "FastParse preserves every token and gap in a long list",
+      `Quick,
+      () => {
+        let src = "[" ++ String.concat(~sep=", ", numbers(n)) ++ "]";
+        let seg = fast_parse(src);
+        check(
+          bool,
+          "exact source",
+          true,
+          String.equal(src, Printer.of_segment(seg)),
+        );
+      },
+    ),
+    test_case(
+      "Paste into an open list, close and build the term",
+      `Quick,
+      () => {
+        let count = 2500;
+        let text = String.concat(~sep=", ", numbers(count));
+        /* Copy the comma-separated fragment as syntax. With an unmatched [
+           the editor can splice the cached segment directly. */
+        let items =
+          switch (fast_parse("[" ++ text ++ "]")) {
+          | [Tile({ children: [items], _ })] => items
+          | _ => Alcotest.fail("expected a list tile")
+          };
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(
+            Parser.segment_cache, Some((text, items)), ~f=() =>
+            paste(z, text)
+          );
+        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Paste text from outside into an open list, then close it",
+      `Quick,
+      () => {
+        let count = 2000;
+        let text = String.concat(~sep=", ", numbers(count));
+        /* A comma at an end of the text is no program, even in brackets */
+        List.iter(
+          [("[", text ++ ","), ("[0", ", " ++ text)], ~f=((opener, text)) =>
+          check(
+            bool,
+            opener ++ " takes the splice path",
+            true,
+            Parser.can_splice_paste(text, parse_text(opener), ~root=Exp),
+          )
+        );
+        List.iter(
+          ["[", "let xs = ["],
+          ~f=opener => {
+            let z = parse_text(opener);
+            /* Typing the text in instead takes minutes. */
+            check(
+              bool,
+              opener ++ " takes the linear path",
+              true,
+              Result.is_ok(Parser.fast_paste(text, z, ~root=Exp)),
+            );
+          },
+        );
+        let z = perform(Zipper.init(), [Insert("[")]);
+        let pasted =
+          Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+            paste(z, text)
+          );
+        let closed = Zipper.put_down(pasted, ~root=Exp) |> Option.value_exn;
+        check_list(count, Zipper.zip(closed));
+      },
+    ),
+    test_case(
+      "Pasting into an open form gives what typing gives",
+      `Quick,
+      () => {
+        let contexts = [
+          "¦",
+          "[¦",
+          "[¦ ]",
+          "(¦",
+          "f(¦",
+          "[1, ¦",
+          "[[¦",
+          "let xs = [¦",
+          "if ¦",
+          "if true then ¦",
+          "case 1 | 2 => ¦",
+        ];
+        let texts = [
+          "1, 2, 3",
+          "[1], [2, 3]",
+          "(1, 2)",
+          "\"a, b\"",
+          "1 + 2 * 3",
+          "fun x -> x",
+          "let y = 1 in y",
+          "if a then b else c",
+          "case 1 | 2 => 3 end",
+          "1,\n2",
+          "1, 2, 3,",
+          "1, 2, 3, ",
+          "1,\n2,\n",
+          ", 1, 2",
+          "let a = 1 in",
+          "1 +",
+        ];
+        /* With no form open, the splice leaves the caret after a hole that
+           the text ends on, so these texts are compared only in the others */
+        let ends_on_hole = text =>
+          List.exists([",", "+", " in"], ~f=suffix =>
+            String.is_suffix(String.rstrip(text), ~suffix)
+          );
+        List.iter(contexts, ~f=context =>
+          List.iter(texts, ~f=text =>
+            if (!(String.equal(context, "¦") && ends_on_hole(text))) {
+              let z = parse_with_caret(context);
+              let typed =
+                Parser.to_zipper(~root=Exp, ~zipper_init=z, text)
+                |> Option.value_exn;
+              let pasted =
+                Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                  paste(z, text)
+                );
+              check(
+                string,
+                context ++ " + " ++ text,
+                printer(typed),
+                printer(pasted),
+              );
+              let term = z => MakeTerm.go(Zipper.zip(z)).term;
+              check(
+                bool,
+                "same term: " ++ context ++ " + " ++ text,
+                true,
+                Language.Exp.fast_equal(term(typed), term(pasted)),
+              );
+            }
+          )
+        );
+        /* Pasting case branches into an open case must expand `|` to a Rule,
+           pasting `;`-separated items into an open module must expand
+           `let`/`type`/`module` in Mod sort, and brackets inside strings,
+           comments or quoted labels must not hide an unmatched closer. */
+        List.iter(
+          [
+            ("case 1 ¦", "| 2 => 3", " end"),
+            ("case 1 | 2 => 3 ¦", "| 4 => 5", " end"),
+            ("case 1 | 2 => ¦", "3 | 4 => 5", " end"),
+            ("{ 1 ¦", "; let x = 2", " }"),
+            ("{ let a = 1 ¦", "; let b = 2", " }"),
+            ("{ 1 ¦", "; type T = Int", " }"),
+            ("{ 1 ¦", "; module M = {}", " }"),
+            ("{ 1 ¦", "+ 2; let x = 3", " }"),
+            ("{ 1 ¦", "1; let x = 2 in x", " }"),
+            ("[¦", "let x = \"[\"]", ""),
+            ("([¦", "\"(\")", ""),
+            ("[(¦", "\"[\"]", ""),
+            ("[(¦", "# [# ]", ""),
+            ("[(¦", "`[`]", ""),
+            ("{ [¦", "\"{\"}", ""),
+            ("[¦", "# [# ]", ""),
+            ("[¦", "\"hello", "x\""),
+            ("[¦", "# comment", "x#"),
+            ("[0¦", ", 1, 2,", ""),
+            ("[0 ¦", ", 1, 2, ", ""),
+            ("let xs = [0¦", ", 1, 2,", ""),
+            ("¦]", "1, 2,", ""),
+            ("let x = 1 ¦", ", 2,", ""),
+          ],
+          ~f=((context, text, after)) => {
+            let z = parse_with_caret(context);
+            let typed =
+              Parser.to_zipper(~root=Exp, ~zipper_init=z, text ++ after)
+              |> Option.value_exn;
+            let pasted =
+              Ref.set_temporarily(Parser.segment_cache, None, ~f=() =>
+                paste(z, text)
+              );
+            let pasted =
+              String.is_empty(after)
+                ? pasted
+                : Parser.to_zipper(~root=Exp, ~zipper_init=pasted, after)
+                  |> Option.value_exn;
+            check(
+              string,
+              context ++ " + " ++ text ++ after,
+              printer(typed),
+              printer(pasted),
+            );
+            let term = z => MakeTerm.go(Zipper.zip(z)).term;
+            check(
+              bool,
+              "same term: " ++ context ++ " + " ++ text ++ after,
+              true,
+              Language.Exp.fast_equal(term(typed), term(pasted)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "Multiline text paste reindents every list element",
+      `Quick,
+      () => {
+        let count = 2500;
+        let rows = numbers(count);
+        let src = "[\n" ++ String.concat(~sep=",\n", rows) ++ "\n]";
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let settings = {
+          ...default_settings,
+          auto_reindent: true,
+        };
+        let z = paste(~settings, Zipper.init(), src);
+        let seg = Zipper.zip(z);
+        check(
+          bool,
+          "reindented text",
+          true,
+          String.equal(expected, Printer.of_segment(seg)),
+        );
+        check_list(count, seg);
+      },
+    ),
+    test_case(
+      "Format a long list and drop spaces at line ends",
+      `Quick,
+      () => {
+        let rows = numbers(n);
+        let expected = "[\n  " ++ String.concat(~sep=",\n  ", rows) ++ "\n]";
+        let check_text = (msg, seg) =>
+          check(
+            bool,
+            msg,
+            true,
+            String.equal(expected, Printer.of_segment(seg)),
+          );
+        let flat = fast_parse("[" ++ String.concat(~sep=", ", rows) ++ "]");
+        check_text("formatted", PrettySegment.prettify(~width=80, flat));
+        let trailing =
+          fast_parse("[  \n" ++ String.concat(~sep=",  \n", rows) ++ " \n]");
+        check_text("reindented", Indentation.reindent_segment(trailing));
+      },
+    ),
+    test_case(
+      "Reassemble sibling singleton lists",
+      `Quick,
+      () => {
+        let src = "[[" ++ String.concat(~sep="], [", numbers(n)) ++ "]]";
+        switch (fast_parse(src)) {
+        | [Tile({ children: [items], _ })] =>
+          let shards =
+            List.concat_map(items, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) => Tile.disassemble(t)
+              | _ => [p]
+              }
+            );
+          same(
+            "same tiles, children and separators",
+            items,
+            Segment.reassemble(shards),
+          );
+        | _ => Alcotest.fail("expected nested lists")
+        };
+      },
+    ),
+    test_case(
+      "Caret near the end of many rows",
+      `Quick,
+      () => {
+        let rows = numbers(3 * n);
+        let row = 3 * n - 2;
+        let result =
+          Printer.insert_string(
+            "|",
+            {
+              row,
+              col: 0,
+            },
+            rows,
+          );
+        check(int, "row count", List.length(rows), List.length(result));
+        List.iteri(result, ~f=(i, text) =>
+          if (!String.equal(text, (i == row ? "|" : "") ++ string_of_int(i))) {
+            Alcotest.failf("wrong row at %d", i);
+          }
+        );
+      },
+    ),
+    test_case(
+      "Space normalize",
+      `Quick,
+      () => {
+        let seg =
+          fast_parse("[" ++ String.concat(~sep=", ", numbers(n)) ++ "]");
+        same("already spaced: unchanged", seg, SpaceNormalize.go(seg));
+      },
+    ),
+  ];
+};
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -7536,6 +7871,7 @@ let tests = [
   ("Editing.Move", move_tests),
   ("Editing.Selection", selection_tests),
   ("Editing.Rescan", rescan_tests),
+  ("Editing.LongSegment", long_segment_tests),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
   ("Editing.ShardTheft", shard_theft_tests),

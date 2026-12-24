@@ -1249,6 +1249,40 @@ let tests = (
       },
     ),
     test_case(
+      "Wide tuple elaborates in the order of its ascribed type",
+      `Quick,
+      () => {
+        module F = IdTagged.FreshGrammar;
+        let n = 2500;
+        let fields = List.init(n, ~f=i => Grammar.Unlabeled(F.Exp.int(i)));
+        let types = List.init(n, ~f=_ => Grammar.Unlabeled(F.Typ.int()));
+        let last = F.Exp.labeled("last", F.Exp.int(n));
+        let last_ty = F.Typ.labeled("last", F.Typ.int());
+        let tuple = F.Exp.tuple_entries([last, ...fields]);
+        let map =
+          statics(F.Exp.asc(tuple, F.Typ.prod_entries(types @ [last_ty])));
+        check(
+          Alcotest.bool,
+          "no type errors",
+          true,
+          List.is_empty(errors(map)),
+        );
+        let info =
+          Option.value_exn(
+            Statics.Map.lookup_exp(Language.Exp.rep_id(tuple), map),
+          );
+        check(
+          Alcotest.bool,
+          "label moved, positional entries in order",
+          true,
+          Language.Exp.fast_equal(
+            F.Exp.tuple_entries(fields @ [last]),
+            info.elab_term,
+          ),
+        );
+      },
+    ),
+    test_case(
       "Typechecking fails for unlabeled variable being assigned to labeled tuple",
       `Quick,
       () => {
