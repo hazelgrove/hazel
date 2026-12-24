@@ -982,7 +982,92 @@ let grout_tests = [
   ),
 ];
 
+/* --- The tiles drawn at the caret --- */
+
+/* The columns of the tiles drawn with the caret at the column, as a line of ^
+   to go below the program. */
+let drawn_at = (program: string, col: int): string => {
+  let z =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | None => Alcotest.fail("Failed to parse: " ++ program)
+    | Some(z) => perform(z, mv_l(String.length(program) - col))
+    };
+  let syntax = CachedSyntax.init(z);
+  let cols =
+    switch (Indicated.for_decoration(z)) {
+    | Some({ piece: Tile(t), _ }) =>
+      Web.Arms.tiles_data(
+        ~term_data=syntax.term_data,
+        ~terms=syntax.terms,
+        ~measured=syntax.measured,
+        t,
+      )
+      |> List.concat_map(~f=((_, _, shards)) =>
+           List.map(shards, ~f=((_, m: Measured.measurement)) =>
+             m.origin.col
+           )
+         )
+    | Some(_)
+    | None => []
+    };
+  /* a tile drawn twice shows as a 2 */
+  String.init(String.length(program), ~f=i =>
+    switch (List.count(cols, ~f=Int.equal(i))) {
+    | 0 => ' '
+    | 1 => '^'
+    | n => Char.of_string(string_of_int(n))
+    }
+  )
+  |> String.rstrip;
+};
+
+/* A tuple is drawn with its commas and its entries' `=`s, wherever among them
+   the caret is. Each line of marks is one form of the program. */
+let test_tuple_forms_drawn = () =>
+  List.iter(
+    [
+      ("(b=3, a=10)", ["  ^ ^  ^"]),
+      ("(ab=3)", ["   ^"]),
+      (
+        "((a=1, b=2), c=(d=3))",
+        ["   ^ ^  ^", "           ^  ^", "                 ^"],
+      ),
+      ("f(b=3, a=10)", ["   ^ ^  ^"]),
+      ("f(a=_, b=2)", [" ^ ^ ^  ^ ^"]),
+      ("f(a=_)", [" ^ ^ ^"]),
+      ("let (a=x, b=y) = 1 in 2", ["      ^ ^  ^"]),
+      ("let (ab=x) = 1 in 2", ["       ^"]),
+      ("type T = (a=Int, b=Bool) in 1", ["           ^   ^  ^"]),
+      ("type T = (ab=Int) in 1", ["            ^"]),
+    ],
+    ~f=((program, forms)) =>
+    List.iter(forms, ~f=marks =>
+      String.iteri(marks, ~f=(col, mark) =>
+        switch (mark, program.[col]) {
+        | ('^', '=' | ',') =>
+          check(
+            string,
+            Printf.sprintf("%s at column %d", program, col),
+            marks,
+            drawn_at(program, col),
+          )
+        | _ => ()
+        }
+      )
+    )
+  );
+
 let tests = [
+  (
+    "Indication.TupleForms",
+    [
+      test_case(
+        "The `=`s and commas of a tuple are drawn together",
+        `Quick,
+        test_tuple_forms_drawn,
+      ),
+    ],
+  ),
   ("Indication.Grout", grout_tests),
   ("Indication.Literals", literal_tests),
   ("Indication.Parens", parens_tests),
