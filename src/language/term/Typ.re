@@ -3601,6 +3601,37 @@ let rec name_of = (ty: t): option(t) =>
   | _ => None
   };
 
+let rec canonical_path = (ctx: Ctx.t, path: t): t => {
+  let (term, rewrap) = unwrap(path);
+  switch (term) {
+  | Parens(path)
+  | Projector(_, path) => canonical_path(ctx, path)
+  | Var(x) =>
+    Ctx.lookup_var_named(ctx, x)
+    |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
+    |> Option.value(~default=path)
+  | ProdProjection(left, label) =>
+    let canonical = canonical_path(ctx, left);
+    phys_equal(canonical, left)
+      ? path : ProdProjection(canonical, label) |> rewrap;
+  /* No other form is a path. */
+  | _ => path
+  };
+};
+
+/* What a type is called that is written as [name] where ctx is in scope: that,
+   and the path that stays where another name of the module ends. */
+let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
+  let canonical = canonical_path(ctx, name);
+  List.map(
+    phys_equal(canonical, name) ? [name] : [name, canonical], ~f=name =>
+    {
+      IdTagged.IdTag.name,
+      args: [],
+    }
+  );
+};
+
 let rec weak_head_normalize =
         (
           ~rec_counter=0,
@@ -3721,15 +3752,7 @@ let rec weak_head_normalize =
       switch (term_of(head), name_of(ty)) {
       /* Unfolded, it has itself in it, which goes by this name then. */
       | (Rec(_), Some(name)) when List.is_empty(IdTagged.called(head)) =>
-        also_called(
-          [
-            {
-              name,
-              args: [],
-            },
-          ],
-          head,
-        )
+        also_called(called_by(ctx, name), head)
       /* Any other type is only what it is defined as. */
       | _ => head
       };
@@ -4186,14 +4209,7 @@ and normalize_term =
   let named = (~by=[], normal) =>
     normal_called(~forms, ~apply, IdTagged.called(ty) @ by, normal);
   let by_itself = () =>
-    name_of(ty)
-    |> Option.map(~f=(name): IdTagged.IdTag.called =>
-         {
-           name,
-           args: [],
-         }
-       )
-    |> Option.to_list;
+    name_of(ty) |> Option.value_map(~default=[], ~f=called_by(ctx));
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 => ty
@@ -4638,24 +4654,6 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | Sig(_)
   | TypeMember(_) => None
   };
-
-let rec canonical_path = (ctx: Ctx.t, path: t): t => {
-  let (term, rewrap) = unwrap(path);
-  switch (term) {
-  | Parens(path)
-  | Projector(_, path) => canonical_path(ctx, path)
-  | Var(x) =>
-    Ctx.lookup_var_named(ctx, x)
-    |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
-    |> Option.value(~default=path)
-  | ProdProjection(left, label) =>
-    let canonical = canonical_path(ctx, left);
-    phys_equal(canonical, left)
-      ? path : ProdProjection(canonical, label) |> rewrap;
-  /* No other form is a path. */
-  | _ => path
-  };
-};
 
 /* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the
