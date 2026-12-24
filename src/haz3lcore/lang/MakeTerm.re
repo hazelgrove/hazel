@@ -2060,18 +2060,27 @@ let go_impl =
   projector_list := [];
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(16);
-  secondary_map := Segment.SecondaryCollection.collect(~levels=levels^, seg);
+  secondary_map := Id.Map.empty;
   shard_masks := masks;
   pending_lexeme := None;
-  /* for_projection does not come through here, and must not see these */
+  /* for_projection does not come through here, and must not see these;
+   * clearing the accumulators also drops references to the parsed program. */
   let finally = () => {
+    map := TermMap.empty;
+    term_data := Id.Map.empty;
+    projectors := Id.Map.empty;
+    projector_list := [];
+    adopted_ids := [];
     levels := Stdlib.Hashtbl.create(1);
+    secondary_map := Id.Map.empty;
     shard_masks := Id.Map.empty;
     pending_lexeme := None;
   };
   Fun.protect(
     ~finally,
     () => {
+      secondary_map :=
+        Segment.SecondaryCollection.collect(~levels=levels^, seg);
       let term =
         exp(unsorted(Exp, skel_of(~sort=Exp, level_of(seg)), seg));
       consolidate_adopted();

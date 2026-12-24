@@ -161,6 +161,30 @@ let masks_end_with_parse = () => {
   };
 };
 
+/* The secondary map of a whole-program parse ends with it: a projector's
+   unpadded syntax parsed afterward must not inherit surrounding whitespace
+   from the enclosing parse. */
+let secondary_ends_with_parse = () => {
+  let padded =
+    Haz3lcore.Parser.to_segment(~root=Exp, "   1   ") |> Option.value_exn;
+  let inner = List.filter(padded, ~f=p => !Haz3lcore.Piece.is_secondary(p));
+  let sec_counts = (e: Language.Exp.t) => {
+    let (before, after) = e.annotation.secondary;
+    (List.length(before), List.length(after));
+  };
+  check(
+    pair(int, int),
+    "in the parse",
+    (3, 3),
+    sec_counts(Haz3lcore.MakeTerm.go_impl(padded).term),
+  );
+  switch (Haz3lcore.MakeTerm.for_projection(inner)) {
+  | Some(Exp(e)) =>
+    check(pair(int, int), "after it", (0, 0), sec_counts(e))
+  | _ => Alcotest.fail("expected an expression")
+  };
+};
+
 /* A `|`…`=>` tile asked for at Mod: Rule has rows only at Rul and
    Drv(Exp), so classify_label stamps (Compound(Rule), Sort.Any). */
 let rule_at_mod = () =>
@@ -889,6 +913,11 @@ let tests =
         "The masks of a parse end with it",
         `Quick,
         masks_end_with_parse,
+      ),
+      test_case(
+        "The secondary of a parse ends with it",
+        `Quick,
+        secondary_ends_with_parse,
       ),
       test_case("Two parses agree: a projector", `Quick, () =>
         parses_agree({|let b = ^^check(true) in (x=^^check(false))|})
