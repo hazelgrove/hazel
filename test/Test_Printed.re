@@ -234,7 +234,7 @@ module Law = {
       read(show(e)),
     );
 
-  /* Each sum written as the list of its entries. `Equality` matches the
+  /* Each sum written as a chain of sums of one entry. `Equality` matches the
      entries of two sums by constructor, so it overlooks their order and every
      entry after the first of a constructor, all of which print. */
   let entries_in_order = (e: Language.Exp.t): Language.Exp.t =>
@@ -247,19 +247,9 @@ module Law = {
             term,
           };
           switch (t.term) {
-          | Sum(variants) =>
-            typ(
-              Prod(
-                List.map(
-                  variants,
-                  ~f=
-                    fun
-                    | ConstructorMap.Variant(c, _, None) => typ(Label(c))
-                    | Variant(c, _, Some(arg)) =>
-                      typ(Arrow(typ(Label(c)), arg))
-                    | BadEntry(entry) => typ(List(entry)),
-                ),
-              ),
+          | Sum(entries) =>
+            List.fold_right(entries, ~init=typ(Sum([])), ~f=(entry, rest) =>
+              typ(Arrow(typ(Sum([entry])), rest))
             )
           /* Only sums are compared loosely. */
           | _ => t
