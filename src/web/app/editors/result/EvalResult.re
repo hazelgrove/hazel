@@ -428,9 +428,13 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
-        | (ProgramResult.ResultFail(_), _) =>
+        | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultFail(_), _) =>
+          /* Before the first acknowledgement, the saved dynamics still
+             belong to the previous program. */
+          Option.is_some(Calc.get_saved(None, model.streaming_outbox))
+            ? dynamics |> Calc.get_saved(None) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };
