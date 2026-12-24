@@ -1485,6 +1485,11 @@ let show_vars_in_applied =
       | None => ctx
       }
     );
+  let collect = (f: (list(var_occurrence) => unit) => unit) => {
+    let found = ref([]);
+    f(xs => found := [xs, ...found^]);
+    List.concat(List.rev(found^));
+  };
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -1500,8 +1505,8 @@ let show_vars_in_applied =
     | Atom(_)
     | DrvQuoteTy(_)
     | Deferral
-    | Label(_)
-    | ProofOf(_) => []
+    | Label(_) => []
+    | ProofOf(e) => occurrences_in_exp(ctx, e)
     | Rec(tp, body)
     | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
@@ -1519,38 +1524,69 @@ let show_vars_in_applied =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(items) =>
-      let members =
-        List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
-          switch (item.term) {
-          | SigType(tp, ty) =>
-            let (head, params) =
-              switch (TPat.unwrap_parens(tp).term) {
-              | Param(head, params) => (head, params)
-              | Var(_)
-              | Tuple(_)
-              | Parens(_)
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_) => (tp, [])
-              };
-            Some((head, params, ty));
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | SigLet(_) => None
-          }
-        );
-      let ctx =
-        List.fold(members, ~init=ctx, ~f=(ctx, (head, _, _)) =>
-          bind(ctx, head)
-        );
-      List.concat_map(members, ~f=((head, params, _)) =>
-        binders(head) @ List.concat_map(params, ~f=binders)
+      List.fold_map(items, ~init=ctx, ~f=(ctx, item: TermBase.Sig.t) =>
+        switch (item.term) {
+        | SigType(tp, def) => in_decl(ctx, tp, def)
+        | SigLet(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => (
+            ctx,
+            collect(note =>
+              TermBase.Sig.map_term(
+                ~f_exp=
+                  (_, e) => {
+                    note(occurrences_in_exp(ctx, e));
+                    e;
+                  },
+                ~f_typ=
+                  (_, ty) => {
+                    note(occurrences(ctx, ty));
+                    ty;
+                  },
+                item,
+              )
+              |> ignore
+            ),
+          )
+        }
       )
-      @ List.concat_map(members, ~f=((_, params, ty)) =>
-          occurrences(List.fold(params, ~init=ctx, ~f=bind), ty)
-        );
-    };
+      |> snd
+      |> List.concat
+    }
+  /* Those of `type tp = def`, and ctx below it. */
+  and in_decl = (ctx, tp, def) => {
+    let (head, params) = head_and_params(tp);
+    let ctx = bind(ctx, head);
+    (
+      ctx,
+      List.concat_map([head, ...params], ~f=binders)
+      @ occurrences(List.fold(params, ~init=ctx, ~f=bind), def),
+    );
+  }
+  and occurrences_in_exp = (ctx, exp) =>
+    collect(note =>
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => {
+            note(occurrences(ctx, ty));
+            ty;
+          },
+          f_binder: (ctx, tp) => {
+            note(binders(tp));
+            bind(ctx, tp);
+          },
+          f_decl: (ctx, tp, def) => {
+            let (ctx, found) = in_decl(ctx, tp, def);
+            note(found);
+            (ctx, tp, def);
+          },
+        },
+        ctx,
+        exp,
+      )
+      |> ignore
+    );
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
