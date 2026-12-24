@@ -185,6 +185,11 @@ let hint_tests = (
       )
     ),
     hint_case(
+      "a module where a type goes",
+      "module M = { type T = Int } in let y : M = ? in y",
+      [error_on("M", "M is a module, not a type; its types are M.T")],
+    ),
+    hint_case(
       "errors inside the hint show",
       {|hint x ++ "b" test false end|},
       [

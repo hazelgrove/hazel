@@ -57,6 +57,9 @@ type sig_item_scope =
   pri {
     written: Sig.t,
     closed: sig_item_closed,
+    /* The member as [ctx] reads it: the members before it are bound there
+       by name, where the closed item says where they are. */
+    member: option(Sig.member),
     ctx: Ctx.t,
   };
 

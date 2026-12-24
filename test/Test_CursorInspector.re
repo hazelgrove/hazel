@@ -124,8 +124,8 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
           Web.CursorInspector.pat_view(~globals, cls, message, ip)
-        | InfoMPat({ cls, marks, _ }) =>
-          Web.CursorInspector.mpat_view(cls, marks)
+        | InfoMPat({ cls, user_term, marks, _ }) =>
+          Web.CursorInspector.mpat_view(cls, user_term, marks)
         | InfoDrv(_)
         | Secondary(_) =>
           fail("the inspector's type views show types and binders")
@@ -640,6 +640,106 @@ let tests = (
             "inconsistent with expected type",
             "to leave out its other members, write the signature at the module",
           ],
+        );
+      },
+    ),
+    test_case(
+      "a hole or a wrong item in a module or a signature says what goes there",
+      `Quick,
+      () => {
+        let shows = (program, ~is_at: Info.t => bool, expected) => {
+          let shown = ref("");
+          ignore(inspect(~text_out=shown, find(infos(program), ~f=is_at)));
+          /* How far the tokens of a type stand apart is not the matter here. */
+          let close = String.filter(~f=c => !Char.is_whitespace(c));
+          check(
+            bool,
+            program ++ ": " ++ shown^,
+            true,
+            String.is_substring(close(shown^), ~substring=close(expected)),
+          );
+        };
+        shows(
+          "{ let x = 1; ? }",
+          ~is_at=
+            fun
+            | InfoMod({ user_term: { term: EmptyHole, _ }, _ }) => true
+            | _ => false,
+          "Fillable by any module item",
+        );
+        let at_sig = (is_it, info: Info.t) =>
+          switch (info) {
+          | InfoSig({ user_term, _ }) => is_it(user_term.term)
+          | _ => false
+          };
+        shows(
+          "let m : { let x : Int; ? } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | EmptyHole => true
+              | _ => false,
+            ),
+          "Fillable by any signature item",
+        );
+        shows(
+          "let m : { ty } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | Invalid("ty") => true
+              | _ => false,
+            ),
+          "A signature item begins with let, type or module",
+        );
+        shows(
+          "let m : { let x = Int } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigLet(_) => true
+              | _ => false,
+            ),
+          "each as let name : Type",
+        );
+        /* Its type is called as in the signature, not `T'`. */
+        let at_member = (name, info: Info.t) =>
+          switch (info) {
+          | InfoSig({ member: Some(Val(x, _)), _ }) =>
+            String.equal(x, name)
+          | _ => false
+          };
+        let in_sig = "let m : { type T = Int; let x : (T, T); module I : { let y : T } } = ? in m";
+        shows(in_sig, ~is_at=at_member("x"), "(T, T)");
+        shows(in_sig, ~is_at=at_member("I"), "{ let y:T }");
+        shows(
+          in_sig,
+          ~is_at=
+            fun
+            | InfoMPat({ user_term: { term: Var("I"), _ }, _ }) => true
+            | _ => false,
+          "names a module",
+        );
+        let at_type = (name, info: Info.t) =>
+          switch (info) {
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), name)
+          | _ => false
+          };
+        shows(
+          "module M = { type T = Int; type U = Bool; let x = 1 } in let y : M = M in y",
+          ~is_at=at_type("M"),
+          "is a module, not a type ; its types are M.T , M.U",
+        );
+        shows(
+          "module M = { let x = 1 } in let y : M = M in y",
+          ~is_at=at_type("M"),
+          "is a module, not a type",
+        );
+        shows(
+          "let m = 1 in let y : m = m in y",
+          ~is_at=at_type("m"),
+          "not found",
         );
       },
     ),

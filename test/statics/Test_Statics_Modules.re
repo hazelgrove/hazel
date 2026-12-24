@@ -4177,7 +4177,7 @@ let test_missing_sub_module_message =
 
 let test_sig_items_carry_their_members =
   Alcotest.test_case(
-    "A signature item's info carries the member it declares, closed, naming an earlier type member by its leaf",
+    "A signature item's info carries the member it declares, naming an earlier type member as the item's scope does",
     `Quick,
     () => {
       let members =
@@ -4190,39 +4190,27 @@ let test_sig_items_carry_their_members =
         )
         |> List.filter_map(~f=((_, info: Language.Info.t)) =>
              switch (info) {
-             | InfoSig({ member: Some(TypeManifest(name, ty)), _ }) =>
-               Some(("type " ++ name, ty))
-             | InfoSig({ member: Some(Val(name, ty)), _ }) =>
-               Some(("let " ++ name, ty))
+             | InfoSig({ member: Some(TypeManifest(name, ty)), ctx, _ }) =>
+               Some(("type " ++ name, ctx, ty))
+             | InfoSig({ member: Some(Val(name, ty)), ctx, _ }) =>
+               Some(("let " ++ name, ctx, ty))
              | _ => None
              }
+           )
+        |> List.map(~f=((name, ctx, ty)) =>
+             (name, Haz3lcore.ErrorPrint.Print.typ(~ctx, ty))
            )
         |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
              String.compare(a, b)
            );
-      Alcotest.(check(list(pair(string, testable_typ))))(
+      Alcotest.(check(list(pair(string, string))))(
         "members",
-        [
-          (
-            "let x",
-            Language.Typ.temp(
-              TypeMember({
-                up: 0,
-                root: TypeRoot("T"),
-                path: [],
-              }),
-            ),
-          ),
-          ("type T", int()),
-        ],
+        [("let x", "T"), ("type T", "Int")],
         members,
       );
     },
   );
 
-/* A module's type item is resolved where it is written: the [S] in [T]
-   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
-   the item as written would find the first [S] instead, Int. */
 let test_module_type_item_names_renamed_alias =
   fully_consistent_typecheck(
     "A module's type item names the renamed alias in scope where it is written",

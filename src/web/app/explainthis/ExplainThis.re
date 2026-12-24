@@ -922,7 +922,16 @@ let decide =
     | MPat(_)
     | Label(_) => Prose("Signature item")
     }
-  | Some(InfoMPat(_)) => Prose("Module name")
+  /* The name of `module M : S` in a signature. */
+  | Some(InfoMPat({ user_term: { term: Var(_) | Asc(_), _ }, _ })) =>
+    message_single(SigModuleDecl.single)
+  | Some(
+      InfoMPat({
+        user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
+        _,
+      }),
+    ) =>
+    Prose("Module name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
     | (Label(name), Exp(ModuleMember)) =>

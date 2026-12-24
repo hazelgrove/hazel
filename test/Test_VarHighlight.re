@@ -1143,9 +1143,78 @@ let test_sig_module_binder_highlights_projection_label =
     },
   );
 
+/* A value member goes with its name in the module, or in the signature the
+   module was given: from the use, and from the name. */
+let test_value_member_highlight = {
+  let label = (info_map, name) =>
+    Id.Map.fold(
+      nodes(info_map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoLabel({ user_term: { term: Label(l), _ }, _ })
+          when String.equal(l, name) => [
+          info,
+          ...acc,
+        ]
+      | _ => acc
+      }
+    )
+    |> first("label " ++ name);
+  let check_member = (~name="x", src) => {
+    let info_map = statics(parse_exp(src));
+    let use = label(info_map, name);
+    let (site, binder) =
+      switch (find_var_binding(info_map, name)) {
+      | Some(found) => found
+      | None => fail("no binding of " ++ name ++ " in " ++ src)
+      };
+    check(
+      option(string),
+      "the use names the binder: " ++ src,
+      Some(Id.to_string(site)),
+      Statics.Map.binding_site_of(info_map, use)
+      |> Option.map(~f=Id.to_string),
+    );
+    check(
+      bool,
+      "the binder highlights the use: " ++ src,
+      true,
+      has_id(highlight_ids(info_map, binder), Info.id_of(use)),
+    );
+  };
+  test_case(
+    "Module: a value member and its name",
+    `Quick,
+    () => {
+      check_member("module M = { let x = 1 } in M.x");
+      check_member("let m = { let (x, y) = (1, 2) } in (m).x");
+      check_member("let m : { let x : Int } = ? in m.x");
+      check_member("type S = { let x : Int } in fun m : S -> m.x");
+      check_member("module M = { let x = 1 } in module N = M in N.x");
+      /* The names of what is kept stay those of the signature, or the module's
+         own, beside members that are left out. */
+      check_member(
+        "let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1 })",
+      );
+      check_member("module M : { let x : Int } = { let h = 1 } in M.x");
+      check_member(
+        "module M = ({ let h = 1 } : { let x : Int }) in M.x",
+      );
+      check_member(
+        "module M = { let h = 1; let x = 2 } in module N = M in let n = N in n.x",
+      );
+      check_member("module M = { module I = { let x = 1 } } in M.I.x");
+      check_member(
+        ~name="i",
+        "module M = { module i = { let x = 1 } } in M.i.x",
+      );
+    },
+  );
+};
+
 let tests = (
   "VarHighlight",
   [
+    test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,

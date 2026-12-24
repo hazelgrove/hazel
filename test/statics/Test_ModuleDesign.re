@@ -371,7 +371,7 @@ let paths =
     (
       "a module's name for a type",
       a ++ "let x : A = A in\nx",
-      Errors(["A: Type variable A is not bound"]),
+      Errors(["A: A is a module, not a type; its types are A.T"]),
     ),
     (
       "a type for a value",
