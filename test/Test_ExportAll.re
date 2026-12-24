@@ -308,13 +308,14 @@ let import_all_keeps_environment = () => {
   |> Page.Store.save;
   let data = export_data();
 
-  /* Same editor key (default Tutorial slide 0): visible rows survive too. */
+  /* Same editor key (default Tutorial slide 0), but the imported program may
+     be shorter than the scroll position: the rows go back to unset. */
   let same_editor = Page.Store.load() |> with_live_environment;
   let after_same =
     same_editor |> page_update(Globals(FinishImportAll(Some(data))));
   check_live_environment(
     ~label="FinishImportAll (same editor)",
-    ~expect_rows=Some(scrolled_rows),
+    ~expect_rows=None,
     after_same.globals,
   );
 

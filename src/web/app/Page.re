@@ -45,7 +45,8 @@ module Model = {
      new state shows the same editor and tracks the range; otherwise it is
      reset to None for Main.seed_visible_rows to re-measure, as
      Page.Update.update_model does on a slide or mode switch. Without
-     [live_rows] the new state keeps its own range. */
+     [live_rows] the new state keeps its own range: an import or a crash
+     recovery can change what the same editor holds. */
   let keep_environment = (~live_rows=true, ~from: t, state: t): t => {
     let (f, g) = (from.globals, state.globals);
     let visible_rows =
@@ -373,7 +374,12 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> Model.keep_environment(~from=model) |> return;
+      /* Not the live culling range: the imported program may be shorter,
+         and the range would hide its probes until the scroll position
+         caught up. */
+      Store.load()
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
