@@ -200,6 +200,10 @@ let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    remembered for a type by its hash has none, as they are not in the hash. */
 let nameless: t => t;
 
+/* The visits of a pass over a type for which only the number of signatures around a
+   part matters: those of each number. */
+let visits_by_depth: (unit, int) => TypWalk.visits(t);
+
 /* Whether a signature in it has a hole item, which could declare anything. */
 let has_hole_item: t => bool;
 

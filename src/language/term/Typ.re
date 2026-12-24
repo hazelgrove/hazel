@@ -6869,18 +6869,8 @@ let rec match_with =
         (~filled: TypWalk.visits(list((t, t))), t1: t, t2: t): t =>
   if (!is_to_fill(t1)) {
     t1;
-  } else if (TypWalk.is_long(filled)) {
-    let table = TypWalk.table_for([t1, t2], filled);
-    let with_t1 = Option.value(ObjectTable.find(table, t1), ~default=[]);
-    switch (List.Assoc.find(with_t1, t2, ~equal=phys_equal)) {
-    | Some(ty) => ty
-    | None =>
-      let ty = match_within(~filled, t1, t2);
-      ObjectTable.set(table, t1, [(t2, ty), ...with_t1]);
-      ty;
-    };
   } else {
-    match_within(~filled, t1, t2);
+    TypWalk.visit_pair(filled, t1, t2, () => match_within(~filled, t1, t2));
   }
 and match_within = (~filled, t1, t2) => {
   let match_synswitch = match_with(~filled);

@@ -340,14 +340,30 @@ to a signature (`Ascriptions.re`) seals it: the signature's type members
 come first, then the module's other type items a hole item in the signature
 lets it keep, then the signature's value members in signature order, each
 ascribed to its declared type, then, when a hole item could declare them,
-the module's other value members as they are. A type item sealing drops, one
+the module's other value members as they are. If the sealed module keeps hole
+items, its items stay in the module's order. A cast says less about a value and
+makes it forget nothing: a type member is what the module's definition and the
+signature's say together, so `type T = Int` at `type T = ?` stays, and a cast to
+`type T = Bool` is stuck from then on. A type item sealing drops, one
 a later item of its name shadows or one the signature doesn't let it keep,
 is replaced by its definition in the items after it, so the sealed module
 mentions no type it doesn't bind. A module still evaluating leaves the
 ascription stuck, and so does one, cast through `?`, that lacks a member of the
 signature or has another type for a type member, as a labeled tuple without the
-labels does. Where the module has a hole item, a member it lacks is `?` at its
-type instead. `ModVal` items compare equal to the literal binding they
+labels does.
+
+A hole item can be an item of any name and type. As with label holes, a cast or a
+selection waits as long as an item in the hole's place would give another result:
+`(({ let x = 1; ? } : ?) : { let x : Int })` waits, as an `x` after this one would be
+the member, and with `{ ?; let x = 1 }` it goes through. So it is where a module
+goes through `?`: statics casts one of a known type to `{ ? }` where `?` is expected
+(`StaticsBase.at_unknown`), a module in another first, and that cast stays with a
+module that has a hole item (`Ascriptions.through_unknown`). Where nothing goes
+through `?`, statics has said what the members are: `let m : { let x : Int } = { let
+x = 1; ? } in m.x` is 1, and a member that the module lacks is `?` at its type. A
+member that a hole signature does not declare is as one that went through `?`.
+
+`ModVal` items compare equal to the literal binding they
 display as (`Equality.re`): `let x = v`, or `module X = v` for a capitalized
 name.
 Two module values compare under `==` and `!=` member by name

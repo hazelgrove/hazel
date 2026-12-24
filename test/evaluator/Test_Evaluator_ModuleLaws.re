@@ -473,7 +473,8 @@ type cast = {
   /* Name and value; the types are what the values are. */
   members: list((string, ty)),
   types: list((string, ty)),
-  hole: bool,
+  /* The place of a hole item among the types and then the members. */
+  hole: option(int),
   /* What the signature has of them, and has beside them. */
   sig_members: list((string, ty)),
   sig_types: list((string, ty)),
@@ -504,7 +505,7 @@ let gen_cast: Gen.t(cast) = {
   };
   let* members = some(members);
   let* types = some(types);
-  let* hole = bool;
+  let* hole = option(int_bound(List.length(types) + List.length(members)));
   return({
     members,
     types,
@@ -521,13 +522,17 @@ let cast_program = (~module_, c) => {
   let types =
     List.map(~f=((t, ty)) => "type " ++ t ++ " = " ++ ty_text(ty));
   if (module_) {
+    let items =
+      types(c.types)
+      @ List.map(c.members, ~f=((x, ty)) =>
+          "let " ++ x ++ " = " ++ ty_value(ty)
+        );
     (
       braces(
-        types(c.types)
-        @ List.map(c.members, ~f=((x, ty)) =>
-            "let " ++ x ++ " = " ++ ty_value(ty)
-          )
-        @ (c.hole ? ["?"] : []),
+        switch (c.hole) {
+        | Some(i) => List.take(items, i) @ ["?"] @ List.drop(items, i)
+        | None => items
+        },
       ),
       braces(
         types(c.sig_types)
@@ -551,21 +556,27 @@ let show_cast = c => {
   Printf.sprintf("(%s : ?) : %s", m, s);
 };
 
-/* It goes through where each member is there, or can be the hole item, and no
-   type member is another type. */
+/* It goes through where each member is there, after the hole item if there is one,
+   which could be another item of its name, and no type member is another type. */
 let cast_is_as_modeled = c => {
   let (m, s) = cast_program(~module_=true, c);
   let has = (all, name) => List.Assoc.find(all, name, ~equal=String.equal);
+  let after_hole = i => Option.for_all(c.hole, ~f=hole => i >= hole);
+  let place = (all, name) =>
+    List.findi(all, ~f=(_, (x, _)) => String.equal(x, name))
+    |> Option.map(~f=fst);
   let fits =
     List.for_all(c.sig_members, ~f=((x, _)) =>
-      c.hole || Option.is_some(has(c.members, x))
+      Option.exists(place(c.members, x), ~f=i =>
+        after_hole(List.length(c.types) + i)
+      )
     )
     && List.for_all(c.sig_types, ~f=((t, ty)) =>
-         switch (has(c.types, t)) {
-         | Some(ty') => Poly.equal(ty, ty')
-         | None => c.hole
-         }
+         Option.exists(place(c.types, t), ~f=after_hole)
+         && Option.equal(Poly.equal, has(c.types, t), Some(ty))
        );
+  /* The cast to `{ ? }` stays with a hole item, and shows. */
+  let shown_module = Option.is_some(c.hole) ? m ++ ":{ ? }" : m;
   let results = program => {
     let exp = elaborate(parse_exp(program));
     let stepped =
@@ -597,7 +608,7 @@ let cast_is_as_modeled = c => {
                ),
            )
         ++ " }"
-      : m ++ ":" ++ s;
+      : shown_module ++ ":" ++ s;
   let whole = String.is_prefix(whole, ~prefix="{  }") ? "{}" : whole;
   check(
     list(string),
@@ -613,13 +624,17 @@ let cast_is_as_modeled = c => {
       check(
         list(string),
         program,
-        both(fits ? member(x, ty) : "(" ++ m ++ ":" ++ s ++ ")." ++ x),
+        both(
+          fits ? member(x, ty) : "(" ++ shown_module ++ ":" ++ s ++ ")." ++ x,
+        ),
         results(program),
       );
     },
   );
   /* Of values alone, it goes through where the labeled tuple does. */
-  if (!c.hole && List.is_empty(c.types) && List.is_empty(c.sig_types)) {
+  if (Option.is_none(c.hole)
+      && List.is_empty(c.types)
+      && List.is_empty(c.sig_types)) {
     let (e, t) = cast_program(~module_=false, c);
     let all_there =
       List.length(c.members) == List.length(c.sig_members) && fits;
@@ -636,6 +651,455 @@ let cast_is_as_modeled = c => {
     };
   };
   true;
+};
+
+/* A module with a hole item, and what an item in its place may change. */
+type with_hole = {
+  /* The items before the hole, and those after it: a name and its text. */
+  before: list((string, string)),
+  after: list((string, string)),
+  /* Where the module goes, as `$`, and what is asked of it there. */
+  use: string,
+  /* Whether it goes through `?` on the way. */
+  through_unknown: bool,
+};
+
+let gen_literal_item: Gen.t((string, string)) = {
+  open Gen;
+  let* name = oneof_list(["x", "y", "T"]);
+  let* n = int_bound(9);
+  let* ty = oneof_list([Int, Bool]);
+  return((
+    name,
+    String.equal(name, "T")
+      ? "type T = " ++ ty_text(ty)
+      : "let "
+        ++ name
+        ++ " = "
+        ++ (
+          switch (ty) {
+          | Int => Int.to_string(n)
+          | Bool => Bool.to_string(n > 4)
+          }
+        ),
+  ));
+};
+
+/* A signature of some of the members. */
+let gen_sig: Gen.t(string) = {
+  open Gen;
+  let* names = shuffle_list(["x", "y", "T"]);
+  let* n = int_range(1, 2);
+  let* tys =
+    list_size(
+      return(n),
+      oneof_list_weighted([(3, "Int"), (2, "Bool"), (1, "?")]),
+    );
+  let* hole = int_bound(5);
+  let items =
+    List.map2_exn(List.take(names, n), tys, ~f=(name, ty) =>
+      String.equal(name, "T")
+        ? "type T = " ++ ty : "let " ++ name ++ " : " ++ ty
+    )
+    @ (hole == 0 ? ["?"] : []);
+  return("{ " ++ String.concat(~sep="; ", items) ++ " }");
+};
+
+/* How a module gets to where it is `m`. */
+let through_unknown_ways_before = [
+  "let m : ? = $ in ",
+  "let m = ($ : ?) in ",
+  "let n = $ in let m : ? = n in ",
+  "let n = $ in let m = (n : ?) in ",
+  "let (u, m) : (Int, ?) = (0, $) in ",
+  "let f : ? = fun u -> $ in let m = f(0) in ",
+  "let g = fun u -> $ in let f : ? = g in let m = f(0) in ",
+  "let q : ? = { let i = $ } in let m = q.i in ",
+  "let q : { let i : ? } = { let i = $ } in let m = q.i in ",
+  "let m = (typfun a -> fun (z : a) -> z)@<?>($) in ",
+  "let m = (if true then ($ : ?) else 0) in ",
+];
+/* The same, where `*` is what is done with it. */
+let through_unknown_around = [
+  "(fun m -> *)($)",
+  "(fun (m : ?) -> *)($)",
+  "(fun (u, m) -> *)(0, $)",
+  "(let f = fun m -> * in f($))",
+  "(case ([$] : [?]) | [m] => * | _ => 0 end)",
+  "(case ((0, $) : ?) | (_, m) => * end)",
+];
+let known = [
+  "let m = $ in ",
+  "let n = $ in let m = n in ",
+  "let q = { let i = $ } in let m = q.i in ",
+  "let f = fun u -> $ in let m = f(0) in ",
+  "let l = [$] in case l | [m] => * | _ => 0 end",
+];
+
+let gen_with_hole: Gen.t(with_hole) = {
+  open Gen;
+  let gen_literal_items = list_size(int_bound(2), gen_literal_item);
+  let* before = gen_literal_items;
+  let* after = gen_literal_items;
+  let* s = gen_sig;
+  let* s' = gen_sig;
+  let* x = oneof_list(["x", "y"]);
+  let* asked =
+    oneof_list([
+      "m." ++ x,
+      "(m : " ++ s ++ ")",
+      "(m : " ++ s ++ ")." ++ x,
+      "((m : " ++ s ++ ") : " ++ s' ++ ")",
+      "(let k : " ++ s ++ " = m in k)",
+      "(let k : " ++ s ++ " = m in 0)",
+      "(let k : ? = (m : " ++ s ++ ") in (k : " ++ s' ++ "))",
+      "([m] : [" ++ s ++ "])",
+      "(m, 0)",
+    ]);
+  let* through_unknown = oneof_list_weighted([(4, true), (1, false)]);
+  let* way =
+    through_unknown
+      ? oneof_list(
+          List.map(through_unknown_ways_before, ~f=w => w ++ "*")
+          @ through_unknown_around,
+        )
+      : oneof_list(known);
+  return({
+    before,
+    after,
+    use:
+      (String.contains(way, '*') ? way : way ++ "*")
+      |> String.substr_replace_all(~pattern="*", ~with_=asked),
+    through_unknown,
+  });
+};
+
+let with_hole_filled = ({ before, after, use, _ }, item) =>
+  String.substr_replace_all(
+    use,
+    ~pattern="$",
+    ~with_=
+      "{ "
+      ++ String.concat(
+           ~sep="; ",
+           List.map(before, ~f=snd) @ [item] @ List.map(after, ~f=snd),
+         )
+      ++ " }",
+  );
+
+/* What a program without errors evaluates to and steps to, which is the same. */
+let result_of = (program: string): option(string) => {
+  let source = parse_exp(program);
+  switch (errors(source)) {
+  | [_, ..._] => None
+  | [] =>
+    let exp = elaborate(source);
+    let evaluated = printed_with_ascriptions(evaluate(exp));
+    switch (full_small_step_reduction(exp)) {
+    | LimitedCompleted((stepped, _)) =>
+      check(
+        string,
+        program ++ ", evaluated and stepped",
+        evaluated,
+        printed_with_ascriptions(stepped),
+      )
+    | StepLimitExceeded => fail("too many steps: " ++ program)
+    };
+    Some(evaluated);
+  };
+};
+
+/* An item in the hole's place: of a name that is there or not, of the same type or
+   another. */
+let fills = [
+  ("x", "let x = 20"),
+  ("x", "let x = true"),
+  ("y", "let y = 20"),
+  ("y", "let y = true"),
+  ("T", "type T = Int"),
+  ("T", "type T = Bool"),
+  ("z", "let z = 20"),
+  ("U", "type U = Int"),
+];
+
+/* As for a label hole (Test_LabelSoundness): what a program gives that has nothing
+   more to wait for, it gives with any item in the hole's place. Where the module
+   does not go through `?`, statics has said what its members are, and the item is
+   one of another name. The items name no others: what they mean is settled in the
+   module, whatever becomes of it. */
+let laws_said = ref(0);
+let filled_gives_the_same = drawn => {
+  let program = with_hole_filled(drawn, "?");
+  switch (result_of(program)) {
+  /* A hole, a cast or a selection is left. */
+  | Some(result)
+      when
+        !
+          String.exists(result, ~f=c =>
+            List.mem(['?', ':', '.'], c, ~equal=Char.equal)
+          ) =>
+    let names = List.map(drawn.before @ drawn.after, ~f=fst);
+    List.iter(fills, ~f=((name, item)) =>
+      if (drawn.through_unknown || !List.mem(names, name, ~equal=String.equal)) {
+        let filled = with_hole_filled(drawn, item);
+        switch (result_of(filled)) {
+        | None => ()
+        | Some(result') =>
+          incr(laws_said);
+          check(string, program ++ ", and " ++ filled, result, result');
+        };
+      }
+    );
+  | Some(_)
+  | None => ()
+  };
+  true;
+};
+
+/* A module that may be stuck in the middle, among values of the same names as its
+   own: on a pattern, an expression, or not at all. */
+let gen_stuck: Gen.t(string) = {
+  open Gen;
+  let rec gen_items = depth =>
+    list_size(int_range(1, 5), gen_item(depth))
+    |> map(String.concat(~sep="; "))
+  and gen_item = depth => {
+    let* x = oneof_list(["x", "y"]);
+    let* y = oneof_list(["x", "y", "2"]);
+    let* ty = oneof_list(["T", "U"]);
+    let* inner = depth > 0 ? gen_items(depth - 1) : return("let x = 3");
+    oneof_list_weighted([
+      (3, "let " ++ x ++ " = " ++ y),
+      (1, "let " ++ x ++ " = " ++ y ++ " + 1"),
+      (1, "let " ++ x ++ " = fun u -> " ++ y ++ " + u"),
+      (2, "let (" ++ x ++ ", b) = ?"),
+      (1, "let (" ++ x ++ ", b) = (" ++ y ++ ", 4)"),
+      (1, "let " ++ x ++ " = ? + " ++ y),
+      (3, "type " ++ ty ++ " = proof_of " ++ y ++ " == 1 end"),
+      (2, y),
+      (1, "?"),
+      (2, "module M = { " ++ inner ++ " }"),
+      (1, "let " ++ x ++ " = { " ++ inner ++ " }.x"),
+    ]);
+  };
+  let* items = gen_items(1);
+  let* around =
+    oneof_list([
+      "$",
+      "$.x",
+      "let m = $ in (m, x)",
+      "($ : ?)",
+      "(fun x -> $)(7)",
+      "let y = 8 in $",
+      "{ module N = $; let x = 9 }",
+    ]);
+  return(
+    "let x = 5 in let y = 6 in "
+    ++ String.substr_replace_all(
+         around,
+         ~pattern="$",
+         ~with_="{ " ++ items ++ " }",
+       ),
+  );
+};
+let evaluates_as_it_steps = program => {
+  switch (result_of(program)) {
+  | Some(_) => incr(laws_said)
+  | None => ()
+  };
+  true;
+};
+
+/* Declarations of `M`, modules and types, each with a type of its own if it has
+   one: what `M.T` is, is the same in a program, in a module, in a signature, and in
+   an expression of a type. */
+let own_types = {
+  let basic = [
+    ("Int", "7"),
+    ("Bool", "true"),
+    ("String", {|"a"|}),
+    ("Float", "1.5"),
+  ];
+  let in_lists =
+    List.map(~f=((ty, v)) => ("[" ++ ty ++ "]", "[" ++ v ++ "]"));
+  basic @ in_lists(basic) @ in_lists(in_lists(basic));
+};
+/* Those that a declaration drawn from 0 on has. */
+let first_types = List.take(own_types, 5);
+type declaration =
+  | A_module(string)
+  | A_type(string);
+let gen_declarations = (~from=0, ()): Gen.t(list(declaration)) => {
+  open Gen;
+  let* n = int_range(1, 4);
+  let type_at = i => fst(List.nth_exn(own_types, from + i));
+  let gen = i => {
+    let ty = type_at(i);
+    let with_T = "{ type T = " ++ ty ++ " }";
+    oneof_list_weighted([
+      (4, A_module(with_T)),
+      (3, A_type("M = " ++ with_T)),
+      (2, A_type("M = " ++ ty)),
+      (2, A_type("M(a) = { type T = a }")),
+      (2, A_type("M = A")),
+      (1, A_type("M = M")),
+      (1, A_type("M = + N + C(M)")),
+      (2, A_type("A = " ++ with_T)),
+      (1, A_type("A = " ++ ty)),
+    ]);
+  };
+  let* first =
+    oneof_list([
+      "A = " ++ type_at(4),
+      "A = { type T = " ++ type_at(4) ++ " }",
+    ]);
+  let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
+  return([A_type(first), ...rest]);
+};
+let show_declarations = (~module_, ~sep, ds) =>
+  String.concat(
+    List.map(
+      ds,
+      ~f=
+        fun
+        | A_module(s) => "module M" ++ module_(s) ++ sep
+        | A_type(def) => "type " ++ def ++ sep,
+    ),
+  );
+let in_program = show_declarations(~module_=s => " = " ++ s, ~sep=" in ");
+let means_the_same_everywhere = ds => {
+  let items = show_declarations(~module_=s => " = " ++ s, ~sep="; ", ds);
+  let declared = show_declarations(~module_=s => " : " ++ s, ~sep="; ", ds);
+  /* A signature has one member of a name and kind. */
+  let once =
+    !
+      List.contains_dup(
+        List.map(
+          ds,
+          ~f=
+            fun
+            | A_module(_) => "module"
+            | A_type(def) => String.prefix(def, 1),
+        ),
+        ~compare=String.compare,
+      );
+  /* The types that `M.T` is, of those there are. */
+  let meanings = program =>
+    List.filter_map(first_types, ~f=((ty, v)) =>
+      List.is_empty(errors(parse_exp(program(ty, v)))) ? Some(ty) : None
+    );
+  let expected =
+    meanings((_, v) => in_program(ds) ++ "let r : M.T = " ++ v ++ " in 0");
+  let same = (what, program) =>
+    check(
+      list(string),
+      what ++ " " ++ program("$", "$"),
+      expected,
+      meanings(program),
+    );
+  same("in a module", (_, v) =>
+    "{ " ++ items ++ "let r : M.T = " ++ v ++ " }"
+  );
+  same("in a type's expression", (_, v) =>
+    "type P = proof_of "
+    ++ in_program(ds)
+    ++ "(("
+    ++ v
+    ++ " : M.T), 0) == ("
+    ++ v
+    ++ ", 0) end in 0"
+  );
+  if (once) {
+    same("in a signature", (ty, _) =>
+      "type S = { "
+      ++ declared
+      ++ "let r : M.T } in fun (m : S) -> (m.r : "
+      ++ ty
+      ++ ")"
+    );
+  };
+  true;
+};
+
+/* A type is printed as it would be written where it is shown: read there, it is the
+   same type, and what would be read as another has a tag. */
+let prints_as_it_reads = ((ds, ds', in_module)) => {
+  let around = in_program(ds) ++ "let v : M.T = $ in ";
+  let here = e =>
+    in_module
+      ? "let bad = { "
+        ++ show_declarations(~module_=s => " = " ++ s, ~sep="; ", ds')
+        ++ "let r = v } in "
+        ++ e("bad")
+      : in_program(ds') ++ e("v");
+  List.iter(
+    first_types,
+    ~f=((_, v)) => {
+      let program = body =>
+        String.substr_replace_all(around, ~pattern="$", ~with_=v)
+        ++ here(body);
+      if (List.is_empty(errors(parse_exp(program(e => e))))) {
+        let shown =
+          List.find_map(
+            errors(parse_exp(program(e => "(" ++ e ++ " : Int -> Int)"))),
+            ~f=e =>
+            String.substr_index(e, ~pattern="inconsistent type ")
+            |> Option.map(~f=i =>
+                 String.drop_prefix(
+                   e,
+                   i + String.length("inconsistent type "),
+                 )
+                 |> String.split_lines
+                 |> List.hd_exn
+               )
+          )
+          |> Option.value_exn;
+        let has_tag = String.contains(shown, '~');
+        let as_written =
+          Str.global_replace(Str.regexp("~[0-9a-f]+"), "", shown);
+        let reads_as_it_is =
+          List.is_empty(
+            errors(
+              parse_exp(
+                program(e =>
+                  "let w : " ++ as_written ++ " = " ++ e ++ " in w"
+                ),
+              ),
+            ),
+          );
+        incr(laws_said);
+        check(
+          bool,
+          program(e => e) ++ " shows " ++ shown,
+          !has_tag,
+          reads_as_it_is,
+        );
+      };
+    },
+  );
+  true;
+};
+
+/* A law of which at least [enough] of what it draws has to say something. */
+let law = (~count, ~enough, ~print, name, gen, holds) => {
+  let (name, speed, run) =
+    QCheck_alcotest.to_alcotest(
+      QCheck.Test.make(~name, ~count, QCheck.make(gen, ~print), holds),
+    );
+  test_case(
+    name,
+    speed,
+    () => {
+      laws_said := 0;
+      run();
+      check(
+        bool,
+        Printf.sprintf("%d said something", laws_said^),
+        true,
+        laws_said^ >= enough,
+      );
+    },
+  );
 };
 
 /* How often the items of a module of 2n are looked at while it runs: the term
@@ -736,6 +1200,47 @@ let tests = (
         QCheck.make(gen_cast, ~print=show_cast),
         cast_is_as_modeled,
       ),
+    ),
+    law(
+      "What a program gives around a hole item, it gives with any item there",
+      ~count=300,
+      ~enough=100,
+      ~print=with_hole_filled(_, "?"),
+      gen_with_hole,
+      filled_gives_the_same,
+    ),
+    law(
+      "A module that gets stuck evaluates as it steps",
+      ~count=300,
+      ~enough=100,
+      ~print=Fn.id,
+      gen_stuck,
+      evaluates_as_it_steps,
+    ),
+    law(
+      "A path means the same in a program, a module, a signature and a type's expression",
+      ~count=100,
+      ~enough=0,
+      ~print=in_program,
+      gen_declarations(),
+      means_the_same_everywhere,
+    ),
+    law(
+      "A type that is shown reads as it is, or has a tag",
+      ~count=100,
+      ~enough=50,
+      ~print=
+        ((ds, ds', in_module)) =>
+          in_program(ds)
+          ++ "let v : M.T in "
+          ++ in_program(ds')
+          ++ (in_module ? "in a module" : ""),
+      Gen.triple(
+        gen_declarations(),
+        gen_declarations(~from=5, ()),
+        Gen.bool,
+      ),
+      prints_as_it_reads,
     ),
   ],
 );
