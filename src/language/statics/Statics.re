@@ -3429,15 +3429,11 @@ and uexp_to_info_map =
         )
       };
     | Module(items) =>
-      let ana_items =
-        Typ.head_sig(ctx, ana)
-        |> Option.map(~f=s => ClosedSig.items(Sig.closed(s)));
-      /* What the signature expects of each member, read on its own. */
-      let expected =
-        Typ.as_sig(ctx, ana)
-        |> Option.value_map(~default=[], ~f=items =>
-             Sig.members(ClosedSig.items(items))
-           );
+      /* What the signature expects of each member, read on its own, so missing
+         items assumed for a hole carry their resolved types rather than leaves
+         that the module's own items could rebind. */
+      let ana_items = Typ.as_sig(ctx, ana) |> Option.map(~f=ClosedSig.items);
+      let expected = Option.value_map(ana_items, ~default=[], ~f=Sig.members);
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
