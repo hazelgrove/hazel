@@ -82,9 +82,11 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
       MPat.rep_id(mp),
       Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
+  | EmptyHole => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(EmptyHole))
+  | Invalid(s) =>
+    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Invalid(s)))
+  | MultiHole(tms) =>
+    IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(MultiHole(tms)))
   };
 
 let single_bound_var = (p: Pat.t): option(Var.t) =>
