@@ -418,7 +418,8 @@ let request =
       ack_retries: 0,
     };
     latest_request := Some(latest);
+    let cold_start = Option.is_none(worker_ref.contents);
     post_evaluate(get_worker(), latest.request);
     start_eval_timeout(latest);
-    start_ack_timeout(~cold_start=false, latest);
+    start_ack_timeout(~cold_start, latest);
   };

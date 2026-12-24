@@ -843,6 +843,82 @@ let with_fake_browser = (~on_create=?, f: fake_browser => unit): unit => {
   );
 };
 
+let test_request_uses_cold_deadline_when_creating_worker = () =>
+  test_case(
+    "request uses cold-start Ack deadline when creating a replacement worker",
+    `Quick,
+    () => {
+      module Client = Web.WorkerClient;
+      with_fake_browser(env => {
+        let ack_delay = () => {
+          let timer =
+            List.find_exn(env.timers^, ~f=t =>
+              Float.(t.delay_ms < float_of_int(Client.eval_timeout_ms))
+            );
+          timer.delay_ms;
+        };
+        let send = () =>
+          Client.request(
+            [("a", supersede_value())],
+            ~on_result=_ => (),
+            ~on_timeout=_ => fail("unexpected timeout"),
+            ~on_ack=_ => (),
+            ~on_stream=(_, _) => (),
+          );
+        /* Warm worker uses the 5 s Ack deadline. */
+        ignore(Client.get_worker());
+        send();
+        check(
+          bool,
+          "warm worker uses 5 s Ack deadline",
+          true,
+          Float.equal(ack_delay(), 5000.),
+        );
+        /* Retire the worker via a malformed response; the next request
+         * creates a replacement and must arm the 15 s cold-start deadline. */
+        let w1 = List.hd_exn(env.workers^);
+        deliver_worker_data(w1.js, "truncated");
+        check(
+          bool,
+          "worker retired",
+          true,
+          Option.is_none(Client.worker_ref^),
+        );
+        send();
+        check(
+          bool,
+          "replacement worker uses 15 s cold-start Ack deadline",
+          true,
+          Float.equal(ack_delay(), 15000.),
+        );
+        /* Subsequent request on the now-warm worker uses 5 s again. */
+        let w2 = List.nth_exn(env.workers^, 1);
+        let req_id =
+          switch (Client.latest_request^) {
+          | Some(latest) => latest.request.request_id
+          | None => fail("expected in-flight request")
+          };
+        deliver_worker_data(
+          w2.js,
+          WorkerServer.Active.encode_response(
+            WorkerServer.ServerMessage.Result({
+              request_id: req_id,
+              response: [("a", Ok((parse("1"), EvaluatorState.empty)))],
+              eval_time,
+            }),
+          ),
+        );
+        send();
+        check(
+          bool,
+          "subsequent warm request returns to 5 s Ack deadline",
+          true,
+          Float.equal(ack_delay(), 5000.),
+        );
+      });
+    },
+  );
+
 let test_worker_onerror_retries_before_failing = () =>
   test_case(
     "Worker onerror before Ack retries before failing cells",
@@ -1556,6 +1632,7 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_request_uses_cold_deadline_when_creating_worker(),
       test_worker_onerror_retries_before_failing(),
       test_worker_decode_failures(),
     ],
