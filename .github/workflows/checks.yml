@@ -122,7 +122,15 @@ jobs:
 
       # alcotest's -q filter skips Slow-tagged tests, which include every QCheck
       # property and dominate the full suite's runtime.
+      #
+      # A self-hosted runner keeps dune's cache between runs, so there a run that
+      # already passed on the same inputs (test/dune) is answered from it, with
+      # its JUnit report and without test times. GitHub's machines start with an
+      # empty cache. Only this step: with `enabled`, dune would keep the pass of
+      # the performance tests too.
       - name: Run quick tests
+        env:
+          DUNE_CACHE: ${{ runner.environment == 'self-hosted' && 'enabled' || 'enabled-except-user-rules' }}
         run: make ci-test-quick
         timeout-minutes: 20
 
@@ -174,8 +182,8 @@ jobs:
       # and the scaling check. In this job to reuse its build, and to block a
       # merge without a required check of their own; a step of their own, so
       # that a failure names itself, and run even if the quick tests failed.
-      # Last, because dune deletes files it does not know from _build/default
-      # when it starts, such as the JUnit report that the step above reads.
+      # Last, because this build replaces dune's trace of the one above, which
+      # `Measure test times` reads, and deletes the test times beside it.
       - name: Performance tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: make ci-test-perf
@@ -203,15 +211,19 @@ jobs:
       #
       # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
       # the change under test. Extended Tests tries new seeds.
+      #
+      # With coverage, a new HAZEL_TEST_RERUN: a result that dune has kept
+      # (test/README.md) writes none.
       - name: Run tests
         env:
           # An env var rather than inline ${{ }}: one step covers both modes.
           COVERAGE: ${{ inputs.upload-coverage }}
         run: |
           if [ "$COVERAGE" = true ]; then
-            dune runtest --force --instrument-with bisect_ppx
+            HAZEL_TEST_RERUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              dune runtest --instrument-with bisect_ppx
           else
-            dune runtest --force
+            dune runtest
           fi
         timeout-minutes: 60
 

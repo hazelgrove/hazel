@@ -95,6 +95,10 @@ only `@test-perf`. A kept result restores the JUnit report (`junit_tests.xml`
 from `runtest`, `junit_tests_quick.xml` from `test-quick`, both in
 `_build/default/test/`) but writes no coverage.
 
+In CI, Fast checks' quick tests take a kept result on the self-hosted runners,
+which keep dune's cache between runs; GitHub's machines keep none. Coverage,
+Full tests with coverage and the nightly run set `HAZEL_TEST_RERUN`.
+
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one
 having run nor break if one has. Coverage can differ by a few points between

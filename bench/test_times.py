@@ -30,8 +30,6 @@ MODULE_LIMIT_S = 30
 # KNOWN_SLACK times its seconds. The scaling check's list is `known` in
 # bench/scaling/scaling.re.
 KNOWN_TESTS = {
-    "Printed › equal exactly when the prints read back are (150 pairs)":
-        (12, "over the limit when it was introduced"),
     "Evaluator.Properties › A branch cast to a type alias gives the branch's value":
         (10.5, "over the limit when it was introduced"),
     "SidebarDefaults › importing a log from Exercises keeps the destination sidebar":
@@ -138,13 +136,14 @@ def with_cached(steps, root, history):
 def read_tests(build_dir):
     """({test: seconds}, processes, their instructions or None) of the latest
     run."""
-    # dune's build context holds the report of a run in one process.
+    # dune's build context holds the times of a run in one process, beside the
+    # quick tests' report.
     shards = glob.glob(f"{build_dir}/haz3ltest-shards/*/*.times")
     if shards:
         latest = os.path.dirname(max(shards, key=os.path.getmtime))
         files, count = glob.glob(f"{latest}/*.times"), len(glob.glob(f"{latest}/*.log"))
     else:
-        files, count = glob.glob(f"{build_dir}/default/test/junit_tests.times"), 1
+        files, count = glob.glob(f"{build_dir}/default/test/junit_tests_quick.times"), 1
     tests = {}
     for file in files:
         with open(file, encoding="utf-8") as f:
@@ -178,7 +177,13 @@ def measure(args):
     root = os.path.abspath(f"{args.build_dir}/default")
     ran, run_secs, passed, scripts = read_trace(trace.split("\n"), root)
     steps = with_cached(ran, root, history)
-    tests, shards, instructions = read_tests(args.build_dir)
+    if run_secs is None:
+        # What is on disk is of an earlier run.
+        tests, shards, instructions = {}, 0, None
+        print("The quick tests did not run here (dune had their result, or the build "
+              "stopped before them): there are no times of the run.")
+    else:
+        tests, shards, instructions = read_tests(args.build_dir)
     data = {"version": VERSION, "head": args.head, "kind": machine(), "shards": shards,
             "build": {"secs": round(sum(ran.values()), 1), "steps": {
                 n: [d, s if s is None else round(s, 4)] for n, (d, s) in sorted(steps.items())}},

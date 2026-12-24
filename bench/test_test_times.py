@@ -85,6 +85,32 @@ class ReadTimes(unittest.TestCase):
                 f.write("<not supported>,,instructions:u,0,100.00,,\n")
             self.assertIsNone(tt.read_tests(build)[2])
 
+    def test_the_run_in_one_process(self):
+        with tempfile.TemporaryDirectory() as build:
+            os.makedirs(f"{build}/default/test")
+            with open(f"{build}/default/test/junit_tests_quick.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t2\n")
+            self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
+
+    def test_measure_when_dune_had_the_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            # left by an earlier run
+            os.makedirs(f"{root}/haz3ltest-shards/old")
+            with open(f"{root}/haz3ltest-shards/old/0.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t99\n")
+            args = argparse.Namespace(build_dir=root, out=f"{root}/out.json", head="h",
+                                      history=f"{root}/history/steps.json", github_output=False)
+            out = io.StringIO()
+            with mock.patch.object(tt.subprocess, "run", return_value=mock.Mock(stdout="")), \
+                    contextlib.redirect_stdout(out):
+                tt.measure(args)
+            self.assertIn("did not run here", out.getvalue())
+            with open(args.out) as f:
+                run = json.load(f)["run"]
+            self.assertEqual((run["secs"], run["passed"], run["tests"]), (None, False, {}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tt.limits(argparse.Namespace(numbers=args.out)), 0)
+
     def test_module_names(self):
         for step in ("test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js",
                      "test/Test_Editing.re.pp.ml"):

@@ -167,10 +167,10 @@ ci-test-quick:
 ci-test-perf:
 	dune build @test-perf --profile dev
 
-# CI's Coverage job: the quick tests again, instrumented. --force so that every
-# test runs and leaves its counts, whatever _build already holds.
+# CI's Coverage job: the quick tests again, instrumented. They run even if dune
+# has their result, as a kept result leaves no counts.
 ci-coverage:
-	dune build @test-quick --profile dev --instrument-with bisect_ppx --force
+	$(RERUN) dune build @test-quick --profile dev --instrument-with bisect_ppx
 
 # The strict-warning gate (issue #2456): release promotes warnings to errors,
 # and @check reaches test/ -- which no release build covers -- by type-checking
