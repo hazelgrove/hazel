@@ -320,3 +320,71 @@ for (const { name, eventName, ref, pulls, error, want, asked } of [
     }
   });
 }
+
+// run() on a pull_request event, which coverage-pr.yml asks about.
+async function onPullRequest({
+  action = 'opened',
+  changes,
+  base = 'dev',
+  head = 'o/r',
+  attempt = '1',
+  checkRuns = [],
+  contentError,
+  listError,
+} = {}) {
+  const f = fakes({});
+  f.github.rest.repos = {
+    getContent: async () => {
+      if (contentError) throw contentError;
+    },
+  };
+  f.github.paginate = async (fn, params) => {
+    f.calls.push({ fn, params });
+    if (listError) throw listError;
+    return checkRuns;
+  };
+  const context = {
+    ...f.context,
+    eventName: 'pull_request',
+    payload: {
+      action,
+      changes,
+      pull_request: { base: { ref: base }, head: { sha: 'head1', repo: { full_name: head } } },
+    },
+  };
+  const env = { GITHUB_RUN_ATTEMPT: attempt };
+  await run({ ...f, context, env });
+  assert.deepEqual(Object.keys(f.outputs), ['run-coverage']);
+  return { ...f, wanted: f.outputs['run-coverage'] };
+}
+
+for (const { name, input, want } of [
+  { name: 'opened', input: {}, want: 'true' },
+  { name: 'reopened', input: { action: 'reopened' }, want: 'true' },
+  { name: 'base changed to dev', input: { action: 'edited', changes: { base: {} } }, want: 'true' },
+  { name: 'title or text edited', input: { action: 'edited', changes: { title: {} } }, want: 'false' },
+  { name: 'base other than dev', input: { base: 'feature' }, want: 'false' },
+  { name: 'fork', input: { head: 'someone/r' }, want: 'false' },
+  { name: 'head without coverage.yml', input: { contentError: Object.assign(new Error('nf'), { status: 404 }) }, want: 'false' },
+  { name: 'coverage.yml lookup fails', input: { contentError: new Error('no') }, want: 'true' },
+  { name: 'Coverage passed', input: { checkRuns: [cr(COVERAGE, 'success', 1)] }, want: 'false' },
+  { name: 'Coverage failed', input: { checkRuns: [cr(COVERAGE, 'failure', 1)] }, want: 'false' },
+  { name: 'Coverage running', input: { checkRuns: [cr(COVERAGE, null, 0)] }, want: 'false' },
+  {
+    name: 'Coverage only skipped or cancelled',
+    input: { checkRuns: [cr(COVERAGE, 'skipped', 1), cr(COVERAGE, 'cancelled', 2)] },
+    want: 'true',
+  },
+  { name: 'only the required checks ran', input: { checkRuns: [cr(FAST, 'success', 1), cr('checks', 'skipped', 1)] }, want: 'true' },
+  { name: 'runs cannot be listed', input: { listError: new Error('no') }, want: 'true' },
+  { name: 're-run', input: { attempt: '2', checkRuns: [cr(COVERAGE, 'success', 1)] }, want: 'true' },
+]) {
+  test(`run(): pull request, ${name}: ${want}`, async () => {
+    assert.equal((await onPullRequest(input)).wanted, want);
+  });
+}
+
+test('run(): pull request, an event it ignores asks GitHub nothing', async () => {
+  const f = await onPullRequest({ action: 'edited', changes: { body: {} } });
+  assert.equal(f.calls.length, 0);
+});

@@ -2,7 +2,8 @@
 # listed below, and every merge-queue entry. Fork PRs go through fork-ci.yml.
 # The queue reports checks only from `merge_group` runs, so its pushed
 # gh-readonly-queue/** branches are ignored here. No `paths` filter: every commit
-# of a PR must report the required checks, or it stalls.
+# of a PR must report the required checks, or it stalls. A PR opened after its
+# last push gets Coverage from coverage-pr.yml.
 name: CI
 
 on:
@@ -176,13 +177,12 @@ jobs:
               core.setOutput('runs-on', fallback);
             }
 
-  # Reports "checks / Static checks", "checks / Fast checks", "checks /
-  # Coverage", "checks / Full tests". Always called, even when the plan reuses
-  # every check, so every run's check suite carries all four names; reused
-  # checks show as skipped. If `plan` fails, every wanted check runs (Coverage
-  # only on dev, as the PR lookup is the plan's); if `choose-runner` fails,
-  # Static and Fast run on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs
-  # `Full tests` on demand under the same name.
+  # Reports "checks / Static checks", "checks / Fast checks", "checks / Full
+  # tests". Always called, even when the plan reuses every check, so every run's
+  # check suite carries all three names; reused checks show as skipped. If `plan`
+  # fails, every wanted check runs; if `choose-runner` fails, Static and Fast run
+  # on `ubuntu-24.04-arm`. pre-land-full-tests.yml runs `Full tests` on demand
+  # under the same name.
   checks:
     needs: [plan, choose-runner]
     if: ${{ always() && !cancelled() }}
@@ -195,12 +195,21 @@ jobs:
         needs.plan.result == 'success' && needs.plan.outputs.run-full == 'true' ||
         needs.plan.result != 'success' && (github.event_name == 'merge_group' || github.ref == 'refs/heads/dev')
         }}
-      run-coverage: >-
-        ${{
-        needs.plan.result == 'success' && needs.plan.outputs.run-coverage == 'true' ||
-        needs.plan.result != 'success' && github.ref == 'refs/heads/dev'
-        }}
       runs-on: ${{ needs.choose-runner.result == 'success' && needs.choose-runner.outputs.runs-on || '["ubuntu-24.04-arm"]' }}
+    secrets: inherit
+
+  # Reports "checks / Coverage", or `checks` alone when skipped. If `plan` fails
+  # it runs only on dev, as the PR lookup is the plan's.
+  coverage:
+    name: checks
+    needs: plan
+    if: >-
+      ${{
+      always() && !cancelled() &&
+      (needs.plan.result == 'success' && needs.plan.outputs.run-coverage == 'true' ||
+      needs.plan.result != 'success' && github.ref == 'refs/heads/dev')
+      }}
+    uses: ./.github/workflows/coverage.yml
     secrets: inherit
 
   # What the quick tests cost beside dev's stored numbers (docs/performance.md,
