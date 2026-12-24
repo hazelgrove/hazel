@@ -467,15 +467,23 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   len > 0
   && z.caret == Outer
   && List.is_empty(z.relatives.ancestors)
-  && List.is_empty(Zipper.local_missing_shards(z))
   && Relatives.sort(~root, z.relatives) == Sort.Exp
   && has_balanced_delimiters(clipboard)
+  && !may_close_open_tile(clipboard, z)
   && !boundary_merges(clipboard, z);
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
   let+ seg = to_segment(clipboard, ~root);
-  let z = Zipper.insert_segment(z, seg, ~root);
+  /* In an open form, keep the caret before a hole that the text ends on, as
+     typing does */
+  let z =
+    List.is_empty(Zipper.local_missing_shards(z))
+      ? Zipper.insert_segment(z, seg, ~root)
+      : z
+        |> Zipper.replace_selection(Right, seg)
+        |> Zipper.unselect
+        |> Zipper.remold_regrout(Left, ~root);
   Zipper.rescan_reassemble(Left, z, ~root);
 };
 

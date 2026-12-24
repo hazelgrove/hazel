@@ -7485,6 +7485,16 @@ let long_segment_tests = {
       () => {
         let count = 2000;
         let text = String.concat(~sep=", ", numbers(count));
+        /* A comma at an end of the text is no program, even in brackets */
+        List.iter(
+          [("[", text ++ ","), ("[0", ", " ++ text)], ~f=((opener, text)) =>
+          check(
+            bool,
+            opener ++ " takes the splice path",
+            true,
+            Parser.can_splice_paste(text, parse_text(opener), ~root=Exp),
+          )
+        );
         List.iter(
           ["[", "let xs = ["],
           ~f=opener => {
@@ -7535,11 +7545,22 @@ let long_segment_tests = {
           "if a then b else c",
           "case 1 | 2 => 3 end",
           "1,\n2",
+          "1, 2, 3,",
+          "1, 2, 3, ",
+          "1,\n2,\n",
+          ", 1, 2",
+          "let a = 1 in",
+          "1 +",
         ];
+        /* With no form open, the splice leaves the caret after a hole that
+           the text ends on, so these texts are compared only in the others */
+        let ends_on_hole = text =>
+          List.exists([",", "+", " in"], ~f=suffix =>
+            String.is_suffix(String.rstrip(text), ~suffix)
+          );
         List.iter(contexts, ~f=context =>
-          List.iter(
-            texts,
-            ~f=text => {
+          List.iter(texts, ~f=text =>
+            if (!(String.equal(context, "¦") && ends_on_hole(text))) {
               let z = parse_with_caret(context);
               let typed =
                 Parser.to_zipper(~root=Exp, ~zipper_init=z, text)
@@ -7561,7 +7582,7 @@ let long_segment_tests = {
                 true,
                 Language.Exp.fast_equal(term(typed), term(pasted)),
               );
-            },
+            }
           )
         );
       },
