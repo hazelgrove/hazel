@@ -1432,6 +1432,10 @@ let ex5 = list_of_mylist(x) in
         {|module M : poly a -> a : Int = 1 in 2|},
       ),
       menhir_parse_error_test(
+        "Module binder rejects abs before second :",
+        {|module M : abs a -> a : Int = 1 in 2|},
+      ),
+      menhir_parse_error_test(
         "Module binder rejects rec before second :",
         {|module M : rec a -> a : Int = 1 in 2|},
       ),
@@ -1470,6 +1474,18 @@ let ex5 = list_of_mylist(x) in
       menhir_maketerm_equivalent_test(
         "Module binder parenthesized leading + before second :",
         {|module M : (+A) : Int = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder type application",
+        {|module M : T(Int, Bool) = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder type application before second :",
+        {|module M : T(Int) : Bool = 1 in 2|},
+      ),
+      menhir_maketerm_equivalent_test(
+        "Module binder with a keyword of types as its name",
+        {|module poly = 1 in { module abs : Int = 2; module rec = 3 }|},
       ),
       menhir_maketerm_equivalent_test(
         "Module binder two base type ascriptions",
