@@ -349,17 +349,30 @@ let gen_binding = (rs): binding => {
   let names = ref([]);
   let pattern = gen_pattern(~names, value, rs) |> show_pattern;
   let value = show_value(value);
-  below(3, rs) == 0
-    ? {
-      names: names^,
+  let names = names^;
+  switch (below(4, rs)) {
+  | 0 => {
+      names,
       before: Printf.sprintf("case %s | %s => ", value, pattern),
       after: " end",
     }
-    : {
-      names: names^,
+  /* An item of a module, whose context has the items before it. */
+  | 1 => {
+      names,
+      before:
+        Printf.sprintf(
+          "let m = { module D = A; let %s = %s; let it = ",
+          pattern,
+          value,
+        ),
+      after: " } in m.it",
+    }
+  | _ => {
+      names,
       before: Printf.sprintf("let %s = %s in ", pattern, value),
       after: "",
-    };
+    }
+  };
 };
 
 let parse = Test_Statics_ParameterizedTypes.parse_menhir_exp;

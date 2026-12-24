@@ -877,7 +877,7 @@ and uexp_to_info_map =
       | Some(expected) =>
         Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
       };
-    let (p_scope, m_scope) = binder_infos(~ana=ty_p, p);
+    let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty_p, p);
     (
       {
         p,
