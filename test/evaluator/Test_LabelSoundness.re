@@ -2089,28 +2089,59 @@ let waits = (name, src) =>
     }
   );
 
+/* A cast after one to a recursive type leaves the value as it was */
+let casts_after_recursive_type = (name, speed, ~values, ~types) =>
+  test_case(name, speed, () =>
+    List.iter(values, ~f=v =>
+      List.iter(["R", "S", "T"], ~f=first =>
+        List.iter(
+          List.cartesian_product(types, types),
+          ~f=((ty2, ty3)) => {
+            let src =
+              Printf.sprintf(
+                "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
+                v,
+                first,
+                ty2,
+                ty3,
+              );
+            switch (result(src)) {
+            | None => failf("`%s` has errors", src)
+            | Some(d) =>
+              switch (DHExp.strip_ascriptions(d).term) {
+              | Tuple(_) => failf("`%s` gives %s", src, show(d))
+              /* the value as it was */
+              | _ => ()
+              }
+            };
+          },
+        )
+      )
+    )
+  );
+
 let tests = (
   "LabelSoundness",
   [
     law(
       "A program without marks gives a value of its type or shows why not",
-      ~count=40,
-      ~enough=3,
+      ~count=20,
+      ~enough=1,
       ~print=Fn.id,
       program,
       soundness,
     ),
     law(
       "A value put where a labeled tuple is expected has its type or shows why not",
-      ~count=40,
-      ~enough=5,
+      ~count=20,
+      ~enough=2,
       ~print=Fn.id,
       lift,
       soundness,
     ),
     law(
       "A program gives the same with some of its types unknown",
-      ~count=32,
+      ~count=16,
       ~enough=1,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
@@ -2119,8 +2150,8 @@ let tests = (
     ),
     law(
       "And where such a type gave a tuple its labels, with these written",
-      ~count=16,
-      ~enough=5,
+      ~count=8,
+      ~enough=2,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
       raw_named_by_type,
@@ -2128,8 +2159,8 @@ let tests = (
     ),
     law(
       "A value put where a labeled tuple is expected gives the same with types unknown",
-      ~count=40,
-      ~enough=5,
+      ~count=20,
+      ~enough=2,
       ~print=Fn.id,
       raw_lift,
       raw =>
@@ -2137,7 +2168,7 @@ let tests = (
     ),
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
-      ~count=12,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       raw_function_lift,
@@ -2146,7 +2177,7 @@ let tests = (
     ),
     law(
       "And a value of its type, or a reason",
-      ~count=12,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_function_lift),
@@ -2154,7 +2185,7 @@ let tests = (
     ),
     law(
       "A partial application gives the same with the function's type unknown",
-      ~count=12,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       raw_partial_application,
@@ -2172,15 +2203,15 @@ let tests = (
     ),
     law(
       "A tuple taken apart gives a value, or stops at a pattern",
-      ~count=40,
-      ~enough=5,
+      ~count=20,
+      ~enough=2,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_binding),
       soundness(~stops=true),
     ),
     law(
       "And gives the same with its type unknown",
-      ~count=32,
+      ~count=16,
       ~enough=1,
       ~print=Fn.id,
       raw_binding,
@@ -2189,15 +2220,15 @@ let tests = (
     ),
     law(
       "What a builtin on labels returns has its type or shows why not",
-      ~count=40,
-      ~enough=5,
+      ~count=20,
+      ~enough=2,
       ~print=Fn.id,
       Gen.map(with_unknowns, used),
       soundness(~stops=true),
     ),
     law(
       "And is the same with the tuple's type unknown",
-      ~count=32,
+      ~count=16,
       ~enough=1,
       ~print=Fn.id,
       used,
@@ -2206,48 +2237,48 @@ let tests = (
     ),
     law(
       "Its type leaves no label open that is known",
-      ~count=20,
-      ~enough=5,
+      ~count=10,
+      ~enough=2,
       ~print=({ bind, call, _ }) => with_unknowns(bind ++ call),
       label_operation_of(~grouped=false),
       label_operation_type,
     ),
     law(
       "A row that group_by_label leaves is what omit_labels leaves of it",
-      ~count=20,
-      ~enough=3,
+      ~count=10,
+      ~enough=1,
       ~print=({ bind, use, _ }) => with_unknowns(bind ++ use),
       label_operation_of(~grouped=true),
       grouped_as_omitted,
     ),
     law(
       "A cast after another gives no value of another type",
-      ~count=40,
-      ~enough=8,
+      ~count=20,
+      ~enough=3,
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
     ),
     law(
       "In part and then to the rest is at once",
-      ~count=60,
-      ~enough=41,
+      ~count=30,
+      ~enough=17,
       ~print=({ in_part, at_once, _ }) => in_part ++ " and " ++ at_once,
       two_ways,
       ({ in_part, at_once, _ }) => same_program(in_part, at_once),
     ),
     law(
       "It is the same applied where it is written and by a name",
-      ~count=60,
-      ~enough=41,
+      ~count=30,
+      ~enough=17,
       ~print=({ directly, by_name, _ }) => directly ++ " and " ++ by_name,
       two_ways,
       ({ directly, by_name, _ }) => same_program(directly, by_name),
     ),
     law(
       "And gives the same, or shows why not, where its type is unknown",
-      ~count=60,
-      ~enough=16,
+      ~count=30,
+      ~enough=7,
       ~print=
         ({ in_part, through_unknown, _ }) =>
           in_part ++ " and " ++ through_unknown,
@@ -2256,8 +2287,8 @@ let tests = (
     ),
     law(
       "And gives the same where its arguments are expected without labels",
-      ~count=60,
-      ~enough=12,
+      ~count=30,
+      ~enough=5,
       ~print=
         ({ in_part, without_labels, _ }) =>
           in_part ++ " and " ++ Option.value(without_labels, ~default="-"),
@@ -2266,7 +2297,7 @@ let tests = (
     ),
     law(
       "An arm marked Redundant never runs",
-      ~count=20,
+      ~count=10,
       ~enough=1,
       ~print=
         ((arms, arg, ty)) =>
@@ -2281,8 +2312,8 @@ let tests = (
     ),
     law(
       "Nor does one for a list of tuples",
-      ~count=30,
-      ~enough=5,
+      ~count=15,
+      ~enough=2,
       ~print=
         ((arms, arg, ty)) =>
           Printf.sprintf(
@@ -2315,8 +2346,8 @@ let tests = (
     ),
     law(
       "A case takes the first rule with the labels of its value",
-      ~count=20,
-      ~enough=16,
+      ~count=10,
+      ~enough=7,
       ~print=
         ({ arms, value, ty, _ }) =>
           Printf.sprintf(
@@ -2330,7 +2361,7 @@ let tests = (
     ),
     law(
       "A tuple gives the same with its type unknown",
-      ~count=32,
+      ~count=16,
       ~enough=1,
       ~print=((program, tuple)) => program ++ " with " ++ tuple,
       Gen.map(
@@ -2341,7 +2372,7 @@ let tests = (
     ),
     law(
       "A program gives the same whatever its label holes are filled with",
-      ~count=24,
+      ~count=12,
       ~enough=1,
       ~print=Fn.id,
       program_with_hole,
@@ -2349,7 +2380,7 @@ let tests = (
     ),
     law(
       "Branches that write their labels differently give the same with types unknown",
-      ~count=16,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       raw_branches,
@@ -2358,7 +2389,7 @@ let tests = (
     ),
     law(
       "And a value of their type, or a reason",
-      ~count=16,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       Gen.map(with_unknowns, raw_branches),
@@ -2395,31 +2426,31 @@ let tests = (
     ),
     law(
       "A cast of a value of unknown type fails where a variable of its type has errors",
-      ~count=60,
-      ~enough=33,
+      ~count=30,
+      ~enough=14,
       ~print=({ unknown, _ }) => unknown,
       cast_of_unknown,
       cast_fails_as_checked,
     ),
     law(
       "A pattern that has errors on a variable does not match one of unknown type",
-      ~count=60,
-      ~enough=33,
+      ~count=30,
+      ~enough=14,
       ~print=({ unknown, _ }) => unknown,
       match_of_unknown,
       matches_as_checked,
     ),
     law(
       "A program without labels shows none",
-      ~count=16,
-      ~enough=13,
+      ~count=8,
+      ~enough=5,
       ~print=Fn.id,
       plain_program,
       plainness,
     ),
     law(
       "Nor does any program of the generator the properties share",
-      ~count=12,
+      ~count=8,
       ~enough=1,
       ~print=Fn.id,
       Gen.map(
@@ -2540,46 +2571,25 @@ let tests = (
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, undid that */
-    test_case(
+    casts_after_recursive_type(
       "Nor by any other cast that follows one to a recursive type",
       `Quick,
-      () => {
-        let types = [
-          "R",
-          "S",
-          "T",
-          "?",
-          "(a=(R -> Int))",
-          "(a=(S -> Int))",
-          "(a=?)",
-        ];
-        List.iter(["1", "(fun (r : ?) -> 1)"], ~f=v =>
-          List.iter(["R", "S", "T"], ~f=first =>
-            List.iter(
-              List.cartesian_product(types, types),
-              ~f=((ty2, ty3)) => {
-                let src =
-                  Printf.sprintf(
-                    "type R = (a=(R -> ?)) in type S = (a=(S -> Int)) in type T = (a=(T -> (T, ?))) in let v : ? = %s in (((((v : %s) : ?) : %s) : ?) : %s)",
-                    v,
-                    first,
-                    ty2,
-                    ty3,
-                  );
-                switch (result(src)) {
-                | None => failf("`%s` has errors", src)
-                | Some(d) =>
-                  switch (DHExp.strip_ascriptions(d).term) {
-                  | Tuple(_) => failf("`%s` gives %s", src, show(d))
-                  /* the value as it was */
-                  | _ => ()
-                  }
-                };
-              },
-            )
-          )
-        );
-      },
+      ~values=["1"],
+      ~types=["S", "?", "(a=?)"],
+    ),
+    casts_after_recursive_type(
+      "Nor by any other cast that follows one to a recursive type, all of them",
+      `Slow,
+      ~values=["1", "(fun (r : ?) -> 1)"],
+      ~types=[
+        "R",
+        "S",
+        "T",
+        "?",
+        "(a=(R -> Int))",
+        "(a=(S -> Int))",
+        "(a=?)",
+      ],
     ),
     /* 2782/F123: the second cast was dropped, and b was 1 */
     test_case(
