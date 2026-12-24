@@ -528,9 +528,26 @@ module Selection = {
     | Stepper(StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
 
+  let has_failed = (mr: Model.t): bool =>
+    switch (Calc.get_value(mr.result)) {
+    | ResultFail(_) => true
+    | ResultOk(_)
+    | ResultPending(_) => false
+    };
+
+  let evaluation_is_off = (mr: Model.t): bool =>
+    switch (Calc.get_saved_opt(mr.cached_settings)) {
+    | Some(settings) => !settings.dynamics
+    | None => false
+    };
+
   let get_cursor_info =
       (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
     switch (selection, mr.display) {
+    /* The view shows no result, stepper or theorems with evaluation off. */
+    | _ when evaluation_is_off(mr) => Cursor.empty
+    /* The view hides the last result's editor when a run fails. */
+    | (Evaluation(_), Evaluation(_)) when has_failed(mr) => Cursor.empty
     | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
       let+ ci =
         CodeSelectable.Selection.get_cursor_info(
