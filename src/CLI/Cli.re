@@ -126,28 +126,28 @@ let analyze_hazel = (show_warnings: bool, path: string): unit => {
   let formatted_errors =
     List.map(~f=(e: Diagnostic.error) => e.report, errors);
 
+  /* A term is in the map under each of its ids, a large tuple under many, and
+     is formatted once, for the one that stands for it (Map.error_ids). Two
+     terms under one fold print the same text, and both are kept. */
   let formatted_warnings =
-    if (show_warnings) {
-      Util.Id.Map.fold(
-        info_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-        switch (
-          Diagnostic.format_warning_with_location(
-            ~source,
-            ~path,
-            ~info_map,
-            measured,
-            info,
-          )
-        ) {
-        | None => acc
-        | Some(w) => [(w, Language.Info.id_of(info)), ...acc]
-        }
-      )
-      |> List.dedup_and_sort(~compare=Poly.compare)
-      |> List.map(~f=fst);
-    } else {
-      [];
-    };
+    show_warnings
+      ? Util.Id.Map.fold(
+          info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+          Util.Id.equal(id, Language.Info.id_of(info))
+            ? Option.to_list(
+                Diagnostic.format_warning_with_location(
+                  ~source,
+                  ~path,
+                  ~info_map,
+                  measured,
+                  info,
+                ),
+              )
+              @ acc
+            : acc
+        )
+        |> List.sort(~compare=String.compare)
+      : [];
 
   let print_diagnostics = (label, items) =>
     switch (items) {
@@ -264,8 +264,8 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
-    | _ => None
+    | [{ hint, _ }, ..._] => hint
+    | [] => None
     };
 
   /* Skip passing tests unless verbose */
@@ -315,9 +315,7 @@ let rec written_tests = (term: Language.Exp.t): list(Util.Id.t) => {
           | Fun(_)
           | TypFun(_)
           | Tuple(_)
-          | Label(_)
-          | ExplicitNonlabel
-          | TupLabel(_)
+          | LabelLit(_)
           | Dot(_)
           | LivelitName(_)
           | Var(_)

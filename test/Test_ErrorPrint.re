@@ -67,7 +67,120 @@ let check_has = (code: string, expected: string) => {
   };
 };
 
+let marked = (code: string): list(string) =>
+  errors_of(code) |> List.sort(~compare=String.compare);
+
+let error_on = (term: string, message: string): string =>
+  "Error in term:\n  " ++ term ++ "\nNature of error: " ++ message;
+
+let hint_case = (name, code, expected) =>
+  test_case(name, `Quick, () =>
+    check(list(string), code, expected, marked(code))
+  );
+
+let not_a_literal = term => error_on(term, "Expected a string literal");
+
+let hint_tests = (
+  "ErrorPrint.HintedTest",
+  [
+    hint_case(
+      "an expression of type String",
+      {|hint "a" ++ "b" test false end|},
+      [not_a_literal({|"a" ++ "b"|})],
+    ),
+    hint_case(
+      "a variable, which is still used",
+      {|let s = "a" in hint s test false end|},
+      [not_a_literal("s")],
+    ),
+    hint_case(
+      "a parenthesized expression is marked once",
+      {|hint ("a" ++ "b") test false end|},
+      [not_a_literal({|("a" ++ "b")|})],
+    ),
+    hint_case(
+      "an ascribed literal",
+      {|hint "a" : String test false end|},
+      [not_a_literal({|"a":String|})],
+    ),
+    hint_case(
+      "a literal of another type",
+      {|hint 1 test false end|},
+      [not_a_literal("1")],
+    ),
+    hint_case(
+      "a parenthesized literal of another type",
+      {|hint (1) test false end|},
+      [not_a_literal("(1)")],
+    ),
+    hint_case(
+      "an error inside the hint keeps its own",
+      {|hint 1 + true test false end|},
+      [
+        not_a_literal("1 + true"),
+        error_on("true", "Expecting type Int but got inconsistent type Bool"),
+      ],
+    ),
+    hint_case(
+      "a literal ascribed a type it does not have",
+      {|hint "a" : Int test false end|},
+      [
+        error_on(
+          {|"a"|},
+          "Expecting type Int but got inconsistent type String",
+        ),
+        not_a_literal({|"a":Int|}),
+      ],
+    ),
+    hint_case("a literal", {|hint "a" test false end|}, []),
+    hint_case("a parenthesized literal", {|hint (("a")) test false end|}, []),
+    hint_case("a projected literal", {|hint ^^text("a") test false end|}, []),
+    hint_case("an empty hole", {|hint ? test false end|}, []),
+    hint_case("a parenthesized hole", {|hint (?) test false end|}, []),
+    test_case("a term with an error of its own gets no second one", `Quick, () =>
+      List.iter(
+        [
+          "hint x test false end",
+          "hint (x) test false end",
+          "hint 1.2.3 test false end",
+        ],
+        ~f=code => {
+          let messages = marked(code);
+          check(int, code, 1, List.length(messages));
+          check(
+            bool,
+            code,
+            false,
+            List.exists(messages, ~f=contains("Expected a string literal")),
+          );
+        },
+      )
+    ),
+    test_case("a variable in the hint is not unused", `Quick, () =>
+      check(
+        int,
+        "warnings",
+        0,
+        List.length(
+          Statics.Map.warning_ids(
+            info_map({|let s = "a" in hint s test false end|}),
+          ),
+        ),
+      )
+    ),
+    hint_case(
+      "errors inside the hint show",
+      {|hint x ++ "b" test false end|},
+      [
+        error_on("x", "Variable x is not bound"),
+        not_a_literal({|x ++ "b"|}),
+      ],
+    ),
+  ],
+);
+
 let tests = [
+  hint_tests,
   (
     "ErrorPrint.TypeNames",
     [
@@ -239,7 +352,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
+          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
         )
       ),
       test_case(
@@ -278,6 +391,47 @@ let tests = [
       ),
       test_case("unknown expected type prints ?", `Quick, () =>
         check_has("let x : ? -> Bool = 1 in x", "Expecting type ? -> Bool")
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint label errors",
+    [
+      test_case("a projected label missing from the tuple", `Quick, () =>
+        check_has("(a=1, b=2).c", "Label not found")
+      ),
+      test_case("a label used twice in one tuple", `Quick, () =>
+        check_has("(a=1, a=2)", "Duplicate label")
+      ),
+      test_case("a type where a type label belongs", `Quick, () =>
+        check_has("let t : (Int -> Bool = Int) = ? in t", "Invalid label")
+      ),
+      /* MakeTerm gives a label one term at most, which owns the label's
+         tiles, so the label's own message is checked on its info */
+      test_case(
+        "several terms where a label belongs",
+        `Quick,
+        () => {
+          let l =
+            IdTagged.FreshGrammar.(
+              Label.multi_hole([Exp(Exp.var("a")), Exp(Exp.var("b"))])
+            );
+          let info =
+            Info.InfoLabel({
+              user_term: l,
+              cls: Label(Label.cls_of_term(l.term)),
+              ctx: Builtins.ctx_init(Some(Operators.default_mode)),
+              ancestors: [],
+              marks: [IsMulti],
+              dot_labels: [],
+            });
+          check(
+            string,
+            "message",
+            "Expected a single label",
+            ErrorPrint.string_of_marks(info, [IsMulti]),
+          );
+        },
       ),
     ],
   ),

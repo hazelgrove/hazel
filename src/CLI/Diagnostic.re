@@ -200,8 +200,9 @@ let syntax_errors =
   incomplete_tiles @ Option.to_list(unclosed_at_end);
 };
 
-/* A term with several ids is in the map once per id, so each diagnostic is
-   kept once per term; two terms can print the same text, and both are kept. */
+/* A term is in the map under each of its ids, a large tuple under many, and
+   is formatted once, for the one that stands for it (Map.error_ids). Two terms
+   can print the same text, and both are kept. */
 let static_errors =
     (
       ~source: string,
@@ -211,8 +212,8 @@ let static_errors =
     )
     : list(error) =>
   Language.(
-    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-      if (Info.is_error(info)) {
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      if (Info.is_error(info) && Id.equal(id, Info.id_of(info))) {
         let diagnostic =
           error(
             ~source,
@@ -229,13 +230,12 @@ let static_errors =
               measured,
             ),
           );
-        [(diagnostic, Info.id_of(info)), ...acc];
+        [diagnostic, ...acc];
       } else {
         acc;
       }
     )
-    |> List.dedup_and_sort(~compare=Poly.compare)
-    |> List.map(~f=fst)
+    |> List.sort(~compare=Poly.compare)
   );
 
 let errors =
