@@ -1373,6 +1373,25 @@ let colour_tests = [
     },
   ),
   test_case(
+    "a whole label has backticks only if it needs them",
+    `Quick,
+    () => {
+      let shown = (budget, src) => {
+        let (exp, width) =
+          Abbreviate.abbreviate_exp(~available=budget, parse(src));
+        (render_exp(exp), width);
+      };
+      check(
+        pair(string, int),
+        "not needed",
+        ("(a=1)", 3),
+        shown(3, "`a`=1"),
+      );
+      check(string, "needed", "(`a b`=1)", fst(shown(40, "`a b`=1")));
+      check(string, "after a dot", "x.a", fst(shown(40, "x.`a`")));
+    },
+  ),
+  test_case(
     "a cut label is still a label, and has no backticks",
     `Quick,
     () => {

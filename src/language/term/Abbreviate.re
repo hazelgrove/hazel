@@ -1426,7 +1426,15 @@ and abbreviate_label_term = (l: TermBase.Label.t): TermBase.Label.t => {
   switch (l.term) {
   | Label(name) =>
     switch (abbreviate_label(name)) {
-    | `Label(_) => l
+    /* Printed as its name needs, not as it was typed: backticks that it does
+       not need have not been counted. */
+    | `Label(_) => {
+        ...l,
+        annotation: {
+          ...l.annotation,
+          lexeme: None,
+        },
+      }
     | `Cut(shown) => cut(shown)
     }
   | Invalid(s) => rewrap(Invalid(abbreviate_str(available^, s)))
