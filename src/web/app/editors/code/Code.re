@@ -7,9 +7,12 @@ open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
+/* Labels have no definition to go to; #3184 brings `ref` back for the members
+   of a module, whose names it can find. */
 let is_ref = (token: string, sort: Sort.t) =>
   !Poly.equal(sort, Pat)
   && !Poly.equal(sort, TPat)
+  && !Poly.equal(sort, Label)
   && !Token.is_keyword(token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);

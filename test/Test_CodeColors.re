@@ -63,5 +63,26 @@ let tests = (
     test_case("an expression is misplaced in a signature", `Quick, () =>
       check(list(string), "1 : { 2 }", ["2"], misplaced("1 : { 2 }"))
     ),
+    test_case(
+      "a label token has no `ref` class, while the same token at Exp does",
+      `Quick,
+      () => {
+        let has_ref = (sort: Sort.t) =>
+          Web.Code.of_delim'((
+            "aa",
+            1,
+            sort,
+            true,
+            false,
+            true,
+            false,
+            Web.FontMetrics.init,
+          ))
+          |> H.unsafe_convert_exn
+          |> H.has_class(~cls="ref");
+        check(bool, "Label has no ref class", false, has_ref(Label));
+        check(bool, "Exp has ref class", true, has_ref(Exp));
+      },
+    ),
   ],
 );
