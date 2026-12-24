@@ -1,6 +1,7 @@
 open Alcotest;
 open Haz3lcore;
 open Util;
+open Language;
 
 /* CaretPreserving.transform must round-trip caret AND selection under
    an identity transform — including selections that abut the buffer
@@ -20,9 +21,154 @@ let roundtrip = (~name, init) =>
 
 /* --- transform finds the place the walk would --- */
 
-/* transform reads the caret's place off one pass over the new segment;
-   transform_by_walking gets there a token at a time. They must give the same
-   zipper, ids and all. */
+/* transform_by_walking is transform as it was before #3287's long lists
+   showed it to be quadratic: it puts the caret back by moving there a token at
+   a time, and grows the selection the same way. It says what transform must
+   do, and the law below checks that they give the same zipper, ids and all. */
+
+let rec move_to_start = (z: Zipper.t): Zipper.t =>
+  switch (Move.local(ByToken, Left, z)) {
+  | Some(z) => move_to_start(z)
+  | None => z
+  };
+
+/* The last spot with a predecessor on its left. */
+let move_to_predecessor =
+    (z: Zipper.t, predecessor_ids: Id.Map.t(unit)): option(Zipper.t) => {
+  let rec go = (z: Zipper.t, best: option(Zipper.t)): option(Zipper.t) => {
+    let is_pred =
+      z.relatives.siblings
+      |> fst
+      |> List.last
+      |> Option.exists(~f=p => Id.Map.mem(predecessor_ids, Piece.id(p)));
+    let best = is_pred ? Some(z) : best;
+    switch (Move.local(ByToken, Right, z)) {
+    | Some(z) => go(z, best)
+    | None => best
+    };
+  };
+  go(move_to_start(z), None);
+};
+
+/* A spot with the target ancestor in the ancestor stack, at the child index
+   wanted, or else the highest one below it. */
+let move_to_id_anc = (z: Zipper.t, (id, shard, child_idx)): option(Zipper.t) => {
+  let child_of = (z: Zipper.t): option(int) =>
+    List.find(z.relatives.ancestors, ~f=((a, _)) =>
+      Id.equal(a.id, id)
+      && Option.equal(Int.equal, List.hd(fst(a.shards)), shard)
+    )
+    |> Option.map(~f=((a: Ancestor.t, _)) => List.length(fst(a.children)));
+  let rec go = (z: Zipper.t, best: option((int, Zipper.t))) => {
+    let next = best =>
+      switch (Move.local(ByToken, Right, z)) {
+      | Some(z) => go(z, best)
+      | None => Option.map(~f=snd, best)
+      };
+    switch (child_of(z)) {
+    | Some(child) when child == child_idx => Some(z)
+    | Some(child)
+        when
+          child < child_idx && Option.for_all(best, ~f=((c, _)) => child > c) =>
+      next(Some((child, z)))
+    | _ => next(best)
+    };
+  };
+  go(move_to_start(z), None);
+};
+
+let move_to_id = (saved: CaretPreserving.saved, z: Zipper.t) => {
+  let is_target = p => Id.equal(Piece.id(p), saved.id_init);
+  let rec go = (z: Zipper.t): option(Zipper.t) => {
+    let (found, needs_adjust) =
+      switch (z.relatives.siblings) {
+      | (_, [p, ..._]) when Direction.equal(saved.d_init, Right) => (
+          is_target(p),
+          false,
+        )
+      | ([_, ..._] as l, _) when Direction.equal(saved.d_init, Left) => (
+          is_target(List.last_exn(l)),
+          false,
+        )
+      | (_, [p, ..._]) when Zipper.equal_caret(saved.caret_init, Outer) => (
+          is_target(p),
+          true,
+        )
+      | _ => (false, false)
+      };
+    found
+      ? needs_adjust ? Move.local(ByToken, Left, z) : Some(z)
+      : Option.bind(Move.local(ByToken, Right, z), ~f=go);
+  };
+  go(z);
+};
+
+let reposition_by_walking =
+    (saved: CaretPreserving.saved, z: Zipper.t): (Zipper.t, bool) =>
+  switch (move_to_id(saved, z)) {
+  | Some(z) => (
+      {
+        ...z,
+        caret: saved.caret_init,
+      },
+      true,
+    )
+  | None =>
+    let z =
+      switch (move_to_predecessor(z, saved.predecessor_ids)) {
+      | Some(z) => z
+      | None =>
+        List.find_map(saved.ancestor_ids, ~f=move_to_id_anc(z))
+        |> Option.value(~default=z)
+      };
+    (z, false);
+  };
+
+/* Grow from the cursor's edge toward the far endpoint. */
+let restore_selection_by_walking =
+    (z: Zipper.t, anchor_info: CaretPreserving.selection_anchor_info)
+    : Zipper.t => {
+  let { focus, first, last, cursor_edge }: CaretPreserving.selection_anchor_info = anchor_info;
+  let (grow_direction, target) =
+    switch (cursor_edge) {
+    | Right => (Direction.Left, first)
+    | Left => (Direction.Right, last)
+    };
+  let edge_piece = (z: Zipper.t): option(Piece.t) =>
+    switch (grow_direction) {
+    | Left => List.hd(z.selection.content)
+    | Right => List.last(z.selection.content)
+    };
+  let rec grow_to_target = (z: Zipper.t): Zipper.t =>
+    switch (Zipper.select(grow_direction, z)) {
+    | None => Zipper.unselect(z)
+    | Some(z) =>
+      switch (edge_piece(z)) {
+      | Some(p) when CaretPreserving.piece_matches(p, target) =>
+        Zipper.set_focus(z, focus)
+      | _ => grow_to_target(z)
+      }
+    };
+  grow_to_target(Zipper.set_focus(z, grow_direction));
+};
+
+let transform_by_walking = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+  let saved = CaretPreserving.save_cursor(z);
+  let new_seg = f(Zipper.unselect_and_zip(z));
+  let (z, found_exact) =
+    reposition_by_walking(
+      saved,
+      {
+        ...Zipper.unzip(~direction=Left, new_seg),
+        refractors: z.refractors,
+      },
+    );
+  switch (saved.selection) {
+  | Some(anchor_info) when found_exact =>
+    restore_selection_by_walking(z, anchor_info)
+  | _ => z
+  };
+};
 
 let programs = [|
   "let x = 1 in x + 2",
@@ -231,7 +377,7 @@ let finds_the_walks_place =
             let changed = lazy(change(n, Zipper.unselect_and_zip(z)));
             let f = _ => Lazy.force(changed);
             let direct = CaretPreserving.transform(z, f);
-            let walked = CaretPreserving.transform_by_walking(z, f);
+            let walked = transform_by_walking(z, f);
             Poly.equal(direct, walked)
             || QCheck.Test.fail_reportf(
                  "change %d of `%s`:\n direct `%s`\n walked `%s`",

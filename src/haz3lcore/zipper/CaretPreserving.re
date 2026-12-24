@@ -17,6 +17,17 @@ type selection_anchor_info = {
   cursor_edge: Direction.t,
 };
 
+type saved = {
+  id_init: Id.t,
+  d_init: Direction.t,
+  caret_init: Caret.t,
+  /* The pieces to the caret's left, at its level and each one out */
+  predecessor_ids: Id.Map.t(unit),
+  /* The tiles it is inside, innermost first: id, first shard, child index */
+  ancestor_ids: list((Id.t, option(int), int)),
+  selection: option(selection_anchor_info),
+};
+
 let endpoint_of = (p: Piece.t): endpoint => {
   id: Piece.id(p),
   shards:
@@ -55,47 +66,6 @@ let piece_matches = (p: Piece.t, e: endpoint): bool =>
     }
   );
 
-/* Get the piece at the grow-direction end of the selection. */
-let get_selection_edge_piece =
-    (grow_direction: Direction.t, z: Zipper.t): option(Piece.t) =>
-  switch (grow_direction, z.selection.content) {
-  | (_, []) => None
-  | (Left, [p, ..._]) => Some(p)
-  | (Right, content) => List.last(content)
-  };
-
-/* Grow from the cursor's edge toward the far endpoint: cursor at the
-   RIGHT edge grows leftward to the first piece; at the LEFT edge (a
-   selection abutting buffer end has no right neighbor to track)
-   grows rightward to the last piece. */
-let restore_selection_by_walking =
-    (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
-  let { focus: focus_init, first, last, cursor_edge } = anchor_info;
-  let (grow_direction, target) =
-    switch (cursor_edge) {
-    | Right => (Direction.Left, first)
-    | Left => (Direction.Right, last)
-    };
-  let z = Zipper.set_focus(z, grow_direction);
-  let rec grow_to_target = (z: Zipper.t): Zipper.t =>
-    switch (Zipper.select(grow_direction, z)) {
-    | None => Zipper.unselect(z)
-    | Some(z) =>
-      switch (get_selection_edge_piece(grow_direction, z)) {
-      | Some(p) when piece_matches(p, target) =>
-        Zipper.set_focus(z, focus_init)
-      | _ => grow_to_target(z)
-      }
-    };
-  grow_to_target(z);
-};
-
-let rec move_to_start = (z: t): t =>
-  switch (Move.local(ByToken, Left, z)) {
-  | Some(z) => move_to_start(z)
-  | None => z
-  };
-
 /* IDs of the cursor's "same-segment predecessors": left siblings at the
    current level and at each ancestor level. */
 let collect_predecessor_ids = (z: t): Id.Map.t(unit) => {
@@ -113,111 +83,16 @@ let collect_predecessor_ids = (z: t): Id.Map.t(unit) => {
 
 /* Find position based on same-segment predecessors. Scans left-to-right,
    tracking the rightmost position where the piece to our left is a predecessor. */
-let move_to_predecessor = (z: t, predecessor_ids: Id.Map.t(unit)): option(t) => {
-  let z = move_to_start(z);
-  let rec go = (z: t, best: option(t)): option(t) => {
-    let is_pred =
-      z.relatives.siblings
-      |> fst
-      |> List.last
-      |> Option.exists(~f=p => Id.Map.mem(predecessor_ids, Piece.id(p)));
-    let best = is_pred ? Some(z) : best;
-    switch (Move.local(ByToken, Right, z)) {
-    | Some(z) => go(z, best)
-    | None => best
-    };
-  };
-  go(z, None);
-};
+/* Grow from the cursor's edge toward the far endpoint: cursor at the RIGHT
+   edge grows leftward to the first piece; at the LEFT edge (a selection
+   abutting buffer end has no right neighbor to track) grows rightward to the
+   last piece. If there is no such piece that way, nothing is selected and the
+   caret is left where growing ran out.
 
-let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
-  /* Find a position where the target ancestor is in the ancestor stack,
-     preferring the correct child index. Falls back to the highest child
-     index <= target if exact match not found. */
-  let z = move_to_start(z);
-  let rec go = (z: t, best: option(t)): option(t) => {
-    let match_opt =
-      List.find(
-        ~f=
-          (a: Ancestors.generation) =>
-            Id.equal(fst(a).id, id)
-            && Option.equal(
-                 Int.equal,
-                 fst(a).shards |> fst |> List.hd,
-                 shard,
-               ),
-        z.relatives.ancestors,
-      );
-    let (best, found_exact) =
-      switch (match_opt) {
-      | Some((anc, _)) =>
-        let current_child = List.length(fst(anc.children));
-        if (current_child == child_idx) {
-          (Some(z), true);
-        } else if (current_child < child_idx) {
-          let dominated =
-            switch (best) {
-            | None => true
-            | Some(best_z) =>
-              switch (
-                List.find(
-                  ~f=(a: Ancestors.generation) => Id.equal(fst(a).id, id),
-                  best_z.relatives.ancestors,
-                )
-              ) {
-              | Some((best_anc, _)) =>
-                current_child > List.length(fst(best_anc.children))
-              | None => true
-              }
-            };
-          (dominated ? Some(z) : best, false);
-        } else {
-          (best, false);
-        };
-      | None => (best, false)
-      };
-    found_exact
-      ? best
-      : (
-        switch (Move.local(ByToken, Right, z)) {
-        | Some(z) => go(z, best)
-        | None => best
-        }
-      );
-  };
-  go(z, None);
-};
-
-let move_to_id =
-    (d_init: Direction.t, caret_init: Caret.t, z: t, id: Id.t): option(t) => {
-  let rec go = (z: t): option(t) => {
-    let (found, needs_adjust) =
-      switch (z.relatives.siblings) {
-      | (_, [p, ..._]) when Direction.equal(d_init, Right) => (
-          Id.equal(Piece.id(p), id),
-          false,
-        )
-      | ([_, ..._] as l, _) when Direction.equal(d_init, Left) => (
-          Id.equal(Piece.id(List.last_exn(l)), id),
-          false,
-        )
-      | (_, [p, ..._]) when Zipper.equal_caret(caret_init, Outer) => (
-          Id.equal(Piece.id(p), id),
-          Zipper.equal_caret(caret_init, Outer),
-        )
-      | _ => (false, false)
-      };
-    found
-      ? needs_adjust ? Move.local(ByToken, Left, z) : Some(z)
-      : Option.bind(Move.local(ByToken, Right, z), ~f=go);
-  };
-  go(z);
-};
-
-/* The same selection as restore_selection_by_walking takes, in one pass. It
-   takes the pieces off as Relatives.pop does, but with both sides of the
-   caret held nearest first, and puts the tiles among them back together once
-   at the end rather than after each piece. */
+   This is what selecting a piece at a time with Zipper.select would give, in
+   one pass: it takes the pieces off as Relatives.pop does, but with both
+   sides of the caret held nearest first, and puts the tiles among them back
+   together once at the end rather than after each piece. */
 let restore_selection =
     (z: Zipper.t, anchor_info: selection_anchor_info): Zipper.t => {
   let { focus, first, last, cursor_edge } = anchor_info;
@@ -395,17 +270,17 @@ let iter_spots =
 
 exception Found(spot);
 
-/* Where reposition_cursor_by_walking below puts the caret, found in one pass
-   over the segment: the same layered strategy, with each of its walks read
-   off the same pass. */
+/* Where to put the caret back, using a layered strategy:
+   1. Beside the piece it was beside (by ID)
+   2. If that is gone, after the last "same-segment predecessor" that survives
+   3. Failing that, in the innermost tile it was inside that survives, in the
+      same child or the last one before it
+   4. Failing that, at the start.
+   The flag says whether it was 1. All in one pass over the spots. */
 let find_spot =
     (
       seg: Segment.t,
-      ~predecessor_ids: Id.Map.t(unit),
-      ~ancestor_ids: list((Id.t, option(int), int)),
-      ~id_init: Id.t,
-      ~d_init: Direction.t,
-      ~caret_init: Caret.t,
+      { id_init, d_init, caret_init, predecessor_ids, ancestor_ids, _ }: saved,
     )
     : (spot, bool) => {
   let is_target = p => Id.equal(Piece.id(p), id_init);
@@ -490,85 +365,9 @@ let find_spot =
   };
 };
 
-/* Put the caret back in [z], at the start of the transformed program [seg]. */
-let reposition_cursor =
-    (
-      z: t,
-      seg: Segment.t,
-      ~predecessor_ids: Id.Map.t(unit),
-      ~ancestor_ids: list((Id.t, option(int), int)),
-      ~id_init: Id.t,
-      ~d_init: Direction.t,
-      ~caret_init: Caret.t,
-    )
-    : (Zipper.t, bool) => {
-  let (spot, found_exact) =
-    find_spot(
-      seg,
-      ~predecessor_ids,
-      ~ancestor_ids,
-      ~id_init,
-      ~d_init,
-      ~caret_init,
-    );
-  (
-    {
-      ...z,
-      relatives: relatives_of_spot(spot),
-      caret: found_exact ? caret_init : Outer,
-    },
-    found_exact,
-  );
-};
-
-/* Reposition cursor after a transform, using layered fallback strategy:
-   1. Try to find the exact piece the cursor was on (by ID)
-   2. If deleted, find the rightmost "same-segment predecessor" that survives
-   3. Fall back to ancestor-based positioning
-
-   Returns (zipper, found_exact) where found_exact is true only if case 1 succeeded.
-
-   This does it by walking the zipper a token at a time, which takes time
-   quadratic in the length of the program. It says what reposition_cursor
-   above must do, and Test_CaretPreserving checks that they agree. */
-let reposition_cursor_by_walking =
-    (
-      z: t,
-      ~predecessor_ids: Id.Map.t(unit),
-      ~ancestor_ids: list((Id.t, option(int), int)),
-      ~id_init: Id.t,
-      ~d_init: Direction.t,
-      ~caret_init: Caret.t,
-    )
-    : (Zipper.t, bool) =>
-  switch (move_to_id(d_init, caret_init, z, id_init)) {
-  | Some(z) => (
-      {
-        ...z,
-        caret: caret_init,
-      },
-      true,
-    )
-  | None =>
-    let z = {
-      ...z,
-      caret: Outer,
-    };
-    let z =
-      switch (move_to_predecessor(z, predecessor_ids)) {
-      | Some(z) => z
-      | None =>
-        List.find_map(ancestor_ids, ~f=move_to_id_anc(z))
-        |> Option.value(~default=z)
-      };
-    (z, false);
-  };
-
-/* Apply a segment transformation while preserving caret position.
-   Saves cursor state, unzips to segment, applies the transform,
-   re-zips, and repositions the cursor using layered fallback. */
-let transform_with =
-    (~walk: bool, z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+/* What there is to know about the caret and selection to put them back after
+   the program has changed. */
+let save_cursor = (z: Zipper.t): saved => {
   /* id_init: the piece the cursor is tracked against; d_init: which
      side of it the cursor sits; cursor_edge: for a selection, which
      edge of the selection that puts the cursor at after reposition */
@@ -587,57 +386,39 @@ let transform_with =
       }
     | (([], []), []) => (Id.invalid, Left, Left)
     };
-  let caret_init = z.caret;
-  let refractors = z.refractors;
-  let predecessor_ids = collect_predecessor_ids(z);
-  let ancestor_ids =
-    z.relatives.ancestors
-    |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
-         (
-           anc.id,
-           anc.shards |> fst |> List.hd,
-           List.length(fst(anc.children)),
-         )
-       );
-  let selection_anchor = get_selection_anchor_info(~cursor_edge, z);
-
-  let current_seg = Zipper.unselect_and_zip(z);
-  let new_seg = f(current_seg);
-  let z = Zipper.unzip(~direction=Left, new_seg);
-
-  let z = {
-    ...z,
-    refractors,
-  };
-
-  let (z, found_exact) =
-    walk
-      ? reposition_cursor_by_walking(
-          z,
-          ~predecessor_ids,
-          ~ancestor_ids,
-          ~id_init,
-          ~d_init,
-          ~caret_init,
-        )
-      : reposition_cursor(
-          z,
-          new_seg,
-          ~predecessor_ids,
-          ~ancestor_ids,
-          ~id_init,
-          ~d_init,
-          ~caret_init,
-        );
-
-  switch (selection_anchor) {
-  | Some(anchor_info) when found_exact =>
-    walk
-      ? restore_selection_by_walking(z, anchor_info)
-      : restore_selection(z, anchor_info)
-  | _ => z
+  {
+    id_init,
+    d_init,
+    caret_init: z.caret,
+    predecessor_ids: collect_predecessor_ids(z),
+    ancestor_ids:
+      z.relatives.ancestors
+      |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
+           (
+             anc.id,
+             anc.shards |> fst |> List.hd,
+             List.length(fst(anc.children)),
+           )
+         ),
+    selection: get_selection_anchor_info(~cursor_edge, z),
   };
 };
 
-let transform = transform_with(~walk=false);
-let transform_by_walking = transform_with(~walk=true);
+/* Apply a segment transformation while preserving caret position.
+   Saves cursor state, unzips to segment, applies the transform,
+   re-zips, and repositions the cursor using layered fallback. */
+let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+  let saved = save_cursor(z);
+  let new_seg = f(Zipper.unselect_and_zip(z));
+  let (spot, found_exact) = find_spot(new_seg, saved);
+  let z = {
+    ...Zipper.unzip(~direction=Left, new_seg),
+    refractors: z.refractors,
+    relatives: relatives_of_spot(spot),
+    caret: found_exact ? saved.caret_init : Outer,
+  };
+  switch (saved.selection) {
+  | Some(anchor_info) when found_exact => restore_selection(z, anchor_info)
+  | _ => z
+  };
+};
