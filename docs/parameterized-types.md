@@ -225,8 +225,9 @@ error: only type functions take type arguments.
 
 Constructors of parameterized types bridge the two levels: `Some` has the
 schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
-type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
-says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
+type (`let x : Option(Int) = Some(3)`), then from what stands beside it
+(`x == Some(3)`), or at `?` when neither says anything, and it can also be
+instantiated explicitly: `Some@<Int>(3)`.
 An unknown type says nothing, so `Some` is instantiated at `?` there and
 takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
 error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
@@ -416,6 +417,27 @@ When several sum types in scope declare a constructor of the same name,
 the sum that the expected type denotes (by declaration id), as for
 non-parameterized types. Without an expected sum, the innermost
 declaration shadows the others.
+
+## Type arguments from what stands beside a constructor
+
+The elements of a list, the sides of `==`, `::` and `@`, the branches of an `if`
+or a `case`, and a value and the patterns it is matched with share a type. Where
+one of them says it, a constructor beside it takes its type arguments from there,
+and its argument is analyzed at them: with `x : Option((a=Int))`, the `1` in
+`x == Some(1)` is `(a=1)`, as it is where the constructor's type has no
+parameter. Nothing else is analyzed differently for what stands beside it.
+`side_by_side` in `Statics.re` has the rule. The type of a constructor's
+argument is not asked, so in `Some(1) == Some((a=1))` both are at `?`. Neighbours
+whose types disagree anywhere say nothing, not even where they agree: in
+`[(x, 1), (x, "a"), (Some(1), true)]`, `Some` is at `?`. The tail of a `::` has
+the type of its own head, so that is what it says: where the elements after a
+constructor have different types, it hears the first.
+
+Two limits have to do with modules. A constructor in a module hears nothing of
+what stands beside the module, so in `if b then M else { let v = Some(1) }` it is
+at `?`, whatever the `v` of `M` is. And a type is told with the names it is
+written with, as an expected type is: with `x : Option(M.T)`, a constructor
+beside `x` that is inside another module named `M` reads the `T` of that one.
 
 ## Elaboration of polymorphic constructors
 
@@ -693,6 +715,8 @@ Focused coverage lives in:
 - `test/statics/Test_Statics_ElabTypes.re` for the type of each expression's
   elaboration, found again from the elaborated term, against what statics
   records.
+- `test/evaluator/Test_Evaluator_TypeBeside.re` for programs that give the same
+  with a type that has a parameter as with one that has none.
 - `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
   to type, over parameterized and recursive types with `?` in them.
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types
