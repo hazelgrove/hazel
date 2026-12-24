@@ -3,12 +3,23 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
+/* As a slide's text is parsed. Typing it in, as parse_exp does, takes most of
+   the time of a test with a long program, or with many. */
+let parse_quickly = (code: string): Exp.t =>
+  switch (
+    Haz3lcore.PersistentZipper.parse_text(~source="test", ~root=Exp, code)
+  ) {
+  | Some(zipper) =>
+    Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term
+  | None => Alcotest.fail("Failed to parse expression: " ++ code)
+  };
+
 let checks_in_seconds = (~well_typed=true, name, code) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
-      let exp = parse_exp(code);
+      let exp = parse_quickly(code);
       let t0 = Stdlib.Sys.time();
       let s = statics(exp);
       let dt = Stdlib.Sys.time() -. t0;
@@ -343,17 +354,6 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   };
   go(size) >|= sp("type T = (a=?) in %s");
 };
-
-/* As a slide's text is parsed. Typing it in, as parse_exp does, takes most of
-   the time of a law over many programs. */
-let parse_quickly = (code: string): Exp.t =>
-  switch (
-    Haz3lcore.PersistentZipper.parse_text(~source="test", ~root=Exp, code)
-  ) {
-  | Some(zipper) =>
-    Haz3lcore.MakeTerm.from_zip_for_sem(zipper, ~root=Exp).term
-  | None => Alcotest.fail("Failed to parse expression: " ++ code)
-  };
 
 let qcheck_type_only_agrees =
   QCheck.Test.make(
