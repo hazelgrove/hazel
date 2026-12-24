@@ -259,7 +259,7 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    ([bind_tpat_abstract]); a signature's type members keep their names, which
    are its labels. A name ctx does not bind is left as written, as is one that
    the expression of a ProofOf type binds itself. [on_line] is first given each
-   `let` line of a signature, where the ctx is in scope that it is read in: a
+   `let` line of a signature, and each `module` line as if it were one, where the ctx is in scope that it is read in: a
    type that the user wrote is resolved by
    ImplicitQuantification.resolve_written. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
