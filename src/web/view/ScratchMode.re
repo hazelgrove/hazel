@@ -305,8 +305,12 @@ module Persist = {
         );
       if (!unchanged && !(autosave && busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-        Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
-        Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+        /* A journaled save is not in the store: the page may only have been
+           hidden, and what it holds then still has to be saved. */
+        if (! HazelDB.journaling^) {
+          Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
+          Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+        };
       };
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
