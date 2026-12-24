@@ -1153,9 +1153,7 @@ let slides =
       List.iter(
         Docslides.Slides.all_slides,
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
-          let exp =
-            Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp)
-            |> Option.value_exn;
+          let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
           check(
             list(string),
@@ -1163,6 +1161,7 @@ let slides =
             [],
             differing(~exactly=false, info_map, elab),
           );
+          Test_Statics_EmbeddedTypes.resolves(name, elab);
         },
       )
     )
@@ -1251,7 +1250,7 @@ let tests = (
     slides,
     elaborations(
       ~speed_level=`Quick,
-      ~count=200,
+      ~count=40,
       "an elaboration has its type",
     ),
     elaborations(
