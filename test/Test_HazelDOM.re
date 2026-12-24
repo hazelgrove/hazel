@@ -233,21 +233,25 @@ let int_exp = (n: int): DHExp.t => IdTagged.FreshGrammar.Exp.int(n);
 
 /* The built-in livelits that draw with HazelDOM. */
 let livelit_tests = [
-  test_case("slider draws a range input", `Quick, () => {
-    let node =
-      HazelDOM.render(ignore_msgs, html_view("slider", int_exp(42)))
-      |> H.unsafe_convert_exn;
-    check(string, "drawn", "input[type=range,min=0,max=100]", shape(node));
-    /* The value is a property, as dev's slider set it. */
-    let value =
-      switch (node) {
-      | Element({ string_properties, _ }) =>
-        List.Assoc.find(string_properties, ~equal=String.equal, "value")
-      | Text(_)
-      | Widget => None
-      };
-    check(option(string), "value", Some("42"), value);
-  }),
+  test_case(
+    "slider draws a range input",
+    `Quick,
+    () => {
+      let node =
+        HazelDOM.render(ignore_msgs, html_view("slider", int_exp(42)))
+        |> H.unsafe_convert_exn;
+      check(string, "drawn", "input[type=range,min=0,max=100]", shape(node));
+      /* The value is a property, as dev's slider set it. */
+      let value =
+        switch (node) {
+        | Element({ string_properties, _ }) =>
+          List.Assoc.find(string_properties, ~equal=String.equal, "value")
+        | Text(_)
+        | Widget => None
+        };
+      check(option(string), "value", Some("42"), value);
+    },
+  ),
   test_case(
     "emotion draws a face and a range input",
     `Quick,
@@ -305,39 +309,6 @@ let livelit_tests = [
   ),
 ];
 
-/* TEMPORARY diagnostic: which programs leave a ctx off the builtin tail. */
-let diag_tests = [
-  test_case("DIAG ctx tail", `Quick, () => {
-    let bad = src => {
-      let map =
-        Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(src));
-      Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
-        Ctx.ends_in_indexed_tail(Info.ctx_of(info))
-          ? acc : [Cls.show(Info.cls_of(info)), ...acc]
-      )
-      |> List.dedup_and_sort(~compare=String.compare)
-      |> String.concat(~sep="/");
-    };
-    let progs = [
-      "type HTML = Int in 1",
-      "let Html = 1 in 1",
-      "type Option = +Some(Int) +None in 1",
-      "module Attr = { type T = Int } in 1",
-      "module Foo = { type T = Int } in 1",
-      "let concat = 2 in 1",
-    ];
-    check(
-      string,
-      "DIAG",
-      "",
-      String.concat(
-        ~sep=" ; ",
-        List.map(progs, ~f=p => p ++ " => " ++ bad(p)),
-      ),
-    );
-  }),
-];
-
 let tests = (
   "HazelDOM",
   allowed_tests
@@ -345,6 +316,5 @@ let tests = (
   @ eval_tests
   @ render_tests
   @ dispatch_tests
-  @ livelit_tests
-  @ diag_tests,
+  @ livelit_tests,
 );
