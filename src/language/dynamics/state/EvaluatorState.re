@@ -88,32 +88,16 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
  * don't line up (base.step_count vs ext.initial_step_count). */
 let append = (base: t, ext: t): t => {
   let delta = base.step_count - ext.initial_step_count;
+  let ext_probes =
+    delta == 0
+      ? ext.probes
+      : Id.Map.map(ext.probes, ~f=List.map(~f=shift_sample(delta)));
+  /* From the smaller side, as in IncrEval.add_stream: the evaluator appends
+     at every level of a program, and `ext` holds nearly everything. */
   let probes =
-    Id.Map.fold(
-      ext.probes,
-      ~init=base.probes,
-      ~f=(~key as id, ~data as ext_samples, acc) => {
-        let samples =
-          if (delta == 0) {
-            ext_samples;
-          } else {
-            List.map(~f=shift_sample(delta), ext_samples);
-          };
-        let existing = Id.Map.find(acc, id) |> Option.value(~default=[]);
-        Id.Map.set(acc, ~key=id, ~data=samples @ existing);
-      },
-    );
-  let tests =
-    List.fold_left(
-      ~f=
-        (acc, (id, reports)) =>
-          List.fold_left(
-            ~f=(acc, report) => TestMap.extend((id, report), acc),
-            ~init=acc,
-            reports,
-          ),
-      ~init=base.tests,
-      ext.tests,
+    Id.Map.merge_skewed(
+      base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
+      samples @ existing
     );
   let obs_trace =
     switch (ext.obs_trace) {
@@ -124,7 +108,7 @@ let append = (base: t, ext: t): t => {
     ...base,
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
-    tests,
+    tests: TestMap.append(base.tests, ext.tests),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens

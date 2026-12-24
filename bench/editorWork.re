@@ -62,7 +62,7 @@ let fresh_copy = (z: Zipper.t): Zipper.t =>
 
 /* --- The pipeline --- */
 
-let statics = (z: Zipper.t): CachedStatics.t =>
+let statics = (~settings=settings, z: Zipper.t): CachedStatics.t =>
   CachedStatics.init(
     ~settings,
     ~is_dynamic_term=true,

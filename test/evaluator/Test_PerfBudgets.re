@@ -170,7 +170,10 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 1,112 nodes on 2026-12-23: a variable's type is compared in full once in
+  /* 752 nodes on 2026-12-24: the reuse check goes through each part of an
+     elaboration once, in the reuse pass or the evaluation after it, not in
+     both.
+     1,112 on 2026-12-23: a variable's type is compared in full once in
      each pass, but at a recursive definition its annotation is compared too.
      1,128 on 2026-12-22: the reuse check now compares the types that
      annotated variables have too, a few nodes for each variable read (the
@@ -183,7 +186,7 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=1_240,
+    ~budget=830,
     rerun,
   );
 };

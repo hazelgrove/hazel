@@ -120,6 +120,179 @@ let reuse_plan =
   ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
 };
 
+/* add_stream merges from the smaller side, but the side must not show: either
+   way the stream's entry is the one kept. The number is the state of the
+   entry, saying which cache it came from. */
+let test_add_stream_keeps_the_streams_entry = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let prev_probe_targets = {
+    let (info_map, elab) = statics_and_elab(parse_exp("1"));
+    let eval_info = eval_info_of_statics(info_map, elab);
+    Option.value_exn(EvalInfo.find_opt(Exp.rep_id(elab), eval_info)).
+      probe_targets;
+  };
+  let cache = (state: int, ids): IncrEval.t(int) =>
+    List.fold_left(ids, ~init=IncrEval.empty, ~f=(cache, id) =>
+      IncrEval.add_entry(
+        id,
+        IncrEval.{
+          prev_elab: parse_exp("1"),
+          prev_ascribed: None,
+          prev_reuse_map: empty_reuse_map,
+          prev_probe_targets,
+          value: parse_exp("1"),
+          state,
+        },
+        cache,
+      )
+    );
+  let states = (~stream, incr) => {
+    let merged = IncrEval.add_stream(stream, incr);
+    List.map(ids, ~f=id =>
+      Option.map(Id.Map.find(merged.entries, id), ~f=entry => entry.state)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(option(int)),
+    "into a larger cache",
+    [Some(1), Some(0), Some(0), Some(0), Some(0)],
+    states(~stream=cache(1, shared), cache(0, ids)),
+  );
+  check(
+    list(option(int)),
+    "into a smaller cache",
+    [Some(1), Some(1), Some(1), Some(1), Some(1)],
+    states(~stream=cache(1, ids), cache(0, shared)),
+  );
+};
+
+/* The same for append and the probes: newest sample first, and shifted onto
+   the base's timeline, whichever state holds more of them. A sample is told
+   by its first step. */
+let test_append_keeps_the_order_of_samples = () => {
+  let ids = List.init(5, ~f=_ => Id.mk());
+  let state = (~step_count: int, step: int, ids): EvaluatorState.t => {
+    ...EvaluatorState.empty,
+    step_count,
+    probes:
+      List.fold_left(ids, ~init=Sample.Map.empty, ~f=(probes, id) =>
+        Sample.Map.extend(
+          id,
+          Sample.mk(
+            ~step_start=step,
+            ~step_end=step,
+            id,
+            parse_exp("1"),
+            Environment.empty,
+            CallStack.empty,
+            Sample.empty_capture_spec,
+          ),
+          probes,
+        )
+      ),
+  };
+  let steps = (base, ext) => {
+    let probes = EvaluatorState.append(base, ext).probes;
+    List.map(ids, ~f=id =>
+      Id.Map.find(probes, id)
+      |> Option.value(~default=[])
+      |> List.map(~f=(s: Sample.t) => s.step_start)
+    );
+  };
+  let shared = List.take(ids, 1);
+  check(
+    list(list(int)),
+    "to a larger state",
+    [[12, 1], [1], [1], [1], [1]],
+    steps(state(~step_count=10, 1, ids), state(~step_count=5, 2, shared)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state",
+    [[12, 1], [12], [12], [12], [12]],
+    steps(state(~step_count=10, 1, shared), state(~step_count=5, 2, ids)),
+  );
+  check(
+    list(list(int)),
+    "to a smaller state, on the same timeline",
+    [[2, 1], [2], [2], [2], [2]],
+    steps(state(~step_count=0, 1, shared), state(~step_count=5, 2, ids)),
+  );
+};
+
+/* The tests of append(first, last) are those of `first`, then those of `last`,
+   where a test in both moves to the end and keeps its earlier reports before
+   the later ones: what adding the reports of `last` one by one gives, the
+   definition checked here. The two sizes vary so that each side is at times
+   the larger one. A report is told by its hint. */
+let qcheck_append_keeps_the_order_of_tests = {
+  let ids = Array.init(8, ~f=_ => Id.mk());
+  let exp = parse_exp("1");
+  let extend_all = (reports, tests: TestMap.t): TestMap.t =>
+    List.fold_left(reports, ~init=tests, ~f=(tests, (test, hint)) =>
+      TestMap.extend(
+        (
+          ids[test],
+          TestMap.{
+            exp,
+            status: Pass,
+            hint: Some(Int.to_string(hint)),
+          },
+        ),
+        tests,
+      )
+    );
+  /* By the rule itself, over a list. */
+  let model = reports =>
+    List.fold_left(
+      reports,
+      ~init=[],
+      ~f=(tests, (test, hint)) => {
+        let earlier =
+          List.Assoc.find(tests, test, ~equal=Int.equal)
+          |> Option.value(~default=[]);
+        List.Assoc.remove(tests, test, ~equal=Int.equal)
+        @ [(test, earlier @ [Some(Int.to_string(hint))])];
+      },
+    );
+  let shown = (tests: TestMap.t) =>
+    List.map(TestMap.to_list(tests), ~f=((id, reports)) =>
+      (id, List.map(reports, ~f=(r: TestMap.instance_report) => r.hint))
+    );
+  let runs = QCheck.(list_small(pair(int_bound(7), nat_small)));
+  QCheck.Test.make(
+    ~name="append gives the tests that adding them one by one gives",
+    ~count=500,
+    QCheck.triple(runs, runs, runs),
+    ((a, b, c)) => {
+      let tests = extend_all(_, TestMap.empty);
+      let expected =
+        List.map(model(a @ b @ c), ~f=((test, hints)) =>
+          (ids[test], hints)
+        );
+      let same = tests =>
+        List.equal(
+          Tuple2.equal(
+            ~eq1=Id.equal,
+            ~eq2=List.equal(Option.equal(String.equal)),
+          ),
+          expected,
+          shown(tests),
+        )
+        && TestMap.count(tests) == List.length(expected);
+      same(tests(a @ b @ c))
+      && same(
+           TestMap.append(TestMap.append(tests(a), tests(b)), tests(c)),
+         )
+      && same(
+           TestMap.append(tests(a), TestMap.append(tests(b), tests(c))),
+         )
+      && same(TestMap.t_of_sexp(TestMap.sexp_of_t(tests(a @ b @ c))));
+    },
+  );
+};
+
 let has_reuse = (ack_incr: EvaluatorState.incr_eval): bool =>
   !Id.Map.is_empty(ack_incr.entries);
 
@@ -1892,6 +2065,92 @@ let lexeme_edit_test =
     },
   );
 
+/* fast_equal_with_annotations_remembering answers what
+   fast_equal_with_annotations does, whatever it was asked before. The programs
+   are versions of one, so that expressions in them share ids, as they do in the
+   cache and the edited program: with a literal changed, with only its spelling
+   changed, and with parentheses moved, which neither function minds but which
+   puts the parts of a program at different places. In some, ids repeat. Each
+   function compares every two versions, and in them every two expressions with
+   the same id, outermost first, as the reuse check asks. */
+let qcheck_remembering_equality_agrees = {
+  let expressions = (e: Exp.t): list(Exp.t) => {
+    let found = ref([]);
+    let f_exp = (continue, e: Exp.t) => {
+      found := [e, ...found^];
+      continue(e);
+    };
+    let _ = Exp.map_term(~f_exp, e);
+    List.rev(found^);
+  };
+  let nth = (n, f, e) => {
+    let seen = ref(-1);
+    let f_exp = (continue, e: Exp.t) => {
+      incr(seen);
+      seen^ == n ? f(e) : continue(e);
+    };
+    Exp.map_term(~f_exp, e);
+  };
+  let respell = (e: Exp.t): Exp.t => {
+    ...e,
+    annotation: {
+      ...e.annotation,
+      lexeme: Some("respelled"),
+    },
+  };
+  let paren = (e: Exp.t) => Exp.fresh(Parens(e));
+  let with_few_ids = (ids, e) => {
+    let next = ref(0);
+    let f_exp = (continue, e: Exp.t) => {
+      incr(next);
+      continue({
+        ...e,
+        annotation: {
+          ...e.annotation,
+          ids: [ids[next^ % Array.length(ids)]],
+        },
+      });
+    };
+    Exp.map_term(~f_exp, e);
+  };
+  QCheck.Test.make(
+    ~name="Remembering comparisons does not change an answer",
+    ~count=200,
+    QCheck.(
+      quad(
+        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+        nat_small,
+        nat_small,
+        bool,
+      )
+    ),
+    ((e, i, j, repeat_ids)) => {
+      let e =
+        repeat_ids ? with_few_ids(Array.init(3, ~f=_ => Id.mk()), e) : e;
+      let size = List.length(expressions(e));
+      let (i, j) = (i % size, j % size);
+      let versions = [
+        e,
+        Exp.map_term(e),
+        nth(i, _ => Exp.fresh(EmptyHole), e),
+        nth(i, respell, e),
+        nth(j, respell, e),
+        nth(i, paren, e),
+        nth(j, paren, e),
+      ];
+      let same = Exp.fast_equal_with_annotations_remembering();
+      List.for_all(List.cartesian_product(versions, versions), ~f=((a, b)) =>
+        List.for_all(expressions(a), ~f=a =>
+          List.for_all(expressions(b), ~f=b =>
+            !Id.equal(Exp.rep_id(a), Exp.rep_id(b))
+            || Bool.equal(same(a, b), Exp.fast_equal_with_annotations(a, b))
+          )
+        )
+      );
+    },
+  );
+};
+
 let parse_completed = (src: string): Exp.t =>
   switch (Haz3lcore.Parser.to_segment(src, ~root=Exp)) {
   | Some(seg) =>
@@ -3187,6 +3446,24 @@ let tests = (
       "Module c inner ids land in frozen set after edit in module a",
       `Quick,
       test_module_c_inner_ids_in_frozen_set_after_edit_in_module_a,
+    ),
+    test_case(
+      "add_stream keeps the stream's entry, whichever cache is larger",
+      `Quick,
+      test_add_stream_keeps_the_streams_entry,
+    ),
+    test_case(
+      "append keeps the order of samples, whichever state is larger",
+      `Quick,
+      test_append_keeps_the_order_of_samples,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_append_keeps_the_order_of_tests,
+    ),
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_remembering_equality_agrees,
     ),
     test_case(
       "Populates entries on fresh run",

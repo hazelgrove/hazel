@@ -41,7 +41,9 @@ type stage =
   /* one digit typed into the middle of a program the editor has open: the
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
-  | Edit;
+  | Edit
+  /* evaluating the edited program with the cache of the evaluation before */
+  | Reeval;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -51,6 +53,7 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | Reeval => "re-eval"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -66,6 +69,8 @@ let expected = (stage: stage): float =>
      statics and the syntax cache for the whole program after each one. Lower
      this when it no longer does. */
   | Edit => 1.
+  /* The evaluator goes through everything on the way to the edit again. */
+  | Reeval => 1.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -103,20 +108,6 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* Evaluator.eval_5_state_merge adds the cache entries of each expression
-       to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it. */
-    hold(
-      2.,
-      Eval,
-      [
-        "let chain",
-        "function chain",
-        "type chain",
-        "nested lets",
-        "nested parens",
-      ],
-    ),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. It
        happens in "nested recursive" too, but does not show by depth 4. */
@@ -143,6 +134,10 @@ let known: list(exception_) = {
     /* The ascription t : T compares the sum type with itself, pairing its
        constructors by search (ConstructorMap.venn_regions). */
     hold(2., Eval, ["sum type"]),
+    /* The reuse check compares the program's elaboration with the one before,
+       where every constructor carries the whole sum type: n comparisons of n
+       constructors each. */
+    hold(2., Reeval, ["sum type"]),
   ]);
 };
 
@@ -179,9 +174,7 @@ let rec needed = (~expected: float, ~held: float, k: float): float => {
 
 /* --- Measuring --- */
 
-let settings = EditorWork.settings;
-
-let calculate = (~is_edited, statics, model) =>
+let calculate = (~settings, ~is_edited, statics, model) =>
   Editor.Update.calculate(
     ~settings,
     ~autoprobe_mode=Off,
@@ -191,7 +184,7 @@ let calculate = (~is_edited, statics, model) =>
     model,
   );
 
-let update = (action: Action.t, statics, model) =>
+let update = (~settings, action: Action.t, statics, model) =>
   switch (
     Editor.Update.update(~settings, action, statics, Id.Map.empty, model)
   ) {
@@ -243,6 +236,25 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n. */
 let measure = (family: Families.t, n: int): list((stage, int)) => {
+  let settings = {
+    ...EditorWork.settings,
+    probe_all: family.probed,
+  };
+  let eval_info = (cached: CachedStatics.t) =>
+    EvalInfo.of_info_map(
+      ~targets=cached.targets,
+      ~program=cached.elaborated,
+      cached.info_map,
+    );
+  let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
+    snd(
+      Evaluator.evaluate(
+        ~prev,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        cached.elaborated,
+      ),
+    );
   let text = family.text(n);
   skip_uncounted();
   let (zipper, parse) =
@@ -253,22 +265,12 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let (_, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
   /* EditorWork.statics makes the term again, which the memo table answers. */
-  let ((cached, eval_info), statics) =
+  let ((cached, info), statics) =
     count(() => {
-      let cached = EditorWork.statics(zipper);
-      (
-        cached,
-        StandaloneProgram.eval_info(cached.info_map, cached.elaborated),
-      );
+      let cached = EditorWork.statics(~settings, zipper);
+      (cached, eval_info(cached));
     });
-  let (_, eval) =
-    count(() =>
-      Evaluator.evaluate(
-        ~eval_info,
-        ~env=Builtins.env_init,
-        cached.elaborated,
-      )
-    );
+  let (state, eval) = count(() => evaluate(info, cached));
   let (syntax_cache, syntax) =
     count(() => EditorWork.syntax(zipper, cached));
 
@@ -281,14 +283,19 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     },
     syntax: syntax_cache,
   };
-  let model = calculate(~is_edited=false, cached, model);
+  let model = calculate(~settings, ~is_edited=false, cached, model);
   skip_uncounted();
-  let (_, edit) =
+  let (edited, edit) =
     count(() => {
-      let model = update(Insert("1"), cached, model);
-      let statics = EditorWork.statics(model.state.zipper);
-      calculate(~is_edited=true, statics, model);
+      let model = update(~settings, Insert("1"), cached, model);
+      let statics = EditorWork.statics(~settings, model.state.zipper);
+      ignore(calculate(~settings, ~is_edited=true, statics, model));
+      statics;
     });
+  let edited_info = eval_info(edited);
+  skip_uncounted();
+  let (_, reeval) =
+    count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
   [
     (Parse, parse),
     (MakeTerm, make_term),
@@ -296,6 +303,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     (Syntax, syntax),
     (Eval, eval),
     (Edit, edit),
+    (Reeval, reeval),
   ];
 };
 
