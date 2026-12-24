@@ -75,8 +75,9 @@
          - data-float-local-top: local Y offset in pixels
          - data-float-local-left: local X offset in pixels
          - data-float-flip (optional): flip up/left when out of room
-         - data-float-local-above (optional): with flip, the Y offset above
-           which it goes when flipped up (a caret's line is in between)
+         - data-float-local-height (optional): the height of what it hangs from
+           at the local offset (a caret's line), which it opens below, or with
+           flip above
          - style "position: fixed; visibility: hidden; top: 0; left: 0;"
 
       2. Call setup_scroll_listener() once at app startup
@@ -167,50 +168,41 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
     | None => ()
     | Some(anchor) =>
       let rect = anchor##getBoundingClientRect;
-      let (left, right) = (
-        Js.to_float(rect##.left),
-        Js.to_float(rect##.right),
+      let spans = (
+        (Js.to_float(rect##.left), Js.to_float(rect##.right)),
+        (Js.to_float(rect##.top), Js.to_float(rect##.bottom)),
       );
-      let (top, bottom) = (
-        Js.to_float(rect##.top),
-        Js.to_float(rect##.bottom),
-      );
+      let origin_top = fst(snd(spans));
       let local_top = get_data_float(el, "local-top");
       let local_left = get_data_float(el, "local-left");
-      let edge_y = get_data_string(el, "anchor-edge");
       /* Raised completion flags stay in the viewport while their pole
          still reaches a visible caret. Other floating elements opt out. */
       let min_top =
         get_data_string(el, "min-top") |> Option.map(~f=float_of_string);
-      /* What the element hangs from: all of an anchor whose edge it names (a
-       * sample, a table's header cell), or a point in an anchor that only
-       * gives the origin (the caret's, in the code). */
-      let hung_from =
-        Option.is_some(edge_y)
-          ? ((left, right), (top, bottom))
-          : {
-            let (x, y) = (left +. local_left, top +. local_top);
-            ((x, x), (y, y));
-          };
+      /* What the element hangs from, as a box in the viewport, and how far off
+       * its edges it stands: all of an anchor whose edge it names (a sample, a
+       * table's header cell), or a caret's line in an anchor that only gives
+       * the origin (the code). A line of no height is a point. */
+      let (hung_from, edge_y, (gap_x, gap_y)) =
+        switch (get_data_string(el, "anchor-edge")) {
+        | Some(edge) => (spans, edge, (local_left, local_top))
+        | None =>
+          let (x, y) = (
+            fst(fst(spans)) +. local_left,
+            origin_top +. local_top,
+          );
+          let height = get_data_float(el, "local-height");
+          (((x, x), (y, y +. height)), "bottom", (0., 0.));
+        };
       /* A min-top element rises past the vertical clips by design, and
        * shows while its pole reaches below min-top. */
       let shown =
         visible_part(~vertical=Option.is_none(min_top), anchor, hung_from);
       let ((left, right), (top, bottom)) =
-        switch (edge_y, shown) {
-        | (Some(_), Some(part)) => part
-        | (Some(_), None)
-        | (None, _) => ((left, right), (top, bottom))
-        };
+        Option.value(shown, ~default=hung_from);
       /* `anchor-edge: bottom`: open below a variable-height anchor (e.g. a
        * multi-line drawer sample) without knowing its height at build time. */
-      let base_top =
-        switch (edge_y) {
-        | Some("bottom") => bottom
-        | Some(_)
-        | None => top
-        };
-      let raw_top = base_top +. local_top;
+      let raw_top = (String.equal(edge_y, "bottom") ? bottom : top) +. gap_y;
       let viewport_top =
         switch (min_top) {
         | Some(y) => Float.max(y, raw_top)
@@ -230,7 +222,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         | Some(_)
         | None => left
         };
-      let viewport_left = base_left +. local_left;
+      let viewport_left = base_left +. gap_x;
       /* `flip`: a menu that opens down-right of its anchor flips above it
        * and/or right-aligns to it when its measured size doesn't fit within
        * #main (Menu.fit_direction); the open-* class names the side taken.
@@ -240,17 +232,6 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         switch (get_data_string(el, "flip")) {
         | None => (viewport_top, viewport_left)
         | Some(_) =>
-          /* From a point, the offsets say where it is; from an edge, how far
-           * the menu stands off it. */
-          let (gap_y, gap_x) =
-            Option.is_some(edge_y) ? (local_top, local_left) : (0., 0.);
-          let ((left, right), (top, bottom)) =
-            if (Option.is_some(edge_y)) {
-              ((left, right), (top, bottom));
-            } else {
-              let above = top +. get_data_float(el, "local-above");
-              ((viewport_left, viewport_left), (above, viewport_top));
-            };
           let height = float_of_int(el##.offsetHeight) +. gap_y;
           let width = float_of_int(el##.offsetWidth) +. gap_x;
           let dir =
@@ -285,7 +266,7 @@ let update_one = (el: Js.t(Dom_html.element)): unit => {
         && (
           switch (min_top, get_data_string(el, "local-bottom")) {
           | (Some(y), Some(bottom)) =>
-            Float.(base_top + float_of_string(bottom) >= y)
+            Float.(origin_top + float_of_string(bottom) >= y)
           | (None, _)
           | (_, None) => true
           }
@@ -304,7 +285,11 @@ let update_all = (): unit => {
   let len = elements##.length;
   for (i in 0 to len - 1) {
     switch (elements##item(i) |> Js.Opt.to_option) {
-    | Some(el) => update_one(Js.Unsafe.coerce(el))
+    /* One that isn't displayed (a sample's menu in sticky mode, but for the
+     * focused sample's) has no place, and may be one of many. */
+    | Some(el) when el##getClientRects##.length > 0 =>
+      update_one(Js.Unsafe.coerce(el))
+    | Some(_)
     | None => ()
     };
   };

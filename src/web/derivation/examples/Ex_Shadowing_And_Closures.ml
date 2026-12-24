@@ -13,9 +13,8 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              a7150000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
         };
       setup =
@@ -155,9 +154,8 @@ let exercise : DerivationExercise.spec =
              a4150000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \")))))))))(Grout((id a6150000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
             "let $e2 = of_alfa_exp\n\
             \  let y = y - 3 in f(y)\n\
@@ -191,9 +189,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          87140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          4))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "4 \\=/ 4\n";
                     };
                   rule = Some E_Val;
@@ -217,9 +214,8 @@ let exercise : DerivationExercise.spec =
                                4))(sort(Drv Exp))))(Secondary((id \
                                81140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                                \"))))))))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "val 4 end\n";
                           };
                         rule = Some V_Num;
@@ -245,9 +241,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          92140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          1))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "1 \\=/ 1\n";
                     };
                   rule = Some E_Val;
@@ -271,9 +266,8 @@ let exercise : DerivationExercise.spec =
                                1))(sort(Drv Exp))))(Secondary((id \
                                8c140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                                \"))))))))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "val 1 end\n";
                           };
                         rule = Some V_Num;
@@ -337,9 +331,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          bb140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          z))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "fun z -> 4 * z \\=/ fun z -> 4 * z\n";
                     };
                   rule = Some E_Val;
@@ -382,9 +375,8 @@ let exercise : DerivationExercise.spec =
                                z))(sort(Drv Exp))))(Secondary((id \
                                a1140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                                \"))))))))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "val fun z -> 4 * z end\n";
                           };
                         rule = Some V_Fun;
@@ -461,9 +453,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          0f150000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          4))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
                         "let y = 4 - 3 in (fun z -> 4 * z)(y) \\=/ 4\n";
                     };
@@ -497,9 +488,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                cf140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                1))(sort(Drv Exp)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "4 - 3 \\=/ 1\n";
                           };
                         rule = Some E_Minus;
@@ -526,9 +516,8 @@ let exercise : DerivationExercise.spec =
                                      c6140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      3))(sort(Drv \
                                      Exp)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "3 \\=/ 3\n";
                                 };
                               rule = Some E_Val;
@@ -554,9 +543,8 @@ let exercise : DerivationExercise.spec =
                                            3))(sort(Drv Exp))))(Secondary((id \
                                            c0140000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
                                            \"))))))))))))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text = "val 3 end\n";
                                       };
                                     rule = Some V_Num;
@@ -610,9 +598,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                ec140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                4))(sort(Drv Exp)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "(fun z -> 4 * z)(1) \\=/ 4\n";
                           };
                         rule = Some E_Ap;
@@ -648,9 +635,8 @@ let exercise : DerivationExercise.spec =
                                      d8140000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      4))(sort(Drv \
                                      Exp)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "4 * 1 \\=/ 4\n";
                                 };
                               rule = Some E_Times;
@@ -743,9 +729,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          3b150000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          4))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
                         "let f = fun z -> 4 * z in let y = 4 - 3 in f(y) \\=/ 4\n";
                     };
@@ -771,9 +756,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          40150000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          4))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$e_example \\=/ 4\n";
                     };
                   rule = Some E_Let;

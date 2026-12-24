@@ -16,9 +16,8 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              7d130000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
         };
       setup =
@@ -92,9 +91,8 @@ let exercise : DerivationExercise.spec =
              7a130000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \")))))))))(Grout((id 7c130000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text =
             "let $ctx_a = of_ctx (a : Num)::[] end in\n\
              let $ctx_ab = of_ctx (b : Num)::$ctx_a end in\194\191\n";
@@ -129,9 +127,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          b9120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          Num))(sort(Drv Typ)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$ctx_ab |- a : Num\n";
                     };
                   rule = Some T_Var;
@@ -164,9 +161,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          c2120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          Num))(sort(Drv Typ)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$ctx_ab |- b : Num\n";
                     };
                   rule = Some T_Var;
@@ -277,9 +273,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          4b130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          Num))(sort(Drv Typ)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text =
                         "|- (fun a : Num -> fun b : Num -> if a < b then a \
                          else b) : Num -> Num -> Num\n";
@@ -369,9 +364,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                15130000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                Num))(sort(Drv Typ)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text =
                               "$ctx_a |- (fun b : Num -> if a < b then a else \
                                b) : Num -> Num\n";
@@ -435,9 +429,8 @@ let exercise : DerivationExercise.spec =
                                      ec120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      Num))(sort(Drv \
                                      Typ)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text =
                                     "$ctx_ab |- (if a < b then a else b) : Num\n";
                                 };
@@ -489,9 +482,8 @@ let exercise : DerivationExercise.spec =
                                            d1120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                            Bool))(sort(Drv \
                                            Typ)))))))(ancestors())))(caret \
-                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                           -1)(pinned_stack())(indicated_call())(time())(seq \
-                                           0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                           Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                           -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                         backup_text =
                                           "$ctx_ab |- (a < b) : Bool\n";
                                       };

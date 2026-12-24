@@ -498,15 +498,11 @@ let go =
         | None => ()
         };
         let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
-        /* The user's request that the sample focus follow: only for a probe,
-           and not when it has the focus, as after a click on a sample, which
-           is a Capture as well as this. */
-        let has_focus =
-          Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
-            Id.equal(anchor.probe_id, id)
-          );
+        /* The user's request that the sample focus follow. After a click on a
+           sample, which is a Capture as well as this, it has: the next pass,
+           which has the samples, then drops this. */
         let z =
-          ProjectorCore.Kind.equal(kind, Probe) && !has_focus
+          ProjectorCore.Kind.equal(kind, Probe)
             ? SampleFocusPerform.set_pending_probe([id], z) : z;
         Ok(z);
       | Some(Right) =>

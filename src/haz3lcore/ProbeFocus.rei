@@ -1,10 +1,17 @@
-/* Whether a focus request is pending that this run settles. */
-let request_due:
-  (~run: Language.Dynamics.run, ~info_map: Language.Statics.Map.t, Zipper.t) =>
+/* Whether this run settles a request that waits, or ends the focus. */
+let is_due:
+  (
+    ~run: Language.Dynamics.run,
+    ~autoprobe_mode: AutoProbe.t,
+    ~info_map: Language.Statics.Map.t,
+    ~dynamics: Language.Dynamics.Map.t,
+    Zipper.t
+  ) =>
   bool;
 let resolve_pending_probe_cursor:
   (
     ~run: Language.Dynamics.run,
+    ~autoprobe_mode: AutoProbe.t,
     ~dynamics: Language.Dynamics.Map.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t

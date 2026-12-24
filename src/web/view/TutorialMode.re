@@ -277,40 +277,15 @@ module Update = {
             ),
           ),
     );
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
-    let editors: Tutorial.p('a) = {
-      let calculate = (cell: CellEditor.Model.t) =>
-        Editor.Update.calculate(
-          ~settings,
-          ~autoprobe_mode,
-          ~is_edited,
-          ~run=CellEditor.Update.run(cell),
-          cell.editor.statics,
-          cell.editor.dynamics,
-        );
-      {
-        id: model.editors.id,
-        title: model.editors.title,
-        version: model.editors.version,
-        module_name: model.editors.module_name,
-        prompt: model.editors.prompt,
-        your_impl: calculate(cells.user_impl, model.editors.your_impl),
-        display_hint: model.editors.display_hint,
-        task_reference: model.editors.task_reference,
-        hidden_tests: {
-          tests:
-            calculate(cells.hidden_tests, model.editors.hidden_tests.tests),
-          hints: model.editors.hidden_tests.hints,
-        },
-        solution: model.editors.solution,
-        wrapper: model.editors.wrapper,
-        show_report: model.editors.show_report,
-        // syntax_tests: model.editors.syntax_tests,
-      };
-    };
+    /* The cells have calculated the editors that they were given above. */
+    let editors =
+      Tutorial.unstitch(
+        model.editors,
+        Tutorial.map_stitched(
+          (_, cell: CellEditor.Model.t) => cell.editor.editor,
+          cells,
+        ),
+      );
     {
       spec: model.spec,
       editors,

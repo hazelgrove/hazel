@@ -16,11 +16,13 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
-/* A column is numeric when every cell is a number literal (possibly negated). Renderers
+/* A column is numeric when every cell is printed as a number: a literal,
+ * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can
  * right-align them and their digits line up. */
 let rec is_number = (e: Exp.t): bool =>
-  switch (e.term) {
+  switch (Exp.strip_wrappers(e).term) {
+  | Asc(e, _) => is_number(e)
   | Atom(a) =>
     switch (Atom.cls_of_t(a)) {
     | Int
@@ -39,7 +41,7 @@ let rec is_number = (e: Exp.t): bool =>
     | Float(Minus) => is_number(arg)
     | Bool(Not) => false
     }
-  /* Every literal is an Atom and every prefix operator a UnOp, both listed
+  /* Beside those, every literal is an Atom and every prefix operator a UnOp, both listed
      in full above, so no other form, now or later, is a number literal */
   | _ => false
   };

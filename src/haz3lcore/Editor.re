@@ -244,19 +244,6 @@ module Update = {
         zipper,
       );
 
-    /* 4. Auto Probe turned off: its probes go only now, see clear_autoprobe. */
-    let zipper =
-      switch (autoprobe_mode) {
-      | Off =>
-        AutoProbePerform.clear_autoprobe(
-          ~syntax,
-          ~info_map=statics.info_map,
-          zipper,
-        )
-      | Caret
-      | All => zipper
-      };
-
     Model.{
       root,
       state: {

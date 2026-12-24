@@ -19,6 +19,7 @@ let make_page: Js.Unsafe.any =
         const set = new Set(classes);
         return Object.assign(new HTMLElement(), {parentNode, overflow, set,
           classList: {contains: c => set.has(c), add: c => set.add(c), remove: c => set.delete(c)},
+          getClientRects: () => ({length: 1}),
           getBoundingClientRect: () => ({left, top, right, bottom})});
       };
       const main = el(null, [], [0, 0, 1000, 800], "auto");
@@ -29,7 +30,7 @@ let make_page: Js.Unsafe.any =
         "local-top": "0", "local-left": "3", "flip": "true"};
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
-      menu.style = {setProperty: () => {}};
+      menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
       return {main, menu, data};
     })|},
   );
@@ -42,7 +43,13 @@ type placed = {
 };
 
 let place =
-    (~box_bottom=800., ~menu_width=180, ~data=[], (left, top, right, bottom))
+    (
+      ~displayed=true,
+      ~box_bottom=800.,
+      ~menu_width=180,
+      ~data=[],
+      (left, top, right, bottom),
+    )
     : placed => {
   let page =
     Js.Unsafe.fun_call(
@@ -53,6 +60,15 @@ let place =
     );
   let menu = Js.Unsafe.get(page, "menu");
   Js.Unsafe.set(menu, "offsetWidth", menu_width);
+  if (!displayed) {
+    Js.Unsafe.set(
+      menu,
+      "getClientRects",
+      Js.wrap_callback(() =>
+        Js.Unsafe.obj([|("length", Js.Unsafe.inject(0))|])
+      ),
+    );
+  };
   List.iter(data, ~f=((name, value)) =>
     Js.Unsafe.set(
       Js.Unsafe.get(page, "data"),
@@ -169,8 +185,8 @@ let floating_tests = [
           ~data=[
             ("anchor-edge", None),
             ("local-left", Some(Float.to_string(x))),
-            ("local-top", Some(Float.to_string(y +. 25.))),
-            ("local-above", Some(Float.to_string(y))),
+            ("local-top", Some(Float.to_string(y))),
+            ("local-height", Some("25.")),
           ],
           (100., 100., 950., 790.),
         );
@@ -180,6 +196,28 @@ let floating_tests = [
       |> check_place("bottom", ~left=150., ~top=500., ~side="open-up-right");
       at_caret(~x=800., ~y=600.)
       |> check_place("corner", ~left=720., ~top=500., ~side="open-up-left");
+      at_caret(~x=50., ~y=685.)
+      |> check_place(
+           "a line half out of the pane",
+           ~left=150.,
+           ~top=585.,
+           ~side="open-up-right",
+         );
+      check(
+        bool,
+        "a line all out of it",
+        false,
+        at_caret(~x=50., ~y=710.).visible,
+      );
+    },
+  ),
+  test_case(
+    "a menu that isn't displayed is left alone",
+    `Quick,
+    () => {
+      let hidden = place(~displayed=false, (100., 100., 150., 125.));
+      check(bool, "not shown", false, hidden.visible);
+      check(list(string), "opens to no side", [], hidden.side);
     },
   ),
   test_case(
@@ -202,11 +240,12 @@ let floating_tests = [
 
 /* A menu listener with its document, as a fresh page would have. The menu's
    element is "menu"; there are others like it on the page, of the class
-   "test-menu". [press] is a click on an element of this id and class; [closed]
+   "test-menu". [press] is a click on an element of this id and class, in the
+   selected cell unless [cell] has other classes; [closed]
    counts the close effects; [passed] is the keys the listener let through. */
 type listener = {
   open_menu: unit => unit,
-  press: (~id: string=?, string) => unit,
+  press: (~id: string=?, ~cell: string=?, string) => unit,
   key: string => unit,
   remove_menu: unit => unit,
   passed: ref(list(string)),
@@ -291,16 +330,21 @@ let with_listener = (f: listener => unit): unit => {
             /* past the grace period of the click that opened it */
             time := time^ +. 1000.;
           },
-          press: (~id="", cls) =>
+          press: (~id="", ~cell="code-editor selected", cls) =>
             fire(
               "pointerdown",
               Js.Unsafe.fun_call(
                 Js.Unsafe.eval_string(
-                  {|((id, cls) => ({target: {id, parentNode: null, classList: {contains: c => c === cls}}}))|},
+                  {|((id, cls, cell) => {
+                    const el = (id, parentNode, classes) => Object.assign(new HTMLElement(),
+                      {id, parentNode, classList: {contains: c => classes.split(" ").includes(c)}});
+                    return {target: el(id, el("", null, cell), cls)};
+                  })|},
                 ),
                 [|
                   Js.Unsafe.inject(Js.string(id)),
                   Js.Unsafe.inject(Js.string(cls)),
+                  Js.Unsafe.inject(Js.string(cell)),
                 |],
               ),
             ),
@@ -345,6 +389,19 @@ let listener_tests = [
       check(int, "still open", 0, closed^);
       press(~id="other", "test-menu");
       check(int, "a click in another like it", 1, closed^);
+    })
+  ),
+  test_case(
+    "a click in another cell closes the menu, also on its button there",
+    `Quick,
+    () =>
+    with_listener(({ open_menu, press, closed, _ }) => {
+      open_menu();
+      press(~cell="code-editor", "menu-trigger");
+      check(int, "on the button", 1, closed^);
+      open_menu();
+      press(~cell="code-editor", ~id="menu", "test-menu");
+      check(int, "on its double", 2, closed^);
     })
   ),
   test_case(
@@ -433,18 +490,26 @@ let open_menu_tests = [
               && Option.is_none(OpenMenu.of_probe(column.probe)),
             );
             /* on its own sample: the listener closes it, before the toggle */
-            OpenMenu.press();
+            OpenMenu.press(~in_its_cell=true);
             run(OpenMenu.close(other));
             run(OpenMenu.toggle(other));
             shows(
               "a press that closed it doesn't open it",
               [false, false, false],
             );
-            OpenMenu.press();
+            OpenMenu.press(~in_its_cell=true);
             run(OpenMenu.toggle(other));
             shows("the next press does", [false, false, true]);
+            /* on its double in another cell */
+            OpenMenu.press(~in_its_cell=false);
+            run(OpenMenu.close(other));
+            run(OpenMenu.toggle(other));
+            shows(
+              "a press in another cell opens it there",
+              [false, false, true],
+            );
             /* on another's */
-            OpenMenu.press();
+            OpenMenu.press(~in_its_cell=true);
             run(OpenMenu.close(other));
             run(OpenMenu.toggle(sample));
             shows("nor does it keep another closed", [true, false, false]);

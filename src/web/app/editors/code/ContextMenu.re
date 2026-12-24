@@ -17,24 +17,24 @@ open Poly;
  * `ContextMenu.Model.{t, action, Open, Close, Toggle}` keep working. */
 module Model = Menu;
 
-let caret_bottom_offset = (font_metrics: FontMetrics.t): float => {
+let caret_line_height = (font_metrics: FontMetrics.t): float => {
   let row_height = font_metrics.row_height;
   let shadow = ShardDec.shadow_dy *. row_height;
   row_height +. shadow;
 };
 
-/* The menu hangs from the caret, below its line or, where there is no room,
+/* The menu hangs from the caret's line, below it or, where there is no room,
  * above it. In pixels from the code container's origin. It is position: fixed
  * (see FloatingElement): it usually extends past the code's top or bottom edge,
  * where the box a cell's code scrolls in (cell.css) would clip it. */
 let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
   let left = Float.of_int(point.col) *. font_metrics.col_width;
-  let above = Float.of_int(point.row) *. font_metrics.row_height;
-  let below = above +. caret_bottom_offset(font_metrics);
+  let top = Float.of_int(point.row) *. font_metrics.row_height;
+  let line_height = caret_line_height(font_metrics);
   [
     Attr.create("data-float-anchor-class", "code-container"),
-    Attr.create("data-float-local-top", Float.to_string(below)),
-    Attr.create("data-float-local-above", Float.to_string(above)),
+    Attr.create("data-float-local-top", Float.to_string(top)),
+    Attr.create("data-float-local-height", Float.to_string(line_height)),
     Attr.create("data-float-local-left", Float.to_string(left)),
     Attr.create("data-float-flip", "true"),
     Attr.create(

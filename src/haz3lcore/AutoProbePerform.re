@@ -105,8 +105,6 @@ let clear_autoprobe =
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
-    /* The stale probes render one more frame, with the focus they have:
-     * editor_effects resets it once they're gone. */
     z
     |> ProbePerform.changing_probes(~syntax, ~info_map, z =>
          List.fold(old_ids, ~init=z, ~f=(z, old_id) =>
@@ -190,6 +188,7 @@ let update_autoprobe =
       ~mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
+      ~has_focus: Id.t => bool,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -293,8 +292,9 @@ let update_autoprobe =
     same_mode
       ? z : set_anchors(z);
   } else {
-    /* The old anchors go without ProbePerform.rm_multi: the user removes no
-       probe here, so the focus, the pin and each line's own state stay. */
+    /* The old anchors go without ProbePerform.changing_probes or rm_multi: the
+       user removes no probe here, so the focus, the pin (THE LIFE OF A PIN in
+       ProbeFocus.re) and each line's own state stay. */
     let without_prev =
       Zipper.update_refractors(z, r =>
         {
@@ -310,10 +310,7 @@ let update_autoprobe =
       );
     /* A click on a sample brings the caret to its probe: the focus is where
        the user has just put it. */
-    let at_focus =
-      Option.exists(z.refractors.sample_focus.anchor, ~f=anchor =>
-        Option.exists(Indicated.index(z), ~f=Id.equal(anchor.probe_id))
-      );
+    let at_focus = Option.exists(Indicated.index(z), ~f=has_focus);
     add_new(~set_pending_cursor=!same_code && !at_focus, without_prev)
     |> set_anchors;
   };

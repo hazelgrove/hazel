@@ -7,7 +7,8 @@ open Util;
  * fn_def_id is the definition-site ID of the function, extracted from the
  * Closure at evaluation time. Enables jump-to-definition even when app_id
  * comes from built-in internal code (not in user's info_map).
- * The name and fn_def_id fields are purely informational; equality compares only id. */
+ * Equality compares only id: the name and fn_def_id say which function the
+ * call is of, in the run that the frame comes from. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type frame = {
   id: Id.t,
@@ -28,23 +29,6 @@ let equal = (a: t, b: t): bool => List.equal(equal_frame, a, b);
  * for suffix/prefix comparisons that need a bare id list. */
 let ids_of_stack = (cs: t): list(Id.t) =>
   List.map(~f=(f: frame) => f.id, cs);
-
-/* Prepend an application's frame — used for perspective extension /
- * pinning when looking at a call without having entered it. `callee` is the
- * call's own frame when known (a call site's sample carries it), so the
- * frame names its function; otherwise the frame is nameless. */
-let extend = (~callee: option(frame), app_id: Id.t, stack: t): t => [
-  switch (callee) {
-  | Some(f) when Id.equal(f.id, app_id) => f
-  | Some(_)
-  | None => {
-      id: app_id,
-      name: None,
-      fn_def_id: None,
-    }
-  },
-  ...stack,
-];
 
 /* Conceptually belongs to Sample.re, but lives here because Sample
  * depends on CallStack and observation events need it here. */

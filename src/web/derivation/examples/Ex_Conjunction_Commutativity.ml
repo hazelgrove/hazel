@@ -13,9 +13,8 @@ let exercise : DerivationExercise.spec =
              Outer)(smart_rounded false)))(relatives((siblings(()((Grout((id \
              b1120000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "\194\191\n";
         };
       setup =
@@ -54,9 +53,8 @@ let exercise : DerivationExercise.spec =
              b0120000-0000-4000-894f-7eb1f01610a1)(content(Whitespace\" \
              \"))))(Grout((id af120000-0000-4000-894f-7eb1f01610a1)(shape \
              Convex))))))(ancestors())))(caret \
-             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-             -1)(pinned_stack())(indicated_call())(time())(seq \
-             0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+             Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+             -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
           backup_text = "let $ab = of_ctx [A /\\ B] end in \194\191\n";
         };
       rule_set = PropositionalLogic;
@@ -89,9 +87,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          6f120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          B))(sort(Drv Exp)))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "$ab |- A /\\ B\n";
                     };
                   rule = Some Assumption;
@@ -146,9 +143,8 @@ let exercise : DerivationExercise.spec =
                          \"))))(Tile((id \
                          98120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                          A))(sort(Drv Exp))))))))))))(ancestors())))(caret \
-                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                         -1)(pinned_stack())(indicated_call())(time())(seq \
-                         0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                         Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                         -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                       backup_text = "[] |- (A /\\ B) ==> (B /\\ A)\n";
                     };
                   rule = Some Implies_I;
@@ -181,9 +177,8 @@ let exercise : DerivationExercise.spec =
                                \"))))(Tile((id \
                                82120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                A))(sort(Drv Exp)))))))(ancestors())))(caret \
-                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                               -1)(pinned_stack())(indicated_call())(time())(seq \
-                               0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                               Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                               -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                             backup_text = "$ab |- B /\\ A\n";
                           };
                         rule = Some And_I;
@@ -209,9 +204,8 @@ let exercise : DerivationExercise.spec =
                                      74120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      B))(sort(Drv \
                                      Exp)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "$ab |- B\n";
                                 };
                               rule = Some And_E_R;
@@ -237,9 +231,8 @@ let exercise : DerivationExercise.spec =
                                      79120000-0000-4000-894f-7eb1f01610a1)(form(Tok \
                                      A))(sort(Drv \
                                      Exp)))))))(ancestors())))(caret \
-                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((call_stack())(index \
-                                     -1)(pinned_stack())(indicated_call())(time())(seq \
-                                     0)(step_range())(pending_focus())(anchor())))(autoprobe_target())(pending_probe_cursor()))))";
+                                     Outer)(refractors((manuals())(multis((ids())(suppressed())(ephemerals())))(sample_focus((calls())(index \
+                                     -1)(probe())(pinned())))(autoprobe_target())(pending_probe_cursor()))))";
                                   backup_text = "$ab |- A\n";
                                 };
                               rule = Some And_E_L;

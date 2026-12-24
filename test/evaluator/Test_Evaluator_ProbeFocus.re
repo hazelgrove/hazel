@@ -109,40 +109,49 @@ let probe_on_row = (ed: editor, row: int): Id.t =>
 let samples_of = (ed: editor, id: Id.t): list(Sample.t) =>
   Dynamics.Map.lookup(id, ed.dynamics) |> Option.value(~default=[]);
 
-let ap_id_of = (ed: editor, id: Id.t): option(Id.t) =>
-  Statics.Map.lookup(id, ed.info_map)
-  |> Option.bind(~f=Sample.Focus.cur_var_ap);
+/* The call that a sample is the result of, as pins name it. */
+let call_of = (sample: Sample.t): list(Id.t) =>
+  switch (Sample.call_of(sample)) {
+  | Some(call) => CallStack.ids_of_stack(call)
+  | None => fail("the sample is of no call")
+  };
 
-/* The samples of a probe that the pin leaves, and the one it shows in One mode
- * (as ProbeProj selects it). */
+/* What the page says of a probe's line. */
+let line = (ed: editor, z: Haz3lcore.Zipper.t, id: Id.t): Shown.line =>
+  Shown.of_run(z.refractors.sample_focus, ed.dynamics)
+  |> Shown.line(id)
+  |> Option.value(
+       ~default=
+         Shown.{
+           samples: [],
+           index: None,
+           goes_to: None,
+           has_focus: false,
+           is_reachable: false,
+         },
+     );
+
+/* The samples of a probe that the pin leaves, and the one it shows in One
+ * mode. */
 let selection =
     (ed: editor, z: Haz3lcore.Zipper.t, id: Id.t)
     : (list(Sample.t), option(Sample.t)) => {
-  let ap_id = ap_id_of(ed, id);
-  let sample_focus = z.refractors.sample_focus;
-  let samples =
-    Sample.Selection.filter_by_pin(
-      ~ap_id,
-      ~pinned=sample_focus.pinned_stack,
-      ~pinned_interval=
-        Haz3lcore.ProjectorInfo.pinned_interval(~sample_focus, ed.dynamics),
-      samples_of(ed, id),
-    );
-  let selected =
-    Sample.Selection.most_aligned_index(
-      ~ap_id,
-      ~below=
-        Sample.Selection.below_of(
-          ~cursor=sample_focus,
-          ~probe_id=id,
-          ed.dynamics,
-        ),
-      sample_focus,
-      samples,
-    )
-    |> Option.map(~f=List.nth_exn(samples));
-  (samples, selected);
+  let { samples, index, _ }: Shown.line = line(ed, z, id);
+  (samples, Option.map(index, ~f=List.nth_exn(samples)));
 };
+
+/* P on a sample, as ProbeProj does it. */
+let pin_action = (sample: Sample.t): Haz3lcore.Action.t =>
+  switch (Haz3lcore.ProbeProj.pin(sample)) {
+  | Some(Probe(pin)) => Probe(pin)
+  | Some(SampleFocus(pin)) => Project(SampleFocus(pin))
+  | Some(_) => fail("P only pins")
+  | None => fail("nothing to pin")
+  };
+
+/* The call that a sample was taken in. */
+let enclosing_call = (sample: Sample.t): list(Id.t) =>
+  CallStack.ids_of_stack(sample.call_stack);
 
 /* What a row shows in One mode: its aligned sample's value, ⍟ when a pin
  * hides every sample, or ⊖. */
@@ -156,14 +165,13 @@ let shown = (ed: editor, z: Haz3lcore.Zipper.t, row: int): string =>
 
 /* Click the k-th sample (evaluation order) of a row's probe. */
 let click =
-    (ed: editor, z: Haz3lcore.Zipper.t, row: int, k: int): Haz3lcore.Zipper.t => {
-  let id = probe_on_row(ed, row);
+    (ed: editor, z: Haz3lcore.Zipper.t, row: int, k: int): Haz3lcore.Zipper.t =>
   Haz3lcore.SampleFocusPerform.capture(
     z,
-    Sample.capture_of_sample(List.nth_exn(samples_of(ed, id), k)),
-    ap_id_of(ed, id),
+    Sample.capture_of_sample(
+      List.nth_exn(samples_of(ed, probe_on_row(ed, row)), k),
+    ),
   );
-};
 
 let caret_on_row =
     (ed: editor, z: Haz3lcore.Zipper.t, row: int): Haz3lcore.Zipper.t =>
@@ -173,10 +181,17 @@ let caret_on_row =
   };
 
 let effects =
-    (~run=?, ~dynamics, ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
+    (
+      ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+      ~run=?,
+      ~dynamics,
+      ed: editor,
+      z: Haz3lcore.Zipper.t,
+    )
+    : Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.editor_effects(
     /* load places the probes */
-    ~autoprobe_mode=Off,
+    ~autoprobe_mode,
     ~run=Option.value(run, ~default=Dynamics.Finished(ed.targets)),
     ~syntax=ed.syntax,
     ~info_map=ed.info_map,
@@ -203,6 +218,7 @@ let edit_on_row =
 let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
   Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
     ~run=Finished(ed.targets),
+    ~autoprobe_mode=Off,
     ~dynamics=ed.dynamics,
     ~info_map=ed.info_map,
     z,
@@ -347,9 +363,13 @@ map([-1, 5], fun n ->
   double(n)
 )|};
 
-/* The stack focus bar's click on its i-th entry from the outer end. */
+/* The i-th entry of the focus bar from the outer end, without a pin. */
+let on_bar = (z: Haz3lcore.Zipper.t, i: int): list(Id.t) => {
+  let calls = z.refractors.sample_focus.calls;
+  List.drop(calls, List.length(calls) - i - 1);
+};
 let bar = (z: Haz3lcore.Zipper.t, i: int): Haz3lcore.Zipper.t =>
-  Haz3lcore.SampleFocusPerform.set_index(z, i);
+  Haz3lcore.SampleFocusPerform.move_to(z, on_bar(z, i));
 
 /* The page's setting of that name. */
 let probe_all = ref(false);
@@ -595,7 +615,6 @@ module Live = {
         SampleFocus(
           Capture(
             Sample.capture_of_sample(List.nth_exn(samples_of(ed, id), k)),
-            ap_id_of(ed, id),
           ),
         ),
       ),
@@ -604,30 +623,44 @@ module Live = {
     |> focus_probe(~autoprobe_mode?, id);
   };
 
-  /* P on the k-th sample of a row: pin the call it was taken in */
-  let pin_enclosing_call = (row, k, t) => {
+  let sample = (row, k, t) => {
     let ed = editor(t);
-    let sample = List.nth_exn(samples_of(ed, probe_on_row(ed, row)), k);
-    switch (Haz3lcore.ProbeProj.enclosing_call_pin(sample)) {
-    | Some(pin) => act(Project(SampleFocus(pin)), t)
-    | None => fail("no enclosing call")
-    };
+    List.nth_exn(samples_of(ed, probe_on_row(ed, row)), k);
   };
 
-  /* Pin the call that the k-th sample of a row is the result of */
-  let pin_call = (row, k, t) => {
-    let ed = editor(t);
-    let id = probe_on_row(ed, row);
-    let sample = List.nth_exn(samples_of(ed, id), k);
-    let call = CallStack.extend(~callee=sample.frame, id, sample.call_stack);
-    act(Probe(Pin(call, id)), t);
-  };
+  /* Pin the call that the k-th sample of a row was taken in */
+  let pin_enclosing_call = (row, k, t) =>
+    act(
+      Project(SampleFocus(TogglePin(enclosing_call(sample(row, k, t))))),
+      t,
+    );
+
+  /* and the call that it is the result of */
+  let pin_call = (row, k, t) =>
+    act(Probe(Pin(call_of(sample(row, k, t)))), t);
 
   let focus = (t): Sample.Focus.t =>
     cell_zipper(t.cell).refractors.sample_focus;
 
+  let bar = (i, t) =>
+    act(Project(SampleFocus(MoveTo(on_bar(cell_zipper(t.cell), i)))), t);
+
+  /* P on the caret's line, as ProbeProj does it with the sample shown there */
+  let press_p = t => {
+    let ed = editor(t);
+    let id =
+      switch (Haz3lcore.ProbePerform.caret_line(~syntax=ed.syntax, ed.z)) {
+      | Some(id) => id
+      | None => fail("no probe at the caret")
+      };
+    switch (snd(selection(ed, ed.z, id))) {
+    | Some(sample) => act(pin_action(sample), t)
+    | None => fail("the line shows no sample")
+    };
+  };
+
   let unpin = t =>
-    switch (focus(t).pinned_stack) {
+    switch (focus(t).pinned) {
     | Some(pinned) => act(Project(SampleFocus(TogglePin(pinned))), t)
     | None => fail("no pin")
     };
@@ -636,15 +669,13 @@ module Live = {
     cell_zipper(t.cell).refractors.pending_probe_cursor;
 
   /* Step into the call that the k-th sample of a row is the result of */
-  let step_into = (row, k, t) => {
-    let ed = editor(t);
-    let id = probe_on_row(ed, row);
-    let sample = List.nth_exn(samples_of(ed, id), k);
-    switch (CallStack.extend(~callee=sample.frame, id, sample.call_stack)) {
-    | [frame, ...callers] => act(Probe(StepInto(callers, frame)), t)
-    | [] => fail("no call")
+  let step_action = (sample: Sample.t): Haz3lcore.Action.probe =>
+    switch (sample.frame) {
+    | Some(frame) => StepInto(enclosing_call(sample), frame)
+    | None => fail("no call")
     };
-  };
+  let step_into = (row, k, t) =>
+    act(Probe(step_action(sample(row, k, t))), t);
 
   let n_samples = (row, t) => {
     let ed = editor(t);
@@ -759,8 +790,8 @@ let tests = (
         check(
           int,
           "the path is kept",
-          List.length(z.refractors.sample_focus.call_stack),
-          List.length(z'.refractors.sample_focus.call_stack),
+          List.length(z.refractors.sample_focus.calls),
+          List.length(z'.refractors.sample_focus.calls),
         );
         shows(ed, z', 2, "30");
         shows(ed, z', 1, "3");
@@ -894,30 +925,6 @@ let tests = (
       )
     }),
     test_case(
-      "The coordinated choice is not reused for a path whose frames name other functions",
-      `Quick,
-      () => {
-        let ed = load(~unprobed_rows=[0, 1, 6], fact_let_1);
-        let z = click(ed, ed.z, 8, 0);
-        /* the same path with nameless frames, read first */
-        let nameless =
-          Haz3lcore.SampleFocusPerform.update(z, focus =>
-            {
-              ...focus,
-              call_stack:
-                List.map(focus.call_stack, ~f=(f: CallStack.frame) =>
-                  {
-                    ...f,
-                    fn_def_id: None,
-                  }
-                ),
-            }
-          );
-        ignore(shown(ed, nameless, 2));
-        shows(ed, z, 2, "⊖");
-      },
-    ),
-    test_case(
       "Editing a line that shows a sample leaves an enclosing-call focus alone",
       `Quick,
       () => {
@@ -1019,7 +1026,7 @@ let tests = (
           bool,
           "focus set",
           true,
-          Option.is_some(z'.refractors.sample_focus.anchor),
+          Option.is_some(z'.refractors.sample_focus.probe),
         );
         /* the else line's first sample, n = 2, is now the focus */
         shows(ed, z', 1, "2");
@@ -1037,7 +1044,7 @@ let tests = (
           bool,
           "a focus is set",
           true,
-          Option.is_some(z.refractors.sample_focus.anchor),
+          Option.is_some(z.refractors.sample_focus.probe),
         );
         shows(ed, z, 3, "\"one\"");
         let z' = edit_on_row(ed, z, 3);
@@ -1214,15 +1221,10 @@ let tests = (
             /* P on the x > 100 sample of clamp(150) */
             let z = click(ed, ed.z, 1, 0);
             let pin =
-              switch (
-                Haz3lcore.ProbeProj.enclosing_call_pin(
-                  List.hd_exn(samples_of(ed, probe_on_row(ed, 1))),
-                )
-              ) {
-              | Some(pin) => pin
-              | None => fail("no enclosing call")
-              };
-            let z = Haz3lcore.SampleFocusPerform.go(z, pin);
+              enclosing_call(
+                List.hd_exn(samples_of(ed, probe_on_row(ed, 1))),
+              );
+            let z = Haz3lcore.SampleFocusPerform.toggle_pin_call(z, pin);
             shows(ed, z, 1, "true");
             shows(ed, z, 2, "100");
             /* lines only the other calls reach are hidden by the pin */
@@ -1240,31 +1242,14 @@ let tests = (
         let call1_id = probe_on_row(ed, 7);
         let call3_id = probe_on_row(ed, 9);
         let call1_sample = List.hd_exn(samples_of(ed, call1_id));
-        let pin_stack =
-          CallStack.extend(
-            ~callee=call1_sample.frame,
-            call1_id,
-            call1_sample.call_stack,
-          );
         /* Pin clamp(150) via Probe(Pin), promoting its probe to manual. */
         let z_pinned =
           Haz3lcore.ProbePerform.go(
             ~syntax=ed.syntax,
             ~statics=statics_of(ed),
-            Pin(pin_stack, call1_id),
+            Pin(call_of(call1_sample)),
             click(ed, ed.z, 7, 0),
           );
-        check(
-          bool,
-          "pinned_interval resolves while pinned",
-          true,
-          Option.is_some(
-            Haz3lcore.ProjectorInfo.pinned_interval(
-              ~sample_focus=z_pinned.refractors.sample_focus,
-              ed.dynamics,
-            ),
-          ),
-        );
         shows(ed, z_pinned, 8, "⍟");
         shows(ed, z_pinned, 3, "⍟");
         /* Case 1: drop_dead_pin when the pinned call's samples are gone. */
@@ -1285,45 +1270,16 @@ let tests = (
           );
         check(
           bool,
-          "drop_dead_pin clears pinned_stack",
+          "drop_dead_pin clears the pin",
           true,
-          Option.is_none(z_dropped.refractors.sample_focus.pinned_stack),
-        );
-        check(
-          bool,
-          "drop_dead_pin clears derived pinned_span",
-          true,
-          Option.is_none(
-            Sample.Focus.pinned_span(z_dropped.refractors.sample_focus),
-          ),
-        );
-        check(
-          bool,
-          "drop_dead_pin clears pinned_interval",
-          true,
-          Option.is_none(
-            Haz3lcore.ProjectorInfo.pinned_interval(
-              ~sample_focus=z_dropped.refractors.sample_focus,
-              ed.dynamics,
-            ),
-          ),
+          Option.is_none(z_dropped.refractors.sample_focus.pinned),
         );
         /* Other probes are no longer filtered by the dropped pin. */
         check(
           int,
           "clamp body probe has all 3 samples unfiltered",
           3,
-          Sample.Selection.filter_by_pin(
-            ~ap_id=None,
-            ~pinned=z_dropped.refractors.sample_focus.pinned_stack,
-            ~pinned_interval=
-              Haz3lcore.ProjectorInfo.pinned_interval(
-                ~sample_focus=z_dropped.refractors.sample_focus,
-                ed.dynamics,
-              ),
-            samples_of(ed, probe_on_row(ed, 0)),
-          )
-          |> List.length,
+          fst(selection(ed, z_dropped, probe_on_row(ed, 0))) |> List.length,
         );
         shows(ed, z_dropped, 8, "0");
         /* Case 2: removing another probe leaves the pin alone. */
@@ -1339,20 +1295,9 @@ let tests = (
           );
         check(
           bool,
-          "removing another probe keeps pinned_stack",
+          "removing another probe keeps the pin",
           true,
-          Option.is_some(z_other_rm.refractors.sample_focus.pinned_stack),
-        );
-        check(
-          bool,
-          "removing another probe keeps pinned_interval",
-          true,
-          Option.is_some(
-            Haz3lcore.ProjectorInfo.pinned_interval(
-              ~sample_focus=z_other_rm.refractors.sample_focus,
-              ed.dynamics,
-            ),
-          ),
+          Option.is_some(z_other_rm.refractors.sample_focus.pinned),
         );
         shows(ed, z_other_rm, 8, "⍟");
         /* Case 3: removing the pinned probe drops the pin and unfilters. */
@@ -1365,44 +1310,15 @@ let tests = (
           );
         check(
           bool,
-          "removing pinned probe clears pinned_stack",
+          "removing pinned probe clears the pin",
           true,
-          Option.is_none(z_no_pin.refractors.sample_focus.pinned_stack),
-        );
-        check(
-          bool,
-          "removing pinned probe clears derived pinned_span",
-          true,
-          Option.is_none(
-            Sample.Focus.pinned_span(z_no_pin.refractors.sample_focus),
-          ),
-        );
-        check(
-          bool,
-          "removing pinned probe clears pinned_interval",
-          true,
-          Option.is_none(
-            Haz3lcore.ProjectorInfo.pinned_interval(
-              ~sample_focus=z_no_pin.refractors.sample_focus,
-              ed.dynamics,
-            ),
-          ),
+          Option.is_none(z_no_pin.refractors.sample_focus.pinned),
         );
         check(
           int,
           "other probe unfiltered after removing pinned probe",
           3,
-          Sample.Selection.filter_by_pin(
-            ~ap_id=None,
-            ~pinned=z_no_pin.refractors.sample_focus.pinned_stack,
-            ~pinned_interval=
-              Haz3lcore.ProjectorInfo.pinned_interval(
-                ~sample_focus=z_no_pin.refractors.sample_focus,
-                ed.dynamics,
-              ),
-            samples_of(ed, probe_on_row(ed, 0)),
-          )
-          |> List.length,
+          fst(selection(ed, z_no_pin, probe_on_row(ed, 0))) |> List.length,
         );
         shows(ed, z_no_pin, 8, "0");
       },
@@ -1415,15 +1331,10 @@ let tests = (
         let step_into = (row, k, z) => {
           let id = probe_on_row(ed, row);
           let sample = List.nth_exn(samples_of(ed, id), k);
-          let frame: CallStack.frame = {
-            id,
-            name: Option.bind(sample.frame, ~f=f => f.name),
-            fn_def_id: Option.bind(sample.frame, ~f=f => f.fn_def_id),
-          };
           Haz3lcore.ProbePerform.go(
             ~syntax=ed.syntax,
             ~statics=statics_of(ed),
-            StepInto(sample.call_stack, frame),
+            Live.step_action(sample),
             z,
           );
         };
@@ -1454,17 +1365,6 @@ let tests = (
           ...ed,
           dynamics: Id.Map.remove(ed.dynamics, probe_on_row(ed, 4)),
         };
-        check(
-          bool,
-          "unprobed call site has no pinned_interval",
-          true,
-          Option.is_none(
-            Haz3lcore.ProjectorInfo.pinned_interval(
-              ~sample_focus=z3.refractors.sample_focus,
-              ed_unprobed.dynamics,
-            ),
-          ),
-        );
         shows(ed_unprobed, z3, 0, "3");
         shows(ed_unprobed, z3, 5, "6");
         shows(ed_unprobed, z3, 2, "⊖");
@@ -1478,16 +1378,11 @@ let tests = (
         let ed = load(clamp);
         let call2_id = probe_on_row(ed, 8);
         let call2_sample = List.hd_exn(samples_of(ed, call2_id));
-        let frame: CallStack.frame = {
-          id: call2_id,
-          name: Option.bind(call2_sample.frame, ~f=f => f.name),
-          fn_def_id: Option.bind(call2_sample.frame, ~f=f => f.fn_def_id),
-        };
         let z =
           Haz3lcore.ProbePerform.go(
             ~syntax=ed.syntax,
             ~statics=statics_of(ed),
-            StepInto(call2_sample.call_stack, frame),
+            Live.step_action(call2_sample),
             ed.z,
           );
         let check_view = (label, ed') => {
@@ -1534,43 +1429,37 @@ let tests = (
           Haz3lcore.ProbePerform.go(
             ~syntax=ed.syntax,
             ~statics=statics_of(ed),
-            Pin(
-              CallStack.extend(
-                ~callee=sample.frame,
-                call_id,
-                sample.call_stack,
-              ),
-              call_id,
-            ),
+            Pin(call_of(sample)),
             click(ed, ed.z, 4, k),
           );
         };
         /* fact(4)'s call fact(3), its 6: all of fact's lines are fact(3)'s,
-           the recursive call's too, whose value there is fact(2)'s 2 */
+           the recursive call's too, whose value there is fact(2)'s 2, but
+           where the 6 is what was clicked */
         let ed = load(fact_let);
-        let shows_fact_3 = z => {
+        let shows_fact_3 = (~call_line="2", z) => {
           shows(ed, z, 0, "3");
           shows(ed, z, 2, "⊖");
-          shows(ed, z, 4, "2");
+          shows(ed, z, 4, call_line);
           shows(ed, z, 5, "6");
           shows(ed, z, 8, "24");
         };
         let z = pin_call(ed, 3);
-        shows_fact_3(z);
+        shows_fact_3(~call_line="6", z);
         /* so does moving into the pinned call, back up to where it is
            called, and out to the top level */
         shows_fact_3(bar(z, 1));
-        shows_fact_3(bar(bar(z, 1), 0));
+        shows_fact_3(~call_line="6", bar(bar(z, 1), 0));
         shows_fact_3(bar(bar(z, 1), -1));
         /* fact(1)'s call fact(0), which runs the 0 branch only */
         let ed = load(fact_let_1);
         let z = pin_call(ed, 0);
         List.iter(
-          [z, bar(z, 1), bar(bar(z, 1), 0)],
-          ~f=z => {
+          [(z, "1"), (bar(z, 1), "⊖"), (bar(bar(z, 1), 0), "1")],
+          ~f=((z, call_line)) => {
             shows(ed, z, 0, "0");
             shows(ed, z, 2, "1");
-            shows(ed, z, 4, "⊖");
+            shows(ed, z, 4, call_line);
             shows(ed, z, 5, "⍟");
           },
         );
@@ -1584,15 +1473,8 @@ let tests = (
         /* pin clamp(150), which takes the x > 100 branch only */
         let z = click(ed, ed.z, 1, 0);
         let pin =
-          switch (
-            Haz3lcore.ProbeProj.enclosing_call_pin(
-              List.hd_exn(samples_of(ed, probe_on_row(ed, 1))),
-            )
-          ) {
-          | Some(pin) => pin
-          | None => fail("no enclosing call")
-          };
-        let z = Haz3lcore.SampleFocusPerform.go(z, pin);
+          enclosing_call(List.hd_exn(samples_of(ed, probe_on_row(ed, 1))));
+        let z = Haz3lcore.SampleFocusPerform.toggle_pin_call(z, pin);
         shows(ed, z, 2, "100");
         /* an explicit request for the else-if branch (row 4), as adding a
            probe there makes: its samples all come from the other calls */
@@ -1631,7 +1513,7 @@ let tests = (
           option(testable(Id.pp, Id.equal)),
           "the focus is on the second line",
           Some(probe_on_row(ed, 2)),
-          Option.map(z'.refractors.sample_focus.anchor, ~f=a => a.probe_id),
+          z'.refractors.sample_focus.probe,
         );
         shows(ed, z', 2, "100");
       },
@@ -1649,7 +1531,7 @@ let tests = (
             int,
             "the path is kept until then",
             1,
-            List.length(Live.focus(t).call_stack),
+            List.length(Live.focus(t).calls),
           );
           let t = Live.finish(t);
           Live.shows(
@@ -1710,9 +1592,10 @@ let tests = (
           bool,
           "the path is kept when the run times out",
           true,
-          CallStack.equal(
-            Live.focus(before).call_stack,
-            Live.focus(t).call_stack,
+          List.equal(
+            Id.equal,
+            Live.focus(before).calls,
+            Live.focus(t).calls,
           ),
         );
         let t =
@@ -1750,14 +1633,12 @@ let tests = (
         let t = Live.load(two_calls_in_f);
         /* pin f(3), then go to its g(x + 1): y = 4 */
         let ed = Live.editor(t);
-        let call = probe_on_row(ed, 7);
-        let sample = List.hd_exn(samples_of(ed, call));
-        let pin =
-          CallStack.extend(~callee=sample.frame, call, sample.call_stack);
+        let sample = List.hd_exn(samples_of(ed, probe_on_row(ed, 7)));
+        let pin = call_of(sample);
         let t =
           t
           |> Live.click(7, 0)
-          |> Live.act(Probe(Pin(pin, call)))
+          |> Live.act(Probe(Pin(pin)))
           |> Live.click(0, 1);
         Live.shows(t, [(0, "4"), (3, "3"), (8, "⍟")]);
         let t =
@@ -1769,16 +1650,16 @@ let tests = (
           "still pinned",
           true,
           Option.equal(
-            CallStack.equal,
+            List.equal(Id.equal),
             Some(pin),
-            Live.focus(t).pinned_stack,
+            Live.focus(t).pinned,
           ),
         );
         check(
           bool,
           "the focus is on the pinned call",
           true,
-          CallStack.equal(pin, Live.focus(t).call_stack),
+          List.equal(Id.equal, pin, Live.focus(t).calls),
         );
         Live.shows(
           t,
@@ -1825,25 +1706,7 @@ let tests = (
           t;
         };
         Live.shows(run(Fn.id), [(5, "⊖")]);
-        let pin_first_call = t => {
-          let ed = Live.editor(t);
-          let call = probe_on_row(ed, 7);
-          let sample = List.hd_exn(samples_of(ed, call));
-          Live.act(
-            Project(
-              SampleFocus(
-                TogglePin(
-                  CallStack.extend(
-                    ~callee=sample.frame,
-                    call,
-                    sample.call_stack,
-                  ),
-                ),
-              ),
-            ),
-            t,
-          );
-        };
+        let pin_first_call = Live.pin_call(7, 0);
         Live.shows(run(pin_first_call), [(5, "⍟")]);
       },
     ),
@@ -1950,6 +1813,7 @@ let tests = (
         let stopped = (ed: editor) =>
           Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
             ~run=Stopped,
+            ~autoprobe_mode=Off,
             ~dynamics=ed.dynamics,
             ~info_map=ed.info_map,
           );
@@ -2026,7 +1890,7 @@ let tests = (
         let focus_action = a => Live.act(Project(SampleFocus(a)));
         let by_hand = [
           ("click", Live.click(0, 2)),
-          ("focus bar", focus_action(SetIndex(-1))),
+          ("focus bar", focus_action(MoveTo([]))),
           ("reset", focus_action(Reset)),
           ("Step into", Live.step_into(9, 0)),
           ("pin", Live.pin_enclosing_call(0, 0)),
@@ -2160,7 +2024,7 @@ let tests = (
           |> Live.finish;
         let pinned_after_off = t => {
           let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
-          Option.is_some(Live.focus(off(off(t))).pinned_stack);
+          Option.is_some(Live.focus(off(t)).pinned);
         };
         /* x on row 1 keeps a probe when Auto Probe is off */
         let t = Live.load(clamp) |> probe(1, 5);
@@ -2192,7 +2056,6 @@ let tests = (
           |> Live.act(Move(Point(Live.point(1, 5), None)))
           |> Live.act(Probe(ToggleManual))
           |> Live.finish
-          |> off
           |> off;
         let t = toggle(1, 10, before);
         check(
@@ -2205,7 +2068,16 @@ let tests = (
             List.map(cell_zipper(t.cell).refractors.manuals, ~f=fst),
           ),
         );
-        Live.same_focus("the focus stays", before, t);
+        /* in that call, without the line that has its probe no more */
+        check(
+          focus_testable,
+          "the focus stays",
+          {
+            ...Live.focus(before),
+            probe: None,
+          },
+          Live.focus(t),
+        );
       },
     ),
     test_case(
@@ -2225,7 +2097,7 @@ let tests = (
           bool,
           "a run that stopped ends no pin",
           true,
-          Option.is_some(Live.focus(t).pinned_stack),
+          Option.is_some(Live.focus(t).pinned),
         );
         let t = Live.caret_to(4, 7, t);
         let t = Live.unpin(t);
@@ -2300,7 +2172,7 @@ let tests = (
         let clicked =
           act(
             Project(
-              SampleFocus(Capture(Sample.capture_of_sample(sample), None)),
+              SampleFocus(Capture(Sample.capture_of_sample(sample))),
             ),
             t,
           );
@@ -2358,7 +2230,7 @@ let tests = (
           option(testable(Id.pp, Id.equal)),
           "the focus is on the new line",
           Some(probe_on_row(Live.editor(t), 10)),
-          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+          Live.focus(t).probe,
         );
       },
     ),
@@ -2402,13 +2274,9 @@ let tests = (
           |> Live.click(0, 0)
           |> Live.caret_to(4, 7);
         let ed = Live.editor(t);
-        let call = probe_on_row(ed, 7);
-        let sample = List.hd_exn(samples_of(ed, call));
-        let stack =
-          CallStack.extend(~callee=sample.frame, call, sample.call_stack);
-        let pin: Haz3lcore.Action.t = Probe(Pin(stack, call));
-        let step: Haz3lcore.Action.t =
-          Probe(StepInto(sample.call_stack, List.hd_exn(stack)));
+        let sample = List.hd_exn(samples_of(ed, probe_on_row(ed, 7)));
+        let pin: Haz3lcore.Action.t = Probe(Pin(call_of(sample)));
+        let step: Haz3lcore.Action.t = Probe(Live.step_action(sample));
         List.iter([pin, step], ~f=a =>
           check(bool, "no edit", false, Haz3lcore.Action.is_edit(a))
         );
@@ -2466,6 +2334,7 @@ let tests = (
           let z =
             Haz3lcore.ProbeFocus.resolve_pending_probe_cursor(
               ~run=Finished(targets),
+              ~autoprobe_mode=Off,
               ~dynamics=ed.dynamics,
               ~info_map=ed.info_map,
               z,
@@ -2563,7 +2432,7 @@ f(399)|};
           int,
           "the path",
           401,
-          List.length(z.refractors.sample_focus.call_stack),
+          List.length(z.refractors.sample_focus.calls),
         );
         /* f(400) gone: f(399)'s samples differ from its calls in the
            outermost frame only, so no call of the path is found */
@@ -2584,7 +2453,7 @@ f(399)|};
           int,
           "the focus is now the caret's line, f(399)",
           1,
-          List.length(z'.refractors.sample_focus.call_stack),
+          List.length(z'.refractors.sample_focus.calls),
         );
         /* it takes 0.03 s; with a pass for each call of the path, 4 s */
         check(
@@ -2599,7 +2468,7 @@ f(399)|};
       "A pin ends only with a finished run that has no sample of its call",
       `Quick,
       () => {
-        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        let pinned = t => Option.is_some(Live.focus(t).pinned);
         let pin_stays = (msg, t) => check(bool, msg, true, pinned(t));
         /* pin clamp(92), the last call, then edit the first one */
         let t =
@@ -2666,11 +2535,8 @@ f(399)|};
       `Quick,
       () => {
         let ed = load(two_callers);
-        let call = (row, k): CallStack.t => {
-          let id = probe_on_row(ed, row);
-          let sample = List.nth_exn(samples_of(ed, id), k);
-          CallStack.extend(~callee=sample.frame, id, sample.call_stack);
-        };
+        let call = (row, k) =>
+          call_of(List.nth_exn(samples_of(ed, probe_on_row(ed, row)), k));
         /* on first(-1), pin second(5) */
         let z =
           Haz3lcore.SampleFocusPerform.toggle_pin_call(
@@ -2693,21 +2559,18 @@ f(399)|};
         check(
           list(testable(Id.pp, Id.equal)),
           "the focus bar shows the pinned call",
-          CallStack.ids_of_stack(call(8, 0)),
-          CallStack.ids_of_stack(z.refractors.sample_focus.call_stack),
+          call(8, 0),
+          z.refractors.sample_focus.calls,
         );
         /* the pinned line keeps its other samples; clicking one stays in the
            pin */
         let ed = load(two_callers_in_map);
         let line = probe_on_row(ed, 2);
-        let sample = k => List.nth_exn(samples_of(ed, line), k);
-        let frame = k =>
-          CallStack.extend(
-            ~callee=sample(k).frame,
-            line,
-            sample(k).call_stack,
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            ed.z,
+            call_of(List.nth_exn(samples_of(ed, line), 1)),
           );
-        let z = Haz3lcore.SampleFocusPerform.toggle_pin_call(ed.z, frame(1));
         shows(ed, z, 0, "10");
         let z = click(ed, z, 2, 0);
         shows(ed, z, 2, "-2");
@@ -2756,9 +2619,7 @@ f(399)|};
           let sample = List.hd_exn(samples_of(ed, id));
           act(
             Project(
-              SampleFocus(
-                Capture(Sample.capture_of_sample(sample), ap_id_of(ed, id)),
-              ),
+              SampleFocus(Capture(Sample.capture_of_sample(sample))),
             ),
             t,
           );
@@ -2802,7 +2663,7 @@ classify(5)|},
           option(testable(Id.pp, Id.equal)),
           "the focus is on the caret's line",
           Some(on_row(t, 7)),
-          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+          Live.focus(t).probe,
         );
       },
     ),
@@ -2876,7 +2737,7 @@ classify(5)|},
           |> act(Project(SampleFocus(Reset)))
           |> act(Move(Point(Live.point(0, 17), None)))
           |> Live.finish(~autoprobe_mode=caret);
-        let has_focus = t => Option.is_some(Live.focus(t).anchor);
+        let has_focus = t => Option.is_some(Live.focus(t).probe);
         check(bool, "no focus", false, has_focus(t));
         let t = t |> Live.pass |> Live.finish;
         check(bool, "then on 42", true, has_focus(t));
@@ -2887,7 +2748,7 @@ classify(5)|},
       `Quick,
       () => {
         let caret = (row, col) => Live.caret_to(row, col);
-        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        let pinned = t => Option.is_some(Live.focus(t).pinned);
         /* the pin is on clamp(150), whose line, row 7, is Auto Probe's */
         let t =
           Live.load(clamp)
@@ -2928,6 +2789,108 @@ classify(5)|},
           ~f=((msg, change, stays)) =>
           check(bool, msg, stays, pinned(change(t)))
         );
+      },
+    ),
+    test_case(
+      "A pin stays when Auto Probe follows the caret into the function pinned",
+      `Quick,
+      () => {
+        let caret = Haz3lcore.AutoProbe.Caret;
+        let move = (row, col) =>
+          Live.act(
+            ~autoprobe_mode=caret,
+            Move(Point(Live.point(row, col), None)),
+          );
+        /* the caret at clamp(-45), the only line with a probe */
+        let at_call =
+          Live.load(clamp)
+          |> move(8, 5)
+          |> Live.finish(~autoprobe_mode=caret);
+        let call = Live.sample(8, 0, at_call);
+        /* as P does on a line in the function; on the call's own line it makes
+           the probe there the user's */
+        let pinned =
+          Live.act(
+            ~autoprobe_mode=caret,
+            Project(SampleFocus(TogglePin(call_of(call)))),
+            at_call,
+          );
+        let inside =
+          pinned |> move(1, 5) |> Live.finish(~autoprobe_mode=caret);
+        check(
+          bool,
+          "no probe at the call",
+          false,
+          Haz3lcore.SampleFocusPerform.has_probe(
+            call.syntax_id,
+            cell_zipper(inside.cell),
+          ),
+        );
+        check(
+          option(list(testable(Id.pp, Id.equal))),
+          "the pin",
+          Some(call_of(call)),
+          Live.focus(inside).pinned,
+        );
+        Live.shows(inside, [(0, "-45"), (4, "0"), (5, "⍟")]);
+      },
+    ),
+    test_case(
+      "An arrow goes from ⊖ where a click does, and else along the line",
+      `Quick,
+      () => {
+        /* clamp(-45): row 5 is a gap, with a sample of clamp(92) */
+        let t = Live.load(clamp) |> Live.click(0, 1);
+        Live.shows(t, [(0, "-45"), (5, "⊖")]);
+        let arrow = (row, offset) => {
+          let ed = Live.editor(t);
+          Haz3lcore.ProbeProj.arrow_target(
+            line(ed, ed.z, probe_on_row(ed, row)),
+            offset,
+          )
+          |> Option.map(~f=(s: Sample.t) =>
+               Test_Evaluator_Probes.format_sample_value(s.value)
+             );
+        };
+        List.iter(
+          [
+            ("left on ⊖", 5, 1, Some("92")),
+            ("right on ⊖", 5, (-1), Some("92")),
+            ("left on -45", 0, 1, Some("150")),
+            ("right on -45", 0, (-1), Some("92")),
+            ("left at the end of row 7", 7, 1, None),
+            ("right at the end of row 7", 7, (-1), None),
+          ],
+          ~f=((msg, row, offset, expected)) =>
+          check(option(string), msg, expected, arrow(row, offset))
+        );
+      },
+    ),
+    test_case(
+      "The argument of a partial application keeps its one sample over an edit",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let samples = t =>
+          switch (cell_zipper(t.Live.cell).refractors.manuals) {
+          | [(id, _)] => List.length(samples_of(Live.editor(t), id))
+          | _ => fail("expected one probe")
+          };
+        let t =
+          Live.load(
+            "let f = fun x -> x in\nlet p = f(_) in\np(^^probe(5));\n1",
+          )
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false);
+        check(int, "at first", 1, samples(t));
+        /* so that 5 is reused, where p(5) is evaluated anew */
+        let act = Live.act(~autoprobe_mode=off);
+        let t =
+          t
+          |> act(Move(Point(Live.point(0, 18), None)))
+          |> act(Insert("+"))
+          |> act(Insert("1"))
+          |> Live.finish(~autoprobe_mode=off);
+        check(int, "after an edit of f", 1, samples(t));
       },
     ),
     test_case(
@@ -2987,7 +2950,9 @@ classify(5)|},
         let ran = row => mem(reached(8) @ reached(9), row);
         let stack_of = call => {
           let k = call - 7;
-          List.nth_exn(samples_of(ed, probe_on_row(ed, 0)), k).call_stack;
+          enclosing_call(
+            List.nth_exn(samples_of(ed, probe_on_row(ed, 0)), k),
+          );
         };
         let set = (z, f) => Haz3lcore.Zipper.update_refractors(z, f);
         let off_the_lines = 6;
@@ -3046,7 +3011,7 @@ classify(5)|},
                             ...r,
                             sample_focus: {
                               ...r.sample_focus,
-                              pinned_stack: Option.map(pin, ~f=stack_of),
+                              pinned: Option.map(pin, ~f=stack_of),
                             },
                             pending_probe_cursor:
                               Option.map(
@@ -3077,8 +3042,7 @@ classify(5)|},
                         finished && dies
                           ? Option.is_some(pin') ? `Pinned : `None
                           : had ? `Same : `None;
-                      let lost =
-                        Poly.equal(focus', `None) || is_gone(focused);
+                      let lost = Poly.equal(focus', `None) || dies;
                       /* 3 */
                       let shown = row =>
                         ran(row)
@@ -3088,6 +3052,15 @@ classify(5)|},
                       let (focus', waits) =
                         switch (request) {
                         | None => (focus', false)
+                        /* the line that has the focus */
+                        | Some((Explicit, 0))
+                            when
+                              !ended
+                              && Poly.equal(focus, `In(8))
+                              && !is_gone(pin) => (
+                            focus',
+                            false,
+                          )
                         | Some(_) when !ended => (focus', true)
                         | Some((Explicit, row)) =>
                           shown(row)
@@ -3146,12 +3119,11 @@ classify(5)|},
                           finished
                             ? "finished" : ended ? "stopped" : "running",
                         );
-                      let stack_ids = CallStack.ids_of_stack;
                       check(
                         option(list(testable(Id.pp, Id.equal))),
                         msg ++ ": the pin",
-                        Option.map(pin', ~f=p => stack_ids(stack_of(p))),
-                        Option.map(after.pinned_stack, ~f=stack_ids),
+                        Option.map(pin', ~f=stack_of),
+                        after.pinned,
                       );
                       check(
                         bool,
@@ -3159,9 +3131,7 @@ classify(5)|},
                         waits,
                         Option.is_some(z.refractors.pending_probe_cursor),
                       );
-                      let has_focus =
-                        Option.is_some(after.anchor)
-                        || !List.is_empty(after.call_stack);
+                      let has_focus = Sample.Focus.is_set(after);
                       check(
                         string,
                         msg ++ ": the focus",
@@ -3171,10 +3141,10 @@ classify(5)|},
                         | `Pinned => "the pinned call"
                         | `Line(row) => sprintf("on row %d", row)
                         },
-                        switch (focus', after.anchor) {
-                        | (`Line(_), Some(anchor)) =>
+                        switch (focus', after.probe) {
+                        | (`Line(_), Some(probe)) =>
                           List.find([0, 2, 4, 5], ~f=row =>
-                            Id.equal(probe_on_row(ed, row), anchor.probe_id)
+                            Id.equal(probe_on_row(ed, row), probe)
                           )
                           |> Option.value_map(
                                ~default="elsewhere",
@@ -3185,20 +3155,16 @@ classify(5)|},
                             when
                               Option.equal(
                                 List.equal(Id.equal),
-                                Option.map(after.pinned_stack, ~f=stack_ids),
-                                Some(stack_ids(after.call_stack)),
+                                after.pinned,
+                                Some(after.calls),
                               ) => "the pinned call"
-                        | (_, anchor)
+                        | (_, probe)
                             when
-                              Option.equal(
-                                Sample.equal_span_ref,
-                                anchor,
-                                before.anchor,
-                              )
+                              Option.equal(Id.equal, probe, before.probe)
                               && List.equal(
                                    Id.equal,
-                                   stack_ids(after.call_stack),
-                                   stack_ids(before.call_stack),
+                                   after.calls,
+                                   before.calls,
                                  ) => "same"
                         | _ => "elsewhere"
                         },
@@ -3231,7 +3197,7 @@ classify(5)|},
           option(testable(Id.pp, Id.equal)),
           "the focus is on f(2)",
           Some(probe_on_row(Live.editor(t), 3)),
-          Option.map(Live.focus(t).anchor, ~f=a => a.probe_id),
+          Live.focus(t).probe,
         );
       },
     ),
@@ -3248,7 +3214,7 @@ classify(5)|},
           |> Live.retype(~row=7, ~from=0, ~until=10, "1")
           |> Live.act(~statics_mode=Defer, Insert(" "))
           |> Live.finish;
-        let pinned = t => Option.is_some(Live.focus(t).pinned_stack);
+        let pinned = t => Option.is_some(Live.focus(t).pinned);
         check(
           bool,
           "statics are behind",
@@ -3314,7 +3280,7 @@ classify(5)|},
           true,
           List.equal(Id.equal, caret_anchors, anchors(t)),
         );
-        check(bool, "a focus", false, Option.is_some(Live.focus(t).anchor));
+        check(bool, "a focus", false, Option.is_some(Live.focus(t).probe));
       },
     ),
     test_case(
@@ -3340,10 +3306,707 @@ classify(5)|},
         let ed = Live.editor(no_focus);
         let z =
           Haz3lcore.SampleFocusPerform.update_pinned_call(ed.z, _ =>
-            Live.focus(pinned).pinned_stack
+            Live.focus(pinned).pinned
           );
         shows(ed, z, 8, "\"pos\"");
         shows(ed, z, 0, "5");
+      },
+    ),
+    test_case(
+      "P on a pinned call's line unpins it",
+      `Quick,
+      () => {
+        let pinned = (t): option(int) =>
+          Option.map(Live.focus(t).pinned, ~f=List.length);
+        let check_pin = (msg, expected, t) =>
+          check(option(int), msg, expected, pinned(t));
+        let t = Live.load("let f(x) =\n  x + 1\nin\nf(1);\nf(2)");
+        let t = t |> Live.click(3, 0) |> Live.press_p;
+        check_pin("f(1) is pinned", Some(1), t);
+        check_pin("and unpinned", None, Live.press_p(t));
+        /* a recursive call: fact(1), called by fact(2) */
+        let t =
+          Live.load(
+            "let fact(n) =\n  if n == 0\n  then 1\n  else\n    let sub = fact(n - 1) in\n    n * sub\nin\nfact(3)",
+          );
+        let ed = Live.editor(t);
+        let id = probe_on_row(ed, 4);
+        let (k, in_fact_2) =
+          List.findi_exn(samples_of(ed, id), ~f=(_, s: Sample.t) =>
+            List.length(s.call_stack) == 2
+          );
+        let t = t |> Live.click(4, k) |> Live.press_p;
+        check_pin("fact(1) is pinned", Some(3), t);
+        check_pin(
+          "and unpinned by its own sample",
+          None,
+          Live.act(pin_action(in_fact_2), t),
+        );
+        check_pin("and by P on it, which it shows", None, Live.press_p(t));
+        check_pin(
+          "in fact(1), the line shows its call of fact(0)",
+          Some(4),
+          t |> Live.bar(2) |> Live.press_p,
+        );
+        check_pin(
+          "from a line inside fact(1), which is no call",
+          None,
+          t |> Live.caret_to(1, 4) |> Live.press_p,
+        );
+      },
+    ),
+    test_case(
+      "The lines of a partially applied function show its call",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let add(x, y) =\n  let s = x + y in\n  s\nin\nlet p = add(10, _) in\np(5)",
+          );
+        let body = [(0, "(10, 5)"), (1, "15"), (2, "15"), (5, "15")];
+        Live.shows(Live.act(Project(SampleFocus(Reset)), t), body);
+        let t = Live.click(5, 0, t);
+        Live.shows(t, body);
+        Live.shows(Live.press_p(t), List.take(body, 3));
+      },
+    ),
+    test_case(
+      "⊖ goes to the nearest sample: the same test's, not the first one's",
+      `Quick,
+      () => {
+        /* rows: 0 nums, 1 acc and xs, 3 [], 4 the rule for ::, 7 go(0, nums) */
+        let t =
+          Live.load(
+            "let sum(nums) =\n  let go = fun (acc, xs) ->\n    case xs\n    | [] => acc\n    | x::rest => go(acc + x, rest)\n    end\n  in\n  go(0, nums)\nin\ntest sum([1, 2, 3]) == 6 end;\ntest sum([5]) == 5 end",
+          )
+          |> Live.click(0, 1);
+        Live.shows(t, [(0, "[5]"), (3, "⊖")]);
+        let id = probe_on_row(Live.editor(t), 3);
+        /* with an arrow, or by an edit of the line */
+        let in_second_test = [(0, "[5]"), (3, "5")];
+        Live.shows(Live.focus_probe(id, t), in_second_test);
+        let edited =
+          t
+          |> Live.caret_to(3, 15)
+          |> Live.act(Insert(" "))
+          |> Live.act(Insert("+"))
+          |> Live.act(Insert(" "))
+          |> Live.act(Insert("0"))
+          |> Live.finish;
+        Live.shows(edited, in_second_test);
+      },
+    ),
+    test_case(
+      "Moved up out of a recursion, its helper shows with the call shown",
+      `Quick,
+      () => {
+        /* rows: 1 v * 10, 3 n, 5 then, 6 else, 9 g(x), 11 f(2) */
+        let t =
+          Live.load(
+            "let h(v) =\n  v * 10\nin\nlet g(n) =\n  if n == 0\n  then 0\n  else h(n) + g(n - 1)\nin\nlet f(x) =\n  g(x)\nin\nf(2)",
+          )
+          |> Live.click(5, 0);
+        Live.shows(t, [(1, "⊖"), (3, "0"), (5, "0"), (6, "⊖")]);
+        /* in f(2): g shows its outermost call, with the call of h in it */
+        let in_f = [(1, "20"), (3, "2"), (5, "⊖"), (6, "30")];
+        Live.shows(Live.bar(0, t), in_f);
+        Live.shows(Live.click(11, 0, t), in_f);
+      },
+    ),
+    test_case(
+      "A call edited to another function's is that function's",
+      `Quick,
+      () => {
+        /* rows: 1 n + 1, 4 a(n), 6 the call */
+        let t =
+          Live.load("let a(n) =\n  n + 1\nin\nlet b(n) =\n  a(n)\nin\na(1)")
+          |> Live.click(1, 0);
+        let names = t =>
+          List.map(
+            Shown.of_run(Live.focus(t), Live.editor(t).dynamics).bar,
+            ~f=(f: CallStack.frame) =>
+            Option.value(f.name, ~default="?")
+          );
+        check(list(string), "in the call of a", ["a"], names(t));
+        let t = Live.retype(~row=6, ~from=0, ~until=1, "b", t) |> Live.finish;
+        check(list(string), "then of b", ["b"], names(t));
+        Live.shows(t, [(1, "2"), (4, "2"), (6, "2")]);
+      },
+    ),
+    test_case(
+      "A line left with the focus bar is come back to with an arrow",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "let go(n) =\n  if n == 0\n  then 0\n  else go(n - 1)\nin\ngo(2)",
+          )
+          |> Live.click(2, 0);
+        let id = probe_on_row(Live.editor(t), 2);
+        let up = Live.bar(0, t);
+        Live.shows(up, [(0, "2"), (2, "⊖")]);
+        Live.shows(Live.focus_probe(id, up), [(0, "0"), (2, "0")]);
+        /* where the sample was clicked, the focus stays */
+        Live.same_focus("on it", t, Live.focus_probe(id, t));
+      },
+    ),
+    test_case(
+      "A line that an edit keeps its call from is come to with an arrow",
+      `Quick,
+      () => {
+        let t = Live.load(clamp) |> Live.click(2, 0);
+        Live.shows(t, [(0, "150"), (2, "100")]);
+        let id = probe_on_row(Live.editor(t), 2);
+        /* 150 becomes 10; row 8's -45 becomes 450 */
+        let t =
+          t
+          |> Live.retype(~row=8, ~from=6, ~until=9, "450")
+          |> Live.retype(~row=7, ~from=6, ~until=9, "10")
+          |> Live.finish;
+        Live.shows(t, [(0, "10"), (2, "⊖")]);
+        Live.shows(Live.focus_probe(id, t), [(0, "450"), (2, "100")]);
+      },
+    ),
+    test_case(
+      "A print does not keep a pin whose call has no probes left",
+      `Quick,
+      () => {
+        let off = Haz3lcore.AutoProbe.Off;
+        let act = Live.act(~autoprobe_mode=off);
+        let probe = (row, col, t) =>
+          t
+          |> act(Move(Point(Live.point(row, col), None)))
+          |> act(Probe(ToggleManual));
+        let t =
+          Live.load(
+            "let f(x) =\n  let _ = print(x) in\n  x + 1\nin\nlet a = f(1) in\nlet b = 2 + 2 in\na + b",
+          )
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> Live.calculate(~autoprobe_mode=off, ~is_edited=false)
+          |> probe(2, 5)
+          |> probe(5, 11)
+          |> Live.finish(~autoprobe_mode=off);
+        let ed = Live.editor(t);
+        let in_f =
+          /* not the print's, which is in a call of its own */
+          List.concat_map(
+            cell_zipper(t.cell).refractors.manuals, ~f=((id, _)) =>
+            samples_of(ed, id)
+          )
+          |> List.find_exn(~f=(s: Sample.t) => !List.is_empty(s.call_stack));
+        let pinned =
+          act(Project(SampleFocus(TogglePin(enclosing_call(in_f)))), t);
+        check(
+          bool,
+          "f(1) is pinned",
+          true,
+          Option.is_some(Live.focus(pinned).pinned),
+        );
+        let t = pinned |> probe(2, 5) |> Live.finish(~autoprobe_mode=off);
+        check(
+          bool,
+          "and not when no probe is left in it",
+          false,
+          Option.is_some(Live.focus(t).pinned),
+        );
+      },
+    ),
+    test_case(
+      "On a pinned recursive call's line: its other calls, by arrow and by click",
+      `Quick,
+      () => {
+        /* rows: 0 n, 4 sub's call, whose samples are fact(0), fact(1) and
+           fact(2), 5 n * sub */
+        let fact_sub = {|let fact(n) =
+  if n == 0
+  then 1
+  else
+    let sub = fact(n - 1) in
+    n * sub
+in
+fact(3)|};
+        let loaded = Live.load(fact_sub);
+        /* before a pin makes it a probe of the user's */
+        let id = probe_on_row(Live.editor(loaded), 4);
+        let at = t => {
+          let ed = Live.editor(t);
+          line(ed, ed.z, id);
+        };
+        let click = sample =>
+          Live.act(
+            Project(
+              SampleFocus(Capture(Sample.capture_of_sample(sample))),
+            ),
+          );
+        List.iter(
+          [0, 1],
+          ~f=k => {
+            let t = Live.pin_call(4, k, loaded);
+            /* the pinned call's own sample, then the others */
+            List.iter(
+              [k, 0, 1, 2],
+              ~f=k' => {
+                let msg = sprintf("fact(%d) pinned, fact(%d) clicked", k, k');
+                let t = click(List.nth_exn(at(t).samples, k'), t);
+                check(option(int), msg, Some(k'), at(t).index);
+                check(
+                  bool,
+                  msg ++ ", with the focus",
+                  true,
+                  at(t).has_focus,
+                );
+                /* the other lines stay in the pinned call */
+                Live.shows(t, [(0, Int.to_string(k))]);
+              },
+            );
+          },
+        );
+        /* fact(0) pinned: its line has no sample in it, and ⊖ goes to one */
+        let t = Live.pin_call(4, 0, loaded);
+        check(option(int), "⊖", None, at(t).index);
+        let t = click(Option.value_exn(at(t).goes_to), t);
+        check(bool, "clicked, it shows it", true, at(t).has_focus);
+      },
+    ),
+    test_case(
+      "A call edited into a constructor is no call: its pin and focus end",
+      `Quick,
+      () => {
+        let program = {|type T = + C(Int) in
+let f(x) =
+  x + 1
+in
+f(1);
+f(2)|};
+        List.iter(
+          [
+            /* no edit asks for its line under a pin: the caret's has it */
+            (Live.pin_call(4, 0), 5),
+            (Live.click(4, 0), 4),
+            (Live.click(2, 0), 4),
+          ],
+          ~f=((choose, row)) => {
+            let loaded = Live.load(program);
+            let line = probe_on_row(Live.editor(loaded), row);
+            let t =
+              loaded
+              |> choose
+              |> Live.retype(~row=4, ~from=0, ~until=1, "C")
+              |> Live.caret_to(5, 0)
+              |> Live.finish;
+            check(
+              bool,
+              "no pin",
+              true,
+              Option.is_none(Live.focus(t).pinned),
+            );
+            check(
+              option(testable(Id.pp, Id.equal)),
+              "the line that has the focus",
+              Some(line),
+              Live.focus(t).probe,
+            );
+            Live.shows(t, [(2, "3"), (5, "3")]);
+          },
+        );
+      },
+    ),
+    test_case(
+      "A clicked call that an edit elsewhere makes a constructor's ends",
+      `Quick,
+      () => {
+        let t =
+          Live.load(
+            "type T = + C(Int) in\nlet f(x) =\n  x + 1\nin\nlet (g, n) = (f, 1) in\ng(n)",
+          )
+          |> Live.click(5, 0)
+          |> Live.retype(~row=4, ~from=14, ~until=15, "C")
+          |> Live.finish;
+        check(int, "its line has a sample", 1, Live.n_samples(5, t));
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "but the line edited has the focus",
+          Some(probe_on_row(Live.editor(t), 4)),
+          Live.focus(t).probe,
+        );
+      },
+    ),
+    test_case(
+      "A focus at the top level ends when its line stops running",
+      `Quick,
+      () => {
+        /* the then branch, which an edit turns off */
+        let t =
+          Live.load("let c = true in\nif c\nthen 10\nelse 20")
+          |> Live.click(2, 0);
+        check(bool, "a focus", true, Sample.Focus.is_set(Live.focus(t)));
+        let t = Live.retype(~row=0, ~from=8, ~until=12, "false", t);
+        let t = Live.finish(t);
+        check(int, "then did not run", 0, Live.n_samples(2, t));
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the line edited has the focus",
+          Some(probe_on_row(Live.editor(t), 0)),
+          Live.focus(t).probe,
+        );
+      },
+    ),
+    test_case(
+      "A pinned call edited to another function's is named after that",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let a(n) =\n  n + 1\nin\nlet b(n) =\n  n + 2\nin\na(1)")
+          |> Live.pin_call(6, 0)
+          |> Live.retype(~row=6, ~from=0, ~until=1, "b")
+          |> Live.finish;
+        check(
+          list(string),
+          "on the focus bar",
+          ["b"],
+          List.map(
+            Shown.of_run(Live.focus(t), Live.editor(t).dynamics).bar, ~f=f =>
+            Option.value(f.name, ~default="?")
+          ),
+        );
+        Live.shows(t, [(1, "⍟"), (4, "3")]);
+      },
+    ),
+    test_case(
+      "Through a typed partial application, one call of a recursion is shown",
+      `Quick,
+      () => {
+        /* rows: 1 the test, 2 and 3 the arms, 8 p(1) */
+        let t =
+          Live.load(
+            {|let go(n, m) =
+  if m == 0
+  then n
+  else go(m - 1, m - 1)
+in
+let mk: Int -> (Int -> Int) =
+  fun a -> go(a, _) in
+let p = mk(0) in
+p(1)|},
+          );
+        let arms = t => {
+          let ed = Live.editor(t);
+          List.map([2, 3], ~f=row => shown(ed, ed.z, row));
+        };
+        let reset = Live.act(Project(SampleFocus(Reset)), t);
+        check(list(string), "the first call's", ["⊖", "0"], arms(reset));
+        check(
+          list(string),
+          "with the call clicked",
+          ["⊖", "0"],
+          arms(Live.click(8, 0, t)),
+        );
+      },
+    ),
+    test_case(
+      "Under a pin, the calls of its arguments can be gone into",
+      `Quick,
+      () => {
+        /* rows: 1 x + 1, 2 a * 2, 5 y + 10, 8 g(3), 9 f(..) */
+        let t =
+          Live.load(
+            "let g(x) =\n  let a = x + 1 in\n  a * 2\nin\nlet f(y) =\n  y + 10\nin\nf(\n  g(3)\n)",
+          )
+          |> Live.pin_call(9, 0);
+        Live.shows(t, [(1, "⊖"), (2, "⊖"), (5, "18"), (8, "8")]);
+        let bar = t => {
+          let shown = Shown.of_run(Live.focus(t), Live.editor(t).dynamics);
+          (
+            List.map(shown.bar, ~f=f => Option.value(f.name, ~default="?")),
+            shown.bar_pin,
+          );
+        };
+        let bar_testable = pair(list(string), option(int));
+        check(
+          bar_testable,
+          "the pin is on the bar",
+          (["f"], Some(0)),
+          bar(t),
+        );
+        let in_g = [(1, "4"), (2, "8"), (5, "⊖"), (8, "8")];
+        let is_reachable = (row, t) => {
+          let ed = Live.editor(t);
+          line(ed, ed.z, probe_on_row(ed, row)).is_reachable;
+        };
+        check(bool, "g is come to with an arrow", true, is_reachable(1, t));
+        List.iter(
+          [("a line of g", (1, 0)), ("the call of g", (8, 0))],
+          ~f=((name, (row, k))) => {
+            let t = Live.click(row, k, t);
+            Live.shows(t, in_g);
+            check(bar_testable, name, (["g"], None), bar(t));
+            check(bool, "and f from there", true, is_reachable(5, t));
+            Live.shows(Live.click(5, 0, t), [(1, "⊖"), (5, "18")]);
+          },
+        );
+      },
+    ),
+    test_case(
+      "The bar and the colors have the pinned call where the lines have it",
+      `Quick,
+      () => {
+        let shown = t =>
+          Shown.of_run(Live.focus(t), Live.editor(t).dynamics);
+        /* rows: 1 y + 1, 4 g(x), 6 f(10) */
+        let t =
+          Live.load("let g(y) =\n  y + 1\nin\nlet f(x) =\n  g(x)\nin\nf(10)")
+          |> Live.click(4, 0);
+        check(
+          option(int),
+          "the call of g was clicked",
+          Some(2),
+          Option.map(shown(t).clicked, ~f=List.length),
+        );
+        let in_f = Live.sample(4, 0, t);
+        let after_step = Live.step_into(6, 0, t);
+        let t = Live.press_p(t);
+        let { here, clicked, bar_from, bar_pin, _ }: Shown.t = shown(t);
+        check(
+          pair(int, pair(int, option(int))),
+          "you are in the call of g, and not above it",
+          (2, (1, Some(1))),
+          (List.length(here), (bar_from, bar_pin)),
+        );
+        check(
+          bool,
+          "which is not clicked beyond",
+          true,
+          Option.is_none(clicked),
+        );
+        /* no sample is chosen after Step into */
+        check(
+          bool,
+          "the steps are those in f",
+          true,
+          Option.exists(shown(after_step).steps, ~f=((first, last)) =>
+            first <= in_f.step_start && last >= in_f.step_end
+          ),
+        );
+      },
+    ),
+    test_case(
+      "A focus on a line at the top level ends with the line's probe",
+      `Quick,
+      () => {
+        let after = change =>
+          Live.load("let a = 1 + 2 in\nlet b = 3 + 4 in\na + b")
+          |> Live.click(0, 0)
+          |> change
+          |> Live.finish
+          |> Live.focus;
+        let hide = Live.act(Probe(ToggleManual));
+        check(
+          focus_testable,
+          "none, as the caret's line has no probe",
+          Sample.Focus.init,
+          after(hide),
+        );
+        let row_1 = ref(Id.invalid);
+        let focus =
+          after(t => {
+            row_1 := probe_on_row(Live.editor(t), 1);
+            t |> hide |> Live.caret_to(1, 9);
+          });
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "or on the line that the caret has come to",
+          Some(row_1^),
+          focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "A focus that Auto Probe has left behind ends when it is turned off",
+      `Quick,
+      () => {
+        let mode = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=mode);
+        let caret_to = (row, col) =>
+          act(Move(Point(Live.point(row, col), None)));
+        let finish = Live.finish(~autoprobe_mode=mode);
+        let off = Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        /* a probe by hand on row 1's 3, which stays */
+        let on_a =
+          Live.load("let a = 1 + 2 in\nlet b = 3 + 4 in\na + b")
+          |> off
+          |> Live.act(
+               ~autoprobe_mode=Off,
+               Move(Point(Live.point(1, 8), None)),
+             )
+          |> Live.act(~autoprobe_mode=Off, Probe(ToggleManual))
+          |> caret_to(0, 9)
+          |> finish
+          |> Live.click(~autoprobe_mode=mode, 0, 0);
+        let (by_hand, _) =
+          List.hd_exn(cell_zipper(on_a.cell).refractors.manuals);
+        let left = on_a |> caret_to(1, 8) |> finish;
+        Live.same_focus("Auto Probe elsewhere: it stays", on_a, left);
+        /* no run follows */
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the caret's line has it",
+          Some(by_hand),
+          Live.focus(off(left)).probe,
+        );
+      },
+    ),
+    test_case(
+      "Left with the focus bar, a line of a function is no focus when its call is gone",
+      `Quick,
+      () => {
+        let mode = Haz3lcore.AutoProbe.Caret;
+        let act = Live.act(~autoprobe_mode=mode);
+        let caret_to = (row, col) =>
+          act(Move(Point(Live.point(row, col), None)));
+        let finish = Live.finish(~autoprobe_mode=mode);
+        /* Auto Probe goes from f to a, so that nothing says that f(a) ran */
+        let t =
+          Live.load("let a = 1 + 2 in\nlet f(x) =\n  x + 1\nin\nf(a)")
+          |> caret_to(2, 7)
+          |> finish
+          |> Live.click(~autoprobe_mode=mode, 2, 0)
+          |> act(Project(SampleFocus(MoveTo([]))))
+          |> caret_to(0, 13)
+          |> finish;
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "the caret's line has it",
+          Some(probe_on_row(Live.editor(t), 0)),
+          Live.focus(t).probe,
+        );
+        check(int, "at the top level", 0, List.length(Live.focus(t).calls));
+      },
+    ),
+    test_case(
+      "Unpinning leaves no focus on a line that a stopped run did not come to",
+      `Quick,
+      () => {
+        /* rows: 0 10 + 1, 1 x * 2, 3 2 + 3, 4 f(..) */
+        let t =
+          Live.load("let a = 10 + 1 in\nlet f(x) = x * 2 in\nf(\n  2 + 3\n)")
+          |> Live.pin_call(4, 0)
+          |> Live.click(3, 0);
+        let ed = Live.editor(t);
+        let first = probe_on_row(ed, 0);
+        let pinned = Option.value_exn(ed.z.refractors.sample_focus.pinned);
+        let z =
+          Haz3lcore.SampleFocusPerform.toggle_pin_call(
+            caret_on_row(ed, ed.z, 0),
+            pinned,
+          )
+          |> effects(
+               ~autoprobe_mode=All,
+               ~run=Stopped,
+               ~dynamics=Id.Map.filter_keys(ed.dynamics, ~f=Id.equal(first)),
+               ed,
+             );
+        check(
+          option(testable(Id.pp, Id.equal)),
+          "it goes to the caret's line",
+          Some(first),
+          z.refractors.sample_focus.probe,
+        );
+      },
+    ),
+    test_case(
+      "A pin ends when an edit makes the call one that does not match",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f = fun 1 ->\n  2 in\nlet p = f(_) in\np(1)")
+          |> Live.pin_call(3, 0);
+        let t = Live.retype(~row=3, ~from=2, ~until=3, "3", t);
+        check(bool, "pinned", true, Option.is_some(Live.focus(t).pinned));
+        check(
+          bool,
+          "and not when the run is there",
+          true,
+          Option.is_none(Live.focus(Live.finish(t)).pinned),
+        );
+      },
+    ),
+    test_case(
+      "Turning Auto Probe off clears its probes and focus in one pass",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f(x) =\n  x + 1\nin\nf(1)")
+          |> Live.click(1, 0)
+          |> Live.calculate(~autoprobe_mode=Off, ~is_edited=false);
+        check(
+          int,
+          "no ephemeral probes left",
+          0,
+          Id.Map.length(cell_zipper(t.cell).refractors.multis.ephemerals),
+        );
+        check(
+          focus_testable,
+          "focus is reset",
+          Sample.Focus.init,
+          Live.focus(t),
+        );
+      },
+    ),
+    test_case(
+      "A type in the margin is no probe",
+      `Quick,
+      () => {
+        let probe_id = Id.mk();
+        let statics_id = Id.mk();
+        let eph_id = Id.mk();
+        let z0 =
+          Haz3lcore.Zipper.init()
+          |> Haz3lcore.Zipper.add_manual(probe_id, Probe)
+          |> Haz3lcore.Zipper.add_manual(statics_id, Statics)
+          |> Haz3lcore.Zipper.update_ephemerals(m =>
+               Id.Map.set(
+                 m,
+                 ~key=eph_id,
+                 ~data=Haz3lcore.Refractors.mk_entry(Probe),
+               )
+             );
+        check(
+          bool,
+          "manual Probe counts as probe",
+          true,
+          Haz3lcore.SampleFocusPerform.has_probe(probe_id, z0),
+        );
+        check(
+          bool,
+          "manual Statics does not count as probe",
+          false,
+          Haz3lcore.SampleFocusPerform.has_probe(statics_id, z0),
+        );
+        check(
+          bool,
+          "ephemeral Probe counts as probe",
+          true,
+          Haz3lcore.SampleFocusPerform.has_probe(eph_id, z0),
+        );
+      },
+    ),
+    test_case(
+      "Unpinning via P on the pinned call's line does not promote it to manual",
+      `Quick,
+      () => {
+        let t =
+          Live.load("let f(x) =\n  x + 1\nin\nf(1)")
+          |> Live.click(1, 0)
+          |> Live.press_p
+          |> Live.click(3, 0)
+          |> Live.press_p;
+        check(bool, "unpinned", true, Option.is_none(Live.focus(t).pinned));
+        check(
+          int,
+          "f(1) was not promoted to manual",
+          0,
+          List.length(cell_zipper(t.cell).refractors.manuals),
+        );
       },
     ),
   ],

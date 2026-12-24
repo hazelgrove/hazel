@@ -99,20 +99,20 @@ let combine_opt = (xs, ys) =>
  * if `xs` has `n` or more elements
  */
 let split_n_opt = (n: int, xs: list('x)): option((list('x), list('x))) => {
-  let rec go = (n: int, xs: list('x)) =>
+  /* [acc], the prefix reversed, keeps the recursion a tail call: long lists
+     would overflow the JS stack. */
+  let rec go = (acc: list('x), n: int, xs: list('x)) =>
     if (n < 0) {
       None;
     } else if (n == 0) {
-      Some(([], xs));
+      Some((List.rev(acc), xs));
     } else {
       switch (xs) {
       | [] => None
-      | [x, ...xs] =>
-        go(n - 1, xs)
-        |> Option.map(~f=((prefix, suffix)) => ([x, ...prefix], suffix))
+      | [x, ...xs] => go([x, ...acc], n - 1, xs)
       };
     };
-  go(n, xs);
+  go([], n, xs);
 };
 
 let split_n = (n: int, xs: list('x)): (list('x), list('x)) =>
@@ -300,21 +300,12 @@ let split_at_nones = (xs: list(option('a))): list(list('a)) => {
   go(xs, [[]]) |> List.map(~f=List.rev) |> List.rev;
 };
 
-/* Returns Some(depth) if xs is a suffix of ys at depth, None otherwise */
-
 let suffix_at_depth =
     (~eq: ('a, 'a) => bool=Poly.equal, xs: list('a), ys: list('a))
     : option(int) => {
-  let rec go = (depth: int, xs, ys): option(int) =>
-    if (List.equal(eq, xs, ys)) {
-      Some(depth);
-    } else {
-      switch (ys) {
-      | [] => None
-      | [_, ...rest] => go(depth + 1, xs, rest)
-      };
-    };
-  go(0, xs, ys);
+  let depth = List.length(ys) - List.length(xs);
+  depth >= 0 && List.equal(eq, xs, List.drop(ys, depth))
+    ? Some(depth) : None;
 };
 
 let slice = (i: int, k: int, xs: list('x)): list('x) =>
