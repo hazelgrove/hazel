@@ -203,5 +203,244 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "dispatch_key collapses a selection adjacent to a focusable projector",
+      `Quick,
+      () => {
+        let is_textarea =
+          fun
+          | Some(Piece.Projector({ kind, _ })) =>
+            ProjectorCore.Kind.equal(kind, TextArea)
+          | Some(Tile(_) | Grout(_) | Secondary(_))
+          | None => false;
+        let is_textarea_focus = (dir: Util.Direction.t) =>
+          fun
+          | CodeEditable.View.Action(
+              Perform(Project(Focus(_, TextArea, Some(d)))),
+            ) =>
+            Util.Direction.equal(d, dir)
+          | CodeEditable.View.Action(_)
+          | Escape(_)
+          | Copy
+          | Cut
+          | Paste
+          | Ignore => false;
+
+        /* Selection immediately right of a TextArea projector: plain
+         * ArrowLeft must collapse the selection rather than handing off
+         * keyboard focus into the projector. */
+        let z_right =
+          Test_Editing.perform(
+            zipper("¦\"a\" + 1"),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Move(Local(Right, ByToken)),
+              Select(Resize(Local(Right, ByToken))),
+            ],
+          );
+        let (left_n, _) = Siblings.neighbors(z_right.relatives.siblings);
+        check(bool, "left neighbor is TextArea", true, is_textarea(left_n));
+        check(
+          bool,
+          "selection right of TextArea is non-empty",
+          true,
+          !Selection.is_empty(z_right.selection),
+        );
+        let m_right = model_of(z_right);
+        check(
+          bool,
+          "ProjectorView.key_handoff ignores selection right of TextArea",
+          true,
+          Option.is_none(
+            ProjectorView.key_handoff(
+              m_right.editor,
+              plain_key("ArrowLeft"),
+              m_right.editor.syntax.projector_list,
+            ),
+          ),
+        );
+        assert_collapses_selection(
+          "selection right of TextArea",
+          z_right,
+          "ArrowLeft",
+        );
+
+        /* Bare caret immediately right of a TextArea projector still hands
+         * off keyboard focus into the projector from the right. */
+        let z_bare_right =
+          Test_Editing.perform(
+            zipper("¦\"a\" + 1"),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Move(Local(Right, ByToken)),
+            ],
+          );
+        check(
+          bool,
+          "bare caret right of TextArea focuses TextArea on ArrowLeft",
+          true,
+          is_textarea_focus(
+            Right,
+            CodeEditable.View.dispatch_key(
+              model_of(z_bare_right),
+              plain_key("ArrowLeft"),
+            ),
+          ),
+        );
+
+        /* Symmetrically, selection immediately left of a TextArea projector:
+         * plain ArrowRight must collapse the selection. */
+        let z_left =
+          Test_Editing.perform(
+            zipper("1 + ¦\"b\""),
+            [
+              Project(SetIndicated(Specific(TextArea))),
+              Select(Resize(Local(Left, ByToken))),
+            ],
+          );
+        let (_, right_n) = Siblings.neighbors(z_left.relatives.siblings);
+        check(
+          bool,
+          "right neighbor is TextArea",
+          true,
+          is_textarea(right_n),
+        );
+        check(
+          bool,
+          "selection left of TextArea is non-empty",
+          true,
+          !Selection.is_empty(z_left.selection),
+        );
+        let m_left = model_of(z_left);
+        check(
+          bool,
+          "ProjectorView.key_handoff ignores selection left of TextArea",
+          true,
+          Option.is_none(
+            ProjectorView.key_handoff(
+              m_left.editor,
+              plain_key("ArrowRight"),
+              m_left.editor.syntax.projector_list,
+            ),
+          ),
+        );
+        assert_collapses_selection(
+          "selection left of TextArea",
+          z_left,
+          "ArrowRight",
+        );
+
+        /* Bare caret immediately left of a TextArea projector still hands
+         * off keyboard focus into the projector from the left. */
+        let z_bare_left =
+          Test_Editing.perform(
+            zipper("1 + ¦\"b\""),
+            [Project(SetIndicated(Specific(TextArea)))],
+          );
+        check(
+          bool,
+          "bare caret left of TextArea focuses TextArea on ArrowRight",
+          true,
+          is_textarea_focus(
+            Left,
+            CodeEditable.View.dispatch_key(
+              model_of(z_bare_left),
+              plain_key("ArrowRight"),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "dispatch_key collapses a selection instead of bouncing to a row probe",
+      `Quick,
+      () => {
+        let is_probe_focus =
+          fun
+          | CodeEditable.View.Action(
+              Perform(Project(Focus(_, Probe, None))),
+            ) =>
+            true
+          | CodeEditable.View.Action(_)
+          | Escape(_)
+          | Copy
+          | Cut
+          | Paste
+          | Ignore => false;
+        let cmd_right: Util.Key.t = {
+          ...plain_key("ArrowRight"),
+          sys: Mac,
+          meta: Down,
+        };
+        let pc_end = plain_key("End");
+
+        /* Bare caret at end of line with a manual probe on the row still
+         * bounces into the probe on Cmd+Right (Mac) and End (PC). */
+        let z_bare_eol =
+          Test_Editing.perform(
+            zipper("1 ¦+ 2"),
+            [Probe(ToggleManual), Move(Line(Right))],
+          );
+        check(
+          bool,
+          "manual probe present",
+          false,
+          List.is_empty(z_bare_eol.refractors.manuals),
+        );
+        check(
+          bool,
+          "bare caret at EOL bounces into probe on Cmd+ArrowRight",
+          true,
+          is_probe_focus(
+            CodeEditable.View.dispatch_key(model_of(z_bare_eol), cmd_right),
+          ),
+        );
+        check(
+          bool,
+          "bare caret at EOL bounces into probe on End",
+          true,
+          is_probe_focus(
+            CodeEditable.View.dispatch_key(model_of(z_bare_eol), pc_end),
+          ),
+        );
+
+        /* With a selection reaching end of line, Cmd+Right (Mac) and End
+         * (PC) must collapse the selection instead of focusing the probe. */
+        let z_selected = Test_Editing.perform(z_bare_eol, [Select(All)]);
+        check(
+          bool,
+          "selection on probe row is non-empty",
+          true,
+          !Selection.is_empty(z_selected.selection),
+        );
+        let assert_collapses_on = (label, key) => {
+          let model = model_of(z_selected);
+          switch (CodeEditable.View.dispatch_key(model, key)) {
+          | Action(Perform(Project(Focus(_, Probe, _)))) =>
+            fail(label ++ " focused probe instead of collapsing selection")
+          | Action(action) =>
+            let updated =
+              CodeEditable.Update.update(
+                ~settings=Settings.Model.init,
+                action,
+                model,
+              );
+            check(
+              bool,
+              label ++ " collapses selection",
+              true,
+              Selection.is_empty(updated.model.editor.state.zipper.selection),
+            );
+          | Escape(_)
+          | Copy
+          | Cut
+          | Paste
+          | Ignore => fail(label ++ " did not produce a move action")
+          };
+        };
+        assert_collapses_on("Cmd+ArrowRight on probe row", cmd_right);
+        assert_collapses_on("End on probe row", pc_end);
+      },
+    ),
   ],
 );
