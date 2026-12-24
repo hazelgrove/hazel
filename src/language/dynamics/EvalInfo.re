@@ -69,7 +69,8 @@ let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool => {
     | ([_, ..._], []) => false
     };
   switch (map.pinned) {
-  | Some([id, ...callers]) => Id.equal(id, app_id) && is_stack(callers, stack)
+  | Some([id, ...callers]) =>
+    Id.equal(id, app_id) && is_stack(callers, stack)
   | Some([])
   | None => false
   };
