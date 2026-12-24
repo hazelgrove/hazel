@@ -646,7 +646,7 @@ module ResizeCursor = {
       listen(Dom_html.document, "keydown", on_key(true));
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
-         gone (Cmd+E mid-drag) or that the browser cancels */
+         gone (the Probe key mid-drag) or that the browser cancels */
       List.iter(["pointerup", "pointercancel"], ~f=name =>
         listen(
           Dom_html.document,
