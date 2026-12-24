@@ -4226,17 +4226,6 @@ let same_written_claim = (c1: TupleEntry.claim, c2: TupleEntry.claim): bool =>
   | (Open | Closed | Written(_), _) => false
   };
 
-/* Whether a label hole is in [ty], which the program can still fill so that the
-   tuple is no longer of the same type as another with that hole, or as itself. */
-let has_label_hole =
-  somewhere(ty =>
-    switch (term_of(ty)) {
-    | Prod(entries) => List.exists(entries, ~f=TupleEntry.label_unknown)
-    /* Only a tuple's entries line up by their labels. */
-    | _ => false
-    }
-  );
-
 /* Whether [side], one of two types, lists all that their meet [met] does, beside
    the parts that both have: the entries of a sum, and how many types a `poly` or
    an `abs` takes. A hole for them says less than the thing itself, and the meet
@@ -4470,10 +4459,6 @@ and meet_terms =
     };
   };
   let first = Some(is_first(ty1));
-  /* Whether two types that are written as [ty] may not meet, if they have to
-     however their label holes are filled: a hole of the one is not that of the
-     other. */
-  let may_be_filled_apart = ty => known.labels_known && has_label_hole(ty);
   let give_up = () => {
     known.given_up = known.given_up + 1;
     None;
@@ -4945,7 +4930,7 @@ and meet_terms =
      meet, for a `?` in one, so do the types where [by_definitions] says. */
   let of_calls = (call1: recursive_spine, call2: recursive_spine) => {
     let fn =
-      same(call1.head, call2.head) && !may_be_filled_apart(call1.head)
+      same(call1.head, call2.head)
         ? {
           let+ met = first;
           {
@@ -5078,12 +5063,9 @@ and meet_terms =
        `?`, how it came about is looked at one by one. */
     | _
         when
-          !may_be_filled_apart(ty1)
-          && (
-            long
-              ? same(ty1, ty2) && !has_unknown(ty1)
-              : Equality.syntactic.typ(ty1, ty2)
-          ) => first
+          long
+            ? same(ty1, ty2) && !has_unknown(ty1)
+            : Equality.syntactic.typ(ty1, ty2) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
@@ -5189,10 +5171,19 @@ and meet_terms =
       let (entries1, entries2) = (dedup(entries1), dedup(entries2));
       let claims = List.map(~f=label_claim);
       /* Entries meet in place: products are not reordered by label here. A
-         label not known yet meets any, unless `labels_known`. */
+         label not known yet meets any, or with `labels_known` only itself. */
       switch (TupleEntry.line_up_all(claims(entries1), claims(entries2))) {
       | Misfit => None
-      | MayFit(_) when known.labels_known => None
+      | MayFit(_)
+          when
+            known.labels_known
+            && !
+                 List.equal(
+                   same_written_claim,
+                   claims(entries1),
+                   claims(entries2),
+                 ) =>
+        None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =
@@ -5800,11 +5791,9 @@ let rec print_written = (ty: t): string =>
   | TypAbs(tv, t) =>
     "abs " ++ pretty_print_tvar(tv) ++ " -> " ++ print_written(t)
   | TypParamAp(t1, t2) =>
-    /* a single tuple argument keeps its own parens: `T((a, b))` */
-    let arg =
-      Option.is_some(tuple_elements(t2))
-        ? "(" ++ print_written(t2) ++ ")" : print_written(t2);
-    print_head(t1) ++ "(" ++ arg ++ ")";
+    /* A single tuple argument has its own parentheses, `T((a, b))`, and several
+       arguments have none, `T(a, b)`. */
+    print_head(t1) ++ "(" ++ print_written(t2) ++ ")"
   | TypTuple(ts) => String.concat(~sep=", ", List.map(~f=print_written, ts))
   | List(t) => "[" ++ print_written(t) ++ "]"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)

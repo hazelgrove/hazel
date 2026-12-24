@@ -18,6 +18,13 @@ open Util.OptUtil.Syntax;
  either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
  when constructing a new expression structure.
  */
+/* What two types say together, which has to hold however the label holes of the
+   program are filled: a cast that goes through must still go through then. So
+   types that differ in a label hole do not meet yet, and a cast between them
+   waits. The same hole on both sides is no difference. */
+let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(~labels_known=true, Ctx.empty, ty1, ty2);
+
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
@@ -49,13 +56,15 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
 /* What a constructor's own type becomes where it is ascribed another: it is the
    same if it says all that the other does, and what the two say together if
    not. The value then has the type it was ascribed: `None` of type `Option(?)`
-   at `Option(Int -> Int)` holds functions from there on, which `==` looks at. */
+   at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
+   So the two have to meet for good, also in a part that the constructor does not
+   use: `None` has the labels of its type, as `Some` has. */
 type refinement =
   | Same
   | To(Typ.t);
 
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
-   ascribed; None if the two, unrolled, are not consistent: the question the
+   ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
    evaluator ascribes asks it of two copies of the same sum type, a full meet
    each time; the copies are fresh objects, so only their Merkle hashes
@@ -75,7 +84,7 @@ let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
   let compute = () => {
     let* _ = unroll(ty);
     let* _ = unroll(ty_con);
-    let+ met = Typ.meet(Ctx.empty, ty_con, ty);
+    let+ met = meet_for_good(ty_con, ty);
     Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
   };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
@@ -289,7 +298,8 @@ let is_recursive = (ty: Typ.t): bool =>
 let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   switch (DHExp.constructor_type(d)) {
   | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
-    Typ.is_more_precise(Ctx.empty, own, ty)
+    Option.is_some(meet_for_good(own, ty))
+    && Typ.is_more_precise(Ctx.empty, own, ty)
   | Some(_)
   | None => false
   };
@@ -358,11 +368,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       let* _ = unroll(t');
       /* The inner one may be stuck on a label hole, and the outer one must not
          undo that. The types meet as they are written, as two recursive ones
-         meet at a recursive one. Two that are the same are one, also with a
-         label hole. */
-      let* met =
-        Typ.fast_equal(t, t')
-          ? Some(t) : Typ.meet(~labels_known=true, Ctx.empty, t, t');
+         meet at a recursive one. */
+      let* met = meet_for_good(t, t');
       /* Nor may it undo that no value is lifted at a recursive type (below).
          At what the two meet at, one would be, so the inner one goes first:
          the outer one is for the tuple it gives, or waits as long as it is

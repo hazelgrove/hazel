@@ -52,6 +52,11 @@
      `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
      that is known has another order, and says so. Of a value of unknown type
      only the names say where each entry goes.
+   - Filling: `let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y`, with
+     `type O(t) = + N + S(t)`, gives N, and is stuck once the two holes are filled
+     with different labels. A type does not say which hole of the program it has.
+     So two that are written alike are taken to have the same one, as a type has
+     where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value. */
 open Alcotest;
@@ -194,6 +199,20 @@ let rec same_value = (~holes: bool, v: Exp.t, v': Exp.t): option(bool) =>
       |> Option.all
       |> Option.map(~f=_ => false)
     };
+  | Constructor(name, _) when Ascriptions.is_nullary(Exp.strip_wrappers(v)) =>
+    switch (Exp.strip_wrappers(v').term) {
+    | Constructor(name', _) => Some(String.equal(name, name'))
+    /* anything else is no such constructor */
+    | _ => Some(false)
+    }
+  | Ap(_, { term: Constructor(name, _), _ }, arg) =>
+    switch (Exp.strip_wrappers(v').term) {
+    | Ap(_, { term: Constructor(name', _), _ }, arg')
+        when String.equal(name, name') =>
+      same_value(~holes, arg, arg')
+    /* Only whether v is finished is still to be known */
+    | _ => same_value(~holes, arg, arg) |> Option.map(~f=_ => false)
+    }
   /* Any other form has a hole or a failed cast in it, or is a function,
      which the programs below do not give */
   | _ => None
@@ -2118,6 +2137,8 @@ let plain_program: Gen.t(string) = {
   );
 };
 
+let sums = "type O(t) = + N + S(t) in type E(s, t) = + L(s) + R(t) + Z in type M(t) = + Nil + C(hd=t, tl=M(t)) in ";
+
 /* Only a program with a label hole can be filled, and one with many can be
    in many ways. */
 let program_with_hole: Gen.t(string) = {
@@ -2131,6 +2152,74 @@ let program_with_hole: Gen.t(string) = {
       ? Gen.return(src) : go(tries - 1);
   };
   go(20);
+};
+
+/* A value of a sum type, or a constructor that is still a function, cast through
+   `?` to the sum with another label, or compared with a value of that. One of the
+   labels is a hole, or both types have the same hole, by a name for it. Most of
+   the values do not have the label, so that only their types say it. */
+let sums_with_hole: Gen.t(string) = {
+  let* name = pick(["a=", "b="]);
+  let* (hole, from, to_) =
+    pick([
+      ("a=", "(?=Int)", "(" ++ name ++ "Int)"),
+      ("a=", "(" ++ name ++ "Int)", "(?=Int)"),
+      ("?=", "H", "H"),
+    ]);
+  let sum = {
+    let* (type_, values, first) =
+      pick([
+        (ty => "O(" ++ ty ++ ")", ["N", "S(1)"], "N"),
+        (ty => "E(Int, " ++ ty ++ ")", ["L(1)", "R(1)", "Z"], "L(_)"),
+        (ty => "E(" ++ ty ++ ", Int)", ["R(1)", "Z"], "Z"),
+        (ty => "M(" ++ ty ++ ")", ["Nil", "C((1, Nil))"], "Nil"),
+        (ty => "O(M(" ++ ty ++ "))", ["N", "S(Nil)"], "N"),
+        (ty => "(O(" ++ ty ++ "), Int)", ["(N, 1)", "(S(1), 1)"], "(N, _)"),
+        (ty => "[O(" ++ ty ++ ")]", ["[N]", "[]", "[N, S(1)]"], "[N]"),
+      ]);
+    let* v = pick(values);
+    let* v' = pick(values);
+    let through_unknown =
+      Printf.sprintf(
+        "let x : %s = %s in let u : ? = x in let y : %s = u in ",
+        type_(from),
+        v,
+        type_(to_),
+      );
+    pick([
+      through_unknown ++ "y",
+      through_unknown ++ "(y == " ++ v' ++ ")",
+      through_unknown ++ "((x : ?) == (y : ?))",
+      through_unknown ++ "case y | " ++ first ++ " => 1 | _ => 2 end",
+      Printf.sprintf(
+        "let x : %s = %s in let y : %s = %s in ((x : ?) == (y : ?))",
+        type_(from),
+        v,
+        type_(to_),
+        v',
+      ),
+    ]);
+  };
+  let constructor =
+    pick([
+      Printf.sprintf(
+        "let f : %s -> O(%s) = S in let u : ? = f in let g : %s -> O(%s) = u in let w : ? = g in w((a=1))",
+        from,
+        from,
+        to_,
+        to_,
+      ),
+      "let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let w : ? = g in w@<Int>((a=1))",
+    ]);
+  let* use = Gen.oneof_weighted([(5, sum), (1, constructor)]);
+  Gen.return(
+    Printf.sprintf(
+      "%stype H = (%sInt) in type B(t) = + B(a=t) in %s",
+      sums,
+      hole,
+      use,
+    ),
+  );
 };
 
 let arms: Gen.t((list(string), string, string)) = {
@@ -2245,6 +2334,15 @@ let waits = (name, src) =>
       if (Option.is_some(same_value(~holes=false, v, v))) {
         failf("`%s` gives %s", src, show(v));
       }
+    }
+  );
+
+/* A program without marks that has this value, though a label in it is a hole */
+let gives = (value, src) =>
+  test_case(src, `Quick, () =>
+    switch (result(src)) {
+    | None => fail("the program has marks")
+    | Some(v) => check(string, src, value, show(v))
     }
   );
 
@@ -2560,6 +2658,14 @@ let tests = (
       ~enough=8,
       ~print=Fn.id,
       program_with_hole,
+      filling,
+    ),
+    law(
+      "Nor what those in a sum type are filled with, which its values may not show",
+      ~count=400,
+      ~enough=100,
+      ~print=Fn.id,
+      sums_with_hole,
       filling,
     ),
     law(
@@ -3210,6 +3316,64 @@ let tests = (
     waits(
       "Two casts do not give a label that one of them waits for",
       "let f = fun (x : (?=?)) -> (x : (a=?)).a in f((a=1) : ?)",
+    ),
+    /* A constructor says what labels its sum type has, also where it has none of
+       them itself. */
+    waits(
+      "A constructor without an argument waits for the labels of its type",
+      sums ++ "let a : O((a=Int)) = N in let b : O((?=Int)) = (a : ?) in b",
+    ),
+    waits(
+      "And one for a label in another variant",
+      sums
+      ++ "let a : E(Int, (?=Bool)) = L(1) in let b : E(Int, (a=Bool)) = (a : ?) in b",
+    ),
+    waits(
+      "And one of a recursive family",
+      sums ++ "let a : M((a=Int)) = Nil in let b : M((?=Int)) = (a : ?) in b",
+    ),
+    waits(
+      "Two are not equal while a hole could give their types different labels",
+      sums
+      ++ "let a : O((a=Int)) = N in let b : O((?=Int)) = N in (a : ?) == (b : ?)",
+    ),
+    waits(
+      "A constructor function waits for the label it is cast to",
+      sums
+      ++ "let f : (a=Int) -> O((a=Int)) = S in let u : ? = f in let g : (?=Int) -> O((?=Int)) = u in let v : ? = g in v((a=1))",
+    ),
+    waits(
+      "And one that takes a type",
+      "type B(t) = + B(a=t) in let f : poly t -> (a=t) -> B(t) = B in let u : ? = f in let g : poly t -> (?=t) -> B(t) = u in let v : ? = g in v@<Int>((a=1))",
+    ),
+    /* A type compared with itself has the same hole, and nothing waits. */
+    gives("N", sums ++ "let n : O((?=Int)) = N in n"),
+    gives("true", sums ++ "let n : O((?=Int)) = N in n == n"),
+    gives(
+      "1",
+      sums
+      ++ "let f : O((?=Int)) -> Int = fun o -> case o | N => 1 | S(_) => 2 end in f(N)",
+    ),
+    gives(
+      "1",
+      sums
+      ++ "let e : E(Int, (?=Bool)) = L(1) in case e | L(n) => n | _ => 0 end",
+    ),
+    gives("S", sums ++ "let g : (?=Int) -> O((?=Int)) = S in g"),
+    gives(
+      "Z",
+      "type H = (?=Int) in "
+      ++ sums
+      ++ "let x : E(H, ?) = Z in let y : E(H, Int) = (x : ?) in y",
+    ),
+    /* The exception to filling */
+    gives(
+      "N",
+      sums ++ "let x : O((?=Int)) = N in let y : O((?=Int)) = (x : ?) in y",
+    ),
+    waits(
+      "It waits with the two filled apart",
+      sums ++ "let x : O((a=Int)) = N in let y : O((b=Int)) = (x : ?) in y",
     ),
     holds("An arm for one label leaves the values with another", () =>
       coverage(["(a=p)", "(b=q)"], "(b=3)", "?")
