@@ -94,6 +94,15 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
       );
     },
   );
+/* `this.T` from [up] signatures further in. */
+let own_type = (~up=0, ()): Typ.t =>
+  t(
+    TypeMember({
+      up,
+      root: TypeRoot("T"),
+      path: [],
+    }),
+  );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
     t(Arrow(ty, ty))
@@ -456,6 +465,10 @@ let resolved =
   @ [
     at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
       ignore(Naming.called_here(bound, signature_of_type(n, var())))
+    ),
+    /* A type that refers to a member is another one inside each signature. */
+    at_once(~count=looks, ~n=10, "substitution of a reference, signatures", n =>
+      ignore(Typ.subst(own_type(), binder, signature(n, var())))
     ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(

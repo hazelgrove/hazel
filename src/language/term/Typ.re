@@ -793,6 +793,40 @@ let has_member_ref: t => bool =
     }
   );
 
+/* How far out of [ty] the references in it lead: `this.T` that is a member of a
+   signature in [ty] is no such reference (-1 if there is none), one of the
+   signature that [ty] is an item's type of has 0, and one of the signature
+   around that has 1. */
+let furthest_ref: t => int = {
+  /* VALID for good: it depends on the type alone. */
+  let table = ObjectTable.create();
+  let rec go = ty =>
+    switch (term_of(ty)) {
+    | TypeMember({ up, _ }) => furthest(~init=up, in_names(ty))
+    | _ when !has_member_ref(ty) => (-1)
+    | term =>
+      ObjectTable.find_or_add(
+        table,
+        ty,
+        () => {
+          let in_parts = furthest(~init=-1, TypWalk.parts(ty));
+          let in_parts =
+            switch (term) {
+            | Sig(Closed(_)) => max(-1, in_parts - 1)
+            /* No other form has members that are referred to so. */
+            | _ => in_parts
+            };
+          furthest(~init=in_parts, in_names(ty));
+        },
+      )
+    }
+  and furthest = (~init, tys) =>
+    List.fold(tys, ~init, ~f=(n, ty) => max(n, go(ty)))
+  and in_names = ty =>
+    List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
+  go;
+};
+
 /* The visits of a pass over a type for which only the number of signatures
    around a part matters: those of each number. So a signature that is shared is
    gone through once for each, however many hold it. */
@@ -900,22 +934,39 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     /* What becomes of a type depends on nothing but the type, so an object in
        many places becomes one, in as many. */
     let visits = TypWalk.visits();
-    let rec go = (ty: t): t =>
-      TypWalk.visit(visits, ty, () =>
+    /* The items of a signature bind nothing by name, but a member can be
+       referred to in [s], by where it is, which is further out from in there.
+       So [by] signatures further in, [s] is another type, one for all of them,
+       and so is what becomes of a type. */
+    let refers = furthest_ref(s) >= 0;
+    let visits_further_in = lazy(visits_by_depth());
+    let visits_at = by =>
+      by == 0 ? visits : Lazy.force(visits_further_in, by);
+    let further = lazy(Hashtbl.create((module Int)));
+    let s_at = by =>
+      by == 0
+        ? s
+        : Hashtbl.find_or_add(Lazy.force(further), by, ~default=() =>
+            further_in(~by, s)
+          );
+    let rec go = (~by: int, ty: t): t =>
+      TypWalk.visit(visits_at(by), ty, () =>
         switch (IdTagged.called(ty)) {
-        | [] => within(ty)
+        | [] => within(~by, ty)
         | [_, ..._]
             when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
         | [_, ..._] =>
-          let ty = map_names(~f=go, ty);
+          let ty = map_names(~f=go(~by), ty);
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
-            also_called(IdTagged.called(ty), s)
-          | _ => within(ty)
+            also_called(IdTagged.called(ty), s_at(by))
+          | _ => within(~by, ty)
           };
         }
       )
-    and within = (ty: t): t => {
+    and within = (~by: int, ty: t): t => {
+      let inside = go(~by=refers ? by + 1 : by);
+      let go = go(~by);
       let (term, rewrap) = Annotated.unwrap(ty);
       switch (term) {
       | Prod(_)
@@ -955,22 +1006,19 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         let (tp2', ty') = avoid_capture(tp2, ty);
         Rec(tp2', go(ty')) |> rewrap;
       | List(ty) => List(go(ty)) |> rewrap
-      | Var(y) => TyVar.equal(str, y) ? s : Var(y) |> rewrap
+      | Var(y) => TyVar.equal(str, y) ? s_at(by) : Var(y) |> rewrap
       | Parens(ty) => Parens(go(ty)) |> rewrap
       | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
       | ProdProjection(t, l) => ProdProjection(go(t), l) |> rewrap
       | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
       | ProofOf(e) => ProofOf(e) |> rewrap
-      /* The items bind nothing by name, but a member can be referred to in
-         [s], by where it is, which is further out from in here. */
       | Sig(items) =>
-        let go = has_member_ref(s) ? subst(further_in(~by=1, s), x) : go;
-        Sig(Closed(ClosedSig.map(Sig.map_typ(go), Sig.closed(items))))
-        |> rewrap;
+        Sig(Closed(ClosedSig.map(Sig.map_typ(inside), Sig.closed(items))))
+        |> rewrap
       | DrvQuoteTy(_) => ty
       };
     };
-    go(ty);
+    go(~by=0, ty);
   | None => ty
   };
 };
