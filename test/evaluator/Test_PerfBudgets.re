@@ -303,6 +303,105 @@ let fresh_grammar_test = () => {
   );
 };
 
+/* What the editor does for one key, as a cell does it: the action, then what
+   is recalculated. The nodes built by a caret move, or by a key while statics
+   waits (StaticsDebounce), do not grow with the program: comparing the
+   elaborated program with itself built it twice (10 nodes a binding here),
+   which is work at every key for nothing. */
+let key_nodes_test = () => {
+  let base = Web.Settings.Model.init;
+  List.iter(
+    [false, true],
+    ~f=probe_all => {
+      let settings = {
+        ...base,
+        core: {
+          ...base.core,
+          probe_all,
+        },
+      };
+      let calculate = (~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+        Web.CellEditor.Update.calculate(
+          ~settings=settings.core,
+          ~is_edited,
+          ~statics_mode,
+          ~queue_worker=None,
+          ~stitch=Fun.id,
+          cell,
+        );
+      let perform = (a: Haz3lcore.Action.t, cell) =>
+        Web.CellEditor.Update.update(
+          ~settings,
+          MainEditor(Perform(a)),
+          cell,
+        ).
+          model;
+      let move = perform(Move(Local(Left, ByChar)));
+      List.iter(
+        [100, 400],
+        ~f=n => {
+          /* loaded, the caret at its end, and moved once, which dismisses the
+             completion offered there */
+          let cell =
+            EditorWork.zipper_of(EditorWork.let_chain(n))
+            |> Haz3lcore.Editor.Model.mk(~root=Exp)
+            |> Web.CellEditor.Model.mk
+            |> calculate(~is_edited=true)
+            |> move
+            |> calculate(~is_edited=false);
+          let measure = (what, f) => {
+            let before = IdTagged.built^;
+            let after: Web.CellEditor.Model.t = f(cell);
+            let name =
+              Printf.sprintf(
+                "%s, %d bindings%s",
+                what,
+                n,
+                probe_all ? ", probe_all" : "",
+              );
+            within_budget(
+              "nodes: " ++ name,
+              ~what=Nodes,
+              ~budget=0,
+              IdTagged.built^ - before,
+            );
+            /* statics builds its casts uncounted, so ask for this too */
+            check(
+              bool,
+              name ++ ": statics not run again",
+              true,
+              phys_equal(
+                cell.editor.statics.info_map,
+                after.editor.statics.info_map,
+              ),
+            );
+            /* under probe_all, as many as the program has terms */
+            check(
+              bool,
+              name ++ ": probe targets not computed again",
+              true,
+              phys_equal(
+                cell.editor.statics.targets,
+                after.editor.statics.targets,
+              ),
+            );
+          };
+          measure("caret move", cell =>
+            calculate(~is_edited=false, move(cell))
+          );
+          measure("deferred key", cell =>
+            calculate(
+              ~is_edited=true,
+              ~statics_mode=Defer,
+              perform(Insert("1"), cell),
+            )
+          );
+        },
+      );
+    },
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -313,6 +412,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Caret move and deferred key: no nodes, no statics",
+      `Quick,
+      key_nodes_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
