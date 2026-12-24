@@ -86,13 +86,6 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   );
 };
 
-/* The type of the proofs of a proposition, as utyp_to_ty_and_info_map has the
-   one that is written `proof_of e end`. */
-let type_of_prop = (ctx: Ctx.t, e: Exp.t): Typ.t =>
-  Typ.temp(ProofOf(e))
-  |> Typ.resolve_vars(ctx)
-  |> Typ.unbound_to_unknown(ctx);
-
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
    of any sort but expressions, has no part in that type, so the functions below
@@ -2780,7 +2773,8 @@ and uexp_to_info_map =
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=type_of_prop(ctx, e1), p);
+      let p' =
+        binder_info(~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))), p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -2847,7 +2841,7 @@ and uexp_to_info_map =
       let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=type_of_prop(ctx, e),
+        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         ~co_ctx=CoCtx.empty,
         m,
