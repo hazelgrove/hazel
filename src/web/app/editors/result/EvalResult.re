@@ -283,10 +283,12 @@ module Update = {
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. */
     let eval_info_map =
-      EvalInfo.of_info_map(
-        ~probe_all=CoreSettings.probing_all(Calc.get_value(settings)),
-        ~targets=Calc.get_value(targets),
-        statics.info_map,
+      lazy(
+        EvalInfo.of_info_map(
+          ~probe_all=CoreSettings.probing_all(Calc.get_value(settings)),
+          ~targets=Calc.get_value(targets),
+          statics.info_map,
+        )
       );
     let result =
       result
@@ -303,7 +305,7 @@ module Update = {
         | Some(queue_worker) =>
           queue_worker({
             expr: elab,
-            eval_info_map,
+            eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
           });
           ProgramResult.awaiting_worker_ack;
@@ -312,7 +314,7 @@ module Update = {
           switch (
             WorkerServer.evaluate_sync({
               expr: elab,
-              eval_info_map,
+              eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
             })
           ) {
@@ -369,7 +371,7 @@ module Update = {
       | (NewValue(ProgramResult.ResultOk(_)), None) =>
         ReusePass.reuse_pass(
           ~prev=prev_incr,
-          ~eval_info=eval_info_map,
+          ~eval_info=Lazy.force(eval_info_map),
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
@@ -571,21 +573,55 @@ module View = {
     switch (err) {
     | EvaulatorError(err) => EvaluatorError.show(err)
     | UnknownException(str) => str
-    | Timeout => "Evaluation timed out"
+    | Timeout =>
+      Printf.sprintf(
+        "Evaluation timed out after %d s",
+        WorkerClient.eval_timeout_ms / 1000,
+      )
     };
 
-  let result_status_of: ProgramResult.t('a) => string =
-    fun
-    | ResultPending(_) => "pending"
-    | ResultOk(_) => "ok"
-    | ResultFail(_) => "fail";
-
-  let status_classes_of: ProgramResult.t('a) => list(string) =
-    fun
-    | ResultPending(AwaitingWorkerAck) => ["pending", "pending-ack"]
-    | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
-    | ResultOk(_) => ["ok"]
-    | ResultFail(_) => ["fail"];
+  /* A failed evaluation has no result to show: just its message, with
+     neither the status block (spinner and ≡) nor the result editor. The
+     result editor is only built (via [code_view]) when there is a result. */
+  let result_bar =
+      (
+        ~code_view: unit => option(Node.t),
+        result: ProgramResult.t(ProgramResult.inner),
+      )
+      : list(Node.t) => {
+    let status_and_result = (~status, ~status_classes) => [
+      div(
+        ~attrs=[Attr.classes(["status", ...status_classes])],
+        [
+          div(~attrs=[Attr.classes(["spinner"])], []),
+          div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
+        ],
+      ),
+      div(
+        ~attrs=[Attr.classes(["result", status])],
+        Option.to_list(code_view()),
+      ),
+    ];
+    switch (result) {
+    | ResultFail(err) => [
+        div(
+          ~attrs=[Attr.classes(["error-msg"])],
+          [text(error_msg(err))],
+        ),
+      ]
+    | ResultPending(AwaitingWorkerAck) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-ack"],
+      )
+    | ResultPending(Evaluating) =>
+      status_and_result(
+        ~status="pending",
+        ~status_classes=["pending", "pending-evaluating"],
+      )
+    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    };
+  };
 
   let live_eval =
       (
@@ -598,7 +634,7 @@ module View = {
         editor: option(('a, CodeSelectable.Model.t)),
       ) => {
     let editor = Option.map(~f=snd, editor);
-    let code_view =
+    let code_view = () =>
       Option.map(
         ~f=
           (editor: CodeSelectable.Model.t) =>
@@ -619,33 +655,10 @@ module View = {
             ),
         editor,
       );
-    let exn_view =
-      switch (result) {
-      | ResultFail(err) => [
-          div(
-            ~attrs=[Attr.classes(["error-msg"])],
-            [text(error_msg(err))],
-          ),
-        ]
-      | _ => []
-      };
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        exn_view
-        @ [
-          div(
-            ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
-            [
-              div(~attrs=[Attr.classes(["spinner"])], []),
-              div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
-            ],
-          ),
-          div(
-            ~attrs=[Attr.classes(["result", result_status_of(result)])],
-            Option.to_list(code_view),
-          ),
-        ]
+        result_bar(~code_view, result)
         @ (
           locked
             ? []

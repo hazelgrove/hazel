@@ -437,11 +437,6 @@ let exp_view = (~globals, ~raw, info: Info.exp): list(Node.t) =>
         "inferred_label",
         Option.value(info.inferred_label, ~default="None"),
       ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
-      field_str(
-        "dot_labels",
-        "[" ++ String.concat(~sep=", ", info.dot_labels) ++ "]",
-      ),
     ]
   );
 
@@ -455,8 +450,7 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
       field_any(~globals, ~raw, "elab_term", Pat(info.elab_term)),
       field_typ(~globals, ~raw, "ana", info.ana),
       field_typ(~globals, ~raw, "syn_ty", info.syn_ty),
-      field_typ(~globals, ~raw, "elab_syn_ty", info.elab_syn_ty),
-      field_typ(~globals, ~raw, "ty (post-fix)", info.ty),
+      field_typ(~globals, ~raw, "ty", info.ty),
       field_str("marks", marks_str(info.marks)),
       field_str("warnings", warnings_str(info.warnings)),
       field_ctx(~globals, ~raw, "ctx", info.ctx),
@@ -470,7 +464,6 @@ let pat_view = (~globals, ~raw, info: Info.pat): list(Node.t) =>
         "inferred_label",
         Option.value(info.inferred_label, ~default="None"),
       ),
-      field_str("label_sort", string_of_bool(info.label_sort)),
     ]
   );
 
@@ -543,6 +536,21 @@ let mpat_view = (~globals, ~raw, m: Info.mpat): list(Node.t) =>
     ]
   );
 
+let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
+  section(~globals, "InfoLabel", () =>
+    [
+      field_str("id", id_str(Label.rep_id(l.user_term))),
+      field_str("cls", Cls.show(l.cls)),
+      field_str("marks", marks_str(l.marks)),
+      field_str(
+        "dot_labels",
+        "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
+      ),
+      field_str("ancestors", ancestors_str(l.ancestors)),
+      field_ctx(~globals, ~raw, "ctx", l.ctx),
+    ]
+  );
+
 let drv_view = (~globals, _: DrvInfo.t): list(Node.t) =>
   section(~globals, "InfoDrv", () => [field_str("(see DrvInfo)", "—")]);
 
@@ -555,6 +563,7 @@ let info_view = (~globals, ~raw, ci: Info.t): list(Node.t) =>
   | InfoMod(m) => mod_view(~globals, ~raw, m)
   | InfoSig(s) => sig_view(~globals, ~raw, s)
   | InfoMPat(m) => mpat_view(~globals, ~raw, m)
+  | InfoLabel(l) => label_view(~globals, ~raw, l)
   | Secondary(s) => secondary_view(~globals, s)
   | InfoDrv(d) => drv_view(~globals, d)
   };
