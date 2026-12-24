@@ -1999,6 +1999,15 @@ let pending_delimiter_tests = [
       );
     },
   ),
+  test_case(
+    "F18: Cut of a closing paren restores continuation indentation",
+    `Quick,
+    () => {
+      let z = perform(Zipper.init(), string_to_ltr_actions("(\n1\n)"));
+      let z = perform(z, [Select(Resize(Local(Left, ByChar))), Cut]);
+      check(string, "reopened after Cut", "(\n  1\n  ¦", printer(z));
+    },
+  ),
 ];
 
 /* Issue 1783: a leftover closing delimiter or middle shard (its opener
