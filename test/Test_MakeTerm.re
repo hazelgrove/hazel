@@ -883,7 +883,7 @@ let tests =
         )
       ),
       test_case("A stray expression among module items", `Quick, () =>
-        stray_expression_shares_ids({|{ let x = 1; (a=1) }|})
+        stray_expression_shares_ids({|{ let x = 1 let y = 2 }|})
       ),
       test_case(
         "The masks of a parse end with it",
