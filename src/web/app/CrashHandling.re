@@ -82,7 +82,27 @@ module Update = {
       | Some(good_model) =>
         clear_last_exception();
         clear_current_exception();
-        Model.{ model: keep_environment(~from=model.model, good_model) }
+        /* Not the live culling range: scrolling to a probe whose view
+           crashes would bring it straight back. The snapshot's range is the
+           one that drew. */
+        let kept = keep_environment(~from=model.model, good_model);
+        let page = kept.current.current;
+        let page = {
+          ...page,
+          globals: {
+            ...page.globals,
+            visible_rows: good_model.current.current.globals.visible_rows,
+          },
+        };
+        Model.{
+          model: {
+            ...kept,
+            current: {
+              ...kept.current,
+              current: page,
+            },
+          },
+        }
         |> Updated.return_quiet;
       | None =>
         /* No known-good state (e.g. first render crashed).
