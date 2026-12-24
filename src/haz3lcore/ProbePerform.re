@@ -398,14 +398,62 @@ let toggle_multi =
 /* Definition forms (Let/Module/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
 let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
   switch (Statics.Map.lookup(id, info_map)) {
-  | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
-  | Some(InfoExp({ user_term: { term: ModuleExp(_, _, _), _ }, _ })) =>
-    true
+  | Some(InfoExp({ user_term: { term, _ }, _ })) =>
+    switch (term) {
+    | Let(_, _, _)
+    | ModuleExp(_, _, _)
+    | Test(_)
+    | HintedTest(_, _) => true
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_, _)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_, _)
+    | ListLit(_)
+    | Constructor(_, _)
+    | Fun(_, _, _, _)
+    | TypFun(_, _, _)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_, _)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_, _, _)
+    | ProofObject(_)
+    | Forall(_, _)
+    | FixF(_, _, _)
+    | TyAlias(_, _, _)
+    | Use(_, _)
+    | Ap(_, _, _)
+    | TypAp(_, _)
+    | DeferredAp(_, _)
+    | If(_, _, _)
+    | Seq(_, _)
+    | Filter(_, _)
+    | Closure(_, _)
+    | Parens(_)
+    | Projector(_, _)
+    | Cons(_, _)
+    | ListConcat(_, _)
+    | UnOp(_, _)
+    | BinOp(_, _, _)
+    | BuiltinFun(_)
+    | Match(_, _)
+    | TupleExtension(_, _)
+    | Asc(_, _)
+    | Module(_) => false
+    }
   | Some(
-      InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
-    ) =>
-    true
-  | _ => false
+      InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => false
   };
 
 /* Unified probe toggle: on definition forms (Let, Module, Test), adds/removes

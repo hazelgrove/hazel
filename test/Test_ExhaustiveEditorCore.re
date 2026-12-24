@@ -127,6 +127,216 @@ let clear_unparsed_buffer = () => {
   );
 };
 
+let probe_is_definition_form = () => {
+  open Language;
+  module F = IdTagged.FreshGrammar;
+  let e = F.Exp.empty_hole();
+  let p = F.Pat.var("x");
+  let t = F.Typ.int();
+  let tp = F.TPat.var("T");
+  let mp = F.MPat.var("M");
+  let lbl = F.Label.label("a");
+  let (base_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, e);
+  let base_exp_info =
+    Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(e), base_map));
+  let check_exp_term = (expected: bool, term: Exp.term) => {
+    let id = Id.mk();
+    let user_term: Exp.t = {
+      term,
+      annotation: IdTagged.IdTag.mk_internal([id]),
+    };
+    let info_map =
+      Statics.Map.add_info(
+        [id],
+        InfoExp({
+          ...base_exp_info,
+          user_term,
+        }),
+        Statics.Map.empty,
+      );
+    check(
+      bool,
+      Exp.show_cls(Exp.cls_of_term(term)),
+      expected,
+      ProbePerform.is_definition_form(id, info_map),
+    );
+  };
+  let def_terms: list(Exp.term) = [
+    Let(p, e, e),
+    ModuleExp(mp, e, e),
+    Test(e),
+    HintedTest(e, e),
+  ];
+  List.iter(def_terms, ~f=check_exp_term(true));
+  let non_def_terms: list(Exp.term) = [
+    Invalid("?"),
+    EmptyHole,
+    MultiHole([]),
+    DynamicErrorHole(e, DivideByZero),
+    Deferral(OutsideAp),
+    Undefined,
+    Atom(Int(Bigint.zero)),
+    DrvQuote(Exp(Drv.Exp.fresh(ExpHole)), Exp),
+    ListLit([]),
+    Constructor("A", None),
+    Fun(p, e, None, None),
+    TypFun(tp, e, None),
+    Tuple([]),
+    LabelLit("a"),
+    Dot(e, lbl),
+    LivelitName("l"),
+    Var("x"),
+    Theorem(p, e, e),
+    ProofObject(e),
+    Forall(p, e),
+    FixF(p, e, None),
+    TyAlias(tp, t, e),
+    Use(t, e),
+    Ap(Forward, e, e),
+    TypAp(e, t),
+    DeferredAp(e, []),
+    If(e, e, e),
+    Seq(e, e),
+    Filter(Residue(0, (Step, One)), e),
+    Closure(Environment.empty, e),
+    Parens(e),
+    Projector(
+      {
+        kind: Fold,
+        model: "",
+      },
+      e,
+    ),
+    Cons(e, e),
+    ListConcat(e, e),
+    UnOp(Int(Minus), e),
+    BinOp(Int(Plus), e, e),
+    BuiltinFun("f"),
+    Match(e, []),
+    TupleExtension(e, e),
+    Asc(e, t),
+    Module([]),
+  ];
+  List.iter(non_def_terms, ~f=check_exp_term(false));
+  /* Non-InfoExp entries and missing ids are never definition forms. */
+  let non_exp_root =
+    F.Exp.multi_hole([
+      Exp(Exp.fresh(Dot(F.Exp.empty_hole(), F.Label.label("a")))),
+      Exp(Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(ExpHole)), Exp))),
+      Mod(F.Mod.empty_hole()),
+      Sig(F.Sig.empty_hole()),
+      MPat(F.MPat.empty_hole()),
+      Pat(F.Pat.var("x")),
+      Typ(F.Typ.int()),
+      TPat(F.TPat.var("T")),
+    ]);
+  let (non_exp_map, _) =
+    Statics.mk(CoreSettings.on, Ctx.empty, non_exp_root);
+  let sec_id = Id.mk();
+  let non_exp_map =
+    Statics.Map.add_info(
+      [sec_id],
+      Secondary({
+        id: sec_id,
+        cls: Secondary(Comment),
+        sort: Exp,
+        ctx: Ctx.empty,
+      }),
+      non_exp_map,
+    );
+  let seen_non_exp_kinds =
+    Id.Map.fold(non_exp_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+      switch (info) {
+      | InfoExp(_) => acc
+      | InfoDrv(_) =>
+        check(
+          bool,
+          "InfoDrv",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["drv", ...acc];
+      | InfoPat(_) =>
+        check(
+          bool,
+          "InfoPat",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["pat", ...acc];
+      | InfoTyp(_) =>
+        check(
+          bool,
+          "InfoTyp",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["typ", ...acc];
+      | InfoTPat(_) =>
+        check(
+          bool,
+          "InfoTPat",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["tpat", ...acc];
+      | InfoMod(_) =>
+        check(
+          bool,
+          "InfoMod",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["mod", ...acc];
+      | InfoSig(_) =>
+        check(
+          bool,
+          "InfoSig",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["sig", ...acc];
+      | InfoMPat(_) =>
+        check(
+          bool,
+          "InfoMPat",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["mpat", ...acc];
+      | InfoLabel(_) =>
+        check(
+          bool,
+          "InfoLabel",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["label", ...acc];
+      | Secondary(_) =>
+        check(
+          bool,
+          "Secondary",
+          false,
+          ProbePerform.is_definition_form(id, non_exp_map),
+        );
+        ["secondary", ...acc];
+      }
+    )
+    |> List.dedup_and_sort(~compare=String.compare);
+  check(
+    list(string),
+    "all non-InfoExp kinds covered",
+    ["drv", "label", "mod", "mpat", "pat", "secondary", "sig", "tpat", "typ"],
+    seen_non_exp_kinds,
+  );
+  check(
+    bool,
+    "missing id",
+    false,
+    ProbePerform.is_definition_form(Id.mk(), non_exp_map),
+  );
+};
+
 let tests = (
   "ExhaustiveEditorCore",
   [
@@ -134,5 +344,10 @@ let tests = (
     test_case("text invoke wraps only probes specially", `Quick, invoke_text),
     test_case("Selection buffer modes", `Quick, selection_modes),
     test_case("clear_unparsed_buffer by mode", `Quick, clear_unparsed_buffer),
+    test_case(
+      "ProbePerform.is_definition_form",
+      `Quick,
+      probe_is_definition_form,
+    ),
   ],
 );
