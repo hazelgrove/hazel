@@ -520,12 +520,13 @@ let value_at_eq = (id: Id.t, entries: list(t('e))): option('e) =>
     entries,
   );
 
+/* The value of the entry whose label has the id */
 let value_at_label = (id: Id.t, entries: list(t('e))): option('e) =>
   List.find_map(
     ~f=
       fun
-      | Grammar.Labeled(_, label: Label.t, v) =>
-        List.mem(IdTagged.ids(label), id, ~equal=Id.equal) ? Some(v) : None
+      | Grammar.Labeled(_, l, v) =>
+        List.mem(IdTagged.ids(l), id, ~equal=Id.equal) ? Some(v) : None
       | Unlabeled(_) => None,
     entries,
   );

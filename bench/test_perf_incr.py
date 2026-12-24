@@ -8,8 +8,8 @@ there is none, as in the workflow's first test step, which runs before any
 bundle is built.
 
 With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
-warning and a skip rather than a failure: the report has already run, and a
-failing job would keep its alert from being commented.
+warning and a skip rather than a failure: the report has already run, and says
+what it did not compare.
 """
 
 import json
@@ -136,7 +136,7 @@ class PerfIncr(unittest.TestCase):
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 
 
-@unittest.skipUnless(WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
+@unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
 class PerfWorkEditor(unittest.TestCase):
     def calls(self):
         with tempfile.TemporaryDirectory() as tmp:

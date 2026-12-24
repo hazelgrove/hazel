@@ -124,6 +124,21 @@ let rep_id =
   | Label(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
+let value_at_label = (id: Id.t, any: t): option(t) =>
+  switch (any) {
+  | Exp({ term: Tuple(entries) | DeferredAp(_, entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Exp(v))
+  | Pat({ term: Tuple(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Pat(v))
+  | Typ({ term: Prod(entries), _ }) =>
+    TupleEntry.value_at_label(id, entries)
+    |> Option.map(~f=(v): t => Typ(v))
+  /* No other term has entries */
+  | _ => None
+  };
+
 let value_at_eq = (id: Id.t, any: t): option(t) =>
   switch (any) {
   | Exp({ term: Tuple(entries) | DeferredAp(_, entries), _ }) =>
