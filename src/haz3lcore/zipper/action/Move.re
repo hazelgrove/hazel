@@ -320,9 +320,8 @@ let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
 
 /* Moves to the tile with the given id: where it is indicated, which may be
  * inside its token. If it is a token of one character with a term right beside
- * it on both sides, like `+` in n+m, no position indicates it. Then to its
- * right side: after the `.` of p.a, that is at the label, which shows the
- * projection's error. */
+ * it on both sides, like `+` in n+m, no position indicates it; then to its
+ * right side. */
 let jump_to_tile = (z: t, id: Id.t): option(t) =>
   switch (jump_to_id_indicated(z, id)) {
   | Some(z) => Some(z)
@@ -442,25 +441,58 @@ let to_next_problem =
     )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
-  /* Where the caret goes for a problem may be anywhere on its tile. The
-     problems are visited in the order of these places, so that each is
-     visited from either direction. */
-  let places =
+  /* Orders points by how soon they come when going in direction d */
+  let compare = (p1: Point.t, p2: Point.t): int =>
+    switch (d) {
+    | Right => Point.compare(p1, p2)
+    | Left => Point.compare(p2, p1)
+    };
+  /* Each problem's tile, from where it is met to where it is left */
+  let tiles =
     problem_ids
     |> Sequence.filter_map(~f=id => {
-         let+ z = jump_to_tile(z, id);
-         (Zipper.Caret.point(measured, z), z);
+         let+ { origin, last } = Measured.find_by_id(id, measured);
+         switch (d) {
+         | Right => (id, origin, last)
+         | Left => (id, last, origin)
+         };
        })
     |> Sequence.to_list
-    |> List.sort(~compare=((p1, _), (p2, _)) => Point.compare(p1, p2));
-  let (places, is_beyond) =
-    switch (d) {
-    | Right => (places, (p => Point.compare(p, cursor_pos) > 0))
-    | Left => (List.rev(places), (p => Point.compare(p, cursor_pos) < 0))
-    };
-  let next = List.find(places, ~f=((p, _)) => is_beyond(p));
-  /* wrap around */
-  Option.first_some(next, List.hd(places)) |> Option.map(~f=snd);
+    |> List.sort(~compare=((_, p1, _), (_, p2, _)) => compare(p1, p2));
+  /* The caret may land anywhere on a tile, so the next problem is the one with
+     the next landing, which is not always the next tile. Only the tiles met
+     before the landing found so far are tried. */
+  let next_after = (start: option(Point.t)): option(t) => {
+    let is_after = p => Option.for_all(start, ~f=s => compare(p, s) > 0);
+    List.fold_until(
+      tiles,
+      ~init=None,
+      ~f=
+        (best, (id, met, left)) =>
+          switch (best) {
+          | Some((p, _)) when compare(met, p) > 0 => Stop(best)
+          | _ when !is_after(left) => Continue(best)
+          | _ =>
+            let landing = {
+              let+ z = jump_to_tile(z, id);
+              (Zipper.Caret.point(measured, z), z);
+            };
+            switch (landing, best) {
+            | (Some((p, _)), None) when is_after(p) => Continue(landing)
+            | (Some((p, _)), Some((p_best, _)))
+                when is_after(p) && compare(p, p_best) < 0 =>
+              Continue(landing)
+            | (Some(_) | None, _) => Continue(best)
+            };
+          },
+      ~finish=Fun.id,
+    )
+    |> Option.map(~f=snd);
+  };
+  switch (next_after(Some(cursor_pos))) {
+  | Some(z) => Some(z)
+  | None => next_after(None) /* wrap around */
+  };
 };
 
 let move_dispatch =

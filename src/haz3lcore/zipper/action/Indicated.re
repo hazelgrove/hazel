@@ -22,8 +22,8 @@ let inner = (l: Piece.t, r: Piece.t): Direction.t =>
   | (Some(_) | None, Some((Concave(_), _)) | None) => Left
   };
 
-/* A projection's form is its dot together with the label, so at the label the
-   dot's tile is indicated: that of p.a in p.a, and in M.x and M.T alike. */
+/* A projection's form is its dot together with its label, so at the label of
+   p.a, M.x or M.T the dot is indicated, and with it the projection. */
 let label_to_dot = (z: ZipperBase.t, indicated: piece): piece =>
   switch (indicated.piece) {
   | Tile(_)
