@@ -69,6 +69,7 @@ let same_names = (~what: string, exp: Exp.t, edited: Exp.t) => {
     | InfoMod(_)
     | InfoSig(_)
     | InfoMPat(_)
+    | InfoLabel(_)
     | InfoDrv(_)
     | Secondary(_) => []
     };

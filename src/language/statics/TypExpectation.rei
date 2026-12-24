@@ -14,8 +14,6 @@ type t =
      piling spurious kind-Type marks on every `TypAbs` node of a
      curried alias body or every partial `TypParamAp`. */
   | AnyKindExpected
-  | LabelExpected(status_variant, list(LabeledTuple.label))
-  | LabelProjectionExpected(option(list(LabeledTuple.label)))
   | ProductExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);

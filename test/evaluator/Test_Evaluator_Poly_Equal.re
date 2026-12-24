@@ -6,6 +6,50 @@ open Exp;
 let tests = (
   "Evaluator.Poly_Equal",
   [
+    test_case("Unknown tuple labels keep equality indeterminate", `Quick, () =>
+      parse_and_evaluate_test("(?=1) == (?=1)", "(?=1) == (?=1)")
+    ),
+    /* filling the ? labels apart would make the tuples incomparable */
+    test_case(
+      "An unknown label keeps equality indeterminate wherever it is",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          "(a=1, ?=2) == (a=3, ?=2)",
+          "(a=1, ?=2) == (a=3, ?=2)",
+        );
+        parse_and_evaluate_test(
+          "(?=2, a=1) == (?=2, a=3)",
+          "(?=2, a=1) == (?=2, a=3)",
+        );
+      },
+    ),
+    test_case(
+      "An unknown label inside a constructor keeps equality indeterminate",
+      `Quick,
+      () => {
+        parse_and_evaluate_test(
+          ~ignore_constructor_types=true,
+          "Some((a=1, ?=2) : (a=Int, b=Int)) == Some((a=3, ?=2) : (a=Int, b=Int))",
+          "type T = + Some((a=Int, b=Int)) in Some((a=1, ?=2)) == Some((a=3, ?=2))",
+        );
+        parse_and_evaluate_test(
+          ~ignore_constructor_types=true,
+          "Some((?=2, a=1) : (b=Int, a=Int)) == Some((?=2, a=3) : (b=Int, a=Int))",
+          "type T = + Some((b=Int, a=Int)) in Some((?=2, a=1)) == Some((?=2, a=3))",
+        );
+      },
+    ),
+    test_case(
+      "Labels that differ inside a constructor keep equality indeterminate",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        "Some(a=1, b=2) == Some(a=3, c=2)",
+        "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",
+      )
+    ),
     test_case(
       "Basic Polymorphic",
       `Quick,

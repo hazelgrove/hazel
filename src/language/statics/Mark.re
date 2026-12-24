@@ -80,7 +80,6 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
   /* The `T(a, b)` parameter-list form (a `TPat.Param`) is only valid
@@ -117,19 +116,11 @@ type t =
       actual: int,
     })
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
@@ -138,6 +129,7 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -189,7 +181,6 @@ let syntax_mark: t => option(syntax_mark) =
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
-  | ExplicitNonlabel
   | TPatShadowsType(_)
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
@@ -199,13 +190,10 @@ let syntax_mark: t => option(syntax_mark) =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
-  | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -213,6 +201,7 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 
@@ -223,7 +212,8 @@ let syntax_mark: t => option(syntax_mark) =
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
+  | Pat
+  | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)

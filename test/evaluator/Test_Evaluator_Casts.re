@@ -19,7 +19,8 @@ type value =
   | Int(int)
   | Bool(bool)
   | List(list(value))
-  | Tuple(list(value))
+  /* Each with its label, if it has one. */
+  | Tuple(list((option(string), value)))
   | Constructor(string, option(value))
   /* A function from a type to a value. */
   | Fun(typ, value);
@@ -30,7 +31,16 @@ let rec print_value = (v: value): string => {
   | Int(n) => Int.to_string(n)
   | Bool(b) => Bool.to_string(b)
   | List(vs) => "[" ++ commas(vs) ++ "]"
-  | Tuple(vs) => "(" ++ commas(vs) ++ ")"
+  | Tuple(entries) =>
+    "("
+    ++ (
+      List.map(entries, ~f=((label, v)) =>
+        Option.value_map(label, ~default="", ~f=l => l ++ "=")
+        ++ print_value(v)
+      )
+      |> String.concat(~sep=", ")
+    )
+    ++ ")"
   | Constructor(c, None) => c
   | Constructor(c, Some(Tuple(_) as v)) => c ++ "(" ++ print_value(v) ++ ")"
   | Constructor(c, Some(v)) => c ++ "(" ++ print_value(v) ++ ")"
@@ -49,15 +59,28 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     switch (unroll(defs, ty)) {
     | Int => Some(Int(below(10, rs)))
     | Bool => Some(Bool(below(2, rs) == 0))
-    | Hole => sub(pick([Int, Bool, List(Int)]: list(typ), rs))
+    | Hole
+    | Held => sub(pick([Int, Bool, List(Int)]: list(typ), rs))
     | List(ty) =>
       switch (sub(ty)) {
       | Some(v) when below(3, rs) > 0 => Some(List([v]))
       | Some(_)
       | None => Some(List([]))
       }
-    | Tuple(tys) =>
-      let+ vs = Option.all(List.map(tys, ~f=sub));
+    /* One without a label by itself is `(_=…)`, which is not written here, and
+       no value has a label that is not known. */
+    | Tuple([(Explicit_none | Label_hole | Unwritten, _)]) => None
+    | Tuple(entries) =>
+      let+ vs =
+        List.map(entries, ~f=((label, ty)) =>
+          switch (label) {
+          | Label_hole => None
+          | Name(name) => Option.map(sub(ty), ~f=v => (Some(name), v))
+          | Unwritten
+          | Explicit_none => Option.map(sub(ty), ~f=v => (None, v))
+          }
+        )
+        |> Option.all;
       Tuple(vs);
     | Arrow(t1, t2) =>
       let+ v = sub(t2);
@@ -81,7 +104,6 @@ let rec value_of = (~defs, ~fuel=6, ty: typ, rs): option(value) => {
     | Param(_)
     | Use(_)
     | Written(_)
-    | Record(_)
     | Get(_)
     | Poly(_)
     | Bound(_)
@@ -101,7 +123,20 @@ let rec fits = (~defs, v: value, ty: typ): bool =>
   | (List(vs), List(ty)) => List.for_all(vs, ~f=fits(~defs, _, ty))
   | (Tuple(vs), Tuple(tys)) =>
     List.length(vs) == List.length(tys)
-    && List.for_all2_exn(vs, tys, ~f=fits(~defs))
+    && List.for_all2_exn(vs, tys, ~f=((name, v), (label, ty)) =>
+         fits(~defs, v, ty)
+         && (
+           switch (label, name) {
+           | (Name(l), Some(name)) => String.equal(l, name)
+           | (Unwritten, Some(_)) => Poly.equal(ty, Hole)
+           | (Unwritten | Explicit_none, None)
+           /* It may: see [has_label_hole]. */
+           | (Label_hole, _) => true
+           | (Name(_), None)
+           | (Explicit_none, Some(_)) => false
+           }
+         )
+       )
   | (Constructor(c, payload), Sum(entries)) =>
     switch (List.Assoc.find(entries, c, ~equal=String.equal), payload) {
     | (Some(None), None) => true
@@ -154,20 +189,58 @@ type step =
      a definition with parameters, `poly a, b -> ? -> T(a, b)`. */
   | Rebuilt_from_unknown(typ);
 
+/* Whether a label in the type is not known: a cast to it waits for what the hole
+   is filled with. */
+let rec has_label_hole = (ty: typ): bool =>
+  switch (ty) {
+  | Tuple(entries)
+      when
+        List.exists(entries, ~f=((label, _)) =>
+          Poly.equal(label, Label_hole)
+        ) =>
+    true
+  /* Any other has one, if a part of it has. */
+  | _ => List.exists(parts(ty), ~f=has_label_hole)
+  };
+
 let rec has_constructor = (v: value): bool =>
   switch (v) {
   | Constructor(_) => true
-  | List(vs)
-  | Tuple(vs) => List.exists(vs, ~f=has_constructor)
+  | List(vs) => List.exists(vs, ~f=has_constructor)
+  | Tuple(vs) => List.exists(vs, ~f=((_, v)) => has_constructor(v))
   | Fun(_, v) => has_constructor(v)
   | Int(_)
   | Bool(_) => false
   };
-/* Whether a value can be written where nothing says its type. A constructor in
-   another would there be of the type declared last. */
-let stands_alone = (v: value): bool =>
+let rec has_tuple = (v: value): bool =>
   switch (v) {
-  | Constructor(_, Some(v)) => !has_constructor(v)
+  | Tuple(_) => true
+  | List(vs) => List.exists(vs, ~f=has_tuple)
+  | Constructor(_, Some(v))
+  | Fun(_, v) => has_tuple(v)
+  | Constructor(_, None)
+  | Int(_)
+  | Bool(_) => false
+  };
+let rec has_label = (ty: typ): bool =>
+  switch (ty) {
+  | Tuple(entries)
+      when
+        List.exists(entries, ~f=((label, _)) =>
+          !Poly.equal(label, Unwritten)
+        ) =>
+    true
+  /* Any other has one, if a part of it has. */
+  | _ => List.exists(parts(ty), ~f=has_label)
+  };
+/* Whether a value can be written where nothing says its type. A constructor
+   would there be of the type declared last: one in another, or a tuple in it
+   that takes that type's labels, would not be the same value. */
+let stands_alone = (defs: list(def), v: value): bool =>
+  switch (v) {
+  | Constructor(_, Some(v)) =>
+    !has_constructor(v)
+    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -224,7 +297,7 @@ let last_type = p =>
 
 let print_program = ({ defs, start, value, steps }) => {
   let v = print_value(value);
-  let again = stands_alone(value) ? v : "m";
+  let again = stands_alone(defs, value) ? v : "m";
   let beside = (x, ty) =>
     Printf.sprintf(
       "let z : %s = %s in let m = if true then %s else z in ",
@@ -405,7 +478,12 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
   | ListLit(es) => all(es, vs => List(vs))
-  | Tuple(es) => all(es, vs => Tuple(vs))
+  | Tuple(entries) =>
+    all(List.map(entries, ~f=TupleEntry.value), vs =>
+      Tuple(
+        List.zip_exn(List.map(entries, ~f=TupleEntry.known_label_name), vs),
+      )
+    )
   | Constructor(c, _) => Some(Value(Constructor(c, None)))
   | Ap(_, { term: Constructor(c, _), _ }, e) =>
     all([e], vs => Constructor(c, List.hd(vs)))
@@ -419,10 +497,14 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
 let rec same_value = (v1: value, v2: value): bool =>
   switch (v1, v2) {
   | (Fun(_), Fun(_)) => true
-  | (List(vs1), List(vs2))
+  | (List(vs1), List(vs2)) => List.equal(same_value, vs1, vs2)
   | (Tuple(vs1), Tuple(vs2)) =>
-    List.length(vs1) == List.length(vs2)
-    && List.for_all2_exn(vs1, vs2, ~f=same_value)
+    List.equal(
+      ((l1, v1), (l2, v2)) =>
+        Option.equal(String.equal, l1, l2) && same_value(v1, v2),
+      vs1,
+      vs2,
+    )
   | (Constructor(c1, v1), Constructor(c2, v2)) =>
     String.equal(c1, c2) && Option.equal(same_value, v1, v2)
   /* Numbers and booleans, or two values of different forms. */
@@ -461,7 +543,9 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Some(Prod(tys))) =>
     List.length(es) == List.length(tys)
-    && List.for_all2_exn(es, tys, ~f=keeps_type)
+    && List.for_all2_exn(es, tys, ~f=(e, ty) =>
+         keeps_type(TupleEntry.value(e), TupleEntry.value(ty))
+       )
   /* Nothing in it keeps a type, or nothing is known of the type. */
   | _ => true
   };
@@ -505,6 +589,8 @@ let holds = (p: program): bool => {
     );
   let fits_all =
     !two_types
+    && !List.exists(types, ~f=has_label_hole)
+    && !List.exists(p.defs, ~f=d => has_label_hole(d.body))
     && List.for_all(types, ~f=fits(~defs=p.defs, p.value))
     && List.for_all(
          List.cartesian_product(types, types), ~f=((left, right)) =>
@@ -539,7 +625,7 @@ let holds = (p: program): bool => {
 };
 
 let program = (rs): option(program) => {
-  let case = pick([two_with_holes, one_family], rs, rs);
+  let case = pick([two_with_holes, one_family, two_with_labels], rs, rs);
   let { defs, left, right } =
     below(3, rs) == 0 ? case_written_through(case, rs) : case;
   let near = () =>

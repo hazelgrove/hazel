@@ -151,10 +151,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
         ),
       );
     combine(7, entries);
-  | Prod(ts) => all(8, ts)
-  | ExplicitNonlabel => Some(tag(9))
+  | Prod(ts) =>
+    let+ entries = Option.all(List.map(ts, ~f=entry));
+    combine(8, entries);
   | Label(l) => Some(combine(10, [of_string(l)]))
-  | TupLabel(a, b) => all(11, [a, b])
   | Parens(t) => all(12, [t])
   | Rec(p, t) =>
     let* hp = tpat(p);
@@ -164,7 +164,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(15, [hp, ht]);
-  | ProdProjection(a, b) => all(16, [a, b])
+  | ProdProjection(t, l) =>
+    let* ht = hash(t);
+    let+ hl = label(l);
+    combine(16, [ht, hl]);
   | ProdExtension(a, b) => all(17, [a, b])
   | TypAbs(p, t) =>
     let* hp = tpat(p);
@@ -172,11 +175,33 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(18, [hp, ht]);
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
+  | Deferral => Some(tag(30))
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None
   };
 }
+/* A labeled entry differs from its value alone, and an explicit `_ =`
+   from no label at all: types equal only up to these hash apart, which
+   costs a missed reuse and never a wrong one. */
+and entry =
+    (e: Grammar.tuple_entry(IdTagged.IdTag.t, TermBase.Typ.t)): option(t) =>
+  switch (e) {
+  | Unlabeled(t) => hash(t)
+  | Labeled(_, l, t) =>
+    open Util.OptUtil.Syntax;
+    let* hl = label(l);
+    let+ ht = hash(t);
+    combine(11, [hl, ht]);
+  }
+and label = (l: TermBase.Label.t): option(t) =>
+  switch (l.term) {
+  | Label(name) => Some(combine(27, [of_string(name)]))
+  | ExplicitNonlabel => Some(tag(9))
+  | EmptyHole => Some(tag(28))
+  | Invalid(s) => Some(combine(29, [of_string(s)]))
+  | MultiHole(_) => None
+  }
 and tpat = (p: TermBase.TPat.t): option(t) => {
   Util.OptUtil.Syntax.(
     switch (p.term) {

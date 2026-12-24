@@ -14,22 +14,32 @@ type way =
   | Applied_to_two
   | Entry;
 
+/* What is written of an entry's label. */
+type label =
+  | Unwritten
+  /* `_=…` and `?=…` */
+  | Explicit_none
+  | Label_hole
+  | Name(string);
+
 type typ =
   | Int
   | Bool
   | Hole
+  /* `(?)`, for an entry that takes no label: also what an entry that is a
+     parameter is at `?`. */
+  | Held
   | Param(int)
   | List(typ)
   | Arrow(typ, typ)
-  | Tuple(list(typ))
+  | Tuple(list((label, typ)))
   | Sum(list((string, option(typ))))
   /* The definition of that number, at arguments. */
   | Use(int, list(typ))
   /* The type, written as something that reduces to it. */
   | Written(way, typ)
-  /* `(x=…, y=…)`, and the entry x of a type. That of a parameter is not known
-     before the parameter is. */
-  | Record(typ, typ)
+  /* The entry x of a type. That of a parameter is not known before the
+     parameter is. */
   | Get(typ)
   /* `?`, written as an entry that mentions the type: `Box(…).x`, for
      `type Box(t) = (x = Drop(t, Box(t)))` and `type Drop(u, v) = ?`. */
@@ -44,12 +54,15 @@ and binders =
   | Any
   | Named(int);
 
+let record = (t1, t2) => Tuple([(Name("x"), t1), (Name("y"), t2)]);
+
 /* The types a type is made of, and the type with [f] of each. */
 let parts = (ty: typ): list(typ) =>
   switch (ty) {
   | Int
   | Bool
   | Hole
+  | Held
   | Bound(_)
   | Param(_) => []
   | List(ty)
@@ -57,9 +70,8 @@ let parts = (ty: typ): list(typ) =>
   | Written(_, ty)
   | Get(ty)
   | Dropped(ty) => [ty]
-  | Arrow(t1, t2)
-  | Record(t1, t2) => [t1, t2]
-  | Tuple(tys)
+  | Arrow(t1, t2) => [t1, t2]
+  | Tuple(entries) => List.map(entries, ~f=snd)
   | Use(_, tys) => tys
   | Sum(entries)
   | Open(entries) => List.filter_map(entries, ~f=snd)
@@ -69,6 +81,7 @@ let map_parts = (f: typ => typ, ty: typ): typ =>
   | Int
   | Bool
   | Hole
+  | Held
   | Bound(_)
   | Param(_) => ty
   | List(ty) => List(f(ty))
@@ -77,13 +90,30 @@ let map_parts = (f: typ => typ, ty: typ): typ =>
   | Get(ty) => Get(f(ty))
   | Dropped(ty) => Dropped(f(ty))
   | Arrow(t1, t2) => Arrow(f(t1), f(t2))
-  | Record(t1, t2) => Record(f(t1), f(t2))
-  | Tuple(tys) => Tuple(List.map(tys, ~f))
+  | Tuple(entries) =>
+    Tuple(List.map(entries, ~f=((label, ty)) => (label, f(ty))))
   | Use(i, tys) => Use(i, List.map(tys, ~f))
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   | Open(entries) =>
     Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
+  };
+/* The same where [f] says what a type is, however it is written. Only an entry
+   that is `?` as written may take a label. */
+let reduce_parts = (f: typ => typ, ty: typ): typ =>
+  switch (ty) {
+  | Tuple(entries) =>
+    Tuple(
+      List.map(entries, ~f=((label, ty)) =>
+        switch (label, ty, f(ty)) {
+        | (Unwritten, Hole, reduced) => (label, reduced)
+        | (Unwritten, _, Hole) => (label, Held)
+        | (_, _, reduced) => (label, reduced)
+        }
+      ),
+    )
+  /* Only entries say something of labels. */
+  | _ => map_parts(f, ty)
   };
 
 type def = {
@@ -102,16 +132,31 @@ type case = {
 /* As a program: the two types are those of a pair. */
 
 let param = i => ["a", "b"] |> List.nth_exn(_, i);
+let print_label =
+  fun
+  | Unwritten => ""
+  | Explicit_none => "_="
+  | Label_hole => "?="
+  | Name(name) => name ++ "=";
 let rec print = (ty: typ): string => {
   let commas = tys => String.concat(~sep=", ", List.map(tys, ~f=print));
   switch (ty) {
   | Int => "Int"
   | Bool => "Bool"
   | Hole => "?"
+  | Held => "(?)"
   | Param(i) => param(i)
   | List(ty) => "[" ++ print(ty) ++ "]"
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
-  | Tuple(tys) => "(" ++ commas(tys) ++ ")"
+  | Tuple(entries) =>
+    "("
+    ++ (
+      List.map(entries, ~f=((label, ty)) =>
+        print_label(label) ++ print(ty)
+      )
+      |> String.concat(~sep=", ")
+    )
+    ++ ")"
   | Sum(entries) => "(" ++ print_sum(entries) ++ ")"
   | Open(entries) => "(" ++ print_sum(entries) ++ " + ?)"
   | Poly(binders, ty) =>
@@ -128,7 +173,6 @@ let rec print = (ty: typ): string => {
   | Written(Applied, ty) => "Id(" ++ print(ty) ++ ")"
   | Written(Applied_to_two, ty) => "Const(" ++ print(ty) ++ ", Int)"
   | Written(Entry, ty) => "(x=" ++ print(ty) ++ ", y=Bool).x"
-  | Record(t1, t2) => Printf.sprintf("(x=%s, y=%s)", print(t1), print(t2))
   | Get(ty) => print(ty) ++ ".x"
   | Dropped(ty) => "Box(" ++ print(ty) ++ ").x"
   };
@@ -190,28 +234,62 @@ let source = ({ defs, left, right }) =>
 let rec subst = (args: list(typ), ty: typ): typ =>
   switch (ty) {
   | Param(i) => List.nth_exn(args, i)
-  | _ => map_parts(subst(args), ty)
+  | _ => reduce_parts(subst(args), ty)
   };
 /* [ty] as it is, however it is written. */
 let rec plain = (ty: typ): typ =>
   switch (ty) {
   | Written(_, ty) => plain(ty)
   | Dropped(_) => Hole
-  | _ => map_parts(plain, ty)
+  | _ => reduce_parts(plain, ty)
   };
 let rec unroll = (defs, ty: typ): typ =>
   switch (ty) {
   | Written(_, ty) => unroll(defs, ty)
+  | Held
   | Dropped(_) => Hole
   | Get(ty) =>
     switch (unroll(defs, ty)) {
-    | Record(ty, _) => unroll(defs, ty)
-    /* Only a record has entries. */
+    | Tuple(entries) =>
+      List.find_map(entries, ~f=((label, ty)) =>
+        Poly.equal(label, Name("x")) ? Some(unroll(defs, ty)) : None
+      )
+      |> Option.value(~default=Hole)
+    /* Only a tuple has entries. */
     | _ => Hole
     }
   | Use(i, args) => unroll(defs, subst(args, List.nth_exn(defs, i).body))
   | _ => ty
   };
+
+/* Whether two tuples can have the same labels, each of their entries one name or
+   none, and no name twice. */
+let labels_fit = (ls: list((label, typ)), rs: list((label, typ))): bool => {
+  let said = ((label, ty)) =>
+    switch (label, ty) {
+    | (Name(name), _) => `Name(name)
+    | (Label_hole, _)
+    | (Unwritten, Hole) => `Any
+    | (Explicit_none | Unwritten, _) => `None
+    };
+  let names =
+    List.map2_exn(ls, rs, ~f=(l, r) =>
+      switch (said(l), said(r)) {
+      | (`Name(a), `Name(b)) => String.equal(a, b) ? Ok(Some(a)) : Error()
+      | (`Name(a), `Any)
+      | (`Any, `Name(a)) => Ok(Some(a))
+      | (`Name(_), `None)
+      | (`None, `Name(_)) => Error()
+      | (`Any | `None, `Any | `None) => Ok(None)
+      }
+    )
+    |> Result.all;
+  switch (names) {
+  | Ok(names) =>
+    !List.contains_dup(List.filter_opt(names), ~compare=String.compare)
+  | Error () => false
+  };
+};
 
 type verdict =
   | Differ
@@ -281,19 +359,9 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
           add((l1, r1));
           add((l2, r2));
           true;
-        | (Record(l1, l2), Record(r1, r2)) =>
-          add((l1, r1));
-          add((l2, r2));
-          true;
-        /* An entry that is not known can have a label. */
-        | (Record(_), Tuple([t1, t2]))
-        | (Tuple([t1, t2]), Record(_)) =>
-          List.for_all([t1, t2], ~f=ty =>
-            Poly.equal(unroll(defs, ty), Hole)
-          )
         | (Tuple(ls), Tuple(rs)) when List.length(ls) == List.length(rs) =>
-          List.iter2_exn(ls, rs, ~f=(l, r) => add((l, r)));
-          true;
+          List.iter2_exn(ls, rs, ~f=((_, l), (_, r)) => add((l, r)));
+          labels_fit(ls, rs);
         | (Sum(ls), Sum(rs)) => sums(~open_l=false, ~open_r=false, ls, rs)
         | (Open(ls), Sum(rs)) => sums(~open_l=true, ~open_r=false, ls, rs)
         | (Sum(ls), Open(rs)) => sums(~open_l=false, ~open_r=true, ls, rs)
@@ -315,11 +383,13 @@ let reference = (~limit=2000, { defs, left, right }): verdict => {
 };
 
 /* Whether [m] is the meet of [l] and [r]: each where the other is unknown, and
-   both everywhere else, as far down as [limit] triples of small types go. */
+   both everywhere else, as far down as [limit] triples of small types go.
+   Without [held], an entry `(?)` or `_ = ?` is as `?`, which may take a
+   label. */
 let placeholder = i => TyVar.of_written("bound" ++ Int.to_string(i));
-let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
+let is_meet =
+    (~limit=300, ~held=true, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let ctx = ref(ctx);
-  let next_id = ref(0);
   let expose = ty =>
     Typ.unfold_recursive(ctx^, ty)
     |> Option.value(~default=ty)
@@ -352,6 +422,46 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
       );
       true;
     };
+  /* What is known of a label: that there may be any, that it is not known yet,
+     that there is none, or its name. */
+  let label = (entry: TupleEntry.t(Typ.t)) => {
+    let none =
+      switch (expose(TupleEntry.value(entry))) {
+      | Unknown(_) when !held => `Any
+      | _ => `None
+      };
+    switch (TupleEntry.type_claim(entry)) {
+    | Open => `Any
+    | Closed => none
+    | Written(_, l) =>
+      switch (l.term) {
+      | Label(name) => `Name(name)
+      | ExplicitNonlabel => none
+      | EmptyHole
+      | Invalid(_)
+      | MultiHole(_) => `Unknown
+      }
+    };
+  };
+  /* Entries meet in place, and an entry of the meet has the label that is known
+     of either. */
+  let tuples = (ls, rs, ms) =>
+    all(
+      List.map(ls, ~f=TupleEntry.value),
+      List.map(rs, ~f=TupleEntry.value),
+      List.map(ms, ~f=TupleEntry.value),
+    )
+    && List.for_all2_exn(List.zip_exn(ls, rs), ms, ~f=((l, r), m) =>
+         Poly.equal(
+           label(m),
+           switch (label(l), label(r)) {
+           | (`Any, known)
+           | (known, `Any)
+           | (`Unknown, known)
+           | (known, `Unknown | `None | `Name(_)) => known
+           },
+         )
+       );
   /* The entries of the meet are those of both, but for a side that has a hole
      for them, and it has a hole if both do. */
   let sums = (ls, rs, ms) => {
@@ -405,11 +515,19 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
   let polys = ((tpl, l), (tpr, r), (tpm, m)) => {
     let any = TPat.binds_any_number;
     let count = tp => List.length(TPat.binders_of(tp));
-    let base = next_id^;
     let n = max(max(count(tpl), count(tpr)), count(tpm));
-    next_id := base + n;
-    for (i in 0 to n - 1) {
-      ctx := Typ.bind_apart(ctx^, Var(placeholder(base + i)) |> TPat.temp);
+    /* The first that are free in none of the three. New ones at every step would
+       make each step of a recursion another triple. */
+    let taken = List.concat_map([l, r, m], ~f=ty => Typ.free_vars(ty));
+    let is_free = i => !List.mem(taken, placeholder(i), ~equal=TyVar.equal);
+    let rec first = base =>
+      List.for_all(List.range(base, base + n), ~f=is_free)
+        ? base : first(base + 1);
+    let base = first(0);
+    for (i in base to base + n - 1) {
+      if (Option.is_none(Ctx.lookup_tvar(ctx^, placeholder(i)))) {
+        ctx := Typ.bind_apart(ctx^, Var(placeholder(i)) |> TPat.temp);
+      };
     };
     add(
       by_place(~base, tpl, l),
@@ -441,9 +559,7 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
         | (List(l), List(r), List(m)) => all([l], [r], [m])
         | (Arrow(l1, l2), Arrow(r1, r2), Arrow(m1, m2)) =>
           all([l1, l2], [r1, r2], [m1, m2])
-        | (Prod(ls), Prod(rs), Prod(ms)) => all(ls, rs, ms)
-        | (TupLabel(_, l), TupLabel(_, r), TupLabel(_, m)) =>
-          all([l], [r], [m])
+        | (Prod(ls), Prod(rs), Prod(ms)) => tuples(ls, rs, ms)
         | (Sum(ls), Sum(rs), Sum(ms)) => sums(ls, rs, ms)
         | (Poly(tpl, l), Poly(tpr, r), Poly(tpm, m)) =>
           polys((tpl, l), (tpr, r), (tpm, m))
@@ -462,6 +578,30 @@ let is_meet = (~limit=300, ctx: Ctx.t, l: Typ.t, r: Typ.t, m: Typ.t): bool => {
 
 let pick = (xs, rs) => QCheck.Gen.oneof_list(xs, rs);
 let below = (n, rs) => QCheck.Gen.int_bound(n - 1, rs);
+
+/* A tuple of these types, some of its entries with a label, or `?`. A single
+   entry always says something of its label: it would be no tuple. */
+let labels = ["x", "y", "z"];
+let labeled = (tys: list(typ), rs): typ => {
+  let first = below(List.length(labels), rs);
+  Tuple(
+    List.mapi(tys, ~f=(i, ty) =>
+      switch (below(10, rs)) {
+      | 0
+      | 1
+      | 2 => (
+          Name(List.nth_exn(labels, (first + i) mod List.length(labels))),
+          ty,
+        )
+      | 3 => (Explicit_none, ty)
+      | 4 => (Label_hole, ty)
+      | 5 when List.length(tys) > 1 => (Unwritten, Hole)
+      | _ when List.length(tys) > 1 => (Unwritten, ty)
+      | _ => (Name("x"), ty)
+      }
+    ),
+  );
+};
 
 /* A type over [params] parameters and the definitions of [arities]. */
 let rec typ = (~params, ~arities, fuel, rs): typ => {
@@ -483,7 +623,7 @@ let rec typ = (~params, ~arities, fuel, rs): typ => {
       switch (below(3, rs)) {
       | 0 => one()
       | 1 => Arrow(one(), one())
-      | _ => Tuple([one(), one()])
+      | _ => labeled([one(), one()], rs)
       },
     );
   };
@@ -492,7 +632,7 @@ let rec typ = (~params, ~arities, fuel, rs): typ => {
   | 1 => leaf()
   | 8 => poly()
   | 2 => List(sub())
-  | 3 => Tuple([sub(), sub()])
+  | 3 => labeled(below(4, rs) == 0 ? [sub()] : [sub(), sub()], rs)
   | 4 => Arrow(sub(), sub())
   | _ =>
     switch (arities) {
@@ -506,7 +646,7 @@ let rec typ = (~params, ~arities, fuel, rs): typ => {
 let body = (~params, ~arities, rs): typ => {
   let sub = () => typ(~params, ~arities, 2, rs);
   switch (below(5, rs)) {
-  | 0 => Tuple([sub(), sub()])
+  | 0 => labeled(below(4, rs) == 0 ? [sub()] : [sub(), sub()], rs)
   | 1 => List(sub())
   | _ => Sum([("N", None), ("C", Some(sub())), ("D", Some(sub()))])
   };
@@ -576,6 +716,8 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
     )
   | (_, 4) when changes => Hole
   | (_, 5) when changes => typ(~params, ~arities=[], 1, rs)
+  | (Tuple(entries), 7 | 8) when changes =>
+    labeled(List.map(entries, ~f=((_, ty)) => go(ty)), rs)
   | (_, 6) =>
     Written(
       pick([Applied, Applied_to_two, Entry]: list(way), rs),
@@ -625,8 +767,8 @@ let rec renumbered = (~name: int => int, ty: typ): typ =>
   };
 
 /* [ty] with `?` for some of its parts. */
-/* A sum that does not say all its entries, and a `poly` that does not say its
-   types. */
+/* A sum that does not say all its entries, a `poly` that does not say its types,
+   and a tuple that does not say its labels. */
 let less_said = (ty: typ, rs): typ => {
   let rec nameless = ty =>
     switch (ty) {
@@ -638,6 +780,16 @@ let less_said = (ty: typ, rs): typ => {
   | Sum(entries) when below(3, rs) == 0 =>
     Open(List.filter(entries, ~f=_ => below(3, rs) > 0))
   | Poly(_, body) when below(2, rs) == 0 => Poly(Any, nameless(body))
+  | Tuple(entries) =>
+    Tuple(
+      List.map(entries, ~f=((label, ty)) =>
+        switch (below(8, rs)) {
+        | 0 => (Label_hole, ty)
+        | 1 when List.length(entries) > 1 => (Unwritten, Hole)
+        | _ => (label, ty)
+        }
+      ),
+    )
   | _ => ty
   };
 };
@@ -645,9 +797,24 @@ let rec with_holes = (ty: typ, rs): typ =>
   below(5, rs) == 0
     ? Hole : less_said(map_parts(with_holes(_, rs), ty), rs);
 
-/* [ty] with some of its parts written as what reduces to them, `?` too. */
+/* [ty] with some of its parts written as what reduces to them, `?` too, but not
+   where that would say that an entry has no label. */
 let rec written_through = (ty: typ, rs): typ => {
-  let ty = map_parts(written_through(_, rs), ty);
+  let ty =
+    switch (ty) {
+    | Tuple(entries) =>
+      Tuple(
+        List.map(
+          entries,
+          ~f=
+            fun
+            | (Unwritten, Hole) as entry => entry
+            | (label, ty) => (label, written_through(ty, rs)),
+        ),
+      )
+    /* Only entries say something of labels. */
+    | _ => map_parts(written_through(_, rs), ty)
+    };
   below(4, rs) == 0
     ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
     : ty;
@@ -659,16 +826,16 @@ let within_body = (f: typ => typ, body: typ): typ =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
   | Open(entries) =>
     Open(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
-  | Tuple(tys) => Tuple(List.map(tys, ~f))
-  | List(ty) => List(f(ty))
+  | Tuple(_)
+  | List(_) => map_parts(f, body)
   | Int
   | Bool
   | Hole
+  | Held
   | Param(_)
   | Arrow(_)
   | Use(_)
   | Written(_)
-  | Record(_)
   | Get(_)
   | Poly(_)
   | Bound(_)
@@ -798,13 +965,67 @@ let two_with_holes = (rs): case => {
   };
 };
 
+/* Two type functions that give tuples of the same types, or a list or a function
+   of them, each of which says more or less of the labels: at `?`, an entry that
+   is a parameter takes none. */
+let two_with_labels = (rs): case => {
+  let entries =
+    List.map(["x", "y", "z"], ~f=name =>
+      (
+        below(2, rs) == 0 ? Name(name) : Unwritten,
+        pick(
+          [Param(0), Param(0), Param(1), List(Param(0)), Int]:
+                                                                    list(typ),
+          rs,
+        ),
+      )
+    );
+  let entries = List.take(entries, 2 + below(2, rs));
+  let one = name => {
+    let said =
+      List.map(entries, ~f=((label, ty)) =>
+        switch (below(10, rs)) {
+        | 0 => (Label_hole, ty)
+        | 1
+        | 2 => (Unwritten, Hole)
+        | 3 when Poly.equal(label, Unwritten) => (Explicit_none, ty)
+        | 3 => (Unwritten, ty)
+        | 4 => (label, Hole)
+        | _ => (label, ty)
+        }
+      );
+    let tuple = Tuple(said);
+    {
+      arity: 2,
+      body:
+        switch (below(3, rs)) {
+        | 0 => tuple
+        | _ =>
+          Sum([
+            ("N", None),
+            ("C", Some(tuple)),
+            ("D", Some(Use(name, [Param(1), Param(0)]))),
+          ])
+        },
+    };
+  };
+  let args = List.init(2, ~f=_ => typ(~params=0, ~arities=[], 1, rs));
+  let at = () => List.map(args, ~f=ty => below(3, rs) == 0 ? Hole : ty);
+  let case = {
+    defs: [one(0), one(1)],
+    left: Use(0, at()),
+    right: Use(1, at()),
+  };
+  below(3, rs) == 0 ? case_written_through(case, rs) : case;
+};
+
 /* Two type functions that are one but for `?`, with entries of tuples that hold a
    parameter. Such a `?` can be written as one that mentions a parameter. An entry
    of a parameter itself is an error, and `?` (Kinding). */
 let two_with_entries = (rs): case => {
   let rec entries = ty =>
     switch (ty) {
-    | Param(_) when below(2, rs) == 0 => Get(Record(ty, Int))
+    | Param(_) when below(2, rs) == 0 => Get(record(ty, Int))
     | Hole when below(2, rs) == 0 => Dropped(Param(0))
     | _ => map_parts(entries, ty)
     };
@@ -824,7 +1045,7 @@ let two_with_entries = (rs): case => {
       Use(
         i,
         List.map(args, ~f=ty =>
-          below(5, rs) == 0 ? ty : Record(ty, pick([Int, Bool, Hole], rs))
+          below(5, rs) == 0 ? ty : record(ty, pick([Int, Bool, Hole], rs))
         ),
       )
     /* The two are uses of definitions. */
@@ -852,7 +1073,7 @@ let show_case = c =>
 let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
   let (ctx, ty) = Test_Statics_TypeLoops.annotation(src);
   switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Prod([left, right]) => (ctx, left, right)
+  | Prod([Unlabeled(left), Unlabeled(right)]) => (ctx, left, right)
   /* The program annotates a pair. */
   | _ => QCheck.Test.fail_report("the annotation is a pair")
   };
@@ -1158,7 +1379,8 @@ let resting_on_a_failed_pair = (~filler: Typ.t, leaf: Typ.t): (Typ.t, Typ.t) => 
   let w = put(u, "U", put(z, "Z", w));
   let q = put(w, "W", put(z, "Z", q));
   /* So many entries that the pairs after them are kept. */
-  let many: Typ.t = Prod(List.init(200, ~f=_ => filler)) |> Typ.temp;
+  let many: Typ.t =
+    Prod(List.init(200, ~f=_ => Grammar.Unlabeled(filler))) |> Typ.temp;
   let h =
     recursive(
       "H",
@@ -1194,13 +1416,15 @@ let names_in_two_scopes =
       let unrolled = recursive(t(List(written)));
       /* So many pairs that those after them are kept. */
       let filler = List.init(60, ~f=i => t(Label(Int.to_string(i))));
+      let tuple = tys =>
+        t(Prod(List.map(tys, ~f=ty => Grammar.Unlabeled(ty))));
       let pairs = [(by_name(), written), (written, unrolled)];
       let apart = List.for_all(pairs, ~f=((a, b)) => equal(a, b));
       let together = pairs => {
         let (ls, rs) = List.unzip(pairs);
         equal(
-          t(Prod(filler @ ls)),
-          t(Prod(List.map(filler, ~f=Typ.all_ids_temp) @ rs)),
+          tuple(filler @ ls),
+          tuple(List.map(filler, ~f=Typ.all_ids_temp) @ rs),
         );
       };
       check(bool, "in this order", apart, together(pairs));
@@ -1666,6 +1890,87 @@ let tests = (
       two_definitions(~changes=true),
     ),
     agrees("two definitions with holes", two_with_holes),
+    agrees(
+      ~count=300,
+      "two tuples that say more or less of labels",
+      two_with_labels,
+    ),
+    agrees(
+      ~speed_level=`Slow,
+      ~count=5000,
+      "two tuples that say more or less of labels, more",
+      two_with_labels,
+    ),
+    compared(
+      "two recursive functions, a type and a tuple of one label with it",
+      "type S(t) = (h=(t, [S(t)])) in type T(t) = (h=(t, [T(t)])) in",
+      "S(Int)",
+      "T((x=Int))",
+      false,
+    ),
+    compared(
+      "the same, where they do not use their argument",
+      "type S(t) = [S(t)] in type T(t) = [T(t)] in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
+    ),
+    compared(
+      "the same, where one of them has the label",
+      "type S(t) = + N + C((x=t), S(t)) in type T(t) = + N + C(t, T(t)) in",
+      "S(Int)",
+      "T((x=Int))",
+      true,
+    ),
+    compared(
+      "an entry that is `?` may have a label",
+      "",
+      "(?, Int)",
+      "(x=Bool, Int)",
+      true,
+    ),
+    compared(
+      "an entry that is a parameter at `?` takes none",
+      "type T(a) = (a, Int) in",
+      "T(?)",
+      "(x=Bool, Int)",
+      false,
+    ),
+    compared(
+      "nor within a recursive function",
+      "type T(a) = + N + C((a, T(a))) in type S = + N + C((x=Bool, S)) in",
+      "T(?)",
+      "S",
+      false,
+    ),
+    compared(
+      "one with a label may have the same",
+      "type T(a) = (?, a) in type S(a) = (x=a, ?) in",
+      "T(Int)",
+      "S(Bool)",
+      true,
+    ),
+    compared(
+      "no tuple has a label twice",
+      "type T(a) = (?, x=a) in type S(a) = (x=a, ?) in",
+      "T(Int)",
+      "S(Int)",
+      false,
+    ),
+    compared(
+      "a recursive function of one entry, a step written out",
+      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(v=[C(a)])]) in",
+      "B(Int)",
+      "C(Bool)",
+      true,
+    ),
+    compared(
+      "and of another label",
+      "type B(a) = (v=[B(a)]) in type C(a) = (v=[(w=[C(a)])]) in",
+      "B(Int)",
+      "C(Int)",
+      false,
+    ),
     agrees(~at_least=true, "two definitions with entries", two_with_entries),
     agrees(
       ~speed_level=`Slow,

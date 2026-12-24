@@ -45,9 +45,15 @@ let x = TyVar.of_written("x");
 let int_ty = (): Typ.t => t(Atom(Int));
 let var = (): Typ.t => t(Var(x));
 
+let label = IdTagged.FreshGrammar.Label.label("l");
+
 let doubled = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
-    t(Prod([ty, ty]))
+    t(Prod([Unlabeled(ty), Unlabeled(ty)]))
+  );
+let labeled = (n: int, leaf: Typ.t): Typ.t =>
+  List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
+    t(Prod([TupleEntry.labeled("l", ty), TupleEntry.labeled("m", ty)]))
   );
 let functions = (n: int, leaf: Typ.t): Typ.t =>
   List.fold(List.init(n, ~f=Fn.id), ~init=leaf, ~f=(ty, _) =>
@@ -88,8 +94,9 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
   ty;
 };
 
-/* [f] at a size and at twice that: [count] says how much it did. */
-let at_once = (~count: ref(int), ~n: int, name, f: int => unit) =>
+/* [f] at a size and at twice that: [count] says how much it did, and the second
+   does at most [growth] times as much. */
+let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
   test_case(
     name,
     `Quick,
@@ -110,7 +117,7 @@ let at_once = (~count: ref(int), ~n: int, name, f: int => unit) =>
           twice,
         ),
         true,
-        twice <= 5 * max(once, 1),
+        twice <= growth * max(once, 1),
       );
       /* Only against no end. */
       check(
@@ -168,7 +175,17 @@ let applications = (n: int, leaf: Typ.t): Typ.t => {
             t(
               Sum([
                 entry("N", None),
-                entry("A", Some(t(Prod([of_name(a), of_name(b)])))),
+                entry(
+                  "A",
+                  Some(
+                    t(
+                      Prod([
+                        Unlabeled(of_name(a)),
+                        Unlabeled(of_name(b)),
+                      ]),
+                    ),
+                  ),
+                ),
                 entry(
                   "C",
                   Some(both(of_name(f), of_name(a), of_name(b))),
@@ -240,7 +257,7 @@ let of_one: list((string, Typ.t => unit)) = [
                       t(Var(TyVar.of_written("a"))),
                     ),
                   ),
-                  t(TypTuple([ty, t(ExplicitNonlabel)])),
+                  t(TypTuple([ty, t(Deferral)])),
                 ),
               ),
               ty,
@@ -288,19 +305,22 @@ let of_one: list((string, Typ.t => unit)) = [
                   Var(TyVar.of_written("S")) |> TPat.temp,
                   t(
                     Prod([
-                      t(
-                        TupLabel(
-                          t(Label("l")),
-                          t(
-                            Prod([ty, t(Var(TyVar.of_written("S"))), ty]),
-                          ),
+                      Labeled(
+                        IdTagged.IdTag.temp(),
+                        label,
+                        t(
+                          Prod([
+                            Unlabeled(ty),
+                            Unlabeled(t(Var(TyVar.of_written("S")))),
+                            Unlabeled(ty),
+                          ]),
                         ),
                       ),
                     ]),
                   ),
                 ),
               ),
-              t(Label("l")),
+              label,
             ),
           ),
         ),
@@ -386,6 +406,7 @@ let resolved =
 
 let shapes = [
   ("doubled", doubled),
+  ("labeled", labeled),
   ("functions", functions),
   ("recursive", recursive),
   ("applications", applications),
@@ -399,8 +420,9 @@ let leaves = [
 ];
 
 /* Whole programs, checked, elaborated and run. */
-let program = (~errors=0, name, src: int => string) =>
+let program = (~errors=0, ~growth=?, name, src: int => string) =>
   at_once(
+    ~growth?,
     ~count=TypWalk.work,
     ~n=8,
     name,
@@ -451,6 +473,40 @@ let programs = [
       times(n, "P("),
       times(n, ")"),
     )
+  ),
+  program("a program with labeled tuples in tuples as arguments", n =>
+    "type P(a) = (l=a, m=a) in type R0 = Int in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type R%d = P(R%d)", i, before)
+       )
+    ++ Printf.sprintf(
+         "let x : R%d = ? in let y : ? = x in let z : R%d = y in z.l",
+         n,
+         n,
+       )
+  ),
+  /* 2254/F272: each name uses the one before twice, at its own parameter. The
+     definition of each goes through those of all before it, and what they give at
+     its parameter: at most eight times the work for twice as many. */
+  program(~growth=8, "a program with a chain of type functions", n =>
+    "type P0(a) = a in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf("type P%d(a) = (P%d(a), P%d(a))", i, before, before)
+       )
+    ++ Printf.sprintf("let x : P%d(Int) = ? in 1", n)
+  ),
+  program(
+    ~growth=8, "a program with a chain of functions of two parameters", n =>
+    "type P0(a, b) = a in "
+    ++ chain(n, (i, before) =>
+         Printf.sprintf(
+           "type P%d(a, b) = P%d(a, [b]) -> P%d(a, [b])",
+           i,
+           before,
+           before,
+         )
+       )
+    ++ Printf.sprintf("let x : P%d(Int, Bool) = ? in 1", n)
   ),
   /* An entry of a recursive tuple type is normalized where it is taken. */
   program("a program with entries of entries", n =>

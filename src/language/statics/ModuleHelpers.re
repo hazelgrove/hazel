@@ -42,10 +42,12 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
       collect_module_refs_in_typ(ctx, Typ.rep_id(ann), ann),
       collect_pat_type_refs(ctx, p),
     ])
-  | Tuple(ps)
+  | Tuple(ps) =>
+    CoCtx.union(
+      List.map(~f=p => collect_pat_type_refs(ctx, TupleEntry.value(p)), ps),
+    )
   | ListLit(ps) => CoCtx.union(List.map(~f=collect_pat_type_refs(ctx), ps))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     CoCtx.union([
       collect_pat_type_refs(ctx, p1),
@@ -53,7 +55,14 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
     ])
   | Parens(p)
   | Projector(_, p) => collect_pat_type_refs(ctx, p)
-  | _ => CoCtx.empty
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | Var(_) => CoCtx.empty
   };
 
 let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
@@ -62,7 +71,7 @@ let rec mpat_to_pat = (mp: MPat.t): Pat.t =>
   | Asc(inner, typ) =>
     IdTagged.fast_copy(
       MPat.rep_id(mp),
-      Pat.fresh(Asc(mpat_to_pat(inner), Typ.desugar_sig(Ctx.empty, typ))),
+      Pat.fresh(Asc(mpat_to_pat(inner), typ)),
     )
   | _ => IdTagged.fast_copy(MPat.rep_id(mp), Pat.fresh(Wild))
   };
@@ -77,7 +86,14 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
   switch (pat.term) {
   | Var(n) when String.equal(n, name) => pat
   | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(ps)
+  | Tuple(entries) =>
+    entries
+    |> List.map(~f=TupleEntry.value)
+    |> List.find(~f=p =>
+         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
+       )
+    |> Option.map(~f=pat_for_bound_name(name))
+    |> Option.value(~default=pat)
   | ListLit(ps) =>
     ps
     |> List.find(~f=p =>
@@ -85,7 +101,6 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
        )
     |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) =>
     if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
       pat_for_bound_name(name, p1);
@@ -96,7 +111,14 @@ let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
     }
   | Parens(inner)
   | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | _ => pat
+  | Var(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Invalid(_)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_) => pat
   };
 
 /* Funlet members (`let f(x) = e`) bind only the head var; Pat.bound_vars
@@ -170,9 +192,7 @@ let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
     |> List.map(~f=({ name, _ }) =>
-         Exp.fresh(
-           TupLabel(Exp.fresh(Label(name)), Exp.fresh(Var(name))),
-         )
+         TupleEntry.labeled(name, Exp.fresh(Var(name)))
        );
   Exp.fresh(Tuple(fields));
 };
@@ -200,11 +220,11 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
   Prod(
     deduped
     |> List.map(~f=({ name, typ, binding_id }) =>
-         TupLabel(
-           IdTagged.mk_internal([binding_id], Label(name): Typ.term),
+         Grammar.Labeled(
+           IdTagged.IdTag.temp(),
+           IdTagged.mk_internal([binding_id], Label(name): Label.term),
            typ,
          )
-         |> Typ.temp
        ),
   )
   |> Typ.temp;
@@ -307,7 +327,8 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   switch (Pat.strip_wrappers(pat).term) {
   | Var(name) =>
     switch (List.Assoc.find(ana_labels, name, ~equal=String.equal)) {
-    | Some(expected_type) => Pat.fresh(Asc(pat, expected_type))
+    | Some(expected_type) =>
+      Pat.fresh(Asc(pat, Typ.forget_tokens(expected_type)))
     | None => pat
     }
   | Ap(_) =>
@@ -318,19 +339,19 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
         annotate_name(fn) |> Option.map(~f=fn => Ap(fn, arg) |> rewrap)
       | Var(name) =>
         List.Assoc.find(ana_labels, name, ~equal=String.equal)
-        |> Option.map(~f=expected_type => Pat.fresh(Asc(p, expected_type)))
+        |> Option.map(~f=expected_type =>
+             Pat.fresh(Asc(p, Typ.forget_tokens(expected_type)))
+           )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
       | Wild
-      | ExplicitNonlabel
       | Atom(_)
       | ListLit(_)
       | Constructor(_)
       | Cons(_)
       | Tuple(_)
-      | Label(_)
-      | TupLabel(_)
+      | LabelLit(_)
       | Parens(_)
       | Projector(_)
       | Asc(_) => None
@@ -341,14 +362,12 @@ let modlet_pat = (ana_labels: list((Var.t, Typ.t)), pat: Pat.t): Pat.t =>
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Parens(_)
   | Projector(_)
   | Asc(_) => pat
@@ -505,7 +524,7 @@ let module_actual_type =
              );
            | None => Typ.temp(Unknown(Internal))
            };
-         TupLabel(Label(name) |> Typ.temp, ty) |> Typ.temp;
+         Typ.labeled_entry(name, ty);
        });
   Prod(fields) |> Typ.temp;
 };
@@ -516,12 +535,13 @@ let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
   |> strip_module_sig_pats
   |> restore_module_body_id(~id=module_exp_id);
 
-/* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
-let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {
+/* The elaboration of `module M : S = def in body` from that of the `let` it is
+   read as, without the ascription of the pattern. */
+let moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
-  | Let(p_elab, _, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab_direct, body_elab)
+  | Let(p_elab, def_elab, body_elab) =>
+    Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
     |> expanded_rewrap
   | _ => strip_module_sig_pats(expanded_elab)
   };
