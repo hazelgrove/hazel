@@ -19,8 +19,9 @@ type t = {inject: DHExp.t => Ui_effect.t(unit)};
 let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   safe_evaluate(Exp.ap(Forward, handler, payload));
 
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) =>
-  Effect.Many([Effect.Stop_propagation, dom.inject(msg)]);
+/* The event still bubbles, as dev's built-in livelit views let it: the
+   editor listens above, and stopping it here broke undo after a drag. */
+let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
 
 /* A handler that errs dispatches nothing: never send garbage. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
