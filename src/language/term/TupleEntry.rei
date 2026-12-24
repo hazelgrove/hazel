@@ -82,12 +82,18 @@ let may_line_up: (claim, claim) => bool;
    fit, as both entries would be labeled a, nor can a label hole be a name
    that its own tuple has already. (a=Int, ?) and (1, ?=2) may not fit: the
    hole could be filled with a. A label one tuple repeats by itself is an
-   error of its own, and is not counted. */
+   error of its own, and is not counted.
+
+   With `shared_holes` (default false), a label hole that is written the same
+   at one place of both tuples is one hole, as in a type that is used twice.
+   It is the same label however it is filled, and the other entries are judged
+   as they are beside a known label: (?=Int, ?) and (?=Int, Int) fit. */
 type all_lined_up =
   | Fit(list(slot))
   | MayFit(list(slot)) /* once the label holes are filled */
   | Misfit;
-let line_up_all: (list(claim), list(claim)) => all_lined_up;
+let line_up_all:
+  (~shared_holes: bool=?, list(claim), list(claim)) => all_lined_up;
 
 /* The entries in the order of the places they go to, given what each says
    about its label. They stay as they are if they fit or may fit in place

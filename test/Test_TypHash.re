@@ -281,6 +281,30 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a label hole differs from a named label in consistent_by_hash and its direct oracle",
+      `Quick,
+      () => {
+        let named = prod([labeled("a", ty_int())]);
+        let hole =
+          prod([
+            Grammar.Labeled(
+              IdTagged.IdTag.fresh(),
+              Label.temp(EmptyHole),
+              ty_int(),
+            ),
+          ]);
+        List.iter(
+          [(named, hole), (hole, named), (hole, hole)], ~f=((a, b)) =>
+          check(
+            bool,
+            Typ.pretty_print(a) ++ " and " ++ Typ.pretty_print(b),
+            consistent_directly(a, b),
+            Ascriptions.consistent_by_hash(a, b),
+          )
+        );
+      },
+    ),
     /* (Cyrus's review of #2661) names interned: one name, one number; two
        names, two */
     test_case(
