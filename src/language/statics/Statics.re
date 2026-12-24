@@ -497,7 +497,8 @@ and uexp_to_info_map =
   /* TRIAL: a warning at the first of [es] whose type has another name than an
      earlier one's. */
   let warn_two_names =
-      (~ana, together, es: list(Info.exp), tys: list(Typ.t), m: Map.t): Map.t =>
+      (~ana, together, es: list(Info.exp), tys: list(Typ.t), m: Map.t)
+      : Map.t =>
     switch (Warning.two_names(ctx, ~ana, together, tys)) {
     | None => m
     | Some((i, warning)) =>

@@ -2,8 +2,7 @@
 
 (rule
  (alias default)
- (action
-  (progn)))
+ (action (progn)))
 
 (executable
  (name two_names)

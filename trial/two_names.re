@@ -12,8 +12,7 @@ let check = (source: string, e: Exp.t): unit => {
 };
 
 let together = (zs: list(Zipper.t)): Exp.t =>
-  List.map(zs, ~f=term_of)
-  |> List.reduce_exn(~f=Web.EditorUtil.append_exp);
+  List.map(zs, ~f=term_of) |> List.reduce_exn(~f=Web.EditorUtil.append_exp);
 
 let slides = () => {
   List.iter(Web.Init.documentation_slides, ~f=((name, slide)) =>
@@ -79,10 +78,37 @@ let () =
   switch (Array.to_list(Stdlib.Sys.argv)) {
   | [_, out, kind, ...paths] =>
     TwoNamesTrial.start(out);
+    if (String.equal(kind, "debug")) {
+      let old = Statics.observe^;
+      Statics.observe :=
+        (
+          (e, m) => {
+            old(e, m);
+            Id.Map.iteri(m, ~f=(~key as _, ~data: Info.t) =>
+              switch (data) {
+              | InfoExp({
+                  user_term: { term: ListLit(_) | Dot(_), _ } as t,
+                  elab_syn_ty: ty,
+                  ctx,
+                  _,
+                }) =>
+                Stdlib.print_endline(
+                  TwoNamesTrial.text(t) ++ " : " ++ Typ.show(ty),
+                );
+                Stdlib.print_endline(
+                  "  DEF " ++ Typ.show(Typ.path_definition(ctx, ty)),
+                );
+              | _ => ()
+              }
+            );
+          }
+        );
+    };
     switch (kind) {
     | "slides" => slides()
     | "tutorials" => tutorials()
     | "exercises" => exercises()
+    | "debug"
     | "files" => files(paths)
     | _ => failwith("which programs? " ++ kind)
     };

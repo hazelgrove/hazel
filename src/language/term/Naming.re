@@ -614,7 +614,25 @@ let rec names_within =
     let definition =
       switch (Typ.var_of(name)) {
       | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
-      | None => Typ.path_definition(ctx, name)
+      /* As its module's signature has it: `T` where `type U = T`. */
+      | None =>
+        switch (Typ.term_of(name)) {
+        | ProdProjection(path, { term: Label(label), _ }) =>
+          Typ.path_type(ctx, path)
+          |> Option.bind(~f=Typ.head_sig(ctx))
+          |> Option.bind(~f=signature =>
+               Typ.sig_members(~self=path, signature)
+               |> List.find_map(~f=(member: Sig.member) =>
+                    switch (member) {
+                    | TypeManifest(l, def) when String.equal(l, label) =>
+                      Some(def)
+                    | _ => None
+                    }
+                  )
+             )
+          |> Option.value(~default=name)
+        | _ => name
+        }
       };
     let further =
       if (fuel <= 0
@@ -634,8 +652,7 @@ let rec names_within =
 let names = names_within(~fuel=100);
 
 let two_names = (ctx: Ctx.t, a: Typ.t, b: Typ.t): option(two_names) => {
-  let same_name =
-      (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called): bool =>
+  let same_name = (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called): bool =>
     Typ.fast_equal(
       Typ.canonical_path(ctx, a.name),
       Typ.canonical_path(ctx, b.name),

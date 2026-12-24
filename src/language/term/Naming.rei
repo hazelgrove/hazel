@@ -55,3 +55,5 @@ let names: (Ctx.t, Typ.t) => list(IdTagged.IdTag.called);
 /* The first place where two types that fit each other have two names, neither of
    which stands for the other. */
 let two_names: (Ctx.t, Typ.t, Typ.t) => option(two_names);
+/* The names that can be read, each with its definition. */
+let definitions_in: (~within: list(Typ.t), Ctx.t) => list((Typ.t, Typ.t));

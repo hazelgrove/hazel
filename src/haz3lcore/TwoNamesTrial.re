@@ -34,6 +34,74 @@ let named = (m: Statics.Map.t, e: Exp.t): bool =>
   | _ => false
   };
 
+/* The two names at a place where branches or elements meet, whatever is
+   expected there. */
+let whatever_expected = (m: Statics.Map.t, info: Info.exp): option(string) => {
+  let two = (together: Warning.together, es) => {
+    let tys =
+      List.filter_map(es, ~f=e =>
+        switch (Id.Map.find(m, Exp.rep_id(e))) {
+        | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
+        | _ => None
+        }
+      );
+    Warning.two_names(
+      info.ctx,
+      ~ana=Unknown(Internal) |> Typ.temp,
+      together,
+      tys,
+    )
+    |> Option.map(~f=_ => text(info.user_term));
+  };
+  switch (info.user_term.term) {
+  | If(_, e1, e2) => two(Branches, [e1, e2])
+  | Match(_, rules) => two(Branches, List.map(rules, ~f=snd))
+  | ListLit(es) => two(Elements, es)
+  | _ => None
+  };
+};
+
+let builtin_names =
+  lazy(
+    Naming.definitions_in(
+      ~within=[],
+      Builtins.ctx_init(Some(Operators.default_mode)),
+    )
+    |> List.map(~f=((name, _)) => Typ.pretty_print(name))
+    |> Set.of_list((module String))
+  );
+
+/* The pairs of type names of the program, not of the builtins, that are one
+   type while neither stands for the other. */
+let pairs = (infos: list(Info.exp)): list(string) => {
+  let size = (info: Info.exp) => List.length(info.ctx.entries);
+  switch (
+    List.max_elt(infos, ~compare=(a, b) => Int.compare(size(a), size(b)))
+  ) {
+  | None => []
+  | Some({ ctx, _ }) =>
+    let names =
+      List.map(Naming.definitions_in(~within=[], ctx), ~f=fst)
+      |> List.filter(~f=name =>
+           !Set.mem(Lazy.force(builtin_names), Typ.pretty_print(name))
+         );
+    let rec go = (
+      fun
+      | [] => []
+      | [a, ...rest] =>
+        List.filter_map(rest, ~f=b =>
+          switch (Naming.two_names(ctx, a, b)) {
+          | Some({ in_part: false, _ }) =>
+            Some(Typ.pretty_print(a) ++ "=" ++ Typ.pretty_print(b))
+          | _ => None
+          }
+        )
+        @ go(rest)
+    );
+    go(names);
+  };
+};
+
 let record = (~path: string, e: Exp.t, m: Statics.Map.t): unit => {
   let infos =
     Id.Map.to_alist(m)
@@ -65,8 +133,8 @@ let record = (~path: string, e: Exp.t, m: Statics.Map.t): unit => {
         }
       )
     );
-  let errors =
-    List.count(infos, ~f=info => !List.is_empty(info.marks));
+  let strings = xs => `List(List.map(xs, ~f=x => `String(x)));
+  let errors = List.count(infos, ~f=info => !List.is_empty(info.marks));
   let line =
     `Assoc([
       ("source", `String(source^)),
@@ -74,6 +142,11 @@ let record = (~path: string, e: Exp.t, m: Statics.Map.t): unit => {
       ("named_sites", `Int(named_sites)),
       ("errors", `Int(errors)),
       ("warnings", `List(warnings)),
+      ("pairs", strings(pairs(infos))),
+      (
+        "disagree",
+        strings(List.filter_map(infos, ~f=whatever_expected(m))),
+      ),
       ("text", `String(text(e))),
     ]);
   let out =

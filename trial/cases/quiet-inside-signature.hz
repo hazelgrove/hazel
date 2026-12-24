@@ -1,0 +1,1 @@
+module M : { type T = Int; type U = T; let a : T; let b : U } = { type T = Int; type U = T; let a : T = 1; let b : U = 2 } in [M.a, M.b]

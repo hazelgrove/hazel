@@ -822,3 +822,6 @@ let to_product: list(t) => t;
    it; descending into a component starts over. */
 let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
+
+/* TRIAL: exported for Naming.names. */
+let path_type: (Ctx.t, t) => option(t);
