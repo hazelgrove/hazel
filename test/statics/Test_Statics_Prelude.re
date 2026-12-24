@@ -365,14 +365,19 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   );
 };
 
+/* Statics without the check for unresolved types, which is worth its time once
+   for a program: for laws that draw from the programs of another, and for tests
+   of the time that statics takes. */
+let statics_unchecked = (term): Statics.Map.t =>
+  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
 /* Statics gives the same map for a term it is asked about again, whose types
    are then not gone through again. */
 let checked: ObjectTable.t(Statics.Map.t, list(string)) =
   ObjectTable.create();
 
 let statics = term => {
-  let m =
-    fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+  let m = statics_unchecked(term);
   switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
   | [] => m
   | unresolved =>
