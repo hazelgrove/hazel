@@ -434,6 +434,34 @@ class BaseReadsAnotherProgram(unittest.TestCase):
         self.assertIsNone(i["programs"][0]["base"])
         self.assertEqual(i["programs"][0]["base_status"], "static-errors")
 
+    def test_head_crash_or_mismatch_is_not_hidden(self):
+        base_work = self.side(1640, 1)
+        head_work = self.side("error: Failure", 0)
+        w = pr.compare_work(base_work, head_work)
+        self.assertTrue(w["significant"])
+        self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+        old = dict(incr_program("a.hz", [10.0], [5.0]), static_errors=1)
+        for status in ("mismatch: final result", "error: Failure"):
+            with self.subTest(status=status):
+                bad = {"program": "a.hz", "status": status, "static_errors": 0}
+                i = pr.compare_incr(incr_side([old]), incr_side([bad]))
+                self.assertTrue(i["significant"])
+                self.assertEqual(i["skipped"], {})
+                self.assertEqual(i["programs"][0]["head_status"], status)
+        # Multi-round mismatch on head must not be hidden either.
+        ok_new = dict(incr_program("a.hz", [10.0], [5.0]), static_errors=0)
+        bad_r2 = {"program": "a.hz", "status": "mismatch: test results",
+                  "static_errors": 0}
+        i = pr.compare_incr(incr_side([old], [old]), incr_side([ok_new], [bad_r2]))
+        self.assertTrue(i["significant"])
+        self.assertEqual(i["skipped"], {})
+        # Ordinary skipped head statuses (e.g. indet) stay masked.
+        indet = {"program": "a.hz", "status": "indet", "static_errors": 0}
+        i = pr.compare_incr(incr_side([old]), incr_side([indet]))
+        self.assertFalse(i["significant"])
+        self.assertIn("base static-errors, head indet", i["skipped"])
+
 
 class WorkSides(unittest.TestCase):
     def test_head_not_run_when_base_failed(self):
