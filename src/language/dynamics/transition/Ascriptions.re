@@ -359,9 +359,11 @@ let through_unknown = (d: DHExp.t): option(list(Mod.t)) =>
    in signature order, ascribing each to its declared type, and, when a hole item
    in the signature could declare them, the module's other value members and its
    hole items as they are. If it keeps hole items, all are in the module's order,
-   which says what an item in a hole's place could bind again. A cast says less of a value and makes it forget
-   nothing: a type member is what the module's definition and the signature's say
-   together, so `type T = Int` at `type T = ?` stays.
+   which says what an item in a hole's place could bind again.
+
+   A cast says less of a value and makes it forget nothing: a type member is what
+   the module's definition and the signature's say together, so `type T = Int` at
+   `type T = ?` stays.
 
    None, which leaves the ascription stuck, for a module still evaluating, and for
    one that is no module of the signature, as for a tuple that does not fit its
@@ -621,23 +623,27 @@ let seal =
              extra_types @ undeclared @ holes @ type_members @ declared;
            } else if (sig_has_hole && has_hole) {
              /* Each stays at its place, before a hole item or after it. */
-             let is_of = (item, name) =>
-               Option.equal(String.equal, type_name(item), Some(name))
-               || List.mem(Mod.labels(item), name, ~equal=String.equal);
-             let names = (item: Mod.t) =>
-               Option.to_list(type_name(item)) @ Mod.labels(item);
+             let member = (item: Mod.t): option((bool, string)) =>
+               switch (type_name(item)) {
+               | Some(name) => Some((true, name))
+               | None =>
+                 List.hd(Mod.labels(item))
+                 |> Option.map(~f=label => (false, label))
+               };
+             let same = (item, other) =>
+               Option.equal(Poly.equal, member(item), member(other));
              let cast = type_members @ extra_types @ declared @ undeclared;
              let placed =
                List.filter_mapi(items, ~f=(i, item) =>
                  if (Mod.is_hole_item(item)) {
                    Some(item);
+                 } else if (List.exists(
+                              List.drop(items, i + 1),
+                              ~f=same(item),
+                            )) {
+                   None;
                  } else {
-                   let is_type = Option.is_some(type_name(item));
-                   let same = other =>
-                     Bool.equal(is_type, Option.is_some(type_name(other)))
-                     && List.exists(names(item), ~f=is_of(other));
-                   List.existsi(items, ~f=(j, later) => j > i && same(later))
-                     ? None : List.find(cast, ~f=same);
+                   List.find(cast, ~f=same(item));
                  }
                );
              let is_missing = item =>
@@ -698,6 +704,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => Some(e)
+      /* Any other type says something of what the inner one gives. */
       | _ => None
       }
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
