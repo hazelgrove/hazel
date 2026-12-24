@@ -4,50 +4,15 @@ open Language;
 /* 2254/F200. A type embedded in an elaborated term means the same in the
    empty context, where evaluation reads it (StaticsBase.embedded_typ). */
 
-let parse_exp = Test_Evaluator_Prelude.parse_exp;
+let parse_exp = AtOnce.exp;
 
-/* The names free in the types [exp] embeds that no `typfun` around them
-   binds: evaluation substitutes for those and can resolve no others. */
-let unresolved = (exp: Exp.t): list(string) => {
-  let found = ref([]);
-  let rec go = (~bound, exp: Exp.t): Exp.t => {
-    let within =
-      switch (exp.term) {
-      | TypFun(tp, _, _) => TPat.tyvars_of(tp) @ bound
-      /* No other form binds a type variable once elaborated. */
-      | _ => bound
-      };
-    let at_root = ref(true);
-    TermBase.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          if (at_root^) {
-            at_root := false;
-            continue(e);
-          } else {
-            go(~bound=within, e);
-          },
-      ~f_typ=
-        (_, ty) => {
-          found :=
-            List.filter(Typ.free_vars(ty), ~f=x =>
-              !List.mem(bound, x, ~equal=TyVar.equal)
-            )
-            @ found^;
-          ty;
-        },
-      exp,
-    );
-  };
-  ignore(go(~bound=[], exp): Exp.t);
-  List.map(found^, ~f=TyVar.written)
-  |> List.dedup_and_sort(~compare=String.compare);
-};
-
-let elaboration_resolves = (name, exp) => {
-  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
-  check(list(string), name ++ ": unresolved names", [], unresolved(elab));
-};
+let resolves = (name, elab) =>
+  check(
+    list(string),
+    name ++ ": unresolved names",
+    [],
+    Test_Elaboration.RuntimeSafeElaboration.unresolved_type_names(elab),
+  );
 
 let evaluates_to = (name, value, program) =>
   test_case(
@@ -62,7 +27,7 @@ let evaluates_to = (name, value, program) =>
         [],
         Haz3lcore.ErrorPrint.all(info_map),
       );
-      elaboration_resolves(name, exp);
+      resolves(name, elab);
       Test_Evaluator_Prelude.evaluation_test(
         "its value",
         parse_exp(value),
@@ -129,13 +94,17 @@ let tests = (
       "4",
       "type I = Int in let f : poly a -> (a, Option((a, I))) -> I = typfun a -> fun (x, y) -> case (if true then Some((x, 3)) else y) | Some((_, n)) => n + 1 | None => 0 end in f@<Bool>(true, None)",
     ),
-    test_case("the documentation's programs", `Quick, () =>
+    /* The quick run asks this of the reference slides, which
+       Test_Statics_ElabTypes elaborates anyway. */
+    test_case("the documentation's programs", `Slow, () =>
       List.concat_map(Test_MenhirCorpus.corpus_roots, ~f=ParsedCorpus.find_hz)
       |> List.iter(~f=path =>
-           ParsedCorpus.to_segment(~root=Exp, In_channel.read_all(path))
-           |> Option.iter(~f=seg =>
-                elaboration_resolves(path, Haz3lcore.MakeTerm.go(seg).term)
-              )
+           In_channel.read_all(path)
+           |> ParsedCorpus.normalize
+           |> AtOnce.exp
+           |> StandaloneProgram.statics_and_elab
+           |> snd
+           |> resolves(path)
          )
     ),
   ],

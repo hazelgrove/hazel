@@ -7,7 +7,7 @@ open Test_Statics_Prelude;
    through names and projections, and none once a type application is met. */
 
 let info_map = (program: string): Statics.Map.t =>
-  statics(parse_exp(program));
+  statics(AtOnce.exp(program));
 
 /* The errors as the user reads them, which name no ids. */
 let messages = (program: string): list(string) =>

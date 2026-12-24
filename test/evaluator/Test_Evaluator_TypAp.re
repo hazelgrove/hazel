@@ -73,8 +73,7 @@ let slide_test_results = (name: string): TestResults.t => {
       name,
       ~equal=String.equal,
     );
-  let exp =
-    Haz3lcore.Parser.to_term(slide.backup_text, ~root=Exp) |> Option.value_exn;
+  let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
   let (_, elab) =
     Statics.mk(
       CoreSettings.on,
