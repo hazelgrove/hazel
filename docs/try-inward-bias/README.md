@@ -32,8 +32,8 @@ Written without spaces: `n+m`, `a::b`, `a==b`, `a;b`, `x|>f`, `(n,m)` without a 
 Applications, lists, `case`, `if`, `let` and `-n` keep a position. The parentheses show the type of `(n,m)`
 and `(n:Int)`.
 
-In the programs of `hazel-programs`, 288 of 20,259 terms are unreached, 20 today. 188 of the new ones are
-projections, whose label now shows their type.
+In the programs of `hazel-programs`, 288 of 20,259 terms are unreached, 20 today (without the positions
+inside a token). 188 of the 268 new ones are projections, whose label now shows their type.
 
 What could show the others: a space beside the operator (works now); the inspector showing the type of a term
 that is selected whole; the inspector showing the operator under the mouse.
@@ -54,7 +54,8 @@ concave left nib, and the one for a label's `=`.
 
 Checked against the terms of the same programs: at 8,667 of 8,729 touching positions the indicated term is
 a part of the other. The 62 others are where the info map has another shape than the tiles: the definition
-sugar `f(x : T) =`, constructors in type sums (`Some(Int)`, one term), and some entries before a comma.
+sugar `f(x : T) =`, constructors in type sums (`Some(Int)`, one term), items of a signature before `;`, and some entries before a
+comma (not looked into).
 
 It looks at two pieces, so its own cost does not grow with the program. Finding the neighbours, as today,
 takes 3.5 µs a call in a program of 150 lines. Asking the terms instead would need statics, which lag behind
