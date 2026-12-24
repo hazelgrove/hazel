@@ -430,7 +430,14 @@ parameter. Nothing else is analyzed differently for what stands beside it.
 argument is not asked, so in `Some(1) == Some((a=1))` both are at `?`. Neighbours
 whose types disagree anywhere say nothing, not even where they agree: in
 `[(x, 1), (x, "a"), (Some(1), true)]`, `Some` is at `?`. The tail of a `::` has
-the type of its own head, so that is what it says.
+the type of its own head, so that is what it says: where the elements after a
+constructor have different types, it hears the first.
+
+Two limits have to do with modules. A constructor in a module hears nothing of
+what stands beside the module, so in `if b then M else { let v = Some(1) }` it is
+at `?`, whatever the `v` of `M` is. And a type is told with the names it is
+written with, as an expected type is: with `x : Option(M.T)`, a constructor
+beside `x` that is inside another module named `M` reads the `T` of that one.
 
 ## Elaboration of polymorphic constructors
 

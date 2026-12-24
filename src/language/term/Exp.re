@@ -859,7 +859,7 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find = (~f: t => bool, exp: t): option(t) => {
+let find_by_id = (id: Id.t, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
@@ -867,7 +867,7 @@ let find = (~f: t => bool, exp: t): option(t) => {
     map_term(
       ~f_exp=
         (cont, exp) =>
-          if (f(exp)) {
+          if (Id.equal(rep_id(exp), id)) {
             raise(M.Found(exp));
           } else {
             cont(exp);
@@ -880,10 +880,20 @@ let find = (~f: t => bool, exp: t): option(t) => {
   };
 };
 
-let find_by_id = (id: Id.t) => find(~f=e => Id.equal(rep_id(e), id));
-
-let has_constructor = (e: t): bool =>
-  Option.is_some(find(~f=e => Option.is_some(ctr_name(e)), e));
+let constructors_in = (e: t, known: Id.Map.t(bool)): Id.Map.t(bool) => {
+  let known = ref(known);
+  let found = ref(false);
+  let f_exp = (cont, e) => {
+    let found_before = found^;
+    found := Option.is_some(ctr_name(e));
+    let e = cont(e);
+    known := Id.Map.set(known^, ~key=rep_id(e), ~data=found^);
+    found := found^ || found_before;
+    e;
+  };
+  let _: t = map_term(~f_exp, e);
+  known^;
+};
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {

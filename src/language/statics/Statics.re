@@ -97,16 +97,33 @@ type beside = {
   /* What a pass for the types alone found, if there was one over an expression
      around this one: what stands side by side in here is looked up there. */
   types: Map.t,
+  /* Whether there is a constructor in it, for the expressions looked through so
+     far, and so that none is looked through again at every level it is in */
+  constructors: Id.Map.t(bool),
 };
 
 let nothing_beside = {
   says: Unknown(Internal) |> Typ.temp,
   types: Map.empty,
+  constructors: Id.Map.empty,
 };
 
 let beside_with = (~f, beside) => {
   ...beside,
   says: f(beside.says),
+};
+
+let has_constructor = (beside, e: Exp.t): bool =>
+  Id.Map.find(beside.constructors, Exp.rep_id(e))
+  |> Option.value(~default=false);
+
+let look_for_constructors = (es: list(Exp.t), beside) => {
+  ...beside,
+  constructors:
+    List.fold(es, ~init=beside.constructors, ~f=(known, e) =>
+      Id.Map.mem(known, Exp.rep_id(e))
+        ? known : Exp.constructors_in(e, known)
+    ),
 };
 
 /* only_type is set when the caller reads nothing but the type of the
@@ -506,34 +523,41 @@ and uexp_to_info_map =
      types alone leaves it out. */
   let side_by_side =
       (~beside, es: list((Ctx.t, Typ.t, Exp.t, Typ.t => Typ.t))): beside =>
-    if (only_type
-        || List.length(es) < 2
-        || !List.exists(es, ~f=((_, _, e, _)) => Exp.has_constructor(e))) {
+    if (only_type || List.length(es) < 2) {
       beside;
     } else {
-      let types =
-        List.fold(es, ~init=beside.types, ~f=(types, (ctx, ana, e, _)) =>
-          if (Id.Map.mem(types, Exp.rep_id(e))) {
-            types;
-          } else {
-            go(~ctx, ~ana, ~only_type=true, e, types) |> trd3;
-          }
+      let beside =
+        look_for_constructors(List.map(es, ~f=((_, _, e, _)) => e), beside);
+      let (open_, settled) =
+        List.partition_tf(es, ~f=((_, _, e, _)) =>
+          has_constructor(beside, e)
         );
-      let types_of =
-        List.filter_map(~f=((_, _, e, of_all)) =>
-          Map.lookup_exp(Exp.rep_id(e), types)
-          |> Option.map(~f=(info: Info.exp) => of_all(info.elab_syn_ty))
-        );
-      let settled =
-        List.filter(es, ~f=((_, _, e, _)) => !Exp.has_constructor(e));
-      {
-        says:
-          said_by(
-            ~around=beside.says,
-            ~settled=types_of(settled),
-            types_of(es),
-          ),
-        types,
+      if (List.is_empty(open_)) {
+        beside;
+      } else {
+        let types =
+          List.fold(es, ~init=beside.types, ~f=(types, (ctx, ana, e, _)) =>
+            if (Id.Map.mem(types, Exp.rep_id(e))) {
+              types;
+            } else {
+              go(~ctx, ~ana, ~only_type=true, e, types) |> trd3;
+            }
+          );
+        let types_of =
+          List.filter_map(~f=((_, _, e, of_all)) =>
+            Map.lookup_exp(Exp.rep_id(e), types)
+            |> Option.map(~f=(info: Info.exp) => of_all(info.elab_syn_ty))
+          );
+        {
+          ...beside,
+          says:
+            said_by(
+              ~around=beside.says,
+              ~settled=types_of(settled),
+              types_of(es),
+            ),
+          types,
+        };
       };
     };
   let alike = (~ctx=ctx, ~ana, e) => (ctx, ana, e, Fn.id);
@@ -3114,9 +3138,10 @@ and uexp_to_info_map =
       );
     | Match(scrut, rules) =>
       let (ps, es) = List.unzip(rules);
+      let beside = look_for_constructors([scrut], beside);
       /* A pattern says of what type its value is, `x : O(Int)`. */
       let scrut_says =
-        Exp.has_constructor(scrut)
+        has_constructor(beside, scrut)
           ? said_by(
               List.map(ps, ~f=p =>
                 binder_info(~is_synswitch=true, ~ana=syn, p).syn_ty

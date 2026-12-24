@@ -91,8 +91,9 @@ let get_fn_def_id: t => option(Id.t);
    the only way to write it: (1) is just 1. */
 let to_tuple: list(TupleEntry.t(t)) => t;
 let find_by_id: (Id.t, t) => option(t);
-/* Whether a constructor is written anywhere in it */
-let has_constructor: t => bool;
+/* Adds, for the expression and each one inside it, whether a constructor is
+   written anywhere in that one */
+let constructors_in: (t, Id.Map.t(bool)) => Id.Map.t(bool);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);
 let written_apart: t => t;
