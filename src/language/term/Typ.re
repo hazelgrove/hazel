@@ -639,7 +639,7 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | TypParamAp(ty1, ty2) => TypParamAp(go(ty1), go(ty2)) |> rewrap
       | TypTuple(ts) => TypTuple(List.map(~f=go, ts)) |> rewrap
       | Prod(tys) => Prod(List.map(~f=map_entry(go), tys)) |> rewrap
-      | Sum(sm) => Sum(ConstructorMap.map(Option.map(~f=go), sm)) |> rewrap
+      | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
       | Poly(tp2, ty) when binder_shadows_x(tp2) => Poly(tp2, ty) |> rewrap
       | Poly(tp2, ty) =>
         let (tp2', ty') = avoid_capture(tp2, ty);
@@ -2801,7 +2801,7 @@ and normalize_term =
       ? ProdExtension(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
       : normalize(ctx, reduct);
   | Sum(ts) =>
-    Sum(ConstructorMap.map(Option.map(~f=normalize(ctx)), ts)) |> rewrap
+    Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
   | Rec(tpat, ty) =>
     /* NOTE: Dummy tvar added has fake id but shouldn't matter
        as in current implementation Recs do not occur in the
@@ -3107,7 +3107,7 @@ and desugar_within = (ctx, ty) => {
   | List(t) => List(desugar_sig(ctx, t)) |> rewrap
   | TypAbs(tp, t) => TypAbs(tp, desugar_sig(ctx, t)) |> rewrap
   | Sum(sm) =>
-    Sum(ConstructorMap.map(Option.map(~f=desugar_sig(ctx)), sm)) |> rewrap
+    Sum(ConstructorMap.map_preserving(desugar_sig(ctx), sm)) |> rewrap
   | Rec(tpat, t) => Rec(tpat, desugar_sig(ctx, t)) |> rewrap
   | Poly(tpat, t) => Poly(tpat, desugar_sig(ctx, t)) |> rewrap
   | ProdProjection(t, label) =>
