@@ -402,7 +402,78 @@ let resolved =
         ignore(Typ.resolve_vars(bound, make(n, leaf())))
       )
     )
-  );
+  )
+  @ [
+    at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
+      ignore(Typ.to_member_refs(~siblings=[(x, "T")], doubled(n, var())))
+    ),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "resolved_items (map_member_refs), doubled",
+      n => {
+        let leaf =
+          t(
+            TypeMember({
+              up: 0,
+              path: ["T"],
+            }),
+          );
+        let items = [
+          Sig.temp(
+            SigType(TPat.temp(Var(TyVar.of_written("T"))), int_ty()),
+          ),
+          Sig.temp(
+            SigLet(
+              Pat.fresh(Asc(Pat.fresh(Var("v")), doubled(n, leaf))),
+            ),
+          ),
+        ];
+        ignore(Typ.resolved_items(Closed(ClosedSig.of_items(items))));
+      },
+    ),
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "leave_scope, doubled",
+      n => {
+        let m = TyVar.of_written("m");
+        let m_sig =
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items([
+                  Sig.temp(
+                    SigType(
+                      TPat.temp(Var(TyVar.of_written("T"))),
+                      int_ty(),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        let inner =
+          Ctx.extend(
+            Ctx.empty,
+            VarEntry({
+              name: m,
+              id: Id.invalid,
+              typ: m_sig,
+              custom_statics: None,
+            }),
+          );
+        let leaf =
+          t(
+            ProdProjection(
+              t(Var(m)),
+              IdTagged.FreshGrammar.Label.label("T"),
+            ),
+          );
+        ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
+      },
+    ),
+  ];
 
 let shapes = [
   ("doubled", doubled),

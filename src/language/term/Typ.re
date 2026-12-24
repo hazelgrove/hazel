@@ -831,62 +831,66 @@ let has_member_ref: t => bool =
 /* [ty], the type of an item of a signature, with [f] of each reference to a
    member of that signature in its place: of its `TypeMember` leaves, those that
    lead out of all the signatures inside [ty], and no further. */
-let rec map_member_refs = (~up=0, ~f: (list(string), t) => t, ty: t): t =>
-  if (!has_member_ref(ty)) {
-    ty;
-  } else {
-    map_term(
-      ~f_typ=
-        (continue, ty) => {
-          let (term, rewrap) = unwrap(ty);
-          switch (term) {
-          | TypeMember({ up: out, path }) =>
-            Int.equal(out, up) ? f(path, ty) : ty
-          | Sig(Closed(items)) =>
-            Sig(
-              Closed(
-                ClosedSig.map(
-                  Sig.map_typ(map_member_refs(~up=up + 1, ~f)),
-                  items,
-                ),
+let map_member_refs = (~up=0, ~f: (list(string), t) => t, ty: t): t => {
+  let rec at_depth = (~up: int): (t => t) => {
+    let visits = TypWalk.visits();
+    ty =>
+      if (!has_member_ref(ty)) {
+        ty;
+      } else {
+        map_term(
+          ~f_typ=
+            (continue, ty) =>
+              TypWalk.visit(
+                visits,
+                ty,
+                () => {
+                  let (term, rewrap) = unwrap(ty);
+                  switch (term) {
+                  | TypeMember({ up: out, path }) =>
+                    Int.equal(out, up) ? f(path, ty) : ty
+                  | Sig(Closed(items)) =>
+                    let inside = at_depth(~up=up + 1);
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    |> rewrap;
+                  | ProofOf(_) => ty
+                  | Sig(Open(_))
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Deferral
+                  | Label(_)
+                  | Var(_)
+                  | Parens(_)
+                  | Projector(_)
+                  | List(_)
+                  | Arrow(_)
+                  | Sum(_)
+                  | Prod(_)
+                  | Rec(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdProjection(_)
+                  | ProdExtension(_) => continue(ty)
+                  };
+                },
               ),
-            )
-            |> rewrap
-          | ProofOf(_) => ty
-          | Sig(Open(_))
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Deferral
-          | Label(_)
-          | Var(_)
-          | Parens(_)
-          | Projector(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | ProdProjection(_)
-          | ProdExtension(_) => continue(ty)
-          };
-        },
-      ty,
-    );
+          ty,
+        );
+      };
   };
+  at_depth(~up, ty);
+};
 
 /* [ty], the type of an item of a signature, with each mention of a member in
    [siblings], given as the name it is bound as and its label, made a reference
    to the member by where it is: the type `T` is `this.T`, and the path `I.T`,
    projected from the module `I`, `this.I.T`. Inside a signature in [ty] the
    member is as many signatures further out. */
-let rec to_member_refs_from =
-        (~up: int, ~siblings: list((TyVar.t, string)), ty: t): t => {
-  let go = to_member_refs_from(~up, ~siblings);
+let to_member_refs_from =
+    (~up: int, ~siblings: list((TyVar.t, string)), ty: t): t => {
   /* The variable a path is projected from, and its labels. */
   let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
     switch (term_of(ty)) {
@@ -898,7 +902,7 @@ let rec to_member_refs_from =
     /* No other form is a path. */
     | _ => None
     };
-  let reference = (ty: t): option(t) => {
+  let reference = (~up: int, ty: t): option(t) => {
     let (_, rewrap) = unwrap(ty);
     Option.bind(path_of(ty), ~f=((x, labels)) =>
       List.Assoc.find(siblings, x, ~equal=TyVar.equal)
@@ -914,53 +918,59 @@ let rec to_member_refs_from =
   if (List.is_empty(siblings)) {
     ty;
   } else {
-    map_term(
-      ~f_typ=
-        (continue, ty) => {
-          let (term, rewrap) = unwrap(ty);
-          switch (term) {
-          | Var(_)
-          | ProdProjection(_) =>
-            switch (reference(ty)) {
-            | Some(ty) => ty
-            | None => continue(ty)
-            }
-          | Sig(Closed(items)) =>
-            Sig(
-              Closed(
-                ClosedSig.map(
-                  Sig.map_typ(to_member_refs_from(~up=up + 1, ~siblings)),
-                  items,
-                ),
+    let rec at_depth = (~up: int): (t => t) => {
+      let visits = TypWalk.visits();
+      let rec go = (ty: t): t =>
+        map_term(
+          ~f_typ=
+            (continue, ty) =>
+              TypWalk.visit(
+                visits,
+                ty,
+                () => {
+                  let (term, rewrap) = unwrap(ty);
+                  switch (term) {
+                  | Var(_)
+                  | ProdProjection(_) =>
+                    switch (reference(~up, ty)) {
+                    | Some(ty) => ty
+                    | None => continue(ty)
+                    }
+                  | Sig(Closed(items)) =>
+                    let inside = at_depth(~up=up + 1);
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    |> rewrap;
+                  /* A constructor is no type variable, though map_term walks it as
+                     one. */
+                  | Sum(sm) =>
+                    Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
+                  | ProofOf(_) => ty
+                  | Sig(Open(_))
+                  | TypeMember(_)
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Deferral
+                  | Label(_)
+                  | Parens(_)
+                  | List(_)
+                  | Projector(_)
+                  | Arrow(_)
+                  | Prod(_)
+                  | Rec(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdExtension(_) => continue(ty)
+                  };
+                },
               ),
-            )
-            |> rewrap
-          /* A constructor is no type variable, though map_term walks it as
-             one. */
-          | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
-          | ProofOf(_) => ty
-          | Sig(Open(_))
-          | TypeMember(_)
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Deferral
-          | Label(_)
-          | Parens(_)
-          | List(_)
-          | Projector(_)
-          | Arrow(_)
-          | Prod(_)
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | ProdExtension(_) => continue(ty)
-          };
-        },
-      ty,
-    );
+          ty,
+        );
+      go;
+    };
+    at_depth(~up, ty);
   };
 };
 
@@ -2004,80 +2014,91 @@ type var_occurrence = {
    with a path from a type member (`this.T.a`). One into a sibling module
    (`this.I.T`) reads as its path. [scopes]: the
    type members of the signatures around [ty], the innermost first. */
-let rec members_as_vars =
-        (~scopes: list(list((string, TyVar.t)))=[], ty: t): t =>
-  if (!has_member_ref(ty)) {
-    ty;
-  } else {
-    map_term(
-      ~f_typ=
-        (continue, ty) => {
-          let (term, rewrap) = unwrap(ty);
-          switch (term) {
-          | TypeMember({ up, path } as member) =>
-            let mention =
-              switch (path) {
-              | [name, ...labels] =>
-                List.nth(scopes, up)
-                |> Option.bind(
-                     ~f=List.Assoc.find(~equal=String.equal, _, name),
-                   )
-                |> Option.map(~f=x => project(Var(x) |> temp, labels))
-              | [] => None
-              };
-            term_of(
-              Option.value_or_thunk(mention, ~default=() =>
-                member_as_written(member)
+let members_as_vars = (~scopes: list(list((string, TyVar.t)))=[], ty: t): t => {
+  let rec in_scopes = (scopes: list(list((string, TyVar.t)))): (t => t) => {
+    let visits = TypWalk.visits();
+    ty =>
+      if (!has_member_ref(ty)) {
+        ty;
+      } else {
+        map_term(
+          ~f_typ=
+            (continue, ty) =>
+              TypWalk.visit(
+                visits,
+                ty,
+                () => {
+                  let (term, rewrap) = unwrap(ty);
+                  switch (term) {
+                  | TypeMember({ up, path } as member) =>
+                    let mention =
+                      switch (path) {
+                      | [name, ...labels] =>
+                        List.nth(scopes, up)
+                        |> Option.bind(
+                             ~f=List.Assoc.find(~equal=String.equal, _, name),
+                           )
+                        |> Option.map(~f=x =>
+                             project(Var(x) |> temp, labels)
+                           )
+                      | [] => None
+                      };
+                    term_of(
+                      Option.value_or_thunk(mention, ~default=() =>
+                        member_as_written(member)
+                      ),
+                    )
+                    |> rewrap;
+                  | Sig(Closed(items)) =>
+                    let declared =
+                      List.filter_map(
+                        ClosedSig.items(items), ~f=(item: Sig.t) =>
+                        switch (item.term) {
+                        | SigType(tp, _) =>
+                          TPat.alias_head(tp)
+                          |> Option.map(~f=((x, _, _)) =>
+                               (TyVar.written(x), x)
+                             )
+                        | SigLet(_)
+                        | SigModule(_)
+                        | Invalid(_)
+                        | EmptyHole
+                        | MultiHole(_) => None
+                        }
+                      );
+                    let inside = in_scopes([declared, ...scopes]);
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
+                    |> rewrap;
+                  | ProofOf(_) => ty
+                  | Sig(Open(_))
+                  | Unknown(_)
+                  | Atom(_)
+                  | DrvQuoteTy(_)
+                  | Deferral
+                  | Label(_)
+                  | Var(_)
+                  | Parens(_)
+                  | Projector(_)
+                  | List(_)
+                  | Arrow(_)
+                  | Sum(_)
+                  | Prod(_)
+                  | Rec(_)
+                  | Poly(_)
+                  | TypAbs(_)
+                  | TypParamAp(_)
+                  | TypTuple(_)
+                  | ProdProjection(_)
+                  | ProdExtension(_) => continue(ty)
+                  };
+                },
               ),
-            )
-            |> rewrap;
-          | Sig(Closed(items)) =>
-            let declared =
-              List.filter_map(ClosedSig.items(items), ~f=(item: Sig.t) =>
-                switch (item.term) {
-                | SigType(tp, _) =>
-                  TPat.alias_head(tp)
-                  |> Option.map(~f=((x, _, _)) => (TyVar.written(x), x))
-                | SigLet(_)
-                | SigModule(_)
-                | Invalid(_)
-                | EmptyHole
-                | MultiHole(_) => None
-                }
-              );
-            let scopes = [declared, ...scopes];
-            Sig(
-              Closed(
-                ClosedSig.map(Sig.map_typ(members_as_vars(~scopes)), items),
-              ),
-            )
-            |> rewrap;
-          | ProofOf(_) => ty
-          | Sig(Open(_))
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Deferral
-          | Label(_)
-          | Var(_)
-          | Parens(_)
-          | Projector(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_)
-          | TypParamAp(_)
-          | TypTuple(_)
-          | ProdProjection(_)
-          | ProdExtension(_) => continue(ty)
-          };
-        },
-      ty,
-    );
+          ty,
+        );
+      };
   };
+  in_scopes(scopes, ty);
+};
 
 /* show_vars_in, for types with their written type functions applied. */
 let show_vars_in_applied =
@@ -3992,36 +4013,39 @@ let leave_scope =
         List.mem(escaping, root, ~equal=TyVar.equal)
         && !List.mem(keep, root, ~equal=TyVar.equal)
       );
+    let visits = TypWalk.visits();
     let rec go = ty =>
       map_term(
         ~f_typ=
           (continue, ty) =>
-            switch (term_of(ty)) {
-            | ProdProjection(_) when escapes(ty) =>
-              go(path_definition(inner, ty))
-            | ProdProjection(_)
-            | Unknown(_)
-            | Atom(_)
-            | DrvQuoteTy(_)
-            | Var(_)
-            | List(_)
-            | Arrow(_)
-            | Sum(_)
-            | Prod(_)
-            | Deferral
-            | Label(_)
-            | Parens(_)
-            | Projector(_)
-            | Rec(_)
-            | Poly(_)
-            | TypAbs(_)
-            | TypParamAp(_)
-            | TypTuple(_)
-            | ProofOf(_)
-            | ProdExtension(_)
-            | Sig(_)
-            | TypeMember(_) => continue(ty)
-            },
+            TypWalk.visit(visits, ty, () =>
+              switch (term_of(ty)) {
+              | ProdProjection(_) when escapes(ty) =>
+                go(path_definition(inner, ty))
+              | ProdProjection(_)
+              | Unknown(_)
+              | Atom(_)
+              | DrvQuoteTy(_)
+              | Var(_)
+              | List(_)
+              | Arrow(_)
+              | Sum(_)
+              | Prod(_)
+              | Deferral
+              | Label(_)
+              | Parens(_)
+              | Projector(_)
+              | Rec(_)
+              | Poly(_)
+              | TypAbs(_)
+              | TypParamAp(_)
+              | TypTuple(_)
+              | ProofOf(_)
+              | ProdExtension(_)
+              | Sig(_)
+              | TypeMember(_) => continue(ty)
+              }
+            ),
         ty,
       );
     go(ty);
