@@ -35,4 +35,5 @@ let elements_noun: t => string =
   | Pat(ListLit) => "Elements"
   | Exp(ListConcat)
   | Exp(BinOp(Poly(_))) => "Operands"
+  /* The word that is right for the parts of every form. */
   | _ => "Sub-expressions";

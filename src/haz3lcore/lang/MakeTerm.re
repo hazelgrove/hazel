@@ -608,6 +608,7 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
 let is_ctr_headed: Any.t => bool =
   fun
   | Typ({ term: Var(name), _ }) => Token.is_ctr(TyVar.written(name))
+  /* Only a type variable is a name by itself. */
   | _ => false;
 
 let is_exp_kid: Any.t => bool =
@@ -1036,6 +1037,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
           (Module(flatten_mod(body)), ids);
+        /* Any other body is a single item, whatever it is. */
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
@@ -1524,6 +1526,8 @@ and typ = unsorted => {
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
   switch (term) {
   | Prod(entries) => own_eq_tiles(entries, Typ(t))
+  /* The `=`s belong to the entries of a tuple type, and only that has
+     entries. */
   | _ => ()
   };
   t;
@@ -1663,6 +1667,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       ret(Sum([parse_sum_term(t)]))
+    /* Tiles that make no form, whichever they are, are kept in a hole. */
     | _ => ret(hole(tm))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
@@ -1689,6 +1694,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
              /* as in exp_term */
              | { term: Prod([Labeled(_, l, v)]), annotation } =>
                Grammar.Labeled(annotation, l, v)
+             /* What is no single labeled entry is the entry itself. */
              | _ => Unlabeled(child)
              }
            );
@@ -2237,6 +2243,7 @@ let for_projection =
         | Typ =>
           switch (typ(unsorted)) {
           | { term: Prod(_), _ } => None
+          /* Only a bare tuple is not well-structured by itself. */
           | _ => Some(Typ(typ(unsorted)))
           }
         | TPat =>

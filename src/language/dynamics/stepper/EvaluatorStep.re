@@ -55,6 +55,8 @@ let rec matches =
   let (act, idx) =
     switch (ctx) {
     | Term({ term: Filter(_, _), _ }) => (pact, pidx)
+    /* No filter picks out a filter form, only what is in it. Every other
+       form takes the newest action whose pattern it matches. */
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -211,6 +213,7 @@ let rec matches =
         ids: [Id.mk()],
       }),
     )
+  /* What was found inside stands, whatever the form. */
   | _ => (ract, ridx, rctx)
   };
 };

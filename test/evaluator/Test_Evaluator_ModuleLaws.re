@@ -877,6 +877,34 @@ let filled_gives_the_same = drawn => {
   true;
 };
 
+/* A hole that an item binds can still bind any member, as an item in the place of a
+   hole item can: a program gives the same with either. */
+let holes_in_items = [
+  "let ? = 20",
+  "let (?, _) = (20, 1)",
+  "module ? = { let z = 20 }",
+];
+let binds_a_hole_as_a_hole_item = drawn => {
+  let program = with_hole_filled(drawn, "?");
+  let result = result_of(program);
+  List.iter(
+    holes_in_items,
+    ~f=item => {
+      let bound = with_hole_filled(drawn, item);
+      if (Option.is_some(result)) {
+        incr(laws_said);
+      };
+      check(
+        option(string),
+        program ++ ", and " ++ bound,
+        result,
+        result_of(bound),
+      );
+    },
+  );
+  true;
+};
+
 /* A module without a hole never waits: what is asked of it gives through `?` what it
    gives where nothing does. */
 let whole_modules_do_not_wait = drawn => {
@@ -1294,6 +1322,14 @@ let tests = (
       ~print=without_hole,
       gen_with_hole,
       whole_modules_do_not_wait,
+    ),
+    law(
+      "A program gives the same around a hole that an item binds and a hole item",
+      ~count=100,
+      ~enough=100,
+      ~print=with_hole_filled(_, "?"),
+      gen_with_hole,
+      binds_a_hole_as_a_hole_item,
     ),
   ],
 );

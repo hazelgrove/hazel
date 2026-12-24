@@ -26,7 +26,8 @@ module Local = {
       switch (term) {
       | InfoExp({ user_term, _ }) =>
         switch (Exp.term_of(user_term)) {
-        | Let(_, def, _) => Some(Exp.rep_id(def))
+        | Let(_, def, _)
+        | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
         | _ => None
         }
       | InfoMod({ user_term, _ }) =>

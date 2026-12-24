@@ -194,7 +194,16 @@ module Map = {
             _,
           }) =>
           Some(Info.id_of(ci))
-        | _ => None
+        | InfoDrv(_)
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
         }
       };
     Option.value_map(binding_id, ~default=[], ~f=binding_id =>
@@ -228,7 +237,15 @@ module Map = {
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
-        | _ => climb(rest)
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => climb(rest)
         };
       };
     climb(Info.ancestors_of(ci_binder));

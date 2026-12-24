@@ -66,6 +66,27 @@ let test_bare_expression =
     parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
+/* A hole binder may still bind any member, as a hole item may be one. */
+let test_hole_binder =
+  test_case(
+    "A hole binder that has run is a hole item",
+    `Quick,
+    () => {
+      let sig_ = "{ let x : Int; let y : Int }";
+      List.iter(
+        ~f=
+          ((expected, program)) =>
+            parse_and_evaluate_test(expected, program),
+        [
+          ("{ let x = 1; ? }", "{ let x = 1; let ? = 2 }"),
+          ("{ let x = 1; ? }", "{ let (x, ?) = (1, 2) }"),
+          ("{ let x = 1; ? }", "{ let x = 1; module ? = { let z = 2 } }"),
+          ("1", "let m : " ++ sig_ ++ " = { let x = 1; let ? = 2 } in m.x"),
+        ],
+      );
+    },
+  );
+
 /* Test module with function binding */
 let test_module_with_function =
   test_case("Module with function binding", `Quick, () => {
@@ -1205,6 +1226,7 @@ let tests = (
     test_module_access,
     test_bound_module_member_access,
     test_bare_expression,
+    test_hole_binder,
     test_module_with_function,
     test_module_with_shorthand_function,
     test_module_shorthand_under_signature,

@@ -1606,7 +1606,10 @@ module Transition = (EV: EV_MODE) => {
                     Mod.add_modval(prefix, Mod.label(item, x), v),
                 ~init=prefix,
                 env',
-              );
+              )
+              /* A hole where a member could be bound is a hole item from here
+                 on: it may still be a member of any name. */
+              @ (Mod.is_hole_item(item) ? [Mod.fresh(EmptyHole)] : []);
             let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
               RecordPatMatch({

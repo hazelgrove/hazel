@@ -63,7 +63,6 @@ let extra_members:
 let mark_extra_members:
   (list(Mod.t), (list(Var.t), list(Var.t)), StaticsBase.Map.t) =>
   (list(Mark.t), StaticsBase.Map.t);
-let has_hole_binder: list(Mod.t) => bool;
 
 /* Use the expected type for disagreements already reported on an item. */
 let sealed:
