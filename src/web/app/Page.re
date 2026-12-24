@@ -104,7 +104,9 @@ module Update = {
     };
   };
 
-  /* Editors feeding the Problems sidebar, paired with display labels.
+  /* The editors of the cells shown (but for a tutorial's hidden tests, the
+     last cell, shown to instructors), for the Problems sidebar and for
+     RefractorShift, paired with display labels.
      `None` labels indicate no section header. */
   let get_problem_editors =
       (model: Model.t): list((option(string), list(CodeEditable.Model.t))) => {
@@ -206,6 +208,9 @@ module Update = {
        (an unconditional scroll here jumped the view back to it, and a click
        aimed below landed on something else). */
     | SetFontMetrics(fm) =>
+      /* Drawn with the metrics as they were */
+      ProjectorView.ViewCache.clear();
+      Haz3lcore.TableRenderer.forget_cells();
       {
         ...model,
         globals: {
@@ -213,7 +218,7 @@ module Update = {
           font_metrics: fm,
         },
       }
-      |> Updated.return_quiet(~scroll=IfCaretVisible)
+      |> Updated.return_quiet(~scroll=IfCaretVisible);
     | Set(action) =>
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(model.editors));
@@ -325,6 +330,12 @@ module Update = {
         },
       }
       |> return_quiet
+    | Redraw =>
+      {
+        ...model,
+        globals: model.globals,
+      }
+      |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
       Export.import_all(
@@ -333,6 +344,9 @@ module Update = {
         ~exercise_specs=ExerciseSettings.exercises,
         ~tutorial_specs=TutorialSettings.lessons,
       );
+      /* the imported color scheme: the theme is applied at startup, not
+         by whichever mode is open */
+      ConfigurationMode.apply_theme_at_startup();
       Store.load() |> return;
     | ExportForInit =>
       let (filename, contents) =
@@ -510,6 +524,13 @@ module Update = {
         action,
         model,
       );
+    /* The selection is held apart from the editors it points into, so any
+       edit or slide switch may strand it. */
+    let model = {
+      ...model,
+      selection:
+        Editors.Selection.clamp(~selection=model.selection, model.editors),
+    };
     /* Synchronize after every update, including startup and mode changes.
        Only Probes lessons apply overrides; leaving restores user settings. */
     let lesson =
@@ -1099,6 +1120,7 @@ module View = {
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=
       (() => inject(Globals(Set(SampleStickyInPlace))));
+    OpenMenu.redraw := (() => inject(Globals(Redraw)));
     let cursor =
       Selection.get_cursor_info(~inject, ~selection=model.selection, model);
     NinjaKeys.initialize(

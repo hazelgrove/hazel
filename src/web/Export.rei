@@ -6,6 +6,8 @@ type all = {
   tutorial: string,
   exercise: string,
   documentation: string,
+  [@default ""]
+  configuration: string,
   log: string,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -16,6 +18,13 @@ type all_public = {
   tutorial: string,
   log: string,
 };
+let mk_all:
+  (
+    ~core_settings: Language.CoreSettings.t,
+    ~instructor_mode: bool,
+    ~log: string
+  ) =>
+  all;
 let export_all:
   (~settings: 'a, ~instructor_mode: bool, ~log: string) =>
   Ppx_yojson_conv_lib.Yojson.Safe.t;

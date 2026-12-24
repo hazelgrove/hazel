@@ -51,12 +51,20 @@ let fake_browser = {|
     this.setRequestHeader = function (k, v) { headers.push(k + ": " + v); };
     this.send = function () {};
   };
+  /* An import paints the imported color scheme on the page. js_of_ocaml keeps
+     `document` as it was when the tests loaded, so add to it. */
+  var root = globalThis.document.documentElement;
+  globalThis.document.documentElement = { style: { setProperty: function () {} } };
   globalThis.__fake_browser = {
     log: function () { return log.join("\n"); },
     kv: function () { return JSON.stringify(kv); },
     log_reads: function () { return String(reads); },
     headers: function () { return headers.join("\n"); },
-    restore: function () { Object.assign(globalThis, before); delete globalThis.__fake_browser; }
+    restore: function () {
+      Object.assign(globalThis, before);
+      globalThis.document.documentElement = root;
+      delete globalThis.__fake_browser;
+    }
   };
 })()
 |};

@@ -814,6 +814,7 @@ let import_log_from =
       tutorial: "",
       exercise: "",
       documentation: "",
+      configuration: "",
       log: "()",
     })
     |> Yojson.Safe.to_string
