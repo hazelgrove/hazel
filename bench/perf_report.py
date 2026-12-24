@@ -137,12 +137,26 @@ def editor_sides(base, head, measure):
     return b, measure("head")
 
 
+def head_broken(h):
+    """A head status that is always a bug on the head (a crash, an
+    incremental/from-scratch mismatch, or inconsistent rounds), not a
+    program the harness simply skips."""
+    statuses = h.get("round_statuses") or [h["status"]]
+    return any(
+        s.startswith(("error:", "mismatch:", "invalid ", "edit mismatch",
+                      "count mismatch"))
+        for s in statuses
+    )
+
+
 def as_read(b, h):
     """The base's result for a program, given the head's. Both sides run the
     head's programs, so a base with more static errors than the head (syntax
     the PR adds, say) evaluated another program than the head did: its
-    result is nothing to compare with."""
-    if b.get("static_errors", 0) > h.get("static_errors", float("inf")):
+    result is nothing to compare with, unless the head itself crashed or
+    mismatched."""
+    if (not head_broken(h)
+            and b.get("static_errors", 0) > h.get("static_errors", float("inf"))):
         return {**b, "status": "static-errors", "steps": None}
     return b
 
