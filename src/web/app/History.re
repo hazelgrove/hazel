@@ -67,10 +67,12 @@ module Update = {
       };
   };
 
-  /* Undo and redo replace the page without Editors.Update.update. */
+  /* Undo and redo replace the page without Editors.Update.update. The
+     instructor mode is that of `state`, whose exercises are saved: undoing the
+     toggle must not save them without their instructor-only cells. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     Editors.Store.save_left(
-      ~instructor_mode=from.globals.settings.instructor_mode,
+      ~instructor_mode=state.globals.settings.instructor_mode,
       ~from=from.editors,
       state.editors,
     );
