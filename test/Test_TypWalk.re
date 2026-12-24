@@ -473,6 +473,57 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ),
 ];
 
+/* `(B1.T, …, Bn.T)` where each `Bi` is hidden by another, and so many other
+   modules are in scope. */
+let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
+  let module_of = (ty: Typ.t): Typ.t =>
+    t(
+      Sig(
+        Closed(
+          ClosedSig.of_items([
+            Sig.temp(SigType(TPat.temp(Var(TyVar.of_written("T"))), ty)),
+          ]),
+        ),
+      ),
+    );
+  let bind = (ctx, name, typ) =>
+    Ctx.extend(
+      ctx,
+      VarEntry({
+        name,
+        id: Id.invalid,
+        typ,
+        custom_statics: None,
+      }),
+    );
+  let names = prefix =>
+    List.init(n, ~f=i =>
+      TyVar.at(prefix ++ Int.to_string(i), Binder(Id.mk()))
+    );
+  let hidden = names("B");
+  let bind_all = (ty, ctx, names) =>
+    List.fold(names, ~init=ctx, ~f=(ctx, name) =>
+      bind(ctx, name, module_of(ty()))
+    );
+  let ctx =
+    [
+      (int_ty, hidden),
+      (int_ty, names("M")),
+      (() => t(Atom(Bool)), names("B")),
+    ]
+    |> List.fold(~init=Ctx.empty, ~f=(ctx, (ty, names)) =>
+         bind_all(ty, ctx, names)
+       );
+  let path = name =>
+    t(
+      ProdProjection(t(Var(name)), IdTagged.FreshGrammar.Label.label("T")),
+    );
+  (
+    ctx,
+    t(Prod(List.map(hidden, ~f=name => Grammar.Unlabeled(path(name))))),
+  );
+};
+
 /* Once under each binder: a resolved name is apart from those around it. */
 let resolved =
   List.map(
@@ -486,6 +537,16 @@ let resolved =
   @ [
     at_once(~count=looks, ~n=10, "names shown, signatures of a type", n =>
       ignore(Naming.called_here(bound, signature_of_type(n, var())))
+    ),
+    at_once(
+      ~count=looks,
+      ~n=20,
+      ~growth=3,
+      "names shown, hidden paths among modules",
+      n => {
+        let (ctx, ty) = hidden_paths(n);
+        ignore(Naming.called_here(ctx, ty));
+      },
     ),
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
