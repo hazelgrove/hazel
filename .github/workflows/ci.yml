@@ -210,3 +210,31 @@ jobs:
       }}
     uses: ./.github/workflows/coverage.yml
     secrets: inherit
+
+  # What the quick tests cost beside dev's stored numbers (docs/performance.md,
+  # "Test times"): a check run of its own, which is never red. A job of its own,
+  # so that the one running the branch's tests holds no write token.
+  test-times:
+    name: Compare test times
+    needs: checks
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: write
+    steps:
+      - name: Checkout the script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: bench/test_times.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Informational: GitHub not answering must not fail the run.
+      - name: Compare with dev
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 bench/test_times.py compare --check --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
