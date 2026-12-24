@@ -43,6 +43,7 @@ let display_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  cut_types: false,
   project_tables: false,
 };
 

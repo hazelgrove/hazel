@@ -23,6 +23,7 @@ let code_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  cut_types: true,
   project_tables: false,
 };
 
@@ -171,7 +172,7 @@ let field_collapsible =
 
 let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
   if (raw) {
-    field_str(label, Typ.show(typ));
+    field_str(label, Typ.show(Typ.cut_to_show(typ)));
   } else {
     let seg =
       Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);

@@ -9,7 +9,7 @@ let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   let (typ, _) =
     typ
     |> Typ.apply_written_abs
-    |> Typ.truncate_shared
+    |> Typ.cut_to_show
     |> Typ.forget_tokens
     |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
@@ -80,6 +80,11 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
+  let (typ, against) =
+    Typ.cut_to_compare(
+      Typ.apply_written_abs(typ),
+      Typ.apply_written_abs(against),
+    );
   let prepared = prepare(~settings, typ);
   let against = prepare(~settings, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));

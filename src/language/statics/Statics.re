@@ -7,6 +7,11 @@
    */
 
 open Util;
+
+/* The infos of the types gone through in one written type: of each object, by
+   whether a type is expected (or one of any kind), and whether it may be deferred.
+   See resolved_utyp_to_info_map. */
+type typ_infos = TypWalk.visits(list(((bool, bool), Info.typ)));
 include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
@@ -4318,7 +4323,6 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    ~seen=TypWalk.visits(),
     Typ.resolve_vars(ctx, utyp),
     m,
   )
@@ -4338,7 +4342,17 @@ and utyp_to_ty_and_info_map =
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
-   there, bind as they are named. */
+   there, bind as they are named.
+
+   One type object can be in many places of a type (TypWalk), as in the type of a
+   sampled value, and its info is found once. [m] has one entry for it in any case,
+   by its ids. What the info says of the type, its kind, its marks and message and
+   its warnings, depends on the type, on what is expected, on whether it may be
+   deferred, and on what ctx says of the names in it, and is the same at each place
+   where those are. Two fields are of the first of the places instead: the
+   ancestors, and the names in ctx that the type does not have. Those are for the
+   cursor and the editor, which ask about a program, where each place is an object
+   of its own. */
 and resolved_utyp_to_info_map =
     (
       ~ctx,
@@ -4346,59 +4360,54 @@ and resolved_utyp_to_info_map =
       /* [utyp] is a type application's argument, or a slot of its
          multi-argument group, where `_` defers the slot. */
       ~deferrable=false,
-      ~seen: TypWalk.visits(Info.typ)=TypWalk.visits(),
+      ~seen: typ_infos=TypWalk.visits(~into_terms=true, ()),
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
     )
     : (Info.typ, Map.t) => {
-  /* A shared DAG type (e.g. an elaborated nested type inside a probed sample)
-     revisits the same physical object many times at `TypeExpected`; reuse its
-     computed info once all its ids are already in [m]. */
-  let can_cache =
-    !deferrable
-    && (
-      switch (expects) {
-      | TypExpectation.TypeExpected => true
-      | _ => false
-      }
-    );
-  if (can_cache && TypWalk.is_long(seen)) {
-    let table = TypWalk.table_for([utyp], seen);
-    switch (ObjectTable.find(table, utyp)) {
-    | Some(info) => (info, m)
-    | None =>
-      let (info, m) =
-        resolved_utyp_to_info_map_uncached(
-          ~ctx,
-          ~expects,
-          ~deferrable,
-          ~seen,
-          ~ancestors,
-          utyp,
-          m,
-        );
-      ObjectTable.set(table, utyp, info);
-      (info, m);
-    };
-  } else {
-    resolved_utyp_to_info_map_uncached(
+  let find =
+    resolved_utyp_to_info_map_once(
       ~ctx,
       ~expects,
       ~deferrable,
       ~seen,
       ~ancestors,
       utyp,
-      m,
     );
+  switch (expects) {
+  | TypeExpected
+  | AnyKindExpected when TypWalk.is_long(seen) =>
+    let table = TypWalk.table_for([utyp], seen);
+    let place = (
+      Poly.equal(expects, TypExpectation.TypeExpected),
+      deferrable,
+    );
+    let same_place = ((t, d), (t', d')) =>
+      Bool.equal(t, t') && Bool.equal(d, d');
+    let found = Option.value(ObjectTable.find(table, utyp), ~default=[]);
+    switch (List.Assoc.find(found, place, ~equal=same_place)) {
+    | Some(info) => (info, m)
+    | None =>
+      let (info, m) = find(m);
+      ObjectTable.set(table, utyp, [(place, info), ...found]);
+      (info, m);
+    };
+  | TypeExpected
+  | AnyKindExpected
+  | LabelExpected(_)
+  | LabelProjectionExpected(_)
+  | ProductExpected
+  | ConstructorExpected(_)
+  | VariantExpected(_) => find(m)
   };
 }
-and resolved_utyp_to_info_map_uncached =
+and resolved_utyp_to_info_map_once =
     (
       ~ctx,
-      ~expects=TypExpectation.TypeExpected,
-      ~deferrable=false,
-      ~seen: TypWalk.visits(Info.typ),
+      ~expects,
+      ~deferrable,
+      ~seen: typ_infos,
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
@@ -5648,41 +5657,21 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let (_, elab, m) =
     uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
-     Ensure they all resolve to the same info entry for cursor features.
-     Visit each shared type object once so elaborated DAG types stay linear. */
+     Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
-  let sync_ids = (ids: list(Id.t)) =>
-    switch (ids) {
-    | []
-    | [_] => ()
-    | _ =>
-      switch (List.find_map(~f=id => Id.Map.find(m_ref^, id), ids)) {
-      | Some(info) => m_ref := add_missing_info(ids, info, m_ref^)
-      | None => ()
-      }
-    };
-  let f
-      :
-          'a.
-          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
-          IdTagged.t('a)
-         =
-      (continue, node) => {
-    sync_ids(node.annotation.ids);
-    continue(node);
-  };
-  let _ =
-    Exp.map_term(
-      ~f_exp=f,
-      ~f_pat=f,
-      ~f_typ=TypWalk.once(f),
-      ~f_tpat=f,
-      ~f_rul=f,
-      ~f_mod=f,
-      ~f_sig=f,
-      ~f_mpat=f,
-      e,
-    );
+  Exp.each_tag(
+    ({ ids, _ }) =>
+      switch (ids) {
+      | []
+      | [_] => ()
+      | [_, _, ..._] =>
+        List.find_map(ids, ~f=Id.Map.find(m_ref^))
+        |> Option.iter(~f=info =>
+             m_ref := add_missing_info(ids, info, m_ref^)
+           )
+      },
+    e,
+  );
   (m_ref^, elab);
 };
 

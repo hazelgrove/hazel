@@ -121,19 +121,22 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t) = {
    anything. */
 let steps_to_keep = 50;
 type visits('a) = {
+  into_terms: bool,
   steps: ref(int),
   /* The variables bound since [around]. */
   names: list(TyVar.t),
   around: option(visits('a)),
   found: ObjectTable.t(t, 'a),
 };
-let visits = (): visits('a) => {
+let visits = (~into_terms=false, ()): visits('a) => {
+  into_terms,
   steps: ref(0),
   names: [],
   around: None,
   found: ObjectTable.create(),
 };
 let under = (names: list(TyVar.t), visits: visits('a)): visits('a) => {
+  into_terms: visits.into_terms,
   steps: visits.steps,
   names,
   around: Some(visits),
@@ -154,10 +157,12 @@ let rec table_for =
       when
         !
           List.exists(tys, ~f=ty =>
-            List.exists(
-              free_vars(ty),
-              ~f=List.mem(visits.names, ~equal=TyVar.equal),
-            )
+            visits.into_terms
+            && TermBase.holds_other_terms(ty)
+            || List.exists(
+                 free_vars(ty),
+                 ~f=List.mem(visits.names, ~equal=TyVar.equal),
+               )
           ) =>
     table_for(tys, around)
   | Some(_)

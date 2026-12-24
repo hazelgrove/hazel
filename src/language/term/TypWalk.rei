@@ -22,15 +22,15 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms, FloatLitBits.may_hold_float.
+     TermBase's holds_other_terms (also what FloatLitBits asks first).
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, resolve_vars (once under each binder, as it names
      binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns, Statics.mk_uncached's shard-id sync.
-   - Recursions, by [visits] or [each]: Typ.subst, normalize, usage,
+     TyDiForms.normalize_unknowns. A walk by it: Exp.each_tag.
+   - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
-     and Typ.equal_up_to_aliases (what was found equal), Typ.all_ids, Typ.diff,
-     Typ.written_apart_by, Statics.resolved_utyp_to_info_map, and by a table of
+     and Typ.equal_up_to_aliases (what was found equal), the types of a program
+     in Statics (resolved_utyp_to_info_map), and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet.
    - Typ.desugar_sig and match_synswitch go only into parts that have what they
@@ -45,12 +45,12 @@
      (Typ.normal_forms). The kind of an application is no such thing: it takes
      those of all its arguments.
    - Written text, on purpose place by place, as each place has ids or a name of
-     its own and the text is as long as that: Typ.uniquify_ids, show_vars_in,
-     pretty_print, resolve_vars's signatures, Abbreviate, TypToSegment and
-     ExpToSegment, Equality.annotation_trace. Shared DAG types (such as an
-     unfolded nested type `Nest((T, T))`) that exceed a node budget are pruned
-     before printing by Typ.truncate_shared. For a name given to something at
-     run time there is Typ.pretty_print_short. */
+     its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
+     show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
+     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace. What
+     is shown to somebody is cut first (Typ.cut_to_show), and what goes into a
+     program is as it was written. For a name given to something at run time
+     there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
 
@@ -74,9 +74,14 @@ let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
    VALID on that way, in the scope of the names in the object. A name can mean
    one thing outside a binder and another under it: an alias, and the variable
    its own definition binds. So what is found under a binder is kept apart for
-   the types its names are in ([under]). For a pair, both types count. */
+   the types its names are in ([under]). For a pair, both types count.
+
+   A name in a signature, a proof or something that did not parse is not among
+   the names of a type ([free_vars]). A walk that goes into those too says so by
+   [into_terms], and what it finds of a type that holds such is kept apart under
+   each binder. */
 type visits('a);
-let visits: unit => visits('a);
+let visits: (~into_terms: bool=?, unit) => visits('a);
 
 /* What [find] gives for the type, found once. It may depend on the type, on what
    is the same all the way, and on the variables of [under]. */

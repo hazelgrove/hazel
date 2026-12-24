@@ -18,6 +18,7 @@ let abbrev_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: false,
   use_literal_lexemes: true,
   hole_tiles: false,
+  cut_types: false,
   project_tables: false,
 };
 

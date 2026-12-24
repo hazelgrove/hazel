@@ -58,8 +58,14 @@ module Settings = {
        (whose text serialization is the `¿` marker). A recorded hole
        lexeme still wins: it IS the source spelling. */
     hole_tiles: bool,
+    /* Put `…` for what lies deep in a type that written out is far longer than
+       what is held of it (Typ.cut_to_show). On where a term is shown to
+       somebody. Never on where the segment goes into a program, as with the `…`
+       in it that is another program. */
+    cut_types: bool,
   };
 
+  /* For showing a term. */
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
     secondary: AutoFormat,
     use_literal_lexemes: false,
@@ -78,8 +84,10 @@ module Settings = {
     show_filters: settings.evaluation.show_stepper_filters,
     show_unknown_as_hole: true,
     hole_tiles: false,
+    cut_types: true,
   };
 
+  /* For a term that goes into a program. */
   let editable = (~inline) => {
     {
       secondary: AutoFormat,
@@ -95,6 +103,7 @@ module Settings = {
       show_filters: true,
       show_unknown_as_hole: true,
       hole_tiles: false,
+      cut_types: false,
     };
   };
 };
@@ -927,29 +936,9 @@ and parenthesize_typ =
       ~already_paren=false,
       typ: Typ.t,
     )
-    : Typ.t =>
-  parenthesize_typ_inner(
-    ~parenthesization,
-    ~show_filters,
-    ~show_ascriptions,
-    ~already_paren,
-    Typ.truncate_shared(typ),
-  )
-and parenthesize_typ_inner =
-    (
-      ~parenthesization: Settings.parenthesization,
-      ~show_filters: bool,
-      ~show_ascriptions: bool,
-      ~already_paren=false,
-      typ: Typ.t,
-    )
     : Typ.t => {
   let parenthesize_typ =
-    parenthesize_typ_inner(
-      ~parenthesization,
-      ~show_filters,
-      ~show_ascriptions,
-    );
+    parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions);
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_at = paren_at(~parenthesization);
@@ -2966,10 +2955,8 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
   };
 }
-and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty =>
-  typ_to_pretty_inner(~settings, Typ.truncate_shared(typ))
-and typ_to_pretty_inner = (~settings: Settings.t, typ: Typ.t): pretty => {
-  let go = typ_to_pretty_inner(~settings: Settings.t);
+and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
+  let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);
@@ -3850,10 +3837,20 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+/* The types in a term as the settings have them. Before anything else goes through
+   the term, as all of that does so place by place. */
+let any_with_types_cut = (~settings: Settings.t, any: Any.t): Any.t =>
+  settings.cut_types
+    ? Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any) : any;
+let exp_with_types_cut = (~settings: Settings.t, exp: Exp.t): Exp.t =>
+  settings.cut_types
+    ? Exp.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), exp) : exp;
+
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t => {
   let exp =
     exp
+    |> exp_with_types_cut(~settings)
     |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
@@ -3872,6 +3869,7 @@ let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let any =
     any
+    |> any_with_types_cut(~settings)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
