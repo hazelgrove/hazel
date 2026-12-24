@@ -856,8 +856,7 @@ let rec get_fn_def_id = (e: t) =>
   | Fun(_)
   | TypFun(_) => Some(rep_id(e))
   | FixF(_, e, _)
-  | Parens(e)
-  | Asc(e, _) => get_fn_def_id(e)
+  | Parens(e) => get_fn_def_id(e)
   | _ => None
   };
 
