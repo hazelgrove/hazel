@@ -1637,7 +1637,8 @@ let rec may_be_recursive = (def: TermBase.Exp.t): bool =>
   };
 
 /* ctx where the names [tp] binds stay as they are written. */
-let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let keep_written =
+    (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(name) =>
@@ -1647,7 +1648,7 @@ let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
           name,
           in_term: name,
           id: TPat.rep_id(TPat.unwrap_parens(b)),
-          kind: Abstract,
+          kind,
           typ_kind: TypKind.of_param_count(arity),
         },
       )
@@ -1884,16 +1885,20 @@ let map_types_in_exp =
 /* Whether a path may go on from what [entry] binds: from a module, or from a
    type with members or entries. */
 let is_path_root = (ctx: Ctx.t, entry: Ctx.entry): bool => {
-  let rec leads = (~is_value, ty: t) =>
+  let rec leads = (~seen=[], ~is_value, ty: t) =>
     switch (term_of(ty)) {
     | Parens(ty)
-    | Projector(_, ty) => leads(~is_value, ty)
-    /* An alias is defined by older ones, so this ends. */
+    | Projector(_, ty) => leads(~seen, ~is_value, ty)
+    /* Stop on a cycle for aliases kept as written inside an expression. */
     | Var(x) =>
-      switch (Ctx.lookup_tvar(ctx, x)) {
-      | Some(Singleton(def)) => leads(~is_value, def)
-      | Some(Abstract)
-      | None => false
+      if (List.mem(seen, x, ~equal=TyVar.equal)) {
+        false;
+      } else {
+        switch (Ctx.lookup_tvar(ctx, x)) {
+        | Some(Singleton(def)) => leads(~seen=[x, ...seen], ~is_value, def)
+        | Some(Abstract)
+        | None => false
+        };
       }
     | Prod(_) => !is_value
     /* It may be one: a name, say, that a proof's expression binds. */
@@ -1995,12 +2000,16 @@ let rec resolve_vars = (ctx: Ctx.t, ty: t): t => {
 and resolve_vars_in_decl =
     (ctx: Ctx.t, tp: TPat.t, def: t): (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
-  let ctx =
-    keep_written(~arity=List.length(params), ctx, TPat.unwrap_parens(head));
+  let head_unwrapped = TPat.unwrap_parens(head);
+  let arity = List.length(params);
+  let ctx_self = keep_written(~arity, ctx, head_unwrapped);
   let (def_ctx, params) =
-    List.fold_map(params, ~init=ctx, ~f=(ctx, p) =>
+    List.fold_map(params, ~init=ctx_self, ~f=(ctx, p) =>
       bind_tpat_abstract(ctx, p)
     );
+  let def = resolve_vars(def_ctx, def);
+  let kind = arity == 0 ? Ctx.Singleton(def) : Ctx.Abstract;
+  let ctx = keep_written(~arity, ~kind, ctx, head_unwrapped);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -2017,7 +2026,7 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (ctx, with_params(tp), resolve_vars(def_ctx, def));
+  (ctx, with_params(tp), def);
 }
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its

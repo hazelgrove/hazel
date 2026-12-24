@@ -4968,6 +4968,30 @@ let test_name_twice_in_sig =
     )
   );
 
+let test_proof_of_inner_type_shadows_outer_module =
+  Alcotest.test_case(
+    "A signature type alias inside proof_of shadows an outer module as a path root",
+    `Quick,
+    () => {
+      Alcotest.(check(list(string)))(
+        "inner type M = { type T = Bool } shadows outer module M",
+        [],
+        marks_of(
+          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M.T) == true end in 1|},
+        )
+        |> List.map(~f=Language.Mark.Variants.to_name),
+      );
+      Alcotest.(check(list(string)))(
+        "inner non-signature type M = Int still falls back to outer module M",
+        [],
+        marks_of(
+          {|module M = { type T = Int } in type P = proof_of type M = Int in (1 : M.T) == 1 end in 1|},
+        )
+        |> List.map(~f=Language.Mark.Variants.to_name),
+      );
+    },
+  );
+
 let tests = (
   "Statics.Modules",
   closed_output_tests
@@ -5333,6 +5357,7 @@ let tests = (
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
+    test_proof_of_inner_type_shadows_outer_module,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
