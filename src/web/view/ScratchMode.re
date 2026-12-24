@@ -198,6 +198,9 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
+  let is_agent_key = (key: string): bool =>
+    String.is_suffix(key, ~suffix=":agent");
+
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
     let serialized = m |> sexp_of_slide_meta |> Sexplib.Sexp.to_string;

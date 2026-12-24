@@ -7,6 +7,7 @@ module Model: {
     focus: option(Haz3lcore.FocusEffect.snapshot),
     full_import: bool,
     user_autoprobe: Haz3lcore.AutoProbe.t,
+    stored_work: option(list((string, string))),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

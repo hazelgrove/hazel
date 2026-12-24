@@ -10,13 +10,18 @@ module Model = {
      entry is an import, which replaces even settings that normally follow the
      live UI; it stays with the entry as it moves between both stacks.
      `user_autoprobe` is the user's own auto-probe choice at that time, which
-     `state` does not have while a Probes lesson replaces it. */
+     `state` does not have while a Probes lesson replaces it.
+
+     `stored_work` is set on a redo entry of an import: the slides and
+     exercises not open in `state` exist only in storage, which autosave writes
+     over once the import is undone. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
     full_import: bool,
     user_autoprobe: Haz3lcore.AutoProbe.t,
+    stored_work: option(list((string, string))),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -141,6 +146,9 @@ module Update = {
                )) {
         Editors.Store.save_chats(model.current.editors);
       };
+      let stored_work =
+        undo && entry.full_import ? Some(Editors.Store.stored_work()) : None;
+      Option.iter(entry.stored_work, ~f=Editors.Store.put_back);
       let current =
         keep_environment(
           ~from=model.current,
@@ -153,6 +161,7 @@ module Update = {
           focus,
           full_import: entry.full_import,
           user_autoprobe: user_autoprobe(model.current),
+          stored_work,
         };
       Page.Update.sync_tutorial_settings(
         ~replaces_settings=entry.full_import,
@@ -215,6 +224,7 @@ module Update = {
                 focus,
                 full_import: Page.Update.is_full_import(action),
                 user_autoprobe,
+                stored_work: None,
               },
           },
           ...model.undo_stack,

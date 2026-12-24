@@ -298,6 +298,18 @@ module Store = {
     | Model.Config(_) => ()
     };
 
+  /* Everything stored but the chats. */
+  let stored_work = (): list((string, string)) =>
+    Util.Maps.StringMap.to_alist(HazelDB.cache^)
+    |> List.filter(~f=((key, _)) => !ScratchMode.Persist.is_agent_key(key));
+
+  let put_back = (work: list((string, string))): unit =>
+    List.iter(work, ~f=((key, value)) =>
+      if (!Option.equal(String.equal, HazelDB.kv_get(key), Some(value))) {
+        HazelDB.kv_save(key, value);
+      }
+    );
+
   let reset = (~settings, ~instructor_mode) => {
     StoreMode.save(Tutorial);
     HazelDB.kv_clear();

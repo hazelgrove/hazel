@@ -47,6 +47,9 @@ module Store: {
   let save: (~instructor_mode: bool, Model.t) => unit;
   /* See ScratchMode.Persist.save_chats. */
   let save_chats: Model.t => unit;
+  /* Everything stored but the chats, and writing it again. */
+  let stored_work: unit => list((string, string));
+  let put_back: list((string, string)) => unit;
   let reset:
     (~settings: Language.CoreSettings.t, ~instructor_mode: bool) => Model.t;
 };

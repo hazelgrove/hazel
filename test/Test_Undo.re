@@ -1815,7 +1815,7 @@ let tests = (
               let json = import_json(~scratch, settings_of(m));
               let imported =
                 apply(m, Globals(FinishImportAll(Some(json))));
-              let redone = apply(apply(imported, undo), redo);
+              let redone = apply(apply(apply(imported, undo), Save), redo);
               let back = apply(redone, Editors(SwitchMode(Scratch)));
               check(string, "imported slide 1 code", "2", text_of(back));
               check(
@@ -1890,7 +1890,10 @@ let tests = (
                 let undone = apply(imported, undo);
                 let id = chat_id(undone);
                 let chatted =
-                  apply(undone, assistant(llm_reply("Between", id)));
+                  apply(
+                    apply(undone, assistant(llm_reply("Between", id))),
+                    Save,
+                  );
                 let redone = apply(chatted, redo);
                 check(string, label ++ ": slide 2", "200", text_of(redone));
                 let slide0 =
