@@ -348,7 +348,8 @@ let has_balanced_delimiters = (s: string): bool => {
    counts as soon as its characters occur in the text, even inside a longer
    word. So does text that would merge with a token beside it (`i` before `n`
    makes an `in`), also across a hole, which typing would fill. An open `case`
-   also changes how `|` expands (`Insert.expansion`). */
+   also changes how `|` expands (`Insert.expansion`), and an open `{` switches
+   sort to Mod after `;` (`let`/`type`/`module` take 2-shard Mod forms). */
 let may_close_open_tile = (text: string, z: Zipper.t): bool =>
   switch (Zipper.local_missing_shards(z)) {
   | [] => false
@@ -363,6 +364,8 @@ let may_close_open_tile = (text: string, z: Zipper.t): bool =>
     || List.exists(missing, ~f=shard =>
          Tile.is_case(shard)
          && String.contains(text, '|')
+         || Tile.has_label_of(shard, ModBody)
+         && String.contains(text, ';')
          || List.exists(Tile.effective_label(shard), ~f=tok =>
               !Token.is_closing_bracket(tok)
               && String.is_substring(text, ~substring=tok)

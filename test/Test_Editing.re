@@ -7585,12 +7585,20 @@ let long_segment_tests = {
             }
           )
         );
-        /* Pasting case branches into an open case must expand `|` to a Rule */
+        /* Pasting case branches into an open case must expand `|` to a Rule,
+           and pasting `;`-separated items into an open module must expand
+           `let`/`type`/`module` in Mod sort. */
         List.iter(
           [
             ("case 1 ¦", "| 2 => 3", " end"),
             ("case 1 | 2 => 3 ¦", "| 4 => 5", " end"),
             ("case 1 | 2 => ¦", "3 | 4 => 5", " end"),
+            ("{ 1 ¦", "; let x = 2", " }"),
+            ("{ let a = 1 ¦", "; let b = 2", " }"),
+            ("{ 1 ¦", "; type T = Int", " }"),
+            ("{ 1 ¦", "; module M = {}", " }"),
+            ("{ 1 ¦", "+ 2; let x = 3", " }"),
+            ("{ 1 ¦", "1; let x = 2 in x", " }"),
           ],
           ~f=((context, text, after)) => {
             let z = parse_with_caret(context);
