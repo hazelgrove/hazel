@@ -37,11 +37,13 @@ module Constraint = {
     | String(_)
     | Ap(_) => false;
 
-  let rec has_hole =
+  /* Whether some part of it is a hole. A value matches only if it matches each
+     part, so it may then miss any value. */
+  let rec may_miss =
     fun
     | Hole(_) => true
-    | Tuple(cs) => List.exists(~f=has_hole, cs)
-    | Ap(_, arg) => Option.exists(~f=has_hole, arg)
+    | Tuple(cs) => List.exists(~f=may_miss, cs)
+    | Ap(_, arg) => Option.exists(~f=may_miss, arg)
     | Truth
     | BigInt(_)
     | SInt(_)
@@ -669,7 +671,8 @@ module Submatrices = {
     };
 
   // data accumulation pass over the first column of the matrix
-  let seen = (m: Matrix.t, all_ctrs: Ctr.all_ctrs): Seen.t => {
+  let seen =
+      (~may_miss: Int.Set.t, m: Matrix.t, all_ctrs: Ctr.all_ctrs): Seen.t => {
     let seen' = (seen: Seen.t, row: Matrix.row) => {
       switch (row.cols) {
       | [] => seen
@@ -774,11 +777,33 @@ module Submatrices = {
         }
       };
     };
-    List.fold_left(
-      ~f=(seen, row: Matrix.row) => {seen'(seen, row)},
-      ~init=Seen.init,
-      m,
-    );
+    /* A row that may miss counts for exhaustiveness, but makes no later row
+       redundant, also by the columns where it has no hole. A row is redundant
+       only "if that branch will never be matched no matter how the pattern
+       holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10): its own holes
+       count as wildcards, and those of the rows before it as refuted. */
+    let (seen, surely_seen) =
+      List.fold_left(
+        ~f=
+          ((seen, surely_seen), row: Matrix.row) => {
+            let with_row = seen'(surely_seen, row);
+            (
+              seen'(seen, row),
+              Set.mem(may_miss, row.idx)
+                ? {
+                  ...surely_seen,
+                  first_col_redundant_rows: with_row.first_col_redundant_rows,
+                }
+                : with_row,
+            );
+          },
+        ~init=(Seen.init, Seen.init),
+        m,
+      );
+    {
+      ...seen,
+      first_col_redundant_rows: surely_seen.first_col_redundant_rows,
+    };
   };
 
   let add_row =
@@ -817,8 +842,9 @@ module Submatrices = {
     Ctr.Map.change(ctrs, ctr, ~f=add_row(idx, cols));
   };
 
-  let of_matrix = (m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
-    let seen_data = seen(m, all_ctrs);
+  let of_matrix =
+      (~may_miss, m: Matrix.t, col_type: Typ.t, all_ctrs: Ctr.all_ctrs): t => {
+    let seen_data = seen(~may_miss, m, all_ctrs);
     let {
       seen_ints,
       seen_sints,
@@ -1079,7 +1105,9 @@ module CheckMatrix: CheckMatrix = {
     };
 
   // We assume col_tys is already normalized.
-  let rec check_matrix = (m: Matrix.t, col_tys: list(Typ.t)): result => {
+  let rec check_matrix =
+          (~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Typ.t)): result => {
+    let check_matrix = check_matrix(~may_miss);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1105,7 +1133,7 @@ module CheckMatrix: CheckMatrix = {
           first_col_redundant_rows,
           seen_data,
         } =
-          Submatrices.of_matrix(m, first_col_ty, all_ctrs);
+          Submatrices.of_matrix(~may_miss, m, first_col_ty, all_ctrs);
 
         let col_tys_of = ctr => Ctr.arity_of(ctr, all_ctrs) @ rem_col_tys;
 
@@ -1203,37 +1231,15 @@ module CheckMatrix: CheckMatrix = {
     };
   };
 
-  /* A row is redundant only "if that branch will never be matched no matter
-     how the pattern holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10):
-     its own holes count as wildcards, and those of the rows before it as
-     refuted. As a row with a refuted part matches nothing, only the rows
-     without a hole count as rows before. An entry whose label may not be the
-     value's, as it or the value's is not known, is a hole too (Statics). */
-  let redundant_rows = (m: Matrix.t, col_tys: list(Typ.t)): redundant_rows => {
-    let (with_hole, complete) =
-      List.partition_tf(m, ~f=row =>
-        List.exists(row.cols, ~f=Constraint.has_hole)
-      );
-    let is_redundant = (row: Matrix.row) => {
-      let before = List.filter(complete, ~f=r => r.idx < row.idx);
-      let { redundant_rows, _ }: result =
-        check_matrix(before @ [row], col_tys);
-      List.mem(redundant_rows, row.idx, ~equal=Int.equal);
-    };
-    check_matrix(complete, col_tys).redundant_rows
-    @ List.filter_map(with_hole, ~f=row =>
-        is_redundant(row) ? Some(row.idx) : None
-      );
-  };
-
   // IMPORTANT: ty should already be fully normalized.
   let check = (xis: list(Constraint.t), ty: Typ.t): t => {
-    let m = Matrix.of_constraints(xis);
-    let { is_exhaustive, unseen_pattern, redundant_rows: rows } =
-      check_matrix(m, [ty]);
-    let redundant_rows =
-      List.exists(xis, ~f=Constraint.has_hole)
-        ? redundant_rows(m, [ty]) : rows;
+    let may_miss =
+      List.filter_mapi(xis, ~f=(idx, xi) =>
+        Constraint.may_miss(xi) ? Some(idx) : None
+      )
+      |> Int.Set.of_list;
+    let { is_exhaustive, unseen_pattern, redundant_rows } =
+      check_matrix(~may_miss, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive

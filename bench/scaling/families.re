@@ -57,6 +57,38 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
+/* let x = (0, 0) in case x | (1000, 0) => 0 | (1001, 0) => 0 | (1002, ?) => 0
+   | (1003, 0) => 0 ... | _ => 0 end
+   3n rules, every third with a hole. Whether a rule is redundant does not
+   depend on those before it with a hole, and is to be asked of all of them at
+   once: of each on its own, work would grow as n^2 (#3419). */
+let rules_with_holes = (n: int): string =>
+  "let x = (0, 0) in\ncase x\n"
+  ++ repeat(3 * n, i =>
+       Printf.sprintf("| (%s, %s) => 0\n", lit(i), i mod 3 == 2 ? "?" : "0")
+     )
+  ++ "| _ => 0\nend";
+
+/* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
+   let f : Int -> T = fun x -> C0(L(x)) in
+   let xs : [T] = [f(1000), f(1001), ...] in xs
+   n constructors and 4n expressions expected to be a T, each of a type that is
+   known. What statics asks about an expected type at each expression must not
+   go through all of it: work would grow as n^2. No tuple in T, so that asking
+   whether it has labels goes all the way (#2782). Calls rather than
+   constructors, whose own statics goes through T at each of them, and four
+   for each, so that they outweigh the definition of T, which also grows a
+   little faster than n: so its largest size is 16. */
+let sum_type_values = (n: int): string =>
+  "type A = Int in\ntype B = + L(A) + R(A) in\ntype T ="
+  ++ repeat(n, i => Printf.sprintf(" + C%d(B)", i))
+  ++ " in\nlet f : Int -> T = fun x -> C0(L(x)) in\nlet xs : [T] = ["
+  ++ String.concat(
+       ", ",
+       List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
+     )
+  ++ "] in\nxs";
+
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -112,6 +144,18 @@ let all: list(t) = [
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+  },
+  {
+    name: "values of a sum type",
+    text: sum_type_values,
+    edit_after: n => lit(2 * n),
+    largest: 16,
+  },
+  {
+    name: "rules with holes",
+    text: rules_with_holes,
+    edit_after: n => lit(3 * n / 2),
+    largest: 32,
   },
   {
     name: "function chain",

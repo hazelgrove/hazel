@@ -123,6 +123,19 @@ let rec has_hole = (p: C.t): bool =>
   | Ap(_, None) => false
   };
 
+/* [p] with wildcards for its holes */
+let rec with_wilds = (p: C.t): C.t =>
+  switch (p) {
+  | Hole(_) => Truth
+  | Tuple(ps) => Tuple(List.map(ps, ~f=with_wilds))
+  | Ap(c, arg) => Ap(c, Option.map(arg, ~f=with_wilds))
+  | Truth
+  | BigInt(_)
+  | SInt(_)
+  | Float(_)
+  | String(_) => p
+  };
+
 /* Whether some filling of the holes of [p] matches [v] */
 let rec matches = (p: C.t, v: C.t): bool =>
   switch (p, v) {
@@ -380,6 +393,29 @@ let tests = (
           );
         },
       )
+    ),
+    /* None of the arms is left out, as a later one with a constructor of
+       another type can keep an arm from being marked. */
+    law(
+      "An arm is marked as if its holes were wildcards, and arms with one came after it",
+      ((ty, arms)) => {
+        let redundant_rows = check((ty, arms)).redundant_rows;
+        List.for_alli(
+          arms,
+          ~f=(idx, arm) => {
+            let (before, after) = List.split_n(arms, idx);
+            let (with_hole, before) = List.partition_tf(before, ~f=has_hole);
+            let moved =
+              before @ [with_wilds(arm)] @ with_hole @ List.drop(after, 1);
+            List.mem(redundant_rows, idx, ~equal=Int.equal)
+            == List.mem(
+                 check((ty, moved)).redundant_rows,
+                 List.length(before),
+                 ~equal=Int.equal,
+               );
+          },
+        );
+      },
     ),
     law(
       "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
