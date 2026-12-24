@@ -1544,11 +1544,13 @@ let tests = (
         Probes.with_settings((_, _) => {
           let m = mk_model();
           let make_lesson = name =>
-            TutorialsMode.Exercise.of_model(TutorialMode.Model.of_spec(
-              ~settings=m.current.globals.settings.core,
-              ~instructor_mode=false,
-              Probes.lesson(name),
-            ));
+            TutorialsMode.Exercise.of_model(
+              TutorialMode.Model.of_spec(
+                ~settings=m.current.globals.settings.core,
+                ~instructor_mode=false,
+                Probes.lesson(name),
+              ),
+            );
           let m =
             with_editors(
               m,
@@ -1883,14 +1885,18 @@ let tests = (
           o1,
           m1.current.globals.settings.shortcut_overrides,
         );
-        let m2 = apply_with_scheduled(m1, undo) |> calculate_with_scheduled(~is_edited=true);
+        let m2 =
+          apply_with_scheduled(m1, undo)
+          |> calculate_with_scheduled(~is_edited=true);
         check(
           overrides_t,
           "undo restores pre-edit shortcut_overrides",
           o0,
           m2.current.globals.settings.shortcut_overrides,
         );
-        let m3 = apply_with_scheduled(m2, redo) |> calculate_with_scheduled(~is_edited=true);
+        let m3 =
+          apply_with_scheduled(m2, redo)
+          |> calculate_with_scheduled(~is_edited=true);
         check(
           overrides_t,
           "redo restores post-edit shortcut_overrides",
@@ -1912,7 +1918,9 @@ let tests = (
           o1,
           m4.current.globals.settings.shortcut_overrides,
         );
-        let m5 = apply_with_scheduled(m4, undo) |> calculate_with_scheduled(~is_edited=true);
+        let m5 =
+          apply_with_scheduled(m4, undo)
+          |> calculate_with_scheduled(~is_edited=true);
         check(
           overrides_t,
           "undo of ResetCurrent restores pre-reset shortcut_overrides",
@@ -2159,13 +2167,15 @@ let tests = (
               Tutorial({
                 current: 0,
                 exercises: [
-                  TutorialsMode.Exercise.of_model(TutorialMode.Model.of_spec(
-                    ~settings=settings.core,
-                    ~instructor_mode=false,
-                    Test_TutorialProbeSettings.lesson(
-                      "Probes / Arithmetic and Holes",
+                  TutorialsMode.Exercise.of_model(
+                    TutorialMode.Model.of_spec(
+                      ~settings=settings.core,
+                      ~instructor_mode=false,
+                      Test_TutorialProbeSettings.lesson(
+                        "Probes / Arithmetic and Holes",
+                      ),
                     ),
-                  )),
+                  ),
                 ],
               }),
             ),
@@ -2750,11 +2760,13 @@ let tests = (
                 let m = mk_model();
                 let user = settings_of(m).autoprobe_mode;
                 let lesson =
-                  TutorialsMode.Exercise.of_model(TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    Probes.lesson("Probes / Bonus - Sample Colors"),
-                  ));
+                  TutorialsMode.Exercise.of_model(
+                    TutorialMode.Model.of_spec(
+                      ~settings=settings_of(m).core,
+                      ~instructor_mode=false,
+                      Probes.lesson("Probes / Bonus - Sample Colors"),
+                    ),
+                  );
                 let auto = m => ref(settings_of(m).autoprobe_mode);
                 let in_lesson =
                   apply_with_scheduled(
@@ -2821,11 +2833,13 @@ let tests = (
                 Editors.StoreMode.save(Scratch);
                 let m = apply(mk_model(), set(SetAutoprobe(All)));
                 let lesson =
-                  TutorialsMode.Exercise.of_model(TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    Probes.lesson("Probes / Arithmetic and Holes"),
-                  ));
+                  TutorialsMode.Exercise.of_model(
+                    TutorialMode.Model.of_spec(
+                      ~settings=settings_of(m).core,
+                      ~instructor_mode=false,
+                      Probes.lesson("Probes / Arithmetic and Holes"),
+                    ),
+                  );
                 let in_lesson =
                   apply_with_scheduled(
                     with_editors(
@@ -2879,11 +2893,15 @@ let tests = (
                 Editors.StoreMode.save(Tutorial);
                 let m = apply(mk_model(), set(SetAutoprobe(All)));
                 let other_lesson =
-                  TutorialsMode.Exercise.of_model(TutorialMode.Model.of_spec(
-                    ~settings=settings_of(m).core,
-                    ~instructor_mode=false,
-                    List.find_exn(TutorialText.all(), ~f=s => !Tutorial.is_probes_lesson(s)),
-                  ));
+                  TutorialsMode.Exercise.of_model(
+                    TutorialMode.Model.of_spec(
+                      ~settings=settings_of(m).core,
+                      ~instructor_mode=false,
+                      List.find_exn(TutorialText.all(), ~f=s =>
+                        !Tutorial.is_probes_lesson(s)
+                      ),
+                    ),
+                  );
                 let m =
                   apply_with_scheduled(
                     with_editors(

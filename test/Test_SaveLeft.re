@@ -414,11 +414,13 @@ let undo_of_import_all_restores_the_store =
       run_all(open_in(Scratch), [paste, switch_mode(Documentation)]);
     let file = file_without_documentation();
     HazelDB.kv_clear();
-    let m =
-      run_all(open_in(Scratch), [switch_mode(Documentation), paste]);
+    let m = run_all(open_in(Scratch), [switch_mode(Documentation), paste]);
     check(bool, "not there before", false, scratch());
     let imported =
-      run(m, Globals(FinishImportAll(Some(Keyless.File.of_string(file)))));
+      run(
+        m,
+        Globals(FinishImportAll(Some(Keyless.File.of_string(file)))),
+      );
     check(bool, "the file's scratchpad is stored", true, scratch());
     let undone = run(imported, undo);
     check(bool, "undo brings back the one before", false, scratch());
@@ -444,7 +446,14 @@ let share_link_keeps_the_scratchpad =
     let follow = text => {
       let loaded =
         Editors.Store.load_scratch(~settings)
-        |> ScratchMode.open_shared(~settings, "scratch", ShareLink.{ name: mine, text });
+        |> ScratchMode.open_shared(
+             ~settings,
+             "scratch",
+             ShareLink.{
+               name: mine,
+               text,
+             },
+           );
       ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
       (
         List.nth_exn(loaded.scratchpads, loaded.current).name,
@@ -465,7 +474,14 @@ let share_link_keeps_the_scratchpad =
     let conversation = mine ++ ":agent";
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", ShareLink.{ name: conversation, text: "5" });
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           ShareLink.{
+             name: conversation,
+             text: "5",
+           },
+         );
     check(
       string,
       "not the key of a conversation",
@@ -474,7 +490,14 @@ let share_link_keeps_the_scratchpad =
     );
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", ShareLink.{ name: "_meta", text: "5" });
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           ShareLink.{
+             name: "_meta",
+             text: "5",
+           },
+         );
     check(
       string,
       "not the key of the slide list",
@@ -492,7 +515,15 @@ let share_link_keeps_the_text_at_its_conversation_key =
     let other = name ++ ":agent";
     let scratch = Editors.Store.load_scratch(~settings);
     let _: ScratchMode.Model.t =
-      ScratchMode.open_shared(~settings, "scratch", ShareLink.{ name: "B", text: "1 + 2" }, scratch)
+      ScratchMode.open_shared(
+        ~settings,
+        "scratch",
+        ShareLink.{
+          name: "B",
+          text: "1 + 2",
+        },
+        scratch,
+      )
       |> (
         m => {
           /* as renamed by hand */
@@ -522,7 +553,14 @@ let share_link_keeps_the_text_at_its_conversation_key =
     check(bool, "stored", true, Option.is_some(before));
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.open_shared(~settings, "scratch", ShareLink.{ name, text: "3 + 4" });
+      |> ScratchMode.open_shared(
+           ~settings,
+           "scratch",
+           ShareLink.{
+             name,
+             text: "3 + 4",
+           },
+         );
     ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
     check(option(string), "the text is kept", before, stored());
     check(

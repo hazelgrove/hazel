@@ -124,7 +124,9 @@ let opening = [
   }),
   case("a derivation of the same name is kept", () => {
     let drv = ScratchMode.Scratchpad.blank_drv(~settings, "Demo");
-    ScratchMode.Persist.save_current(~autosave=false, prefix,
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      prefix,
       {
         current: 0,
         scratchpads: [drv],

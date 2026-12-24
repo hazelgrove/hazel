@@ -417,7 +417,10 @@ let import_all_keeps_environment = () => {
      be shorter than the scroll position: the rows go back to unset. */
   let same_editor = Page.Store.load() |> with_live_environment;
   let after_same =
-    same_editor |> page_update(Globals(FinishImportAll(Some(Keyless.File.of_string(data)))));
+    same_editor
+    |> page_update(
+         Globals(FinishImportAll(Some(Keyless.File.of_string(data)))),
+       );
   check_live_environment(
     ~label="FinishImportAll (same editor)",
     ~expect_rows=None,
@@ -428,7 +431,11 @@ let import_all_keeps_environment = () => {
      is not tracked there, so the range would go stale. */
   let after_off =
     same_editor
-    |> page_update(Globals(FinishImportAll(Some(Keyless.File.of_string(data_probes_off)))));
+    |> page_update(
+         Globals(
+           FinishImportAll(Some(Keyless.File.of_string(data_probes_off))),
+         ),
+       );
   check_live_environment(
     ~label="FinishImportAll (auto-probe off)",
     ~expect_rows=None,
@@ -452,7 +459,10 @@ let import_all_keeps_environment = () => {
       ),
   );
   let after_other =
-    other_editor |> page_update(Globals(FinishImportAll(Some(Keyless.File.of_string(data)))));
+    other_editor
+    |> page_update(
+         Globals(FinishImportAll(Some(Keyless.File.of_string(data)))),
+       );
   check_live_environment(
     ~label="FinishImportAll (different editor)",
     ~expect_rows=None,

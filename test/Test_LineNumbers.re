@@ -289,7 +289,12 @@ let numbers = (~caret=Haz3lcore.Move.to_start, ~relative, ()): list(string) => {
       }
     );
   check(int, "one fold", 1, Util.Id.Map.length(shapes));
-  let measured = Haz3lcore.Measured.of_segment(Haz3lcore.Zipper.zip(z), shapes, Util.Id.Map.empty);
+  let measured =
+    Haz3lcore.Measured.of_segment(
+      Haz3lcore.Zipper.zip(z),
+      shapes,
+      Util.Id.Map.empty,
+    );
   let model =
     Web.CodeWithStatics.Model.mk({
       ...editor,

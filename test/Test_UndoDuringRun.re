@@ -50,35 +50,37 @@ let refresh = page => act(page, Editors(Scratch(RefreshStatics)));
 let with_page = f =>
   Test_SaveLeft.with_clean_store(
     () =>
-  Test_WorkerServer.Loop.with_client((~receive) => {
-    let page = {
-      model: mk_model(),
-      scheduled: Queue.create(),
-    };
-    let run = n => {
-      for (_ in 1 to n) {
-        if (Test_WorkerServer.Loop.queued^ > 0) {
-          Test_WorkerServer.Loop.run_slice();
+      Test_WorkerServer.Loop.with_client((~receive) => {
+        let page = {
+          model: mk_model(),
+          scheduled: Queue.create(),
         };
-      };
-      receive();
-      settle(page);
-    };
-    let finish = () => {
-      ignore(Test_WorkerServer.Loop.drain());
-      receive();
-      settle(page);
-    };
-    Exn.protect(
-      ~f=() => f(page, ~run, ~finish),
-      ~finally=
-        () => {
-          /* no timer fires while tests run */
-          CodeWithStatics.StaticsDebounce.timer_id := None;
-          CodeWithStatics.StaticsDebounce.force_on_next := false;
-        },
-    );
-  }), ());
+        let run = n => {
+          for (_ in 1 to n) {
+            if (Test_WorkerServer.Loop.queued^ > 0) {
+              Test_WorkerServer.Loop.run_slice();
+            };
+          };
+          receive();
+          settle(page);
+        };
+        let finish = () => {
+          ignore(Test_WorkerServer.Loop.drain());
+          receive();
+          settle(page);
+        };
+        Exn.protect(
+          ~f=() => f(page, ~run, ~finish),
+          ~finally=
+            () => {
+              /* no timer fires while tests run */
+              CodeWithStatics.StaticsDebounce.timer_id := None;
+              CodeWithStatics.StaticsDebounce.force_on_next := false;
+            },
+        );
+      }),
+    (),
+  );
 
 let cell = (page: page): CellEditor.Model.t =>
   switch (page.model.current.editors) {

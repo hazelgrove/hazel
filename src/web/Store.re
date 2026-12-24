@@ -56,7 +56,8 @@ let off_screen_unsaved =
     ) => {
   let left = List.nth_exn(before, left);
   List.filteri(items, ~f=(i, item) =>
-    i != current && (same(item, left) || !List.mem(before, item, ~equal=same))
+    i != current
+    && (same(item, left) || !List.mem(before, item, ~equal=same))
   );
 };
 /* The settings of earlier versions held the user's API key: see Keyless. The

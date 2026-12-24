@@ -262,7 +262,7 @@ module Update = {
               CellEditor.Model.mk(mutant.impl)
             ),
         },
-      })
+      });
     | UpdatePrompt(prompt) when String.equal(prompt, model.editors.prompt) =>
       Updated.return_quiet(model)
     | UpdatePrompt(prompt) =>

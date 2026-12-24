@@ -281,9 +281,7 @@ let old_submission = (): string => {
   let model = reload() |> apply(_, set_key(key)) |> ask_for_key;
   let model = apply(model, Save);
   let exported =
-    submission(model)
-    |> Yojson.Safe.from_string
-    |> Export.all_of_yojson;
+    submission(model) |> Yojson.Safe.from_string |> Export.all_of_yojson;
   let old =
     Export.yojson_of_all({
       ...exported,
