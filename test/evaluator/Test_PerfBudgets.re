@@ -314,12 +314,12 @@ len(mk(800, Nil), 0)|},
    has a tuple of one label, which a cast may lift a value into: each round builds
    as many nodes for a long list as for a short one. */
 let there_and_back_test = () => {
-  let nodes = (~n, ~rounds, field, value) => {
+  let nodes = (~n, ~rounds, decls, field, value) => {
     let (_, _, _, nodes) =
       work_and_nodes(
         AtOnce.exp(
           Printf.sprintf(
-            {|type L = + Nil + Cons(%s, L) in
+            {|%stype L = + Nil + Cons(%s, L) in
 type S = + Nil + Cons(?, S) in
 let mk : (Int, L) -> L =
   fun (n, acc) -> if n == 0 then acc else mk(n - 1, Cons(%s, acc))
@@ -330,6 +330,7 @@ let go : (Int, L) -> L =
   fun (n, l) -> if n == 0 then l else go(n - 1, back(there(l)))
 in
 case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
+            decls,
             field,
             value,
             rounds,
@@ -340,11 +341,15 @@ case go(%d, mk(%d, Nil)) | Nil => 0 | Cons(_, _) => 1 end|},
     nodes;
   };
   List.iter(
-    [("Int", "n"), ("(a=Int)", "(a=n)")],
-    ~f=((field, value)) => {
+    [
+      ("", "Int", "n"),
+      ("", "(a=Int)", "(a=n)"),
+      ("type R = (a = R -> Int) in\n", "R", "(? : R)"),
+    ],
+    ~f=((decls, field, value)) => {
       let of_rounds = n =>
-        nodes(~n, ~rounds=20, field, value)
-        - nodes(~n, ~rounds=10, field, value);
+        nodes(~n, ~rounds=20, decls, field, value)
+        - nodes(~n, ~rounds=10, decls, field, value);
       /* The first evaluation of all builds what later ones find built. */
       ignore(of_rounds(1));
       check(int, "a list of " ++ field, of_rounds(5), of_rounds(50));

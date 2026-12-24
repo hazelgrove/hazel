@@ -335,8 +335,47 @@ let is_lifted_at = (ty: Typ.t): bool =>
 
 /* Whether a cast to [ty] may lift a value, or a part of one, into a tuple of
    one label. Unlike a check, lifting allocates a new wrapper, so dropping a
-   middle cast to or across such a type changes the result. */
-let may_lift: Typ.t => bool = Typ.somewhere(is_lifted_at);
+   middle cast to or across such a type changes the result. A cast to a
+   recursive type never lifts at its direct body, only at proper sub-types
+   inside it. */
+let may_lift: Typ.t => bool = {
+  /* VALID for good: depends on the type alone. */
+  let table = ObjectTable.create();
+  let rec direct_body = (ty: Typ.t): Typ.t =>
+    switch (Typ.term_of(ty)) {
+    | Rec(_, body)
+    | TypAbs(_, body)
+    | Parens(body)
+    | Projector(_, body) => direct_body(body)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | Label(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | ProdProjection(_)
+    | ProdExtension(_) => ty
+    };
+  let rec go = (ty: Typ.t): bool =>
+    ObjectTable.find_or_add(table, ty, () =>
+      switch (Typ.term_of(ty)) {
+      | Rec(_, body) =>
+        List.exists(TypWalk.parts(direct_body(body)), ~f=go)
+      /* No other form is a recursive type: check it and its parts. */
+      | _ => is_lifted_at(ty) || List.exists(TypWalk.parts(ty), ~f=go)
+      }
+    );
+  go;
+};
 
 let has_label_hole: Typ.t => bool =
   Typ.somewhere(ty =>

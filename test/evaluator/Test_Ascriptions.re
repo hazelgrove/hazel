@@ -442,6 +442,12 @@ let c2 : (a = R -> Int) -> S = (c1 : ?) in
 let v : S = (c2 : ?)(fun (r : R) -> 42) in
 case v | C(x) => x.a(x) end|},
   ),
+  cast_case(
+    "a constructor taking a recursive one-field tuple drops a cast to unknown",
+    ~expect="C",
+    {|type R = (a = R -> Int) in type S = + C(R) in
+let f : ? -> S = C in f|},
+  ),
   /* What the argument of a constructor goes through is what it would by itself. */
   cast_case(
     "a constructor cast from a recursive type to its unrolling",
@@ -563,6 +569,39 @@ let u : ? -> (poly a -> [Int]) = fun x -> x in
 let loop = fix loop -> fun n -> fun (x, y) ->
   if n == 0 then (x, y) else loop(n - 1)((g(f(x)), u(t(y)))) in
 loop(%d)((fun x -> x, typfun a -> []))|},
+              n,
+            ),
+          );
+        ignore(
+          TermBase.Exp.map_term(~f_exp=count, ~f_pat=count, value): Exp.t,
+        );
+        nodes^;
+      };
+      check(int, "as large after 20 rounds as after 3", size(3), size(20));
+    },
+  ),
+  test_case(
+    "a loop of casts with a recursive one-field tuple that is not unrolled",
+    `Quick,
+    () => {
+      let size = n => {
+        let nodes = ref(0);
+        let count = (continue, x) => {
+          incr(nodes);
+          continue(x);
+        };
+        let value =
+          parse_and_evaluate(
+            Printf.sprintf(
+              {|type R = (a = R -> Int) in
+type S = + C(R) in
+let f : (R -> S) -> (? -> S) = fun x -> x in
+let g : (? -> S) -> (R -> S) = fun x -> x in
+let p : ((R, Int) -> (R, Int)) -> ((R, ?) -> (R, ?)) = fun x -> x in
+let q : ((R, ?) -> (R, ?)) -> ((R, Int) -> (R, Int)) = fun x -> x in
+let loop = fix loop -> fun n -> fun (c, h) ->
+  if n == 0 then (c, h) else loop(n - 1)((g(f(c)), q(p(h)))) in
+loop(%d)((C, fun x -> x))|},
               n,
             ),
           );
