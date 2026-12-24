@@ -114,29 +114,26 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-  | NoMeet(PolyEq, tys)
-  | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-    prn(
-      "Expecting %s to have consistent types but got types: %s",
-      String.lowercase(Cls.elements_noun(cls)),
-      {
-        let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-        |> String.concat(~sep=", ");
-      },
-    )
-  | NoMeet(wrap, _tys) =>
-    let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
-    switch (Typ.meet(ctx, ana, syn)) {
-    | Some(_) => "(static error)"
-    | None =>
+  | NoMeet(wrap, tys) =>
+    switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
+    | Disagree =>
+      prn(
+        "Expecting %s to have consistent types but got types: %s",
+        String.lowercase(Cls.elements_noun(cls)),
+        {
+          let tys = Typ.of_source(tys);
+          List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+          |> String.concat(~sep=", ");
+        },
+      )
+    | Misfit(syn) =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
       /* Only a label has a message of its own. The general one shows the
          two types, whatever their forms. */
       | _ => expectation_message(ctx, ~ana, ~syn)
       }
-    };
+    }
   /* Sort-specific marks, printed by the callers */
   | BuiltinError(_)
   | Free(_)
