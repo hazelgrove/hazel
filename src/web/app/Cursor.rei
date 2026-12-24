@@ -1,6 +1,8 @@
 type cursor('update) = {
   info: option(Language.Info.t),
   inspected: option(Language.Info.t),
+  /* What the inspected label names, if it is one. */
+  named_by_label: option(Language.Info.named),
   implied_hole: Core.Lazy.t(option(Language.Info.t)),
   selected_text: option(unit => string),
   selection: option(Haz3lcore.Segment.t),

@@ -500,6 +500,48 @@ let is_label = (info: t): bool =>
   | Secondary(_) => false
   };
 
+type named =
+  | Projection(t)
+  | EntryValue(t);
+
+let named_by =
+    (~lookup: Id.t => option(t), { user_term, ancestors, _ }: label)
+    : option(named) => {
+  let value_at = entries =>
+    TupleEntry.value_at_label(Label.rep_id(user_term), entries);
+  let entry_value = (id: Id.t) =>
+    lookup(id) |> Option.map(~f=info => EntryValue(info));
+  let* parent = Option.bind(List.hd(ancestors), ~f=lookup);
+  switch (parent) {
+  | InfoExp({ user_term: { term: Dot(_), _ }, _ })
+  | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+    Some(Projection(parent))
+  | InfoExp({
+      user_term: { term: Tuple(entries) | DeferredAp(_, entries), _ },
+      _,
+    }) =>
+    let* value = value_at(entries);
+    entry_value(Exp.rep_id(value));
+  | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
+    let* value = value_at(entries);
+    entry_value(Pat.rep_id(value));
+  | InfoTyp({ user_term: { term: Prod(entries), _ }, _ }) =>
+    let* value = value_at(entries);
+    entry_value(Typ.rep_id(value));
+  /* No other term has labels */
+  | InfoExp(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
+  };
+};
+
 /* Extract the projector kind from an info, if it represents a projector term */
 let projector_kind_of = (info: t): option(ProjectorKind.t) =>
   switch (info) {

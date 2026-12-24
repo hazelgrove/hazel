@@ -216,6 +216,22 @@ let presented_ci =
   | ci => ci
   };
 
+let named_by_label =
+    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    : option(Language.Info.named) =>
+  switch (ci_of(z, info_map)) {
+  | Some(InfoLabel(label)) =>
+    Language.Info.named_by(~lookup=Id.Map.find(info_map), label)
+  | Some(
+      InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
+
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.
  * Falls back to ci_of when no suitable left neighbor exists. */
