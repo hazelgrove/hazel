@@ -648,6 +648,16 @@ let x : Either(Int) = A(3) in x
           "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
         );
         once("(Done(3) : M.Res(Int))");
+        /* In a signature, the module's item is checked against it. */
+        once(
+          "module N : { let x : M.Res(Int) } = { let x = Done(3) } in N.x",
+        );
+        once(
+          "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
+        );
+        once(
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { let x = C(3) } in n",
+        );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
         );
@@ -1415,7 +1425,7 @@ A
                 |> Option.bind(~f=Ctx.lookup_tvar(ctx))
               ) {
               | Some(Singleton(t)) => alias_ty := Some(t)
-              | Some(Abstract)
+              | Some(Abstract | Called(_))
               | None => ()
               }
             /* An expression's context holds the alias, so no other info is

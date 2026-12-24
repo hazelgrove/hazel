@@ -807,9 +807,11 @@ let g = fun (y : T) -> y in
           ("type T = + C(Int) in (C : Int -> T)", "C"),
           ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
           ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          /* No value of this `poly` type as it is, so under an implicit
+             `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:(poly a -> Bool -> (None + Some(Int)))",
+            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",

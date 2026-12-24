@@ -146,6 +146,33 @@ let mk_str: string => t = s => Uuidm.v5(namespace_uuid, s);
 let derive = (~salt: string, x: t): t =>
   Uuidm.v5(namespace_uuid, salt ++ ":" ++ Uuidm.to_string(x));
 
+/* Ids of nodes the statics adds that the program does not show (the
+   quantifiers and type abstractions of implicit quantification): derived
+   as above, with a fixed six-byte prefix so they can be told apart later
+   (2^-48 chance per id of a false match). */
+let implicit_prefix = "\x1a\xa1\x1a\xa1\x1a\xa1";
+let derive_implicit = (~salt: string, x: t): t => {
+  let b = Bytes.of_string(Uuidm.to_binary_string(derive(~salt, x)));
+  Stdlib.Bytes.blit_string(implicit_prefix, 0, b, 0, 6);
+  Uuidm.v4(b);
+};
+/* Allocation-free: re-iding a stepper frame asks this of every node. */
+let is_implicit = (x: t): bool => {
+  let s = Uuidm.to_binary_string(x);
+  let rec go = i =>
+    i == 6 || Char.equal(s.[i], implicit_prefix.[i]) && go(i + 1);
+  go(0);
+};
+/* A fresh implicit id, for re-iding an implicit node: mk's unique counter
+   bytes moved behind the prefix. */
+let mk_implicit = (): t => {
+  let src = Uuidm.to_binary_string(mk());
+  let b = Bytes.of_string(src);
+  Stdlib.Bytes.blit_string(implicit_prefix, 0, b, 0, 6);
+  Stdlib.Bytes.blit_string(src, 0, b, 9, 6);
+  Uuidm.v4(b);
+};
+
 /* An id is a 16-byte string (Uuidm.unsafe_to_binary_string is the
    identity), so compare, equal, and hash operate on it as one, in the same
    order as Uuidm.compare. (Uuidm.compare already compiles to a string
@@ -203,6 +230,8 @@ module Set = {
   let add = (s, id) => Core.Set.Tree.add(~comparator=Key.comparator, s, id);
   let is_subset = (s, ~of_) =>
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
+  let union = (s1, s2) =>
+    Core.Set.Tree.union(~comparator=Key.comparator, s1, s2);
   let is_empty = Core.Set.Tree.is_empty;
   let to_list = Core.Set.Tree.to_list;
 };

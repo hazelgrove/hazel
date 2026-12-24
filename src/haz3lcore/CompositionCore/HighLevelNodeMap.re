@@ -11,50 +11,10 @@ module Utils = {
     Id.Map.find_exn(info_map, e);
   };
 
-  let exp_to_exp = (term: Exp.t, info_map: Id.Map.t(Info.t)): Info.exp => {
-    switch (exp_to_info(term, info_map)) {
-    | InfoExp(exp_info) => exp_info
-    | _ => raise(Failure("No exp info found"))
-    };
-  };
-
-  let pat_to_info = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = Pat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let pat_to_pat = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.pat => {
-    switch (pat_to_info(term, info_map)) {
-    | InfoPat(pat_info) => pat_info
-    | _ => raise(Failure("No pat info found"))
-    };
-  };
-
-  let tpat_to_info = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = TPat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let tpat_to_tpat = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.tpat => {
-    switch (tpat_to_info(term, info_map)) {
-    | InfoTPat(tpat_info) => tpat_info
-    | _ => raise(Failure("No tpat info found"))
-    };
-  };
-
   let typ_to_info = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
     let e = Typ.rep_id(term);
     Id.Map.find_exn(info_map, e);
-  };
-
-  let typ_to_typ = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.typ => {
-    switch (typ_to_info(term, info_map)) {
-    | InfoTyp(typ_info) => typ_info
-    | _ => raise(Failure("No typ info found"))
-    };
   };
 
   let child_expressions_of_exp = (term: TermBase.exp_t): list(TermBase.exp_t) => {

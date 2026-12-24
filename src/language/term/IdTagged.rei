@@ -69,6 +69,9 @@ let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
+
+/* Whether a term has the temporary id, so is nowhere in the program. */
+let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 /* What the nodes of a term are annotated with, in the order of a traversal.
    `annotated` has those with a lexeme or a mask, the latest first, each with

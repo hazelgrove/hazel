@@ -9,7 +9,11 @@ type custom_statics =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
-  | Abstract;
+  | Abstract
+  /* No type: a variable that a definition's annotation has, and that the
+     `typfun` the definition writes calls by this name instead
+     (ImplicitQuantification.call_otherwise). */
+  | Called(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   name: Var.t,

@@ -233,6 +233,63 @@ takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
 error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
 less precise annotation can stop a working program.
 
+### Implicit quantification
+
+`typfun` and `poly` can usually be left out (#1270):
+
+```hazel
+let id : a -> a = fun x -> x in              # poly a -> a -> a #
+let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
+(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
+```
+
+A lowercase type name that nothing in scope binds is quantified by the binding
+whose annotation it is written in, and a term checked against a `poly` gets the
+`typfun` it lacks. `ImplicitQuantification.rei` states the rules: which names,
+where the `typfun` goes, and what is displayed (see also
+`CodeViewable.view_typ_with`). What a written name means is as with Haskell's
+scoped type variables:
+
+> The type variables of an annotation, those of its outermost `poly` (written, or
+> put in by the first rule), can be named in the whole definition that it
+> annotates. What binds the name again further in hides it: a written `typfun` or
+> `type`, or the outermost `poly` of an annotation, in the definition that one
+> annotates.
+
+So `poly a -> poly b -> …` names both, `let (f, g) : (poly a -> …, poly a -> …) =
+(…, …)` names each `a` in its own entry, and a `poly` further inside, as in
+`[poly a -> a -> a]`, names nothing: who needs its variable writes the `typfun`,
+as the error says. Where the definition writes `typfun b` for `poly a`, the
+variable is `b`, and `a` is an error that says so (`Ctx.Called`). After a `let a`
+or `module a` in the definition, `a.t` is a type of that module, but `a` alone
+still counts as a use of the variable, also in the rare case that the module has
+types and `a` means them: the `typfun` then goes around the whole definition.
+
+A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
+the name of the `poly` into scope, unless the `poly` is the annotation's
+outermost. So renaming a variable in the type of `twice : (poly a -> a -> a) ->
+(Int, Bool)` never changes the types or the result of a program elsewhere. (The
+error for a name that is not bound may have another hint.)
+
+What meets in several files:
+
+- **Which binding quantifies.** `let` and `module` do, and so does each `let`
+  line of a signature, for itself: after
+  `module M : { let id : a -> a } = { let id = fun x -> x }`, write
+  `M.id@<Int>(1)`. The module is not quantified, and neither is a `type`.
+- **Items and lines.** `ModuleHelpers` gives an item its line as an annotation
+  that is not written there, so the item cannot name the type variables of its
+  line. An item that quantifies names of its own is matched with its line as a
+  written `typfun` is: with the line `let k : a -> b -> a`, both
+  `let k = fun x -> fun y -> x` and `let k(x : c)(y : d) = x` fit, and
+  `let k(x : c) = fun y -> x`, which takes one type argument and not two, does
+  not.
+- **Type exports.** A module literal under an implicit `typfun` exports no
+  type aliases, as under a written one, since they may mention its binders:
+  after `module M : poly a -> { let x : [a] } = { type T = a; let x = [] }`,
+  there is no `M.T`, nor `N.M.T` if `M` is in a module `N`.
+
 ### Keywords
 
 `typfun` is a keyword everywhere. `poly`, `abs` and `rec` are keywords in
@@ -407,10 +464,13 @@ polymorphic `Some`. For that, a module's exports keep their applications
 unreduced (`Typ.normalize(~apply=false)`).
 
 Such an export, `(abs a -> + N + C(a))(Int)`, is shown to the user applied, as
-`+ N + C(Int)`: `TypToSegment` puts every type it prints through
-`Typ.apply_written_abs`, which reduces the applications of a written `abs`.
-That needs no context and expands no name, so `M.T` stays `M.T`, and a
-recursive family's application stays as it is.
+`+ N + C(Int)`: every type that is displayed first goes through
+`Typ.as_displayed`, which reduces the applications of a written `abs`. A
+signature is desugared before that, as desugaring puts a member with
+parameters, applied, at each of its uses. Only then is an outermost implicit
+`poly` hidden or dimmed, and each node given ids of its own. Applying needs no
+context and expands no name, so `M.T` stays `M.T`, and a recursive family's
+application stays as it is.
 
 When several sum types in scope declare a constructor of the same name,
 `ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
@@ -722,6 +782,13 @@ Focused coverage lives in:
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types
   stepped to a value, without a mark on any step the stepper shows.
 - `test/Test_Typ.re` for β-normalization and recursive family lookup.
+- `test/statics/Test_Statics_ImplicitQuantification.re`,
+  `test/evaluator/Test_Evaluator_ImplicitQuantification.re`, and
+  `test/Test_ImplicitQuantificationDisplay.re` for implicit quantification
+  and its display across inspector, results, stepper, and probes.
+- `test/Test_ImplicitQuantificationLaws.re` for its laws on random
+  programs: a program means what it does with its quantifiers written out,
+  and hiding them gives the program back.
 - `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
   arguments: kinds, arity and kind errors, constructor instantiation,
   exhaustiveness, chained partial application, capture avoidance and

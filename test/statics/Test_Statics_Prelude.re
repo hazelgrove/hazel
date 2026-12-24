@@ -107,6 +107,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
       TypKindMismatch({ expected: e1, actual: a1 }),
       TypKindMismatch({ expected: e2, actual: a2 }),
     ) =>
@@ -169,6 +174,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TPatNotAVar(_) |
       TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
       TypKindMismatch(_) |
       TypParamApplyNonArrowKind(_) |
       TypParamApplyArityMismatch(_) |

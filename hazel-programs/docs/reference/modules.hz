@@ -181,7 +181,7 @@ module M : {let x : Int} = {
 module M : {} = {let x = 1} in
 
 # 23. Items of a signature can name the types declared above them. #
-# Error: y is no Int. Limitation: M need not declare T itself #
+# Error: y is no Int #
 module M : {
   type T = Int;
   let x : T;
@@ -189,6 +189,14 @@ module M : {
 } = {
   let x = 4;
   let y = true
+} in
+
+# Limitation: the module is not checked to declare the signature's types #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  let x = 4
 } in
 
 # 24. Error: a member of another name than the signature's #

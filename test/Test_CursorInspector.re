@@ -809,10 +809,10 @@ let tests = (
           };
         check(
           bool,
-          "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
+          "f@<Int> shows the arity mismatch: " ++ typap_arity_text,
           true,
           in_order(
-            ["Type abstraction expects", "2", "got", "1"],
+            ["The polymorphic value takes", "2", "got", "1"],
             typap_arity_text,
           ),
         );
@@ -1106,12 +1106,16 @@ let tests = (
           let messages =
             List.filter_map(infos(src), ~f=info =>
               switch (info) {
+              /* Not the binder of the implicit typfun around `?`, which the
+                 program does not show. */
               | InfoTPat({
-                  user_term: { term: Var(x), _ },
+                  user_term: { term: Var(x), _ } as binder,
                   message: Some(TPatOk(message)),
                   _,
                 })
-                  when String.equal(TyVar.written(x), "a") =>
+                  when
+                    String.equal(TyVar.written(x), "a")
+                    && !ImplicitQuantification.is_implicit_tpat(binder) =>
                 Some(message)
               /* Only the binders named `a` are sought. */
               | _ => None

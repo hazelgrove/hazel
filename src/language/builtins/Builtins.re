@@ -73,7 +73,7 @@ let ctx_entries = {
           ...e,
           typ: resolve(e.typ),
         })
-      | (TVarEntry({ kind: Abstract, _ }) | LivelitEntry(_)) as entry => entry,
+      | (TVarEntry({ kind: Abstract | Called(_), _ }) | LivelitEntry(_)) as entry => entry,
     named,
   );
 };

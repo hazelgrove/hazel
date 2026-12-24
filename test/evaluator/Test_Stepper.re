@@ -38,17 +38,33 @@ let step_to_value =
   go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
+/* A program with an error can get stuck, and then does so at the same term
+   both ways. */
 let steps_to_value = (name, src) =>
-  test_case(name, `Quick, () =>
-    check(
-      testable(
-        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-        Equality.ignoring_ascriptions.exp,
-      ),
-      "the stepper and the evaluator reach the same value",
-      parse_and_evaluate(src),
-      step_to_value(src),
-    )
+  test_case(
+    name,
+    `Quick,
+    () => {
+      Test_Statics_Prelude.(
+        check(
+          list(testable_issue),
+          "the program has no errors",
+          [],
+          List.map(errors(statics(parse_exp(src))), ~f=((_, ms)) =>
+            Marks(ms)
+          ),
+        )
+      );
+      check(
+        testable(
+          Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+          Equality.ignoring_ascriptions.exp,
+        ),
+        "the stepper and the evaluator reach the same value",
+        parse_and_evaluate(src),
+        step_to_value(src),
+      );
+    },
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
@@ -354,6 +370,29 @@ let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
 twice@<Int>(3)|},
     ),
     steps_to_value("Stepper: a program with each parameterized form", demo),
+    steps_to_value(
+      "Stepper: an implicit typfun around a module's constructors",
+      {|module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in
+type T = M.IntOpt in
+let f : (a, T) -> M.Opt(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), f@<String>("s", Non))|},
+    ),
+    steps_to_value(
+      "Stepper: a recursive family at an implicit element type",
+      {|type Tree(b) = + Leaf + Node(Tree(b), b, Tree(b)) in
+let mirror : Tree(a) -> Tree(a) = fun t ->
+  case t
+  | Leaf => Leaf
+  | Node(l, x, r) => Node(mirror@<a>(r), x, mirror@<a>(l))
+  end in
+mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
+    ),
+    steps_to_value(
+      "Stepper: a signature's recursive member under an implicit typfun",
+      {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
+  { let two = fun x -> Cons(x, Cons(x, Nil)) } in
+m.two@<Int>(4)|},
+    ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
       "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
@@ -456,6 +495,12 @@ twice@<Int>(3)|},
     no_marks_when_stepped(
       "Stepper: a function of the outer of two types of one name",
       "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
+    /* The annotation's `a` is renamed, so the `a` in it and in the definition is
+       the outer one, and none that the `typfun` calls otherwise. */
+    no_marks_when_stepped(
+      "Stepper: an alias of the outer of two types of one name, annotated",
+      "let f : poly b -> b -> Bool = typfun a -> fun x -> (type b = a in (let g : poly a -> a -> Option(b) = typfun a -> fun y -> Some(x) in case g@<Int>(1) | Some(z) => true | None => true end)) in f@<Int>(1)",
     ),
     no_marks_when_stepped(
       "A parameter's type at the outer of two type variables of one name",

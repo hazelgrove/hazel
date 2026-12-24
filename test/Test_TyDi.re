@@ -346,6 +346,55 @@ let leading_form_tests = (
   ],
 );
 
+/* Where a `poly` is expected, an introduction form gets an implicit `typfun`
+   (ImplicitQuantification), so it fits by the type under the `poly`. */
+let implicit_typfun_tests = (
+  "TyDi.ImplicitTypfun",
+  [
+    tydi_test(
+      ~name="fun, at a quantified annotation",
+      ~code="let id : a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="fun, at a written poly",
+      ~code="let id : poly a -> a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="a constructor without an argument",
+      ~code="type Color = + Red + Blue in let c : poly a -> Color = Re¦",
+      ~expect=Some("d"),
+    ),
+    tydi_test(
+      ~name="a constructor applied",
+      ~code="let o : Option(a) = Som¦",
+      ~expect=Some("e("),
+    ),
+    tydi_test(
+      ~name="the head of a list",
+      ~code="type Color = + Red + Blue in let c : poly a -> [Color] = Re¦",
+      ~expect=Some("d::"),
+    ),
+    tydi_test(
+      ~name="the first entry of a tuple",
+      ~code=
+        "type Color = + Red + Blue in let c : poly a -> (Color, Int) = Re¦",
+      ~expect=Some("d,"),
+    ),
+    tydi_test(
+      ~name="not a variable, which gets no typfun",
+      ~code="let number = 1 in let n : poly a -> Int = numb¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="not a form of another type",
+      ~code="let id : a -> a = tru¦",
+      ~expect=None,
+    ),
+  ],
+);
+
 let operator_tests = (
   "TyDi.Operators",
   [
@@ -1018,6 +1067,7 @@ let tests = [
   operand_tests,
   leading_form_tests,
   operator_tests,
+  implicit_typfun_tests,
   golden_infix_tests,
   golden_const_mono_tests,
   golden_leading_tests,

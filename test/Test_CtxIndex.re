@@ -238,7 +238,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
               kind:
                 switch (ty) {
                 | Some(ty) => Singleton(ty)
-                | None => Abstract
+                | None => TyVar.equal(name, in_term) ? Abstract : Called("A")
                 },
               typ_kind: Type,
             }),

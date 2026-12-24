@@ -196,13 +196,14 @@ The statics has a fallback: if a capitalized name isn't a known constructor, it 
 
 ### Type declarations in signatures are not checked against the module
 
-The items of a signature can name the types declared above them, and stand for the definition:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). It is not a part of the labeled tuple that the signature stands for, so the module itself is not checked to declare `T`, or to declare it as `Int`, and `m.T` is the module's own:
 
 ```
-let m : { type T = Int; let x : T } = { let x = 1 }   -- m.x is an Int
+-- No error, though the module declares no T:
+let m : { type T = Int; let x : T } = { let x = 1 }
 ```
 
-The declaration is not a part of the labeled tuple that the signature stands for, so nothing says whether the module declares a `T`, or the same one. `m.T` is the module's own.
+A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
 
 ### Labeled tuple edge cases
 
@@ -279,7 +280,7 @@ let m : { let x : Int } = { let x = true }
   -- Error appears on `true` (type mismatch: Bool vs Int)
 ```
 
-Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` handles stripping Parens and extracting the label-to-type mapping.
+Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` extracts the label-to-type mapping, also of a signature given by an alias. The added annotation has an implicit id, so that it does not count as one of the item: the item cannot name the type variables of its line (see *Implicit quantification* in `parameterized-types.md`).
 
 ### Sig Desugaring
 
@@ -289,7 +290,15 @@ Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 { let x : Int; module M : { let y : Bool } }  -->  (x=Int, M=(y=Bool))
 ```
 
-This is a targeted transformation that only converts Sig nodes to Prod, with each type item's definition put in where a later item names it, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
+A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
+
+```
+{ type T = Int; let x : T; let f : T -> T }  -->  (x=Int, f=Int -> Int)
+```
+
+`Typ.normalize`, statics and the type printer all go through `desugar_sig`. Before that, when statics reads a written signature (`ImplicitQuantification.resolve_written`), each `let` line quantifies the type variables that nothing binds there, so `{ let id : a -> a }` desugars to `(id=poly a -> a -> a)`. The module itself is not quantified. A free name in a `type` line is unbound.
+
+This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 
 ### ID Preservation
 
@@ -321,7 +330,7 @@ For this resolution to work, `dot` precedence (10) must be tighter than `type_su
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
 - Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
 - Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `desugar_sig` puts the definition of a `SigType` in for its name, and drops the entry
+- Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
 
 ### Sort Fallback Patterns
 

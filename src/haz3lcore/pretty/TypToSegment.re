@@ -5,13 +5,24 @@ type t = {
   settings: ExpToSegment.Settings.t,
 };
 
-let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
+let prepare =
+    (~settings: ExpToSegment.Settings.t, ~ctx: option(Ctx.t)=?, typ: Typ.t) => {
+  /* Applying a type function can leave an implicit `poly` outermost, so that
+     is asked of the type as displayed. */
+  let shown = Typ.as_displayed(typ);
+  let hides_poly =
+    !settings.show_implicit_quantifiers
+    && Option.exists(ctx, ~f=ctx =>
+         ImplicitQuantification.reads_the_same_without_poly(
+           ctx,
+           ~beside=[],
+           shown,
+         )
+       );
   let (typ, _) =
-    typ
-    |> Typ.apply_written_abs
+    (hides_poly ? ImplicitQuantification.strip_typ(shown) : shown)
     |> Typ.cut_to_show
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -58,8 +69,8 @@ let apart = (prepared: t): t => {
 };
 
 let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  prepare(~settings, typ) |> apart |> to_segment;
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -81,11 +92,8 @@ let typ_to_segment_with_diff_ids =
     )
     : (Base.segment, Id.Set.t) => {
   let (typ, against) =
-    Typ.cut_to_compare(
-      Typ.apply_written_abs(typ),
-      Typ.apply_written_abs(against),
-    );
-  let prepared = prepare(~settings, typ);
-  let against = prepare(~settings, against);
+    Typ.cut_to_compare(Typ.as_displayed(typ), Typ.as_displayed(against));
+  let prepared = prepare(~settings, ~ctx?, typ);
+  let against = prepare(~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

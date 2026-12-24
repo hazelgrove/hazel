@@ -144,9 +144,6 @@ let parts_type_ignores =
     && Option.is_none(FunctionSugar.detect(p))
     && ascribes_all_variables(p)
       ? [def] : []
-  /* The rule takes the type from the let this stands for, and goes to the
-     definition once more for its elaboration. */
-  | ModuleExp(_, def, _) => [def]
   /* A call has the type the function returns, whatever it is given. But a
      builtin with statics of its own reads the type of its argument. */
   | Ap(_, fn, arg) =>
@@ -193,6 +190,8 @@ let parts_type_ignores =
   | BuiltinFun(_)
   | Match(_)
   | TupleExtension(_)
+  /* The rule goes only to the let this stands for. */
+  | ModuleExp(_)
   | Module(_)
   | Projector(_) => []
   };
@@ -494,6 +493,93 @@ and uexp_to_info_map =
       ~beside=nothing_beside,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      /* What the let that [uexp] is the definition of quantifies it over, and
+         what the annotation around it lets it name
+         (ImplicitQuantification.wrap_exp) */
+      ~own_tvars=[],
+      ~scope=ImplicitQuantification.empty_scope,
+      ~chain=ImplicitQuantification.empty_chain,
+      uexp: Exp.t,
+      m: Map.t,
+    )
+    : (Info.exp, Exp.t, Map.t) => {
+  let scope = ImplicitQuantification.enter(scope, uexp);
+  let go =
+    uexp_to_info_map_core(
+      ~is_in_filter,
+      ~only_type,
+      ~reads_binders,
+      ~beside,
+      ~ancestors,
+      ~probe_ids,
+      ~scope,
+    );
+  switch (
+    ImplicitQuantification.wrap_exp(
+      ~ctx,
+      ~ana,
+      ~own=own_tvars,
+      ~scope,
+      ~chain,
+      uexp,
+    )
+  ) {
+  | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
+  | Some((wrapped, chain)) =>
+    /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
+       whose body is [uexp]. The user's term stands for the wrapper, so its
+       info reports the wrapper's types; the rest (marks, context, its own
+       elaboration) stays the body's. */
+    let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
+    /* A mismatch is the body's, and marked there: the wrapper, which
+       nothing shows, keeps none. One that the body does not have is shown on
+       it: an item of a module that binds another number of types than its
+       signature's line. */
+    let m =
+      add_info(
+        IdTagged.ids(wrapped),
+        InfoExp({
+          ...info,
+          marks: [],
+        }),
+        m,
+      );
+    switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
+    | Some(inner) =>
+      let shown: Info.exp = {
+        ...inner,
+        ana: info.ana,
+        syn_ty: info.syn_ty,
+        elab_syn_ty: info.elab_syn_ty,
+        marks: inner.marks @ info.marks,
+        message: info.message,
+      };
+      let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
+      (
+        {
+          ...shown,
+          elab_term: elab,
+        },
+        elab,
+        m,
+      );
+    | None => (info, elab, m)
+    };
+  };
+}
+and uexp_to_info_map_core =
+    (
+      ~ctx: Ctx.t,
+      ~ana=syn,
+      ~is_in_filter=false,
+      ~is_ap_head=false,
+      ~only_type: bool,
+      ~reads_binders=false,
+      ~beside=nothing_beside,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      ~scope=ImplicitQuantification.empty_scope,
+      ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -615,6 +701,9 @@ and uexp_to_info_map =
         ~reads_binders=false,
         ~beside=beside_with(~f=_ => nothing_beside.says, beside),
         ~ancestors=ancestors_inclusive,
+        ~own_tvars=[],
+        ~scope=scope,
+        ~chain=ImplicitQuantification.empty_chain,
         uexp: Exp.t,
         m: Map.t,
       )
@@ -631,6 +720,9 @@ and uexp_to_info_map =
           ~beside,
           ~ancestors,
           ~probe_ids,
+          ~own_tvars,
+          ~scope,
+          ~chain,
           uexp,
           m,
         );
@@ -970,7 +1062,8 @@ and uexp_to_info_map =
           t2,
           m,
         );
-      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, e, m);
+      let scope = ImplicitQuantification.annotate(ctx, t2, e);
+      let (e, e_elab, m) = go(~ana=t_ty, ~ctx=t.ctx, ~scope, e, m);
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
@@ -2198,9 +2291,8 @@ and uexp_to_info_map =
               );
             ConstructorStaticsHelpers.wrap_typ_param_aps(
               ~rewrap,
-              IdTagged.derived(
-                ~salt="elab-ctor",
-                Exp.rep_id(uexp),
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
                 Constructor(ctr, Some(Some(schema))): Exp.term,
               ),
               elab_type_args,
@@ -2767,8 +2859,21 @@ and uexp_to_info_map =
           m,
         )
         |> snd;
-      let (ctx_body, utpat) =
+      let ctx_called =
+        Option.value_map(
+          fst(MatchedTyp.poly_pair_tolerant(ctx, ana)),
+          ~default=ctx,
+          ~f=expected =>
+          ImplicitQuantification.call_otherwise(ctx, scope, ~expected, utpat)
+        );
+      let bind_in = ctx =>
         Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, utpat);
+      /* A name of the annotation that has no other here is `?`, also in the
+         type of the `typfun`, which is read where nothing binds it. */
+      let leave =
+        phys_equal(ctx_called, ctx)
+          ? Fn.id : Typ.unbound_to_unknown(fst(bind_in(ctx)));
+      let (ctx_body, utpat) = bind_in(ctx_called);
       let user_binders = TPat.binders_of(utpat);
       let body_of = (ty: Typ.t): Typ.t =>
         switch (MatchedTyp.poly_pair_tolerant(ctx, ty)) {
@@ -2798,18 +2903,23 @@ and uexp_to_info_map =
           );
         | (None, item) => item
         };
+      /* Only an inserted TypFun passes its chain through to the same
+         source expression, and what is read of that. A written TypFun starts
+         with an empty chain. */
       let (body, body_elab, m) =
         go(
           ~ctx=ctx_body,
           ~ana=body_of(ana),
           ~beside=beside_with(~f=body_of, beside),
+          ~chain,
+          ~reads_binders,
           body,
           m,
         );
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
-        ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
-        ~syn_ty=Poly(utpat, body.syn_ty) |> Typ.temp,
+        ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
+        ~syn_ty=Poly(utpat, leave(body.syn_ty)) |> Typ.temp,
         ~marks=[],
         ~co_ctx=body.co_ctx,
         ~probe_targets=body.probe_targets,
@@ -2839,19 +2949,17 @@ and uexp_to_info_map =
         m,
       );
     | Let(p, def, body) =>
-      /* Save module items and RHS variable name before def is shadowed */
-      let module_items =
-        switch (Exp.strip_wrappers(def).term) {
-        | Module(items) => Some(items)
-        | _ => None
-        };
-      let def_rhs_var =
-        switch (Exp.strip_wrappers(def).term) {
-        | Var(v) => Some(v)
-        | Constructor(v, _) when Option.is_some(Ctx.lookup_var(ctx, v)) =>
-          Some(v)
-        | _ => None
-        };
+      /* `let x : a -> a = …` quantifies the annotation over `a`, and
+         `let f = fun (x : a) -> …` the definition. */
+      let (p, own_tvars) =
+        ImplicitQuantification.quantify_pat(~ctx, ~def, p);
+      let go_def =
+        go(
+          ~own_tvars,
+          ~scope=
+            ImplicitQuantification.(annotate(ctx, written_type(p), def)),
+        );
+      let def_written = def;
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
       /* The type a pattern `C(p) :: tl` is matched at is its head's. What the
          tail says too is only in its syn type. */
@@ -2970,7 +3078,7 @@ and uexp_to_info_map =
         );
       let probe =
         lazy(
-          go(
+          go_def(
             ~ctx=p_syn.ctx,
             ~ana=p_syn.ty,
             ~beside=def_beside,
@@ -3055,7 +3163,7 @@ and uexp_to_info_map =
           let (def, def_elab, m) =
             switch (probed) {
             | Some(reused) => reused
-            | None => go(~ana=p_syn.ty, ~beside=def_beside, def, m)
+            | None => go_def(~ana=p_syn.ty, ~beside=def_beside, def, m)
             };
           let ty_p_ana = def.elab_syn_ty;
           let p_ana' = binder_info(~ana=ty_p_ana, p);
@@ -3076,7 +3184,7 @@ and uexp_to_info_map =
             (def, def_elab, def_ctx, m, ty_p_ana)
           | None =>
             let (def_base2, _, _) =
-              go(
+              go_def(
                 ~ctx=def_ctx,
                 ~ana=p_syn.ty,
                 ~beside=def_beside,
@@ -3124,46 +3232,30 @@ and uexp_to_info_map =
                 )
               };
             let (def, def_elab, m) =
-              go(~ctx=def_ctx, ~ana, ~beside=def_beside, def, m);
+              go_def(~ctx=def_ctx, ~ana, ~beside=def_beside, def, m);
             (def, def_elab, def_ctx, m, ty_p_ana);
           };
         };
       /* Inject module type exports into body context */
       let p_ana_ctx =
-        switch (module_items) {
-        | Some(items) =>
-          switch (ModuleHelpers.single_bound_var(p)) {
-          | Some(name) =>
-            let exports_ty =
-              ModuleHelpers.collect_type_exports(ctx, items)
-              |> ModuleHelpers.type_exports_alias_type;
-            switch (exports_ty) {
-            | Some(exports_ty) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | None => p_ana_ctx
-            };
+        switch (ModuleHelpers.single_bound_var(p)) {
+        | None => p_ana_ctx
+        | Some(name) =>
+          switch (
+            ModuleHelpers.definition_type_exports(
+              ctx,
+              ~ana=p_syn.ty,
+              def_written,
+            )
+          ) {
           | None => p_ana_ctx
-          }
-        | None =>
-          /* Phase 1b: variable aliasing — propagate TVarEntry from RHS */
-          switch (ModuleHelpers.single_bound_var(p), def_rhs_var) {
-          | (Some(name), Some(rhs)) =>
-            switch (Ctx.lookup_tvar(ctx, TyVar.of_written(rhs))) {
-            | Some(Singleton(exports_ty)) =>
-              Typ.extend_alias(
-                p_ana_ctx,
-                TyVar.of_written(name),
-                Pat.rep_id(p),
-                exports_ty,
-              )
-            | _ => p_ana_ctx
-            }
-          | _ => p_ana_ctx
+          | Some(exports_ty) =>
+            Typ.extend_alias(
+              p_ana_ctx,
+              TyVar.of_written(name),
+              Pat.rep_id(p),
+              exports_ty,
+            )
           }
         };
       let (body, body_elab, m) = go(~ctx=p_ana_ctx, ~ana, ~beside, body, m);
@@ -3565,27 +3657,17 @@ and uexp_to_info_map =
          nothing. */
       | Some(decl) when !Ctx.is_base_typ(decl.written) =>
         let m =
-          utpat_to_info_map(
+          type_decl_to_info_map(
             ~only_type,
-            ~at_alias_head=true,
-            ~alias_kind=decl.kind,
             ~ctx,
             ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
             typat,
+            decl,
             m,
-          )
-          |> snd;
+          );
         let ty_def = decl.typ;
-        let ctx_alias = TypeDecl.bind(ctx, decl);
-        let ctx_body = TypeDecl.bind_constructors(ctx_alias, decl);
-        /* ctx_def: where the definition's info is read. The alias is in
-           scope there, as it was where its names were resolved. */
-        let ctx_def =
-          switch (decl.meaning) {
-          | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
-          | Recursive(_) => ctx_alias
-          };
+        let ctx_body =
+          TypeDecl.bind_constructors(TypeDecl.bind(ctx, decl), decl);
         let (
           {
             co_ctx,
@@ -3600,19 +3682,6 @@ and uexp_to_info_map =
           go(~ctx=ctx_body, ~ana, ~beside, body, m);
         /* Make sure types don't escape their scope */
         let ty_escape = Typ.subst(ty_def, decl.binder, ty_body);
-        /* The definition as resolved above, where the alias and any
-           head parameters bind themselves, so the info names each binder
-           as ty_def does. */
-        let m =
-          resolved_utyp_to_info_map(
-            ~only_type,
-            ~ctx=TypeDecl.bind_params(ctx_def, decl.params),
-            ~ancestors=ancestors_inclusive,
-            ~expects=TypExpectation.AnyKindExpected,
-            decl.def,
-            m,
-          )
-          |> snd;
         let typ_refs =
           ModuleHelpers.collect_module_refs_in_typ(
             ctx,
@@ -3812,7 +3881,19 @@ and uexp_to_info_map =
           Exp.rep_id(uexp),
           Exp.fresh(Let(pat, def, body)),
         );
-      let (expanded_info, expanded_elab, m) = go(~ana, ~beside, expanded, m);
+      let (expanded_info, expanded_elab, m) =
+        uexp_to_info_map_core(
+          ~ctx,
+          ~ana,
+          ~is_in_filter,
+          ~only_type,
+          ~beside,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          ~scope,
+          expanded,
+          m,
+        );
       /* Override cls to show "Module binding" */
       let m =
         switch (Id.Map.find(m, Exp.rep_id(uexp))) {
@@ -4844,14 +4925,24 @@ and upat_to_info_map =
         m,
       );
     | Asc(p, ann) =>
+      /* The type that a signature's line gives an item of a module
+         (ModuleHelpers.modlet_pat) is no written one, to be looked at place by
+         place: statics made it, and what is wrong with it is marked in the
+         line. Written out, it can be larger than there is memory for. */
       let (ann, ann_ty, m) =
-        utyp_to_ty_and_info_map(
-          ~only_type,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ann,
-          m,
-        );
+        if (ImplicitQuantification.has_implicit_id(IdTagged.ids(upat))) {
+          (ann, ann, m);
+        } else {
+          let (info, ty, m) =
+            utyp_to_ty_and_info_map(
+              ~only_type,
+              ~ctx,
+              ~ancestors=ancestors_inclusive,
+              ann,
+              m,
+            );
+          (info.user_term, ty, m);
+        };
       let (p, p_elab, m) =
         go(
           ~ctx,
@@ -4866,9 +4957,7 @@ and upat_to_info_map =
          written type that does not fit what is expected. */
       let misfit = !Typ.is_consistent(ctx, ana, ann_ty);
       let (marked_in_type, m) =
-        misfit
-          ? MisfitAscription.mark(ctx, ~ann=ann.user_term, ~ana, m)
-          : (false, m);
+        misfit ? MisfitAscription.mark(ctx, ~ann, ~ana, m) : (false, m);
       add(
         ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
         ~rule_ty=ann_ty,
@@ -4933,7 +5022,7 @@ and upat_to_info_map =
   };
 }
 /* Info for a type written where ctx is in scope. Its names are first
-   resolved to the bindings they refer to (Typ.resolve_vars), so the info
+   resolved to the bindings they refer to (resolve_written), so the info
    and every type statics takes from it name bindings, not text. */
 and utyp_to_info_map =
     (
@@ -4950,7 +5039,7 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    Typ.resolve_vars(ctx, utyp),
+    ImplicitQuantification.resolve_written(ctx, utyp),
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type
@@ -4967,6 +5056,35 @@ and utyp_to_ty_and_info_map =
     Kinding.erase_kind_errors(ctx, info.user_term)
     |> Typ.unbound_to_unknown(ctx);
   (info, ty, m);
+}
+/* Info for the head [tpat] and the definition of the type declaration that
+   resolved to [decl] in ctx. The definition is read where the alias and its
+   parameters are in scope, as its names were resolved, so the info names
+   each binder as the declared type does. */
+and type_decl_to_info_map =
+    (~only_type, ~ctx, ~ancestors, tpat: TPat.t, decl: TypeDecl.t, m: Map.t)
+    : Map.t => {
+  let (_, m) =
+    utpat_to_info_map(
+      ~only_type,
+      ~at_alias_head=true,
+      ~alias_kind=decl.kind,
+      ~ctx,
+      ~ancestors,
+      ~warnings=Warning.type_binding(ctx, decl.written, decl.meaning),
+      tpat,
+      m,
+    );
+  let (_, m) =
+    resolved_utyp_to_info_map(
+      ~only_type,
+      ~ctx=TypeDecl.bind_in_def(ctx, decl),
+      ~ancestors,
+      ~expects=TypExpectation.AnyKindExpected,
+      decl.def,
+      m,
+    );
+  m;
 }
 /* Info for a type resolve_vars has already resolved: ctx binds each name
    it refers to as resolve_vars resolved it, and its binders, named apart
@@ -5032,6 +5150,7 @@ and resolved_utyp_to_info_map_once =
     )
     : (Info.typ, Map.t) => {
   open TypExpectation;
+  incr(TypWalk.work);
   /* When called with `AnyKindExpected`, skip the strict-Type check —
      the surrounding context (an alias body) is happy with any kind. */
   let kind_marks_for_expected_type =
@@ -5184,7 +5303,18 @@ and resolved_utyp_to_info_map_once =
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
-        | false => err(TypFreeTypeVariable(TyVar.written(name)))
+        | false =>
+          switch (Ctx.lookup_tvar(ctx, name)) {
+          | Some(Called(called)) =>
+            err(
+              TypVariableCalled({
+                name: TyVar.written(name),
+                called,
+              }),
+            )
+          | Some(Singleton(_) | Abstract)
+          | None => err(TypFreeTypeVariable(TyVar.written(name)))
+          }
         | true =>
           switch (kind_marks) {
           | [] => ok(Message.Type(Var(name) |> Typ.temp))
@@ -5717,22 +5847,14 @@ and resolved_utyp_to_info_map_once =
         ~f=
           ((ctx, names, m), item: Sig.t) => {
             let (_, _, m) =
-              any_to_info_map(
+              sig_to_info_map(
                 ~only_type,
                 ~ctx,
                 ~ancestors=ancestors_inclusive,
-                Sig(item),
+                item,
                 m,
               );
-            let ctx =
-              switch (item.term) {
-              | SigType(tp, t) => TypeDecl.bind_item(ctx, tp, t)
-              | SigLet(_)
-              | SigModule(_)
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_) => ctx
-              };
+            let ctx = TypeDecl.bind_sig_item(ctx, item);
             /* A name repeated is an error as a label is in a tuple type
                (check_label): it is one label of the signature's tuple. */
             switch (ModuleHelpers.signature_name(item)) {
@@ -6161,39 +6283,36 @@ and mod_to_info_map =
   };
 }
 /* The item `type tp = t` of a signature, or of a module that is not properly
-   positioned. [tp] is the head of a type alias. [t] may mention the alias and
-   its parameters, and may be a type function. */
+   positioned: a type declaration. Its name may be a renaming, if it shadows
+   one (Typ.resolve_vars), and is shown as written. */
 and type_item_to_info_map =
     (~only_type, ~ctx, ~ancestors, tp: TPat.t, t: Typ.t, m: Map.t): Map.t => {
-  let m =
-    utpat_to_info_map(
+  let decl = TypeDecl.resolve(ctx, tp, t);
+  let tp = TPat.to_written(tp);
+  switch (decl) {
+  | Some(decl) when !Ctx.is_base_typ(decl.written) =>
+    type_decl_to_info_map(~only_type, ~ctx, ~ancestors, tp, decl, m)
+  | Some(_)
+  | None =>
+    let (_, m) =
+      utpat_to_info_map(
+        ~only_type,
+        ~at_alias_head=true,
+        ~ctx,
+        ~ancestors,
+        tp,
+        m,
+      );
+    utyp_to_info_map(
       ~only_type,
-      ~at_alias_head=true,
       ~ctx,
       ~ancestors,
-      TPat.to_written(tp),
+      ~expects=TypExpectation.AnyKindExpected,
+      t,
       m,
     )
     |> snd;
-  let params =
-    switch (TPat.unwrap_parens(tp).term) {
-    | Param(_, params) => params
-    | Var(_)
-    | Tuple(_)
-    | Parens(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => []
-    };
-  utyp_to_info_map(
-    ~only_type,
-    ~ctx=TypeDecl.bind_params(TypeDecl.bind_item(ctx, tp, t), params),
-    ~ancestors,
-    ~expects=TypExpectation.AnyKindExpected,
-    t,
-    m,
-  )
-  |> snd;
+  };
 }
 and sig_to_info_map =
     (
@@ -6205,8 +6324,8 @@ and sig_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  /* NOTE: This function is only used for signature items that are not properly positioned in signatures.
-     Properly positioned signature items are handled in the signature cases of typ_to_info_map. */
+  /* ctx is where the item is written: in a signature, the type members
+     before it are in scope. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let add_sig_info = m =>

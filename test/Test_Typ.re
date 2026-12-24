@@ -1702,7 +1702,7 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
-          in_term: name,
+          in_term: TyVar.of_written(TyVar.written(name)),
           id: Id.mk(),
           kind: Abstract,
           typ_kind: TypKind.Type,
@@ -3064,7 +3064,7 @@ let type_function_tests = {
                 string,
                 src,
                 shown,
-                Typ.pretty_print(Typ.apply_written_abs(parse(src))),
+                Typ.pretty_print(Typ.as_displayed(parse(src))),
               ),
           [
             ("(abs a -> a)(Int)", "Int"),
@@ -3107,7 +3107,7 @@ let type_function_tests = {
           typ,
           "the argument b is not the poly's",
           parse("poly c -> (b, c)"),
-          Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
+          Typ.as_displayed(parse("(abs a -> poly b -> (a, b))(b)")),
         )
       ),
       test_case("normalize expands an applied alias", `Quick, () =>

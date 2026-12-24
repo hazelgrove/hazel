@@ -26,6 +26,7 @@ module Settings: {
     show_unknown_as_hole: bool,
     use_literal_lexemes: bool,
     hole_tiles: bool,
+    show_implicit_quantifiers: bool,
     cut_types: bool,
   };
   let of_core:
@@ -90,6 +91,9 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
+/* A function's name as shown with fixpoints hidden: `f` for `f+`, and
+   `f@<Int>` for `f+@<Int>`. */
+let without_fixpoint_mark: string => string;
 let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
 let exp_to_segment:

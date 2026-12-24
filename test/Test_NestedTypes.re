@@ -105,7 +105,8 @@ let hole = (family, n): Info.exp =>
 let hole_type = (family, n) => hole(family, n).ana;
 
 let text = Printer.of_segment(~holes="?");
-let inline = ProjectorInfo.seg_settings(~inline=true);
+let inline =
+  ProjectorInfo.seg_settings(~show_implicit_quantifiers=true, ~inline=true);
 
 let result = (~cut_types=true, family, n) => {
   let (_, elab) = statics(program(family, "?", n));
@@ -469,7 +470,7 @@ let cuts = [
       );
       /* A projector that rewrites its syntax */
       let syntax =
-        ProjectorInfo.utility.lift_syntax(
+        ProjectorInfo.utility_shown.lift_syntax(
           ~inline=true,
           _ => Exp(exp),
           Parser.to_segment(~root=Exp, "1") |> Option.value_exn,

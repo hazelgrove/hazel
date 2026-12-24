@@ -179,6 +179,7 @@ let known: list(exception_) = {
         "nested labeled result",
         "nested labeled parameter",
         "nested annotated functions",
+        "nested signatures",
         "nested derivations",
       ],
     ),
