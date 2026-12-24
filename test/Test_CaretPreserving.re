@@ -392,6 +392,58 @@ let finds_the_walks_place =
     },
   );
 
+/* --- Select All --- */
+
+/* Select.all builds its selection outright. It must be the zipper that moving
+   to the start and selecting to the end gives, a token at a time, from the
+   same place with nothing selected. (With something selected there,
+   Move.to_start stays put if the caret is already at the start, and growing
+   then only shrank the selection to its anchor and went on from there.) */
+let selects_what_walking_does =
+  QCheck.Test.make(
+    ~name="Select All selects what walking does",
+    ~count=300,
+    QCheck.(
+      triple(
+        int_bound(Array.length(programs) - 1),
+        list_size(Gen.int_range(0, 8), int_bound(1000000)),
+        int_bound(1000000),
+      )
+      |> set_print(((start, edits, select)) =>
+           Printf.sprintf(
+             "program %d, edits [%s], selection %d",
+             start,
+             String.concat(~sep="; ", List.map(~f=string_of_int, edits)),
+             select,
+           )
+         )
+    ),
+    ((start, edits, select)) => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
+      let actions = List.concat_map(~f=edit, edits) @ selection(select);
+      let z = List.fold_left(~f=apply, ~init=z, actions);
+      let direct = Select.all(z);
+      let walked = Zipper.unselect(z) |> Move.to_start |> Select.to_end;
+      Poly.equal(direct, walked)
+      || QCheck.Test.fail_reportf(
+           "`%s`:\n direct `%s`\n walked `%s`",
+           Test_Editing.printer(z),
+           Test_Editing.printer(direct),
+           Test_Editing.printer(walked),
+         );
+    },
+  );
+
+let selects_all = (~name, init) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = Select.all(Test_Editing.mk_zipper(init));
+      check(string, name, "§1 + 2¦", Test_Editing.printer(z));
+    },
+  );
+
 let tests = [
   (
     "CaretPreserving: identity round-trips",
@@ -409,6 +461,42 @@ let tests = [
     "CaretPreserving: agrees with walking",
     [
       QCheck_alcotest.to_alcotest(~speed_level=`Quick, finds_the_walks_place),
+    ],
+  ),
+  (
+    "Select All",
+    [
+      selects_all(~name="caret in the middle", "1 ¦+ 2"),
+      selects_all(~name="selection in the middle", "1 §+¦ 2"),
+      selects_all(~name="backwards selection from the start", "¦1 + §2"),
+      test_case(
+        "a selection inside the last delimiter",
+        `Quick,
+        () => {
+          let z =
+            List.fold_left(
+              ~f=apply,
+              ~init=
+                Option.value_exn(
+                  Parser.to_zipper(~root=Exp, "case x | y => 1 end"),
+                ),
+              [
+                Action.Move(Local(Left, ByToken)),
+                Select(Resize(Local(Right, ByChar))),
+              ],
+            );
+          check(
+            int,
+            "one whole tile",
+            1,
+            List.length(Select.all(z).selection.content),
+          );
+        },
+      ),
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Quick,
+        selects_what_walking_does,
+      ),
     ],
   ),
 ];

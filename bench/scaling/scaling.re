@@ -42,6 +42,8 @@ type stage =
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
+  /* Select(All) with the caret at the end of the program */
+  | SelectAll
   /* Format with the caret at the end of the program */
   | FormatAtEnd
   /* Format with the whole program selected */
@@ -55,6 +57,7 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | SelectAll => "select all"
   | FormatAtEnd => "format, caret at the end"
   | FormatSelected => "format, all selected"
   };
@@ -67,6 +70,7 @@ let expected = (stage: stage): float =>
   | Statics
   | Syntax
   | Eval
+  | SelectAll
   | FormatAtEnd
   | FormatSelected => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
@@ -249,21 +253,11 @@ let with_caret_at =
   };
 };
 
-/* The work of formatting a program, with the caret at its end and with all
-   of it selected. */
-let measure_format = (text: string): list((stage, int)) => {
+/* The work of selecting all of a program, and of formatting it with the
+   caret at its end and with all of it selected. */
+let measure_actions = (text: string): list((stage, int)) => {
   let at_end = EditorWork.zipper_of(text);
-  /* Made here rather than by Select(All), which gets there a token at a
-     time. */
-  let selected: Zipper.t = {
-    ...at_end,
-    selection: Selection.mk(~focus=Right, Zipper.unselect_and_zip(at_end)),
-    relatives: {
-      siblings: ([], []),
-      ancestors: [],
-    },
-  };
-  let format = (zipper: Zipper.t): int => {
+  let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, int) => {
     let syntax = CachedSyntax.init(zipper);
     skip_uncounted();
     let (result, work) =
@@ -273,19 +267,24 @@ let measure_format = (text: string): list((stage, int)) => {
           ~statics=CachedStatics.empty,
           ~syntax,
           ~root=Exp,
-          Format(Pretty),
+          action,
           {
             zipper,
             col_target: None,
           },
         )
       );
-    if (Result.is_error(result)) {
-      failwith("scaling: cannot format");
+    switch (result) {
+    | Ok(zipper) => (zipper, work)
+    | Error(_) => failwith("scaling: an action failed")
     };
-    work;
   };
-  [(FormatAtEnd, format(at_end)), (FormatSelected, format(selected))];
+  let (selected, select_all) = perform(Select(All), at_end);
+  [
+    (SelectAll, select_all),
+    (FormatAtEnd, snd(perform(Format(Pretty), at_end))),
+    (FormatSelected, snd(perform(Format(Pretty), selected))),
+  ];
 };
 
 /* The same for the stages a program goes through, typing a digit after
@@ -391,7 +390,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
   switch (family.edit_after) {
   | Some(edit_after) => measure_stages(edit_after(n), text)
-  | None => measure_format(text)
+  | None => measure_actions(text)
   };
 };
 

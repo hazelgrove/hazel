@@ -8,7 +8,8 @@ type t = {
   /* Where the edit goes: right after the first occurrence of this text,
      about halfway through the program. It types a digit there, so the text
      should end in a number (or a name). None for a family that measures
-     formatting the program instead (scaling.re's measure_format). */
+     selecting and formatting the program instead (scaling.re's
+     measure_actions). */
   edit_after: option(int => string),
   /* The largest size measured, a power of two and at least 4. */
   largest: int,
@@ -178,10 +179,12 @@ let all: list(t) = [
   },
   {
     /* A format puts the caret, and any selection, back where it was in the
-       new program. Getting there a token at a time grew as n^2: 70 s at the
-       end of a list of 3000 (CaretPreserving). Large, as the walk was small
-       next to the rest of a format at the sizes of the other families. */
-    name: "format a long list",
+       new program (CaretPreserving), and Select All makes a selection of the
+       whole of it. Getting there a token at a time grew as n^2 or worse: 70 s
+       to format a list of 3000 with the caret at its end, 41 s to select all
+       of 1500. Large, as the walk was small next to the rest of a format at
+       the sizes of the other families. */
+    name: "select all and format a long list",
     text: EditorWork.items("[", "]"),
     edit_after: None,
     largest: 1024,

@@ -356,8 +356,9 @@ zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
 `eval` (cold), and `edit`, a digit typed into the middle of a program that is
 already open, through `Editor.Update` with the previous state.
 
-A family with no `edit_after` counts formatting instead, in two stages: Format
-with the caret at the end of the program, and with all of it selected.
+A family with no `edit_after` counts editor actions instead, in three stages:
+Select All, and Format with the caret at the end of the program and with all of
+it selected.
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
@@ -405,7 +406,7 @@ improvement and keeps it.
 
 1. Add an entry to `Families.all` in `bench/scaling/families.re`: a name; `text`,
    the program of size `n`; `edit_after`, a piece of that text about halfway
-   through, after which the edit types a digit (`None` to measure formatting
+   through, after which the edit types a digit (`None` to measure editor actions
    instead); and `largest`, a power of two.
    If `bench/` or a test already has a generator for it, use that one.
 2. Vary one thing. A program that gets both longer and deeper does not say which

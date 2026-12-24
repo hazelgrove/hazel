@@ -948,7 +948,23 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+/* The whole program selected, caret at its end. Built outright: moving to the
+   start and then selecting a token at a time is worse than quadratic, as each
+   step puts the selection's tiles back together. */
+let all = (z: t): t => {
+  /* Not Zipper.unselect and then zip: that keeps a caret that is inside a
+     token there, and can leave the last tile in pieces to do it. */
+  let seg = Zipper.unselect_and_zip(z);
+  {
+    ...z,
+    caret: Outer,
+    selection: Selection.mk(~focus=Right, seg),
+    relatives: {
+      siblings: ([], []),
+      ancestors: [],
+    },
+  };
+};
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
