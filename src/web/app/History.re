@@ -37,8 +37,6 @@ module Model = {
 module Update = {
   open Updated;
 
-  let keep_environment = Page.Model.keep_environment;
-
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
@@ -64,7 +62,8 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current:
+              Page.Model.keep_environment(~from=model.current, x.model.state),
             undo_stack: rest,
             redo_stack: [
               {
@@ -90,7 +89,8 @@ module Update = {
         {
           ...x,
           model: {
-            current: keep_environment(~from=model.current, x.model.state),
+            current:
+              Page.Model.keep_environment(~from=model.current, x.model.state),
             undo_stack: [
               {
                 ...x,
