@@ -13,7 +13,7 @@ let uexp_to_info_map:
        the definitions it is in, and the implicit `typfun`s already around
        it. */
     ~own_tvars: list(TyVar.t)=?,
-    ~binders_in_scope: Id.Set.t=?,
+    ~binders_in_scope: ImplicitQuantification.binders=?,
     ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t

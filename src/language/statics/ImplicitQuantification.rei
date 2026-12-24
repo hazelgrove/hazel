@@ -65,8 +65,12 @@ let resolve_written: (Ctx.t, Typ.t) => Typ.t;
 
 /* The type binders written in an annotation, by id, and those in the one that
    a pattern gives the value it names. */
-let annotation_binders: Typ.t => Id.Set.t;
-let pat_binders: Pat.t => Id.Set.t;
+type binders;
+let no_binders: binders;
+let union_binders: (binders, binders) => binders;
+let shadow_binders: (binders, TPat.t) => binders;
+let annotation_binders: Typ.t => binders;
+let pat_binders: Pat.t => binders;
 
 /* The implicit `typfun`s already around an expression, which bound how often
    a recursive `poly` type is unfolded for it. */
@@ -82,7 +86,7 @@ let wrap_exp:
     ~ctx: Ctx.t,
     ~ana: Typ.t,
     ~own: list(TyVar.t),
-    ~in_scope: Id.Set.t,
+    ~in_scope: binders,
     ~chain: chain,
     Exp.t
   ) =>

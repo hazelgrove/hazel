@@ -771,15 +771,39 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
-let annotation_binders = (ty: Typ.t): Id.Set.t => {
-  let ids = ref(Id.Set.empty);
+type binders = Id.Map.t(TyVar.t);
+let no_binders: binders = Id.Map.empty;
+let union_binders = (a: binders, b: binders): binders =>
+  Id.Map.fold(b, ~init=a, ~f=(~key, ~data, acc) =>
+    Id.Map.set(acc, ~key, ~data)
+  );
+let shadow_binders = (binders: binders, tp: TPat.t): binders => {
+  let shadowed =
+    List.map(TPat.tyvars_of(tp), ~f=x =>
+      TyVar.of_written(TyVar.written(x))
+    );
+  Id.Map.filter(binders, ~f=name =>
+    !List.mem(shadowed, name, ~equal=TyVar.equal)
+  );
+};
+
+let annotation_binders = (ty: Typ.t): binders => {
+  let ids = ref(no_binders);
   ignore(
     Typ.map_term(
       ~f_tpat=
         (continue, tp) => {
           let id = TPat.rep_id(tp);
-          if (!Id.equal(id, Id.invalid)) {
-            ids := Id.Set.add(ids^, id);
+          switch (TPat.tyvar_of_utpat(tp)) {
+          | Some(x) when !Id.equal(id, Id.invalid) =>
+            ids :=
+              Id.Map.set(
+                ids^,
+                ~key=id,
+                ~data=TyVar.of_written(TyVar.written(x)),
+              )
+          | Some(_)
+          | None => ()
           };
           continue(tp);
         },
@@ -815,11 +839,11 @@ let annotation_binders = (ty: Typ.t): Id.Set.t => {
   ids^;
 };
 
-let pat_binders = (p: Pat.t): Id.Set.t =>
+let pat_binders = (p: Pat.t): binders =>
   switch (annotated(p)) {
   | By(t) => annotation_binders(t)
   | Not
-  | No_name => Id.Set.empty
+  | No_name => no_binders
   };
 
 /* What the implicit `typfun` for the binders [tp] of an expected `poly` calls
@@ -828,7 +852,7 @@ let pat_binders = (p: Pat.t): Id.Set.t =>
    is called by a renaming, which no written name refers to
    (Ctx.lookup_in_term), and which nothing in [ctx] is called. */
 let names_in_term =
-    (~ctx: Ctx.t, ~in_scope: Id.Set.t, tp: TPat.t): list(TyVar.t) => {
+    (~ctx: Ctx.t, ~in_scope: binders, tp: TPat.t): list(TyVar.t) => {
   let taken = (chosen, x) =>
     Option.is_some(Ctx.lookup_in_term(ctx, x))
     || Option.is_some(Ctx.lookup_tvar(ctx, x))
@@ -836,7 +860,7 @@ let names_in_term =
   let written = x => TyVar.of_written(TyVar.written(x));
   let names = List.map(TPat.tyvars_of(tp), ~f=written);
   let name_of = (chosen, b, x) =>
-    Id.Set.mem(in_scope, TPat.rep_id(b))
+    Id.Map.mem(in_scope, TPat.rep_id(b))
     && !Ctx.is_base_typ(written(x))
     && List.count(names, ~f=TyVar.equal(written(x))) == 1
       ? written(x) : TyVar.fresh(~taken=taken(chosen), x);
@@ -867,7 +891,7 @@ let wrap_exp =
       ~ctx: Ctx.t,
       ~ana: Typ.t,
       ~own: list(TyVar.t),
-      ~in_scope: Id.Set.t,
+      ~in_scope: binders,
       ~chain: chain,
       e: Exp.t,
     )
@@ -914,7 +938,7 @@ let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
       ~ctx,
       ~ana,
       ~own=[],
-      ~in_scope=Id.Set.empty,
+      ~in_scope=no_binders,
       ~chain=empty_chain,
       Exp.strip_wrappers(def),
     ),

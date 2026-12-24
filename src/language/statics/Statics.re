@@ -318,7 +318,7 @@ and uexp_to_info_map =
          the type binders written in the annotations of the definitions that
          [uexp] is in (ImplicitQuantification.wrap_exp) */
       ~own_tvars=[],
-      ~binders_in_scope=Id.Set.empty,
+      ~binders_in_scope=ImplicitQuantification.no_binders,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -394,7 +394,7 @@ and uexp_to_info_map_core =
       ~only_type: bool,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
-      ~binders_in_scope=Id.Set.empty,
+      ~binders_in_scope=ImplicitQuantification.no_binders,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -765,7 +765,7 @@ and uexp_to_info_map_core =
           m,
         );
       let binders_in_scope =
-        Id.Set.union(
+        ImplicitQuantification.union_binders(
           binders_in_scope,
           ImplicitQuantification.annotation_binders(t2),
         );
@@ -2401,9 +2401,15 @@ and uexp_to_info_map_core =
         | None => item
         };
       /* Only an inserted TypFun passes its chain through to the same
-         source expression. A written TypFun starts with an empty chain. */
+         source expression. A written TypFun starts with an empty chain,
+         and shadows any annotation binder of the same name so an implicit
+         `typfun` inserted in its body does not recapture it. */
+      let binders_in_scope =
+        ImplicitQuantification.is_implicit_tpat(utpat)
+          ? binders_in_scope
+          : ImplicitQuantification.shadow_binders(binders_in_scope, utpat);
       let (body, body_elab, m) =
-        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
+        go(~ctx=ctx_body, ~ana=mode_body, ~binders_in_scope, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, body.elab_syn_ty) |> Typ.temp,
@@ -2442,7 +2448,7 @@ and uexp_to_info_map_core =
         go(
           ~own_tvars,
           ~binders_in_scope=
-            Id.Set.union(
+            ImplicitQuantification.union_binders(
               binders_in_scope,
               ImplicitQuantification.pat_binders(p),
             ),

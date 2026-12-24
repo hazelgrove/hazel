@@ -203,14 +203,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
 
 let wrapped = (~ctx=Builtins.ctx_init(Some(Int)), ~ana, e): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=[],
-      ~in_scope=Id.Set.empty,
-      ~chain=empty_chain,
-      e,
-    )
+    wrap_exp(~ctx, ~ana, ~own=[], ~in_scope=no_binders, ~chain=empty_chain, e)
   )
   |> Option.map(~f=fst);
 
@@ -1862,5 +1855,26 @@ let y : O.I.T = ? in y|},
         ],
       )
     }),
+    test_case(
+      "an implicit typfun does not shadow a written typfun binder of the same name",
+      `Quick,
+      () => {
+        /* `typfun b` binds the first parameter; the inner implicit `typfun`
+           for `poly b` must not shadow it. */
+        no_errors(
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> fun (x : b) -> fun y -> x in f@<Int>@<Bool>(1)(true)|},
+        );
+        has_error(
+          {|let f : poly a -> poly b -> a -> b -> b = typfun b -> fun x -> fun (y : b) -> y in f@<Int>@<Bool>(1)(true)|},
+        );
+        no_errors(
+          {|let f : poly a -> poly b -> (a, b) -> (a, b) = typfun b -> fun (x : b, y) -> (x, y) in f@<Int>@<Bool>(1, true)|},
+        );
+        /* A nested annotation inside `typfun b` still brings its own `b` in scope. */
+        no_errors(
+          {|let f : poly a -> poly b -> a -> b -> a = typfun b -> let g : poly b -> b -> b = fun (z : b) -> z in fun (x : b) -> fun y -> g@<b>(x) in f@<Int>@<Bool>(1)(true)|},
+        );
+      },
+    ),
   ],
 );
