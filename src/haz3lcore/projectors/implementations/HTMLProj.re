@@ -49,6 +49,7 @@ let html_of = (info: info): option(Exp.t) =>
   | Some(Mod(_))
   | Some(Sig(_))
   | Some(MPat(_))
+  | Some(Label(_))
   | Some(Drv(_))
   | Some(Any ())
   | None => None
@@ -71,6 +72,7 @@ module M: Projector = {
     | Mod(_)
     | Sig(_)
     | MPat(_)
+    | Label(_)
     | Drv(_)
     | Any () => None
     };

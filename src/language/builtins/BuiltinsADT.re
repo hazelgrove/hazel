@@ -73,7 +73,11 @@ module Option = {
                | Some(x) => Some(f(x))
              end|},
       name: "option_map",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(t),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
@@ -107,7 +111,11 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
+      arg:
+        Prod([
+          Unlabeled(t),
+          Unlabeled(arrow(unknown(Internal), unknown(Internal))),
+        ]),
       ret: Unknown(Internal),
       imp: {
         Fresh.(
@@ -175,13 +183,12 @@ module Option = {
 /* Event payloads for HTML handlers. Labeled, so a handler can project
    e.key or e.ctrl instead of destructuring by position. */
 module Event = {
-  let field = (name: string, ty: Typ.t): Typ.t =>
-    tup_label(label(name), ty);
+  let field = (name: string, ty: Typ.t) => labeled(name, ty);
 
   /* KeyEvent = (key=String, code=String, ctrl=Bool, shift=Bool, alt=Bool,
      meta=Bool) */
   let key: Typ.t =
-    prod([
+    prod_entries([
       field("key", string()),
       field("code", string()),
       field("ctrl", bool()),
@@ -193,7 +200,7 @@ module Event = {
   /* MouseEvent = (x=Float, y=Float, button=Int, ctrl=Bool, shift=Bool,
      alt=Bool, meta=Bool). button: 0 left, 1 middle, 2 right. */
   let mouse: Typ.t =
-    prod([
+    prod_entries([
       field("x", float()),
       field("y", float()),
       field("button", int()),
@@ -975,7 +982,7 @@ let of_atom_compare =
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
     name,
-    arg: Prod([ty, ty]),
+    arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
     ret: Ord.t.term,
     imp:
       binary((d1, d2) => {

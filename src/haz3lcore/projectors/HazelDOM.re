@@ -96,8 +96,7 @@ let js_str = (evt, name: string): string =>
   Js_of_ocaml.Js.to_string(js_get(evt, name));
 
 /* Labeled, as BuiltinsADT.Event declares the payloads. */
-let field = (name: string, v: DHExp.t): DHExp.t =>
-  Exp.tup_label(Exp.label(name), v);
+let field = (name: string, v: DHExp.t) => Exp.labeled(name, v);
 
 let mods = evt => [
   field("ctrl", Exp.bool(js_bool(evt, "ctrlKey"))),
@@ -107,7 +106,7 @@ let mods = evt => [
 ];
 
 let mouse_event = (evt): DHExp.t =>
-  Exp.tuple([
+  Exp.tuple_entries([
     field("x", Exp.float(js_num(evt, "clientX"))),
     field("y", Exp.float(js_num(evt, "clientY"))),
     field("button", Exp.int(int_of_float(js_num(evt, "button")))),
@@ -115,7 +114,7 @@ let mouse_event = (evt): DHExp.t =>
   ]);
 
 let key_event = (evt): DHExp.t =>
-  Exp.tuple([
+  Exp.tuple_entries([
     field("key", Exp.string(js_str(evt, "key"))),
     field("code", Exp.string(js_str(evt, "code"))),
     ...mods(evt),

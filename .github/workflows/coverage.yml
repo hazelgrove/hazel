@@ -1,0 +1,65 @@
+# The Coverage job, called by ci.yml (pushes to dev and to branches with an open
+# PR into dev) and coverage-pr.yml (a PR that was opened after its last push). A
+# job of its own because its instrumented build is slower and shares no output
+# with a plain one. Both call it from a job named `checks`, so that it reports as
+# "checks / Coverage", and as `checks` alone when skipped.
+name: Coverage
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to measure; empty for the one the run is for.
+        type: string
+        default: ''
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+jobs:
+  # Not required: coverage is informational (codecov.yml). Full tests measures
+  # its own.
+  Coverage:
+    name: Coverage
+    runs-on: ubuntu-24.04-arm
+    # Without this, GitHub's 360-min default applies.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the hazel repo
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: ./.github/actions/setup-hazel-toolchain
+
+      - name: Run quick tests with coverage
+        run: make ci-coverage
+        timeout-minutes: 20
+
+      # A Codecov outage must not fail the run.
+      - name: Send coverage report to Codecov
+        continue-on-error: true
+        run: bisect-ppx-report send-to Codecov --verbose
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          # In a pull_request run GITHUB_SHA is the merge commit; the uploader
+          # prefers this. Empty on a push, where it is ignored.
+          GIT_COMMIT: ${{ inputs.ref }}
+
+      # The same counts with the commit, kept with the run for tools that ask
+      # which lines no test ran (test/README.md).
+      - name: Write coverage report
+        continue-on-error: true
+        run: bash .github/scripts/write-coverage-report.sh coverage-quick.json
+
+      - name: Keep coverage report
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-quick
+          path: coverage-quick.json
+          retention-days: 30
+          # A re-run of the job replaces its artifact instead of failing.
+          overwrite: true
