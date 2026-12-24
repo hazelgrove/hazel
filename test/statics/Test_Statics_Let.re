@@ -650,6 +650,18 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      ~depth=16,
+      "recursive functions in a proof type under unary negation",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let _ = -(let p : proof_of (%s) == 1 end = ? in 1) in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
       ~well_typed=false,
       /* 2^n passes, not 3^n */
       ~depth=20,
