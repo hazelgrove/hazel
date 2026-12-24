@@ -419,6 +419,16 @@ let found = [
       "f(of_alfa_tpat = 1)",
     ],
   ),
+  (
+    "multi-token type operand after a dot",
+    [
+      "type t = A . proof_of 1 end in 1",
+      "type t = (A . proof_of 1 end) in 1",
+      "x : A . proof_of 1 end",
+      "type t = A . Unknown Internal in 1",
+      "x : A . Unknown Internal",
+    ],
+  ),
 ];
 
 /* These the editor reads as it reads any program, so Menhir must too. */
