@@ -28,6 +28,9 @@ type raw_livelit = {
   update: (action_exp, model_exp) => model_exp,
   view: (model_exp, send_action) => view,
   size: Util.ProjectorShape.t,
+  /* Defined in the program, `let ^name = { ... }`: the editor does not
+     project its uses yet. */
+  user_defined: bool,
 };
 module type BuiltinLivelit = {
   let name: string;

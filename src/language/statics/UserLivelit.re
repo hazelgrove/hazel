@@ -1,0 +1,156 @@
+open Util;
+
+/* Livelits defined in the program (Omar et al., PLDI 2021, Sec. 3.2):
+
+     let ^name = {
+       type Model = ...;      what a use holds, written as its argument
+       type Action = ...;     what the livelit's view emits
+       type Expansion = ...;  what a use means to the program
+       let init = Pure(...);
+       let update = fun m -> fun a -> Pure(...);
+       let view = fun m -> Pure(...);
+       let expand = fun m -> ...
+     } in body
+
+   The rules, where Livelit(def) is the signature [signature] gives:
+
+     Γ ⊢ def ⇐ Livelit(def)
+     Γ, ^name : Livelit(def), livelit ^name(Model, Action, Expansion) ⊢ body
+     -----------------------------------------------------------------------
+     Γ ⊢ let ^name = def in body
+
+     livelit ^name(Model, Action, Expansion) ∈ Γ      Γ ⊢ model ⇐ Model
+     -----------------------------------------------------------------
+     Γ ⊢ ^name(model) ⇒ Expansion      elaborated to  ^name.expand(model)
+
+   A use synthesizes the Expansion the definition declares, so a client
+   reasons against the livelit's interface. That is sound because the first
+   rule checks `expand` against Model -> Expansion where it is defined.
+
+   The binder `^name` is an ordinary variable holding the module, which only
+   the elaboration of a use mentions: in an expression `^name` is the
+   livelit, never the variable. */
+
+let binder_name = (p: Pat.t): option(string) =>
+  Pat.get_var(p)
+  |> Option.filter(~f=Token.is_livelit)
+  |> Option.map(~f=Token.parse_livelit);
+
+let required_types = ["Model", "Action", "Expansion"];
+
+module F = IdTagged.FreshGrammar;
+
+/* Livelit(def): the members every livelit has, at the definition's own
+   Model, Action and Expansion:
+
+     { <def's type items>;
+       let init : UpdateCmd(Model);
+       let update : Model -> Action -> UpdateCmd(Model);
+       let view : Model -> ViewCmd(HTML);
+       let expand : Model -> Expansion;
+       ? }
+
+   The definition's type items are copied, not just the three, so that a
+   type written in terms of the module's other types (`type Model = Point`)
+   names the same types in the signature; they keep their sites, so each
+   means the member it copies. A required type the definition lacks is
+   declared `type T = ?`: the module check then says it is missing, as for
+   any member, and the members that mention it are still checked. The hole
+   item lets a definition have helpers, and an optional member later. */
+let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
+  open OptUtil.Syntax;
+  let+ items = Exp.module_items(Exp.strip_wrappers(def));
+  let type_items =
+    List.filter_map(items, ~f=(item: Mod.t) =>
+      switch (item.term) {
+      | ModType(tp, ty) => Some(F.Sig.sig_type(tp, ty))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ModLet(_)
+      | ModExp(_)
+      | ModuleMod(_)
+      | ModRenamed(_)
+      | ModVal(_) => None
+      }
+    );
+  let declared =
+    Sig.declarations(type_items)
+    |> List.filter_map(~f=((item, declares)) =>
+         Sig.declares_type(item) ? Option.map(declares, ~f=fst) : None
+       );
+  let missing =
+    List.filter(required_types, ~f=name =>
+      !List.mem(declared, name, ~equal=String.equal)
+    )
+    |> List.map(~f=name =>
+         F.Sig.sig_type(F.TPat.var(name), F.Typ.empty_hole())
+       );
+  let value = (name, ty) => F.Sig.sig_let(F.Pat.asc(F.Pat.var(name), ty));
+  let model = F.Typ.var("Model");
+  let cmd = (name, ty) => F.Typ.typ_param_ap(F.Typ.var(name), ty);
+  let written =
+    F.Typ.sig_(
+      type_items
+      @ missing
+      @ [
+        value("init", cmd("UpdateCmd", model)),
+        value(
+          "update",
+          F.Typ.arrow(
+            model,
+            F.Typ.arrow(F.Typ.var("Action"), cmd("UpdateCmd", model)),
+          ),
+        ),
+        value("view", F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML")))),
+        value("expand", F.Typ.arrow(model, F.Typ.var("Expansion"))),
+        F.Sig.empty_hole(),
+      ],
+    );
+  TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));
+};
+
+/* `^name.expand(model)`, which evaluates the use. */
+let expansion = (~name: string, model: Exp.t): Exp.t =>
+  F.Exp.ap(
+    Operators.Forward,
+    F.Exp.dot(F.Exp.var("^" ++ name), F.Label.label("expand")),
+    model,
+  );
+
+/* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
+   [signature] gave the definition. Its types are those the signature
+   declares, which the definition was checked against. */
+let entry =
+    (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: Typ.t)
+    : LivelitCtx.raw_livelit => {
+  let members =
+    switch (Typ.head_sig(ctx, livelit_sig)) {
+    | Some(s) => Typ.sig_members(s)
+    /* [signature] made it a signature. */
+    | None => []
+    };
+  let member_type = name =>
+    Sig.find_type_def(members, name)
+    |> Option.value(~default=F.Typ.unknown(Internal));
+  let model_t = member_type("Model");
+  {
+    LivelitCtx.name,
+    id,
+    model_t,
+    /* What a projected use starts from; the editor projects none yet. */
+    model_default: F.Exp.empty_hole(),
+    expansion_t: member_type("Expansion"),
+    expand: model => Some(expansion(~name, model)),
+    action_t: member_type("Action"),
+    /* The definition's update and view run in the program, not here. */
+    update: (_action, model) => model,
+    view: (_model, _send) =>
+      LivelitCtx.Vdom(Virtual_dom.Vdom.Node.text("^" ++ name)),
+    size: {
+      ProjectorShape.horizontal: 24,
+      vertical: Inline,
+    },
+    user_defined: true,
+  };
+};

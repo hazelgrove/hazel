@@ -223,7 +223,11 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         && Token.is_livelit(Tile.token(lt, 0))
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
-    let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
+    let* ll =
+      Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t))
+      |> Option.filter(~f=(ll: Language.LivelitCtx.raw_livelit) =>
+           !ll.user_defined
+         );
     let seg = exp_to_seg(ll.model_default);
     let seg =
       switch (ll.model_default) {

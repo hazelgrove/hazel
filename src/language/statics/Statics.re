@@ -1337,16 +1337,22 @@ and uexp_to_info_map =
       };
 
     | LivelitName(name) =>
-      let (syn_lit, marks_lit) =
+      let (syn_lit, marks_lit, used) =
         switch (Ctx.lookup_livelit(ctx, name)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(name)])
-        | Some(livelit) => (livelit.expansion_t, [])
+        | None => (SynTy.unknown_internal(), [Mark.Free(name)], name)
+        /* A defined livelit's uses read the variable `^name` that binds it
+           (UserLivelit.expansion). */
+        | Some(livelit) => (
+            livelit.expansion_t,
+            [],
+            livelit.user_defined ? "^" ++ name : name,
+          )
         };
       add(
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        ~co_ctx=CoCtx.singleton(used, Exp.rep_id(uexp), ana),
         m,
       );
     | ListLit(es) =>
@@ -2388,12 +2394,13 @@ and uexp_to_info_map =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
+        | Some({ expansion_t, model_t, expand, user_defined, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
-          // try to expand
-          switch (expand(arg.user_term)) {
+          /* A builtin reads the model as written; a defined livelit's
+             expansion runs it, so it is given the model elaborated. */
+          switch (expand(user_defined ? arg_elab : arg.user_term)) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(
@@ -2919,15 +2926,41 @@ and uexp_to_info_map =
       );
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
-      let (b, m) = let_binding(~ctx, binder, def, m);
-      let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
+      /* `let ^name = { ... }` defines a livelit: the module is checked
+         against the Livelit signature at its own types, and the body sees
+         the livelit as well as the binding (UserLivelit). */
+      let livelit =
+        switch (UserLivelit.binder_name(binder)) {
+        | Some(name) =>
+          Option.map(UserLivelit.signature(ctx, def), ~f=s => (name, s))
+        | None => None
+        };
+      let (b, m) =
+        let_binding(~ctx, ~ana_pat=Option.map(livelit, ~f=snd), binder, def, m);
+      let ctx_body =
+        switch (livelit) {
+        | Some((name, livelit_sig)) =>
+          Ctx.extend(
+            b.ctx_scope,
+            LivelitEntry(
+              UserLivelit.entry(
+                ctx,
+                ~name,
+                ~id=Pat.rep_id(binder),
+                livelit_sig,
+              ),
+            ),
+          )
+        | None => b.ctx_scope
+        };
+      let (body, body_elab, m) = go(~ctx=ctx_body, ~ana, body, m);
       let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
         ~elab_syn_ty=
-          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
-        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+          Typ.leave_scope(~inner=ctx_body, ~outer=ctx, body.elab_syn_ty),
+        ~syn_ty=Typ.leave_scope(~inner=ctx_body, ~outer=ctx, body.syn_ty),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=

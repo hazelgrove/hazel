@@ -431,6 +431,18 @@ module HTML = {
     ]);
 };
 
+/* What a livelit's members answer with (PLDI 2021, Figure 3): `init` and
+   `update` with an UpdateCmd, `view` with a ViewCmd. A command is a request to
+   the editor, so the two have different arms once splices come: only an
+   update may make a splice, and only a view may read one. Until then each has
+   just `Pure`, the answer itself, so a definition written now stays well typed
+   when they arrive. */
+module LivelitCmd = {
+  let params: list(TPat.t) = [var_tpat("a")];
+  let body: Typ.t = sum_type([("Pure", Some(var_typ("a")))]);
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+};
+
 module JSON = {
   /* Self-reference for the recursive type */
   let self: Typ.t = var("JSON");
@@ -1001,6 +1013,8 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Option", Option.params, Option.t, Option.body),
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
+  ("UpdateCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
+  ("ViewCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
   ("HTML", [], HTML.t, HTML.t),
   ("Attr", [], HTML.attr, HTML.attr),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),

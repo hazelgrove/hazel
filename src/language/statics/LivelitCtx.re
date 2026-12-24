@@ -32,6 +32,10 @@ type raw_livelit = {
   update: (action_exp, model_exp) => model_exp,
   view: (model_exp, send_action) => view,
   size: ProjectorShape.t,
+  /* Defined in the program, `let ^name = { ... }` (UserLivelit), rather than
+     in OCaml. Its update and view are the definition's members, which only
+     the program runs, so the editor does not project its uses yet. */
+  user_defined: bool,
 };
 
 // referenced in docs/livelits.md
@@ -84,4 +88,5 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
     };
   },
   size: B.size,
+  user_defined: false,
 };
