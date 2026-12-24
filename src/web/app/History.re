@@ -204,6 +204,8 @@ module Update = {
       let destination = [
         {
           ...x,
+          /* no longer the drag's, even if redone while it goes on */
+          drag: undo ? None : x.drag,
           model: left,
         },
         ...destination,
@@ -259,7 +261,27 @@ module Update = {
           ~from=model.current.editors,
           current.model.editors,
         );
-      if (current.historic) {
+      switch (current.drag, model.undo_stack) {
+      | _ when !current.historic => {
+          ...current,
+          model: {
+            ...model,
+            current: current.model,
+          },
+        }
+      /* a drag goes on: its step stays, unless it is back where it began */
+      | (Some({ id, after, _ }), [{ drag: Some(first), _ }, ...rest])
+          /* after an undo, the last step may be an earlier one of its own */
+          when Id.equal(id, first.id) && List.is_empty(model.redo_stack) => {
+          ...current,
+          model: {
+            current: current.model,
+            undo_stack:
+              String.equal(after, first.before) ? rest : model.undo_stack,
+            redo_stack: [],
+          },
+        }
+      | (Some(_) | None, _) =>
         let new_stack = [
           {
             ...current,
@@ -287,15 +309,6 @@ module Update = {
             current: current.model,
             undo_stack,
             redo_stack: [],
-          },
-        };
-      } else {
-        {
-          ...current,
-          model: {
-            current: current.model,
-            undo_stack: model.undo_stack,
-            redo_stack: model.redo_stack,
           },
         };
       };

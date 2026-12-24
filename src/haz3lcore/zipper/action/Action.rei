@@ -56,7 +56,11 @@ type project =
   | NewlineInString /* Convert a string to an editable text projector */
   | JoinTextLines(int, int, int, Util.Direction.t) /* Projector index, UTF-16 selection, deletion direction */
   | SetSyntax(int, ProjectorCore.Kind.t, Base.segment) /* Set underlying syntax */
-  | SetModel(int, ProjectorCore.Kind.t, string) /* Set serialized model (projector or refractor) */
+  /* Set serialized model (projector or refractor), as part of a drag
+     (DragStep) or by itself */
+  | SetModel(int, ProjectorCore.Kind.t, string, option(Id.t))
+  /* The same, and resets the sample focus with it: one change, for undo */
+  | ResetModel(int, ProjectorCore.Kind.t, string)
   | Focus(int, ProjectorCore.Kind.t, option(Util.Direction.t)) /* Pass control to projector */
   | Escape(int, Util.Direction.t) /* Pass control to parent editor */
   | EscapeToLineEnd(int, ProjectorCore.Kind.t); /* Pass control to parent editor, move to end of line */
