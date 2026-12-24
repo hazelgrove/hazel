@@ -24,7 +24,13 @@ const STAND_IN = `
   const [i, n] = (env.HAZEL_TEST_SHARD || '0/1').split('/').map(Number);
   console.log('args', JSON.stringify(process.argv.slice(2)), 'shard', i, n);
   if (env.CRASH === String(i) || env.CRASH === 'all') process.exit(7);
-  if (env.KILLED === String(i)) process.kill(process.pid, 'SIGKILL');
+  if (env.KILLED === String(i)) {
+    if (env.PARTIAL) {
+      fs.writeFileSync(env.HAZEL_JUNIT_PATH || 'junit_tests.xml',
+        '<testsuites><testsuite name="S">');
+    }
+    process.kill(process.pid, 'SIGKILL');
+  }
   if (env.HANG) {
     fs.writeFileSync('pid' + i, String(process.pid));
     for (let t = 0; !(i === 0 && fs.existsSync('go')); t++) {
@@ -194,6 +200,22 @@ test('a shard that a signal ends under perf fails and prints its log', () => {
   assert.equal(missingEntries(xml).length, 1);
 });
 
+test('a shard that a signal ends under perf mid-report fails and prints its log', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
+  fs.writeFileSync(path.join(bin, 'perf'), PERF, { mode: 0o755 });
+  const { status, stdout, xml } = run({
+    KILLED: '1',
+    PARTIAL: '1',
+    HAZEL_TEST_SHARDS: '2',
+    HAZEL_TEST_COUNT_INSTRUCTIONS: '1',
+    PATH: `${bin}:${process.env.PATH}`,
+  });
+  assert.equal(status, 1);
+  assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
+  assert.match(stdout, /^1 of 2 shards failed: 1$/m);
+  assert.equal(missingEntries(xml).length, 1);
+});
+
 test('if every shard crashes, the report has their entries', () => {
   const { status, stdout, xml } =
     run({ CRASH: 'all', HAZEL_TEST_SHARDS: '4' }, [], { stale: 'stale' });
@@ -312,19 +334,26 @@ test('under dune, logs are kept outside the build context', () => {
 
 // Dune reuses a rule's last success unless a dependency changed, and it takes
 // an (env_var) to make a variable one.
-test('dune reruns the suite when a setting that selects tests changes', () => {
+test('dune reruns the suite when a setting that changes its result does', () => {
   const rules = fs.readFileSync(path.join(__dirname, 'dune'), 'utf8')
     .split(/^(?=\()/m)
     .filter((stanza) => stanza.includes('%{dep:run_node.sh}'));
   // runtest, test-quick and test-perf, whose one process has no shards.
   assert.equal(rules.length, 3);
   for (const rule of rules) {
-    const shards = rule.includes('(alias test-perf)')
-      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_SHARDS'];
-    for (const name of [...shards, 'ALCOTEST_QUICK_TESTS', 'ALCOTEST_TAGS']) {
+    const suite = rule.includes('(alias test-perf)')
+      ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
+        'QCHECK_LONG_FACTOR'];
+    const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
+      'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
+    for (const name of names) {
       assert.ok(rule.includes(`(env_var ${name})`),
         `${rule}does not declare ${name}`);
     }
+    assert.ok(rule.includes('%{bin:node}'), `${rule}does not depend on node`);
+    // The number of shards changes no result, and as a dependency would keep
+    // machines that differ in it from sharing one.
+    assert.ok(!rule.includes('(env_var HAZEL_TEST_SHARDS)'), rule);
   }
 });
 

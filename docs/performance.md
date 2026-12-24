@@ -374,7 +374,9 @@ much slower is seen before it lands. `Fast checks` measures it in its ordinary
 run (nothing runs twice) with `bench/test_times.py`: the processor time of
 building the test program and of running it, from dune's own trace of the build
 (`_build/trace.csexp`), and that of each test, which `haz3ltest` writes beside its
-report. The numbers are kept with the run as `test-times-<machine>-<commit>`.
+report. The numbers are kept with the run as `test-times-<machine>-<commit>`. Where dune
+had the tests' result (test/README.md), they did not run and have no times:
+`measure` says so, and there is nothing to limit or compare but the build.
 
 GitHub's machines differ in speed by up to 80%, so seconds alone say little. The
 **instructions** the test processes execute, which `perf` counts, varied by at
