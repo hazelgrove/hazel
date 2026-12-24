@@ -858,7 +858,6 @@ and Typ: {
 
   let rec glb = (t1: t, t2: t): t => {
     switch (t1 |> IdTagged.term_of, t2 |> IdTagged.term_of) {
-    | _ when eq(t1, t2, ~skip_hole=false) => t1
     | (Parens(t1), _) => glb(t1, t2)
     | (_, Parens(t2)) => glb(t1, t2)
     /* [?] says nothing about a type, so the bound of [?] with any type, of
@@ -879,6 +878,7 @@ and Typ: {
     | (Rec({ term: Var(a1), _ }, a2), Rec({ term: Var(b1), _ }, b2)) =>
       let (x, a2, b2) = align_rec_binders(a1, a2, b1, b2);
       Rec(IdTagged.fresh(Var(x): tpat_term), glb(a2, b2)) |> fresh;
+    | _ when eq(t1, t2, ~skip_hole=false) => t1
     | (
         Hole(_) | Quote(_) | Var(_) | Num | Bool | Arrow(_) | Prod(_) | Unit |
         Sum(_) |

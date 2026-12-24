@@ -806,6 +806,19 @@ let test_glb_parens = () => {
     t_num,
   );
   check_glb(
+    ~msg="glb((Num), (Num)) = Num",
+    parens(t_num),
+    parens(t_num),
+    t_num,
+  );
+  let arrow = t_in => t_fresh(Arrow(t_in, t_num));
+  check_glb(
+    ~msg="glb((Num) -> Num, (Num) -> Num) = Num -> Num",
+    arrow(parens(t_num)),
+    arrow(parens(t_num)),
+    arrow(t_num),
+  );
+  check_glb(
     ~msg="glb((Num), (?)) = Num",
     parens(t_num),
     parens(t_hole),
