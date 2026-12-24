@@ -227,4 +227,4 @@ jobs:
       - name: Compare with dev
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 bench/test_times.py compare --check --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
+        run: python3 bench/test_times.py compare --check --dev f413f62e7e16d196db19405b481f995168234b9f --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"

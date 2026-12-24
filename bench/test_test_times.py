@@ -128,12 +128,12 @@ class Limits(unittest.TestCase):
 class Compare(unittest.TestCase):
     def test_new_tests_and_slower_ones(self):
         base = numbers({"a": 10, "b": 1, "gone": 2, "small": .1}, 200)
-        head = numbers({"a": 15, "b": 1.1, "new": 9, "small": .3}, 220)
+        head = numbers({"a": 16, "b": 1.1, "new": 9, "small": .3}, 220)
         run = tt.compare_numbers(base, head)[1]
         self.assertEqual(run, {
             "label": "Running the quick tests", "baseSecs": 200, "headSecs": 220, "repeats": 1,
             "spreadPct": tt.SPREAD_PCT[tt.RUN], "newTestsSecs": 7,
-            "slower": [{"name": "a", "baseSecs": 10, "headSecs": 15}]})
+            "slower": [{"name": "a", "baseSecs": 10, "headSecs": 16}]})
         self.assertTrue(tt.told(run))
         self.assertIn("10.0% more than on dev (200.0 s), +7.0 s from what is new or gone",
                       tt.sentence([run]))
@@ -149,11 +149,11 @@ class Compare(unittest.TestCase):
     def test_unchanged_steps_tell_the_machine_s_speed(self):
         base = numbers({}, 1, {"A.cmo": ["1", 10], "B.cmo": ["1", 10], "C.cmo": ["1", 5],
                                "D.cmo": ["1", None]})
-        head = numbers({}, 1, {"A.cmo": ["1", 20], "B.cmo": ["2", 28], "C.cmo": ["2", None],
+        head = numbers({}, 1, {"A.cmo": ["1", 20], "B.cmo": ["2", 34], "C.cmo": ["2", None],
                                "D.cmo": ["1", 8], "New.cmo": ["1", 2]})
         build = tt.compare_numbers(base, head)[0]
-        self.assertEqual((build["baseSecs"], build["headSecs"], build["newTestsSecs"]), (29, 34, 1))
-        self.assertEqual([(s["name"], s["headSecs"]) for s in build["slower"]], [("B", 14)])
+        self.assertEqual((build["baseSecs"], build["headSecs"], build["newTestsSecs"]), (29, 37, 1))
+        self.assertEqual([(s["name"], s["headSecs"]) for s in build["slower"]], [("B", 17)])
 
     def test_told_needs_twice_the_spread(self):
         p = {"baseSecs": 100, "headSecs": 106, "spreadPct": 1}

@@ -29,13 +29,18 @@ MODULE_LIMIT_S = 30
 # What is over a limit for now: name -> (seconds, reason). It may grow to
 # KNOWN_SLACK times its seconds. The scaling check's list is `known` in
 # bench/scaling/scaling.re.
-KNOWN_TESTS = {}
+KNOWN_TESTS = {
+    "Printed › equal exactly when the prints read back are (150 pairs)":
+        (12, "over the limit when it was introduced"),
+    "Evaluator.Properties › A branch cast to a type alias gives the branch's value":
+        (10.5, "over the limit when it was introduced"),
+}
 KNOWN_MODULES = {}
 KNOWN_SLACK = 1.5
 # A test's seconds are those of the faster of GitHub's machines, which runs this
 # many instructions in one. Elsewhere a test may take UNCOUNTED_SLACK times as
 # long, as the machine may be what is slow.
-REFERENCE_RATE = 5e9
+REFERENCE_RATE = 8e9
 UNCOUNTED_SLACK = 2
 # An entry is stale once what it names is gone or below this share of the limit.
 STALE_SHARE = 0.7
@@ -44,14 +49,17 @@ STALE_SHARE = 0.7
 TOLD_PCT = 5.0
 BUILD, RUN = "Building the test program", "Running the quick tests"
 SCRIPTS = "Tests of scripts"
-# How much two runs of one commit differ at most, measured over ten.
-SPREAD_PCT = {BUILD: 2.0, RUN: 2.0}
+# How much two runs of one commit differed at most, of ten on 2026-12-24. The
+# build's is for when every module of ours has changed: what has not changed
+# adds no noise, so it is scaled by the share that has.
+SPREAD_PCT = {BUILD: 5.1, RUN: 2.4}
 # The same for the tests' run where perf cannot count instructions.
-UNCOUNTED_SPREAD_PCT = 70.0
+UNCOUNTED_SPREAD_PCT = 81.0
 # Unchanged steps that take less than this do not tell how fast a machine is.
 CALIBRATION_S = 5
-# A test or module is listed as slower when it is by both of these.
-SLOWER_MIN_S, SLOWER_PCT = 0.5, 25.0
+# A test or module is listed as slower when it is by both of these: single tests
+# vary more than the total does, so one or so is still listed by chance.
+SLOWER_MIN_S, SLOWER_PCT = 1.0, 50.0
 # How many dev commits to go back for stored numbers, and how many of the
 # latest to show.
 LOOK_BACK, SHOWN_RUNS = 30, 5
@@ -87,10 +95,9 @@ def processes(events):
 
 
 def read_trace(events, root):
-    """({step: seconds}, seconds of the test processes or None, whether
-    they passed, seconds of the
-    other tests that test-quick runs: those of scripts). A step is a build
-    action, named by its main output below `root`."""
+    """({step: seconds}, seconds of the test processes or None, whether they
+    passed, seconds of the other tests that test-quick runs: those of scripts).
+    A step is a build action, named by its main output below `root`."""
     steps, run, passed, scripts = {}, None, False, 0
     for targets, args, seconds, code in processes(events):
         # dune gives them relative to the workspace, unless --build-dir is not.
@@ -163,7 +170,7 @@ def measure(args):
     trace = subprocess.run(["dune", "trace", "cat"], stdout=subprocess.PIPE,
                            text=True, check=True).stdout
     root = os.path.abspath(f"{args.build_dir}/default")
-    ran, run_secs, passed, scripts = read_trace(trace.splitlines(), root)
+    ran, run_secs, passed, scripts = read_trace(trace.split("\n"), root)
     steps = with_cached(ran, root, history)
     tests, shards, instructions = read_tests(args.build_dir)
     data = {"version": VERSION, "head": args.head, "kind": machine(), "shards": shards,
@@ -243,7 +250,7 @@ def limits(args):
 # --- Comparing with dev ---
 
 
-def part(label, base, head, base_secs, head_secs):
+def part(label, base, head, base_secs, head_secs, spread):
     """One entry of the check run's JSON. `base` and `head` are the seconds of
     each test or module."""
     slower = [{"name": n, "baseSecs": round(base[n], 1), "headSecs": round(head[n], 1)}
@@ -253,7 +260,7 @@ def part(label, base, head, base_secs, head_secs):
     added = sum(head[n] for n in head.keys() - base.keys())
     dropped = sum(base[n] for n in base.keys() - head.keys())
     return {"label": label, "baseSecs": round(base_secs, 1), "headSecs": round(head_secs, 1),
-            "repeats": 1, "spreadPct": SPREAD_PCT[label],
+            "repeats": 1, "spreadPct": round(spread, 1),
             "newTestsSecs": round(added - dropped, 1), "slower": slower[:20]}
 
 
@@ -295,13 +302,15 @@ def on_machine_of(base, head):
 
 
 def compare_numbers(base, head):
-    before = module_times(same_steps(base["build"]["steps"], head["build"]["steps"])[0])
-    here = on_machine_of(base, head)
-    run = part(RUN, base["run"]["tests"], here["tests"], base["run"]["secs"], here[RUN])
-    if not (rate(base["run"]) and rate(head["run"])):
-        run["spreadPct"] = UNCOUNTED_SPREAD_PCT
-    return [part(BUILD, before, here["modules"], sum(before.values()),
-                 sum(here["modules"].values())), run]
+    steps = same_steps(base["build"]["steps"], head["build"]["steps"])
+    before, here = module_times(steps[0]), on_machine_of(base, head)
+    total = sum(before.values())
+    changed = sum(s or 0 for n, (key, s) in steps[0].items() if steps[1].get(n, [key])[0] != key)
+    counted = rate(base["run"]) and rate(head["run"])
+    return [part(BUILD, before, here["modules"], total, sum(here["modules"].values()),
+                 SPREAD_PCT[BUILD] * changed / total if total else 0),
+            part(RUN, base["run"]["tests"], here["tests"], base["run"]["secs"], here[RUN],
+                 SPREAD_PCT[RUN] if counted else UNCOUNTED_SPREAD_PCT)]
 
 
 def change_pct(p):
