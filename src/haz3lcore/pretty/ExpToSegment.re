@@ -4014,8 +4014,33 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
   | MultiHole(pieces) =>
+    let (piece_settings, pieces) =
+      switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
+      /* The operand in `- - 0` is a 0 that only its spelling gives a minus.
+         Bare, it would read as one literal with the hole's. */
+      | (AutoFormat, Some("-"), [Pat({ term: Atom(Int(n)), annotation })])
+          when Bigint.(n == zero) => (
+          {
+            ...settings,
+            use_literal_lexemes: true,
+          },
+          [
+            (
+              Pat({
+                term: Atom(Int(n)),
+                annotation: {
+                  ...annotation,
+                  lexeme: Some("-0"),
+                },
+              }): Any.t
+            ),
+          ],
+        )
+      /* any other operand is no literal after a minus */
+      | _ => (settings, pieces)
+      };
     let+ segs =
-      pieces |> List.map(~f=any_to_pretty(~settings: Settings.t)) |> all;
+      pieces |> List.map(~f=any_to_pretty(~settings=piece_settings)) |> all;
     wrap(
       pat,
       hole_pieces(

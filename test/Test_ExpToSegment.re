@@ -3347,6 +3347,41 @@ let operator_hole_operand_tests = {
         Test_Evaluator_Prelude.(elaborate(parse_exp(text))),
       )
     );
+  /* As the stepper and results print, which spell each literal anew. */
+  let without_spelling =
+    List.map(
+      [
+        "fun - - 0 -> 1",
+        "fun - - - 0 -> 1",
+        "case 0 | - - 0 => 1 end",
+        "fun -0 -> 1",
+      ],
+      ~f=text =>
+      test_case(
+        "without its spelling: " ++ text,
+        `Quick,
+        () => {
+          let settings = {
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+            fold_fn_bodies: `NoFold,
+          };
+          let e = Test_Printed.read(text);
+          let printed =
+            ExpToSegment.exp_to_segment(~settings, e)
+            |> Printer.of_segment(
+                 ~holes="?",
+                 ~concave_holes=Token.concave_hole_marker,
+                 ~refractors=[],
+               );
+          check(
+            Test_Evaluator_Prelude.testable_exp(),
+            "reads back: " ++ printed,
+            e,
+            Test_Printed.read(printed),
+          );
+        },
+      )
+    );
   (
     "ExpToSegment: operator hole operands",
     [
@@ -3729,7 +3764,18 @@ let operator_hole_operand_tests = {
         ),
       ),
     ]
-    @ elaborated,
+    @ elaborated
+    @ without_spelling
+    @ [
+      /* evaluating takes the whitespace out of the term, not of its spelling */
+      prints_with_hole_as(
+        "evaluated: a minus before a zero",
+        "fun - -0:(?) -> 1",
+        Test_Evaluator_Prelude.(
+          evaluate(elaborate(parse_exp("fun - - 0 -> 1")))
+        ),
+      ),
+    ],
   );
 };
 
