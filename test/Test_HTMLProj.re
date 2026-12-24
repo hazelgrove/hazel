@@ -261,8 +261,7 @@ let commit_tests = [
 
 /* Whether a keydown on the projector's box stops there, by the keys held
    and whether its target is a text field. */
-let key_stopped = (~ctrl, ~meta, ~text_field): bool => {
-  let (box, _) = boxed({|Div([], [Input([])])|});
+let key_stopped_on = (box: H.t, ~ctrl, ~meta, ~text_field): bool => {
   let stopped = ref(false);
   let target =
     Js_of_ocaml.Js.Unsafe.obj([|
@@ -291,6 +290,14 @@ let key_stopped = (~ctrl, ~meta, ~text_field): bool => {
   );
   stopped^;
 };
+
+let key_stopped = (~ctrl, ~meta, ~text_field): bool =>
+  key_stopped_on(
+    fst(boxed({|Div([], [Input([])])|})),
+    ~ctrl,
+    ~meta,
+    ~text_field,
+  );
 
 /* Keys held, a text field aimed at or not, and whether the key stays in
    the box. Undo must reach the editor while a button or slider has focus;

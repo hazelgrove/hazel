@@ -136,12 +136,6 @@ module M: Projector = {
     | None => None
     };
 
-  let get_model = (info: info) =>
-    switch (exp_info(info)) {
-    | Some({ user_term, _ }) => livelit_app(user_term)
-    | None => None
-    };
-
   let init = (any: Language.Any.t) =>
     switch (any) {
     | Exp(e) =>
@@ -193,62 +187,90 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({ info, parent, _ }: View.args(model, action)) => {
-    let ctx =
-      switch (exp_info(info)) {
-      | Some(exp) => exp.ctx
-      | None => Ctx.empty
+  /* A defined livelit's use (LivelitCtx.Defined): its box draws what the
+     definition's view answers for the model, and an action from it writes
+     the model update answers (UserLivelitEval). They are given the model
+     as the statics elaborated it, as its expansion is. On an error the box
+     says what went wrong. */
+  let defined_view =
+      (~write: Exp.t => Ui_effect.t(unit), def: Exp.t, model: Exp.t)
+      : result(Node.t, string) => {
+    let inject = action =>
+      switch (UserLivelitEval.update(def, model, action)) {
+      | Ok(new_model) => write(new_model)
+      | Error(err) =>
+        prerr_endline("LivelitProj: " ++ err);
+        Ui_effect.Ignore;
       };
+    Result.map(UserLivelitEval.view(def, model), ~f=html =>
+      HazelDOM.render({ HazelDOM.inject: inject }, html)
+    );
+  };
 
-    let node =
-      switch (get_model(info)) {
+  let error_view = (err: string): Node.t =>
+    Node.div(
+      ~attrs=[Attr.classes(["livelit-error"]), Attr.title(err)],
+      [Node.text(err)],
+    );
+
+  let view = ({ info, parent, _ }: View.args(model, action)): View.t =>
+    switch (exp_info(info)) {
+    | None => View.mk(Node.text("No livelit found"))
+    | Some({ ctx, user_term, elab_term, _ }) =>
+      switch (livelit_app(user_term)) {
+      | None => View.mk(Node.text("No livelit found"))
       | Some((ll_name, model)) =>
-        let ll = Ctx.lookup_livelit(ctx, ll_name);
-
-        switch (ll) {
-        | Some(ll) =>
-          let action_callback = (action: LivelitCtx.action_exp) => {
-            let new_model = ll.update(action, model);
-
-            let updated_segment =
-              info.utility.lift_syntax(
-                ~inline=true,
-                replace_model_term(new_model),
-                info.syntax,
-              );
-
-            switch (updated_segment) {
-            | Some(s) => parent(SetSyntax(s))
-            | None =>
-              print_endline("Warning - LivelitProj.view: lift_syntax failed");
-              Ui_effect.Ignore;
-            };
+        /* Writes a new model into the program in place of the use's. */
+        let write = (new_model: Exp.t) =>
+          switch (
+            info.utility.lift_syntax(
+              ~inline=true,
+              replace_model_term(new_model),
+              info.syntax,
+            )
+          ) {
+          | Some(s) => parent(SetSyntax(s))
+          | None =>
+            print_endline("Warning - LivelitProj.view: lift_syntax failed");
+            Ui_effect.Ignore;
           };
-
-          let list_contents =
-            switch (ll.view(model, action_callback)) {
-            | LivelitCtx.Vdom(node) => node
+        /* What the box draws, and its class: a built-in's name, which its
+           CSS styles, but never a defined livelit's, as a name chosen in a
+           program could be any class of the page. */
+        let drawn =
+          switch (Ctx.lookup_livelit(ctx, ll_name)) {
+          | None => Ok((ll_name, Node.text("No livelit found")))
+          | Some({ impl: LivelitCtx.Builtin({ update, view, _ }), _ }) =>
+            let send = action => write(update(action, model));
+            switch (view(model, send)) {
+            | LivelitCtx.Vdom(node) => Ok((ll_name, node))
             /* An HTML value's handlers make actions. */
             | LivelitCtx.Html(html) =>
-              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+              Ok((ll_name, HazelDOM.render({ HazelDOM.inject: send }, html)))
             };
-          Node.div(
-            ~attrs=[
-              Attr.class_(ll_name),
-              Attr.id(Id.cls(info.id)),
-              HazelDOM.keep_keys,
-            ],
-            [list_contents],
-          );
-        | None =>
-          print_endline("Warning - LivelitProj.view: not found in context");
-          Node.text("No livelit found");
+          | Some({ impl: LivelitCtx.Defined(def), _ }) =>
+            switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
+            | Some(model_elab) =>
+              defined_view(~write, def, model_elab)
+              |> Result.map(~f=node => ("defined-livelit", node))
+            /* The statics elaborate every use's model in place. */
+            | None => Error("No elaborated model")
+            }
+          };
+        switch (drawn) {
+        | Ok((cls, node)) =>
+          View.mk(
+            Node.div(
+              ~attrs=[
+                Attr.class_(cls),
+                Attr.id(Id.cls(info.id)),
+                HazelDOM.keep_keys,
+              ],
+              [node],
+            ),
+          )
+        | Error(err) => View.mk(~error=true, error_view(err))
         };
-      | None =>
-        print_endline("Warning - LivelitProj.view: get is empty");
-        Node.text("No livelit found");
-      };
-
-    View.mk(node);
-  };
+      }
+    };
 };

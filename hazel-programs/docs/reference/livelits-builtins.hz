@@ -11,7 +11,7 @@
 # the livelit projector off (bottom right corner of Hazel). #
 
 # Built-in Livelits: #
-# Currently, all livelits are built in: #
+# These two are built in; a program can define more (3. below). #
 
 # 1. ^slider #
 # Elaboration Type: Int                                                     #
@@ -27,4 +27,26 @@ let slider_val = ^^livelit(^slider(85)) in
 #                if value > 70 then "happy"                     #
 #                otherwise "neutral"                            #
 # Internal Model: Int                                           #
-let current_mood = ^^livelit(^emotion(0)) in¿
+let current_mood = ^^livelit(^emotion(0)) in
+
+# 3. A livelit defined in the program #
+# let ^name = { ... } defines a livelit as a module. A use holds a Model, #
+# written as its argument; init is the model a new use starts from; view #
+# draws a model as HTML, whose handlers make Actions; update makes the #
+# new model from an Action; expand is what a use means to the program. #
+# init, update and view answer Pure(...). Drag the slider: the model in #
+# the text changes, and what the use means with it. The editor runs the #
+# definition alone, so it may use only its own members and the builtins. #
+let ^pct = {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure(50);
+  let update = fun _ -> fun a -> Pure(a);
+  let view = fun m -> Pure(Div([], [
+    Input([Type("range"), Min("0"), Max("100"), Value(string_of_int(m)), OnInput(fun s -> int_of_string(s))]),
+    Text(string_of_int(m) ++ "%")
+  ]));
+  let expand = fun m -> m
+} in
+let pct_val = ^^livelit(^pct(25)) in¿

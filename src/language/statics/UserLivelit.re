@@ -122,10 +122,17 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
   );
 
 /* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
-   [signature] gave the definition. Its types are those the signature
-   declares, which the definition was checked against. */
+   [signature] gave the definition and [def_elab] is def elaborated. Its
+   types are those the signature declares, which the definition was checked
+   against. */
 let entry =
-    (ctx: Ctx.t, ~name: string, ~id: Id.t, livelit_sig: Typ.t)
+    (
+      ctx: Ctx.t,
+      ~name: string,
+      ~id: Id.t,
+      ~def_elab: Exp.t,
+      livelit_sig: Typ.t,
+    )
     : LivelitCtx.raw_livelit => {
   let members =
     switch (Typ.head_sig(ctx, livelit_sig)) {
@@ -136,24 +143,17 @@ let entry =
   let member_type = name =>
     Sig.find_type_def(members, name)
     |> Option.value(~default=F.Typ.unknown(Internal));
-  let model_t = member_type("Model");
   {
     LivelitCtx.name,
     id,
-    model_t,
-    /* What a projected use starts from; the editor projects none yet. */
-    model_default: F.Exp.empty_hole(),
+    model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
     expand: model => Some(expansion(~name, model)),
     action_t: member_type("Action"),
-    /* The definition's update and view run in the program, not here. */
-    update: (_action, model) => model,
-    view: (_model, _send) =>
-      LivelitCtx.Vdom(Virtual_dom.Vdom.Node.text("^" ++ name)),
     size: {
       ProjectorShape.horizontal: 24,
       vertical: Inline,
     },
-    user_defined: true,
+    impl: LivelitCtx.Defined(def_elab),
   };
 };

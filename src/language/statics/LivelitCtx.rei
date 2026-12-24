@@ -16,21 +16,27 @@ type send_action = action_exp => Ui_effect.t(unit);
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)
   | Html(TermBase.Exp.t);
+/* How a livelit's uses run in the editor: by OCaml, or by the members of
+   a definition in the program, `let ^name = def` (UserLivelit), held as
+   def elaborated. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type impl =
+  | Builtin({
+      model_default: model_exp,
+      update: (action_exp, model_exp) => model_exp,
+      view: (model_exp, send_action) => view,
+    })
+  | Defined(TermBase.Exp.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Util.Id.t,
   model_t: TermBase.Typ.t,
-  model_default: model_exp,
   expansion_t: TermBase.Typ.t,
   expand: model_exp => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => view,
   size: Util.ProjectorShape.t,
-  /* Defined in the program, `let ^name = { ... }`: the editor does not
-     project its uses yet. */
-  user_defined: bool,
+  impl,
 };
 module type BuiltinLivelit = {
   let name: string;

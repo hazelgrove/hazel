@@ -1340,12 +1340,17 @@ and uexp_to_info_map =
       let (syn_lit, marks_lit, used) =
         switch (Ctx.lookup_livelit(ctx, name)) {
         | None => (SynTy.unknown_internal(), [Mark.Free(name)], name)
+        | Some({ expansion_t, impl: LivelitCtx.Builtin(_), _ }) => (
+            expansion_t,
+            [],
+            name,
+          )
         /* A defined livelit's uses read the variable `^name` that binds it
            (UserLivelit.expansion). */
-        | Some(livelit) => (
-            livelit.expansion_t,
+        | Some({ expansion_t, impl: LivelitCtx.Defined(_), _ }) => (
+            expansion_t,
             [],
-            livelit.user_defined ? "^" ++ name : name,
+            "^" ++ name,
           )
         };
       add(
@@ -2394,13 +2399,18 @@ and uexp_to_info_map =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, user_defined, _ }) =>
+        | Some({ expansion_t, model_t, expand, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
           /* A builtin reads the model as written; a defined livelit's
              expansion runs it, so it is given the model elaborated. */
-          switch (expand(user_defined ? arg_elab : arg.user_term)) {
+          let model =
+            switch (impl) {
+            | LivelitCtx.Builtin(_) => arg.user_term
+            | Defined(_) => arg_elab
+            };
+          switch (expand(model)) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(
@@ -2953,6 +2963,7 @@ and uexp_to_info_map =
                 ctx,
                 ~name,
                 ~id=Pat.rep_id(binder),
+                ~def_elab=b.def_elab,
                 livelit_sig,
               ),
             ),

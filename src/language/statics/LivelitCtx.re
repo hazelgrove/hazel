@@ -20,22 +20,29 @@ type send_action = action_exp => Ui_effect.t(unit);
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)
   | Html(TermBase.Exp.t);
+/* How a livelit's uses run in the editor. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type impl =
+  /* Built in (Livelit.re): a new use's model, update and view are OCaml. */
+  | Builtin({
+      model_default: model_exp,
+      update: (action_exp, model_exp) => model_exp,
+      view: (model_exp, send_action) => view,
+    })
+  /* Defined in the program, `let ^name = def` (UserLivelit): def,
+     elaborated. Its members init, update and view are Hazel functions,
+     which the editor evaluates (UserLivelitEval). */
+  | Defined(TermBase.Exp.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Id.t,
   model_t: TermBase.Typ.t,
-  model_default: model_exp,
   expansion_t: TermBase.Typ.t,
   expand: model_exp => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => view,
   size: ProjectorShape.t,
-  /* Defined in the program, `let ^name = { ... }` (UserLivelit), rather than
-     in OCaml. Its update and view are the definition's members, which only
-     the program runs, so the editor does not project its uses yet. */
-  user_defined: bool,
+  impl,
 };
 
 // referenced in docs/livelits.md
@@ -68,25 +75,28 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   name: B.name,
   id: Id.mk_str(B.name),
   model_t: B.hazel_model_t,
-  model_default: B.model_to_hazel(B.model_default),
   expansion_t: B.hazel_expansion_t,
   expand: (exp: model_exp) =>
     B.model_from_hazel(exp)
     |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
-  update: (action: action_exp, model: model_exp) =>
-    B.model_to_hazel(
-      B.update(
-        B.action_from_hazel(action) |> Option.value_exn,
-        B.model_from_hazel(model) |> Option.value_exn,
-      ),
-    ),
-  view: (model: model_exp, send_action: send_action) => {
-    switch (B.model_from_hazel(model)) {
-    | Some(m) => B.view(m, action => send_action(B.action_to_hazel(action)))
-    | None => Vdom(Virtual_dom.Vdom.Node.text("Error: invalid model"))
-    };
-  },
   size: B.size,
-  user_defined: false,
+  impl:
+    Builtin({
+      model_default: B.model_to_hazel(B.model_default),
+      update: (action: action_exp, model: model_exp) =>
+        B.model_to_hazel(
+          B.update(
+            B.action_from_hazel(action) |> Option.value_exn,
+            B.model_from_hazel(model) |> Option.value_exn,
+          ),
+        ),
+      view: (model: model_exp, send_action: send_action) => {
+        switch (B.model_from_hazel(model)) {
+        | Some(m) =>
+          B.view(m, action => send_action(B.action_to_hazel(action)))
+        | None => Vdom(Virtual_dom.Vdom.Node.text("Error: invalid model"))
+        };
+      },
+    }),
 };

@@ -10,6 +10,13 @@ let binder_name: Pat.t => option(string);
 let signature: (Ctx.t, Exp.t) => option(Typ.t);
 
 /* The livelit `let ^name = def` binds, given the signature [signature] gave
-   [def]. */
+   [def] and def elaborated, whose members the editor runs. */
 let entry:
-  (Ctx.t, ~name: string, ~id: Util.Id.t, Typ.t) => LivelitCtx.raw_livelit;
+  (
+    Ctx.t,
+    ~name: string,
+    ~id: Util.Id.t,
+    ~def_elab: Exp.t,
+    Typ.t
+  ) =>
+  LivelitCtx.raw_livelit;

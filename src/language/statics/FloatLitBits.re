@@ -278,18 +278,20 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
   | TVarEntry({ kind: Abstract, _ }) => acc
   | LivelitEntry({
       model_t,
-      model_default,
       expansion_t,
       action_t,
+      impl,
       name: _,
       id: _,
       expand: _,
-      update: _,
-      view: _,
       size: _,
-      user_defined: _,
     }) =>
-    typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
+    let acc = typ(typ(typ(acc, model_t), expansion_t), action_t);
+    switch (impl) {
+    | LivelitCtx.Builtin({ model_default, update: _, view: _ }) =>
+      exp(acc, model_default)
+    | Defined(def) => exp(acc, def)
+    };
   };
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);

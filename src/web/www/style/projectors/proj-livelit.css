@@ -30,3 +30,23 @@
     display: flex;
     flex-direction: column;
 }
+/* A livelit defined in the program draws its own HTML. */
+.livelit > .defined-livelit {
+    font-size: 0.8em;
+    overflow: hidden;
+}
+.livelit > .defined-livelit input[type="range"] {
+    margin: 0;
+    filter: sepia(1);
+    cursor: pointer;
+    outline: none;
+}
+
+/* Why a defined livelit's use can't be drawn; the whole text is its title. */
+.livelit > .livelit-error {
+    justify-content: flex-start;
+    font-size: 0.7em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

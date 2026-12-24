@@ -6,7 +6,7 @@ Hazel implements a version of the live literals (livelits) mechanism described i
 
 - No parameters
 - No splices
-- User-defined livelits, `let ^name = { ... }`, are checked and expand, but the editor does not yet show their GUI (`src/language/statics/UserLivelit.re` has the rules)
+- User-defined livelits, `let ^name = { ... }`, are checked, expand, and are drawn by the livelit projector; the editor evaluates their members under the builtins alone, so a definition that uses a variable bound outside it is not drawn (`src/language/statics/UserLivelit.re` has the rules, `src/language/dynamics/UserLivelitEval.re` the evaluation)
 
 ## Overview
 
