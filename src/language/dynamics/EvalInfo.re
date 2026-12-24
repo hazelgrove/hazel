@@ -58,14 +58,22 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool =>
+let is_pinned = (app_id: Id.t, stack: CallStack.t, map: t): bool => {
+  /* no further than the pin goes: a recursion's stack can be long */
+  let rec is_stack = (callers: list(Id.t), stack: CallStack.t) =>
+    switch (callers, stack) {
+    | ([], []) => true
+    | ([id, ...callers], [frame, ...stack]) =>
+      Id.equal(id, frame.id) && is_stack(callers, stack)
+    | ([], [_, ..._])
+    | ([_, ..._], []) => false
+    };
   switch (map.pinned) {
-  | Some([id, ...callers]) =>
-    Id.equal(id, app_id)
-    && List.equal(Id.equal, callers, CallStack.ids_of_stack(stack))
+  | Some([id, ...callers]) => Id.equal(id, app_id) && is_stack(callers, stack)
   | Some([])
   | None => false
   };
+};
 
 /* The application that the top level makes to come to the pinned call, and what
  * it is in. */

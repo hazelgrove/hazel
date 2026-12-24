@@ -82,15 +82,14 @@
  * focus or takes away the probe of the pinned call, when no probes are left, or
  * when a finished run did not make the pinned call. The run itself says whether
  * it did (Sample.mk_pinned), so it does not matter where the probes are: a call
- * without any in it keeps its pin. It does not matter how
- * the probe is taken away (ProbePerform.changing_probes): switched off, hidden,
- * replaced by the type or by another probe on its line, or gone with Auto Probe
- * when that is turned off. But Auto Probe following the caret to another
- * definition takes nothing away: one pins a call to look at its lines, and the
- * caret has to go there. While it lasts, only
- * its samples are shown, and "where you are" is never outside the pinned call
- * and the calls of its arguments (Shown.here), as the focus bar shows; the sign
- * of the pin is always on the bar. Pinning a call that the path does not run through
+ * without any in it keeps its pin. It does not matter how the probe is taken
+ * away (ProbePerform.changing_probes): switched off, hidden, replaced by the
+ * type or by another probe on its line, or gone with Auto Probe when that is
+ * turned off. But Auto Probe following the caret to another definition takes
+ * nothing away: one pins a call to look at its lines, and the caret has to go
+ * there. While it lasts, only its samples are shown, and "where you are" is
+ * never outside the pinned call and the calls of its arguments (Shown.here), as
+ * the focus bar shows; the sign of the pin is always on the bar. Pinning a call that the path does not run through
  * moves the focus to it, as Step into does.
  *
  * THE LIFE OF A REQUEST to move the focus (Refractors.pending_probe_cursor)
