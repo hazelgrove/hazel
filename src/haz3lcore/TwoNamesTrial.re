@@ -155,4 +155,26 @@ let record = (~path: string, e: Exp.t, m: Statics.Map.t): unit => {
   Stdlib.close_out(out);
 };
 
-let start = (path: string): unit => Statics.observe := record(~path);
+/* Only the programs with a warning, which is quick, if HAZEL_TWO_NAMES_WARNED
+   is set. */
+let has_warning = (m: Statics.Map.t): bool =>
+  Id.Map.exists(m, ~f=info =>
+    List.exists(Info.warnings_of(info), ~f=warning =>
+      switch (warning) {
+      | Exp(TwoNames(_)) => true
+      | _ => false
+      }
+    )
+  );
+
+let start = (path: string): unit => {
+  let only_warned =
+    Option.is_some(Stdlib.Sys.getenv_opt("HAZEL_TWO_NAMES_WARNED"));
+  Statics.observe :=
+    (
+      (e, m) =>
+        if (!only_warned || has_warning(m)) {
+          record(~path, e, m);
+        }
+    );
+};
