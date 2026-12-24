@@ -494,19 +494,21 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
-/* The variables of the outermost `poly` of an annotation, each by its written
-   name and its binder. `poly a -> poly b -> t` counts as one. A base type's name
-   is marked where the `poly` is written, and names no variable. */
+/* The variables of the outermost `poly` of an annotation, each by its name and
+   its binder. `poly a -> poly b -> t` counts as one. No name in the definition
+   means one that statics has renamed, as in the terms that the stepper shows,
+   or one with the name of a base type, which is marked in the annotation. */
 let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
   switch (Typ.strip_wrappers(ty).term) {
   | Poly(tp, body) =>
     List.filter_map(TPat.binders_of(tp), ~f=b =>
-      Option.map(TPat.tyvar_of_utpat(b), ~f=x =>
-        (TyVar.of_written(TyVar.written(x)), TPat.rep_id(b))
-      )
+      TPat.tyvar_of_utpat(b)
+      |> Option.filter(~f=x =>
+           Option.is_some(TyVar.as_written(x)) && !Ctx.is_base_typ(x)
+         )
+      |> Option.map(~f=x => (x, TPat.rep_id(b)))
     )
-    |> List.filter(~f=((x, _)) => !Ctx.is_base_typ(x))
-    |> List.append(_, outermost(body))
+    @ outermost(body)
   /* No other form is a `poly`. */
   | _ => []
   };
