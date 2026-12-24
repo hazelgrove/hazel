@@ -387,13 +387,12 @@ module Update = {
           ~env=Builtins.env_init,
           Calc.get_value(elab),
         )
+      /* A failure empties incr_eval, so the next request reuses nothing:
+       * drop the plan, or it would hide the pending marks of definitions
+       * that do rerun. */
+      | (NewValue(ProgramResult.ResultFail(_)), _) => IncrEval.empty
       | (NewValue(ProgramResult.ResultOk(_)), Some(_))
-      | (
-          NewValue(
-            ProgramResult.ResultPending(_) | ProgramResult.ResultFail(_),
-          ),
-          _,
-        )
+      | (NewValue(ProgramResult.ResultPending(_)), _)
       | (OldValue(_), _) => predicted_reuse
       };
 

@@ -187,6 +187,43 @@ let test_quick_edits_keep_reused_unmarked = () => {
   );
 };
 
+let fail = model =>
+  Web.EvalResult.Update.update(
+    ~settings=Web.Settings.Model.init,
+    Web.EvalResult.Update.UpdateResult(
+      Language.ProgramResult.(ResultFail(Timeout)),
+    ),
+    model,
+  ).Web.Updated.model;
+
+/* A failed run empties the reuse cache, so the next request reruns every
+   definition: the last plan must not hide any of their pending marks. */
+let test_failure_drops_the_last_plan = () => {
+  let exp1 =
+    Test_Evaluator_Prelude.parse_exp(
+      "let slider = 1 in let table = 10 + 20 in slider + table",
+    );
+  let exp2 = Incr.replace_int_lit(~from=1, ~to_=2, exp1);
+  let exp3 = Incr.replace_int_lit(~from=2, ~to_=3, exp2);
+  let table = Incr.nth_top_level_rhs(1, exp1);
+  let (_, _, prev) = Incr.eval_incr(exp1);
+  let plan2 = Incr.reuse_plan(~prev, exp2);
+  /* The second request(exp2) is no edit: it takes in the failure. */
+  let model =
+    Web.EvalResult.Model.init
+    |> request(exp2)
+    |> plan_arrives(plan2)
+    |> fail
+    |> request(exp2)
+    |> request(exp3);
+  check(
+    bool,
+    "after a failure, table is pending",
+    true,
+    is_pending(table, model),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -251,6 +288,11 @@ let tests = (
       "quick edits leave definitions the last plan reused unmarked",
       `Quick,
       test_quick_edits_keep_reused_unmarked,
+    ),
+    test_case(
+      "a failed run drops the last plan, so every definition shows pending",
+      `Quick,
+      test_failure_drops_the_last_plan,
     ),
   ],
 );
