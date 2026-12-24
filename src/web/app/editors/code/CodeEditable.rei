@@ -142,6 +142,13 @@ module View: {
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
+  let click_in_selection:
+    (
+      ~selection: Haz3lcore.Segment.t,
+      ~measured: Haz3lcore.Measured.t,
+      Util.Point.t
+    ) =>
+    bool;
   let view:
     (
       ~globals: Globals.t,

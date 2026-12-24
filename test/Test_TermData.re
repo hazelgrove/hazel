@@ -293,6 +293,75 @@ let extreme_measures_inconsistent_shards_raises = () => {
   };
 };
 
+let click_in_selection_measurements = () => {
+  let syntax = syntax_from_string("1 + 2");
+  let selection = syntax.segment;
+  let measured = syntax.measured;
+  let first_id = Haz3lcore.Piece.id(List.hd_exn(selection));
+  check(
+    bool,
+    "empty selection is false",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection=[],
+      ~measured,
+      { row: 0, col: 0 },
+    ),
+  );
+  check(
+    bool,
+    "click inside selection is true",
+    true,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured,
+      { row: 0, col: 2 },
+    ),
+  );
+  check(
+    bool,
+    "click outside selection is false",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured,
+      { row: 0, col: 20 },
+    ),
+  );
+  let missing_first = {
+    ...measured,
+    tiles: Id.Map.remove(measured.tiles, first_id),
+  };
+  check(
+    bool,
+    "unmeasured selection piece returns false",
+    false,
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured=missing_first,
+      { row: 0, col: 2 },
+    ),
+  );
+  let broken_first = {
+    ...measured,
+    tiles: Id.Map.set(measured.tiles, ~key=first_id, ~data=[]),
+  };
+  check_raises(
+    "inconsistent shard raises instead of returning false",
+    Failure(
+      "find_t: inconsistent shard info between tile and map, id: "
+      ++ Id.to_string(first_id),
+    ),
+    () =>
+    Web.CodeEditable.View.click_in_selection(
+      ~selection,
+      ~measured=broken_first,
+      { row: 0, col: 2 },
+    )
+    |> ignore
+  );
+};
+
 let tests = (
   "TermData",
   [
@@ -324,6 +393,11 @@ let tests = (
       "extreme_measures raises on inconsistent shards",
       `Quick,
       extreme_measures_inconsistent_shards_raises,
+    ),
+    test_case(
+      "click_in_selection handles missing pieces and raises on inconsistent shards",
+      `Quick,
+      click_in_selection_measurements,
     ),
   ],
 );
