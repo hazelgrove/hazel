@@ -93,6 +93,11 @@ let dot_label_tests = (
       ~code="let xs : [(name=String, age=Int)] = [] in xs.na¦",
       ~expect=Some("me"),
     ),
+    tydi_test(
+      ~name="Labeled tuple: 1-char dot label stays below min_prefix_len",
+      ~code="let m : (length=Int) = (length=5) in m.l¦",
+      ~expect=None,
+    ),
   ],
 );
 

@@ -98,29 +98,27 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   };
 };
 
-/* ~prefix: the caller keeps only suggestions starting with it, so the
- * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
-  /* NOTE: Sorting ensures that if we have an exact match already,
-   * we won't suggest extending it, but straight-up lexical sorting
-   * may not be desirable in other ways, for example maybe we want
-   * recency bias in ctx. Revisit this later. I'm sorting before
-   * combination because we want missing-shard suggestions to show up first */
+/* Label positions only offer dot-projected labels (never witnesses, forms,
+ * variables, or operators). Returns Some(suggestions) at label positions,
+ * None elsewhere. */
+let label_suggestions = (ci: Info.t): option(list(t)) =>
   switch (ci) {
   | InfoLabel({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
-    List.map(
-      ~f=
-        label =>
-          TyDiSuggestion.{
-            content: label,
-            strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
-          },
-      dot_labels,
+    Some(
+      List.map(
+        ~f=
+          label =>
+            TyDiSuggestion.{
+              content: label,
+              strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
+            },
+        dot_labels,
+      ),
     )
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })
   | InfoPat({ cls: Pat(LabelLit), _ })
-  | InfoTyp({ cls: Typ(Label), _ }) => []
+  | InfoTyp({ cls: Typ(Label), _ }) => Some([])
   | InfoExp(_)
   | InfoPat(_)
   | InfoTyp(_)
@@ -129,42 +127,50 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
   | InfoSig(_)
   | InfoMPat(_)
   | InfoDrv(_)
-  | Secondary(_) =>
-    /* When the expected type is unknown (e.g., no type annotation),
-     * prioritize keywords/forms over context variables. This prevents
-     * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
-    let forms =
-      TyDiForms.suggest_leading(ci)
-      @ TyDiForms.suggest_operand(ci)
-      |> List.sort(~compare=TyDiSuggestion.compare);
-    let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
-      |> List.sort(~compare=TyDiSuggestion.compare);
-    let operators =
-      TyDiForms.suggest_operator(ci)
-      |> List.sort(~compare=TyDiSuggestion.compare);
-    /* An expected label is the most specific signal there is */
-    let entry_labels =
-      suggest_entry_labels(~typed=token_to_left(z), ci)
-      |> List.sort(~compare=TyDiSuggestion.compare);
-    if (has_unknown_expectation(ci)) {
-      /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(z)
-      @ entry_labels
-      @ forms
-      @ ctx_suggestions
-      @ operators;
-    } else {
-      /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(z)
-      @ entry_labels
-      @ ctx_suggestions
-      @ forms
-      @ operators;
-    };
+  | Secondary(_) => None
+  };
+
+let suggest_general =
+    (~prefix=?, ~witnesses: list(t), ci: Info.t, z: Zipper.t): list(t) => {
+  /* NOTE: Sorting ensures that if we have an exact match already,
+   * we won't suggest extending it, but straight-up lexical sorting
+   * may not be desirable in other ways, for example maybe we want
+   * recency bias in ctx. Revisit this later. I'm sorting before
+   * combination because we want missing-shard suggestions to show up first */
+  /* When the expected type is unknown (e.g., no type annotation),
+   * prioritize keywords/forms over context variables. This prevents
+   * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
+  let forms =
+    TyDiForms.suggest_leading(ci)
+    @ TyDiForms.suggest_operand(ci)
+    |> List.sort(~compare=TyDiSuggestion.compare);
+  let ctx_suggestions =
+    TyDiCtx.suggest_variable(~prefix?, ci)
+    @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+    |> List.sort(~compare=TyDiSuggestion.compare);
+  let operators =
+    TyDiForms.suggest_operator(ci)
+    |> List.sort(~compare=TyDiSuggestion.compare);
+  /* An expected label is the most specific signal there is */
+  let entry_labels =
+    suggest_entry_labels(~typed=token_to_left(z), ci)
+    |> List.sort(~compare=TyDiSuggestion.compare);
+  if (has_unknown_expectation(ci)) {
+    /* Unknown type: keywords first, then context, then operators */
+    witnesses @ entry_labels @ forms @ ctx_suggestions @ operators;
+  } else {
+    /* Known type: context variables first (type-directed), then forms */
+    witnesses @ entry_labels @ ctx_suggestions @ forms @ operators;
   };
 };
+
+/* ~prefix: the caller keeps only suggestions starting with it, so the
+ * expensive ones that cannot are not computed. */
+let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) =>
+  switch (label_suggestions(ci)) {
+  | Some(suggestions) => suggestions
+  | None => suggest_general(~prefix?, ~witnesses=suggest_witnesses(z), ci, z)
+  };
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -231,47 +237,34 @@ let token_for_buffer = (z: Zipper.t): option(string) =>
   | Buffer(Parsed) => None
   };
 
-let can_offer = (z: Zipper.t): bool =>
-  Option.is_some(token_for_buffer(z));
+let can_offer = (z: Zipper.t): bool => Option.is_some(token_for_buffer(z));
 
 /* Populates the suggestion buffer with a type-directed suggestion */
 let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let* tok_to_left = token_for_buffer(z);
-  /* Below min_prefix_len only expectation-backed witness suggestions
-   * (FromMissingShards) can pass the length gate; check them before
-   * scanning the full typing context on 1-char tokens in large programs. */
+  let matching_prefix = ({ content, _ }: TyDiSuggestion.t) =>
+    String.is_prefix(content, ~prefix=tok_to_left);
+  let label_only = Option.bind(ci, ~f=label_suggestions);
+  /* Witness suggestions (FromMissingShards) are expectation-backed and
+   * bypass min_prefix_len, except at label positions where suggest leaves
+   * witnesses out. Compute them once and decide the length rule once
+   * before scanning the typing context on 1-char tokens. */
+  let witnesses = Option.is_some(label_only) ? [] : suggest_witnesses(z);
+  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
   let* _ =
     Util.Unicode.length(tok_to_left) >= min_prefix_len
-    || List.exists(
-         suggest_witnesses(z), ~f=({ content, _ }: TyDiSuggestion.t) =>
-         String.is_prefix(content, ~prefix=tok_to_left)
-       )
+    || List.exists(witnesses, ~f=matching_prefix)
       ? Some() : None;
   /* witness suggestions need no statics — ci is None on exactly the
      states they serve (completion consumed the prefix token) */
   let suggestions =
-    switch (ci) {
-    | Some(ci) => suggest(~prefix=tok_to_left, ci, z)
-    | None => suggest_witnesses(z)
+    switch (label_only, ci) {
+    | (Some(suggestions), _) => suggestions
+    | (None, Some(ci)) =>
+      suggest_general(~prefix=tok_to_left, ~witnesses, ci, z)
+    | (None, None) => witnesses
     };
-  let suggestions =
-    suggestions
-    |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-         String.is_prefix(content, ~prefix=tok_to_left)
-       );
-  /* expectation-backed suggestions bypass the length gate: a 1-char
-     prefix of a delimiter the syntax expects is high-signal */
-  let expectation_backed =
-    List.exists(
-      ~f=
-        ({ strategy, _ }: TyDiSuggestion.t) =>
-          strategy == Any(FromMissingShards),
-      suggestions,
-    );
-  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
-  let* _ =
-    Util.Unicode.length(tok_to_left) >= min_prefix_len || expectation_backed
-      ? Some() : None;
+  let suggestions = List.filter(suggestions, ~f=matching_prefix);
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions
