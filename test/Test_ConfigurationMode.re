@@ -180,7 +180,7 @@ let startup_theme_is_complete = () => {
   let produced =
     List.map(
       ~f=fst,
-      Web.ColorConfiguration.vars_of_source(
+      Web.ColorConfiguration.theme_of_slide(
         CM.colors_source(CM.StoreConfig.default()),
       ),
     );
@@ -193,6 +193,35 @@ let startup_theme_is_complete = () => {
       ~f=n => !List.mem(produced, n, ~equal=String.equal),
       declared,
     ),
+  );
+};
+
+/* Which slides the committed table answers for. An older build may have
+   stored an unchanged slide as text of its own, which must still count as
+   the committed one; any other slide must get its own colors, or none. */
+let the_table_is_only_for_the_committed_slide = () => {
+  module CC = Web.ColorConfiguration;
+  check(
+    bool,
+    "a stored copy that was not changed counts as committed",
+    true,
+    CC.is_committed(
+      PersistentZipper.persist(
+        PersistentZipper.unpersist(CC.source, ~root=Exp),
+      ),
+    ),
+  );
+  check(
+    bool,
+    "an edited slide does not",
+    false,
+    CC.is_committed(edited_source()),
+  );
+  check(
+    list(pair(string, string)),
+    "a slide that is no theme gets no colors from the table",
+    [],
+    CC.theme_of_slide(PersistentZipper.of_slide_text("1 + 1")),
   );
 };
 
@@ -299,12 +328,15 @@ let tests = [
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),
       test_case("cache format round-trips", `Quick, theme_cache_round_trips),
-      /* Slow: it analyzes the whole Colors slide (see
-         Test_ColorConfiguration) */
       test_case(
         "startup theme is complete",
-        `Slow,
+        `Quick,
         startup_theme_is_complete,
+      ),
+      test_case(
+        "the table is only for the committed slide",
+        `Quick,
+        the_table_is_only_for_the_committed_slide,
       ),
     ],
   ),
