@@ -1093,6 +1093,13 @@ let test_sig_last_item_checked =
     {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
   );
 
+let test_name_twice_in_pattern =
+  reports_errors(
+    2,
+    "A name bound twice by one pattern is an error at each, and nowhere else",
+    {|let m = { let (x, x) = (1, 2); let y = 1 } in m.y|},
+  );
+
 /* Modules still capture type names in the ways below (known gaps, #2732):
    a module's name is bound as a type alias as well as a value, and that
    alias is not renamed when it shadows. Modules-ii part 1 (#2493) binds a
@@ -1492,6 +1499,7 @@ let tests = (
     test_sig_shadowed_module_item_not_checked,
     test_sig_shadowed_let_item_not_checked,
     test_sig_last_item_checked,
+    test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
     test_sig_unbound_not_captured_by_later_member,
