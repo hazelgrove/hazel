@@ -401,6 +401,35 @@ let paths =
 let names_for_showing =
   [
     (
+      "a wrong type, and one by its name",
+      "module M : { type T = Int; type U = T } =\n{ type T = String; type U = T } in M",
+      Errors([
+        "String: Type member T is defined as String but its signature declares Int",
+      ]),
+    ),
+    (
+      "a wrong type, and the same one again",
+      "module M : { type T = Int; type U = T } =\n{ type T = String; type U = String } in M",
+      Errors([
+        "String: Type member T is defined as String but its signature declares Int",
+      ]),
+    ),
+    (
+      "a wrong type, and another where it is named",
+      "module M : { type T = Int; type U = [T] } =\n{ type T = String; type U = Bool } in M",
+      Errors([
+        "String: Type member T is defined as String but its signature declares Int",
+        "Bool: Type member U is defined as Bool but its signature declares [?]",
+      ]),
+    ),
+    (
+      "a wrong type, and a type function where it is named",
+      "module M : { type T = Int; type U = T } =\n{ type T = String; type U(a) = a } in M",
+      Errors([
+        "String: Type member T is defined as String but its signature declares Int",
+      ]),
+    ),
+    (
       "two names of one type",
       "type Age = Int in\ntype Size = Int in\nlet a : Age = 1 in\nlet s : Size = 2 in\n(a : Bool, s : Bool)",
       Errors([
