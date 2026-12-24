@@ -283,8 +283,9 @@ After checking:
 variable the module it stands for, by its path (`Ctx.var_entry`'s `stands_for`,
 set by `ModuleNames.note`): `P.I` after `module B = P.I`, also in parentheses, at
 the end of a block, in the parts of a tuple and in the pattern of a `case`. An
-annotation makes a module of its own, and so does what computes one: a call, an
-`if`, a `case`, an element of a list. `Typ.canonical_path` brings a path through
+annotation makes a module of its own, as does a signature around the binding that
+declares it, and so does what computes one: a call, an `if`, a `case`, an element
+of a list. `Typ.canonical_path` brings a path through
 any of the names to the module's first one. With it a type leaves the scope of a
 second name as the type of the first, and is shown by whichever of the names can
 be read (`Naming`).
