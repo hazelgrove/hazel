@@ -123,8 +123,7 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
         ~bare as _bare=?,
         _sort,
         _syntax,
-      ) =>
-      Virtual_dom.Vdom.Node.none,
+      ) => Virtual_dom.Vdom.Node.none,
     status: {
       kind: HTML,
       sort: Exp,
@@ -178,8 +177,7 @@ let fire = (src: string, selector: string, act: H.t => unit): list(string) => {
   List.rev_map(sent^, ~f=ProjectorInfo.utility.seg_to_string);
 };
 
-let click = src =>
-  fire(src, "button", node => H.User_actions.click_on(node));
+let click = src => fire(src, "button", node => H.User_actions.click_on(node));
 
 let only = (what: string, sent: list(string)): string =>
   switch (sent) {
@@ -213,7 +211,8 @@ let commit_tests = [
     "a second click on the rewritten program counts to 2",
     `Quick,
     () => {
-      let twice = only("second click", click(only("click", click(counter))));
+      let twice =
+        only("second click", click(only("click", click(counter))));
       check(
         string,
         "drawn",
@@ -232,7 +231,8 @@ let commit_tests = [
           fire(
             {|Div([], [Input([OnInput(fun s -> fun h -> Div([], [Text(s)]))])])|},
             "input",
-            node => H.User_actions.input_text(node, ~text="typed"),
+            node =>
+            H.User_actions.input_text(node, ~text="typed")
           ),
         );
       check(
@@ -244,9 +244,7 @@ let commit_tests = [
     },
   ),
   test_case(
-    "a msg that makes something other than HTML writes nothing",
-    `Quick,
-    () =>
+    "a msg that makes something other than HTML writes nothing", `Quick, () =>
     check(
       list(string),
       "rewrites",

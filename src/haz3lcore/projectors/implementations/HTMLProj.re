@@ -1,3 +1,4 @@
+open Util;
 open Virtual_dom.Vdom;
 open ProjectorBase;
 open Language;
@@ -96,7 +97,9 @@ module M: Projector = {
         switch (commit(msg, html)) {
         | Ok(new_html) =>
           parent(
-            SetSyntax(info.utility.term_to_seg(~inline=true, Exp(new_html))),
+            SetSyntax(
+              info.utility.term_to_seg(~inline=true, Exp(new_html)),
+            ),
           )
         | Error(err) =>
           prerr_endline("HTMLProj: " ++ err);
