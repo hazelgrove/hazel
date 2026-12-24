@@ -2699,6 +2699,7 @@ let in_any_order = [
   entered_case(["(let ", "x = a ", "in a, b = a)"], [3, 1, 2]),
   entered_case(["if 1 ", "then a else 1"], [2, 1]),
   entered_case(["hint a test a ", "end"], [2, 1]),
+  entered_case(["hint a hint ", "test"], [2, 1]),
   /* Two symbols that make one, with a hole between them. */
   entered_case(["fix _ ", "-", "> 1"], [3, 2, 1]),
   entered_case(["test 1::1 ", "end"], [2, 1]),
