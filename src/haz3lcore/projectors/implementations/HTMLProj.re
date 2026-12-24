@@ -27,9 +27,29 @@ let is_html = (e: Exp.t): bool =>
   | None => false
   };
 
+/* Names free in the HTML a msg made but not in the HTML it was given:
+   written back, nothing would bind them. A function in the made HTML keeps
+   the values it uses in its closure, which ExpToSegment drops; evaluation
+   writes the values in for their names (Substitution.in_exp), so this
+   refuses only a write that could not be made whole. */
+let unbound_names = (~before: Exp.t, after: Exp.t): list(string) => {
+  let free = Exp.free_vars(before);
+  List.filter(Exp.free_vars(after), ~f=x =>
+    !List.mem(free, x, ~equal=String.equal)
+  );
+};
+
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
-  | Ok(result) when is_html(result) => Ok(result)
+  | Ok(result) when is_html(result) =>
+    switch (unbound_names(~before=html, result)) {
+    | [] => Ok(result)
+    | names =>
+      Error(
+        "the HTML it made uses names nothing defines there: "
+        ++ String.concat(~sep=", ", names),
+      )
+    }
   /* Written back, it would no longer be the projector's to draw: the edit
      would take the projector off. */
   | Ok(_) => Error("it made something other than HTML")
