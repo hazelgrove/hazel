@@ -222,6 +222,8 @@ let rec setup_worker_message_handler = worker => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
+      /* `exn` is extensible; any decoding failure leaves an unusable response
+       * with no trustworthy request_id, so every exception must fail the worker. */
       | exception exn => fail(decode_error("response", exn))
       | ServerMessage.DecodeError(message) => fail(message)
       | ServerMessage.Ack({ request_id }) =>
