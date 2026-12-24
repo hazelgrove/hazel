@@ -178,6 +178,17 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
   all in the slow one.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
+- `Test_TypingOrder.re` checks that code typed or pasted in any order reads like
+  the same text read whole. The orders in which it does not are its
+  `known_exceptions`, each with its smallest examples; one that starts to pass
+  fails its test, to be taken off the list. It also edits broken programs, by
+  typing an opening delimiter, by Backspace and Delete, by wrapping, deleting,
+  typing over, pasting over (also nothing) or copying a selection of any
+  characters, by folding it and deleting beside the projector or unfolding it,
+  and by accepting a completion or a suggestion of the assistant's. After each
+  key it checks that the text is
+  right, that there is a term, that every tile has the mold of its place, and,
+  where no form is broken, that it reads like its text read whole.
 
 ## Performance Budgets
 
@@ -202,6 +213,12 @@ It holds steps and nodes for:
 It also holds the editor to no nodes, and no new statics, for a caret move and
 for a key pressed while statics waits, at 100 and at 400 bindings, with and
 without `probe_all`: work at every key that nothing needs.
+
+It also counts the tiles the editor remolds (`Segment.tiles_remolded`) while
+typing in an unfinished form and while closing one, which must not grow with the
+code around it, and while the caret moves, which remolds none. And it counts the
+pieces that `Segment.rescan` searches (`Segment.pieces_searched`) at a key after
+many unfinished forms, which must grow with their number and not its square.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

@@ -24,8 +24,8 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
   };
 
 /* Would splicing [text] at the caret merge with a neighboring token
-   (e.g. pasting `+2` right after `x1`)? Shared by the segment-cache
-   paste, the FastParse paste gate and the splice-paste gate. A whole-piece
+   (e.g. pasting `+2` right after `x1`), as if typed there? Shared by the
+   segment-cache paste, the FastParse paste gate and the splice-paste gate. A whole-piece
    selection is replaced by the paste, so its own edge tokens are not
    neighbors. A char-level selection (an edge inside a token) cannot be
    spliced over at all — replacing its pieces would drop their unselected
@@ -38,6 +38,25 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
   | [first_char, ..._] as chars =>
     let z = Zipper.destroy_selection(z);
     let last_char = List.last_exn(chars);
+    /* Typed, it would join what is on the other side of a hole too, where that
+       is all there is between them. */
+    let is_gap = (p: Piece.t) =>
+      switch (p) {
+      | Grout({ spaces: 0, _ }) => true
+      | Grout(_)
+      | Tile(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    let z =
+      Zipper.update_siblings(
+        ((l, r)) =>
+          (
+            List.rev(l) |> List.drop_while(~f=is_gap) |> List.rev,
+            List.drop_while(r, ~f=is_gap),
+          ),
+        z,
+      );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
         Token.is_potential_token(Token.append(t, first_char))
@@ -53,8 +72,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
 /* Try pasting from segment cache. Returns Some if cache hits and
    guards pass (caret Outer, no token merging at boundaries).
    The segment gets fresh IDs to support multiple pastes. */
-let try_segment_paste =
-    (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+let try_segment_paste = (clipboard: string, z: Zipper.t): option(Zipper.t) => {
   let trim = Token.trim_leading_code_whitespace;
   switch (segment_cache^) {
   | Some((cached, seg)) when String.equal(trim(cached), trim(clipboard)) =>
@@ -63,7 +81,7 @@ let try_segment_paste =
     } else if (!String.equal(trim(clipboard), "")
                && !boundary_merges(trim(clipboard), z)) {
       let seg = Segment.IDs.replace(seg);
-      Some(Zipper.insert_segment(z, seg, ~root));
+      Some(Zipper.insert_segment(z, seg));
     } else {
       None;
     }
@@ -71,45 +89,112 @@ let try_segment_paste =
   };
 };
 
-/* Insert characters one-by-one into a zipper. Used for paste and
-   other operations that start from an existing zipper state. */
-let to_zipper =
-    (~root, ~zipper_init=Zipper.init(), str: string): option(Zipper.t) => {
-  let insert = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without adding spaces */
+/* The next characters to type at once, and those after them: one, but inside a
+   string, a comment or a quoted label all that only make it longer. The rest of
+   a program after an odd quote is such a token, and typed key by key, each key
+   would go over the whole of it. */
+let next_keys = (z: Zipper.t, cs: list(string)) => {
+  let is_text =
+    switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
+    | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
+      /* A grapheme cluster can hold the closing delimiter with combining marks
+         (e.g. `#️⃣`), which also breaks the token's regexp if batched. */
+      let delim =
+        if (Token.is_comment(t)) {
+          '#';
+        } else if (Token.is_string(t)) {
+          '"';
+        } else {
+          '`';
+        };
+      (
+        c =>
+          !String.contains(c, delim)
+          && !String.is_prefix(c, ~prefix="\r")
+          && (Token.is_comment(t) || !String.equal(c, Token.linebreak))
+      );
+    | _ => (_ => false)
+    };
+  switch (List.split_while(cs, ~f=is_text), cs) {
+  | (([_, ..._], _) as run, _) => run
+  | (([], _), [c, ...cs]) => ([c], cs)
+  | (([], _), []) => ([], [])
+  };
+};
+
+/* Type the first of `cs`, without auto_indent, so that the input is reproduced
+   faithfully, with no spaces added. Also what was typed and what is left. */
+let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
+  let (keys, rest) = next_keys(z, cs);
+  let z =
     try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
+      keys == ["\r"]
+        ? Some(z)
+        : Settle.type_text(
+            ~auto_indent=false,
+            [String.concat(keys)],
+            z,
+            ~root,
+          )
     ) {
     | exn =>
-      print_endline("WARN: Parser.to_zipper: " ++ Exn.to_string(exn));
+      print_endline("WARN: Parser." ++ name ++ ": " ++ Exn.to_string(exn));
       None;
     };
-  };
-  let+ z =
-    str
-    |> Token.to_list
-    |> List.fold_left(~f=insert, ~init=Some(zipper_init));
-  Zipper.rescan_reassemble(~with_parent=true, Left, z, ~root);
+  Option.map(z, ~f=z => (z, keys, rest));
+};
+
+/* Insert characters one-by-one into a zipper. Used for paste and
+   other operations that start from an existing zipper state. `was` is the
+   settled code before, if some of it is gone from `zipper_init`. */
+let to_zipper =
+    (
+      ~root,
+      ~was: option(Zipper.t)=?,
+      ~zipper_init=Zipper.init(),
+      str: string,
+    )
+    : option(Zipper.t) => {
+  let rec go = (z, cs) =>
+    switch (cs) {
+    | [] => Some(z)
+    | [_, ..._] =>
+      /* No bind: it would leave a frame on the stack for each key. */
+      switch (type_keys(~name="to_zipper", ~root, z, cs)) {
+      | None => None
+      | Some((z, _, cs)) => go(z, cs)
+      }
+    };
+  go(
+    Option.value_map(was, ~default=zipper_init, ~f=was =>
+      Settle.go(~was, zipper_init, ~root)
+    ),
+    Token.to_list(str),
+  );
 };
 
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
    only without the settled pieces at its left. So the caret's place (between
    tokens, or inside an unclosed string or comment), all that is right of it
-   (the quote that closes a string), and the pieces just left of it are as
-   they would be, and the cut has to be right only where it is made, somewhere
-   in the left siblings. What comes later depends on the pieces before that
-   place in three ways:
+   (the quote that closes a string, or the hole that the next operand fills),
+   and the pieces just left of it are as they would be, and the cut has to be
+   right only where it is made, somewhere in the left siblings. What comes later
+   depends on the pieces before that place in three ways:
 
    - Delimiters are matched to tiles that wait for them. So the caret is at the
-     top level, and all tiles before the cut are complete.
+     top level, and all tiles before the cut have their last delimiter, and
+     hold no unfinished form if they are unfinished themselves: `rescan` takes
+     those apart.
    - A character joins, replaces or closes the token next to the caret, or
-     fills the hole there. A blank or a comment stays where it is, so nothing
-     is done past one: there is one between the cut and the caret.
-   - Remolding and regrouting go left to right, with a sort and a shape. A
-     piece is read from the root sort and a concave shape. So the cut is where
-     that is their state, or where the state's shape makes no difference:
+     fills the hole there or takes it away, which can join two tokens. A blank
+     or a comment stays where it is, so nothing is done past one: there is one
+     between the cut and the caret. A blank that a hole took the place of, and
+     owes, is none.
+   - Each key is settled (Settle): remolded from the first tile that it changed,
+     and regrouted. Both go left to right, with a sort and a shape, and where
+     they start makes no difference to what they give. A piece is read from the
+     root sort and a concave shape. So the cut is where that is their state, or
+     where the state's shape makes no difference:
      + after a tile of the root sort that expects an operand of it (`in`, `;`,
        `+`), and after the blanks and comments that follow that tile, up to a
        hole: a hole's place among the blanks is settled from the tile on;
@@ -117,14 +202,15 @@ let to_zipper =
        sort, and expects nothing or something of it. A projector is such an
        operand at any sort: it is convex, and remolding does not change it.
        The same operand after an operand of another sort, as in
-       `x : (T) ... U`, is not one: there the sort is another.
+       `x : (T) ... U`, is not one: there the sort is another. Nor is it after
+       a token that no sort has a form for, as in `x : ^w^ T`, where the run of
+       another sort goes on.
      The shape does make a difference to a name after the cut that may still
      become a tuple's label: an `=` after it takes `a` as one at the start or
      after a `,`, but not after a `+`. See [reads_alike].
 
-   The left siblings must also be as remolding and regrouting leave them, which
-   is not so just after a `)` that expanded a `^^probe(...)`. They are after a
-   blank, however it was inserted: [to_pieces] cuts only then. */
+   The left siblings are as remolding and regrouting leave them, as each key is
+   settled, and what it triggers (a `)` that expands a `^^probe(...)`) too. */
 
 /* Whether what is after a cut is read the same with [shape] before it as with
    the concave shape that reading starts from. If only one of them lets an `=`
@@ -204,7 +290,11 @@ let split_settled =
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;
       go(~cut, ~next, ~at_root, ~due=false, ~shape=r, [p, ...before], rest);
-    | [Tile(t), ..._] when !Tile.is_complete(t) => cut
+    | [Tile(t), ..._]
+        when
+          !Tile.has_end(Right, t)
+          || !Tile.is_complete(t)
+          && !List.for_all(t.children, ~f=Segment.deep_tile_complete) => cut
     | [Tile(t) as p, ...rest] =>
       let next =
         at_root && is_operand(t) && reads_alike(shape, seg)
@@ -257,60 +347,47 @@ let split_settled =
 /* Each inserted character goes over all the pieces read so far several times,
    so the time would grow with the square of the length. The settled pieces are
    put aside at the first blank [min_segment_size] characters or more after the
-   last time. */
-let to_pieces =
-    (~min_segment_size=100, str: string, ~root): option(list(Segment.t)) => {
-  let segments = ref([]);
-  let current_z = ref(Some(Zipper.init()));
-  let chars_since_split = ref(0);
-
-  let insert_char = (z: option(Zipper.t), c: string): option(Zipper.t) => {
-    let* z = z;
-    /* Disable auto_indent so Parser faithfully reproduces input without
-     * adding spaces. Matches to_zipper's behavior. */
-    try(
-      String.equal(c, "\r")
-        ? Some(z) : Insert.go(~auto_indent=false, c, z, ~root)
-    ) {
-    | exn =>
-      print_endline("WARN: Parser.to_segment: " ++ Exn.to_string(exn));
-      None;
-    };
-  };
+   last time. What triggers made of the text, such as a probe, is kept beside
+   the pieces. */
+let read_in_pieces =
+    (~min_segment_size=100, str: string, ~root)
+    : option((list(Segment.t), Refractors.t)) => {
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-
-  List.iter(
-    ~f=
-      c => {
-        current_z := insert_char(current_z^, c);
-        incr(chars_since_split);
-        if (chars_since_split^ >= min_segment_size && is_blank(c)) {
-          switch (Option.bind(current_z^, ~f=split_settled(~root))) {
-          | None => ()
-          | Some((settled, z)) =>
-            segments := [settled, ...segments^];
-            current_z := Some(z);
-            chars_since_split := 0;
-          };
+  let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
+    switch (cs) {
+    | [] =>
+      let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      Some((List.rev([final_seg, ...settled]), z.refractors));
+    | [_, ..._] =>
+      switch (type_keys(~name="to_segment", ~root, z, cs)) {
+      | None => None
+      | Some((z, keys, cs)) =>
+        let chars = chars_since_split + List.length(keys);
+        switch (
+          chars >= min_segment_size
+          && Option.exists(List.last(keys), ~f=is_blank)
+            ? split_settled(~root, z) : None
+        ) {
+        | None => go(settled, chars, z, cs)
+        | Some((piece, z)) => go([piece, ...settled], 0, z, cs)
         };
-      },
-    Token.to_list(str),
-  );
-
-  let+ z = current_z^;
-  let z = Zipper.remold_regrout(Left, z, ~root);
-  let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  List.rev([final_seg, ...segments^]);
+      }
+    };
+  go([], 0, Zipper.init(), Token.to_list(str));
 };
+
+let to_pieces = (~min_segment_size=?, str, ~root) =>
+  read_in_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
-let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) => {
-  let+ pieces = to_pieces(~min_segment_size?, str, ~root);
+let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
-};
+
+let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
+  to_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=join_pieces);
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces
    outside strings, comments and quoted labels, with no unclosed string,
@@ -468,21 +545,14 @@ let fast_paste =
     switch (parse_clipboard(clipboard, ~root)) {
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
-      /* Like Zipper.insert_segment, but regrout with Left so the caret
-         lands BEFORE any grout a body-less fragment opens (matching the
-         typing path), not after it. */
-      Ok(
-        Zipper.rescan_reassemble(
-          ~with_parent=true,
-          Left,
-          z
-          |> Zipper.replace_selection(Right, segment)
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(Left, ~root),
-          ~root,
+      switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
+      | None => Error("typed, it has other tokens")
+      | Some(segment) =>
+        Ok(
+          Zipper.insert_segment(z, segment)
+          |> Triggers.apply_refractors(refractors),
         )
-        |> Triggers.apply_refractors(refractors),
-      )
+      }
     }
   };
 
@@ -520,17 +590,15 @@ let strip_trailing_grout = (seg: Segment.t): Segment.t => {
 };
 
 let splice_paste = (clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
-  let+ seg = to_segment(clipboard, ~root);
+  let+ (pieces, { manuals, _ }) = read_in_pieces(clipboard, ~root);
+  let seg = join_pieces(pieces);
   /* In an open form, keep the caret before a hole that the text ends on, as
-     typing does */
-  let z =
+     typing does: settling puts the hole back there */
+  let seg =
     List.is_empty(Zipper.local_missing_shards(z))
-      ? Zipper.insert_segment(z, seg, ~root)
-      : z
-        |> Zipper.replace_selection(Right, strip_trailing_grout(seg))
-        |> Zipper.unselect
-        |> Zipper.remold_regrout(Left, ~root);
-  Zipper.rescan_reassemble(Left, z, ~root);
+      ? seg : strip_trailing_grout(seg);
+  Zipper.insert_segment(z, seg)
+  |> ZipperBase.update_manuals(were => manuals @ were);
 };
 
 let to_term = (s: string, ~root): option(Language.Exp.t) => {

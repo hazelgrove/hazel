@@ -25,7 +25,7 @@ let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
 
@@ -1321,7 +1321,7 @@ let fast_typing_tests = {
             TyDi.can_offer(z),
           );
           let z_llm =
-            switch (Buffer.go(~ci, Set(LLM("1")), z)) {
+            switch (Buffer.go(~ci, Set(LLM("1")), z, ~root=Exp)) {
             | Ok(z') => z'
             | Error(_) => fail("expected LLM buffer to be set")
             };

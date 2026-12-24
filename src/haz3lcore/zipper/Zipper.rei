@@ -9,15 +9,14 @@ let refresh_ids: t => t;
 let regrout: (Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
-let rescan_reassemble:
-  (~with_parent: bool=?, Util.Direction.t, t, ~root: Sort.t) => t;
+let rescan: t => t;
 let clear_unparsed_buffer: t => t;
 let destroy_selection: t => t;
 let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
 let split_char_selection: t => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: t => t;
-let normalize_and_destroy_selection: t => t;
+let normalize_and_destroy_selection: (t, ~root: Sort.t) => t;
 let unselect_and_zip: (~erase_buffer: bool=?, t) => Segment.t;
 let replace_selection: (Util.Direction.t, Segment.t, t) => t;
 let grow_selection: t => option(t);
@@ -42,13 +41,18 @@ let do_until_linebreak: (t => option(t), Util.Direction.t, t) => option(t);
 let local_missing_shards: t => list(Tile.t);
 let missing_shards_hd: t => option(Tile.t);
 let find_missing_shard: (Token.t, t) => option(Tile.t);
-let insert_segment: (t, Segment.t, ~root: Sort.t) => t;
+/* These put a segment where the caret is, in place of what is selected. What is
+ * around it is as it was until it is settled (Settle). */
+let insert_segment: (t, Segment.t) => t;
+/* With the caret on the given side of it */
+let replace_selected: (Util.Direction.t, Segment.t, t) => t;
+/* With it selected */
+let replace_and_select: (Util.Direction.t, Segment.t, t) => t;
 let adj_pos: (Util.Direction.t, t) => t;
 let put_down_no_reassemble: (Segment.t, t) => t;
 let put_down_seg: (Util.Direction.t, Segment.t, t) => t;
 let can_put_down: t => bool;
-let put_down_target: (Util.Direction.t, Tile.t, t, ~root: Sort.t) => t;
-let put_down: (t, ~root: Sort.t) => option(t);
+let put_down: t => option(t);
 let delete: (Util.Direction.t, t) => option(t);
 let adjacent_monotile_id: (Util.Direction.t, t) => option(Util.Id.t);
 let adjacent_monotile_or_new_id: (Util.Direction.t, t) => Util.Id.t;
