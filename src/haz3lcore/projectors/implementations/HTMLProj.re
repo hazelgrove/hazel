@@ -61,6 +61,11 @@ let failure = (code: Exp.t, err: string): string =>
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
+    /* Through the projector this never refuses: a msg is text inside the
+       HTML it is applied to, and nothing in that HTML's syntax above a
+       handler binds a name, so a name free in what it makes was free in
+       the HTML already (Test_HTMLProj's commit_guard_tests). It guards
+       commit for a msg made elsewhere. */
     switch (unbound_names(~before=html, result)) {
     | [] => Ok(result)
     | names =>
