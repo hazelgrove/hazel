@@ -535,7 +535,6 @@ end
       {|
     type badTypeName = ? in ?
     |},
-      //,
     ),
     // Issue #1609
     skip_known_bug(
@@ -547,7 +546,6 @@ end
       + notvalid
     in ?
     |},
-      //,
     ),
   ],
 );
