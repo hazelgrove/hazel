@@ -2463,6 +2463,35 @@ let operator_hole_operand_tests = {
       lexeme: Some(op),
     },
   };
+  let evar = x => Exp.fresh(Var(x));
+  let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
+  let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
+  let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
+  let typ_hole = (xs: list(Any.t)) =>
+    Typ.fresh(Unknown(Hole(MultiHole(xs))));
+  /* The annotations of a hole that is an application, and of its `(…)` */
+  let stranded_ap = mk => {
+    let id = Id.mk();
+    IdTagged.IdTag.(
+      mk_internal([id]),
+      mk_internal([MakeTerm.hole_parens_id(id)]),
+    )
+    |> mk;
+  };
+  let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
+    stranded_ap(((ann, parens)) =>
+      {
+        ...
+          hole([
+            Exp(head),
+            Exp({
+              ...Exp.fresh(Parens(arg)),
+              annotation: parens,
+            }),
+          ]),
+        annotation: ann,
+      }
+    );
   let prints_with_hole_as =
       (~settings=exp_to_segment_settings, name, expected, exp) =>
     test_case(
@@ -2625,6 +2654,118 @@ let operator_hole_operand_tests = {
               ),
             )
             |> with_op_lexeme("@@@"),
+          ),
+        ),
+      ),
+      /* On the left of the hole its first piece leaves an application open,
+         which binds looser than `->` and `.` here */
+      prints_with_hole_as(
+        "application first in a hole",
+        "x -> (f(y) -> z)",
+        arrow(evar("x"), arrow(f_y, evar("z"))),
+      ),
+      prints_with_hole_as(
+        "application first in a projected hole",
+        "a. (f(y) -> z)",
+        Exp.fresh(Dot(evar("a"), arrow(f_y, evar("z")))),
+      ),
+      /* A stranded `(…)` is an application: a type's binds tighter than a
+         term's */
+      prints_with_hole_as(
+        "stranded application of an arrow",
+        "1:(a -> b)(c)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            stranded_ap(ann =>
+              {
+                ...
+                  typ_hole([
+                    Typ(Typ.fresh(Arrow(tvar("a"), tvar("b")))),
+                    Typ({
+                      ...Typ.fresh(Parens(tvar("c"))),
+                      annotation: snd(ann),
+                    }),
+                  ]),
+                annotation: fst(ann),
+              }
+            ),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "stranded application of a sum",
+        "(1 + 2)(3)",
+        exp_ap(Exp.fresh(BinOp(Int(Plus), int(1), int(2))), int(3)),
+      ),
+      prints_with_hole_as(
+        "stranded application, projected",
+        "a. (1(2))",
+        Exp.fresh(Dot(evar("a"), exp_ap(int(1), int(2)))),
+      ),
+      prints_with_hole_as(
+        "sum after a type",
+        "1:(Int ⧖a + b)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Atom(Int))),
+              Typ({
+                ...
+                  Typ.fresh(
+                    Sum([BadEntry(tvar("a")), BadEntry(tvar("b"))]),
+                  ),
+                annotation: IdTagged.IdTag.mk_internal([Id.mk()]),
+              }),
+            ]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "type binder's pieces",
+        "typfun(a + b) * c -> 1",
+        {
+          let hole = (op, l: TPat.t, r: TPat.t) =>
+            TPat.fresh(MultiHole([TPat(l), TPat(r)]))
+            |> with_op_lexeme(op);
+          let var = x => TPat.fresh(Var(TyVar.of_written(x)));
+          Exp.fresh(
+            TypFun(
+              hole("*", hole("+", var("a"), var("b")), var("c")),
+              int(1),
+              None,
+            ),
+          );
+        },
+      ),
+      /* Each level is looked at once: twice, these would take hours */
+      prints_with_hole_as(
+        "holes nested on the right",
+        String.concat(List.init(50, ~f=_ => "a -> ")) ++ "x",
+        Fn.apply_n_times(~n=50, arrow(evar("a")), evar("x")),
+      ),
+      prints_with_hole_as(
+        "holes nested on the left",
+        String.make(49, '(')
+        ++ "x"
+        ++ String.concat(List.init(49, ~f=_ => " -> a)"))
+        ++ " -> a",
+        Fn.apply_n_times(~n=50, l => arrow(l, evar("a")), evar("x")),
+      ),
+      prints_with_hole_as(
+        "holes nested alone",
+        "fun x -> ()",
+        Exp.fresh(
+          Fun(
+            Fn.apply_n_times(
+              ~n=50,
+              p => Pat.fresh(MultiHole([Pat(p)])),
+              var("x"),
+            ),
+            unit,
+            None,
+            None,
           ),
         ),
       ),
