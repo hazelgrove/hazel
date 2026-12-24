@@ -3120,8 +3120,10 @@ and uexp_to_info_map =
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, items);
+         the expansion's inner tuple, once on the Module expression).
+         A signature's members are looked for through its name. */
+      let lowered =
+        ModuleHelpers.lower(~ana=MatchedTyp.head(ctx, ana), items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
