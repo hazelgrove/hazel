@@ -4689,6 +4689,38 @@ let test_module_param_base_typ_not_bound =
     },
   );
 
+let test_type_hole_head_stands_for_missing_members =
+  Alcotest.test_case(
+    "A parenthesized or parameterized hole type head stands for missing members",
+    `Quick,
+    () => {
+      Alcotest.(check(int))(
+        "type (?) = Int has no static errors",
+        0,
+        List.length(
+          marks_of(
+            "let m : { type T = Int; let x : Int } = { type (?) = Int; let x = 1 } in m.x",
+          ),
+        ),
+      );
+      let marks =
+        marks_of(
+          "let m : { type T(a) = [a]; let x : Int } = { type ?(a) = [a]; let x = 1 } in m.x",
+        );
+      Alcotest.(check(bool))(
+        "type ?(a) = [a] has no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+    },
+  );
+
 let test_sig_base_type_item_not_exported =
   Alcotest.test_case(
     "A signature type item naming a base type is not exported as a required member",
@@ -5432,6 +5464,7 @@ let tests = (
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
+    test_type_hole_head_stands_for_missing_members,
     test_path_root_by_definition,
   ]
   @ test_wrapped_path_roots

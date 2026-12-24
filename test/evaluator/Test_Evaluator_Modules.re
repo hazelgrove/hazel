@@ -81,7 +81,22 @@ let test_hole_binder =
           ("{ let x = 1; ? }", "{ let x = 1; let ? = 2 }"),
           ("{ let x = 1; ? }", "{ let (x, ?) = (1, 2) }"),
           ("{ let x = 1; ? }", "{ let x = 1; module ? = { let z = 2 } }"),
+          ("{ let x = 1; ? }", "{ let x = 1; type (?) = Int }"),
+          ("{ let x = 1; ? }", "{ let x = 1; type ?(a) = Int }"),
           ("1", "let m : " ++ sig_ ++ " = { let x = 1; let ? = 2 } in m.x"),
+        ],
+      );
+      let waited =
+        parse_and_evaluate(
+          "(({ type T = Bool; ?; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
+        );
+      List.iter(
+        ~f=
+          program =>
+            check(dhexp_typ, program, waited, parse_and_evaluate(program)),
+        [
+          "(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
+          "(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
         ],
       );
     },
