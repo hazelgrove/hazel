@@ -562,6 +562,24 @@ let tests = [
           "Error in term:\n  T\nNature of error: Type variable T is not bound",
         ],
       ),
+      test_case(
+        "shadowed type in CompareFun, BadTrivAp, and proof_of messages is tagged",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "id @< T~",
+          );
+        },
+      ),
     ],
   ),
   (

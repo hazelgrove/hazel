@@ -1379,6 +1379,42 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "show_vars_in tags shadowed variables in signature let and module items",
+        `Quick,
+        () => {
+          let ctx = twice_shadowed;
+          let (use_let, use_mod) = (Id.mk(), Id.mk());
+          let sig_ty =
+            Typ.fresh(
+              Sig([
+                Sig.fresh(
+                  SigLet(
+                    Pat.fresh(
+                      Asc(Pat.fresh(Var("x")), var_at(use_let, t)),
+                    ),
+                  ),
+                ),
+                Sig.fresh(
+                  SigModule(
+                    MPat.fresh(
+                      Asc(
+                        MPat.fresh(Var("M")),
+                        var_at(use_mod, renamed("T", 1)),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            );
+          check(
+            list(option(string)),
+            "shadowed uses in SigLet and SigModule",
+            [Some("T~5b7a"), Some("T~5b7c")],
+            shown_at(~ctx, [use_let, use_mod], sig_ty),
+          );
+        },
+      ),
+      test_case(
         "Typ.subst keeps the id of a binder it renames apart",
         `Quick,
         () => {

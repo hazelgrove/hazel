@@ -1488,6 +1488,16 @@ let show_vars_in_applied =
       | None => ctx
       }
     );
+  let decl_head_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+    switch (TPat.unwrap_parens(tp).term) {
+    | Param(head, params) => (head, params)
+    | Var(_)
+    | Tuple(_)
+    | Parens(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => (tp, [])
+    };
   /* The type variables of [ty], read where ctx is in scope. */
   let rec occurrences = (ctx: Ctx.t, ty: t): list(var_occurrence) =>
     switch (term_of(ty)) {
@@ -1503,8 +1513,8 @@ let show_vars_in_applied =
     | Atom(_)
     | DrvQuoteTy(_)
     | Deferral
-    | Label(_)
-    | ProofOf(_) => []
+    | Label(_) => []
+    | ProofOf(e) => exp_occurrences(ctx, e)
     | Rec(tp, body)
     | Poly(tp, body)
     | TypAbs(tp, body) => binders(tp) @ occurrences(bind(ctx, tp), body)
@@ -1522,39 +1532,105 @@ let show_vars_in_applied =
       )
     | TypTuple(tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(items) =>
-      let members =
-        List.filter_map(items, ~f=(item: TermBase.Sig.t) =>
+      let (_, rev_occs) =
+        List.fold(
+          items, ~init=(ctx, []), ~f=((ctx, acc), item: TermBase.Sig.t) =>
           switch (item.term) {
           | SigType(tp, ty) =>
-            let (head, params) =
-              switch (TPat.unwrap_parens(tp).term) {
-              | Param(head, params) => (head, params)
-              | Var(_)
-              | Tuple(_)
-              | Parens(_)
-              | Invalid(_)
-              | EmptyHole
-              | MultiHole(_) => (tp, [])
-              };
-            Some((head, params, ty));
+            let (head, params) = decl_head_params(tp);
+            let ctx = bind(ctx, head);
+            let occs =
+              binders(head)
+              @ List.concat_map(params, ~f=binders)
+              @ occurrences(List.fold(params, ~init=ctx, ~f=bind), ty);
+            (ctx, List.rev_append(occs, acc));
+          | SigLet(_)
+          | SigModule(_)
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_)
-          | SigLet(_)
-          | SigModule(_) => None
+          | MultiHole(_) =>
+            let found = ref([]);
+            let _ =
+              TermBase.Sig.map_term(
+                ~f_exp=
+                  (_, e) => {
+                    found := List.rev_append(exp_occurrences(ctx, e), found^);
+                    e;
+                  },
+                ~f_typ=
+                  (_, ty) => {
+                    found := List.rev_append(occurrences(ctx, ty), found^);
+                    ty;
+                  },
+                item,
+              );
+            (ctx, found^ @ acc);
           }
         );
-      let ctx =
-        List.fold(members, ~init=ctx, ~f=(ctx, (head, _, _)) =>
-          bind(ctx, head)
-        );
-      List.concat_map(members, ~f=((head, params, _)) =>
-        binders(head) @ List.concat_map(params, ~f=binders)
-      )
-      @ List.concat_map(members, ~f=((_, params, ty)) =>
-          occurrences(List.fold(params, ~init=ctx, ~f=bind), ty)
-        );
-    };
+      List.rev(rev_occs);
+    }
+  and exp_occurrences =
+      (ctx: Ctx.t, exp: TermBase.Exp.t): list(var_occurrence) => {
+    let found = ref([]);
+    let note = xs => found := List.rev_append(xs, found^);
+    let rec walk_exp = (ctx, continue, e: TermBase.Exp.t) =>
+      switch (IdTagged.term_of(e)) {
+      | TypFun(tp, body, _) =>
+        note(binders(tp));
+        note(exp_occurrences(bind(ctx, tp), body));
+        e;
+      | TyAlias(tp, def, body) =>
+        let (head, params) = decl_head_params(tp);
+        let ctx = bind(ctx, head);
+        note(binders(head) @ List.concat_map(params, ~f=binders));
+        note(occurrences(List.fold(params, ~init=ctx, ~f=bind), def));
+        note(exp_occurrences(ctx, body));
+        e;
+      | Module(items) =>
+        let _ =
+          List.fold(items, ~init=ctx, ~f=(ctx, item) =>
+            switch (IdTagged.term_of(item)) {
+            | ModType(tp, def) =>
+              let (head, params) = decl_head_params(tp);
+              let ctx = bind(ctx, head);
+              note(binders(head) @ List.concat_map(params, ~f=binders));
+              note(occurrences(List.fold(params, ~init=ctx, ~f=bind), def));
+              ctx;
+            | ModLet(_)
+            | ModExp(_)
+            | ModuleMod(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) =>
+              let _ =
+                TermBase.Mod.map_term(
+                  ~f_exp=walk_exp(ctx),
+                  ~f_typ=
+                    (_, ty) => {
+                      note(occurrences(ctx, ty));
+                      ty;
+                    },
+                  item,
+                );
+              ctx;
+            }
+          );
+        e;
+      /* Only the forms above declare type variables; descend into subterms. */
+      | _ => continue(e)
+      };
+    let _ =
+      TermBase.Exp.map_term(
+        ~f_exp=walk_exp(ctx),
+        ~f_typ=
+          (_, ty) => {
+            note(occurrences(ctx, ty));
+            ty;
+          },
+        exp,
+      );
+    List.rev(found^);
+  };
   /* A tag shows the start of its site's id: three characters, or as many
      more as tell apart the sites tagged under one written name. */
   let site_tag = {
