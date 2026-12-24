@@ -155,21 +155,97 @@ module M: Projector = {
     | Any () => None
     };
 
-  let placeholder = (_model, info) => {
-    let livelit =
-      switch (exp_info(info)) {
-      | Some({ ctx, user_term, _ }) =>
-        switch (livelit_app(user_term)) {
-        | Some((llname, _)) => Ctx.lookup_livelit(ctx, llname)
-        | None => None
-        }
-      | None => None
-      };
-    switch (livelit) {
-    | Some(ll) => ll.size
+  /* A defined livelit's use (LivelitCtx.Defined): the definition's value,
+     the model as the statics elaborated it (as its expansion is given it),
+     and the HTML view answers for that model (UserLivelitEval); or why the
+     use can't be drawn. */
+  let defined_drawing =
+      (
+        info: info,
+        ~binder: Id.t,
+        ~elab_term: Exp.t,
+        def: option(Exp.t),
+        model: Exp.t,
+      )
+      : result((Exp.t, Exp.t, Exp.t), string) =>
+    switch (def) {
+    /* The statics' own message for the definition (ErrorPrint's
+       livelit_def_not_written_out_parts, which a projector can't reach):
+       it gives no members to run. */
     | None =>
-      /* Default size */
-      ProjectorCore.Shape.inline(32)
+      Error("Expected a module written out: a livelit is defined by { ... }")
+    | Some(def) =>
+      switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
+      | Some(model_elab) =>
+        Result.bind(
+          UserLivelitEval.definition(~statics_at=info.statics_at, ~binder, def),
+          ~f=value =>
+          Result.map(UserLivelitEval.view(value, model_elab), ~f=html =>
+            (value, model_elab, html)
+          )
+        )
+      /* The statics elaborate every use's model in place. */
+      | None => Error("No elaborated model")
+      }
+    };
+
+  /* The widest a box saying why a use can't be drawn gets, in columns,
+     before its message wraps. */
+  let error_columns = 60;
+
+  /* A box that holds err whole: as wide as its words need, up to
+     error_columns, with a column of padding each side, and as many rows as
+     they fill at that width, wrapped at spaces as its CSS wraps them. A
+     word wider than the box is broken across rows. */
+  let error_shape = (err: string): ProjectorCore.Shape.t => {
+    let lines =
+      List.fold(
+        String.split(err, ~on=' '),
+        ~init=[],
+        ~f=(lines, word) => {
+          let width = Unicode.Width.columns_of_string(word);
+          switch (lines) {
+          | [line, ...rest] when line + 1 + width <= error_columns => [
+              line + 1 + width,
+              ...rest,
+            ]
+          | _ => [width, ...lines]
+          };
+        },
+      );
+    let rows =
+      List.sum(
+        (module Int),
+        lines,
+        ~f=line => max(1, (line + error_columns - 1) / error_columns),
+      );
+    let widest =
+      min(error_columns, List.fold(lines, ~init=0, ~f=Int.max));
+    ProjectorCore.Shape.{
+      horizontal: widest + 2,
+      vertical: rows <= 1 ? Inline : Block(rows - 1),
+    };
+  };
+
+  let placeholder = (_model, info): ProjectorCore.Shape.t => {
+    /* Default size */
+    let default = ProjectorCore.Shape.inline(32);
+    switch (exp_info(info)) {
+    | None => default
+    | Some({ ctx, user_term, elab_term, _ }) =>
+      switch (livelit_app(user_term)) {
+      | None => default
+      | Some((llname, model)) =>
+        switch (Ctx.lookup_livelit(ctx, llname)) {
+        | None => default
+        | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
+        | Some({ impl: LivelitCtx.Defined(def), id: binder, size, _ }) =>
+          switch (defined_drawing(info, ~binder, ~elab_term, def, model)) {
+          | Ok(_) => size
+          | Error(err) => error_shape(err)
+          }
+        }
+      }
     };
   };
 
@@ -186,25 +262,6 @@ module M: Projector = {
 
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
-
-  /* A defined livelit's use (LivelitCtx.Defined), given the definition's
-     value: its box draws what view answers for the model, and an action
-     from it writes the model update answers (UserLivelitEval). They are
-     given the model as the statics elaborated it, as its expansion is. */
-  let defined_view =
-      (~write: Exp.t => Ui_effect.t(unit), value: Exp.t, model: Exp.t)
-      : result(Node.t, string) => {
-    let inject = action =>
-      switch (UserLivelitEval.update(value, model, action)) {
-      | Ok(new_model) => write(new_model)
-      | Error(err) =>
-        prerr_endline("LivelitProj: " ++ err);
-        Ui_effect.Ignore;
-      };
-    Result.map(UserLivelitEval.view(value, model), ~f=html =>
-      HazelDOM.render({ HazelDOM.inject: inject }, html)
-    );
-  };
 
   let error_view = (err: string): Node.t =>
     Node.div(
@@ -250,28 +307,21 @@ module M: Projector = {
                 HazelDOM.render({ HazelDOM.inject: send }, html),
               ))
             };
-          /* The statics' own message for the definition (ErrorPrint's
-             livelit_def_not_written_out_parts, which a projector can't
-             reach), for a use of a livelit it gives no members to run. */
-          | Some({ impl: LivelitCtx.Defined(None), _ }) =>
-            Error(
-              "Expected a module written out: a livelit is defined by { ... }",
-            )
-          | Some({ impl: LivelitCtx.Defined(Some(def)), id: binder, _ }) =>
-            switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
-            | Some(model_elab) =>
-              UserLivelitEval.definition(
-                ~statics_at=info.statics_at,
-                ~binder,
-                def,
-              )
-              |> Result.bind(~f=value =>
-                   defined_view(~write, value, model_elab)
-                 )
-              |> Result.map(~f=node => ("defined-livelit", node))
-            /* The statics elaborate every use's model in place. */
-            | None => Error("No elaborated model")
-            }
+          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
+            defined_drawing(info, ~binder, ~elab_term, def, model)
+            |> Result.map(~f=((value, model_elab, html)) => {
+                 let inject = action =>
+                   switch (UserLivelitEval.update(value, model_elab, action)) {
+                   | Ok(new_model) => write(new_model)
+                   | Error(err) =>
+                     prerr_endline("LivelitProj: " ++ err);
+                     Ui_effect.Ignore;
+                   };
+                 (
+                   "defined-livelit",
+                   HazelDOM.render({ HazelDOM.inject: inject }, html),
+                 );
+               })
           };
         switch (drawn) {
         | Ok((cls, node)) =>

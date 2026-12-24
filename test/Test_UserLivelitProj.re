@@ -322,6 +322,75 @@ let error_tests = [
   ),
 ];
 
+/* The box's shape: a use that is drawn keeps its livelit's size, and one
+   that can't be drawn is sized to show its whole message. */
+let shape = (src: string): ProjectorCore.Shape.t => {
+  let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+  let (module P) = ProjectorInit.to_module(p.kind);
+  P.placeholder(p.model, info);
+};
+
+let rows = (shape: ProjectorCore.Shape.t): int =>
+  switch (shape.vertical) {
+  | Inline => 1
+  | Block(n) => n + 1
+  | Tab(_) => fail("a livelit's box is never a Tab")
+  };
+
+let too_long = "The definition and the lets it uses took more than 100000 steps, too long to run in the editor";
+
+/* Uses that can't be drawn, and what their boxes say. */
+let error_shape_table: list((string, string, string)) = [
+  (
+    "a function's parameter",
+    "let f = fun k -> " ++ uses_k(~lets="", "^^livelit(^dbl(1))") ++ " in f(2)",
+    parameter_k,
+  ),
+  (
+    "a definition not written out",
+    "let ^dbl = 1 in ^^livelit(^dbl(1))",
+    not_written_out,
+  ),
+  (
+    "a dependency that loops",
+    uses_k(~lets=loop ++ " let k = loop(1) in", "^^livelit(^dbl(1))"),
+    too_long,
+  ),
+];
+
+let shape_tests =
+  List.map(error_shape_table, ~f=((name, src, message)) =>
+    test_case("the box holds the whole message: " ++ name, `Quick, () => {
+      let shape = shape(src);
+      /* A column of padding each side. */
+      let columns = shape.horizontal - 2;
+      check(bool, "at most 60 columns of text", true, columns <= 60);
+      check(
+        bool,
+        Printf.sprintf(
+          "%d columns by %d rows hold %d characters",
+          columns,
+          rows(shape),
+          String.length(message),
+        ),
+        true,
+        columns * rows(shape) >= String.length(message),
+      );
+    })
+  )
+  @ [
+    test_case("a drawn use keeps its livelit's size", `Quick, () =>
+      List.iter(
+        [counter("^^livelit(^ctr(3))"), slider("^^livelit(^pct(25))")],
+        ~f=src => {
+          let shape = shape(src);
+          check(int, "columns", 24, shape.horizontal);
+          check(int, "rows", 1, rows(shape));
+        },
+      )
+    ),
+  ];
+
 /* Undo must reach the editor after a drag, while the slider has focus. */
 let key_tests =
   List.map(
@@ -488,5 +557,11 @@ let cache_tests = {
 
 let tests = (
   "UserLivelitProj",
-  draw_tests @ event_tests @ error_tests @ key_tests @ init_tests @ cache_tests,
+  draw_tests
+  @ event_tests
+  @ error_tests
+  @ shape_tests
+  @ key_tests
+  @ init_tests
+  @ cache_tests,
 );
