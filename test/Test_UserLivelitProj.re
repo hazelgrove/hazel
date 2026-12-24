@@ -270,7 +270,9 @@ let error_tests = [
         true,
         List.exists(
           ErrorPrint.all(
-            Test_Statics_Prelude.statics(Test_Statics_Prelude.parse_exp(src)),
+            Test_Statics_Prelude.statics(
+              Test_Statics_Prelude.parse_exp(src),
+            ),
           ),
           ~f=String.is_substring(~substring=not_written_out),
         ),
@@ -418,7 +420,11 @@ let cache_tests = {
   let defined = (src: string) => {
     let (_, info) = Test_LivelitProj.info_of_first_projector(src);
     switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "dbl")) {
-    | Some({ impl: Defined(Some(def)), id, _ }) => (info.statics_at, id, def)
+    | Some({ impl: Defined(Some(def)), id, _ }) => (
+        info.statics_at,
+        id,
+        def,
+      )
     | Some({ impl: Defined(None) | Builtin(_), _ })
     | None => fail("no defined livelit dbl in " ++ src)
     };

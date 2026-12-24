@@ -16,11 +16,5 @@ let not_written_out: Exp.t => list(Mark.t);
    [def], if any, and def elaborated, whose members the editor runs when
    it has a signature. With none, its types are unknown. */
 let entry:
-  (
-    Ctx.t,
-    ~name: string,
-    ~id: Util.Id.t,
-    ~def_elab: Exp.t,
-    option(Typ.t)
-  ) =>
+  (Ctx.t, ~name: string, ~id: Util.Id.t, ~def_elab: Exp.t, option(Typ.t)) =>
   LivelitCtx.raw_livelit;
