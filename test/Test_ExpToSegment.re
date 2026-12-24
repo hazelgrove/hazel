@@ -3537,6 +3537,73 @@ let operator_hole_operand_tests = {
         ignore(MakeTerm.go(seg));
       },
     );
+  /* Elaboration drops a type's parentheses, and the print has to put them back:
+     without, the `-> Bool` of the first is the function's. */
+  let elaborated =
+    List.map(
+      [
+        ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
+        ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
+        ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
+        (
+          "1 : (rec t -> fun x -> x) -> Bool",
+          "1:(rec t -> fun x -> x) -> Bool",
+        ),
+        ("1 : (f !!! 1) -> Bool", "1:(f !!! 1) -> Bool"),
+        ("1 : f !!! 1", "1:f !!! 1"),
+        ("fun x : (f 1) -> x", "fun x:(f ⧖1):(?) -> x"),
+        ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):(?) -> x"),
+        (
+          "fun x : (rec t -> (f 1)) -> x",
+          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+        ),
+        (
+          "fun x : (Int -> (fun y -> y)) -> x",
+          "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
+        ),
+      ],
+      ~f=((text, expected)) =>
+      prints_with_hole_as(
+        "elaborated: " ++ text,
+        expected,
+        Test_Evaluator_Prelude.(elaborate(parse_exp(text))),
+      )
+    );
+  /* As the stepper and results print, which spell each literal anew. */
+  let without_spelling =
+    List.map(
+      [
+        "fun - - 0 -> 1",
+        "fun - - - 0 -> 1",
+        "case 0 | - - 0 => 1 end",
+        "fun -0 -> 1",
+      ],
+      ~f=text =>
+      test_case(
+        "without its spelling: " ++ text,
+        `Quick,
+        () => {
+          let settings = {
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+            fold_fn_bodies: `NoFold,
+          };
+          let e = Test_Printed.read(text);
+          let printed =
+            ExpToSegment.exp_to_segment(~settings, e)
+            |> Printer.of_segment(
+                 ~holes="?",
+                 ~concave_holes=Token.concave_hole_marker,
+                 ~refractors=[],
+               );
+          check(
+            Test_Evaluator_Prelude.testable_exp(),
+            "reads back: " ++ printed,
+            e,
+            Test_Printed.read(printed),
+          );
+        },
+      )
+    );
   (
     "ExpToSegment: operator hole operands",
     [
@@ -3790,6 +3857,27 @@ let operator_hole_operand_tests = {
         String.concat(List.init(50, ~f=_ => "a -> ")) ++ "x",
         Fn.apply_n_times(~n=50, arrow(evar("a")), evar("x")),
       ),
+      test_case(
+        "many holes nested on the right print in linear time",
+        `Quick,
+        () => {
+          let deep =
+            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
+          let start = Stdlib.Sys.time();
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              deep,
+            );
+          /* a tenth of a second, where quadratic time is 40 */
+          check(
+            bool,
+            "seconds",
+            true,
+            Float.(Stdlib.Sys.time() -. start < 10.),
+          );
+        },
+      ),
       prints_with_hole_as(
         "holes nested on the left",
         String.make(49, '(')
@@ -3895,6 +3983,18 @@ let operator_hole_operand_tests = {
               Typ(sum_a),
             ]),
           ),
+        ),
+      ),
+    ]
+    @ elaborated
+    @ without_spelling
+    @ [
+      /* evaluating takes the whitespace out of the term, not of its spelling */
+      prints_with_hole_as(
+        "evaluated: a minus before a zero",
+        "fun - -0:(?) -> 1",
+        Test_Evaluator_Prelude.(
+          evaluate(elaborate(parse_exp("fun - - 0 -> 1")))
         ),
       ),
     ],
