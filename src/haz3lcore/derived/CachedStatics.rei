@@ -8,6 +8,7 @@ type t = {
   completion: option(MakeTerm.completion_snapshot),
   targets: Language.Sample.targets,
   probe_ids: Util.Id.Map.t(unit),
+  probe_all: bool,
 };
 let empty: t;
 let compute_targets:

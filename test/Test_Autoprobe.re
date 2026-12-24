@@ -384,8 +384,79 @@ let all_mode_tests = [
   ),
 ];
 
+/* What the cell samples with probe_all on (CachedStatics.targets) */
+let probe_all_settings = probe_all => {
+  let base = Web.Settings.Model.init;
+  {
+    ...base,
+    core: {
+      ...base.core,
+      probe_all,
+    },
+  };
+};
+
+let calculate_cell =
+    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_edited,
+    ~statics_mode,
+    ~queue_worker=None,
+    ~stitch=Fn.id,
+    cell,
+  );
+
+let cell_of = (input: string): Web.CellEditor.Model.t =>
+  Test_Indication.(mk(input) |> perform(Zipper.init()))
+  |> Editor.Model.mk(~root=Exp)
+  |> Web.CellEditor.Model.mk;
+
+let targets_of = (cell: Web.CellEditor.Model.t): Sample.targets =>
+  cell.editor.statics.targets;
+
+let fresh_targets = (~probe_all, cell: Web.CellEditor.Model.t): Sample.targets =>
+  CachedStatics.init(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    cell.editor.editor.state.zipper,
+  ).
+    targets;
+
+let check_targets = (name, expected, actual) =>
+  check(
+    bool,
+    name,
+    true,
+    Id.Map.equal(Sample.equal_capture_spec, expected, actual),
+  );
+
+let probe_all_tests = [
+  test_case(
+    "switching probe_all changes the targets without an edit",
+    `Quick,
+    () => {
+      let off =
+        cell_of("let x = 1 in x + 2¦")
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(int, "none when off", 0, Id.Map.length(targets_of(off)));
+      let on = calculate_cell(~is_edited=false, off);
+      check_targets(
+        "every term when on",
+        fresh_targets(~probe_all=true, on),
+        targets_of(on),
+      );
+      let off = calculate_cell(~probe_all=false, ~is_edited=false, on);
+      check(int, "none when off again", 0, Id.Map.length(targets_of(off)));
+    },
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
+  ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),

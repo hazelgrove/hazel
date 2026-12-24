@@ -373,6 +373,16 @@ let key_nodes_test = () => {
                 after.editor.statics.info_map,
               ),
             );
+            /* under probe_all, as many as the program has terms */
+            check(
+              bool,
+              name ++ ": probe targets not computed again",
+              true,
+              phys_equal(
+                cell.editor.statics.targets,
+                after.editor.statics.targets,
+              ),
+            );
           };
           measure("caret move", cell =>
             calculate(~is_edited=false, move(cell))
