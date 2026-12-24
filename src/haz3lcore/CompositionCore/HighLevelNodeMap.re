@@ -741,7 +741,16 @@ let binding_id_to_syntax_projector_target_id =
       | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
       | _ => None
       }
-    | _ => None
+    | InfoMod({ user_term: item, _ }) =>
+      Mod.def(item) |> Option.map(~f=Any.rep_id)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
     }
   };
 };
