@@ -494,12 +494,60 @@ let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {
   List.is_empty(marks) && Typ.is_consistent(ctx, ana, typ);
 };
 
+/* Outermost `poly` binders of an annotation, which are in scope in the
+   annotated definition or expression and shadow outer type variables there. */
+let rec outer_poly_binders = (t: Typ.t): list(TyVar.t) =>
+  switch (t.term) {
+  | Parens(t)
+  | Projector(_, t) => outer_poly_binders(t)
+  | Poly(tp, body) => TPat.tyvars_of(tp) @ outer_poly_binders(body)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Arrow(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => []
+  };
+
+let mpat_annotation = (mp: MPat.t): option(Typ.t) =>
+  switch (mp.term) {
+  | Asc(_, t) => Some(t)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Var(_) => None
+  };
+
 /* Where the names of a definition's annotation are used: whether one of [names]
    is free in [part]. A type that is declared in a module counts as a use of
    its name, wherever it is. */
 let mentions = (names: list(TyVar.t), part: Any.t): bool => {
   let found = ref(false);
   let bound_by = tp => TPat.tyvars_of(tp);
+  let pat_poly_binders = p =>
+    switch (annotated(p)) {
+    | By(t) => outer_poly_binders(t)
+    | Not
+    | No_name => []
+    };
+  let mpat_poly_binders = mp =>
+    Option.value_map(
+      mpat_annotation(mp),
+      ~default=[],
+      ~f=outer_poly_binders,
+    );
   let look = (names, xs) =>
     if (List.exists(xs, ~f=List.mem(names, ~equal=TyVar.equal))) {
       found := true;
@@ -543,6 +591,56 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
       go(~except=head @ params, names, Typ(def));
       go(~except=head, names, Exp(body));
       e;
+    | Asc(inner, t) =>
+      go(names, Typ(t));
+      go(~except=outer_poly_binders(t), names, Exp(inner));
+      e;
+    | Let(p, def, body) =>
+      go(names, Pat(p));
+      go(~except=pat_poly_binders(p), names, Exp(def));
+      go(names, Exp(body));
+      e;
+    | ModuleExp(mp, def, body) =>
+      go(names, MPat(mp));
+      go(~except=mpat_poly_binders(mp), names, Exp(def));
+      go(names, Exp(body));
+      e;
+    | Module(items) =>
+      let _ =
+        List.fold(items, ~init=names, ~f=(names, item: Mod.t) =>
+          switch (item.term) {
+          | ModType(tp, def) =>
+            let (head, params) =
+              switch (TPat.head_of(tp)) {
+              | Some((head, _, params)) => (
+                  [head],
+                  List.concat_map(params, ~f=bound_by),
+                )
+              | None => ([], [])
+              };
+            go(~except=head @ params, names, Typ(def));
+            List.filter(names, ~f=x =>
+              !List.mem(head, x, ~equal=TyVar.equal)
+            );
+          | ModLet(p, def) =>
+            go(names, Pat(p));
+            go(~except=pat_poly_binders(p), names, Exp(def));
+            names;
+          | ModuleMod(mp, def) =>
+            go(names, MPat(mp));
+            go(~except=mpat_poly_binders(mp), names, Exp(def));
+            names;
+          | ModExp(e) =>
+            go(names, Exp(e));
+            names;
+          | MultiHole(tms) =>
+            List.iter(tms, ~f=go(names));
+            names;
+          | Invalid(_)
+          | EmptyHole => names
+          }
+        );
+      e;
     /* None of these binds a type variable. */
     | Invalid(_)
     | EmptyHole
@@ -560,7 +658,6 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
     | Dot(_)
     | LivelitName(_)
     | Var(_)
-    | Let(_)
     | Theorem(_)
     | ProofObject(_)
     | Forall(_)
@@ -582,11 +679,8 @@ let mentions = (names: list(TyVar.t), part: Any.t): bool => {
     | BuiltinFun(_)
     | Match(_)
     | TupleExtension(_)
-    | Asc(_)
     | Parens(_)
-    | Projector(_)
-    | Module(_)
-    | ModuleExp(_) => continue(e)
+    | Projector(_) => continue(e)
     };
   go(names, part);
   found^;
@@ -644,7 +738,8 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
     | None => Inside([Exp(e)])
     };
   /* pass the `poly` on to a part, which is asked in turn */
-  | Let(p, def, _)
+  | Let(p, def, _) =>
+    Inside([Exp(Exp.fresh(Let(p, def, Exp.fresh(EmptyHole))))])
   | Theorem(p, def, _) => Inside([Pat(p), Exp(def)])
   /* A declared `a` is not the variable `a` of the `poly`, and hides it. */
   | TyAlias(tp, def, _) =>
@@ -656,7 +751,8 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
     let line = Exp.fresh(TyAlias(tp, def, Exp.fresh(EmptyHole)));
     Inside(declared @ [Exp(line)]);
   | Use(t, _) => Inside([Typ(t)])
-  | ModuleExp(mp, def, _) => Inside([MPat(mp), Exp(def)])
+  | ModuleExp(mp, def, _) =>
+    Inside([Exp(Exp.fresh(ModuleExp(mp, def, Exp.fresh(EmptyHole))))])
   | If(cond, _, _) => Inside([Exp(cond)])
   | Match(scrut, rules) =>
     Inside([Exp(scrut), ...List.map(rules, ~f=((p, _)): Any.t => Pat(p))])

@@ -1876,5 +1876,22 @@ let y : O.I.T = ? in y|},
         );
       },
     ),
+    test_case(
+      "shadowed poly binders and local module types do not trigger outer typfun placement",
+      `Quick,
+      () => {
+        let id = "let id : b -> b = fun x -> x in ";
+        List.iter(
+          ~f=no_errors,
+          [
+            {|let f : a -> a = let g : poly a -> a -> a = fun (x : a) -> x in g in f@<Int>(1)|},
+            {|let f : a -> a = (fun (x : a) -> x) : (poly a -> a -> a) in f@<Int>(1)|},
+            {|let f : a -> a = module M : poly a -> a -> a = fun (x : a) -> x in M in f@<Int>(1)|},
+            id
+            ++ {|let f : a -> a = let m = { type a = Int; let x : a = 1 } in id in f@<Bool>(true)|},
+          ],
+        );
+      },
+    ),
   ],
 );
