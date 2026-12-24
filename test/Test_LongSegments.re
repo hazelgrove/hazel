@@ -111,7 +111,7 @@ let tests = (
     safe("put unfinished forms together", () =>
       ignore(
         Relatives.reassemble({
-          siblings: ([], unfinished),
+          siblings: ([], Lazy.force(unfinished)),
           ancestors: [],
         }),
       )
